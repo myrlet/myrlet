@@ -6,7 +6,7 @@ This guide covers backing up Myrlet, restoring it, and upgrading or rolling back
 
 | Item | Why | Notes |
 | --- | --- | --- |
-| Hub `hub/hub.sqlite` | Tasks, Workers, credentials (as hashes), catalogs, events | Back up online; treat as sensitive. |
+| Hub `hub/hub.sqlite` | Tasks, Workers, credentials (as hashes), Spaces, scoped Prompts, events | Back up online; treat as sensitive. |
 | Hub `hub/artifacts/` | Confirmed Deliverable Artifact files | Must be restored with the database. See the warning below. |
 | Hub and Worker YAML | Reproducible configuration | `hub/hub.yaml`, `worker/worker.yaml`. |
 | Worker `worker/credentials.json` | Preserves Worker identity | Mode `0600`; back up separately. |
@@ -64,3 +64,16 @@ To roll back, stop all processes, restore the matching backup and previous binar
 ## Schema changes
 
 An incompatible schema cutover requires a fresh `hub.sqlite`; the old database is neither rewritten nor deleted. Start the new Hub from a new database and keep the old file until you have verified the upgrade. The policy is owned by [Schema cutover](../architecture/storage.md#schema-cutover). Removing a database or Worker Task directory is destructive: confirm the exact path and take a backup first.
+
+### Breaking change: Spaces and scoped Prompts
+
+A release that renames the logical Workspace to Space and replaces the named Prompt catalog, Skill catalog, and ordered bindings with one Prompt per Hub/Space/Worker scope refuses to start on a pre-cutover `hub.sqlite`. It fails closed rather than rewriting or deleting the file. Migrate deliberately:
+
+1. With the **previous** release's CLI, export the content you rely on: `myrlet prompts read <name>` for each Prompt, `myrlet skills read <name>` for each Skill, and `myrlet bindings show <scope>` for each scope.
+2. Stop the Hub and keep the old `hub.sqlite`; start the new Hub from a fresh `hub.sqlite`.
+3. The fresh database has no credentials: re-create the first Admin over Local Root (`myrlet create web-token --local`, then `myrlet login` with approval) and re-enroll and re-approve each Worker.
+4. Re-create each Space you need with `myrlet create space:<id> --name <name>`.
+5. Rewrite the exported guidance into one Prompt per scope and publish it with `myrlet update prompt:<scope> --file <path>`.
+6. Install each Skill natively in the Harness that needs it; the Hub no longer stores Skill content.
+
+The removed catalog and the Prompt replacement rules are owned by [Scoped Prompts and Context — Removed Catalog and Skills](../architecture/context.md#removed-catalog-and-skills); the storage policy by [Schema cutover](../architecture/storage.md#schema-cutover).

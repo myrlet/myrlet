@@ -171,80 +171,52 @@ pub(crate) fn router(hub: Hub) -> Router {
                 StatusCode::NO_CONTENT
             }),
         )
-        .route("/v1/snapshot", get(|| async { Json(snapshot_value()) }))
+        .route(
+            "/v1/admin/device-requests/:id/approve",
+            post(|| async { StatusCode::NO_CONTENT }),
+        )
+        .route(
+            "/v1/admin/device-requests/:id/deny",
+            post(|| async { StatusCode::NO_CONTENT }),
+        )
+        .route(
+            "/v1/admin/web-token/rotate",
+            post(|| async { Json(json!({ "webAdminToken": "tok_rotated" })) }),
+        )
+        .route(
+            "/v1/snapshot",
+            get(|| async { Json(snapshot_value()) }),
+        )
         .route("/v1/stats", get(|| async { Json(stats_value()) }))
         .route(
             "/v1/prompts",
             get(|| async {
                 Json(json!({ "prompts": [{
-                    "name": "review", "byteLength": 14,
+                    "id": "hub", "name": "myrlet", "byteLength": 14,
                     "createdAtMs": 1, "updatedAtMs": 2
                 }] }))
             }),
         )
         .route(
-            "/v1/prompts/:name",
-            get(|axum::extract::Path(name): axum::extract::Path<String>| async move {
+            "/v1/prompts/:id",
+            get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
                 Json(json!({
-                    "name": name, "text": "Review safely.",
+                    "id": id, "name": "myrlet", "text": "Review safely.",
                     "createdAtMs": 1, "updatedAtMs": 2
                 }))
             })
             .put(
-                |axum::extract::Path(name): axum::extract::Path<String>,
+                |axum::extract::Path(id): axum::extract::Path<String>,
                  Json(body): Json<Value>| async move {
                     Json(json!({
-                        "name": name, "text": body["text"],
+                        "id": id, "name": "myrlet", "text": body["text"],
                         "createdAtMs": 1, "updatedAtMs": 2
                     }))
                 },
-            ),
-        )
-        .route(
-            "/v1/skills",
-            get(|| async {
-                Json(json!({ "skills": [{
-                    "name": "review", "description": "Review safely.",
-                    "files": [{"path":"SKILL.md","size":12}],
-                    "createdAtMs": 1, "updatedAtMs": 2
-                }] }))
-            }),
-        )
-        .route(
-            "/v1/skills/:name",
-            get(|axum::extract::Path(name): axum::extract::Path<String>| async move {
-                Json(json!({
-                    "name": name, "description": "Review safely.",
-                    "files": [{"path":"SKILL.md","text":"# Review\n"}],
-                    "createdAtMs": 1, "updatedAtMs": 2
-                }))
-            })
-            .put(
-                |axum::extract::Path(name): axum::extract::Path<String>,
-                 Json(body): Json<Value>| async move {
-                    Json(json!({
-                        "name": name, "description": "Review safely.",
-                        "files": body["files"],
-                        "createdAtMs": 1, "updatedAtMs": 2
-                    }))
-                },
-            ),
-        )
-        .route(
-            "/v1/bindings/:scope",
-            get(|axum::extract::Path(scope): axum::extract::Path<String>| async move {
-                Json(json!({
-                    "scope": scope, "prompts": ["review"], "skills": ["review"]
-                }))
-            })
-            .put(
-                |axum::extract::Path(scope): axum::extract::Path<String>,
-                 Json(body): Json<Value>| async move {
-                    Json(json!({
-                        "scope": scope,
-                        "prompts": body["prompts"],
-                        "skills": body["skills"]
-                    }))
+            )
+            .delete(
+                |axum::extract::Path(id): axum::extract::Path<String>| async move {
+                    Json(json!({ "id": id, "removed": true }))
                 },
             ),
         )
@@ -426,7 +398,31 @@ pub(crate) fn router(hub: Hub) -> Router {
             ),
         )
         .route(
+            "/v1/enrollment-codes",
+            post(|Json(body): Json<Value>| async move {
+                Json(json!({
+                    "enrollmentCode": "enroll_1",
+                    "expiresAtMs": 300,
+                    "suggestedWorkerId": body.get("suggestedWorkerId").cloned().unwrap_or(Value::Null),
+                }))
+            }),
+        )
+        .route(
             "/v1/workers/:id/approve",
+            post(|| async { StatusCode::NO_CONTENT }),
+        )
+        .route(
+            "/v1/workers/:id/rotate",
+            post(|| async {
+                Json(json!({
+                    "hubId": "hub_cli_stub",
+                    "workerId": "wkr_000000000000",
+                    "credential": "rotated-credential",
+                }))
+            }),
+        )
+        .route(
+            "/v1/workers/:id/revoke",
             post(|| async { StatusCode::NO_CONTENT }),
         )
         .route(

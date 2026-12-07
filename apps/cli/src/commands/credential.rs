@@ -98,7 +98,7 @@ fn check_origin(configured_origin: &str, stored_origin: &str) -> Result<(), CliE
     if canonical_origin(stored_origin).as_deref() != Some(configured_origin) {
         return Err(CliError::Runtime(format!(
             "the stored Admin credential is bound to {stored_origin}, not {configured_origin}; \
-             refusing to send it. Re-run `myrlet auth login` for this Hub."
+             refusing to send it. Re-run `myrlet login` for this Hub."
         )));
     }
     Ok(())
@@ -139,8 +139,8 @@ pub(super) fn resolve_home(home: &str) -> Result<MyrletHome, CliError> {
 
 fn admin_required() -> CliError {
     CliError::Usage(
-        "this command requires an Admin credential: run `myrlet auth login`, set \
-         MYRLET_ADMIN_TOKEN, or use `myrlet auth local ...` on the Hub host"
+        "this command requires an Admin credential: run `myrlet login`, set \
+         MYRLET_ADMIN_TOKEN, or use a Hub-local Root operation with `--local` on the Hub host"
             .to_string(),
     )
 }
@@ -149,7 +149,7 @@ fn admin_required() -> CliError {
 fn describe_admin_error(error: &AdminCredentialsError) -> String {
     match error {
         AdminCredentialsError::Missing(path) => {
-            format!("no Admin credential at {path:?}; run `myrlet auth login` first")
+            format!("no Admin credential at {path:?}; run `myrlet login` first")
         }
         AdminCredentialsError::Unsafe(path) => format!(
             "the Admin credential at {path:?} is a symlink or has an unsafe owner/mode; \

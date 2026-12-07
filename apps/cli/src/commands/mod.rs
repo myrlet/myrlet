@@ -1,27 +1,30 @@
 //! Executes parsed commands against the Hub client and renders output.
 //!
-//! The entry point stays here; each command domain executes in its own submodule.
+//! Execution-local commands never build a client. A Hub-local Root command is dispatched
+//! over `hub/admin.sock` before any HTTP client is created.
 
 use std::fs;
 use std::io::{self, Write};
 
 use myrlet_client::{Client, ClientError};
 
-use crate::args::Command;
+use crate::args::{
+    AuthCommand, Command, CreateCommand, DeleteCommand, ListCommand, ShowCommand, UpdateCommand,
+};
 use crate::CliError;
 
-pub(crate) mod auth;
-mod context;
+mod admin;
+mod auth;
 mod credential;
 mod local;
+mod prompts;
 mod setup;
+mod spaces;
 mod tasks;
 mod watch;
 mod workers;
-mod spaces;
 
 use credential::{CredentialSource, SelectedCredential};
-use local::run_local;
 
 /// Environment access shared by every command.
 pub struct Env<'a> {
@@ -50,22 +53,114 @@ pub async fn execute<W: Write>(
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
+    if let Some(local) = command.local_admin() {
+        return auth::run_local_admin(env, local, json, stdout);
+    }
     match command {
-        Command::Help => Ok(()),
-        Command::Local(command) => run_local(env, command, json, stdout),
-        Command::Auth(command) => auth::execute(env, command, json, stdout).await,
-        Command::Tasks(command) => {
-            let client = authorize(env, command.requires_admin()).await?;
-            tasks::execute(&client, command, json, stdout).await
+        Command::Help(_) => Ok(()),
+        Command::Local(command) => local::execute(env, command, json, stdout),
+        Command::Auth(command) => match command {
+            AuthCommand::Login | AuthCommand::Logout | AuthCommand::Whoami => {
+                auth::execute(env, command, json, stdout).await
+            }
+            other => admin::execute(env, other, json, stdout).await,
+        },
+        Command::List(ListCommand::Devices { local: false }) => {
+            admin::devices_list(env, json, stdout).await
         }
-        Command::Workers(command) => {
-            let client = authorize(env, command.requires_admin()).await?;
-            workers::execute(&client, command, json, stdout).await
+        Command::List(ListCommand::Devices { local: true }) => Err(CliError::Runtime(
+            "local device listing was not dispatched".into(),
+        )),
+        operation => {
+            let client = authorize(env, operation.requires_admin()).await?;
+            run_hub(&client, operation, json, stdout).await
         }
-        Command::Setup(command) => {
-            let client = authorize(env, command.requires_admin()).await?;
-            setup::execute(&client, command, json, stdout).await
+    }
+}
+
+/// Dispatch a Hub-backed operation over an authorized client.
+async fn run_hub<W: Write>(
+    client: &Client,
+    command: Command,
+    json: bool,
+    stdout: &mut W,
+) -> Result<(), CliError> {
+    match command {
+        Command::List(ListCommand::Tasks {
+            limit,
+            status,
+            parent_task_id,
+            space_id,
+            claimed_worker_id,
+            owner_worker_id,
+            cursor,
+        }) => {
+            tasks::list(
+                client,
+                myrlet_protocol::TaskListQuery {
+                    status,
+                    parent_task_id,
+                    space_id,
+                    claimed_worker_id,
+                    owner_worker_id,
+                    limit,
+                    cursor,
+                },
+                json,
+                stdout,
+            )
+            .await
         }
+        Command::List(ListCommand::Workers) => workers::list(client, json, stdout).await,
+        Command::List(ListCommand::Spaces) => spaces::list(client, json, stdout).await,
+        Command::List(ListCommand::Prompts) => prompts::list(client, json, stdout).await,
+        Command::List(ListCommand::Capabilities) => {
+            setup::capabilities_list(client, json, stdout).await
+        }
+        Command::Show(ShowCommand::Task { id }) => tasks::show(client, id, json, stdout).await,
+        Command::Show(ShowCommand::Worker { id }) => workers::show(client, id, json, stdout).await,
+        Command::Show(ShowCommand::Space { id }) => spaces::show(client, id, json, stdout).await,
+        Command::Show(ShowCommand::Prompt { id }) => prompts::show(client, id, json, stdout).await,
+        Command::Show(ShowCommand::Policy) => setup::policy_show(client, json, stdout).await,
+        Command::Create(CreateCommand::Space { id, name }) => {
+            spaces::create(client, id, name, json, stdout).await
+        }
+        Command::Create(CreateCommand::Capability { name, description }) => {
+            setup::capability_create(client, name, description, json, stdout).await
+        }
+        Command::Create(CreateCommand::WebToken) => Err(CliError::Runtime(
+            "local web-token creation was not dispatched".into(),
+        )),
+        Command::Update(update @ UpdateCommand::Task { .. }) => {
+            tasks::update(client, update, json, stdout).await
+        }
+        Command::Update(update @ UpdateCommand::Worker { .. }) => {
+            workers::update(client, update, json, stdout).await
+        }
+        Command::Update(update @ UpdateCommand::Space { .. }) => {
+            spaces::update(client, update, json, stdout).await
+        }
+        Command::Update(update @ UpdateCommand::Prompt { .. }) => {
+            prompts::update(client, update, json, stdout).await
+        }
+        Command::Update(update @ UpdateCommand::Policy { .. }) => {
+            setup::policy_update(client, update, json, stdout).await
+        }
+        Command::Delete(DeleteCommand::Space { id }) => {
+            spaces::delete(client, id, json, stdout).await
+        }
+        Command::Delete(DeleteCommand::Prompt { id }) => {
+            prompts::delete(client, id, json, stdout).await
+        }
+        Command::Delete(DeleteCommand::Capability { name }) => {
+            setup::capability_delete(client, name, json, stdout).await
+        }
+        Command::Tasks(command) => tasks::coordinate(client, command, json, stdout).await,
+        Command::Stats => setup::stats(client, json, stdout).await,
+        Command::Watch { cursor, limit } => watch::watch(client, cursor, limit, json, stdout).await,
+        _ => Err(CliError::Runtime(
+            "internal error: command was not dispatched over the Hub".into(),
+        )),
     }
 }
 
@@ -86,6 +181,18 @@ async fn authorize(env: &Env<'_>, requires_admin: bool) -> Result<Client, CliErr
         SelectedCredential::Worker { .. } => env.hub_url.to_string(),
     };
     Client::new_with_ca(&base_url, token, env.hub_ca_file.map(std::path::Path::new))
+        .map_err(runtime)
+}
+
+/// Build an Admin-authenticated `HubAdmin`, verifying Hub binding first.
+pub(super) async fn authorize_admin(env: &Env<'_>) -> Result<myrlet_client::HubAdmin, CliError> {
+    let credential = credential::select(&env.source(), true).await?;
+    let SelectedCredential::Admin { token, origin, .. } = credential else {
+        return Err(CliError::Usage(
+            "this command requires an Admin credential".to_string(),
+        ));
+    };
+    myrlet_client::HubAdmin::new(&origin, token, env.hub_ca_file.map(std::path::Path::new))
         .map_err(runtime)
 }
 
@@ -135,11 +242,10 @@ fn client_error_message(error: &ClientError) -> String {
 
 /// Map a submit/retry/import failure whose outcome may be unknown.
 ///
-/// Re-running such a request can create a duplicate Task, so the exact key used is
-/// always reported for the operator to retry with. Ambiguous outcomes are transport
-/// failures, an undecodable success response, request timeouts, rate limits, and
-/// server-side failures; a definitive rejection (4xx) needs no hint. No automatic
-/// retry happens here.
+/// Re-running such a request can create a duplicate Task, so the exact key used is always
+/// reported for the operator to retry with. Ambiguous outcomes are transport failures, an
+/// undecodable success response, request timeouts, rate limits, and server-side failures; a
+/// definitive rejection (4xx) needs no hint. No automatic retry happens here.
 pub(super) fn runtime_idempotent(error: ClientError, key: &str) -> CliError {
     if error_may_have_committed(&error) {
         CliError::Runtime(format!(

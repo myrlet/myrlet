@@ -5,8 +5,7 @@ use std::io::{self, Write};
 
 use myrlet_protocol::{
     CapabilityListResponse, CreateCapabilityResponse, DeleteSpaceResponse,
-    RemoveCapabilityResponse, SecurityTrustSettings, StatsResponse, Space,
-    SpaceListResponse,
+    RemoveCapabilityResponse, SecurityTrustSettings, Space, SpaceListResponse, StatsResponse,
 };
 
 /// Print the Hub-wide Worker approval policy.
@@ -96,10 +95,7 @@ pub fn space_record<W: Write>(out: &mut W, space: &Space) -> io::Result<()> {
 }
 
 /// Print one removed Space.
-pub fn space_removed<W: Write>(
-    out: &mut W,
-    response: &DeleteSpaceResponse,
-) -> io::Result<()> {
+pub fn space_removed<W: Write>(out: &mut W, response: &DeleteSpaceResponse) -> io::Result<()> {
     writeln!(
         out,
         "Removed space {} (removed: {})",

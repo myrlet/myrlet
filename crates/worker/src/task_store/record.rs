@@ -6,6 +6,7 @@ use crate::task_store::TaskPaths;
 use myrlet_protocol::CancelState;
 use myrlet_protocol::ClaimContextSnapshot;
 use myrlet_protocol::ExecutorKind;
+use myrlet_protocol::TaskDefinition;
 use myrlet_protocol::{
     ExecutionRef, SlotId, TaskId, TASK_ARCHIVE_AFTER_TERMINAL_MS,
     TASK_LOCAL_CLEANUP_AFTER_ARCHIVE_MS,
@@ -144,7 +145,7 @@ pub struct PendingLink {
 /// keeps only "what the Hub last confirmed", never a revision or a history. Archive upload
 /// progress is not persisted: the Hub owns the acknowledged compressed prefix, and the
 /// Worker just remembers whether the Hub confirmed the archive.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LocalTaskRecord {
     pub task_id: TaskId,
@@ -188,9 +189,12 @@ pub struct LocalTaskRecord {
     /// Explicitly registered Links still owed to the Hub.
     #[serde(default)]
     pub deliverable_links: Vec<PendingLink>,
-    /// Complete prompts and skill files captured by the first committed claim. The
-    /// execution-local CLI reads this snapshot; it never follows later catalog edits.
+    /// The three scoped Prompt texts captured by the first committed claim. The
+    /// execution-local CLI reads this snapshot; it never follows later Prompt edits.
     pub claim_context_snapshot: Option<ClaimContextSnapshot>,
+    /// The `TaskDefinition` captured with the claim, stored beside the snapshot so the
+    /// execution-local Context is complete and immutable without the Hub.
+    pub task_definition: Option<TaskDefinition>,
     /// Why the local Adapter could not start the Harness, kept for diagnosis. The Task is
     /// still converged through the ordinary Finish report; this is an observation, never a
     /// success/failure verdict.
@@ -240,6 +244,7 @@ impl LocalTaskRecord {
             deliverable_artifacts: Vec::new(),
             deliverable_links: Vec::new(),
             claim_context_snapshot: None,
+            task_definition: None,
             submit_error: None,
             terminal_at_ms: None,
             archived_at_ms: None,

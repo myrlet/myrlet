@@ -18,19 +18,19 @@ impl RuntimeCore {
     /// Execute one execution-local Deliverable command.
     pub(crate) async fn deliverable_command(&self, command: &LocalCommand) -> LocalReply {
         match command {
-            LocalCommand::DeliverableArtifactAdd { task_id, path } => {
+            LocalCommand::Attach { task_id, path } => {
                 self.add_artifact(command, task_id, path).await
             }
-            LocalCommand::DeliverableArtifactRemove {
+            LocalCommand::Detach {
                 task_id,
                 artifact_id,
             } => self.remove_artifact(command, task_id, artifact_id).await,
-            LocalCommand::DeliverableLinkAdd {
+            LocalCommand::Link {
                 task_id,
                 url,
                 title,
             } => self.add_link(command, task_id, url, title.as_deref()).await,
-            LocalCommand::DeliverableLinkRemove { task_id, link_id } => {
+            LocalCommand::Unlink { task_id, link_id } => {
                 self.remove_link(command, task_id, link_id).await
             }
             _ => LocalReply::rejected(command, "not a Deliverable command"),

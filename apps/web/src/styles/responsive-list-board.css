@@ -118,9 +118,9 @@
     display: none;
   }
 
-  /* Workspace and last-write age are desktop facts; a phone row keeps its
+  /* Space and last-write age are desktop facts; a phone row keeps its
      title, state, Worker, and reported Progress only. */
-  .list-cell-workspace,
+  .list-cell-space,
   .list-cell-updated {
     display: none;
   }

@@ -1,5 +1,5 @@
 /* ===================================================================== */
-/* Read-only Prompt Catalog Modal                                        */
+/* Scoped Prompts Modal                                                  */
 /* ===================================================================== */
 
 .prompts-backdrop {
@@ -82,31 +82,6 @@
   background: color-mix(in srgb, var(--bg-canvas) 40%, var(--bg-surface));
 }
 
-.prompts-search {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 10px 10px var(--space-1);
-  padding: 0 var(--space-2);
-  height: 28px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  color: var(--text-muted);
-}
-
-.prompts-search-input {
-  width: 100%;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--text-sm);
-  outline: none;
-}
-
 .prompts-tree {
   flex: 1 1 auto;
   min-height: 0;
@@ -165,26 +140,6 @@
   gap: 1px;
 }
 
-.prompts-scope-list-nested {
-  padding-left: var(--space-2);
-}
-
-.prompts-scope-group {
-  margin-top: 2px;
-}
-
-.prompts-scope-group-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px var(--space-2) 3px;
-  color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-
 .prompts-scope-group-count {
   margin-left: auto;
   font-size: var(--text-2xs);
@@ -238,44 +193,6 @@
 
 .prompts-scope-status[data-configured="true"] {
   color: var(--status-online-fg);
-}
-
-.prompts-tree-leaf {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px var(--space-2);
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-primary);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  min-width: 0;
-  transition: background-color 120ms ease;
-}
-
-.prompts-tree-leaf:hover {
-  background: var(--bg-hover);
-}
-
-.prompts-tree-leaf[data-active="true"] {
-  background: var(--bg-active);
-}
-
-.prompts-leaf-icon {
-  flex: none;
-  color: var(--text-muted);
-}
-
-.prompts-item-name {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: var(--text-sm);
-  font-weight: 500;
-  color: var(--text-primary);
 }
 
 .prompts-tree-none {
@@ -382,6 +299,110 @@
   background: var(--bg-hover);
   border-color: var(--border-default);
   color: var(--text-primary);
+}
+
+.prompts-delete-btn:hover {
+  border-color: var(--status-cancelled-fg);
+  color: var(--status-cancelled-fg);
+}
+
+/* Inline edit / create editor */
+.prompts-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5) var(--space-4);
+}
+
+.prompts-editor-label {
+  font-size: var(--text-2xs);
+  font-weight: 650;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.prompts-editor-textarea {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  resize: none;
+  padding: var(--space-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  tab-size: 2;
+}
+
+.prompts-editor-textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.prompts-editor-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.prompts-editor-size {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+.prompts-editor-size[data-over="true"] {
+  color: var(--status-cancelled-fg);
+  font-weight: 600;
+}
+
+.prompts-editor-error {
+  font-size: var(--text-xs);
+  color: var(--status-cancelled-fg);
+}
+
+/* Delete confirmation */
+.prompts-confirm {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  align-items: flex-start;
+  justify-content: center;
+  padding: 32px;
+}
+
+.prompts-confirm-text {
+  margin: 0;
+  max-width: 440px;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.prompts-confirm-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.prompts-action-error {
+  margin: var(--space-2) var(--space-5) 0;
+}
+
+.prompts-scope-note {
+  flex: none;
+  margin: 0;
+  padding: var(--space-2) var(--space-5) var(--space-3);
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
 }
 
 .prompts-preview-content {

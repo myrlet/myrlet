@@ -11,13 +11,13 @@ import { useCallback, useState } from "react";
 
 import type { TaskStatus } from "../api/types";
 import type { TaskPerspective } from "../model/taskFilters";
-import { ALL_TASKS } from "../model/taskWorkspaces";
+import { ALL_TASKS } from "../model/taskSpaces";
 import type { WorkspaceMode } from "../model/workspaceMode";
 import type { useInspectorPanel } from "./useInspectorPanel";
 
 interface TaskReturnSnapshot {
   readonly taskId: string;
-  readonly workspace: string | null;
+  readonly space: string | null;
   readonly perspective: TaskPerspective;
   readonly statuses: ReadonlySet<TaskStatus>;
   readonly focusWorkerId: string | null;
@@ -28,10 +28,10 @@ export function useWorkspaceNavigation({
   selectedTaskId,
   selectTask,
   inspector,
-  currentWorkspace,
-  workspaceIdByTaskId,
-  changeWorkspace,
-  setWorkspace,
+  currentSpace,
+  spaceIdByTaskId,
+  changeSpace,
+  setSpace,
   clearStatuses,
   setPerspective,
   setStatuses,
@@ -48,10 +48,10 @@ export function useWorkspaceNavigation({
   readonly selectedTaskId: string | null;
   readonly selectTask: (taskId: string | null) => Promise<void>;
   readonly inspector: ReturnType<typeof useInspectorPanel>;
-  readonly currentWorkspace: string | null;
-  readonly workspaceIdByTaskId: ReadonlyMap<string, string>;
-  readonly changeWorkspace: (workspace: string) => void;
-  readonly setWorkspace: (workspace: string) => void;
+  readonly currentSpace: string | null;
+  readonly spaceIdByTaskId: ReadonlyMap<string, string>;
+  readonly changeSpace: (space: string) => void;
+  readonly setSpace: (space: string) => void;
   readonly clearStatuses: () => void;
   readonly setPerspective: (perspective: TaskPerspective) => void;
   readonly setStatuses: (statuses: ReadonlySet<TaskStatus>) => void;
@@ -71,7 +71,7 @@ export function useWorkspaceNavigation({
 
   /**
    * Selecting a Task reveals its detail in the Inspector and never moves the
-   * workspace scope: an operator browsing `All Tasks` keeps that context.
+   * Space scope: an operator browsing `All Tasks` keeps that context.
    */
   const revealTask = useCallback(
     (taskId: string) => {
@@ -88,9 +88,9 @@ export function useWorkspaceNavigation({
    */
   const jumpToTask = useCallback(
     (taskId: string) => {
-      const workspaceId = workspaceIdByTaskId.get(taskId);
-      if (workspaceId !== undefined && currentWorkspace !== ALL_TASKS && workspaceId !== currentWorkspace) {
-        changeWorkspace(workspaceId);
+      const spaceId = spaceIdByTaskId.get(taskId);
+      if (spaceId !== undefined && currentSpace !== ALL_TASKS && spaceId !== currentSpace) {
+        changeSpace(spaceId);
       }
       /* The target may be hidden by any active narrowing. A jump is an explicit
          request to see it, so clear the filter rather than reopening it and
@@ -104,10 +104,10 @@ export function useWorkspaceNavigation({
     },
     [
       clearStatuses,
-      currentWorkspace,
-      workspaceIdByTaskId,
+      currentSpace,
+      spaceIdByTaskId,
       focusWorkerId,
-      changeWorkspace,
+      changeSpace,
       revealTask,
       setPerspective,
       setFocusWorkerId,
@@ -127,7 +127,7 @@ export function useWorkspaceNavigation({
       if (selectedTaskId !== null && taskId !== selectedTaskId) {
         setTaskReturn({
           taskId: selectedTaskId,
-          workspace: currentWorkspace,
+          space: currentSpace,
           perspective,
           statuses,
           focusWorkerId,
@@ -139,7 +139,7 @@ export function useWorkspaceNavigation({
       jumpToTask(taskId);
     },
     [
-      currentWorkspace,
+      currentSpace,
       focusWorkerId,
       selectedTaskId,
       jumpToTask,
@@ -155,7 +155,7 @@ export function useWorkspaceNavigation({
     if (taskReturn === null) return;
     const source = taskReturn;
     setTaskReturn(null);
-    setWorkspace(source.workspace ?? ALL_TASKS);
+    setSpace(source.space ?? ALL_TASKS);
     setPerspective(source.perspective);
     setStatuses(new Set(source.statuses));
     setFocusWorkerId(source.focusWorkerId);
@@ -165,7 +165,7 @@ export function useWorkspaceNavigation({
   }, [
     selectTask,
     inspector.reveal,
-    setWorkspace,
+    setSpace,
     setFocusWorkerId,
     setMode,
     setPerspective,
@@ -178,12 +178,12 @@ export function useWorkspaceNavigation({
       inspector.close();
       clearStatuses();
       setPerspective("all");
-      setWorkspace(ALL_TASKS);
+      setSpace(ALL_TASKS);
       setMode("list");
       setFocusWorkerId(workerId);
       setWorkersOpen(false);
     },
-    [clearStatuses, setWorkspace, setMode, setPerspective, inspector.close, setFocusWorkerId, setWorkersOpen],
+    [clearStatuses, setSpace, setMode, setPerspective, inspector.close, setFocusWorkerId, setWorkersOpen],
   );
 
   const locateTaskInList = useCallback(
@@ -223,7 +223,7 @@ export function useWorkspaceNavigation({
       if (selectedTaskId !== null) {
         setTaskReturn({
           taskId: selectedTaskId,
-          workspace: currentWorkspace,
+          space: currentSpace,
           perspective,
           statuses,
           focusWorkerId,
@@ -233,7 +233,7 @@ export function useWorkspaceNavigation({
       focusWorkerTasks(workerId);
     },
     [
-      currentWorkspace,
+      currentSpace,
       focusWorkerId,
       focusWorkerTasks,
       mode,

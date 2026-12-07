@@ -1,7 +1,7 @@
 /*
  * Dense desktop outline: one scroll container, an in-flow column header, and a
  * direct Task tree instead of repeated cards. Title leads; status, latest
- * Progress, Worker, workspace, and last-write age align on one row.
+ * Progress, Worker, Space, and last-write age align on one row.
  */
 .list-outline {
   display: flex;
@@ -33,16 +33,16 @@
 @media (min-width: 821px) {
   .list-outline {
     --list-core-columns: minmax(0, 3fr) clamp(74px, 6vw, 100px) minmax(136px, 1.65fr) minmax(68px, .95fr);
-    --list-workspace-column: ;
+    --list-space-column: ;
     --list-updated-column: ;
   }
 
-  .list-outline[data-show-workspace="true"] { --list-workspace-column: minmax(68px, .85fr); }
+  .list-outline[data-show-space="true"] { --list-space-column: minmax(68px, .85fr); }
   .list-outline[data-show-updated="true"] { --list-updated-column: minmax(64px, .65fr); }
 
   .list-columns,
   .list-row {
-    grid-template-columns: var(--list-core-columns) var(--list-workspace-column) var(--list-updated-column) 28px;
+    grid-template-columns: var(--list-core-columns) var(--list-space-column) var(--list-updated-column) 28px;
   }
 
   .list-outline[data-tree="false"] .list-leaf-marker { display: none; }
@@ -193,13 +193,13 @@
   overflow: hidden;
 }
 
-.list-cell-workspace,
+.list-cell-space,
 .list-cell-updated {
   min-width: 0;
   overflow: hidden;
 }
 
-.list-workspace-text {
+.list-space-text {
   color: var(--text-secondary);
   font-size: var(--text-xs);
   overflow: hidden;

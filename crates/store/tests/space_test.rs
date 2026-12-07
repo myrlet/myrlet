@@ -1,8 +1,7 @@
 //! Space catalog and Task reference tests over an in-memory Hub.
 
 use myrlet_protocol::{
-    CreateSpaceRequest, PendingTaskUpdate, TaskBundleImportRequest, UpdateSpaceRequest,
-    SpaceId,
+    CreateSpaceRequest, PendingTaskUpdate, SpaceId, TaskBundleImportRequest, UpdateSpaceRequest,
 };
 use myrlet_store::{HubStore, StoreError};
 
@@ -80,10 +79,7 @@ async fn space_catalog_crud_protects_general_and_referenced_entries() {
     let mut task = definition("ops task");
     task.space_id = ops.clone();
     let task_id = submit(&store, "ops-task", task).await;
-    let in_use = store
-        .remove_space(ops.clone(), T0 + 2)
-        .await
-        .unwrap_err();
+    let in_use = store.remove_space(ops.clone(), T0 + 2).await.unwrap_err();
     assert!(matches!(in_use, StoreError::SpaceInUse));
 
     // Finishing the Task does not release the reference: in-use means any Task.
@@ -144,7 +140,7 @@ async fn task_writes_reject_an_unknown_space_reference() {
 }
 
 #[tokio::test]
-async fn a_claim_without_bindings_captures_an_empty_immutable_context() {
+async fn a_claim_without_prompts_captures_an_empty_immutable_context() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let task_id = submit(&store, "plain-task", definition("plain")).await;
@@ -152,8 +148,9 @@ async fn a_claim_without_bindings_captures_an_empty_immutable_context() {
         .claim_task(worker(), claim(&task_id), T0)
         .await
         .unwrap();
-    assert!(claimed.context.prompts.is_empty());
-    assert!(claimed.context.skills.is_empty());
+    assert!(claimed.context.hub_prompt.is_none());
+    assert!(claimed.context.space_prompt.is_none());
+    assert!(claimed.context.worker_prompt.is_none());
     assert_eq!(claimed.context.space_id.as_str(), "general");
 
     let (replay, _) = store

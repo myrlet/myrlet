@@ -125,7 +125,7 @@ async fn verify_cli_https() {
 async fn run_cli(url: &str, home: &Path, ca: Option<&Path>) -> std::process::Output {
     let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_myrlet"));
     command
-        .args(["--json", "tasks", "list"])
+        .args(["--json", "list", "tasks"])
         .env("MYRLET_HOME", home)
         .env("MYRLET_HUB_URL", url)
         .env_remove("MYRLET_ADMIN_TOKEN")

@@ -1,10 +1,12 @@
-//! Hub-managed prompt and skill catalog, scope bindings, and claim snapshots.
+//! Scoped Prompts and the claim snapshot (`context.md`).
+//!
+//! There is at most one Prompt per scope: `hub`, `space:<spaceId>`, or
+//! `worker:<workerId>`. An absent row means the scope has no Prompt; the old named
+//! catalog and its Scope lists no longer exist.
 
-mod bindings;
-mod catalog;
+mod prompt;
 mod snapshot;
 
-pub(crate) use bindings::remove_space_binding;
-pub use bindings::{get_bindings, set_bindings};
-pub use catalog::{get_prompt, get_skill, list_prompts, list_skills, put_prompt, put_skill};
+pub(crate) use prompt::remove_space_prompt;
+pub use prompt::{delete_prompt, get_prompt, list_prompts, put_prompt};
 pub use snapshot::{load_claimed_context, resolve_context_snapshot};

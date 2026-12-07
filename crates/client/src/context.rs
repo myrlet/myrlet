@@ -1,44 +1,47 @@
-//! Prompt/skill catalog and scope binding operations over the native client.
+//! Scoped Prompt management over the native client (`GET|PUT|DELETE /v1/prompts`.
+//!
+//! A Prompt ID is `hub`, `space:<spaceId>`, or `worker:<workerId>`; the client validates it
+//! with the protocol rule before it is interpolated into a path segment.
 
 use myrlet_protocol::{
-    is_context_name, parse_binding_scope, Binding, Prompt, PromptListResponse, PutPromptRequest,
-    PutSkillRequest, SetBindingsRequest, Skill, SkillListResponse,
+    DeletePromptResponse, Prompt, PromptListResponse, PromptScope, PutPromptRequest,
 };
 
 use crate::error::ClientError;
-use crate::ops::{decode_direct, invalid_segment, Client};
+use crate::ops::{decode_direct, Client};
 use crate::wire::encode_json;
 
-fn validate_context_name(name: &str) -> Result<(), ClientError> {
-    if !is_context_name(name) {
-        return Err(invalid_segment());
-    }
-    Ok(())
-}
-
-fn validate_binding_scope(scope: &str) -> Result<(), ClientError> {
-    parse_binding_scope(scope)
-        .map(|_| ())
-        .map_err(|_| invalid_segment())
+/// Reject a malformed Prompt ID before it can reach a URL.
+fn prompt_segment(id: &str) -> Result<String, ClientError> {
+    PromptScope::parse(id)
+        .map(|scope| scope.id())
+        .ok_or_else(|| {
+            ClientError::InvalidArgument(
+                "a Prompt ID must be hub, space:<space-id>, or worker:<worker-id>".to_string(),
+            )
+        })
 }
 
 impl Client {
+    /// Configured Prompts, id-ordered (`GET /v1/prompts`).
     pub async fn list_prompts(&self) -> Result<PromptListResponse, ClientError> {
         decode_direct(&self.get("/v1/prompts").await?)
     }
 
-    pub async fn get_prompt(&self, name: &str) -> Result<Prompt, ClientError> {
-        validate_context_name(name)?;
-        decode_direct(&self.get(&format!("/v1/prompts/{name}")).await?)
+    /// One configured Prompt (`GET /v1/prompts/{id}`).
+    pub async fn get_prompt(&self, id: &str) -> Result<Prompt, ClientError> {
+        let id = prompt_segment(id)?;
+        decode_direct(&self.get(&format!("/v1/prompts/{id}")).await?)
     }
 
+    /// Create or replace one scope's Prompt (`PUT /v1/prompts/{id}`).
     pub async fn put_prompt(
         &self,
-        name: &str,
+        id: &str,
         request: &PutPromptRequest,
     ) -> Result<Prompt, ClientError> {
-        validate_context_name(name)?;
-        let path = format!("/v1/prompts/{name}");
+        let id = prompt_segment(id)?;
+        let path = format!("/v1/prompts/{id}");
         decode_direct(
             &self
                 .exchange("PUT", &path, true, None, Some(encode_json(request)))
@@ -46,45 +49,10 @@ impl Client {
         )
     }
 
-    pub async fn list_skills(&self) -> Result<SkillListResponse, ClientError> {
-        decode_direct(&self.get("/v1/skills").await?)
-    }
-
-    pub async fn get_skill(&self, name: &str) -> Result<Skill, ClientError> {
-        validate_context_name(name)?;
-        decode_direct(&self.get(&format!("/v1/skills/{name}")).await?)
-    }
-
-    pub async fn put_skill(
-        &self,
-        name: &str,
-        request: &PutSkillRequest,
-    ) -> Result<Skill, ClientError> {
-        validate_context_name(name)?;
-        let path = format!("/v1/skills/{name}");
-        decode_direct(
-            &self
-                .exchange("PUT", &path, true, None, Some(encode_json(request)))
-                .await?,
-        )
-    }
-
-    pub async fn get_bindings(&self, scope: &str) -> Result<Binding, ClientError> {
-        validate_binding_scope(scope)?;
-        decode_direct(&self.get(&format!("/v1/bindings/{scope}")).await?)
-    }
-
-    pub async fn set_bindings(
-        &self,
-        scope: &str,
-        request: &SetBindingsRequest,
-    ) -> Result<Binding, ClientError> {
-        validate_binding_scope(scope)?;
-        let path = format!("/v1/bindings/{scope}");
-        decode_direct(
-            &self
-                .exchange("PUT", &path, true, None, Some(encode_json(request)))
-                .await?,
-        )
+    /// Delete one scope's Prompt (`DELETE /v1/prompts/{id}`).
+    pub async fn delete_prompt(&self, id: &str) -> Result<DeletePromptResponse, ClientError> {
+        let id = prompt_segment(id)?;
+        let path = format!("/v1/prompts/{id}");
+        decode_direct(&self.exchange("DELETE", &path, true, None, None).await?)
     }
 }

@@ -6,8 +6,8 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use myrlet_protocol::{
-    CancelState, ExecutorKind, RunRecord, SlotId, TaskDefinition, TaskId, TaskStatus, Usage,
-    WorkerId, SpaceId,
+    CancelState, ExecutorKind, RunRecord, SlotId, SpaceId, TaskDefinition, TaskId, TaskStatus,
+    Usage, WorkerId,
 };
 
 use crate::error::StoreError;

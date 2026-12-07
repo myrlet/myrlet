@@ -5,7 +5,7 @@ use super::*;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use myrlet_protocol::{
-    sha256_hex, SlotId, TaskDefinition, SpaceId, MAX_ARCHIVE_CHUNK_BYTES,
+    sha256_hex, SlotId, SpaceId, TaskDefinition, MAX_ARCHIVE_CHUNK_BYTES,
     MAX_ARCHIVE_COMPRESSED_BYTES, MAX_ARCHIVE_UNCOMPRESSED_BYTES,
 };
 use std::io::Write;

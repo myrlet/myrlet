@@ -9,8 +9,8 @@ This guide covers day-to-day operation of a deployed Myrlet Hub and its Workers:
 Scheduling readiness is a separate fact. A Worker is ready to receive work only when it is online and approved:
 
 ```bash
-myrlet --json workers list
-myrlet --json workers show '<worker-id>'
+myrlet --json list workers
+myrlet --json show worker:<worker-id>
 ```
 
 A pending Worker can be healthy and connected while claiming nothing. A disconnected Worker is not evidence that its running Harness stopped.
@@ -22,12 +22,12 @@ A pending Worker can be healthy and connected while claiming nothing. A disconne
 myrlet --json stats
 
 # Global observation
-myrlet --json tasks list --status queued
-myrlet --json tasks show '<task-id>'
-myrlet --json tasks eligibility '<task-id>'
+myrlet --json list tasks --status queued
+myrlet --json show '<task-id>'
+myrlet --json eligibility '<task-id>'
 
 # Follow invalidations
-myrlet --json events watch
+myrlet --json watch
 ```
 
 `stats` reports online/offline/pending Worker counts, Task counts per status, and the queued backlog (`count`, `oldestQueuedForMs`, `dependencyReady`). `dependencyReady` is only the dependency condition; it ignores connectivity, approval, Slots, and capabilities, so it is not a claimability verdict.
@@ -39,13 +39,13 @@ SSE lines are invalidation hints, not authoritative state. Re-read the Snapshot 
 Admin credentials are per-device and revocable. If the last Admin CLI credential is lost or the Web token is compromised, recover on the Hub host with Hub Local Root over `$MYRLET_HOME/hub/admin.sock` (accepted only from the OS administrator; UID 0 on supported hosts):
 
 ```bash
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local devices list
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local devices approve <request-id>
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local web-token rotate
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local devices revoke-all
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet list devices --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate web-token --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 ```
 
-`devices revoke-all` removes every remote Admin CLI credential, clears the Web Admin Token, and invalidates pending Device Authorization requests; it does not touch Worker credentials. Re-provision remote Admin access afterwards by running `myrlet auth login` and approving over Local Root. In a container, run the same commands as UID 0 inside the Hub container, for example `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet auth local devices revoke-all`. In the all-in-one image the entrypoint's own Admin credential is kept in the root-only `MYRLET_ADMIN_HOME` (`/var/lib/myrlet-operator`), not in the shared data root.
+`revoke --all --local` removes every remote Admin CLI credential, clears the Web Admin Token, and invalidates pending Device Authorization requests; it does not touch Worker credentials. Re-provision remote Admin access afterwards by running `myrlet login` and approving over Local Root. In a container, run the same commands as UID 0 inside the Hub container, for example `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet revoke --all --local`. In the all-in-one image the entrypoint's own Admin credential is kept in the root-only `MYRLET_ADMIN_HOME` (`/var/lib/myrlet-operator`), not in the shared data root.
 
 ## Where the data lives
 
@@ -69,11 +69,11 @@ Hub and Worker log to `stdout`/`stderr` for the supervisor (`systemd`, `launchd`
 
 | Symptom | Check |
 | --- | --- |
-| A freshly paired Worker never claims | Approval is pending. `workers list`, then `workers approve <id>`; confirm the gate policy with `policy show`. |
+| A freshly paired Worker never claims | Approval is pending. `list workers`, then `approve worker:<id>`; confirm the gate policy with `show policy`. |
 | A Worker is offline | Check the Worker process and its Supervisor logs. The Hub marks a Worker offline after the fixed lease TTL of missing frames; missing heartbeats do not prove execution stopped. |
-| A Task stays `held` | `tasks show <id>` lists `blockedBy`. Finish the prerequisite or edit the dependencies. Cancelling a prerequisite does not release dependents. |
-| A Task stays `queued` | `tasks eligibility <id>` reports missing capabilities, online eligible Worker count, and soft-preference matches. Slot count and capabilities are hard constraints; preferences are not. |
-| No Progress or Result | Both files are optional, and Progress is not a liveness signal. Check the Worker-local `stderr.log`, the run record, and `tasks activity <id>`. |
+| A Task stays `held` | `show <task-id>` lists `blockedBy`. Finish the prerequisite or edit the dependencies. Cancelling a prerequisite does not release dependents. |
+| A Task stays `queued` | `eligibility <task-id>` reports missing capabilities, online eligible Worker count, and soft-preference matches. Slot count and capabilities are hard constraints; preferences are not. |
+| No Progress or Result | Both files are optional, and Progress is not a liveness signal. Check the Worker-local `stderr.log`, the run record, and `activity <task-id>`. |
 | `409 StaleWrite` on Worker reports | The Worker is using a superseded connection token. It reconnects and retries with the current token; see [Current connection](../architecture/worker-protocol.md#current-connection). |
 | `409 StaleObservation` | A Progress or Result write carried an older `observedAtMs` than the stored value. The newer value stays; the Worker advances its stamp. |
 | `410 CursorExpired` | The SSE cursor is older than the retained event window. Restart from the current Snapshot `eventCursor`. |

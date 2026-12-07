@@ -130,7 +130,7 @@ fn human_activity_output_neutralizes_untrusted_controls() {
 fn local_reply_prints_the_deliverable_outcome_and_never_implies_confirmation() {
     use myrlet_protocol::{DeliverableOutcome, LocalCommand, LocalReply, TaskId};
 
-    let command = LocalCommand::DeliverableArtifactRemove {
+    let command = LocalCommand::Detach {
         task_id: TaskId::new("task_1"),
         artifact_id: "art_1".into(),
     };

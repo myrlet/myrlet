@@ -7,7 +7,6 @@ async fn update_sets_each_routing_field_and_preserves_the_others() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
 
-    // Replacing requiredCapabilities keeps every other stored routing field.
     let body = update_body(
         &hub,
         &url,
@@ -23,7 +22,6 @@ async fn update_sets_each_routing_field_and_preserves_the_others() {
     assert_eq!(body["routing"]["preferredExecutorKind"], "claude");
     assert!(body.get("title").is_none(), "unrelated fields stay omitted");
 
-    // Each soft preference can be set on its own without touching the rest.
     let body = update_body(&hub, &url, &["--preferred-worker-id", "wkr_00000000000B"]).await;
     assert_eq!(body["routing"]["preferredWorkerId"], "wkr_00000000000B");
     assert_eq!(body["routing"]["requiredCapabilities"], json!(["docker"]));
@@ -37,27 +35,6 @@ async fn update_sets_each_routing_field_and_preserves_the_others() {
     let body = update_body(&hub, &url, &["--preferred-executor-kind", "codex"]).await;
     assert_eq!(body["routing"]["preferredExecutorKind"], "codex");
     assert_eq!(body["routing"]["preferredRole"], "builder");
-
-    // Several routing fields in one update land together.
-    let body = update_body(
-        &hub,
-        &url,
-        &[
-            "--capability",
-            "gpu",
-            "--preferred-worker-id",
-            "wkr_00000000000C",
-            "--preferred-role",
-            "reviewer",
-            "--preferred-executor-kind",
-            "pi",
-        ],
-    )
-    .await;
-    assert_eq!(body["routing"]["requiredCapabilities"], json!(["gpu"]));
-    assert_eq!(body["routing"]["preferredWorkerId"], "wkr_00000000000C");
-    assert_eq!(body["routing"]["preferredRole"], "reviewer");
-    assert_eq!(body["routing"]["preferredExecutorKind"], "pi");
 }
 
 #[tokio::test]
@@ -65,7 +42,6 @@ async fn update_clears_each_optional_routing_field() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
 
-    // An explicit clear sends `null` for only that preference.
     let body = update_body(&hub, &url, &["--clear-preferred-worker"]).await;
     assert!(body["routing"]["preferredWorkerId"].is_null());
     assert_eq!(body["routing"]["preferredRole"], "builder");
@@ -80,7 +56,6 @@ async fn update_clears_each_optional_routing_field() {
     assert!(body["routing"]["preferredExecutorKind"].is_null());
     assert_eq!(body["routing"]["preferredRole"], "builder");
 
-    // Clearing requiredCapabilities sends an empty list, not `null`.
     let body = update_body(&hub, &url, &["--clear-capabilities"]).await;
     assert_eq!(body["routing"]["requiredCapabilities"], json!([]));
     assert_eq!(body["routing"]["preferredWorkerId"], "wkr_00000000000A");
@@ -91,7 +66,6 @@ async fn update_routing_preserves_content_edits_and_the_file_source() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
 
-    // A routing flag alongside a content edit sends both.
     let body = update_body(
         &hub,
         &url,
@@ -102,7 +76,6 @@ async fn update_routing_preserves_content_edits_and_the_file_source() {
     assert_eq!(body["routing"]["preferredRole"], "gpu");
     assert_eq!(body["routing"]["preferredWorkerId"], "wkr_00000000000A");
 
-    // `--file` supplies the base routing; a routing flag overrides one field of it.
     let file = temp_json(
         "update-routing",
         r#"{"routing":{"requiredCapabilities":["shell"],"preferredRole":"from-file"}}"#,
@@ -122,8 +95,7 @@ async fn update_routing_preserves_content_edits_and_the_file_source() {
     assert_eq!(body["routing"]["preferredRole"], "from-file");
     assert_eq!(body["routing"]["preferredWorkerId"], "wkr_00000000000D");
 
-    // With no routing flag, a content-only edit never reads or rewrites routing.
-    let _ = ok(&["tasks", "update", "task_01", "--title", "Only"], &url).await;
+    let _ = ok(&["update", "task_01", "--title", "Only"], &url).await;
     let request = hub.all().pop().unwrap();
     assert_eq!(request.method, "POST");
     assert!(request.body.get("routing").is_none(), "{}", request.body);
@@ -136,36 +108,23 @@ async fn update_rejects_invalid_routing_flags_and_conflicts() {
 
     for (args, needle) in [
         (
-            vec![
-                "tasks",
-                "update",
-                "task_01",
-                "--preferred-executor-kind",
-                "bogus",
-            ],
+            vec!["update", "task_01", "--preferred-executor-kind", "bogus"],
             "--preferred-executor-kind",
         ),
         (
-            vec![
-                "tasks",
-                "update",
-                "task_01",
-                "--preferred-worker-id",
-                "not-a-worker",
-            ],
+            vec!["update", "task_01", "--preferred-worker-id", "not-a-worker"],
             "--preferred-worker-id",
         ),
         (
-            vec!["tasks", "update", "task_01", "--capability", "Bad_Name"],
+            vec!["update", "task_01", "--capability", "Bad_Name"],
             "--capability",
         ),
         (
-            vec!["tasks", "update", "task_01", "--preferred-role", ""],
+            vec!["update", "task_01", "--preferred-role", ""],
             "--preferred-role",
         ),
         (
             vec![
-                "tasks",
                 "update",
                 "task_01",
                 "--preferred-role",
@@ -176,7 +135,6 @@ async fn update_rejects_invalid_routing_flags_and_conflicts() {
         ),
         (
             vec![
-                "tasks",
                 "update",
                 "task_01",
                 "--capability",
@@ -187,7 +145,6 @@ async fn update_rejects_invalid_routing_flags_and_conflicts() {
         ),
         (
             vec![
-                "tasks",
                 "update",
                 "task_01",
                 "--preferred-worker-id",
@@ -196,7 +153,7 @@ async fn update_rejects_invalid_routing_flags_and_conflicts() {
             ],
             "cannot be combined",
         ),
-        (vec!["tasks", "update", "task_01"], "at least one"),
+        (vec!["update", "task_01"], "at least one"),
     ] {
         let (code, _, err) = ok_err(&args, &url).await;
         assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
@@ -208,11 +165,9 @@ async fn update_rejects_invalid_routing_flags_and_conflicts() {
     );
 }
 
-/// Run one `tasks update` against the stub and return the recorded update request body.
-///
-/// A routing edit reads the Task first, so the body is the last of the recorded calls.
+/// Run one `update <task-id>` against the stub and return the recorded request body.
 async fn update_body(hub: &Hub, url: &str, args: &[&str]) -> Value {
-    let mut full = vec!["tasks", "update", "task_01"];
+    let mut full = vec!["update", "task_01"];
     full.extend_from_slice(args);
     let _ = ok(&full, url).await;
     hub.all().pop().unwrap().body

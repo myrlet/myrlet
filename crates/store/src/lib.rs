@@ -63,14 +63,14 @@ pub mod result;
 mod schema;
 pub mod scoped;
 pub mod settings;
+pub mod space;
+pub mod space_api;
 pub mod stats;
 pub mod task_row;
 pub mod tasks;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod workers;
-pub mod space;
-pub mod space_api;
 
 pub use admin::AuthenticatedAdmin;
 pub use api_tasks::RetentionSweep;

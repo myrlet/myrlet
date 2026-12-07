@@ -46,9 +46,9 @@ export function AtlasEmptyBoard({
         </>
       ) : (
         <>
-          <span className="pane-empty-title">No Tasks in this workspace</span>
+          <span className="pane-empty-title">No Tasks in this Space</span>
           <span>
-            Choose another workspace, or submit Tasks from the Myrlet CLI or an
+            Choose another Space, or submit Tasks from the Myrlet CLI or an
             enrolled agent.
           </span>
         </>

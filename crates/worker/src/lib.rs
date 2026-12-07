@@ -17,8 +17,8 @@ pub use adapter::harness::{HarnessCliAdapter, HarnessKind};
 pub use adapter::process::ProcessAdapter;
 pub use adapter::runner::ProcessRunner;
 pub use adapter::{
-    build_startup_prompt, AdapterError, ExecutorAdapter, HandlingEnded, SpawnSpec,
-    StartupPromptError, SubmitRequest, EXIT_CHANNEL_CAPACITY, MAX_STARTUP_PROMPT_BYTES,
+    build_startup_prompt, AdapterError, ExecutorAdapter, HandlingEnded, SpawnSpec, SubmitRequest,
+    EXIT_CHANNEL_CAPACITY,
 };
 pub use archive::{chunk_at, compress_events, CompressedArchive};
 pub use deliverable::{stage_artifact, StagedArtifact, StagingError};

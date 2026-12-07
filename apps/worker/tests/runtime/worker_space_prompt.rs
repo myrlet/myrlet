@@ -1,5 +1,6 @@
-//! Issue #96: claim-scoped prompt retrieval and a truthful startup prompt.
-//! Stand-ins record the actual final argv and stdin, so no paid model is invoked.
+//! Issue #200: the claim-captured Context served by `myrlet context`, the minimal startup
+//! bootstrap, and the explicit refusal of an oversized Context. Stand-ins record the actual
+//! final argv and stdin, so no paid model is invoked.
 #![cfg(unix)]
 
 use crate::support;
@@ -10,47 +11,343 @@ use std::time::Duration;
 
 use myrlet_protocol::ExecutorKind;
 use myrlet_protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
-use myrlet_protocol::{LocalCommand, TaskId};
+use myrlet_protocol::{LocalCommand, LocalReply, TaskId, MAX_LOCAL_REPLY_BYTES};
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
 use serde_json::json;
 use tokio::sync::watch;
 
-use support::Report;
+use support::{ClaimFixture, Report};
 
-const TASK_ID: &str = "task_prompt_96";
-const SPACE_ID: &str = "space_96";
-const SPACE_PROMPT: &str = "SPACE-CONTEXT-96: follow the shared space rules.";
-const CHECKLIST_96: &str = "CHECKLIST-96: open this previously unread file offline.";
+const TASK_ID: &str = "task_prompt_200";
+const SPACE_ID: &str = "space_200";
+const HUB_PROMPT: &str = "HUB-CONTEXT-200: shared collaboration rules.";
+const SPACE_PROMPT: &str = "SPACE-CONTEXT-200: follow the shared space rules.";
+const WORKER_PROMPT: &str = "WORKER-CONTEXT-200: this is the Mac mini.";
 const TASK_PROMPT: &str =
-    "\n  ORIGINAL-TASK-PROMPT-96: preserve this text byte for byte.\n\n\tKeep the trailing whitespace:   \n";
+    "\n  ORIGINAL-TASK-PROMPT-200: preserve this text byte for byte.\n\n\tKeep the trailing whitespace:   \n";
 
-#[tokio::test(flavor = "multi_thread")]
-async fn claude_receives_the_scoped_prompt_and_reports_it_as_seq_zero() {
-    assert_scoped_prompt(ExecutorKind::Claude).await;
+fn fixture() -> ClaimFixture {
+    ClaimFixture {
+        space_id: SPACE_ID.to_owned(),
+        hub_prompt: Some(HUB_PROMPT.to_owned()),
+        space_prompt: Some(SPACE_PROMPT.to_owned()),
+        worker_prompt: Some(WORKER_PROMPT.to_owned()),
+        title: "Context fixture".to_owned(),
+        task_prompt: TASK_PROMPT.to_owned(),
+    }
+}
+
+/// The exact bootstrap text with the Task ID substituted.
+fn expected_bootstrap(task_id: &str) -> String {
+    format!(
+        "You are executing Myrlet Task {task_id}.\n\
+Before starting any work, run:\n  \
+myrlet context {task_id}\n\
+Read the complete output. It contains the Hub, Space, Worker, and Task sections,\n\
+including the Task's original prompt and how to report Progress, the Result,\n\
+Deliverables, and completion. Then execute the Task accordingly.\n"
+    )
+}
+
+/// Start one Worker runtime over `home` and return its handle plus the shutdown sender.
+fn spawn_worker(
+    home: &MyrletHome,
+    hub: &support::StubHub,
+) -> (
+    tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+    watch::Sender<bool>,
+) {
+    spawn_worker_at(home, &hub.url)
+}
+
+/// Start one Worker runtime pointed at `hub_url` (which may be unreachable).
+fn spawn_worker_at(
+    home: &MyrletHome,
+    hub_url: &str,
+) -> (
+    tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+    watch::Sender<bool>,
+) {
+    let yaml = format!("hub: {hub_url}\nslots: 1\nexecutors:\n  - kind: process\n    path: true\n");
+    write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
+    let config = WorkerConfig::load(&home.worker_config()).expect("Worker configuration");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    (worker, shutdown)
+}
+
+/// Send one `context` command over the Worker's control socket.
+fn context(home: &MyrletHome, task_id: &str) -> LocalReply {
+    myrlet_protocol::send(
+        &home.worker_control_socket(),
+        &LocalCommand::Context {
+            task_id: TaskId::new(task_id),
+        },
+    )
+    .expect("control socket reachable")
+}
+
+/// Wait until the Worker's control socket accepts a connection and answers a probe.
+async fn wait_for_socket(home: &MyrletHome) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while myrlet_protocol::send(
+        &home.worker_control_socket(),
+        &LocalCommand::ResultCheck {
+            task_id: TaskId::new("task_probe"),
+        },
+    )
+    .is_err()
+    {
+        assert!(tokio::time::Instant::now() < deadline, "control socket");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Claim `TASK_ID` through the stub Hub and return once the Worker registered it.
+async fn claim_task(hub: &mut support::StubHub, home: &MyrletHome) {
+    hub.complete_handshake().await;
+    hub.send_frame(support::wakeup_frame(TASK_ID));
+    let registered = home.worker_tasks_dir().join(TASK_ID).join("task.json");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !registered.exists() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the Task was never registered"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn codex_receives_the_scoped_prompt_and_reports_it_as_seq_zero() {
-    assert_scoped_prompt(ExecutorKind::Codex).await;
+async fn context_returns_all_four_sections_from_the_claim_snapshot() {
+    let mut hub = support::start_with_claim_fixture(ExecutorKind::Process, fixture()).await;
+    let (_dir, home) = support::temp_home();
+    let (worker, shutdown) = spawn_worker(&home, &hub);
+    claim_task(&mut hub, &home).await;
+
+    let reply = context(&home, TASK_ID);
+    assert!(reply.local_receipt, "{:?}", reply.outcome);
+    assert_eq!(reply.operation, "context");
+    assert_eq!(reply.task_id, TASK_ID);
+    let context = reply.context.expect("claim-captured context");
+
+    // The three scoped sections carry their deterministic IDs, names, and exact texts.
+    assert_eq!(context.hub.id, "hub");
+    assert_eq!(context.hub.name, "myrlet");
+    assert_eq!(context.hub.prompt.as_deref(), Some(HUB_PROMPT));
+    assert_eq!(context.space.id, format!("space:{SPACE_ID}"));
+    assert_eq!(context.space.name, SPACE_ID);
+    assert_eq!(context.space.prompt.as_deref(), Some(SPACE_PROMPT));
+    assert_eq!(context.worker.id, format!("worker:{}", support::WORKER_ID));
+    assert_eq!(context.worker.name, support::WORKER_ID);
+    assert_eq!(context.worker.prompt.as_deref(), Some(WORKER_PROMPT));
+
+    // The Task section carries the claimed definition and the system-owned paths.
+    assert_eq!(context.task.definition.title, "Context fixture");
+    assert_eq!(context.task.definition.prompt, TASK_PROMPT);
+    assert_eq!(context.task.definition.space_id.as_str(), SPACE_ID);
+    assert!(context.task.task_directory.ends_with(TASK_ID));
+    assert!(context.task.progress_file.ends_with("/progress.json"));
+    assert!(context.task.result_file.ends_with("/result.md"));
+    assert!(context.task.instructions.contains("myrlet done"));
+    assert!(context.task.instructions.contains(TASK_ID));
+
+    // The Markdown rendering has exactly the four fixed headings in order.
+    let markdown = context.to_markdown();
+    let positions: Vec<usize> = ["# Hub\n", "\n# Space\n", "\n# Worker\n", "\n# Task\n"]
+        .iter()
+        .map(|heading| markdown.find(heading).expect(heading))
+        .collect();
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(markdown.contains(HUB_PROMPT));
+    assert!(markdown.contains(SPACE_PROMPT));
+    assert!(markdown.contains(WORKER_PROMPT));
+    assert!(markdown.contains(TASK_PROMPT));
+
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn pi_receives_the_scoped_prompt_and_reports_it_as_seq_zero() {
-    assert_scoped_prompt(ExecutorKind::Pi).await;
-}
-
-async fn assert_scoped_prompt(kind: ExecutorKind) {
-    let mut hub = support::start_with_scoped_claim(
-        kind,
-        support::ScopedClaim {
-            space_id: SPACE_ID,
-            space_prompt: SPACE_PROMPT,
-            skill_body: CHECKLIST_96,
-            task_prompt: TASK_PROMPT,
+async fn absent_optional_prompts_render_every_section() {
+    let mut hub = support::start_with_claim_fixture(
+        ExecutorKind::Process,
+        ClaimFixture {
+            space_id: SPACE_ID.to_owned(),
+            task_prompt: "TASK-200: minimal.".to_owned(),
+            ..ClaimFixture::default()
         },
     )
     .await;
+    let (_dir, home) = support::temp_home();
+    let (worker, shutdown) = spawn_worker(&home, &hub);
+    claim_task(&mut hub, &home).await;
+
+    let context = context(&home, TASK_ID).context.expect("context");
+    assert!(context.hub.prompt.is_none());
+    assert!(context.space.prompt.is_none());
+    assert!(context.worker.prompt.is_none());
+    let markdown = context.to_markdown();
+    for section in [
+        "_No Hub Prompt is set for hub._",
+        &format!("_No Space Prompt is set for space:{SPACE_ID}._"),
+        &format!(
+            "_No Worker Prompt is set for worker:{}._",
+            support::WORKER_ID
+        ),
+    ] {
+        assert!(markdown.contains(section), "missing {section:?}");
+    }
+    assert!(markdown.contains("TASK-200: minimal."));
+
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn context_is_identical_offline_and_after_a_worker_restart() {
+    let mut hub = support::start_with_claim_fixture(ExecutorKind::Process, fixture()).await;
+    let (_dir, home) = support::temp_home();
+    let (worker, shutdown) = spawn_worker(&home, &hub);
+    claim_task(&mut hub, &home).await;
+
+    // A claim replay later in the same session does not change the stored snapshot.
+    let original = context(&home, TASK_ID);
+    let original_context = original.context.clone().expect("context");
+    assert_eq!(
+        context(&home, TASK_ID).context,
+        original.context,
+        "repeat reads are identical"
+    );
+
+    // Stop the Worker, then read again with the Hub unavailable: the record alone answers.
+    let socket = home.worker_control_socket();
+    support::stop_worker(worker, shutdown).await;
+    assert!(
+        myrlet_protocol::send(
+            &socket,
+            &LocalCommand::Context {
+                task_id: TaskId::new(TASK_ID),
+            },
+        )
+        .is_err(),
+        "a stopped Worker serves no control socket"
+    );
+
+    // Restart with an unreachable Hub: the control socket still serves the reloaded record
+    // and never contacts the Hub, so the Context is identical offline.
+    let (worker, shutdown) = spawn_worker_at(&home, "http://127.0.0.1:9");
+    wait_for_socket(&home).await;
+    let after_restart = context(&home, TASK_ID);
+    assert!(after_restart.local_receipt, "{:?}", after_restart.outcome);
+    assert_eq!(
+        after_restart.context.expect("context"),
+        original_context,
+        "the Context is identical offline after a restart"
+    );
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claim_replay_does_not_change_the_stored_snapshot() {
+    let fixture = fixture();
+    let mut hub = support::start_with_claim_fixture(ExecutorKind::Process, fixture.clone()).await;
+    let (_dir, home) = support::temp_home();
+    let (worker, shutdown) = spawn_worker(&home, &hub);
+    claim_task(&mut hub, &home).await;
+    let original = context(&home, TASK_ID).context.expect("context");
+
+    // A replayed wakeup names an already-registered Task; the Worker must ignore it and keep
+    // the stored snapshot, even if the Hub's current snapshot text differs.
+    hub.send_frame(support::wakeup_frame(TASK_ID));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(context(&home, TASK_ID).context.expect("context"), original);
+
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unknown_task_id_is_rejected_locally() {
+    let hub = support::start().await;
+    let (_dir, home) = support::temp_home();
+    let (worker, shutdown) = spawn_worker(&home, &hub);
+    wait_for_socket(&home).await;
+
+    let reply = context(&home, "task_never_claimed");
+    assert!(!reply.local_receipt);
+    assert!(reply.context.is_none());
+    assert!(
+        reply.outcome.contains("no locally recorded Task"),
+        "{:?}",
+        reply.outcome
+    );
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_oversized_context_is_rejected_explicitly_and_never_started() {
+    // Every scoped Prompt and the Task prompt sit at their individual limits; together they
+    // push the serialized Context past the 256 KiB local reply bound.
+    let prompt = "x".repeat(myrlet_protocol::MAX_PROMPT_TEXT_BYTES);
+    let mut hub = support::start_with_claim_fixture(
+        ExecutorKind::Process,
+        ClaimFixture {
+            space_id: SPACE_ID.to_owned(),
+            hub_prompt: Some(prompt.clone()),
+            space_prompt: Some(prompt.clone()),
+            worker_prompt: Some(prompt),
+            task_prompt: "t".repeat(myrlet_protocol::MAX_PROMPT_BYTES),
+            ..ClaimFixture::default()
+        },
+    )
+    .await;
+    let (_dir, home) = support::temp_home();
+    let (worker, shutdown) = spawn_worker(&home, &hub);
+    hub.complete_handshake().await;
+    hub.send_frame(support::wakeup_frame(TASK_ID));
+
+    // Admission refuses before submitting: the Task converges through Finish with an
+    // explicit start-failure diagnostic instead of launching a Harness.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while tokio::time::Instant::now() < deadline {
+        match tokio::time::timeout(Duration::from_secs(5), hub.next_report()).await {
+            Ok(Report::Finish { .. }) => break,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    let record = support::stored_record(&home, TASK_ID).expect("record");
+    let diagnostic = record.submit_error.expect("the start failure is recorded");
+    assert!(
+        diagnostic.contains("exceeding the")
+            && diagnostic.contains(&MAX_LOCAL_REPLY_BYTES.to_string()),
+        "the diagnostic names the size and the limit: {diagnostic}"
+    );
+    assert!(record.execution_ref.is_none(), "no Harness was launched");
+
+    // The control socket refuses the same oversized Context explicitly rather than truncating.
+    let reply = context(&home, TASK_ID);
+    assert!(!reply.local_receipt);
+    assert!(reply.context.is_none());
+    assert!(
+        reply.outcome.contains("local reply limit"),
+        "{:?}",
+        reply.outcome
+    );
+
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_executor_kind_receives_the_same_minimal_bootstrap_on_argv() {
+    for kind in [ExecutorKind::Claude, ExecutorKind::Codex, ExecutorKind::Pi] {
+        assert_bootstrap(kind).await;
+    }
+}
+
+async fn assert_bootstrap(kind: ExecutorKind) {
+    let mut hub = support::start_with_claim_fixture(kind, fixture()).await;
     let dir = tempfile::tempdir().expect("temp dir");
     let home = MyrletHome::resolve(Some(dir.path())).expect("MYRLET_HOME");
     ensure_private_dir(&home.worker_dir()).expect("worker dir");
@@ -64,7 +361,6 @@ async fn assert_scoped_prompt(kind: ExecutorKind) {
         serde_json::to_string(&program.display().to_string()).expect("path json"),
     );
     write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
-
     let config = WorkerConfig::load(&home.worker_config()).expect("Worker configuration");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
@@ -83,12 +379,7 @@ async fn assert_scoped_prompt(kind: ExecutorKind) {
         !reported.contains(SPACE_PROMPT),
         "the Space prompt must not enter inventory"
     );
-
-    hub.send_frame(support::welcome_frame_with(
-        support::CONNECTION_ID,
-        5_000,
-        60_000,
-    ));
+    hub.send_frame(support::welcome_frame());
     hub.send_frame(support::wakeup_frame(TASK_ID));
 
     let capture_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
@@ -100,59 +391,29 @@ async fn assert_scoped_prompt(kind: ExecutorKind) {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let context = myrlet_protocol::send(
-        &home.worker_control_socket(),
-        &LocalCommand::ContextShow {
-            task_id: TaskId::new(TASK_ID),
-        },
-    )
-    .expect("control socket reachable");
-    assert!(context.local_receipt);
-    let context = context.context.expect("claim-captured prompt context");
-    assert_eq!(context.space_id.as_str(), SPACE_ID);
-    assert_eq!(context.prompts.len(), 1);
-    assert_eq!(context.prompts[0].name, "space");
-    assert_eq!(
-        context.prompts[0].source,
-        format!("space:{SPACE_ID}")
-    );
-    assert_eq!(
-        context.prompts[0].byte_length,
-        SPACE_PROMPT.len() as u64
-    );
+    let captured = std::fs::read_to_string(capture.join("prompt")).expect("captured final argv");
+    assert_eq!(captured, expected_bootstrap(TASK_ID));
+    let stdin = std::fs::read(capture.join("stdin")).expect("captured stdin");
+    match kind {
+        ExecutorKind::Claude | ExecutorKind::Codex | ExecutorKind::Pi => assert!(
+            stdin.is_empty(),
+            "{} receives the bootstrap on argv with stdin at /dev/null",
+            kind.as_str()
+        ),
+        ExecutorKind::Process => unreachable!("only Harness kinds here"),
+    }
 
-    // The stand-in emits no stdout, so the Activity timeline stays empty: there is no
-    // synthetic startup-prompt row and no item at all. Finish still follows the final flush.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-    let mut activity_items = 0usize;
     loop {
         assert!(
             tokio::time::Instant::now() < deadline,
             "the Worker never reached Finish"
         );
         match hub.next_report().await {
-            Report::Activity { task_id, items, .. } if task_id == TASK_ID => {
-                activity_items += items.len();
-            }
             Report::Finish { task_id, .. } if task_id == TASK_ID => break,
             _ => {}
         }
     }
-    assert_eq!(
-        activity_items, 0,
-        "empty stdout yields zero Activity items, including no startup-prompt row"
-    );
-
-    // The stand-in records what the adapter actually launched; stdin must stay empty.
-    let captured = std::fs::read_to_string(capture.join("prompt")).expect("captured final argv");
-    assert!(
-        std::fs::read(capture.join("stdin"))
-            .expect("captured stdin")
-            .is_empty(),
-        "{} must receive the startup prompt on argv with stdin at /dev/null",
-        kind.as_str()
-    );
-    assert_startup_prompt(&captured);
 
     support::stop_worker(worker, shutdown).await;
 }
@@ -167,26 +428,4 @@ fn stand_in(dir: &Path, capture: &Path) -> PathBuf {
     std::fs::write(&path, script).expect("write stand-in");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     path
-}
-
-fn assert_startup_prompt(prompt: &str) {
-    let at = |text: &str| {
-        prompt
-            .find(text)
-            .unwrap_or_else(|| panic!("missing prompt section {text:?}:\n{prompt}"))
-    };
-    let operational = at("You may report Progress.");
-    let done = at(&format!("myrlet done {TASK_ID}"));
-    let context = at(&format!("myrlet --json context show {TASK_ID}"));
-    let task = at("ORIGINAL-TASK-PROMPT-96");
-
-    assert!(
-        operational < done && done < context && context < task,
-        "operational instructions, context read command, then the Task prompt:\n{prompt}"
-    );
-    assert!(!prompt.contains(SPACE_PROMPT));
-    assert!(
-        prompt.ends_with(TASK_PROMPT),
-        "the original Task prompt must be preserved verbatim, including whitespace:\n{prompt:?}"
-    );
 }

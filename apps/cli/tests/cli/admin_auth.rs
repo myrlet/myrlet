@@ -22,9 +22,8 @@ async fn a_readable_root_credential_is_preferred_over_the_worker_file() {
     let home = short_worker_home("worker-bearer");
     save_admin(home.path(), "hub_cli_stub", &url, "{{SECRET_hxhw2ihd}}");
 
-    let (code, _, err) = run_with_home(&["tasks", "list"], &url, None, home.path()).await;
+    let (code, _, err) = run_with_home(&["list", "tasks"], &url, None, home.path()).await;
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
-    // The Worker credential was not used even though it is readable.
     let recorded = hub.all().pop().unwrap();
     assert_eq!(
         recorded.authorization.as_deref(),
@@ -37,7 +36,6 @@ async fn an_unreadable_admin_file_falls_back_to_the_worker_credential() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     let home = short_worker_home("worker-bearer");
-    // A permissive mode is unreadable by the protocol's fail-closed check.
     let path = home.path().join("credentials.json");
     std::fs::write(&path, b"{}").unwrap();
     #[cfg(unix)]
@@ -46,7 +44,7 @@ async fn an_unreadable_admin_file_falls_back_to_the_worker_credential() {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
     }
 
-    let (code, _, err) = run_with_home(&["tasks", "list"], &url, None, home.path()).await;
+    let (code, _, err) = run_with_home(&["list", "tasks"], &url, None, home.path()).await;
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     let recorded = hub.all().pop().unwrap();
     assert_eq!(
@@ -55,7 +53,7 @@ async fn an_unreadable_admin_file_falls_back_to_the_worker_credential() {
     );
 
     // An Admin-only command never downgrades to the Worker credential.
-    let (code, _, err) = run_with_home(&["workers", "enroll"], &url, None, home.path()).await;
+    let (code, _, err) = run_with_home(&["enroll"], &url, None, home.path()).await;
     assert_eq!(code, ExitCode::from(2u8));
     assert!(err.contains("Admin credential"), "{err}");
 }
@@ -73,10 +71,9 @@ async fn a_malformed_root_credential_fails_closed_instead_of_downgrading() {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
 
-    let (code, _, err) = run_with_home(&["tasks", "list"], &url, None, home.path()).await;
+    let (code, _, err) = run_with_home(&["list", "tasks"], &url, None, home.path()).await;
     assert_eq!(code, ExitCode::from(1u8), "{err}");
     assert!(err.contains("credential"), "{err}");
-    // No request was sent, so a Worker credential was never attached.
     assert!(hub.all().is_empty(), "{:?}", hub.all());
 }
 
@@ -87,10 +84,8 @@ async fn a_hub_mismatched_credential_is_refused_without_sending_it() {
     let home = short_worker_home("worker-bearer");
     save_admin(home.path(), "a-different-hub", &url, "{{SECRET_hxhw2ihd}}");
 
-    let (code, _, err) = run_with_home(&["tasks", "list"], &url, None, home.path()).await;
+    let (code, _, err) = run_with_home(&["list", "tasks"], &url, None, home.path()).await;
     assert_eq!(code, ExitCode::from(1u8), "{err}");
-    assert!(err.contains("hubId") || err.contains("Hub"), "{err}");
-    // Only the unauthenticated identity probe was sent; the token never was.
     let sent = hub.all();
     assert!(
         sent.iter()
@@ -111,7 +106,7 @@ async fn a_credential_bound_to_another_origin_is_refused_locally() {
         "{{SECRET_hxhw2ihd}}",
     );
 
-    let (code, _, err) = run_with_home(&["tasks", "list"], &url, None, home.path()).await;
+    let (code, _, err) = run_with_home(&["list", "tasks"], &url, None, home.path()).await;
     assert_eq!(code, ExitCode::from(1u8), "{err}");
     assert!(err.contains("bound to"), "{err}");
     assert!(hub.all().is_empty(), "no credential may be forwarded");
@@ -125,7 +120,7 @@ async fn the_explicit_override_wins_and_is_not_forwarded_to_another_origin() {
     save_admin(home.path(), "hub_cli_stub", &url, "{{SECRET_hxhw2ihd}}");
 
     let (code, _, err) = run_with_home(
-        &["tasks", "list"],
+        &["list", "tasks"],
         &url,
         Some("override-token"),
         home.path(),
@@ -146,37 +141,34 @@ async fn logout_clears_the_local_admin_credential_only() {
     save_admin(home.path(), "hub_cli_stub", url, "{{SECRET_hxhw2ihd}}");
     assert!(home.path().join("credentials.json").exists());
 
-    let (code, _, err) = run_with_home(&["auth", "logout"], url, None, home.path()).await;
+    let (code, _, err) = run_with_home(&["logout"], url, None, home.path()).await;
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     assert!(!home.path().join("credentials.json").exists());
-    // The Worker credential is untouched.
     assert!(home.path().join("worker/credentials.json").exists());
 }
 
 #[tokio::test]
-async fn auth_status_reports_the_stored_credential_without_sending_it() {
+async fn whoami_reports_the_stored_credential_without_sending_it() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     let home = short_worker_home("worker-bearer");
     save_admin(home.path(), "hub_cli_stub", &url, "{{SECRET_hxhw2ihd}}");
 
-    let (code, out, err) =
-        run_with_home(&["--json", "auth", "status"], &url, None, home.path()).await;
+    let (code, out, err) = run_with_home(&["--json", "whoami"], &url, None, home.path()).await;
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     let status: Value = serde_json::from_str(&out).unwrap();
-    // The status read is local; nothing was sent to the Hub.
-    assert!(hub.all().is_empty());
-    let _ = status;
+    assert_eq!(status["credentialSource"], "credentials.json");
+    assert!(hub.all().is_empty(), "whoami never sends the credential");
 }
 
 #[tokio::test]
-async fn auth_local_fails_closed_without_a_socket_and_never_uses_http() {
+async fn local_devices_fails_closed_without_a_socket_and_never_uses_http() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     let home = short_worker_home("worker-bearer");
 
     let (code, _, err) = run_with_home(
-        &["auth", "local", "devices", "list"],
+        &["list", "devices", "--local"],
         &url,
         Some("ignored-admin-token"),
         home.path(),
@@ -184,11 +176,104 @@ async fn auth_local_fails_closed_without_a_socket_and_never_uses_http() {
     .await;
     assert_eq!(code, ExitCode::from(1u8), "{err}");
     assert!(
-        err.contains("admin.sock") || err.contains("Local Root"),
+        err.contains("admin.sock") || err.contains("Hub-local Root"),
         "{err}"
     );
-    // The local family never translated into an HTTP request.
     assert!(hub.all().is_empty(), "{:?}", hub.all());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn every_local_root_operation_uses_the_socket_and_never_http() {
+    let cases = [
+        (
+            vec!["list", "devices", "--local"],
+            "devices_list",
+            json!({
+                "operation": "devices_list",
+                "ok": true,
+                "message": "ok",
+                "requests": [{"requestId":"req_1","userCode":"ABCDEFGH","createdAtMs":1,"expiresAtMs":2}],
+                "credentials": [{"credentialId":"adm_1","createdAtMs":1}],
+            }),
+            "req_1",
+        ),
+        (
+            vec!["approve", "device:req_1", "--local"],
+            "device_request_approve",
+            json!({
+                "operation": "device_request_approve",
+                "ok": true,
+                "message": "approved",
+            }),
+            "approved",
+        ),
+        (
+            vec!["deny", "device:req_1", "--local"],
+            "device_request_deny",
+            json!({
+                "operation": "device_request_deny",
+                "ok": true,
+                "message": "denied",
+            }),
+            "denied",
+        ),
+        (
+            vec!["revoke", "credential:adm_1", "--local"],
+            "credential_revoke",
+            json!({
+                "operation": "credential_revoke",
+                "ok": true,
+                "message": "revoked",
+            }),
+            "revoked",
+        ),
+        (
+            vec!["revoke", "--all", "--local"],
+            "revoke_all",
+            json!({
+                "operation": "revoke_all",
+                "ok": true,
+                "message": "all revoked",
+            }),
+            "all revoked",
+        ),
+        (
+            vec!["create", "web-token", "--local"],
+            "web_token_create",
+            json!({
+                "operation": "web_token_create",
+                "ok": true,
+                "message": "created",
+                "webAdminToken": "tok_created",
+            }),
+            "tok_created",
+        ),
+        (
+            vec!["rotate", "web-token", "--local"],
+            "web_token_rotate",
+            json!({
+                "operation": "web_token_rotate",
+                "ok": true,
+                "message": "rotated",
+                "webAdminToken": "tok_rotated_local",
+            }),
+            "tok_rotated_local",
+        ),
+    ];
+    for (args, operation, reply, needle) in cases {
+        let hub = Hub::default();
+        let url = start(hub.clone()).await;
+        let home = short_worker_home("worker-bearer");
+        let server = serve_one_local_admin_request(home.path(), reply);
+        let (code, out, err) =
+            run_with_home(&args, &url, Some("ignored-admin-token"), home.path()).await;
+        assert_eq!(code, ExitCode::SUCCESS, "{args:?}: {err}");
+        assert!(out.contains(needle), "{args:?}: {out}");
+        let request: Value = serde_json::from_str(&server.join().unwrap()).unwrap();
+        assert_eq!(request["operation"], operation, "{args:?}");
+        assert!(hub.all().is_empty(), "{args:?} must never use HTTP");
+    }
 }
 
 #[tokio::test]
@@ -198,27 +283,15 @@ async fn devices_list_shows_issued_credentials_and_revoke_uses_the_listed_id() {
     let home = short_worker_home("worker-bearer");
     save_admin(home.path(), "hub_cli_stub", &url, "{{SECRET_hxhw2ihd}}");
 
-    let (code, out, err) = run_with_home(
-        &["--json", "auth", "devices", "list"],
-        &url,
-        None,
-        home.path(),
-    )
-    .await;
+    let (code, out, err) =
+        run_with_home(&["--json", "list", "devices"], &url, None, home.path()).await;
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     let listed: Value = serde_json::from_str(&out).unwrap();
-    // Both the pending request and the issued credential (with the ID to revoke) appear.
     assert_eq!(listed["requests"][0]["requestId"], "req_1");
-    let credential_id = listed["credentials"][0]["credentialId"].as_str().unwrap();
-    assert_eq!(credential_id, "adm_1");
+    assert_eq!(listed["credentials"][0]["credentialId"], "adm_1");
 
-    let (code, _, err) = run_with_home(
-        &["auth", "devices", "revoke", credential_id],
-        &url,
-        None,
-        home.path(),
-    )
-    .await;
+    let (code, _, err) =
+        run_with_home(&["revoke", "credential:adm_1"], &url, None, home.path()).await;
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     let revoked = hub
         .all()

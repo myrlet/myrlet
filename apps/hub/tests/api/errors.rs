@@ -131,10 +131,7 @@ async fn malformed_path_ids_are_rejected_before_lookup() {
     let space = hub.get_admin("/v1/spaces/bad%20id").await;
     assert_eq!(space.0, 400, "{}", space.1);
     assert_eq!(space.1["param"], "spaceId");
-    assert!(space.1["hint"]
-        .as_str()
-        .unwrap()
-        .contains("A-Z a-z 0-9"));
+    assert!(space.1["hint"].as_str().unwrap().contains("A-Z a-z 0-9"));
 
     // A syntactically valid but out-of-scope Task still follows concealment, not validation.
     let (_, credential) = hub.pair().await;

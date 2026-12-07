@@ -38,8 +38,8 @@ The all-in-one image (`ghcr.io/myrlet/myrlet`) always shares one data root, so i
 
 Admin has three credential surfaces, owned by [Authorization — Admin credential lifecycle](../architecture/authorization.md#admin-credential-lifecycle):
 
-- **Hub Local Root** is an OS capability over `$MYRLET_HOME/hub/admin.sock`, accepted only from the OS administrator (UID 0). It is used only by `myrlet auth local ...` on the Hub host (or `docker exec --user 0`), never over HTTP.
-- **Admin CLI credentials** are per-device and independently revocable. Run `myrlet auth login` with `MYRLET_HOME` set to a trusted operator root, approve the request, and the CLI stores the credential in `$MYRLET_HOME/credentials.json` (`0600`). Never run remote `auth login` under a Worker/Harness identity, and never place an Admin credential in a shared Hub/Worker runtime root.
+- **Hub Local Root** is an OS capability over `$MYRLET_HOME/hub/admin.sock`, accepted only from the OS administrator (UID 0). It is used only by `myrlet … --local` commands on the Hub host (or `docker exec --user 0`), never over HTTP.
+- **Admin CLI credentials** are per-device and independently revocable. Run `myrlet login` with `MYRLET_HOME` set to a trusted operator root, approve the request, and the CLI stores the credential in `$MYRLET_HOME/credentials.json` (`0600`). Never run remote `login` under a Worker/Harness identity, and never place an Admin credential in a shared Hub/Worker runtime root.
 - **The Web Admin Token** is one shared token per Hub, kept only in the browser's HttpOnly cookie. It is created and rotated from the Hub host.
 
 Rules for all three:
@@ -54,10 +54,10 @@ A Worker or Owner Agent uses its Worker's credential at `$MYRLET_HOME/worker/cre
 To recover access, use Local Root on the Hub host:
 
 ```bash
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local devices list
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local devices approve <request-id>
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local web-token create
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local devices revoke-all
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet list devices --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet create web-token --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 ```
 
 ## Use verified TLS beyond loopback
@@ -78,7 +78,7 @@ The path and lock rules are owned by [Transport and Filesystem Safety](../archit
 
 Progress, Summary, Activity, tool inputs and outputs, and the run record are untrusted text and are not redacted. They follow the Task's read scope (claimed Worker, Owner, Admin). Result Markdown is rendered by the Web UI with raw HTML disabled and no remote image loading.
 
-- Do not put credentials or secrets in Task prompts, prompts/skills published to the Hub, or Harness output you expect to be captured.
+- Do not put credentials or secrets in Task prompts, Prompts configured in the Hub, or Harness output you expect to be captured.
 - Keep Harness Provider Credentials outside `MYRLET_HOME`; Myrlet never stores or injects them.
 - Restrict Admin and Owner access accordingly; Owner and Admin can read all Task data and may see captured secrets.
 
@@ -90,7 +90,7 @@ Use the complete rotation lifecycle in [Hub and Worker management — Rotate and
 
 The Web UI is served same-origin by the Hub with a restrictive CSP and authenticates with the shared Web Admin Token. The token is submitted once through a native login form and kept only in a persistent HttpOnly `myrlet_admin` cookie (`SameSite=Strict`, `Secure` on HTTPS); it never enters JavaScript, browser storage, or URLs. The cookie lasts up to 365 days of browser persistence with no application expiry, so treat it like the token itself.
 
-- Rotate the Web Admin Token (`myrlet auth web-token rotate` or `auth local web-token rotate`) whenever it may have leaked; every existing browser cookie is rejected immediately.
+- Rotate the Web Admin Token (`myrlet rotate web-token` or `myrlet rotate web-token --local`) whenever it may have leaked; every existing browser cookie is rejected immediately.
 - Logging out clears only that browser's cookie; it does not rotate the shared token.
 - Do not copy the token into screenshots, shared browser profiles, or ticketing systems. V1 has no per-browser identity: every browser using the token has full Admin authority.
 

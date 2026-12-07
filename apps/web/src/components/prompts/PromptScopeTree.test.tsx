@@ -2,13 +2,13 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { PromptSummary, WorkerRecord } from "../../api/types";
-import type { TaskWorkspaceSummary } from "../../model/taskWorkspaces";
+import type { TaskSpaceSummary } from "../../model/taskSpaces";
 import { PromptScopeTree } from "./PromptScopeTree";
-import type { PromptSelection, ScopeBindings } from "./PromptScopeTree";
+import type { PromptSelection } from "./PromptScopeTree";
 
 afterEach(cleanup);
 
-const WORKSPACES: readonly TaskWorkspaceSummary[] = [
+const SPACES: readonly TaskSpaceSummary[] = [
   { id: "audit97", name: "Audit 97", taskCount: 3 },
   { id: "general", name: "General", taskCount: 0 },
 ];
@@ -31,29 +31,30 @@ function worker(workerId: string, name: string): WorkerRecord {
 
 const WORKERS: readonly WorkerRecord[] = [worker("wkr_local", "local")];
 
-const BINDINGS: ScopeBindings = {
-  hub: ["Myrlet.md"],
-  workspaces: new Map([["audit97", ["audit97.md"]]]),
-  workers: new Map([["wkr_local", ["local.md"]]]),
-};
-
-const CATALOG: readonly PromptSummary[] = [
-  { name: "deliverable-links", byteLength: 791, createdAtMs: 0, updatedAtMs: 0 },
-  { name: "pr-review", byteLength: 100, createdAtMs: 0, updatedAtMs: 0 },
-];
+const CONFIGURED = new Map<string, PromptSummary>([
+  [
+    "hub",
+    { id: "hub", name: "myrlet", byteLength: 42, createdAtMs: 0, updatedAtMs: 1 },
+  ],
+  [
+    "space:audit97",
+    { id: "space:audit97", name: "audit97", byteLength: 17, createdAtMs: 0, updatedAtMs: 1 },
+  ],
+  [
+    "worker:wkr_local",
+    { id: "worker:wkr_local", name: "wkr_local", byteLength: 9, createdAtMs: 0, updatedAtMs: 1 },
+  ],
+]);
 
 function renderTree(
   selection: PromptSelection | null = null,
-  query = "",
 ): ReturnType<typeof vi.fn> {
   const onSelect = vi.fn();
   render(
     <PromptScopeTree
-      workspaces={WORKSPACES}
+      spaces={SPACES}
       workers={WORKERS}
-      bindings={BINDINGS}
-      catalog={CATALOG}
-      query={query}
+      configured={CONFIGURED}
       selection={selection}
       onSelect={onSelect}
     />,
@@ -62,62 +63,64 @@ function renderTree(
 }
 
 describe("PromptScopeTree", () => {
-  it("renders each scope as one entity with Configured / Not set status", () => {
+  it("renders one row per scope with Configured / Not set status", () => {
     renderTree();
 
     expect(screen.getByRole("button", { name: /Hub Configured/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /audit97 Configured/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /general Not set/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Audit 97 · audit97 Configured/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /General · general Not set/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /local Configured/ })).toBeTruthy();
-
-    // Base Prompt file names are not exposed as nested catalog leaves.
-    expect(screen.queryByText("audit97.md")).toBeNull();
-    expect(screen.queryByText("Myrlet.md")).toBeNull();
   });
 
-  it("selects the single Base Prompt of a configured scope", () => {
+  it("selects the Hub scope with its deterministic Prompt ID", () => {
     const onSelect = renderTree();
 
-    fireEvent.click(screen.getByRole("button", { name: /audit97 Configured/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Hub Configured/ }));
 
     expect(onSelect).toHaveBeenCalledWith({
-      kind: "base",
-      name: "audit97.md",
-      scope: "workspace:audit97",
-      scopeLabel: "audit97",
-      scopeKind: "workspace",
+      id: "hub",
+      kind: "hub",
+      label: "Hub",
+      promptName: "myrlet",
     });
   });
 
-  it("reports an unset scope instead of pretending it has a prompt", () => {
+  it("selects a Space scope by its space:<id> Prompt ID", () => {
     const onSelect = renderTree();
 
-    fireEvent.click(screen.getByRole("button", { name: /general Not set/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Audit 97 · audit97 Configured/ }));
 
     expect(onSelect).toHaveBeenCalledWith({
-      kind: "unset",
-      scope: "workspace:general",
-      scopeLabel: "general",
-      scopeKind: "workspace",
+      id: "space:audit97",
+      kind: "space",
+      label: "Audit 97 · audit97",
+      promptName: "audit97",
     });
   });
 
-  it("lists only on-demand catalog prompts and selects them", () => {
+  it("marks an unconfigured Space as Not set instead of pretending it has a Prompt", () => {
     const onSelect = renderTree();
 
-    expect(screen.getByText("deliverable-links")).toBeTruthy();
-    expect(screen.getByText("pr-review")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /General · general Not set/ }));
 
-    fireEvent.click(screen.getByRole("button", { name: /pr-review/ }));
-
-    expect(onSelect).toHaveBeenCalledWith({ kind: "catalog", name: "pr-review" });
+    expect(onSelect).toHaveBeenCalledWith({
+      id: "space:general",
+      kind: "space",
+      label: "General · general",
+      promptName: "general",
+    });
   });
 
-  it("filters only the catalog, keeping scopes visible", () => {
-    renderTree(null, "pr-");
+  it("selects a Worker scope by its worker:<id> Prompt ID", () => {
+    const onSelect = renderTree();
 
-    expect(screen.queryByText("deliverable-links")).toBeNull();
-    expect(screen.getByText("pr-review")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Hub Configured/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /local Configured/ }));
+
+    expect(onSelect).toHaveBeenCalledWith({
+      id: "worker:wkr_local",
+      kind: "worker",
+      label: "local",
+      promptName: "wkr_local",
+    });
   });
 });

@@ -142,7 +142,8 @@ struct HubState {
     claim_refused: bool,
     /// Fail every `/finish`, so only a cancellation ACK can end handling.
     finish_fails: bool,
-    scoped_claim: Option<ScopedClaim>,
+    /// The claim-captured Prompts and definition the stub answers every claim with.
+    claim_fixture: Arc<Mutex<Option<ClaimFixture>>>,
     /// The Executor kind the Hub resolves for a claim.
     executor_kind: myrlet_protocol::ExecutorKind,
     /// Return a server error for the first N Progress writes (a lost acknowledgement).
@@ -550,52 +551,65 @@ pub async fn start_with_held_codex_claim() -> StubHub {
 fn empty_context() -> myrlet_protocol::ClaimContextSnapshot {
     myrlet_protocol::ClaimContextSnapshot {
         space_id: myrlet_protocol::SpaceId::new("general"),
-        prompts: Vec::new(),
-        skills: Vec::new(),
+        worker_id: WorkerId::new(WORKER_ID),
+        hub_prompt: None,
+        space_prompt: None,
+        worker_prompt: None,
     }
 }
 
-fn scoped_context(claim: ScopedClaim) -> myrlet_protocol::ClaimContextSnapshot {
-    myrlet_protocol::ClaimContextSnapshot {
-        space_id: claim.space_id.into(),
-        prompts: vec![myrlet_protocol::ContextPrompt {
-            name: "space".to_string(),
-            source: format!("space:{}", claim.space_id),
-            text: claim.space_prompt.to_string(),
-        }],
-        skills: vec![myrlet_protocol::ContextSkill {
-            name: "review".to_string(),
-            sources: vec![format!("space:{}", claim.space_id)],
-            description: "Review safely.".to_string(),
-            files: vec![
-                myrlet_protocol::ContextSkillFile {
-                    path: "SKILL.md".to_string(),
-                    text: "---\nname: review\ndescription: Review safely.\n---\n".to_string(),
-                },
-                myrlet_protocol::ContextSkillFile {
-                    path: "references/checklist.md".to_string(),
-                    text: claim.skill_body.to_string(),
-                },
-            ],
-        }],
+/// The claim-captured Prompts and Task definition the stub Hub answers with.
+///
+/// The three Prompt texts and the definition are stored together, exactly like the Hub's
+/// first-committed-claim snapshot. A test may replace the fixture after the first claim to
+/// prove a replay cannot change the Worker's stored copy.
+#[derive(Clone, Default)]
+pub struct ClaimFixture {
+    pub space_id: String,
+    pub hub_prompt: Option<String>,
+    pub space_prompt: Option<String>,
+    pub worker_prompt: Option<String>,
+    pub title: String,
+    pub task_prompt: String,
+}
+
+impl ClaimFixture {
+    fn space_id(&self) -> &str {
+        if self.space_id.is_empty() {
+            "general"
+        } else {
+            &self.space_id
+        }
+    }
+
+    fn snapshot(&self) -> myrlet_protocol::ClaimContextSnapshot {
+        myrlet_protocol::ClaimContextSnapshot {
+            space_id: self.space_id().into(),
+            worker_id: WorkerId::new(WORKER_ID),
+            hub_prompt: self.hub_prompt.clone(),
+            space_prompt: self.space_prompt.clone(),
+            worker_prompt: self.worker_prompt.clone(),
+        }
+    }
+
+    fn apply(&self, task: &mut TaskRecord) {
+        task.task.space_id = self.space_id().into();
+        if !self.title.is_empty() {
+            task.task.title = self.title.clone();
+        }
+        if !self.task_prompt.is_empty() {
+            task.task.prompt = self.task_prompt.clone();
+        }
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct ScopedClaim {
-    pub space_id: &'static str,
-    pub space_prompt: &'static str,
-    pub skill_body: &'static str,
-    pub task_prompt: &'static str,
-}
-
-pub async fn start_with_scoped_claim(
+pub async fn start_with_claim_fixture(
     kind: myrlet_protocol::ExecutorKind,
-    claim: ScopedClaim,
+    fixture: ClaimFixture,
 ) -> StubHub {
     launch(Options {
         executor_kind: Some(kind),
-        scoped_claim: Some(claim),
+        claim_fixture: Some(fixture),
         ..Options::default()
     })
     .await
@@ -679,7 +693,7 @@ pub async fn start_with_confirmed_archive(raw: &[u8]) -> StubHub {
 
 #[derive(Default)]
 struct Options {
-    scoped_claim: Option<ScopedClaim>,
+    claim_fixture: Option<ClaimFixture>,
     stale_first_connection: bool,
     result_gate: Option<(Arc<tokio::sync::Notify>, StatusCode)>,
     progress_gate: Option<Arc<tokio::sync::Notify>>,
@@ -734,7 +748,7 @@ async fn launch(options: Options) -> StubHub {
         claim_held: Arc::clone(&claim_held),
         claim_refused: options.claim_refused,
         finish_fails: options.finish_fails,
-        scoped_claim: options.scoped_claim,
+        claim_fixture: Arc::new(Mutex::new(options.claim_fixture)),
         executor_kind: options
             .executor_kind
             .unwrap_or(myrlet_protocol::ExecutorKind::Process),
@@ -1418,6 +1432,17 @@ async fn result(
     )
 }
 
+/// The snapshot the stub Hub answers a claim with, or the empty default.
+async fn claim_snapshot(state: &HubState) -> myrlet_protocol::ClaimContextSnapshot {
+    state
+        .claim_fixture
+        .lock()
+        .await
+        .as_ref()
+        .map(ClaimFixture::snapshot)
+        .unwrap_or_else(empty_context)
+}
+
 /// `POST /v1/workers/claim`: commit one Task for the named Slot.
 async fn claim(
     State(state): State<HubState>,
@@ -1458,10 +1483,7 @@ async fn claim(
             Json(
                 serde_json::to_value(ClaimTaskResponse {
                     task: mismatched,
-                    context: state
-                        .scoped_claim
-                        .map(scoped_context)
-                        .unwrap_or_else(empty_context),
+                    context: claim_snapshot(&state).await,
                 })
                 .expect("claim response json"),
             ),
@@ -1472,10 +1494,7 @@ async fn claim(
         if committed.id == body.task_id && committed.slot_id.as_ref() == Some(&body.slot_id) {
             let response = ClaimTaskResponse {
                 task: committed,
-                context: state
-                    .scoped_claim
-                    .map(scoped_context)
-                    .unwrap_or_else(empty_context),
+                context: claim_snapshot(&state).await,
             };
             return (
                 StatusCode::OK,
@@ -1488,9 +1507,8 @@ async fn claim(
         );
     }
     let mut task = stub_task(&body.task_id, &body.slot_id, state.executor_kind);
-    if let Some(claim) = state.scoped_claim {
-        task.task.space_id = claim.space_id.into();
-        task.task.prompt = claim.task_prompt.into();
+    if let Some(fixture) = state.claim_fixture.lock().await.as_ref() {
+        fixture.apply(&mut task);
     }
     let gate_this_claim = !losing && state.claim_held.load(Ordering::SeqCst);
     if gate_this_claim {
@@ -1511,10 +1529,7 @@ async fn claim(
         Json(
             serde_json::to_value(ClaimTaskResponse {
                 task,
-                context: state
-                    .scoped_claim
-                    .map(scoped_context)
-                    .unwrap_or_else(empty_context),
+                context: claim_snapshot(&state).await,
             })
             .expect("claim response json"),
         ),

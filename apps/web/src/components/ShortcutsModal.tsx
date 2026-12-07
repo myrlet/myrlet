@@ -13,7 +13,7 @@ import { useModalFocus } from "../state/useModalFocus";
 
 const SHORTCUTS: readonly { readonly keys: string; readonly label: string }[] = [
   { keys: "⌘K / Ctrl+K", label: "Open or close the Task finder" },
-  { keys: "F", label: "Fit the Canvas to the current workspace" },
+  { keys: "F", label: "Fit the Canvas to the current view" },
   { keys: "Shift+F", label: "Center the selected Task on the Canvas" },
   { keys: "0", label: "Reset Canvas zoom to 100%" },
   { keys: "I", label: "Show or hide the Inspector" },
@@ -67,7 +67,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
               Keyboard shortcuts
             </h2>
             <p className="dialog-description">
-              Keyboard shortcuts available in the current workspace.
+              Keyboard shortcuts available in the current view.
             </p>
           </div>
           <button

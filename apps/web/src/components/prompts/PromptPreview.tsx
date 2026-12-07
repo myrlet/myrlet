@@ -1,13 +1,15 @@
 /**
  * Right pane of the Prompts modal.
  *
- * Previewing a Base Prompt says which scope always loads it; previewing a
- * catalog entry says it is on demand. An unset scope renders an explicit
- * empty state instead of an empty or misleading prompt.
+ * Selecting a scope previews its one Markdown Prompt (rendered read-only) or
+ * states plainly that the scope is unset. Management is inline: edit or create
+ * with a textarea, save with one `PUT`, or delete with a confirmation. The
+ * UTF-8 byte size and the 64 KiB limit sit next to the editor, and a Hub error
+ * is surfaced inline instead of being swallowed.
  */
 
-import { lazy, Suspense } from "react";
-import { Copy, Folder, Globe, Server } from "lucide-react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Copy, Folder, Globe, Pencil, Server, Trash2 } from "lucide-react";
 
 import type { PromptRecord, PromptSummary } from "../../api/types";
 import { formatRelativeTime } from "../../format";
@@ -15,23 +17,28 @@ import type { PromptSelection } from "./PromptScopeTree";
 
 const ResultMarkdown = lazy(() => import("../ResultMarkdown"));
 
+/** Hard upper bound the Hub enforces on one Prompt's UTF-8 byte length. */
+export const PROMPT_MAX_BYTES = 64 * 1024;
+
 export interface PromptPreviewProps {
   readonly selection: PromptSelection | null;
-  readonly listLoading: boolean;
-  readonly name: string | null;
   readonly summary: PromptSummary | null;
   readonly record: PromptRecord | null;
-  readonly scopes: readonly string[];
   readonly loading: boolean;
   readonly error: string | null;
+  /** True while a save or delete is in flight for the selected scope. */
+  readonly saving: boolean;
+  /** Inline error from the last save/delete attempt. */
+  readonly actionError: string | null;
   readonly onCopyText: (label: string, text: string) => void;
+  readonly onSave: (text: string) => Promise<boolean>;
+  readonly onDelete: () => Promise<boolean>;
+  readonly onDismissActionError: () => void;
 }
-
-type UnsetSelection = Extract<PromptSelection, { kind: "unset" }>;
 
 const SCOPE_ICONS = {
   hub: Globe,
-  workspace: Folder,
+  space: Folder,
   worker: Server,
 } as const;
 
@@ -42,114 +49,281 @@ function formatBytes(bytes: number): string {
   return `${(kib / 1024).toFixed(1)} MiB`;
 }
 
-function scopePhrase(selection: UnsetSelection): string {
-  if (selection.scopeKind === "hub") return "Hub";
-  if (selection.scopeKind === "workspace") return `Workspace “${selection.scopeLabel}”`;
-  return `Worker “${selection.scopeLabel}”`;
+const encoder = new TextEncoder();
+
+/** UTF-8 byte length, the unit the Hub enforces for the 64 KiB bound. */
+export function utf8ByteLength(text: string): number {
+  return encoder.encode(text).length;
 }
 
-function UnsetScopePreview({ selection }: { readonly selection: UnsetSelection }) {
-  const Icon = SCOPE_ICONS[selection.scopeKind];
-  return (
-    <div className="prompts-scope-unset">
-      <Icon size={20} strokeWidth={1.5} aria-hidden="true" />
-      <h3>No base prompt set</h3>
-      <p>
-        {scopePhrase(selection)} has no Base Prompt. Tasks in this scope start without
-        always-loaded instructions.
-      </p>
-    </div>
-  );
+function scopePhrase(selection: PromptSelection): string {
+  if (selection.kind === "hub") return "the Hub";
+  if (selection.kind === "space") return `Space “${selection.label}”`;
+  return `Worker “${selection.label}”`;
 }
 
-export function PromptPreview({
-  selection,
-  listLoading,
-  name,
-  summary,
-  record,
-  scopes,
-  loading,
-  error,
-  onCopyText,
-}: PromptPreviewProps) {
+/** A blank or whitespace-only Prompt is rejected by the Hub; mirror it locally. */
+function validatePromptText(text: string): string | null {
+  if (text.trim() === "") {
+    return "A Prompt cannot be blank.";
+  }
+  const bytes = utf8ByteLength(text);
+  if (bytes > PROMPT_MAX_BYTES) {
+    return `The Prompt is ${formatBytes(bytes)}; the limit is ${formatBytes(PROMPT_MAX_BYTES)}.`;
+  }
+  return null;
+}
+
+export function PromptPreview(props: PromptPreviewProps) {
+  const {
+    selection,
+    summary,
+    record,
+    loading,
+    error,
+    saving,
+    actionError,
+    onCopyText,
+    onSave,
+    onDelete,
+    onDismissActionError,
+  } = props;
+
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const editorRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // Reset any in-progress edit/confirm when the selected scope changes.
+  useEffect(() => {
+    setEditing(false);
+    setConfirmDelete(false);
+    setDraft(record?.text ?? "");
+  }, [selection?.id, record?.text]);
+
+  useEffect(() => {
+    if (editing) {
+      editorRef.current?.focus();
+    }
+  }, [editing]);
+
+  const draftBytes = useMemo(() => utf8ByteLength(draft), [draft]);
+  const localError = editing ? validatePromptText(draft) : null;
+
   if (selection === null) {
     return (
       <main className="prompts-preview" aria-label="Prompt preview">
-        <div className="prompts-preview-empty">
-          {listLoading ? "Loading…" : "Select a prompt to preview."}
-        </div>
+        <div className="prompts-preview-empty">Select a scope to preview its Prompt.</div>
       </main>
     );
   }
 
-  if (selection.kind === "unset") {
-    return (
-      <main className="prompts-preview" aria-label="Prompt preview">
-        <UnsetScopePreview selection={selection} />
-      </main>
-    );
-  }
+  const configured = record !== null;
+  const Icon = SCOPE_ICONS[selection.kind];
 
-  const kicker =
-    selection.kind === "base"
-      ? "Base Prompt · Always loaded"
-      : "Prompt Catalog · On demand";
+  const beginEdit = (): void => {
+    setDraft(record?.text ?? "");
+    onDismissActionError();
+    setConfirmDelete(false);
+    setEditing(true);
+  };
+
+  const cancelEdit = (): void => {
+    setEditing(false);
+    onDismissActionError();
+  };
+
+  const save = async (): Promise<void> => {
+    if (localError !== null) return;
+    const saved = await onSave(draft);
+    if (saved) setEditing(false);
+  };
+
+  const confirmRemove = async (): Promise<void> => {
+    const removed = await onDelete();
+    if (removed) setConfirmDelete(false);
+  };
 
   return (
     <main className="prompts-preview" aria-label="Prompt preview">
       <div className="prompts-preview-head">
         <div className="prompts-preview-identity">
-          <span className="prompts-preview-kicker">{kicker}</span>
-          <h3 className="prompts-preview-name mono">{name}</h3>
+          <span className="prompts-preview-kicker">
+            {selection.kind === "hub"
+              ? "Hub Prompt"
+              : selection.kind === "space"
+                ? "Space Prompt"
+                : "Worker Prompt"}
+          </span>
+          <h3 className="prompts-preview-name mono">{selection.promptName}</h3>
           <div className="prompts-preview-meta-row">
             {summary ? (
               <span className="prompts-preview-meta tabular">
                 {formatBytes(summary.byteLength)} · Updated{" "}
                 {formatRelativeTime(summary.updatedAtMs)}
               </span>
-            ) : null}
-            {scopes.length > 0 ? (
-              <span className="prompts-scope-tags">
-                {scopes.map((scope) => (
-                  <span key={scope} className="prompts-scope-tag">
-                    {scope}
-                  </span>
-                ))}
-              </span>
             ) : (
-              <span className="prompts-scope-tag">On demand</span>
+              <span className="prompts-preview-meta">Not set</span>
             )}
           </div>
         </div>
-        <div className="prompts-preview-tools">
-          {record !== null ? (
+        {!editing ? (
+          <div className="prompts-preview-tools">
+            {record !== null ? (
+              <button
+                type="button"
+                className="prompts-copy-btn"
+                onClick={() => onCopyText(`Prompt ${selection.promptName}`, record.text)}
+                title="Copy prompt text"
+              >
+                <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
+                <span>Copy</span>
+              </button>
+            ) : null}
             <button
               type="button"
               className="prompts-copy-btn"
-              onClick={() => onCopyText(`Prompt ${record.name}`, record.text)}
-              title="Copy prompt text"
+              onClick={beginEdit}
+              title={configured ? "Edit Prompt" : "Create Prompt"}
             >
-              <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
-              <span>Copy</span>
+              <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
+              <span>{configured ? "Edit" : "Create"}</span>
             </button>
-          ) : null}
-        </div>
+            {configured ? (
+              <button
+                type="button"
+                className="prompts-copy-btn prompts-delete-btn"
+                onClick={() => {
+                  onDismissActionError();
+                  setConfirmDelete(true);
+                }}
+                title="Delete Prompt"
+              >
+                <Trash2 size={12} strokeWidth={1.75} aria-hidden="true" />
+                <span>Delete</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
-      <div className="prompts-preview-content">
-        {error ? (
-          <p className="prompts-empty prompts-error" role="alert">
-            {error}
+      {actionError !== null ? (
+        <div className="prompts-action-error alert alert-error" role="alert">
+          <span>{actionError}</span>
+        </div>
+      ) : null}
+
+      {editing ? (
+        <div className="prompts-editor">
+          <label className="prompts-editor-label" htmlFor="prompts-editor-text">
+            Markdown
+          </label>
+          <textarea
+            id="prompts-editor-text"
+            ref={editorRef}
+            className="prompts-editor-textarea"
+            value={draft}
+            spellCheck={false}
+            aria-describedby="prompts-editor-size"
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          <div className="prompts-editor-foot">
+            <span
+              id="prompts-editor-size"
+              className="prompts-editor-size tabular"
+              data-over={draftBytes > PROMPT_MAX_BYTES ? "true" : undefined}
+            >
+              {formatBytes(draftBytes)} / {formatBytes(PROMPT_MAX_BYTES)}
+            </span>
+            {localError !== null ? (
+              <span className="prompts-editor-error" role="alert">
+                {localError}
+              </span>
+            ) : null}
+            <span className="header-spacer" />
+            <button
+              type="button"
+              className="button button-sm"
+              onClick={cancelEdit}
+              disabled={saving}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="button button-sm button-primary"
+              onClick={() => void save()}
+              aria-busy={saving ? "true" : undefined}
+              disabled={saving || localError !== null}
+            >
+              {saving ? "Saving…" : "Save"}
+            </button>
+          </div>
+        </div>
+      ) : confirmDelete ? (
+        <div className="prompts-confirm" role="alertdialog" aria-label="Confirm Prompt deletion">
+          <p className="prompts-confirm-text">
+            Delete the Prompt for {scopePhrase(selection)}? This cannot be undone.
           </p>
-        ) : loading || record === null ? (
-          <p className="prompts-empty">Loading prompt…</p>
-        ) : (
-          <Suspense fallback={<pre className="prompts-raw-text">{record.text}</pre>}>
-            <ResultMarkdown markdown={record.text} />
-          </Suspense>
-        )}
-      </div>
+          <div className="prompts-confirm-actions">
+            <button
+              type="button"
+              className="button button-sm"
+              onClick={() => setConfirmDelete(false)}
+              disabled={saving}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="button button-sm button-danger"
+              onClick={() => void confirmRemove()}
+              aria-busy={saving ? "true" : undefined}
+              disabled={saving}
+            >
+              {saving ? "Deleting…" : "Delete"}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="prompts-preview-content">
+          {error !== null ? (
+            <p className="prompts-empty prompts-error" role="alert">
+              {error}
+            </p>
+          ) : loading ? (
+            <p className="prompts-empty">Loading Prompt…</p>
+          ) : record === null ? (
+            <div className="prompts-scope-unset">
+              <Icon size={20} strokeWidth={1.5} aria-hidden="true" />
+              <h3>No Prompt set</h3>
+              <p>
+                {scopePhrase(selection)} has no Prompt. Tasks in this scope claim
+                without instructions from it.
+              </p>
+              <button type="button" className="button button-sm" onClick={beginEdit}>
+                <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
+                <span>Create Prompt</span>
+              </button>
+            </div>
+          ) : (
+            <Suspense fallback={<pre className="prompts-raw-text">{record.text}</pre>}>
+              <ResultMarkdown markdown={record.text} />
+            </Suspense>
+          )}
+        </div>
+      )}
+
+      {!editing && !confirmDelete ? (
+        <p className="prompts-scope-note">
+          {selection.kind === "hub"
+            ? "Applies to every Task claim."
+            : selection.kind === "space"
+              ? "Applies to Tasks claimed in this Space."
+              : "Applies to Tasks claimed by this Worker."}{" "}
+          Limit {formatBytes(PROMPT_MAX_BYTES)}.
+        </p>
+      ) : null}
     </main>
   );
 }

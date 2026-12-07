@@ -94,10 +94,7 @@ async fn task_list_filters_paginates_and_validates_input() {
     let hub = start().await;
     for id in ["build", "deploy"] {
         let body = json!({ "id": id, "name": id }).to_string();
-        assert_eq!(
-            hub.post_admin("/v1/spaces", None, Some(&body)).await.0,
-            201
-        );
+        assert_eq!(hub.post_admin("/v1/spaces", None, Some(&body)).await.0, 201);
     }
     for (key, space_id) in [("a", "build"), ("b", "build"), ("c", "deploy")] {
         let body = json!({ "title": key, "prompt": "p", "spaceId": space_id }).to_string();

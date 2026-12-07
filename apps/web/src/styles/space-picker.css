@@ -1,18 +1,18 @@
-/* Shared workspace scope control for the Board dock and List controls. */
+/* Shared Space scope control for the Board dock and List controls. */
 
-.workspace-picker {
+.space-picker {
   position: relative;
   display: inline-flex;
   flex: none;
 }
 
-.workspace-picker-trigger {
+.space-picker-trigger {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 28px;
   /* The menu mirrors the trigger's measured width, so this shared minimum is
-     what keeps full workspace names visible in both the trigger and the menu. */
+     what keeps full Space names visible in both the trigger and the menu. */
   min-width: 220px;
   max-width: 260px;
   padding: 0 7px 0 9px;
@@ -29,26 +29,26 @@
     border-color 110ms var(--ease-out), color 110ms var(--ease-out);
 }
 
-.workspace-picker-trigger[aria-expanded="true"] {
+.space-picker-trigger[aria-expanded="true"] {
   border-color: color-mix(in srgb, var(--accent) 42%, transparent);
   background: var(--bg-selected);
   color: var(--text-primary);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .workspace-picker-trigger:hover:not(:disabled) {
+  .space-picker-trigger:hover:not(:disabled) {
     border-color: color-mix(in srgb, var(--accent) 42%, transparent);
     background: var(--bg-selected);
     color: var(--text-primary);
   }
 }
 
-.workspace-picker-trigger:disabled {
+.space-picker-trigger:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
 
-.workspace-picker-kicker {
+.space-picker-kicker {
   flex: none;
   color: var(--text-muted);
   font-size: var(--text-2xs);
@@ -56,14 +56,14 @@
   letter-spacing: 0.07em;
 }
 
-.workspace-picker-value {
+.space-picker-value {
   min-width: 0;
   max-width: 132px;
   color: var(--text-primary);
   font-weight: 600;
 }
 
-.workspace-picker-count {
+.space-picker-count {
   flex: none;
   padding: 1px 5px;
   border-radius: var(--radius-xs);
@@ -73,17 +73,17 @@
   font-size: var(--text-2xs);
 }
 
-.workspace-picker-chevron {
+.space-picker-chevron {
   flex: none;
   color: var(--text-muted);
   transition: transform 130ms var(--ease-out);
 }
 
-.workspace-picker-trigger[aria-expanded="true"] .workspace-picker-chevron {
+.space-picker-trigger[aria-expanded="true"] .space-picker-chevron {
   transform: rotate(180deg);
 }
 
-.workspace-picker-menu {
+.space-picker-menu {
   position: fixed;
   z-index: var(--z-overlay);
   display: flex;
@@ -101,7 +101,7 @@
 
 /* Name, count, then the selected check in the rightmost alignment group. The
    check column is reserved in every row, so selection never moves the name. */
-.workspace-picker-option {
+.space-picker-option {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto 14px;
   align-items: center;
@@ -119,46 +119,46 @@
   touch-action: manipulation;
 }
 
-.workspace-picker-option:focus-visible {
+.space-picker-option:focus-visible {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .workspace-picker-option:hover {
+  .space-picker-option:hover {
     background: var(--bg-hover);
     color: var(--text-primary);
   }
 }
 
-.workspace-picker-option[data-active="true"] {
+.space-picker-option[data-active="true"] {
   background: var(--bg-selected);
   color: var(--text-primary);
 }
 
-/* The widest scope sits apart from the workspace list it resets. The divider sits
-   above the first real workspace rather than under a tinted row, so the selected
+/* The widest scope sits apart from the Space list it resets. The divider sits
+   above the first real Space rather than under a tinted row, so the selected
    background never swallows it. */
-.workspace-picker-option[data-all="true"] + .workspace-picker-option {
+.space-picker-option[data-all="true"] + .space-picker-option {
   margin-top: var(--space-1);
   border-top: 1px solid var(--border-subtle);
 }
 
-.workspace-picker-check {
+.space-picker-check {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
   color: var(--accent);
 }
 
-.workspace-picker-option-name {
+.space-picker-option-name {
   min-width: 0;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   text-align: left;
 }
 
-.workspace-picker-option-count {
+.space-picker-option-count {
   min-width: 22px;
   padding: 1px 5px;
   border-radius: var(--radius-xs);
@@ -177,7 +177,7 @@
 }
 
 @media (max-width: 820px) {
-  .workspace-picker-trigger {
+  .space-picker-trigger {
     height: 30px;
     /* Keep the shared 220px minimum when it fits, but never wider than the
        viewport on a small phone. */
@@ -185,11 +185,11 @@
     max-width: min(260px, calc(100vw - 92px));
   }
 
-  .workspace-picker-kicker {
+  .space-picker-kicker {
     font-size: var(--text-2xs);
   }
 
-  .workspace-picker-value {
+  .space-picker-value {
     max-width: 92px;
   }
 

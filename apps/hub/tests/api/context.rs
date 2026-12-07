@@ -1,10 +1,8 @@
-//! Public HTTP management and claim delivery for Hub-managed prompts/skills.
+//! Scoped Prompt management and claim delivery over HTTP.
 
 #![allow(unused_imports)]
 
-use myrlet_protocol::{
-    ClaimContextSnapshot, ContextPrompt, SpaceId, MAX_CONTEXT_SNAPSHOT_BYTES,
-};
+use myrlet_protocol::MAX_CONTEXT_BYTES;
 use serde_json::{json, Value};
 
 use crate::common::{self, *};
@@ -14,8 +12,12 @@ async fn put(hub: &Hub, path: &str, body: &str) -> (u16, Value) {
         .await
 }
 
+async fn delete(hub: &Hub, path: &str, token: &str) -> (u16, Value) {
+    hub.request("DELETE", path, Some(token), None, None).await
+}
+
 #[tokio::test]
-async fn admin_manages_separate_catalogs_and_bindings_and_claims_the_snapshot() {
+async fn admin_cruds_scoped_prompts_and_a_claim_captures_the_three() {
     let hub = start().await;
     let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
 
@@ -28,87 +30,44 @@ async fn admin_manages_separate_catalogs_and_bindings_and_claims_the_snapshot() 
         .await;
     assert_eq!(created.0, 201, "{}", created.1);
 
-    let prompt = put(
+    // Same name across scopes: the Hub Prompt and a Space id may coincide.
+    let hub_prompt = put(&hub, "/v1/prompts/hub", r#"{"text":"Hub instructions."}"#).await;
+    assert_eq!(hub_prompt.0, 200, "{}", hub_prompt.1);
+    assert_eq!(hub_prompt.1["id"], "hub");
+    assert_eq!(hub_prompt.1["name"], "myrlet");
+    assert_eq!(hub_prompt.1["text"], "Hub instructions.");
+    let space_prompt = put(
         &hub,
-        "/v1/prompts/review",
-        r#"{"text":"Review the change before acting."}"#,
+        "/v1/prompts/space:release-1",
+        r#"{"text":"Release context."}"#,
     )
     .await;
-    assert_eq!(prompt.0, 200, "{}", prompt.1);
-    assert_eq!(prompt.1["name"], "review");
-    assert_eq!(prompt.1["text"], "Review the change before acting.");
+    assert_eq!(space_prompt.0, 200, "{}", space_prompt.1);
+    assert_eq!(space_prompt.1["id"], "space:release-1");
+    assert_eq!(space_prompt.1["name"], "release-1");
+    let worker_prompt = put(
+        &hub,
+        &format!("/v1/prompts/worker:{worker_id}"),
+        r#"{"text":"Worker constraints."}"#,
+    )
+    .await;
+    assert_eq!(worker_prompt.0, 200, "{}", worker_prompt.1);
 
-    let skill_body = json!({
-        "files": [
-            {"path":"SKILL.md","text":"---\nname: review\ndescription: Review safely.\n---\n\n# Review\n"},
-            {"path":"references/checklist.md","text":"- check one\n"}
-        ]
-    })
-    .to_string();
-    let skill = put(&hub, "/v1/skills/review", &skill_body).await;
-    assert_eq!(skill.0, 200, "{}", skill.1);
-    assert_eq!(skill.1["name"], "review");
-    assert_eq!(skill.1["description"], "Review safely.");
-    assert_eq!(skill.1["files"].as_array().unwrap().len(), 2);
+    let list = hub.get_admin("/v1/prompts").await;
+    assert_eq!(list.0, 200);
+    let prompts = list.1["prompts"].as_array().unwrap();
+    assert_eq!(prompts.len(), 3);
+    assert_eq!(prompts[0]["id"], "hub");
+    assert_eq!(prompts[0]["name"], "myrlet");
+    assert!(prompts[0].get("text").is_none());
+    assert_eq!(prompts[0]["byteLength"], "Hub instructions.".len());
 
-    // Same name in two independent namespaces; both are readable.
-    assert_eq!(hub.get_admin("/v1/prompts/review").await.0, 200);
-    assert_eq!(hub.get_admin("/v1/skills/review").await.0, 200);
-    let prompt_list = hub.get_admin("/v1/prompts").await.1;
-    assert_eq!(prompt_list["prompts"].as_array().unwrap().len(), 1);
-    assert!(prompt_list["prompts"][0].get("text").is_none());
     assert_eq!(
-        prompt_list["prompts"][0]["byteLength"],
-        "Review the change before acting.".len()
-    );
-    assert_eq!(
-        hub.get_admin("/v1/skills").await.1["skills"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
+        hub.get_admin("/v1/prompts/space:release-1").await.1["text"],
+        "Release context."
     );
 
-    let binding = put(
-        &hub,
-        "/v1/bindings/space:release-1",
-        r#"{"prompts":["review"],"skills":["review"]}"#,
-    )
-    .await;
-    assert_eq!(binding.0, 200, "{}", binding.1);
-    assert_eq!(binding.1["scope"], "space:release-1");
-    assert_eq!(binding.1["prompts"], json!(["review"]));
-    let read_binding = hub.get_admin("/v1/bindings/space:release-1").await;
-    assert_eq!(read_binding.1, binding.1);
-    assert_eq!(
-        put(
-            &hub,
-            "/v1/bindings/hub",
-            r#"{"prompts":["missing"],"skills":[]}"#
-        )
-        .await
-        .0,
-        400
-    );
-
-    // Editing the catalog before the first claim is what the claim receives.
-    put(
-        &hub,
-        "/v1/prompts/review",
-        r#"{"text":"Review version two."}"#,
-    )
-    .await;
-    put(
-        &hub,
-        "/v1/skills/review",
-        &json!({"files":[
-            {"path":"SKILL.md","text":"---\nname: review\ndescription: Review safely.\n---\n\nv2\n"},
-            {"path":"references/checklist.md","text":"v2 checklist\n"}
-        ]})
-        .to_string(),
-    )
-    .await;
-
+    // Creating a Task with that Space and claiming it captures all three Prompts.
     let task = hub
         .post_admin(
             "/v1/tasks",
@@ -125,32 +84,15 @@ async fn admin_manages_separate_catalogs_and_bindings_and_claims_the_snapshot() 
         .post_worker("/v1/workers/claim", &credential, &connection, &claim)
         .await;
     assert_eq!(claimed.0, 200, "{}", claimed.1);
-    assert_eq!(claimed.1["task"]["claimedWorkerId"], worker_id);
-    assert_eq!(claimed.1["context"]["prompts"][0]["name"], "review");
-    assert_eq!(
-        claimed.1["context"]["prompts"][0]["source"],
-        "space:release-1"
-    );
-    assert_eq!(
-        claimed.1["context"]["prompts"][0]["text"],
-        "Review version two."
-    );
-    assert_eq!(
-        claimed.1["context"]["skills"][0]["files"][1]["path"],
-        "references/checklist.md"
-    );
-    assert!(claimed.1["context"]["skills"][0]["files"][1]["text"]
-        .as_str()
-        .unwrap()
-        .contains("v2"));
+    let context = &claimed.1["context"];
+    assert_eq!(context["spaceId"], "release-1");
+    assert_eq!(context["workerId"], worker_id);
+    assert_eq!(context["hubPrompt"], "Hub instructions.");
+    assert_eq!(context["spacePrompt"], "Release context.");
+    assert_eq!(context["workerPrompt"], "Worker constraints.");
 
-    // A later catalog edit cannot rewrite replay.
-    put(
-        &hub,
-        "/v1/prompts/review",
-        r#"{"text":"Review version three."}"#,
-    )
-    .await;
+    // A later Prompt edit cannot rewrite the replayed claim.
+    put(&hub, "/v1/prompts/hub", r#"{"text":"Edited."}"#).await;
     let replay = hub
         .post_worker("/v1/workers/claim", &credential, &connection, &claim)
         .await;
@@ -158,39 +100,145 @@ async fn admin_manages_separate_catalogs_and_bindings_and_claims_the_snapshot() 
     assert_eq!(replay.1["context"], claimed.1["context"]);
 }
 
-fn snapshot_size(text_len: usize) -> usize {
-    serde_json::to_vec(&ClaimContextSnapshot {
-        space_id: SpaceId::new("general"),
-        prompts: vec![ContextPrompt {
-            name: "big".into(),
-            source: "hub".into(),
-            text: "a".repeat(text_len),
-        }],
-        skills: Vec::new(),
-    })
-    .unwrap()
-    .len()
-}
-
 #[tokio::test]
-async fn a_snapshot_one_byte_over_the_api_budget_leaves_the_task_unclaimed() {
+async fn prompt_management_enforces_authorization_and_not_found() {
     let hub = start().await;
-    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
-    let exact = MAX_CONTEXT_SNAPSHOT_BYTES - snapshot_size(0);
-    assert_eq!(snapshot_size(exact), MAX_CONTEXT_SNAPSHOT_BYTES);
+    let (worker_id, credential) = hub.pair().await;
 
-    let body = json!({ "text": "a".repeat(exact + 1) }).to_string();
-    assert_eq!(put(&hub, "/v1/prompts/big", &body).await.0, 200);
+    // No credential at all is rejected before any authorization tier is considered.
+    let anonymous = hub.request("GET", "/v1/prompts", None, None, None).await;
+    assert_eq!(anonymous.0, 401, "{}", anonymous.1);
+    let anonymous_write = hub
+        .request(
+            "PUT",
+            "/v1/prompts/hub",
+            None,
+            None,
+            Some(r#"{"text":"x"}"#),
+        )
+        .await;
+    assert_eq!(anonymous_write.0, 401, "{}", anonymous_write.1);
+
+    // A worker-tier principal cannot read or write.
+    let worker_read = hub
+        .request("GET", "/v1/prompts", Some(&credential), None, None)
+        .await;
+    assert_eq!(worker_read.0, 403, "{}", worker_read.1);
+    let worker_write = hub
+        .request(
+            "PUT",
+            "/v1/prompts/hub",
+            Some(&credential),
+            None,
+            Some(r#"{"text":"x"}"#),
+        )
+        .await;
+    assert_eq!(worker_write.0, 403);
+    assert_eq!(worker_write.1["requiredTier"], "admin");
+
+    // An owner-tier principal may read but never write.
+    hub.set_tier(&worker_id, "owner").await;
+    let owner_read = hub
+        .request("GET", "/v1/prompts", Some(&credential), None, None)
+        .await;
+    assert_eq!(owner_read.0, 200, "{}", owner_read.1);
+    let owner_read_one = hub
+        .request("GET", "/v1/prompts/hub", Some(&credential), None, None)
+        .await;
+    assert_eq!(owner_read_one.0, 404, "{}", owner_read_one.1);
+    let owner_write = hub
+        .request(
+            "PUT",
+            "/v1/prompts/hub",
+            Some(&credential),
+            None,
+            Some(r#"{"text":"x"}"#),
+        )
+        .await;
+    assert_eq!(owner_write.0, 403);
+    assert_eq!(owner_write.1["requiredTier"], "admin");
+    let owner_delete = delete(&hub, "/v1/prompts/hub", &credential).await;
+    assert_eq!(owner_delete.0, 403);
+
+    // Unconfigured reads and deletes are 404.
+    assert_eq!(hub.get_admin("/v1/prompts/hub").await.0, 404);
+    assert_eq!(delete(&hub, "/v1/prompts/hub", common::ADMIN).await.0, 404);
+
+    // Unknown scoped targets are 404; malformed ids and text are 400.
+    assert_eq!(
+        put(&hub, "/v1/prompts/space:missing", r#"{"text":"x"}"#)
+            .await
+            .0,
+        404
+    );
     assert_eq!(
         put(
             &hub,
-            "/v1/bindings/hub",
-            r#"{"prompts":["big"],"skills":[]}"#
+            "/v1/prompts/worker:wkr_111111111111",
+            r#"{"text":"x"}"#
         )
         .await
         .0,
-        200
+        404
     );
+    let invalid = put(&hub, "/v1/prompts/workspace:x", r#"{"text":"x"}"#).await;
+    assert_eq!(invalid.0, 400);
+    assert_eq!(invalid.1["error"], "InvalidInput");
+    assert_eq!(
+        put(&hub, "/v1/prompts/hub", r#"{"text":"  "}"#).await.0,
+        400
+    );
+
+    // A configured Prompt deletes once, then 404s.
+    assert_eq!(put(&hub, "/v1/prompts/hub", r#"{"text":"x"}"#).await.0, 200);
+    let removed = delete(&hub, "/v1/prompts/hub", common::ADMIN).await;
+    assert_eq!(removed.0, 200, "{}", removed.1);
+    assert_eq!(removed.1["id"], "hub");
+    assert_eq!(removed.1["removed"], true);
+    assert_eq!(hub.get_admin("/v1/prompts/hub").await.0, 404);
+}
+
+#[tokio::test]
+async fn the_removed_catalog_routes_do_not_exist() {
+    let hub = start().await;
+    for (method, path) in [
+        ("GET", "/v1/skills"),
+        ("PUT", "/v1/skills/review"),
+        ("GET", "/v1/bindings/hub"),
+        ("PUT", "/v1/bindings/hub"),
+    ] {
+        let (status, _) = hub
+            .request(method, path, Some(common::ADMIN), None, Some("{}"))
+            .await;
+        assert!(
+            status == 404 || status == 405,
+            "{method} {path} returned {status}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_snapshot_over_the_api_budget_leaves_the_task_unclaimed() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+
+    // The Hub Prompt and per-scope bound are 64 KiB each; three full scopes exceed the
+    // 192 KiB Context budget once their JSON overhead is added.
+    let full = "a".repeat(65_536);
+    for path in [
+        "/v1/prompts/hub".to_string(),
+        "/v1/prompts/space:general".to_string(),
+        format!("/v1/prompts/worker:{worker_id}"),
+    ] {
+        assert_eq!(
+            put(&hub, &path, &json!({ "text": full }).to_string())
+                .await
+                .0,
+            200,
+            "{path}"
+        );
+    }
+
     let task = hub
         .post_admin(
             "/v1/tasks",
@@ -207,10 +255,11 @@ async fn a_snapshot_one_byte_over_the_api_budget_leaves_the_task_unclaimed() {
         .await;
     assert_eq!(rejected.0, 409, "{}", rejected.1);
     assert_eq!(rejected.1["error"], "ContextSnapshotTooLarge");
-    assert!(rejected.1["message"]
-        .as_str()
-        .unwrap()
-        .contains(&(MAX_CONTEXT_SNAPSHOT_BYTES + 1).to_string()));
+    let message = rejected.1["message"].as_str().unwrap();
+    assert!(
+        message.contains(&MAX_CONTEXT_BYTES.to_string()),
+        "{message}"
+    );
     let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
     assert_eq!(shown.1["task"]["status"], "queued");
     assert!(shown.1["task"]["claimedWorkerId"].is_null());

@@ -9,12 +9,12 @@ mod capabilities;
 mod context;
 mod error;
 mod ops;
+mod spaces;
 mod sse;
 mod stream;
 mod transport;
 mod wire;
 mod workers;
-mod spaces;
 
 pub use admin::{
     poll_device_token, probe_hub_identity, start_device_authorization, transport_for, HubAdmin,

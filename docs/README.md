@@ -32,8 +32,8 @@ The authority order is: this governance file for documentation rules; `docs/arch
 | [Architecture contract](architecture/README.md) | Core boundary, identities, invariants, non-goals, and the concept ownership index for every technical rule. |
 | [Task model](architecture/task-model.md) | Task fields, lifecycle, dependencies, submission and readiness, edits, bundles, retry, coordination-only parents. |
 | [Deliverables](architecture/deliverables.md) | One Task-owned Deliverable: Summary, Result, Hub-managed Artifacts, external Links, upload protocol, authorization, and retention. |
-| [Workspaces](architecture/workspaces.md) | Logical Workspace catalog and Task `workspaceId` reference. |
-| [Prompt and Skill Context](architecture/context.md) | Prompt/skill catalogs, bindings, claim snapshots, local context reads. |
+| [Spaces](architecture/spaces.md) | Logical Space catalog and Task `spaceId` reference. |
+| [Scoped Prompts and Context](architecture/context.md) | The Hub/Space/Worker Markdown Prompts, the first-claim snapshot and budget, and the one-call local Context read. |
 | [Authorization, Worker trust, and security](architecture/authorization.md) | Principals and tiers, Admin Local Root and remote credential lifecycle, Device Authorization, Web authentication, Task ownership and read visibility, Worker trust, capabilities, transport/filesystem safety, and the explicit no-sandbox boundary. |
 | [Worker protocol](architecture/worker-protocol.md) | Worker enrollment, WSS frames, current connection, wakeup and claim, handoff, restart recovery, control socket, shutdown. |
 | [Harness integration](architecture/harness-integration.md) | Adapter contract, launch mode, startup prompt, Progress/Result files, Activity capture, convergence. |
@@ -61,7 +61,7 @@ Guides are organized around user journeys, not architecture chapters.
 | --- | --- |
 | Understand Myrlet and run a first local Task | [Getting started](guides/getting-started.md) |
 | Deploy Hub and Workers, including containers and TLS | [Deployment](guides/deployment.md) |
-| Manage Workers, tiers, capabilities, Workspaces, prompts, and skills | [Hub and Worker management](guides/hub-worker-management.md) |
+| Manage Workers, tiers, capabilities, Spaces, and Prompts | [Hub and Worker management](guides/hub-worker-management.md) |
 | Make a Harness executable available to a Worker | [Harness setup](guides/harness-setup.md) |
 | Submit, inspect, edit, cancel, and retry Tasks | [Task workflow](guides/tasks.md) |
 | Integrate an external Owner Agent | [Owner Agent integration](guides/agent-integration.md) |

@@ -165,6 +165,14 @@ impl RawArgs {
 
 /// Build the error for a flag the command does not accept.
 fn unknown_flag(raw: &str, command: &str, allowed: &[FlagDef]) -> CliError {
+    if raw == "--local" {
+        return CliError::Usage(
+            "`--local` is only valid for Hub Local Root operations: list devices, create or \
+             rotate web-token, approve or deny device:<request-id>, revoke credential:<id>, \
+             and revoke --all"
+                .to_string(),
+        );
+    }
     let mut message = format!("unknown flag {raw:?} for {command}");
     if let Some(hint) = suggest(raw, allowed.iter().map(|def| def.name)) {
         message.push_str(&format!("\nhint: did you mean {hint:?}?"));

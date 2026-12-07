@@ -1,7 +1,7 @@
 /**
- * Shared workspace scope control for Board and List.
+ * Shared Space scope control for Board and List.
  *
- * A custom menu, not a native select: the trigger keeps the current workspace
+ * A custom menu, not a native select: the trigger keeps the current Space
  * and task count visible, while the menu supports pointer, arrow, Home/End,
  * Enter/Space, Escape, outside-click dismissal, and focus return.
  */
@@ -19,11 +19,11 @@ import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
 
-import { ALL_TASKS } from "../model/taskWorkspaces";
-import type { TaskWorkspaceSummary } from "../model/taskWorkspaces";
+import { ALL_TASKS } from "../model/taskSpaces";
+import type { TaskSpaceSummary } from "../model/taskSpaces";
 
-/** One row in the menu: the reserved "All Tasks" scope plus each workspace. */
-interface WorkspaceOption {
+/** One row in the menu: the reserved "All Tasks" scope plus each Space. */
+interface SpaceOption {
   readonly value: string;
   readonly name: string;
   readonly taskCount: number;
@@ -39,26 +39,26 @@ interface MenuPosition {
   readonly width: number;
 }
 
-export interface WorkspacePickerProps {
-  readonly workspaces: readonly TaskWorkspaceSummary[];
-  readonly currentWorkspace: string | null;
+export interface SpacePickerProps {
+  readonly spaces: readonly TaskSpaceSummary[];
+  readonly currentSpace: string | null;
   /** Every loaded Task, so `All Tasks` states its own honest count. */
   readonly totalTaskCount: number;
-  readonly onSelectWorkspace: (workspace: string) => void;
+  readonly onSelectSpace: (space: string) => void;
 }
 
-function optionLabel(option: WorkspaceOption): string {
+function optionLabel(option: SpaceOption): string {
   return `${option.name}, ${option.taskCount} ${
     option.taskCount === 1 ? "task" : "tasks"
   }`;
 }
 
-export function WorkspacePicker({
-  workspaces,
-  currentWorkspace,
+export function SpacePicker({
+  spaces,
+  currentSpace,
   totalTaskCount,
-  onSelectWorkspace,
-}: WorkspacePickerProps) {
+  onSelectSpace,
+}: SpacePickerProps) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [position, setPosition] = useState<MenuPosition>({
@@ -75,18 +75,18 @@ export function WorkspacePicker({
   /* Listed first, because it is both the reset and the widest scope. Memoized:
      the menu-position effect keys on this list, and a new array each render
      would re-run it forever. */
-  const options = useMemo<readonly WorkspaceOption[]>(
+  const options = useMemo<readonly SpaceOption[]>(
     () => [
       { value: ALL_TASKS, name: "All Tasks", taskCount: totalTaskCount },
-      ...workspaces.map((workspace) => ({
-        value: workspace.id,
-        name: workspace.name,
-        taskCount: workspace.taskCount,
+      ...spaces.map((space) => ({
+        value: space.id,
+        name: space.name,
+        taskCount: space.taskCount,
       })),
     ],
-    [workspaces, totalTaskCount],
+    [spaces, totalTaskCount],
   );
-  const current = options.find((option) => option.value === currentWorkspace) ?? null;
+  const current = options.find((option) => option.value === currentSpace) ?? null;
 
   const optionCount = options.length;
 
@@ -98,10 +98,10 @@ export function WorkspacePicker({
   }, []);
 
   const openMenu = useCallback(() => {
-    const selectedIndex = options.findIndex((option) => option.value === currentWorkspace);
+    const selectedIndex = options.findIndex((option) => option.value === currentSpace);
     setActiveIndex(selectedIndex < 0 ? 0 : selectedIndex);
     setOpen(true);
-  }, [currentWorkspace, options]);
+  }, [currentSpace, options]);
 
   const focusOption = useCallback((index: number) => {
     const items = menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]');
@@ -133,11 +133,11 @@ export function WorkspacePicker({
   );
 
   const choose = useCallback(
-    (option: WorkspaceOption) => {
-      onSelectWorkspace(option.value);
+    (option: SpaceOption) => {
+      onSelectSpace(option.value);
       close(true);
     },
-    [close, onSelectWorkspace],
+    [close, onSelectSpace],
   );
 
   useEffect(() => {
@@ -167,7 +167,7 @@ export function WorkspacePicker({
       return;
     }
     const rect = trigger.getBoundingClientRect();
-    // Ensure the menu is at least 280px wide so long workspace names stay
+    // Ensure the menu is at least 280px wide so long Space names stay
     // readable, right-aligned to the trigger when the trigger sits on the right.
     const width = Math.min(Math.max(rect.width, 280), window.innerWidth - VIEWPORT_PAD * 2);
     const preferRight = rect.right > window.innerWidth / 2;
@@ -184,11 +184,11 @@ export function WorkspacePicker({
         ? below
         : above;
     setPosition({ left, top, width });
-    const selectedIndex = options.findIndex((option) => option.value === currentWorkspace);
+    const selectedIndex = options.findIndex((option) => option.value === currentSpace);
     const targetIndex = selectedIndex < 0 ? 0 : selectedIndex;
     const items = menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]');
     items?.[targetIndex]?.focus();
-  }, [currentWorkspace, open, optionCount, options]);
+  }, [currentSpace, open, optionCount, options]);
 
   const handleKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -236,22 +236,22 @@ export function WorkspacePicker({
   );
 
   return (
-    <div className="workspace-picker" ref={rootRef} onKeyDown={handleKeyDown}>
+    <div className="space-picker" ref={rootRef} onKeyDown={handleKeyDown}>
       <button
         ref={triggerRef}
         type="button"
-        className="workspace-picker-trigger"
+        className="space-picker-trigger"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         aria-label={
           current === null
-            ? "Workspace: none. Choose workspace"
-            : `Workspace: ${current.name}, ${current.taskCount} ${
+            ? "Space: none. Choose Space"
+            : `Space: ${current.name}, ${current.taskCount} ${
                 current.taskCount === 1 ? "task" : "tasks"
-              }. Choose workspace`
+              }. Choose Space`
         }
-        title={current === null ? "No workspaces" : `Workspace: ${current.name}`}
+        title={current === null ? "No Spaces" : `Space: ${current.name}`}
         disabled={options.length === 0}
         onClick={() => {
           if (open) {
@@ -261,14 +261,14 @@ export function WorkspacePicker({
           }
         }}
       >
-        <span className="workspace-picker-kicker">Workspace</span>
-        <span className="workspace-picker-value truncate">
+        <span className="space-picker-kicker">Space</span>
+        <span className="space-picker-value truncate">
           {current?.name ?? "None"}
         </span>
         {current === null ? null : (
-          <span className="workspace-picker-count tabular">{current.taskCount}</span>
+          <span className="space-picker-count tabular">{current.taskCount}</span>
         )}
-        <ChevronDown size={12} aria-hidden="true" className="workspace-picker-chevron" />
+        <ChevronDown size={12} aria-hidden="true" className="space-picker-chevron" />
       </button>
 
       {open
@@ -276,19 +276,19 @@ export function WorkspacePicker({
             <div
               ref={menuRef}
               id={menuId}
-              className="workspace-picker-menu"
+              className="space-picker-menu"
               role="menu"
-              aria-label="Workspace"
+              aria-label="Space"
               style={{ left: position.left, top: position.top, width: position.width }}
             >
               {options.map((option, index) => {
-                const selected = option.value === currentWorkspace;
+                const selected = option.value === currentSpace;
                 const allScope = option.value === ALL_TASKS;
                 return (
                   <button
                     key={allScope ? "__all__" : option.value}
                     type="button"
-                    className="workspace-picker-option"
+                    className="space-picker-option"
                     data-all={allScope ? "true" : undefined}
                     role="menuitemradio"
                     aria-checked={selected}
@@ -298,14 +298,14 @@ export function WorkspacePicker({
                     onMouseEnter={() => setActiveIndex(index)}
                     onClick={() => choose(option)}
                   >
-                    <span className="workspace-picker-option-name truncate">
+                    <span className="space-picker-option-name truncate">
                       {option.name}
                     </span>
-                    <span className="workspace-picker-option-count tabular">
+                    <span className="space-picker-option-count tabular">
                       {option.taskCount}
                     </span>
                     {/* Reserved in both states, so selecting never shifts text. */}
-                    <span className="workspace-picker-check" aria-hidden="true">
+                    <span className="space-picker-check" aria-hidden="true">
                       {selected ? <Check size={12} /> : null}
                     </span>
                   </button>

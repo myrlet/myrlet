@@ -273,9 +273,9 @@ export function LoadedDetailHeader({
         )}
         <div className="detail-subtitle">
           <TaskStatusBadge status={status} />
-          {task.task.workspaceId ? (
-            <span className="detail-header-workspace" title="Workspace">
-              {task.task.workspaceId}
+          {task.task.spaceId ? (
+            <span className="detail-header-space" title="Space">
+              {task.task.spaceId}
             </span>
           ) : null}
           {executorKind !== null ? (

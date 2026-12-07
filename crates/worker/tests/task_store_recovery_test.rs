@@ -10,10 +10,7 @@ use std::path::{Path, PathBuf};
 
 use myrlet_protocol::ExecutorKind;
 use myrlet_protocol::{ensure_private_dir, write_private_file_atomic};
-use myrlet_protocol::{
-    page_text, ClaimContextSnapshot, ContextPrompt, ContextSkill, ContextSkillFile, SpaceId,
-    MAX_CONTEXT_PAGE_BYTES,
-};
+use myrlet_protocol::{ClaimContextSnapshot, SpaceId, TaskContext, TaskDefinition, WorkerId};
 use myrlet_protocol::{SlotId, TaskId};
 use myrlet_worker::{LocalTaskRecord, StoreError, TaskStore};
 
@@ -40,20 +37,31 @@ fn write_record(dir: &Path, record: &LocalTaskRecord) {
     write_private_file_atomic(&dir.join("task.json"), &bytes).unwrap();
 }
 
+fn definition() -> TaskDefinition {
+    serde_json::from_value(serde_json::json!({
+        "title": "Review the change",
+        "prompt": "TASK-PROMPT: follow the instructions.",
+    }))
+    .expect("definition")
+}
+
+fn snapshot() -> ClaimContextSnapshot {
+    ClaimContextSnapshot {
+        space_id: SpaceId::new("ops"),
+        worker_id: WorkerId::new("wkr_000000000001"),
+        hub_prompt: Some("HUB: shared rules.".into()),
+        space_prompt: Some("SPACE: ops rules.".into()),
+        worker_prompt: None,
+    }
+}
+
 #[test]
-fn claim_context_snapshot_survives_a_worker_restart() {
+fn claim_context_snapshot_and_definition_survive_a_worker_restart() {
     let temp = tempfile::tempdir().unwrap();
     let tasks = support::tasks_dir(temp.path());
     let mut task = record(&tasks, "task_prompt_context");
-    task.claim_context_snapshot = Some(ClaimContextSnapshot {
-        space_id: SpaceId::new("ops"),
-        prompts: vec![ContextPrompt {
-            name: "ops".into(),
-            source: "space:ops".into(),
-            text: "space snapshot".into(),
-        }],
-        skills: Vec::new(),
-    });
+    task.claim_context_snapshot = Some(snapshot());
+    task.task_definition = Some(definition());
     write_record(&task.task_dir, &task);
 
     let store = TaskStore::open(tasks).expect("restart loads the Task record");
@@ -61,61 +69,30 @@ fn claim_context_snapshot_survives_a_worker_restart() {
         .get(&TaskId::new("task_prompt_context"))
         .expect("Task remains registered");
     assert_eq!(loaded.claim_context_snapshot, task.claim_context_snapshot);
-}
+    assert_eq!(loaded.task_definition, task.task_definition);
 
-#[test]
-fn captured_context_pages_and_unopened_skill_files_survive_a_restart() {
-    let temp = tempfile::tempdir().unwrap();
-    let tasks = support::tasks_dir(temp.path());
-    let mut task = record(&tasks, "task_context");
-    let long_prompt = format!("{}{}", "a".repeat(MAX_CONTEXT_PAGE_BYTES + 20), "é");
-    task.claim_context_snapshot = Some(ClaimContextSnapshot {
-        space_id: SpaceId::new("ops"),
-        prompts: vec![ContextPrompt {
-            name: "review".into(),
-            source: "hub".into(),
-            text: long_prompt.clone(),
-        }],
-        skills: vec![ContextSkill {
-            name: "review".into(),
-            sources: vec!["hub".into(), "space:ops".into()],
-            description: "Review safely.".into(),
-            files: vec![ContextSkillFile {
-                path: "references/checklist.md".into(),
-                text: "previously unopened checklist".into(),
-            }],
-        }],
-    });
-    write_record(&task.task_dir, &task);
-
-    // A new store instance is the restart boundary: no Hub is involved in these reads.
-    let store = TaskStore::open(tasks).expect("restart loads the Task record");
-    let snapshot = store
-        .get(&TaskId::new("task_context"))
-        .and_then(|record| record.claim_context_snapshot)
-        .expect("snapshot survives restart");
-    let text = snapshot.prompts_text(None).expect("effective prompt text");
-    let mut pages = Vec::new();
-    let mut cursor = None;
-    loop {
-        let (page, done, next) = page_text(&text, cursor.as_deref()).unwrap();
-        pages.push(page);
-        if done {
-            assert_eq!(next, None);
-            break;
-        }
-        cursor = next;
-    }
-    assert!(pages.len() > 1, "the long prompt is paged");
-    let complete = pages.concat();
-    assert!(complete.contains(&long_prompt));
-    assert!(complete.trim_end().ends_with('é'));
-    assert_eq!(
-        snapshot
-            .skill_text("review", Some("references/checklist.md"))
-            .as_deref(),
-        Some("previously unopened checklist")
+    // The complete Context renders identically before and after the restart boundary.
+    let before = TaskContext::new(
+        task.task_id.clone(),
+        task.claim_context_snapshot.as_ref().unwrap(),
+        task.task_definition.clone().unwrap(),
+        task.task_dir.display().to_string(),
+        task.progress_path().display().to_string(),
+        task.result_path().display().to_string(),
     );
+    let after = TaskContext::new(
+        loaded.task_id.clone(),
+        loaded.claim_context_snapshot.as_ref().unwrap(),
+        loaded.task_definition.clone().unwrap(),
+        loaded.task_dir.display().to_string(),
+        loaded.progress_path().display().to_string(),
+        loaded.result_path().display().to_string(),
+    );
+    assert_eq!(before, after);
+    assert!(after.to_markdown().contains("SPACE: ops rules."));
+    assert!(after
+        .to_markdown()
+        .contains("_No Worker Prompt is set for worker:wkr_000000000001._"));
 }
 
 #[test]

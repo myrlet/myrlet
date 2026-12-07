@@ -48,19 +48,19 @@ Hub Local Root is the first-Admin path and the recovery path. It is available on
 export MYRLET_HOME="$HOME/.local/share/myrlet"     # trusted operator path, not a Worker root
 export MYRLET_HUB_URL='https://hub.example.invalid'
 install -d -m 0700 "$MYRLET_HOME"
-myrlet auth login
+myrlet login
 
 # On the Hub host, approve that request over Local Root:
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local devices approve <request-id>
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local
 ```
 
-`myrlet auth login` requires `MYRLET_HOME` because it writes the per-device credential there (`$MYRLET_HOME/credentials.json`, `0600`); unset, the command exits with a usage error. Never point that root at a Worker or Harness environment. The operator machine then receives and stores its own credential, bound to the Hub's `hubId` and origin. Create the shared Web Admin Token when browser access is wanted; it is printed once:
+`myrlet login` requires `MYRLET_HOME` because it writes the per-device credential there (`$MYRLET_HOME/credentials.json`, `0600`); unset, the command exits with a usage error. Never point that root at a Worker or Harness environment. The operator machine then receives and stores its own credential, bound to the Hub's `hubId` and origin. Create the shared Web Admin Token when browser access is wanted; it is printed once:
 
 ```bash
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local web-token create
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet create web-token --local
 ```
 
-Further CLI devices run `myrlet auth login` and are approved with `myrlet auth devices approve <request-id>` from an existing Admin or the Web UI. Revoke a lost device with `myrlet auth devices revoke <credential-id>`; only Local Root can `devices revoke-all`. In a container, run these as UID 0 inside the Hub container, for example `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet auth local devices approve <request-id>`.
+Further CLI devices run `myrlet login` and are approved with `myrlet approve device:<request-id>` from an existing Admin or the Web UI. Revoke a lost device with `myrlet revoke credential:<credential-id>`; only Local Root can `revoke --all --local`. In a container, run these as UID 0 inside the Hub container, for example `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet approve device:<request-id> --local`.
 
 The Hub listens on `127.0.0.1:4140` by default and serves the Web UI same-origin. Configuration lives only in `$MYRLET_HOME/hub/hub.yaml`; environment variables never override it. To serve the API without the Web UI, set `uiEnabled: false` there. See [`hub.yaml`](../architecture/storage.md#hubyaml) for the accepted keys and [Fixed constants](../architecture/storage.md#fixed-constants) for the bounds. Put a TLS reverse proxy in front of the Hub for any non-loopback network.
 
@@ -68,12 +68,12 @@ The Hub holds `hub/hub.lock` for its process lifetime. A second Hub on the same 
 
 ### 2. Configure, enroll, and pair a Worker
 
-In an Admin shell (one that has run `myrlet auth login` and stored a credential), request a one-time enrollment code and deliver the `enrollmentCode` value to the Worker operator through a private channel. When the Hub uses a private CA, also point the Admin CLI at the CA bundle:
+In an Admin shell (one that has run `myrlet login` and stored a credential), request a one-time enrollment code and deliver the `enrollmentCode` value to the Worker operator through a private channel. When the Hub uses a private CA, also point the Admin CLI at the CA bundle:
 
 ```bash
 export MYRLET_HUB_URL='https://hub.example.invalid'
 export MYRLET_HUB_CA_FILE='/etc/myrlet/hub-ca.pem'   # private CA only
-myrlet --json workers enroll
+myrlet --json enroll
 ```
 
 On the Worker host, create `$MYRLET_HOME/worker/worker.yaml` before pairing. Pairing reads the Hub URL and any `hubCaFile` trust anchor from that file. Use the shape owned by [`worker.yaml`](../architecture/storage.md#workeryaml), including `hub` and, for a private CA, `hubCaFile` (for example `/etc/myrlet/hub-ca.pem`).
@@ -101,8 +101,8 @@ worker
 The approval gate is on by default. A newly paired Worker connects and reports its inventory but claims nothing until an Admin approves it:
 
 ```bash
-myrlet --json workers list
-myrlet --json workers approve '<worker-id>'
+myrlet --json list workers
+myrlet --json approve worker:<worker-id>
 ```
 
 Approval governs later decisions and never acts retroactively on a committed claim. Rotation keeps the approval decision; revoking a Worker and re-pairing the same ID starts a fresh approval. The same operations are in the Web UI Workers page; **Settings → Security & Trust** edits the policy. See [Hub and Worker management](hub-worker-management.md) for tiers, rotation, revocation, and capabilities.
@@ -211,7 +211,7 @@ docker run -d --name myrlet-worker --restart unless-stopped \
   -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge
 ```
 
-Approve the ID printed by `pair` and verify `myrlet --json workers list` shows it online. For a real Harness, make the executable and its credentials available inside the container as described in [Harness setup](harness-setup.md), and provision any repository checkout its Tasks need.
+Approve the ID printed by `pair` and verify `myrlet --json list workers` shows it online. For a real Harness, make the executable and its credentials available inside the container as described in [Harness setup](harness-setup.md), and provision any repository checkout its Tasks need.
 
 ### Readiness and health
 

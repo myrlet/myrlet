@@ -115,7 +115,7 @@ pub fn worker_detail<W: Write>(out: &mut W, detail: &WorkerDetailView) -> io::Re
     )
 }
 
-/// Print the stored Worker attributes after `workers update`.
+/// Print the stored Worker attributes after `update worker:<id>`.
 pub fn worker_updated<W: Write>(out: &mut W, response: &WorkerUpdateResponse) -> io::Result<()> {
     writeln!(out, "Worker: {}", response.worker_id)?;
     writeln!(out, "PermissionTier: {}", response.permission_tier.as_str())?;

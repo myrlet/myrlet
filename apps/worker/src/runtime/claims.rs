@@ -21,6 +21,7 @@ use myrlet_worker::{build_startup_prompt, HarnessKind, LocalTaskRecord, SubmitRe
 
 use super::activity::ActivityTracker;
 use super::blocking;
+use super::context;
 use super::session_coordinator::{AdapterSnapshot, PendingClaim};
 use super::{RuntimeCore, RuntimeError};
 
@@ -173,6 +174,7 @@ impl RuntimeCore {
             };
         let mut record = LocalTaskRecord::new(task.id.clone(), slot_id, kind, task_dir.clone());
         record.claim_context_snapshot = Some(context);
+        record.task_definition = Some(task.task.clone());
         let events_path = record.events_path();
         // The claim is already committed at the Hub, so registration before submission is
         // what makes a replayed claim reply safe: a known `taskId` is never run twice.
@@ -220,7 +222,24 @@ impl RuntimeCore {
             let state = self.state();
             (state.config.hub.clone(), state.config.hub_ca_file.clone())
         };
-        let request = SubmitRequest {
+        // Render the complete Context once before launching anything: a Harness must never
+        // start without a Context the local CLI can return in full. The record cannot change
+        // after this point, so the rendered Context is exactly what `myrlet context` reads.
+        let complete = match self.store.get(&task.id) {
+            Some(record) => context::build_context(&record),
+            None => Err("the registered Task record disappeared".to_string()),
+        };
+        let complete =
+            complete.and_then(|context| context::context_fits(&context).map(|()| context));
+        match complete {
+            Ok(_) => {}
+            Err(diagnostic) => {
+                tracing::warn!(task = %task.id, %diagnostic, "complete Context does not fit");
+                self.record_start_failure(&task.id, diagnostic).await;
+                return;
+            }
+        }
+        let mut request = SubmitRequest {
             task_id: task.id.clone(),
             task: task.task,
             task_dir: task_dir.clone(),
@@ -229,20 +248,9 @@ impl RuntimeCore {
             hub_url: Some(hub_url),
             hub_ca_file,
         };
-        // Build the prompt once, so the Harness receives exactly what the Worker composed.
-        // receives.
-        let startup_prompt = match build_startup_prompt(&request) {
-            Ok(prompt) => prompt,
-            Err(error) => {
-                tracing::warn!(task = %task.id, %error, "startup prompt exceeds the argv bound");
-                self.record_start_failure(&task.id, error.to_string()).await;
-                return;
-            }
-        };
-        let request = SubmitRequest {
-            startup_prompt: startup_prompt.clone(),
-            ..request
-        };
+        // Compose the one byte-stable bootstrap exactly once, so every Harness receives the
+        // same minimal prompt with this Task's registered ID.
+        request.startup_prompt = build_startup_prompt(&request);
         let started_at_ms = crate::now_ms();
         if let Err(error) = blocking::update_record(Arc::clone(&self.store), task.id.clone(), {
             move |record| record.started_at_ms = Some(started_at_ms)

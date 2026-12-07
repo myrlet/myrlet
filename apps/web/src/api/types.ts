@@ -14,7 +14,7 @@
 export type TaskId = string;
 export type WorkerId = string;
 export type SlotId = string;
-export type WorkspaceId = string;
+export type SpaceId = string;
 
 /* --------------------------------------------------------------------- */
 /* Task                                                                   */
@@ -65,7 +65,7 @@ export interface TaskDefinition {
   parentTaskId: TaskId | null;
   sourceTaskId: TaskId | null;
   dependencies: TaskId[];
-  workspaceId: WorkspaceId;
+  spaceId: SpaceId;
   tags: string[];
   title: string;
   prompt: string;
@@ -393,7 +393,7 @@ export interface SnapshotTaskSummary {
   dependencies: TaskId[];
   /** Dependencies that are not `finished`, so `held` has a visible reason. */
   blockedBy: BlockingDependency[];
-  workspaceId: WorkspaceId;
+  spaceId: SpaceId;
   title: string;
   status: TaskStatus;
   createdAtMs: number;
@@ -528,19 +528,19 @@ export interface WorkerUpdateResponse {
   roles: string[];
 }
 
-/** One persistent logical Workspace grouping Tasks. */
-export interface Workspace {
+/** One persistent logical Space grouping Tasks. */
+export interface Space {
   /** Stable ASCII-token identifier; immutable. */
-  id: WorkspaceId;
+  id: SpaceId;
   /** Operator-facing display name; not unique. */
   name: string;
   createdAtMs: number;
   updatedAtMs: number;
 }
 
-/** `GET /v1/workspaces` response: the whole catalog, id-ordered by the Hub. */
-export interface WorkspaceListResponse {
-  workspaces: Workspace[];
+/** `GET /v1/spaces` response: the whole catalog, id-ordered by the Hub. */
+export interface SpaceListResponse {
+  spaces: Space[];
 }
 
 /** One Admin-managed capability name that names an environment constraint. */
@@ -615,7 +615,7 @@ export type HubEventKind =
   | "task.activity"
   | "task.owner_changed"
   | "capability.changed"
-  | "workspace.changed"
+  | "space.changed"
   | "worker.paired"
   | "worker.rotated"
   | "worker.revoked"
@@ -632,35 +632,46 @@ export interface HubEventEnvelope {
 }
 
 /* --------------------------------------------------------------------- */
-/* Prompt catalog                                                         */
+/* Scoped Prompts                                                        */
 /* --------------------------------------------------------------------- */
 
-/** One prompt entry in `GET /v1/prompts` (metadata only, never the body). */
+/**
+ * One configured Prompt in `GET /v1/prompts` (metadata only, never the body).
+ * `id` is `hub`, `space:<spaceId>`, or `worker:<workerId>`.
+ */
 export interface PromptSummary {
+  id: string;
+  /** The scope-derived name: `myrlet`, the Space id, or the Worker id. */
   name: string;
+  /** UTF-8 byte length of the stored text. */
   byteLength: number;
   createdAtMs: number;
   updatedAtMs: number;
 }
 
-/** `GET /v1/prompts` response: the current Hub prompt catalog, name-ordered. */
+/** `GET /v1/prompts` response: configured Prompts only, id-ordered. */
 export interface PromptListResponse {
   prompts: PromptSummary[];
 }
 
-/** `GET /v1/prompts/{name}` response: one Hub-managed prompt with full text. */
+/** `GET`/`PUT /v1/prompts/{id}` response: one scoped Prompt with full text. */
 export interface PromptRecord {
+  id: string;
   name: string;
   text: string;
   createdAtMs: number;
   updatedAtMs: number;
 }
 
-/** `GET /v1/bindings/{scope}` response: ordered prompt names and skill names for one scope. */
-export interface ContextBinding {
-  scope: string;
-  prompts: string[];
-  skills: string[];
+/** `PUT /v1/prompts/{id}` request; the text is one Markdown document. */
+export interface UpdatePromptRequest {
+  text: string;
+}
+
+/** `DELETE /v1/prompts/{id}` response. */
+export interface RemovePromptResponse {
+  id: string;
+  removed: true;
 }
 
 /* --------------------------------------------------------------------- */

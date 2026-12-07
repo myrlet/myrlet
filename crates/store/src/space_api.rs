@@ -4,8 +4,8 @@
 //! request rules the HTTP layer relies on.
 
 use myrlet_protocol::{
-    CreateSpaceRequest, DeleteSpaceResponse, HubEventEnvelope, UpdateSpaceRequest,
-    Space, SpaceId, SpaceListResponse,
+    CreateSpaceRequest, DeleteSpaceResponse, HubEventEnvelope, Space, SpaceId, SpaceListResponse,
+    UpdateSpaceRequest,
 };
 
 use crate::space;

@@ -94,17 +94,17 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const model = useWorkspaceModel({
     tasks,
     workers,
-    catalog: hub.workspaces,
+    catalog: hub.spaces,
     selectedTaskId: hub.selectedTaskId,
     selectedTask: hub.selectedTask,
     clientRef: hub.clientRef,
     connection: hub.connection,
   });
   const {
-    workspaces,
-    workspaceIdByTaskId,
-    currentWorkspace,
-    setWorkspace,
+    spaces,
+    spaceIdByTaskId,
+    currentSpace,
+    setSpace,
     scopedTasks,
     allTasksCount,
     perspective,
@@ -121,7 +121,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     rows,
     allExpanded,
     toggleExpandAll,
-    changeWorkspace,
+    changeSpace,
     clearFilter,
     visibleTaskIds,
     selectedSummary,
@@ -137,10 +137,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     selectedTaskId: hub.selectedTaskId,
     selectTask: hub.selectTask,
     inspector,
-    currentWorkspace,
-    workspaceIdByTaskId,
-    changeWorkspace,
-    setWorkspace,
+    currentSpace,
+    spaceIdByTaskId,
+    changeSpace,
+    setSpace,
     clearStatuses,
     setPerspective,
     setStatuses,
@@ -168,7 +168,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     selectWorkerFromInspector,
   } = navigation;
 
-  /** A workspace switch or filter never leaves an Inspector open for a hidden Task. */
+  /** A Space switch or filter never leaves an Inspector open for a hidden Task. */
   useEffect(() => {
     if (hub.selectedTaskId === null || visibleTaskIds.has(hub.selectedTaskId)) {
       return;
@@ -401,11 +401,11 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         onClearWorker={() => setFocusWorkerId(null)}
         isolated={canvasIsolated}
         onClearIsolation={() => atlasRef.current?.isolateSelected()}
-        workspaces={workspaces}
-        currentWorkspace={currentWorkspace}
+        spaces={spaces}
+        currentSpace={currentSpace}
         totalTaskCount={allTasksCount}
-        onSelectWorkspace={changeWorkspace}
-        workspacesError={hub.workspacesError}
+        onSelectSpace={changeSpace}
+        spacesError={hub.spacesError}
         mode={mode}
         onSelectMode={(next) => {
           if (next === "list") inspector.close();
@@ -497,7 +497,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       {promptsOpen ? (
         <PromptsModal
           clientRef={hub.clientRef}
-          workspaces={workspaces}
+          spaces={spaces}
           workers={workers}
           returnFocusRef={promptsTriggerRef}
           onClose={() => setPromptsOpen(false)}

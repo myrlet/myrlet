@@ -19,11 +19,11 @@ An agent should be able to discover each supported operation, see who acts on it
 1. **Preserve authority and truth**: Task coordination state (`held`, `queued`, `dispatched`, `finished`, `cancelled`), Claim state, and Harness-authored Progress and Result stay distinct. Never display `finished` as success or `cancelled` as system failure.
 2. **Make uncertainty visible**: Offline Workers, missing Progress, and stale reports are shown explicitly—never fabricated as zeros, running states, or outcomes.
 3. **Calm, dense UI**: The Web UI follows the [UI Design System](docs/design/ui-system.md): restrained surfaces, explicit state, accessible-without-color status labels, and no decorative animation.
-4. **Keep the release focused**: Use the read-only Board and List, Task Inspector, read-only prompt inspection, and Worker management to observe work. Graph editing, saved view managers, and workflow builders are outside this scope.
+4. **Keep the release focused**: Use the read-only Board and List, Task Inspector, per-scope Prompt management, and Worker management to observe and configure work. Graph editing, saved view managers, and workflow builders are outside this scope.
 
 ## Scope
 
-Release `0.1.0` covers the Task lifecycle, logical Workspaces, Hub-managed prompt and skill context, three permission tiers, Worker enrollment and trust, Harness execution and Activity capture, the HTTP/SSE Hub API, three binaries, prebuilt container images, and the embedded Web UI. The [architecture contract](docs/architecture/README.md) owns the exact boundaries and lists the Explicit Non-Goals.
+Release `0.1.0` covers the Task lifecycle, logical Spaces with scoped Markdown Prompts, three permission tiers, Worker enrollment and trust, Harness execution and Activity capture, the HTTP/SSE Hub API, three binaries, prebuilt container images, and the embedded Web UI. The [architecture contract](docs/architecture/README.md) owns the exact boundaries and lists the Explicit Non-Goals.
 
 ## Portable Task results
 

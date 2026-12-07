@@ -59,6 +59,28 @@ pub(crate) fn serve_one_local_request(
     (handle, request_path)
 }
 
+/// Serve exactly one Hub-local Root request over `hub/admin.sock` and answer with `reply`.
+pub(crate) fn serve_one_local_admin_request(
+    home: &Path,
+    reply: Value,
+) -> std::thread::JoinHandle<String> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+
+    let hub = home.join("hub");
+    myrlet_protocol::ensure_private_dir(&hub).unwrap();
+    let listener = UnixListener::bind(hub.join("admin.sock")).unwrap();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(stream.try_clone().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        stream.write_all(format!("{reply}\n").as_bytes()).unwrap();
+        line.trim().to_string()
+    })
+}
+
 /// Create a short private temp directory under `/tmp`.
 ///
 /// A Unix socket path must stay under `SUN_LEN` (~104 bytes), so Worker homes are

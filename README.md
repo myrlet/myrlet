@@ -91,7 +91,7 @@ For humans and agents looking for exact specs and operational runbooks:
 | --- | --- |
 | Local build, pairing, and walkthrough | [Getting Started](docs/guides/getting-started.md) |
 | Production deploy, Docker / GHCR, and TLS | [Deployment Guide](docs/guides/deployment.md) |
-| Worker approval, tiers, capabilities, and catalogs | [Hub and Worker Management](docs/guides/hub-worker-management.md) |
+| Worker approval, tiers, capabilities, Spaces, and Prompts | [Hub and Worker Management](docs/guides/hub-worker-management.md) |
 | Submit, inspect, and coordinate Tasks | [Task Workflow](docs/guides/tasks.md) |
 | Owner Agent integration | [Owner Agent Integration](docs/guides/agent-integration.md) |
 | Monitoring, drain, shutdown, troubleshooting | [Operations](docs/guides/operations.md) |

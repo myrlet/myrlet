@@ -7,7 +7,7 @@
  * outline is read-only: copying a Task ID is a desktop row action; on narrow
  * screens it moves to Task Detail only.
  *
- * This module owns the table chrome (truncation notice, workspace and filter
+ * This module owns the table chrome (truncation notice, Space and filter
  * controls, empty states, column headers). Row presentation lives in
  * `taskTree/OutlineRow`, and the pure projection in `model/taskTree`.
  */
@@ -36,9 +36,9 @@ export interface TaskTreeTableProps {
   /** Current List ordering; the header marks the active column with aria-sort. */
   readonly sort?: TaskSort | null;
   readonly onSort?: (key: TaskSortKey) => void;
-  /** All Tasks scope: show the WORKSPACE column. */
-  readonly showWorkspace?: boolean;
-  /** Inspector open: collapse WORKSPACE and UPDATED so the row stays one line. */
+  /** All Tasks scope: show the SPACE column. */
+  readonly showSpace?: boolean;
+  /** Inspector open: collapse SPACE and UPDATED so the row stays one line. */
   readonly compactColumns?: boolean;
   readonly onSelectTask: (taskId: string) => void;
   readonly onToggleExpand: (taskId: string) => void;
@@ -68,7 +68,7 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
     filterActive,
     sort = null,
     onSort,
-    showWorkspace = false,
+    showSpace = false,
     compactColumns: compactColumnsProp,
     onSelectTask,
     onToggleExpand,
@@ -95,10 +95,10 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
   /* Any row that owns children means the outline shows real hierarchy. */
   const hasTreeRows = hasTreeRowsProp ?? rows.some((row) => row.hasChildren);
   const hasActiveFilter = filterActive ?? activeStatusLabel !== null;
-  /* The Inspector already shows workspace and last-write facts, so its open
+  /* The Inspector already shows Space and last-write facts, so its open
      state collapses both columns rather than repeating them. */
   const compactColumns = compactColumnsProp ?? inspectorOpen;
-  const showWorkspaceColumn = showWorkspace && !compactColumns;
+  const showSpaceColumn = showSpace && !compactColumns;
   const showUpdatedColumn = !compactColumns;
   const matchedCount = matchedTaskCount ?? (hasActiveFilter ? rows.filter((row) => row.matchesFilter).length : rows.length);
   const collapsedTaskCount = Math.max(0, matchedCount - rows.length);
@@ -148,7 +148,7 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
   };
 
   return (
-    <section className="task-pane" aria-label="Task tree in current workspace">
+    <section className="task-pane" aria-label="Task tree in current Space">
       {tasksTruncated ? (
         <div className="notice-bar">
           <AlertTriangle size={13} aria-hidden="true" />
@@ -170,7 +170,7 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
             </span>
           </div>
           <div className="list-inline-actions">
-            {/* Only a tree can expand. A flat scope (or a flat workspace) gets no
+            {/* Only a tree can expand. A flat scope (or a flat Space) gets no
                 button that would do nothing. */}
             {hasTreeRows ? (
               <button
@@ -220,9 +220,9 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
               </>
             ) : (
               <>
-                <span className="pane-empty-title">No Tasks in this workspace</span>
+                <span className="pane-empty-title">No Tasks in this Space</span>
                 <span>
-                  Choose another workspace, or submit Tasks from the Myrlet CLI or an
+                  Choose another Space, or submit Tasks from the Myrlet CLI or an
                   enrolled agent.
                 </span>
               </>
@@ -234,9 +234,9 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
               role="table"
               className="list-outline"
               data-tree={hasTreeRows}
-              data-show-workspace={showWorkspaceColumn}
+              data-show-space={showSpaceColumn}
               data-show-updated={showUpdatedColumn}
-              aria-label="Tasks in this workspace with hierarchy, status, latest progress, and assigned Worker"
+              aria-label="Tasks in this Space with hierarchy, status, latest progress, and assigned Worker"
             >
               <div role="row" className="list-columns">
                 <div role="columnheader" className="list-col-label">
@@ -247,9 +247,9 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
                 <div role="columnheader" className="list-col-label list-col-worker">
                   Worker
                 </div>
-                {showWorkspaceColumn ? (
-                  <div role="columnheader" className="list-col-label list-col-workspace">
-                    Workspace
+                {showSpaceColumn ? (
+                  <div role="columnheader" className="list-col-label list-col-space">
+                    Space
                   </div>
                 ) : null}
                 {showUpdatedColumn
@@ -273,7 +273,7 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
                     compact={compact}
                     taskContext={taskContextById.get(row.id) ?? null}
                     containsSelection={selectedAncestorIds.has(row.id)}
-                    showWorkspace={showWorkspaceColumn}
+                    showSpace={showSpaceColumn}
                     showUpdated={showUpdatedColumn}
                   />
                 ))}

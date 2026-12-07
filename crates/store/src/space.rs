@@ -7,9 +7,8 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use myrlet_protocol::{
-    CreateSpaceRequest, DeleteSpaceResponse, HubEventEnvelope, TaskDefinition,
-    UpdateSpaceRequest, Space, SpaceChangedPayload, SpaceId, SpaceListResponse,
-    SpaceValidationError,
+    CreateSpaceRequest, DeleteSpaceResponse, HubEventEnvelope, Space, SpaceChangedPayload, SpaceId,
+    SpaceListResponse, SpaceValidationError, TaskDefinition, UpdateSpaceRequest,
 };
 
 use crate::error::StoreError;
@@ -20,8 +19,8 @@ pub const GENERAL_SPACE_ID: &str = "general";
 
 /// The whole catalog, id-ordered.
 pub fn list_spaces(conn: &Connection) -> Result<SpaceListResponse, StoreError> {
-    let mut stmt = conn
-        .prepare("SELECT id, name, created_at_ms, updated_at_ms FROM spaces ORDER BY id ASC")?;
+    let mut stmt =
+        conn.prepare("SELECT id, name, created_at_ms, updated_at_ms FROM spaces ORDER BY id ASC")?;
     let rows = stmt.query_map([], |row| {
         Ok(Space {
             id: SpaceId::new(row.get::<_, String>(0)?),
@@ -122,7 +121,7 @@ pub fn remove_space(
     if removed == 0 {
         return Err(StoreError::NotFound);
     }
-    crate::context::remove_space_binding(&tx, id)?;
+    crate::context::remove_space_prompt(&tx, id)?;
     let event = changed_event(&tx, id, true, now_ms)?;
     tx.commit()?;
     Ok((

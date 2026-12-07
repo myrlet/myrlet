@@ -12,7 +12,7 @@ use axum::{Json, Router};
 use futures::StreamExt;
 use myrlet_client::{Client, ClientError};
 use myrlet_protocol::{
-    PermissionTier, TaskDefinition, TaskId, WorkerId, WorkerUpdateRequest, SpaceId,
+    PermissionTier, SpaceId, TaskDefinition, TaskId, WorkerId, WorkerUpdateRequest,
     SNAPSHOT_SCHEMA_VERSION,
 };
 use serde_json::{json, Value};
@@ -373,96 +373,60 @@ async fn path_segments_that_could_escape_the_route_are_rejected_client_side() {
     }
 }
 
-async fn record_context_request(
-    State(seen): State<SeenPaths>,
-    uri: axum::http::Uri,
-) -> Json<Value> {
-    seen.0
-        .lock()
-        .unwrap()
-        .push(("CONTEXT".to_string(), uri.to_string(), None));
-    Json(json!({}))
+fn prompt_value(id: &str) -> Value {
+    json!({
+        "id": id,
+        "name": "myrlet",
+        "text": "Review safely.",
+        "createdAtMs": 1,
+        "updatedAtMs": 2
+    })
 }
 
-/// All six context operations validate their path segment with the shared context rules
-/// before building a URL, so query/fragment characters and malformed scopes never send a
-/// request that could target a different resource.
+/// Prompt operations validate the Prompt ID against the scope rule before building a URL,
+/// so a malformed scope never sends a request that could target a different resource.
 #[tokio::test]
-async fn context_names_and_binding_scopes_are_validated_before_any_request() {
+async fn prompt_ids_are_validated_before_any_request() {
     let seen = SeenPaths::default();
     let app = Router::new()
-        .route("/v1/prompts/:name", any(record_context_request))
-        .route("/v1/skills/:name", any(record_context_request))
-        .route("/v1/bindings/:scope", any(record_context_request))
+        .route("/v1/prompts/:id", any(record_prompt_request))
         .with_state(seen.clone());
     let client = Client::new(spawn(app).await, "admin-token").unwrap();
     let invalid = || {
         Err(ClientError::InvalidArgument(
-            "the value must be a single identifier with no '/', '?', '#', whitespace, or dot segments"
-                .to_string(),
+            "a Prompt ID must be hub, space:<space-id>, or worker:<worker-id>".to_string(),
         ))
     };
 
-    for name in ["review?x", "review#fragment", "a/b", "..", "%2e%2e"] {
-        assert_eq!(
-            client.get_prompt(name).await.map(|_| ()),
-            invalid(),
-            "prompt read {name:?}"
-        );
-        assert_eq!(
-            client
-                .put_prompt(
-                    name,
-                    &myrlet_protocol::PutPromptRequest { text: "ok".into() }
-                )
-                .await
-                .map(|_| ()),
-            invalid(),
-            "prompt write {name:?}"
-        );
-        assert_eq!(
-            client.get_skill(name).await.map(|_| ()),
-            invalid(),
-            "skill read {name:?}"
-        );
-        assert_eq!(
-            client
-                .put_skill(
-                    name,
-                    &myrlet_protocol::PutSkillRequest {
-                        files: vec![myrlet_protocol::SkillFile {
-                            path: "SKILL.md".into(),
-                            text: "ok".into(),
-                        }],
-                        description: None,
-                    }
-                )
-                .await
-                .map(|_| ()),
-            invalid(),
-            "skill write {name:?}"
-        );
-    }
-
-    for scope in [
+    for id in [
+        "review?x",
+        "review#fragment",
+        "a/b",
+        "..",
+        "%2e%2e",
         "hub?x=1",
-        "hub#fragment",
-        "space:..",
         "space:",
+        "space:..",
         "worker:not-a-worker",
+        "prompt:hub",
     ] {
         assert_eq!(
-            client.get_bindings(scope).await.map(|_| ()),
+            client.get_prompt(id).await.map(|_| ()),
             invalid(),
-            "binding read {scope:?}"
+            "prompt read {id:?}"
         );
         assert_eq!(
             client
-                .set_bindings(scope, &myrlet_protocol::SetBindingsRequest::default())
+                .put_prompt(id, &myrlet_protocol::PutPromptRequest { text: "ok".into() })
                 .await
                 .map(|_| ()),
             invalid(),
-            "binding write {scope:?}"
+            "prompt write {id:?}"
+        );
+        assert_eq!(
+            client.delete_prompt(id).await.map(|_| ()),
+            invalid(),
+            "prompt delete {id:?}"
         );
     }
 
@@ -470,6 +434,83 @@ async fn context_names_and_binding_scopes_are_validated_before_any_request() {
         seen.0.lock().unwrap().is_empty(),
         "validation must reject before any request is sent"
     );
+}
+
+async fn record_prompt_request(
+    State(seen): State<SeenPaths>,
+    method: axum::http::Method,
+    uri: axum::http::Uri,
+    body: Option<axum::Json<Value>>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let body = body.map(|axum::Json(value)| value.to_string());
+    seen.0
+        .lock()
+        .unwrap()
+        .push((method.to_string(), uri.to_string(), body));
+    if method == axum::http::Method::DELETE {
+        Json(json!({ "id": "hub", "removed": true })).into_response()
+    } else {
+        Json(prompt_value("hub")).into_response()
+    }
+}
+
+/// Prompt CRUD uses the canonical id path and sends the exact request body.
+#[tokio::test]
+async fn prompt_crud_uses_the_canonical_routes() {
+    let seen = SeenPaths::default();
+    let app = Router::new()
+        .route(
+            "/v1/prompts",
+            get(|| async {
+                Json(json!({ "prompts": [{
+                    "id": "hub", "name": "myrlet", "byteLength": 14,
+                    "createdAtMs": 1, "updatedAtMs": 2
+                }] }))
+            }),
+        )
+        .route(
+            "/v1/prompts/:id",
+            get(record_prompt_request)
+                .put(record_prompt_request)
+                .delete(record_prompt_request),
+        )
+        .with_state(seen.clone());
+    let client = Client::new(spawn(app).await, "admin-token").unwrap();
+
+    let list = client.list_prompts().await.unwrap();
+    assert_eq!(list.prompts[0].id, "hub");
+    assert_eq!(list.prompts[0].byte_length, 14);
+
+    let prompt = client.get_prompt("space:build+ops:prod").await.unwrap();
+    assert_eq!(prompt.id, "hub");
+    let recorded = seen.0.lock().unwrap().pop().unwrap();
+    assert_eq!(recorded.0, "GET");
+    assert_eq!(recorded.1, "/v1/prompts/space:build+ops:prod");
+
+    let _ = client
+        .put_prompt(
+            "hub",
+            &myrlet_protocol::PutPromptRequest {
+                text: "# Hub\n".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let recorded = seen.0.lock().unwrap().pop().unwrap();
+    assert_eq!(recorded.0, "PUT");
+    assert_eq!(recorded.1, "/v1/prompts/hub");
+    let body: Value = serde_json::from_str(recorded.2.as_deref().unwrap()).unwrap();
+    assert_eq!(body["text"], "# Hub\n");
+
+    let removed = client
+        .delete_prompt("worker:wkr_000000000000")
+        .await
+        .unwrap();
+    assert_eq!(removed.id, "hub");
+    let recorded = seen.0.lock().unwrap().pop().unwrap();
+    assert_eq!(recorded.0, "DELETE");
+    assert_eq!(recorded.1, "/v1/prompts/worker:wkr_000000000000");
 }
 
 /// Valid IDs and capability names still reach the Hub unchanged, including Space IDs
@@ -578,10 +619,7 @@ async fn valid_ids_and_capability_names_still_reach_the_hub() {
                 "GET".to_string(),
                 "/v1/workers/wkr_000000000000".to_string()
             ),
-            (
-                "GET".to_string(),
-                "/v1/spaces/build+ops:prod".to_string()
-            ),
+            ("GET".to_string(), "/v1/spaces/build+ops:prod".to_string()),
             (
                 "DELETE".to_string(),
                 "/v1/capabilities/docker-build".to_string()

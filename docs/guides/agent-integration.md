@@ -9,7 +9,7 @@ Use an owner-tier Worker credential or an Admin token. If you still need a paire
 ```bash
 export MYRLET_HUB_URL='https://hub.example.com'
 export MYRLET_HOME='/var/lib/myrlet-agent'   # supplies an owner-tier Worker credential
-# or, for Admin-level coordination and Worker administration, run `myrlet auth login`
+# or, for Admin-level coordination and Worker administration, run `myrlet login`
 # once on the operator machine; it stores a revocable per-device credential.
 ```
 
@@ -19,31 +19,31 @@ A Worker or Owner Agent uses its Worker's credential at `$MYRLET_HOME/worker/cre
 
 ### 1. Observe
 
-Read the global `GET /v1/snapshot` (or `myrlet --json tasks list` and `myrlet --json workers list`) to inspect Tasks, trees, blockers, Workers, capabilities, active claims, and claimable Task IDs. The Snapshot is a bounded observation, not a reservation or concurrency authority.
+Read the global `GET /v1/snapshot` (or `myrlet --json list tasks` and `myrlet --json list workers`) to inspect Tasks, trees, blockers, Workers, capabilities, active claims, and claimable Task IDs. The Snapshot is a bounded observation, not a reservation or concurrency authority.
 
 ### 2. Submit
 
 Submit one Task or an atomic bundle. Submission **authorizes execution**; there is no separate dispatch step:
 
 ```bash
-myrlet --json tasks submit \
+myrlet --json submit \
   --idempotency-key release-notes-review-1 \
   --title 'Review the release notes' \
   --prompt 'Check the release notes against the changes in this checkout.' \
   --preferred-executor-kind codex
 
-myrlet --json tasks show '<task-id>'
+myrlet --json show '<task-id>'
 ```
 
 For a task tree, pass `--parent-task-id` and sibling `--depends-on` references, or import a bundle of up to 100 Tasks with local `clientRef` references. Readiness, `held`/`queued`, and `blockedBy` are owned by [Task model — Submission and readiness](../architecture/task-model.md#submission-and-readiness).
 
 ### 3. Diagnose blocked work
 
-A `held` Task names its blocking dependency IDs and statuses in `blockedBy`. To unblock it, wait for the prerequisite to reach `finished`, or edit the Task's `dependencies` to point at other siblings. Cancelling a prerequisite does **not** cascade; dependents stay `held` until edited or cancelled. `myrlet tasks eligibility <id>` reports claimability and diagnostics without changing state.
+A `held` Task names its blocking dependency IDs and statuses in `blockedBy`. To unblock it, wait for the prerequisite to reach `finished`, or edit the Task's `dependencies` to point at other siblings. Cancelling a prerequisite does **not** cascade; dependents stay `held` until edited or cancelled. `myrlet eligibility <task-id>` reports claimability and diagnostics without changing state.
 
 ### 4. Watch
 
-Subscribe to SSE from the Snapshot's `eventCursor`, or run `myrlet --json events watch`. Treat SSE frames as invalidation hints and re-read Task detail or Snapshot before deciding. `task.deliverable`, `task.activity`, and `task.owner_changed` are hints to refresh, not authoritative payloads. The SSE mechanics and `410 CursorExpired` behavior are owned by [Hub API — Event log and SSE](../architecture/hub-api.md#event-log-and-sse).
+Subscribe to SSE from the Snapshot's `eventCursor`, or run `myrlet --json watch`. Treat SSE frames as invalidation hints and re-read Task detail or Snapshot before deciding. `task.deliverable`, `task.activity`, and `task.owner_changed` are hints to refresh, not authoritative payloads. The SSE mechanics and `410 CursorExpired` behavior are owned by [Hub API — Event log and SSE](../architecture/hub-api.md#event-log-and-sse).
 
 ### 5. Let Workers claim
 
@@ -51,13 +51,13 @@ A `queued` Task is claimable. The Hub wakes an eligible Worker and exactly one c
 
 ### 6. Evaluate outside the Hub
 
-Read the latest Harness-authored Progress, the Task's one Deliverable (`deliverable` on Task detail: Summary, Result Markdown, Artifact metadata, and Links), the Activity timeline and run record (`myrlet --json tasks activity <id>`), and the `finished` status. The Summary never replaces a Result, and Activity is not a verdict. The Hub never judges success or failure. The models are owned by [Harness integration](../architecture/harness-integration.md) and [Deliverables](../architecture/deliverables.md).
+Read the latest Harness-authored Progress, the Task's one Deliverable (`deliverable` on Task detail: Summary, Result Markdown, Artifact metadata, and Links), the Activity timeline and run record (`myrlet --json activity <task-id>`), and the `finished` status. The Summary never replaces a Result, and Activity is not a verdict. The Hub never judges success or failure. The models are owned by [Harness integration](../architecture/harness-integration.md) and [Deliverables](../architecture/deliverables.md).
 
 ### 7. Follow up or retry
 
-- A claimed Parent ends via its Worker's `finished` report. A coordination-only Parent that was never claimed can be closed with `myrlet tasks finish <id>`.
-- A Worker may manage a Task only if it is the effective owner of that Task or an ancestor. Take ownership with `myrlet tasks take <id>`; see [Task ownership](../architecture/authorization.md#task-ownership).
-- To retry work, create a new Task linked by `sourceTaskId` and submit it explicitly: `myrlet tasks retry <id>`. Copying or retrying never cancels or overwrites the source Task.
+- A claimed Parent ends via its Worker's `finished` report. A coordination-only Parent that was never claimed can be closed with `myrlet finish <task-id>`.
+- A Worker may manage a Task only if it is the effective owner of that Task or an ancestor. Take ownership with `myrlet take <task-id>`; see [Task ownership](../architecture/authorization.md#task-ownership).
+- To retry work, create a new Task linked by `sourceTaskId` and submit it explicitly: `myrlet retry <task-id>`. Copying or retrying never cancels or overwrites the source Task.
 - Never assume a disconnected Worker stopped executing.
 
 ## Conflict and failure handling
@@ -70,7 +70,7 @@ Read the latest Harness-authored Progress, the Task's one Deliverable (`delivera
 
 ## Minimal operating rules
 
-- One Task carries one goal in `prompt`; reusable instructions and skills belong to the Hub context catalog and are bound by scope, not copied into every Task. See [Prompt and Skill Context](../architecture/context.md).
-- Use `workspaceId` to group related Tasks; a Workspace is logical grouping, not a filesystem or execution sandbox. See [Workspaces](../architecture/workspaces.md).
+- One Task carries one goal in `prompt`; reusable instructions belong to the scoped Prompts and are captured at claim, not copied into every Task. See [Scoped Prompts and Context](../architecture/context.md).
+- Use `spaceId` to group related Tasks; a Space is logical grouping, not a filesystem or execution sandbox. See [Spaces](../architecture/spaces.md).
 - Treat Progress as an observation. Consumers never predict remaining time from step estimates or prior durations.
 - Keep decisions about dependency changes, cancellation, and retries in the Agent, not in the Hub.

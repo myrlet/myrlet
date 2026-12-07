@@ -1,52 +1,116 @@
-//! Execution of the `tasks` command family: Hub reads and Owner coordination writes.
+//! Execution of Task reads and Owner coordination writes.
 
 use std::io::Write;
 
 use myrlet_client::Client;
 use myrlet_protocol::{
     CancelTaskRequest, FinishTaskRequest, PendingTaskUpdate, TaskBundleImportRequest, TaskId,
-    TaskReadResponse,
+    TaskListQuery, TaskReadResponse,
 };
 
 use super::{new_key, read_json, render, runtime, runtime_idempotent};
-use crate::args::TasksCommand;
+use crate::args::{TasksCommand, UpdateCommand};
 use crate::output;
 use crate::CliError;
 
-type NativeClient = Client;
+/// `list tasks`: global Task summaries with AND-combined filters.
+pub(super) async fn list<W: Write>(
+    client: &Client,
+    query: TaskListQuery,
+    json: bool,
+    stdout: &mut W,
+) -> Result<(), CliError> {
+    let page = client.list_tasks(&query).await.map_err(runtime)?;
+    render(stdout, &page, json, |out| output::task_list(out, &page))
+}
 
-pub(super) async fn execute<W: Write>(
-    client: &NativeClient,
+/// `show <task-id>`: one Task within the credential's visibility.
+pub(super) async fn show<W: Write>(
+    client: &Client,
+    id: String,
+    json: bool,
+    stdout: &mut W,
+) -> Result<(), CliError> {
+    let read = client.get_task(&TaskId::new(id)).await.map_err(runtime)?;
+    render(stdout, &read, json, |out| output::task_read(out, &read))
+}
+
+/// `update <task-id>`: partial edits merged onto the Task's current state.
+pub(super) async fn update<W: Write>(
+    client: &Client,
+    command: UpdateCommand,
+    json: bool,
+    stdout: &mut W,
+) -> Result<(), CliError> {
+    let UpdateCommand::Task {
+        id,
+        idempotency_key,
+        dependencies,
+        space_id,
+        title,
+        prompt,
+        routing,
+        file,
+    } = command
+    else {
+        return Err(CliError::Runtime(
+            "internal error: non-Task update routed to Task execution".into(),
+        ));
+    };
+    let task_id = TaskId::new(id);
+    // `--file` carries any editable field as a JSON `PendingTaskUpdate`; the dedicated flags
+    // override the same fields from the file.
+    let mut update: PendingTaskUpdate = match file {
+        Some(path) => read_json(&path)?,
+        None => Default::default(),
+    };
+    if let Some(ids) = dependencies {
+        update.dependencies = Some(ids.into_iter().map(TaskId::new).collect());
+    }
+    if space_id.is_some() {
+        update.space_id = space_id;
+    }
+    if title.is_some() {
+        update.title = title;
+    }
+    if prompt.is_some() {
+        update.prompt = prompt;
+    }
+    // A routing edit is partial on the command line but the Hub replaces the stored routing
+    // wholesale, so merge it onto the Task's current routing first.
+    if !routing.is_empty() {
+        let read = client.get_task(&task_id).await.map_err(runtime)?;
+        let record = match read {
+            TaskReadResponse::Full { task, .. } => task,
+            TaskReadResponse::Related { .. } => {
+                return Err(CliError::Runtime(
+                    "the Task is not readable in full; a routing edit needs its current \
+                     routing"
+                        .to_string(),
+                ))
+            }
+        };
+        let current = update.routing.clone().unwrap_or(record.task.routing);
+        update.routing = Some(routing.apply_to(&current));
+    }
+    let key = idempotency_key.unwrap_or_else(new_key);
+    let record = client
+        .update_task(&key, &task_id, &update)
+        .await
+        .map_err(runtime)?;
+    render(stdout, &record, json, |out| {
+        output::task_record(out, &record)
+    })
+}
+
+/// `tree`, `activity`, `eligibility`, `submit`, `import`, `retry`, `cancel`, `finish`, `take`.
+pub(super) async fn coordinate<W: Write>(
+    client: &Client,
     command: TasksCommand,
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
     match command {
-        TasksCommand::List {
-            limit,
-            status,
-            parent_task_id,
-            space_id,
-            claimed_worker_id,
-            owner_worker_id,
-            cursor,
-        } => {
-            let query = myrlet_protocol::TaskListQuery {
-                status,
-                parent_task_id,
-                space_id,
-                claimed_worker_id,
-                owner_worker_id,
-                limit,
-                cursor,
-            };
-            let page = client.list_tasks(&query).await.map_err(runtime)?;
-            render(stdout, &page, json, |out| output::task_list(out, &page))
-        }
-        TasksCommand::Show { id } => {
-            let read = client.get_task(&TaskId::new(id)).await.map_err(runtime)?;
-            render(stdout, &read, json, |out| output::task_read(out, &read))
-        }
         TasksCommand::Tree {
             id,
             direction,
@@ -85,7 +149,7 @@ pub(super) async fn execute<W: Write>(
                 (None, Some(definition)) => *definition,
                 (None, None) => {
                     return Err(CliError::Usage(
-                        "tasks submit requires --file or --title and --prompt".to_string(),
+                        "submit requires --file or --title and --prompt".to_string(),
                     ))
                 }
             };
@@ -142,72 +206,15 @@ pub(super) async fn execute<W: Write>(
                 output::bundle_import(out, &response)
             })
         }
-        TasksCommand::Update {
-            id,
-            idempotency_key,
-            dependencies,
-            space_id,
-            title,
-            prompt,
-            routing,
-            file,
-        } => {
-            let task_id = TaskId::new(id);
-            // `--file` carries any editable field as a JSON `PendingTaskUpdate`; the
-            // dedicated flags override the same fields from the file.
-            let mut update: PendingTaskUpdate = match file {
-                Some(path) => read_json(&path)?,
-                None => Default::default(),
-            };
-            if let Some(ids) = dependencies {
-                update.dependencies = Some(ids.into_iter().map(TaskId::new).collect());
-            }
-            if space_id.is_some() {
-                update.space_id = space_id;
-            }
-            if title.is_some() {
-                update.title = title;
-            }
-            if prompt.is_some() {
-                update.prompt = prompt;
-            }
-            // A routing edit is partial on the command line but the Hub replaces the stored
-            // routing wholesale, so merge it onto the Task's current routing first. Read the
-            // Task only when a routing flag was actually supplied.
-            if !routing.is_empty() {
-                let read = client.get_task(&task_id).await.map_err(runtime)?;
-                let record =
-                    match read {
-                        TaskReadResponse::Full { task, .. } => task,
-                        TaskReadResponse::Related { .. } => return Err(CliError::Runtime(
-                            "the Task is not readable in full; a routing edit needs its current \
-                             routing"
-                                .to_string(),
-                        )),
-                    };
-                let current = update.routing.clone().unwrap_or(record.task.routing);
-                update.routing = Some(routing.apply_to(&current));
-            }
-            let request = update;
-            let key = idempotency_key.unwrap_or_else(new_key);
-            let record = client
-                .update_task(&key, &task_id, &request)
-                .await
-                .map_err(runtime)?;
-            render(stdout, &record, json, |out| {
-                output::task_record(out, &record)
-            })
-        }
         TasksCommand::Cancel {
             id,
             idempotency_key,
             reason,
         } => {
-            let task_id = TaskId::new(id);
             let key = idempotency_key.unwrap_or_else(new_key);
             let request = CancelTaskRequest { reason };
             let record = client
-                .cancel_task(&key, &task_id, &request)
+                .cancel_task(&key, &TaskId::new(id), &request)
                 .await
                 .map_err(runtime)?;
             render(stdout, &record, json, |out| {
@@ -218,10 +225,9 @@ pub(super) async fn execute<W: Write>(
             id,
             idempotency_key,
         } => {
-            let task_id = TaskId::new(id);
             let key = idempotency_key.unwrap_or_else(new_key);
             let record = client
-                .finish_task(&key, &task_id, &FinishTaskRequest {})
+                .finish_task(&key, &TaskId::new(id), &FinishTaskRequest {})
                 .await
                 .map_err(runtime)?;
             render(stdout, &record, json, |out| {
@@ -232,10 +238,9 @@ pub(super) async fn execute<W: Write>(
             id,
             idempotency_key,
         } => {
-            let task_id = TaskId::new(id);
             let key = idempotency_key.unwrap_or_else(new_key);
             let record = client
-                .take_ownership(&key, &task_id)
+                .take_ownership(&key, &TaskId::new(id))
                 .await
                 .map_err(runtime)?;
             render(stdout, &record, json, |out| {

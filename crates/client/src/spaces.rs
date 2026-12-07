@@ -1,8 +1,7 @@
 //! Space catalog operations directly over the native client.
 
 use myrlet_protocol::{
-    CreateSpaceRequest, DeleteSpaceResponse, UpdateSpaceRequest, Space,
-    SpaceId, SpaceListResponse,
+    CreateSpaceRequest, DeleteSpaceResponse, Space, SpaceId, SpaceListResponse, UpdateSpaceRequest,
 };
 
 use crate::error::ClientError;
@@ -24,15 +23,8 @@ impl Client {
     }
 
     /// Create one Space (`POST /v1/spaces`).
-    pub async fn create_space(
-        &self,
-        request: &CreateSpaceRequest,
-    ) -> Result<Space, ClientError> {
-        decode_direct(
-            &self
-                .post("/v1/spaces", None, encode_json(request))
-                .await?,
-        )
+    pub async fn create_space(&self, request: &CreateSpaceRequest) -> Result<Space, ClientError> {
+        decode_direct(&self.post("/v1/spaces", None, encode_json(request)).await?)
     }
 
     /// Update one Space (`PATCH /v1/spaces/{id}`).
@@ -53,10 +45,7 @@ impl Client {
     }
 
     /// Delete one Space (`DELETE /v1/spaces/{id}`).
-    pub async fn delete_space(
-        &self,
-        id: &SpaceId,
-    ) -> Result<DeleteSpaceResponse, ClientError> {
+    pub async fn delete_space(&self, id: &SpaceId) -> Result<DeleteSpaceResponse, ClientError> {
         if !id.is_canonical() {
             return Err(invalid_segment());
         }

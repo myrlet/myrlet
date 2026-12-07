@@ -1,15 +1,21 @@
-//! Human rendering for the `auth` and Hub-local Root command families.
+//! Human rendering for `login`/`logout`/`whoami` and Hub-local Root replies.
 //!
 //! A newly issued Web Admin Token is printed once to the terminal and never persisted;
-//! the device code from `auth login` never appears here at all.
+//! the device code from `login` never appears here at all.
 
 use std::io::{self, Write};
 
 use myrlet_protocol::{LocalAdminReply, RotateWebAdminTokenResponse};
 
-use crate::commands::auth::DevicesListView;
+/// Both device-side reads `list devices` shows: pending requests and issued credentials.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DevicesListView {
+    pub(crate) requests: Vec<myrlet_protocol::AdminDeviceRequestSummary>,
+    pub(crate) credentials: Vec<myrlet_protocol::AdminCredentialSummary>,
+}
 
-/// `auth login` start: the operator approves `requestId`/`userCode` elsewhere.
+/// `login` start: the operator approves `requestId`/`userCode` elsewhere.
 pub fn login_started<W: Write>(
     out: &mut W,
     origin: &str,
@@ -28,13 +34,13 @@ pub fn login_started<W: Write>(
     )?;
     writeln!(
         out,
-        "  sudo env MYRLET_HOME=<hub-data-root> myrlet auth local devices approve {request_id}"
+        "  sudo env MYRLET_HOME=<hub-data-root> myrlet approve device:{request_id} --local"
     )?;
     writeln!(out)?;
     writeln!(out, "Waiting for approval…")
 }
 
-/// `auth login` success.
+/// `login` success.
 pub fn login_complete<W: Write>(
     out: &mut W,
     origin: &str,
@@ -150,7 +156,7 @@ pub fn rotated_web_token<W: Write>(
     )
 }
 
-/// `auth local ...`: the local Root reply, including a one-time issued token.
+/// A Hub-local Root reply, including a one-time issued token.
 pub fn local_admin_reply<W: Write>(out: &mut W, reply: &LocalAdminReply) -> io::Result<()> {
     if let Some(token) = reply.issued_token() {
         writeln!(out, "Web Admin Token (shown once; store it now):")?;

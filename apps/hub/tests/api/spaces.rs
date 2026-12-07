@@ -51,21 +51,13 @@ async fn admin_crud_validates_and_protects_entries() {
     assert_eq!(created.1["id"], "ops");
 
     let duplicate = hub
-        .post_admin(
-            "/v1/spaces",
-            None,
-            Some(r#"{"id":"ops","name":"Again"}"#),
-        )
+        .post_admin("/v1/spaces", None, Some(r#"{"id":"ops","name":"Again"}"#))
         .await;
     assert_eq!(duplicate.0, 409);
     assert_eq!(duplicate.1["error"], "SpaceExists");
 
     let bad_id = hub
-        .post_admin(
-            "/v1/spaces",
-            None,
-            Some(r#"{"id":"not valid","name":"x"}"#),
-        )
+        .post_admin("/v1/spaces", None, Some(r#"{"id":"not valid","name":"x"}"#))
         .await;
     assert_eq!(bad_id.0, 400);
     assert_eq!(bad_id.1["error"], "InvalidInput");
@@ -114,13 +106,7 @@ async fn admin_crud_validates_and_protects_entries() {
     assert_eq!(protected.1["error"], "SpaceProtected");
 
     let deleted = hub
-        .request(
-            "DELETE",
-            "/v1/spaces/ops",
-            Some(common::ADMIN),
-            None,
-            None,
-        )
+        .request("DELETE", "/v1/spaces/ops", Some(common::ADMIN), None, None)
         .await;
     assert_eq!(deleted.0, 200, "{}", deleted.1);
     assert_eq!(deleted.1["removed"], true);
@@ -143,13 +129,7 @@ async fn tasks_must_reference_an_existing_space_and_block_its_deletion() {
 
     assert_eq!(create_task(&hub, "good", "ops").await.0, 201);
     let in_use = hub
-        .request(
-            "DELETE",
-            "/v1/spaces/ops",
-            Some(common::ADMIN),
-            None,
-            None,
-        )
+        .request("DELETE", "/v1/spaces/ops", Some(common::ADMIN), None, None)
         .await;
     assert_eq!(in_use.0, 409);
     assert_eq!(in_use.1["error"], "SpaceInUse");
@@ -169,9 +149,7 @@ async fn tasks_must_reference_an_existing_space_and_block_its_deletion() {
         .await;
     assert_eq!(encoded.0, 201);
     assert_eq!(create_task(&hub, "encoded", "ops+prod:one").await.0, 201);
-    let filtered = hub
-        .get_admin("/v1/tasks?spaceId=ops%2Bprod%3Aone")
-        .await;
+    let filtered = hub.get_admin("/v1/tasks?spaceId=ops%2Bprod%3Aone").await;
     assert_eq!(filtered.0, 200, "{}", filtered.1);
     assert_eq!(filtered.1["totalTasks"], 1);
     assert_eq!(filtered.1["tasks"][0]["spaceId"], "ops+prod:one");

@@ -888,7 +888,6 @@ dependencies = [
  "axum",
  "myrlet-client",
  "myrlet-protocol",
- "myrlet-worker",
  "rustls",
  "rustls-pki-types",
  "serde",

@@ -37,7 +37,7 @@ fn assert_progress_unavailable(home: &MyrletHome) {
     assert!(
         myrlet_protocol::send(
             &home.worker_control_socket(),
-            &LocalCommand::ProgressSync {
+            &LocalCommand::Progress {
                 task_id: TaskId::new("task_one"),
             },
         )
@@ -50,7 +50,7 @@ fn assert_progress_unavailable(home: &MyrletHome) {
 fn sync(home: &MyrletHome, task_id: &str) -> LocalReply {
     myrlet_protocol::send(
         &home.worker_control_socket(),
-        &LocalCommand::ProgressSync {
+        &LocalCommand::Progress {
             task_id: TaskId::new(task_id),
         },
     )

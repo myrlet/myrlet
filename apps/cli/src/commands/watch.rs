@@ -1,4 +1,4 @@
-//! `events watch`: a Snapshot line, then the resumable SSE stream, re-anchoring on expiry.
+//! `watch`: a Snapshot line, then the resumable SSE stream, re-anchoring on expiry.
 
 use std::io::Write;
 use std::time::Duration;
