@@ -12,9 +12,10 @@ use super::origin::origin_matches;
 /// Middleware: a state-changing request that carries the Admin cookie must present a
 /// matching same-origin `Origin`, so a cross-site form cannot drive the Admin API.
 ///
-/// Logout is exempt from this cookie-write guard only because its handler enforces the same
-/// same-origin `Origin` check directly (missing or mismatched both refused); it clears one
-/// browser's cookie and grants nothing.
+/// Login and logout are exempt from this cookie-write guard because each handler enforces
+/// the same same-origin `Origin` check directly (missing or mismatched both refused). Login
+/// establishes the cookie, so a stale or rotated cookie must not block a fresh sign-in; logout
+/// only clears one browser's cookie and grants nothing.
 pub async fn same_origin_guard(
     State(_state): State<HubState>,
     request: axum::extract::Request,
@@ -25,7 +26,12 @@ pub async fn same_origin_guard(
         *method,
         axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
     );
-    if !state_changing || request.uri().path() == "/v1/auth/web/logout" {
+    if !state_changing
+        || matches!(
+            request.uri().path(),
+            "/v1/auth/web/login" | "/v1/auth/web/logout"
+        )
+    {
         return next.run(request).await;
     }
     let carries_cookie = request
@@ -79,6 +85,7 @@ mod tests {
             "hub_test".to_string(),
         );
         Router::new()
+            .route("/v1/auth/web/login", post(ok))
             .route("/v1/auth/web/logout", post(ok))
             .route("/v1/capabilities", post(ok))
             .layer(middleware::from_fn_with_state(
@@ -119,8 +126,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn logout_is_exempt_from_the_guard() {
-        let status = status(app(), "/v1/auth/web/logout", None, true).await;
-        assert_eq!(status, StatusCode::OK);
+    async fn login_and_logout_are_exempt_from_the_guard() {
+        for path in ["/v1/auth/web/login", "/v1/auth/web/logout"] {
+            let cross = status(app(), path, Some("https://evil.example"), true).await;
+            assert_eq!(cross, StatusCode::OK, "{path}");
+            let missing = status(app(), path, None, true).await;
+            assert_eq!(missing, StatusCode::OK, "{path} without Origin");
+        }
     }
 }

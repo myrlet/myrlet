@@ -37,7 +37,7 @@ function client(overrides: Partial<PanelClient> = {}): PanelClient {
 
 describe("AdminAccessPanel", () => {
   it("lists pending requests and issued credentials and never a token", async () => {
-    render(<AdminAccessPanel client={client() as never} />);
+    render(<AdminAccessPanel open onClose={() => {}} client={client() as never} />);
     expect(await screen.findByText("7K3M9QZX")).toBeTruthy();
     expect(screen.getByText("req_1")).toBeTruthy();
     expect(screen.getByText("adm_1")).toBeTruthy();
@@ -46,7 +46,7 @@ describe("AdminAccessPanel", () => {
 
   it("approves a pending request", async () => {
     const hub = client();
-    render(<AdminAccessPanel client={hub as never} />);
+    render(<AdminAccessPanel open onClose={() => {}} client={hub as never} />);
     await screen.findByText("7K3M9QZX");
     fireEvent.click(screen.getByRole("button", { name: /approve/i }));
     await waitFor(() =>
@@ -56,7 +56,7 @@ describe("AdminAccessPanel", () => {
 
   it("revokes one credential", async () => {
     const hub = client();
-    render(<AdminAccessPanel client={hub as never} />);
+    render(<AdminAccessPanel open onClose={() => {}} client={hub as never} />);
     await screen.findByText("adm_1");
     fireEvent.click(screen.getByRole("button", { name: /revoke/i }));
     await waitFor(() =>
