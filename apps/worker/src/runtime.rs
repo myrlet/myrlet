@@ -190,19 +190,26 @@ impl WorkerRuntime {
             async move { core.watch_drain_signal().await }
         });
         Arc::clone(&self.core).recover().await;
+        let mut control_finished = false;
         let result = tokio::select! {
             result = self.core.connect_loop(&mut shutdown) => result,
-            served = &mut control => match served {
-                Ok(result) => result,
-                Err(error) => Err(RuntimeError::ControlTask(error.to_string())),
-            },
+            served = &mut control => {
+                // The control task already completed; polling its handle again panics.
+                control_finished = true;
+                match served {
+                    Ok(result) => result,
+                    Err(error) => Err(RuntimeError::ControlTask(error.to_string())),
+                }
+            }
         };
         if result.is_ok() {
             self.core.drain().await;
         }
         watcher.abort();
         drain_signal.abort();
-        control.abort();
+        if !control_finished {
+            control.abort();
+        }
         exit_task.abort();
         report_task.abort();
         probe_task.abort();
@@ -212,7 +219,9 @@ impl WorkerRuntime {
         // the same `MYRLET_HOME` races the previous instance.
         let _ = watcher.await;
         let _ = drain_signal.await;
-        let _ = control.await;
+        if !control_finished {
+            let _ = control.await;
+        }
         let _ = exit_task.await;
         let _ = report_task.await;
         let _ = probe_task.await;
