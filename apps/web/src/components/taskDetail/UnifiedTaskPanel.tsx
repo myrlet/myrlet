@@ -9,7 +9,6 @@ import { PlanSection } from "./ExecutionPlan";
 import { InlineExecutionDetails } from "./InlineExecutionDetails";
 import { InlineTaskDescription } from "./InlineTaskDescription";
 import { Relations } from "./OverviewRelations";
-import { TaskControlSection } from "./TaskControlSection";
 import { TaskDeliverables, TaskRelatedResources } from "./TaskDeliverables";
 import { useTaskDeliverables } from "./useTaskDeliverables";
 import "./execution-feedback.css";
@@ -226,12 +225,6 @@ export function UnifiedTaskPanel({
       {activeTab === "overview" ? (
         <>
           <StatusContextNote task={task} online={online} />
-
-          <TaskControlSection
-            task={task}
-            clientRef={effectiveClientRef}
-            active={hubConnected}
-          />
 
           {deliverablesFirst ? deliverablesSection : planSection}
           {deliverablesFirst ? planSection : deliverablesSection}

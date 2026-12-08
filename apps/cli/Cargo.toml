@@ -14,6 +14,8 @@ myrlet-client.workspace = true
 myrlet-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
 uuid.workspace = true
 
@@ -22,7 +24,6 @@ axum.workspace = true
 futures.workspace = true
 rustls.workspace = true
 rustls-pki-types.workspace = true
-tempfile.workspace = true
 tokio-rustls.workspace = true
 
 [lints]

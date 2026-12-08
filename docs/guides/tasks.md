@@ -1,12 +1,14 @@
 # Task Workflow
 
-This guide covers the practical Task lifecycle: capture a draft, trigger it manually, submit, inspect, diagnose blockers, edit unclaimed work, cancel, finish a coordination-only parent, retry, message a running Task, continue work across Tasks through explicit Deliverables, and read Progress, Result, and Activity. Myrlet is CLI-first: these commands are typically run by your own coding Harness acting as the Owner Agent while the Web UI serves as a read-only Task monitor. The normative Task model is owned by [Task model](../architecture/task-model.md); exact CLI syntax by the [CLI reference](../../skills/myrlet/references/cli.md).
+This guide follows one Task from creation to a recorded outcome. You will create a draft, release it, let a Worker claim it, inspect its Progress and Deliverable, and then decide whether to accept the result, send guidance, or retry. Later sections cover bundles, edits, cancellation, and how to read status.
 
-You need an owner-tier Worker credential or an Admin token for Task coordination. See [Owner Agent integration](agent-integration.md#authenticate).
+Myrlet is CLI-first: these commands are usually run by your own coding Harness acting as the Owner Agent, while the Web UI is a read-only Task monitor. The normative Task model is owned by [Task model](../architecture/task-model.md); exact CLI syntax by the [CLI reference](../../skills/myrlet/references/cli.md).
 
-## Capture a draft and trigger it manually
+You need an owner-tier Worker credential or an Admin token for Task coordination. See [Owner Agent guide](agent-integration.md#authenticate).
 
-A draft saves work with a stable Task ID without authorizing execution. A title is enough to start; the complete definition is required only when you trigger it.
+## Create a draft and trigger it manually
+
+**Goal:** save a reusable definition with a stable Task ID without authorizing execution yet, then release that same ID when you are ready. A title is enough to create the draft; fill in the complete definition before triggering it.
 
 ```bash
 # Capture it
@@ -33,9 +35,11 @@ myrlet --json trigger '<task-id>' --idempotency-key audit-2026-12-08
 # {"taskId":"task_…","status":"queued","nextDraftId":"task_…"}
 ```
 
-The response names exactly one successor draft. It is visible and editable immediately and can stay a draft indefinitely; triggering it later releases it and creates the next one. Finishing or cancelling the released Task never triggers the successor. Repeating the same `trigger` request with the same idempotency key returns the same receipt and successor ID. Draft capture, trigger, and the exact successor field-copy rules are owned by [Task model — Draft Capture, Trigger, and Repeat](../architecture/task-model.md#draft-capture-trigger-and-repeat).
+With `--repeat`, triggering releases the current Task ID and, in the same transaction, creates one editable successor draft. The `trigger` response returns that successor's ID as `nextDraftId`; the released Task keeps its original `taskId` and status. The successor is visible and editable immediately and may remain a draft indefinitely; triggering it later releases it and creates the next successor. Finishing or cancelling the released Task never triggers the successor. Repeating the same `trigger` request with the same idempotency key returns the same receipt and `nextDraftId`. Draft creation, triggering, and the exact successor field-copy rules are owned by [Task model — Draft Capture, Trigger, and Repeat](../architecture/task-model.md#draft-capture-trigger-and-repeat).
 
 ## Submit a Task
+
+**Goal:** create one Task and place it in the queue, or hold it on a dependency.
 
 Submission authorizes execution. There is no separate dispatch command.
 
@@ -71,6 +75,8 @@ Use a fresh idempotency key for a new request. Repeating the exact request with 
 
 ### Continue work from an earlier Task
 
+**Goal:** hand durable findings and files to a new Task without relying on the earlier native Session.
+
 Every claimed Harness-backed Task starts a fresh native Session in its own per-Task directory; Myrlet `0.1.0` does not restore native Sessions across Tasks. Ongoing conversation and multi-day planning live in your Owner Harness, while remote Tasks hand off durable outputs explicitly:
 
 ```bash
@@ -90,6 +96,8 @@ Put reusable project conventions in the Space Prompt, and instruct Harnesses to 
 
 ## Submit a bundle
 
+**Goal:** submit up to 100 related Tasks as one atomic transaction.
+
 A bundle submits up to 100 Tasks atomically, resolving bundle-local `clientRef` parent and sibling references:
 
 ```bash
@@ -99,6 +107,8 @@ myrlet --json import --file bundle.json --idempotency-key release-42-bundle-1
 The transaction applies the same readiness rules. Tasks whose prerequisites are all `finished` after the transaction become `queued`; the rest stay `held`. It never picks a Worker or claims a Task. Bundle details are owned by [Task Bundle import](../architecture/task-model.md#task-bundle-import).
 
 ## Inspect Tasks and blockers
+
+**Goal:** find out what a Task is waiting for and whether it can run now.
 
 ```bash
 myrlet --json list tasks --status held
@@ -117,6 +127,8 @@ A `held` Task is not claimable. Fix it by finishing a prerequisite (`finished` r
 
 ## Edit an unclaimed Task
 
+**Goal:** change a Task's definition or dependencies before a Worker claims it.
+
 While a Task is `held` or `queued`, you may change its definition or dependencies:
 
 ```bash
@@ -131,6 +143,8 @@ myrlet --json update '<task-id>' --clear-preferred-worker
 Omitted fields stay unchanged. `parentTaskId`, `sourceTaskId`, and `clientRef` are immutable. The Hub revalidates sibling rules, rejects cycles, recomputes `held` ⇄ `queued`, and reissues wakeups. If a claim wins the race, the edit fails with `409 InvalidTransition` and the claimed Task keeps its execution context. See [Edits to an unclaimed Task](../architecture/task-model.md#edits-to-an-unclaimed-task).
 
 ## Cancel, finish, and retry
+
+**Goal:** stop work, close a coordination-only parent, or start a linked replacement.
 
 ```bash
 # Cancel any non-terminal Task
@@ -149,7 +163,9 @@ myrlet --json retry '<task-id>'
 
 ## Message a running Task (or cancel and pivot)
 
-A `dispatched` Task running on a `claude`, `codex`, or `pi` Executor accepts live control over the CLI through its claiming Worker: `append` messages, same-Task `pause`/`resume`, and a live `control` status read. A `process` Executor does not, and the Web UI exposes no live control surface (appended messages appear passively in the Activity timeline).
+**Goal:** adjust a Task that is already running, or stop it and start a clean follow-up.
+
+A `dispatched` Task running on a `claude`, `codex`, or `pi` Executor accepts one live append over the CLI through its claiming Worker. A `process` Executor does not, and the Web UI exposes no live control surface (appended messages appear passively in the Activity timeline).
 
 ```bash
 # Queue a follow-up message for the next turn of the active execution
@@ -157,13 +173,6 @@ myrlet --json append '<task-id>' --message 'Skip full e2e benchmarks; run unit t
 
 # Request active-turn steering where the Harness natively supports it (Pi and Codex)
 myrlet --json append '<task-id>' --message 'Stop editing integration tests and focus on storage unit tests.' --steer
-
-# Interrupt the active turn; resume continues the same live Session with a new turn
-myrlet --json pause '<task-id>'
-myrlet --json resume '<task-id>' --message 'Continue with the storage tests.'
-
-# Read the live condition, wait remaining, and queued/held messages
-myrlet --json control '<task-id>'
 ```
 
 `append` prints an `outcome`, plus optional `delivery` and `reason`, and exits `1` unless the outcome is `accepted`:
@@ -172,45 +181,39 @@ myrlet --json control '<task-id>'
 - `rejected`, `unsupported`, and `unavailable` mean nothing was sent to the Harness (for example `--steer` on a Harness that does not support active-turn steering, a Task that is already closing, or an offline Worker).
 - `uncertain` means delivery could not be confirmed before timeout or disconnect, and Myrlet never retries automatically. Repeat the command with the same `--request-id` so the Worker returns any recorded answer without applying the message twice.
 
-`pause` interrupts the active turn and the Task waits up to 30 minutes for `resume`, which continues the same live Session with a new turn (optional `--message`); `control` reports the live state. Codex may keep tool child processes running during Pause, and a paused Task left without Resume is stopped when its wait expires. Myrlet does not park a Slot waiting for a native user-input response. Use `append` when the overall direction is sound and you only want to add a constraint or trim scope. When a long-running Task has taken the wrong direction or you need time to rethink, `cancel` it immediately to free the Slot, inspect the already-captured findings with `show` and `activity`, and submit a clean follow-up Task with `--source-task-id`. A new Harness-backed Task always starts a fresh Session; Pause/Resume never restores another Task's Session. Vocabulary and rules are owned by [Worker protocol — Live Harness Control](../architecture/worker-protocol.md#live-harness-control) and [Harness integration — Interactive execution](../architecture/harness-integration.md#interactive-execution).
+There is no pause or resume: a live execution either continues or is cancelled. Use `append` when the overall direction is sound and you only want to add a constraint or trim scope. When a long-running Task has taken the wrong direction or you need time to rethink, `cancel` it immediately to free the Slot, inspect the already-captured findings with `show` and `activity`, and submit a clean follow-up Task with `--source-task-id`. A new Harness-backed Task always starts a fresh Session; append never restores another Task's Session. Vocabulary and rules are owned by [Worker protocol — Live Harness Control](../architecture/worker-protocol.md#live-harness-control) and [Harness integration — Interactive execution](../architecture/harness-integration.md#interactive-execution).
 
 ## Read Progress, Result, and Activity
+
+**Goal:** see what the Task has done and what it produced without guessing.
 
 The Harness may write two optional files in its Task directory:
 
 - `progress.json` — one complete plan of execution steps, with status, estimate, and actual times.
 - `result.md` — the latest Markdown report.
 
-The Worker validates and reconciles both to the Hub. The Hub keeps the latest Progress and Result per Task, and Activity as one row per `(taskId, seq)`. Progress never changes Task status, and neither Progress nor Activity is a success/failure verdict. The full models are owned by [Harness integration — Progress and Result files](../architecture/harness-integration.md#progress-and-result-files) and [Activity capture](../architecture/harness-integration.md#activity-capture).
+The Worker validates and reconciles both to the Hub. The Hub keeps the latest Progress and Result per Task, and Activity as one row per `(taskId, seq)`. Progress never changes Task status, and neither Progress nor Activity is a success/failure verdict. The full models are owned by [Harness integration — Progress and Result files](../architecture/harness-integration.md#progress-and-result-files) and [Activity capture](../architecture/harness-integration.md#activity-capture). Harness-facing reporting mechanics are covered in [Worker Harness Execution — Report Progress](worker-harness-execution.md#report-progress).
 
 Task lists and the Snapshot carry only `progressSummary` (`resolvedSteps`, `totalSteps`, and a floor `percentage`). Full Task detail carries the ordered steps. There is no whole-Task estimate or countdown.
 
 ## Deliverables, artifacts, and links
 
+**Goal:** understand the four parts of a Task's one Deliverable and retrieve them.
+
 Every Task has exactly one Deliverable with four independently updated parts: the last Assistant **Summary**, the Harness-written **Result**, explicitly registered **Artifacts**, and external **Links**. Deliverable changes never alter Task status or Progress. The model is owned by [Deliverables](../architecture/deliverables.md).
 
-A Harness registers outputs from inside its execution, using the local control socket and no Hub credential:
+Outputs are registered from inside the execution by the Harness through the local control socket; a file becomes an Artifact only after `attach`, and a URL becomes a Link only after `link`. The full reporting workflow, outcomes, and verification rules are covered in [Worker Harness Execution — Register Artifacts and Links](worker-harness-execution.md#register-artifacts-and-links). Artifacts persist with the Task independently of raw-log archive expiry.
 
-```bash
-# Register a file produced by the Harness (relative to its working directory)
-myrlet attach '<task-id>' ./dist/report.pdf
-
-# Register an external resource that already exists elsewhere
-myrlet link '<task-id>' https://github.com/acme/repo/pull/42 --title 'Pull request'
-
-# Remove one entry; the other parts stay unchanged
-myrlet detach '<task-id>' '<artifact-id>'
-myrlet unlink '<task-id>' '<link-id>'
-```
-
-The Worker validates and stages the file, then uploads it in bounded chunks; the Hub verifies its exact length and SHA-256 before the Artifact becomes visible or downloadable. `hubConfirmed: true` means the Hub verified and stored it; a staged file awaiting upload reports pending. `deliverableOutcome` distinguishes `confirmed`, `pending` (retryable, including while disconnected), and `rejected` (the Hub permanently refused it and the local intent was discarded); `hubConfirmed` is true only for `confirmed`. The Worker retains its staged copy until the Hub confirms, so a restart resumes the upload. Artifacts persist with the Task and are independent of raw-log archive expiry. A Harness never receives Hub credentials and never writes Hub storage directly.
-
-Read the metadata through `show`; download a confirmed Artifact from `GET /v1/tasks/{id}/deliverable/artifacts/{artifactId}` with the same full-Task read authorization as other private Task content. The Hub never fetches, proxies, or caches a Link.
+Read the metadata through `show`; download a confirmed Artifact with `myrlet download <task-id> <artifact-id> --output <path>`, which verifies the confirmed byte count and SHA-256 before publishing and never overwrites an existing file. The underlying route is `GET /v1/tasks/{id}/deliverable/artifacts/{artifactId}` with the same full-Task read authorization as other private Task content. The Hub never fetches, proxies, or caches a Link.
 
 ## Download the raw Harness stdout archive
+
+**Goal:** obtain the exact Harness stdout for auditing or debugging.
 
 The Worker keeps the exact uncompressed Harness stdout as a separate per-Task archive, independent of the parsed Activity and the local log. A client with full Task visibility (Owner, Admin, or the claiming Worker) downloads it from `GET /v1/tasks/{id}/archive`; an absent or unconfirmed archive is `404`. The Hub never expires a confirmed archive, and the parse can differ from the raw bytes when the Harness emits unknown or malformed records. Raw output can contain secrets, so it follows the Task's read scope and never appears in summaries, the Snapshot, or related-Task reads. Bounds and upload mechanics are owned by [Harness integration — Raw Task archive](../architecture/harness-integration.md#raw-task-archive).
 
 ## Interpret status honestly
+
+**Goal:** read the six statuses without treating them as success or failure.
 
 Use `myrlet show <task-id>` for the current status. The six values and their legal transitions are owned by [Task model — Lifecycle](../architecture/task-model.md#lifecycle); this guide does not restate them. In practice: `draft` is captured but not authorized to run, `held` and `queued` are not yet running, `dispatched` has a committed claim, `finished` means handling ended and is **not** a success or failure verdict, and `cancelled` is terminal and is not proof that a remote process stopped.

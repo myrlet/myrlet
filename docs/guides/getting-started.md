@@ -1,8 +1,10 @@
 # Getting Started
 
-Myrlet is a self-hosted, CLI-first Task Broker. One Hub owns the Task record; enrolled Workers on the machines you control claim ready Tasks, launch the configured coding Harness (Claude Code, Codex, or Pi) in a fresh native Session, and report Progress, a Markdown Result, Deliverables, and Activity back to the Hub. In day-to-day use, you talk to your own coding Harness as the Owner Agent—keeping multi-turn planning and context there while it drives the Hub through the headless `myrlet` CLI—and use the built-in Web UI as a visual fleet monitor and Admin console. The Owner Agent or operator decides what the work means; the Hub never declares success or failure.
+This guide takes you from a source checkout to your first Task running on a Worker you control. You will build the binaries and Web UI, start a Hub, create the first Admin, pair and approve one Worker, and submit one Task. When you finish, the Task will be visible from the CLI and the Web UI, and the Worker will be ready for more work.
 
-This guide builds a local Hub, pairs one Worker, approves it, and submits a first Task. For containers, TLS, and multi-host deployment, continue with [Deployment](deployment.md). For the full command surface, see the [CLI reference](../../skills/myrlet/references/cli.md).
+The pieces you will use: the **Hub** stores Tasks and coordinates Workers; a **Worker** is an enrolled machine that runs one Task per Slot; a **Harness** is the coding agent (Claude Code, Codex, or Pi) that a Worker launches for a Task; your **Owner Agent** is the coding agent you already use, driving Myrlet through the `myrlet` CLI. The Hub records what happened but never decides whether the work succeeded; you or your Owner Agent do.
+
+For containers, TLS, and multi-host deployment, continue with [Deployment](deployment.md). For every command and flag, see the [CLI reference](../../skills/myrlet/references/cli.md).
 
 Choose how you want to start:
 
@@ -17,9 +19,11 @@ Choose how you want to start:
 - OS administrator rights on the Hub host for the first Admin bootstrap. Hub Local Root accepts only the local administrator identity (UID 0), so the `myrlet … --local` commands below need `sudo`.
 - An isolated VM or container for this walkthrough. The local example runs Hub and Worker on one machine, and Myrlet launches Harnesses without its own sandbox. Verify the chosen Harness works under the Worker account; see [Harness setup](harness-setup.md).
 
-This walkthrough uses **two data roots**: the Hub and Worker share one (`$HOME/.local/share/myrlet`), and the Admin CLI credential lives outside it in a separate operator root (`$HOME/.local/share/myrlet-operator`). Never store the Admin credential in the Hub/Worker root: a Harness launched by that Worker runs under the same OS identity and can read every file that identity can. On one host, two roots keep the credential out of the Worker tree, but they are **path separation, not isolation**; for anything untrusted, run the operator CLI on a separate trusted machine as [Deployment](deployment.md#1a-bootstrap-the-first-admin) describes.
+This walkthrough uses **two data roots**: the Hub and Worker share one (`$HOME/.local/share/myrlet`), and the Admin CLI credential lives outside it in a separate operator root (`$HOME/.local/share/myrlet-operator`). Never store the Admin credential in the Hub/Worker root. A Harness launched by that Worker runs under the same OS identity, so it can read every file that identity can read. On one host, the separate directory keeps the Admin credential out of the Worker tree, but it is **directory separation, not security isolation**: the same OS identity can still read the credential. For anything untrusted, run the operator CLI on a separate trusted machine as [Deployment](deployment.md#1a-bootstrap-the-first-admin) describes.
 
 ## 1. Build the binaries and Web UI
+
+**Goal:** release binaries for the Hub, Worker, and CLI in `$REPO/target/release/`.
 
 The Hub embeds the browser application at compile time, and every command below runs a release binary. From the repository root:
 
@@ -35,6 +39,8 @@ The binaries land in `$REPO/target/release/`: `hub`, `worker`, and `myrlet`. Usi
 
 ## 2. Start the Hub (terminal 1)
 
+**Goal:** a Hub listening on `127.0.0.1:4140` with no Admin credential yet.
+
 Use an absolute `MYRLET_HOME` on a local filesystem outside the Git checkout. Startup rejects roots inside a repository, and the layout is owned by [Storage, configuration, and runtime state](../architecture/storage.md#data-root-myrlet_home).
 
 ```bash
@@ -46,6 +52,8 @@ export MYRLET_HOME="$HOME/.local/share/myrlet"
 The Hub starts with no Admin credential. `MYRLET_ADMIN_TOKEN` is not required (or read) by the Hub; Admin access is provisioned from the Hub host. Leave the Hub running.
 
 ## 3. Bootstrap the first Admin (terminals 2 and 3)
+
+**Goal:** a revocable Admin CLI credential in the operator root and a Web Admin Token for browser access.
 
 Open a second terminal (terminal 2) as the operator who will hold the Admin credential, a third terminal (terminal 3) for the Hub host administrator, and later a fourth terminal (terminal 4) for the Worker. `myrlet login` polls until its request is approved, so the approval has to run in a different terminal.
 
@@ -86,6 +94,8 @@ Terminal 2 stops polling and stores the new credential at `$HOME/.local/share/my
 Open `http://127.0.0.1:4140` for the built-in Web UI and sign in with that Web Admin Token. The Web UI is a read-only Task monitor plus operator console (Workers, capabilities, scoped Prompts, Security & Trust, and device approvals); Task submission and coordination stay on `myrlet`. The browser stores the token only in a persistent HttpOnly cookie. To grant another machine Admin access later, run `myrlet login` there and approve its request with `myrlet approve device:<request-id>`.
 
 ## 4. Pair and start a Worker (terminals 2 and 4)
+
+**Goal:** an approved Worker connected to the Hub and ready to claim work.
 
 The enrollment code is an Admin operation, so terminal 2 keeps the operator root and Hub URL. The Worker itself uses the shared Hub/Worker root:
 
@@ -130,6 +140,8 @@ The Hub schedules against the inventory the Worker reports in `worker.hello`; th
 
 ## 5. Submit and observe a Task (terminal 2)
 
+**Goal:** one submitted Task that a Worker claims and that reaches a terminal status.
+
 Submission is an Admin or owner operation, so it runs in the operator context, not the Hub/Worker root:
 
 ```bash
@@ -156,5 +168,5 @@ A Harness can publish execution steps to `progress.json` and a Markdown report t
 - [Deployment](deployment.md) covers published images, containers, TLS, and multi-host installs.
 - [Hub and Worker management](hub-worker-management.md) covers approval, tiers, capabilities, Spaces, and scoped Prompts.
 - [Task workflow](tasks.md) covers dependencies, edits, in-flight `append`, cancellation, follow-up Tasks, retries, and bundles.
-- [Owner Agent integration](agent-integration.md) shows how your coding Harness coordinates and evaluates cross-host work over `myrlet`.
+- [Owner Agent guide](agent-integration.md) shows how your coding Harness coordinates and evaluates cross-host work over `myrlet`.
 - [Operations](operations.md) covers monitoring, drain, shutdown, and troubleshooting.

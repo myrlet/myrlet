@@ -1,14 +1,11 @@
 //! In-memory relay of live Task control requests to the claiming Worker
 //! (`worker-protocol.md#live-harness-control`).
 //!
-//! Each outstanding request is one pending entry keyed by `(workerId, taskId)` and whether it
-//! is a status read: at most one mutating request and one status read per Task, and
-//! [`MAX_PENDING_CONTROLS_PER_WORKER`] entries per Worker. A status read never makes a
-//! mutating request busy (Web polling cannot turn a user's Pause into `controlBusy`), nor
-//! the reverse; the Worker serializes them per Task. An entry records the request
-//! frame's `messageId`, the connection it was queued on, and whether its frame was written
-//! to the socket. It lives only here and is removed when it is answered, times out, its
-//! connection ends, or its waiter is dropped. Nothing is persisted.
+//! Each outstanding request is one pending entry keyed by `(workerId, taskId)`: at most one
+//! append request per Task, and [`MAX_PENDING_CONTROLS_PER_WORKER`] entries per Worker. An
+//! entry records the request frame's `messageId`, the connection it was queued on, and
+//! whether its frame was written to the socket. It lives only here and is removed when it is
+//! answered, times out, its connection ends, or its waiter is dropped. Nothing is persisted.
 //!
 //! **Stale discard.** The queued frame carries a [`ControlGuard`]; the socket loop asks it
 //! before writing. A frame whose entry is already gone is discarded, so a request the
@@ -40,26 +37,10 @@ struct Pending {
     answer: oneshot::Sender<ControlAnswer>,
 }
 
-/// One Task's request slot: its status read, or its one mutating request.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct Slot {
-    task_id: TaskId,
-    read: bool,
-}
-
-impl Slot {
-    fn of(task_id: &TaskId, operation: ControlOperation) -> Self {
-        Self {
-            task_id: task_id.clone(),
-            read: operation == ControlOperation::Status,
-        }
-    }
-}
-
-/// The pending control entries of every Worker.
+/// The pending control entries of every Worker, one per Task.
 pub struct ControlRelay {
     reply_timeout: Duration,
-    pending: Mutex<HashMap<WorkerId, HashMap<Slot, Pending>>>,
+    pending: Mutex<HashMap<WorkerId, HashMap<TaskId, Pending>>>,
 }
 
 impl ControlRelay {
@@ -71,7 +52,7 @@ impl ControlRelay {
         }
     }
 
-    fn entries(&self) -> std::sync::MutexGuard<'_, HashMap<WorkerId, HashMap<Slot, Pending>>> {
+    fn entries(&self) -> std::sync::MutexGuard<'_, HashMap<WorkerId, HashMap<TaskId, Pending>>> {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -88,7 +69,7 @@ impl ControlRelay {
     ) -> Result<(ControlGuard, ControlWaiter), ControlAnswer> {
         let mut entries = self.entries();
         let worker = entries.entry(worker_id.clone()).or_default();
-        let slot = Slot::of(&request.task_id, request.operation);
+        let slot = request.task_id.clone();
         if let Some(existing) = worker.get(&slot) {
             let reason = if existing.request_id == request.request_id {
                 (ControlOutcome::Uncertain, ControlReason::RequestInFlight)
@@ -143,7 +124,7 @@ impl ControlRelay {
         let Some(worker) = entries.get_mut(worker_id) else {
             return false;
         };
-        let slot = Slot::of(&reply.task_id, reply.operation);
+        let slot = reply.task_id.clone();
         let matches = worker.get(&slot).is_some_and(|pending| {
             pending.message_id == reply_to
                 && pending.connection_id == connection_id
@@ -163,7 +144,6 @@ impl ControlRelay {
             outcome: reply.outcome,
             delivery: reply.delivery,
             reason: reply.reason,
-            state: reply.state,
         });
         true
     }
@@ -174,10 +154,10 @@ impl ControlRelay {
         let Some(worker) = entries.get_mut(worker_id) else {
             return;
         };
-        let ended: Vec<Slot> = worker
+        let ended: Vec<TaskId> = worker
             .iter()
             .filter(|(_, pending)| pending.connection_id == connection_id)
-            .map(|(slot, _)| slot.clone())
+            .map(|(task_id, _)| task_id.clone())
             .collect();
         for slot in ended {
             if let Some(pending) = worker.remove(&slot) {
@@ -237,7 +217,7 @@ impl ControlRelay {
 struct EntryKey {
     relay: Arc<ControlRelay>,
     worker_id: WorkerId,
-    slot: Slot,
+    slot: TaskId,
     message_id: String,
 }
 

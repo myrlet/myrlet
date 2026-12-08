@@ -9,6 +9,7 @@ use serde::Serialize;
 
 pub(crate) mod auth;
 mod control;
+mod download;
 mod prompts;
 mod setup;
 mod tasks;
@@ -20,6 +21,7 @@ pub use self::auth::{
     revoked_credential, rotated_web_token, status,
 };
 pub use self::control::{control_outcome, task_control};
+pub use self::download::{download_receipt, DownloadReceipt};
 pub use self::prompts::{prompt_list, prompt_removed, prompt_saved};
 pub use self::setup::{
     capability_added, capability_list, capability_removed, policy, space_list, space_record,

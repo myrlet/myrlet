@@ -8,8 +8,8 @@ use myrlet_protocol::{SpaceId, TaskId, WorkerId};
 
 use super::{
     capability_name, classify, flagsets, parse_permission_tier, prompt_id, space_id, take_target,
-    unknown_choice, usage, worker_id, CreateCommand, DeleteCommand, ListCommand, RawArgs, Resource,
-    Scanner, ShowCommand, UpdateCommand,
+    task_target, unknown_choice, usage, worker_id, CreateCommand, DeleteCommand, DownloadCommand,
+    ListCommand, RawArgs, Resource, Scanner, ShowCommand, UpdateCommand,
 };
 use crate::CliError;
 
@@ -106,6 +106,27 @@ pub(super) fn parse_show(scanner: &mut Scanner) -> Result<ShowCommand, CliError>
             "a bare <task-id>, worker:<id>, space:<id>, prompt:<scope>, or policy",
         )),
     }
+}
+
+/// `download <task-id> <artifact-id> --output <path>`.
+pub(super) fn parse_download(scanner: &mut Scanner) -> Result<DownloadCommand, CliError> {
+    let target = take_target(
+        scanner,
+        "download requires a bare <task-id> and <artifact-id>",
+    )?;
+    let task_id = task_target(&target)?;
+    let mut raw = RawArgs::parse(scanner, "download", flagsets::DOWNLOAD)?;
+    let artifact_id = raw.positional("download <task-id> <artifact-id> --output <path>")?;
+    let output = raw.required("--output")?;
+    raw.finish("download")?;
+    if output.is_empty() {
+        return Err(usage("--output must not be empty"));
+    }
+    Ok(DownloadCommand {
+        task_id,
+        artifact_id,
+        output,
+    })
 }
 
 pub(super) fn parse_create(scanner: &mut Scanner) -> Result<CreateCommand, CliError> {

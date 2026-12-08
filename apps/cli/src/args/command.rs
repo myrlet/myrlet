@@ -10,6 +10,7 @@ pub enum Command {
     Help(Option<&'static str>),
     List(ListCommand),
     Show(ShowCommand),
+    Download(DownloadCommand),
     Create(CreateCommand),
     Update(UpdateCommand),
     Delete(DeleteCommand),
@@ -32,7 +33,11 @@ impl Command {
     pub(crate) fn requires_admin(&self) -> bool {
         match self {
             Self::List(ListCommand::Devices { local: false }) => true,
-            Self::List(_) | Self::Show(_) | Self::Stats | Self::Watch { .. } => false,
+            Self::List(_)
+            | Self::Show(_)
+            | Self::Download(_)
+            | Self::Stats
+            | Self::Watch { .. } => false,
             Self::Create(CreateCommand::Task { .. }) => false,
             Self::Create(_) => true,
             Self::Update(UpdateCommand::Task { .. }) => false,
@@ -86,6 +91,13 @@ pub enum ShowCommand {
     Space { id: String },
     Prompt { id: String },
     Policy,
+}
+
+/// `download <task-id> <artifact-id> --output <path>`.
+pub struct DownloadCommand {
+    pub task_id: String,
+    pub artifact_id: String,
+    pub output: String,
 }
 
 /// `create <target>`.
@@ -195,11 +207,10 @@ pub enum TasksCommand {
         id: String,
         idempotency_key: Option<String>,
     },
-    /// Live control of a dispatched Task: Pause, Resume or Append Message when `request` is
-    /// present, otherwise the live status read.
-    Control {
+    /// Live append of one message to a dispatched Task.
+    Append {
         id: String,
-        request: Option<myrlet_protocol::TaskControlRequest>,
+        request: myrlet_protocol::TaskControlRequest,
     },
 }
 

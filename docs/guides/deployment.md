@@ -1,6 +1,6 @@
 # Deployment
 
-Deploy Myrlet from the published container images, or build the binaries from source. This guide covers Hub and Worker startup, Worker approval, TLS, and container layouts. For a first local run from source, see [Getting started](getting-started.md). For backup, restore, and upgrades, see [Backup and recovery](backup-and-recovery.md).
+By the end of this guide you will have a Hub running and at least one Worker enrolled, approved, and connected, using either the published images or a source build. The sections below cover the data root, native startup, Worker enrollment and approval, TLS, and container layouts. For a first local run, start with [Getting started](getting-started.md); for backup, restore, and upgrades, see [Backup and recovery](backup-and-recovery.md).
 
 Myrlet ships three binaries — `hub`, `worker`, and `myrlet` — or the equivalent published images (`ghcr.io/myrlet/{hub,worker,myrlet}`). The Hub and the all-in-one image serve the built-in Web UI from the same origin.
 

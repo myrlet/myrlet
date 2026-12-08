@@ -234,12 +234,15 @@ pub enum MessageRole {
     System,
 }
 
-/// `reasoning`: an emitted reasoning block, without its verbatim payload.
+/// `reasoning`: an emitted reasoning block.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReasoningData {
     pub status: ActivityStatus,
-    /// Provider-designated display summary only; raw reasoning stays in the archive.
+    /// Non-redacted reasoning text the provider emitted for display, when it did so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Provider-designated summary, distinct from emitted `text`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -736,6 +739,40 @@ mod tests {
     }
 
     #[test]
+    fn reasoning_text_and_provider_summary_are_independent_optional_fields() {
+        let item = ActivityItem::new(
+            0,
+            ActivityKind::Reasoning,
+            ActivityData::Reasoning(ReasoningData {
+                status: ActivityStatus::Completed,
+                text: Some("emitted thinking body".into()),
+                display_summary: Some("provider summary".into()),
+                duration_ms: None,
+                estimated_tokens: None,
+            }),
+        );
+        let value = serde_json::to_value(&item).unwrap();
+        assert_eq!(value["data"]["text"], "emitted thinking body");
+        assert_eq!(value["data"]["displaySummary"], "provider summary");
+        assert_eq!(serde_json::from_value::<ActivityItem>(value).unwrap(), item);
+
+        let text_only = ActivityItem::new(
+            1,
+            ActivityKind::Reasoning,
+            ActivityData::Reasoning(ReasoningData {
+                status: ActivityStatus::Completed,
+                text: Some("text only".into()),
+                display_summary: None,
+                duration_ms: None,
+                estimated_tokens: None,
+            }),
+        );
+        let value = serde_json::to_value(&text_only).unwrap();
+        assert_eq!(value["data"]["text"], "text only");
+        assert!(value["data"].get("displaySummary").is_none());
+    }
+
+    #[test]
     fn zero_and_unknown_line_counts_stay_distinguishable() {
         let file = |added| FileChange {
             path: "a".into(),
@@ -822,6 +859,7 @@ mod tests {
                 ActivityKind::Reasoning,
                 ActivityData::Reasoning(ReasoningData {
                     status: ActivityStatus::Completed,
+                    text: Some("reasoning body".into()),
                     display_summary: Some("thought".into()),
                     duration_ms: Some(5),
                     estimated_tokens: None,

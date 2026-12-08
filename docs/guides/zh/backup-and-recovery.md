@@ -1,16 +1,16 @@
 # 备份与恢复
 
-本指南涵盖 Myrlet 的备份、恢复，以及部署的升级与回滚。磁盘布局由[存储、配置与运行时状态](../../architecture/storage.md)定义；Result 同步规则由 [Harness 集成 — Progress 与 Result 文件](../../architecture/harness-integration.md#progress-and-result-files)定义。
+读完本指南，你将能够备份 Hub 及其 Worker、在保留 Artifact 与 Result 状态的前提下恢复它们，并按正确顺序升级或回滚部署。磁盘布局由[存储、配置与运行时状态](../../architecture/storage.md)定义；Result 同步规则由 [Harness 集成 — Progress 与 Result 文件](../../architecture/harness-integration.md#progress-and-result-files)定义。
 
 ## 需要备份什么
 
 | 项目 | 原因 | 备注 |
 | --- | --- | --- |
-| Hub 的 `hub/hub.sqlite` | Task、Worker、凭据（哈希形式）、Space、作用域 Prompt、事件 | 在线备份；按敏感数据对待。 |
+| Hub 的 `hub/hub.sqlite` | 任务、Worker、凭据（哈希形式）、Space、作用域 Prompt、事件 | 在线备份；按敏感数据对待。 |
 | Hub 的 `hub/artifacts/` | 已确认的 Deliverable Artifact 文件 | 必须与数据库一起恢复。参见下面的警告。 |
 | Hub 与 Worker 的 YAML | 可复现的配置 | `hub/hub.yaml`、`worker/worker.yaml`。 |
 | Worker 的 `worker/credentials.json` | 保留 Worker 身份 | 模式 `0600`；单独备份。 |
-| Worker 的 `worker/tasks/` | 本地 Task 记录、待处理报告、Progress/Result 内容 | 恢复后同步所需。 |
+| Worker 的 `worker/tasks/` | 本地任务记录、待处理报告、Progress/Result 内容 | 恢复后同步所需。 |
 
 Hub 数据库包含 token 验证器，因此请以与在线数据根相同的谨慎程度保护备份。
 
@@ -31,7 +31,7 @@ tar -C /var/lib/myrlet -czf /path/to/hub-artifacts.tar.gz hub/artifacts
 install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-credentials.json
 ```
 
-复制 `worker/tasks/` 或对 Worker 数据卷做快照。重启时复用同一数据目录，以便 Task 记录和待处理报告得以保留。
+复制 `worker/tasks/` 或对 Worker 数据卷做快照。重启时复用同一数据目录，以便任务记录和待处理报告得以保留。
 
 ## 恢复
 
@@ -44,9 +44,9 @@ install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-c
 3. 恢复每个 Worker 的 `worker/` 目录，包括 `credentials.json` 和 `tasks/`。
 4. 恢复 `hub.yaml` 和 `worker.yaml`，并保持文件模式为私有。
 5. 启动 Hub，然后启动 Worker。
-6. 验证 Worker 握手，并提交一个 Task 以确认其达到 `finished`。
+6. 验证 Worker 握手，并提交一个任务以确认其达到 `finished`。
 
-如果 Worker 一直处于待批准状态或 Task 一直处于 `held`，请参见[运维](operations.md#故障排查)。
+如果 Worker 一直处于待批准状态或任务一直处于 `held`，请参见[运维](operations.md#故障排查)。
 
 ## 升级与回滚
 
@@ -54,16 +54,16 @@ Myrlet `0.1.0` 是预发布版本，不提供混合版本的线上兼容性。�
 
 1. 停止 Worker。
 2. 停止 Hub。
-3. 备份 Hub 数据库、Hub Artifact 目录、服务配置、Worker 凭据和每个 Task 目录。
+3. 备份 Hub 数据库、Hub Artifact 目录、服务配置、Worker 凭据和每个任务目录。
 4. 部署新二进制或镜像。
 5. 启动 Hub，然后启动 Worker。
-6. 验证握手，以及一个提交的 Task 被领取并达到 `finished`。
+6. 验证握手，以及一个提交的任务被领取并达到 `finished`。
 
 要回滚，请停止所有进程，把匹配的备份和之前的二进制一起恢复，然后先启动 Hub 再启动 Worker。让 Hub 与 Worker 保持在同一版本。
 
 ## Schema 变更
 
-不兼容的 schema 切换需要全新的 `hub.sqlite`；旧数据库既不会被重写，也不会被删除。请从新数据库启动新 Hub，并在验证升级前保留旧文件。策略由 [Schema 切换](../../architecture/storage.md#schema-cutover)定义。删除数据库或 Worker Task 目录具有破坏性：确认确切路径并先做备份。
+不兼容的 schema 切换需要全新的 `hub.sqlite`；旧数据库既不会被重写，也不会被删除。请从新数据库启动新 Hub，并在验证升级前保留旧文件。策略由 [Schema 切换](../../architecture/storage.md#schema-cutover)定义。删除数据库或 Worker 任务目录具有破坏性：确认确切路径并先做备份。
 
 ### 破坏性变更：Space 与作用域 Prompt
 

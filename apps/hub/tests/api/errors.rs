@@ -232,11 +232,7 @@ async fn method_not_allowed_advertises_the_exact_allow_per_registered_route() {
         ("GET", format!("/v1/tasks/{task_id}/cancel"), "POST"),
         ("GET", format!("/v1/tasks/{task_id}/finish"), "POST"),
         ("GET", format!("/v1/tasks/{task_id}/owner"), "POST"),
-        (
-            "PATCH",
-            format!("/v1/tasks/{task_id}/control"),
-            "GET, HEAD, POST",
-        ),
+        ("PATCH", format!("/v1/tasks/{task_id}/control"), "POST"),
         (
             "POST",
             format!("/v1/tasks/{task_id}/eligibility"),

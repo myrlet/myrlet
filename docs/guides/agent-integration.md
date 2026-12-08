@@ -1,6 +1,8 @@
-# Owner Agent Integration
+# Owner Agent Guide
 
-An Owner Agent uses Myrlet as a durable, CLI-first handoff layer: it holds the user's ongoing conversation, planning, and decisions in its own session (for example a local Claude Code, Codex, or Pi session equipped with the [Myrlet Agent Skill](../../skills/myrlet/SKILL.md)), delegates scoped work to remote Workers over `myrlet`, observes execution, and decides what the result means. The embedded Web UI stays a read-only Task monitor and Admin console. The Owner Agent never selects a Worker for a claim and never waits for the Hub to declare success or failure.
+By the end of this guide, an Owner Agent will be able to authenticate, submit a Task, watch it run, send in-flight guidance or cancel, read the Deliverable, and decide whether to follow up or retry. The Owner Agent keeps the user's conversation, planning, and decisions in its own session (for example a local Claude Code, Codex, or Pi session equipped with the [Myrlet Agent Skill](../../skills/myrlet/SKILL.md)), delegates scoped work to remote Workers over `myrlet`, and evaluates the result. The embedded Web UI stays a read-only Task monitor and Admin console. It never selects a Worker for a claim and never waits for the Hub to declare success or failure.
+
+This guide is about the Owner Agent that submits, observes, steers, and coordinates Tasks. It is not the Worker Harness that executes a claimed Task; that execution-side workflow is covered in [Worker Harness Execution](worker-harness-execution.md).
 
 Use an owner-tier Worker credential or an Admin token. If you still need a paired Worker, start with [Getting started](getting-started.md). Exact commands are in the [CLI reference](../../skills/myrlet/references/cli.md); authorization semantics are owned by [Authorization](../architecture/authorization.md#principals-and-permission-tiers); the wire contract by [Hub API](../architecture/hub-api.md).
 
@@ -54,7 +56,7 @@ A `queued` Task is claimable. The Hub wakes an eligible Worker and exactly one c
 While a Task is `dispatched` on a Harness Executor:
 
 - **Minor course correction**: send one in-flight message with `myrlet --json append '<task-id>' --message '...'` (queued follow-up by default, or `--steer` where active-turn steering is supported). Repeat an `uncertain` request with the same `--request-id`.
-- **Wrong direction or pause to rethink**: do not leave remote Slots running or try to park them—run `myrlet --json cancel '<task-id>'`, inspect the already-captured `show` and `activity` output to retain useful discoveries, align on the revised approach locally, and submit a clean Task linked with `--source-task-id '<task-id>'`.
+- **Wrong direction or time to rethink**: do not leave remote Slots running or try to park them—run `myrlet --json cancel '<task-id>'`, inspect the already-captured `show` and `activity` output to retain useful discoveries, align on the revised approach locally, and submit a clean Task linked with `--source-task-id '<task-id>'`.
 
 ### 7. Evaluate outside the Hub
 

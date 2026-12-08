@@ -120,17 +120,14 @@ test('the command allowlist is parsed from the CLI help summary', () => {
     'list',
     'show',
     'submit',
-    'pause',
-    'resume',
     'append',
-    'control',
     'context',
     'done',
     'revoke',
   ]) {
     assert.ok(commands.has(command), `SUMMARY is missing ${command}`);
   }
-  assert.ok(commands.size >= 36, `SUMMARY parsed only ${commands.size} commands`);
+  assert.ok(commands.size >= 33, `SUMMARY parsed only ${commands.size} commands`);
   assert.equal(commands.has('tasks'), false, 'tasks is not a command word');
 });
 
@@ -161,11 +158,11 @@ test('every myrlet example in the guides and Skill uses one flat command word', 
 });
 
 test('the scanner rejects the removed nested tasks grammar', () => {
-  const allowed = new Set(['submit', 'pause', 'list']);
+  const allowed = new Set(['submit', 'append', 'list']);
   const markdown = [
     '```bash',
     'myrlet --json tasks submit --title x',
-    'myrlet --json tasks pause <task-id>',
+    'myrlet --json tasks append <task-id>',
     '```',
   ].join('\n');
   const errors = commandErrors(markdown, allowed);

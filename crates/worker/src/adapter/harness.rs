@@ -10,10 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use myrlet_protocol::{
-    CancelState, ControlAnswer, ControlCapabilities, ControlReason, ExecutionRef, ExecutorKind,
-    TaskControlPayload,
-};
+use myrlet_protocol::{CancelState, ControlAnswer, ExecutionRef, ExecutorKind, TaskControlPayload};
 use tokio::sync::mpsc::Sender;
 
 use super::native::state::Profile;
@@ -80,22 +77,13 @@ impl HarnessKind {
         args
     }
 
-    /// The control behavior verified against this Harness (capability matrix).
+    /// The append behavior verified against this Harness (capability matrix).
     pub fn profile(self) -> Profile {
-        let capabilities = ControlCapabilities {
-            pause: true,
-            resume: true,
-            steer: self != Self::Claude,
-            follow_up: true,
-            pause_stops_tools: self != Self::Codex,
-        };
         Profile {
-            capabilities,
+            steer: self != Self::Claude,
             acks_prompt: self != Self::Claude,
             native_follow_up: self == Self::Pi,
-            clear_queue_on_pause: self == Self::Pi,
             turn_id_required: self == Self::Codex,
-            pause_caveat: (self == Self::Codex).then_some(ControlReason::ToolsMayContinue),
         }
     }
 }
@@ -257,13 +245,12 @@ mod tests {
     }
 
     #[test]
-    fn capabilities_follow_the_capability_matrix() {
-        let claude = HarnessKind::Claude.profile().capabilities;
-        assert!(!claude.steer && claude.follow_up && claude.pause_stops_tools);
+    fn profiles_follow_the_append_capability_matrix() {
+        let claude = HarnessKind::Claude.profile();
+        assert!(!claude.steer && !claude.native_follow_up);
         let codex = HarnessKind::Codex.profile();
-        assert!(codex.capabilities.steer && !codex.capabilities.pause_stops_tools);
-        assert_eq!(codex.pause_caveat, Some(ControlReason::ToolsMayContinue));
+        assert!(codex.steer && !codex.native_follow_up && codex.turn_id_required);
         let pi = HarnessKind::Pi.profile();
-        assert!(pi.capabilities.steer && pi.native_follow_up && pi.clear_queue_on_pause);
+        assert!(pi.steer && pi.native_follow_up && !pi.turn_id_required);
     }
 }

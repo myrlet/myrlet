@@ -466,8 +466,8 @@ mod tests {
                 &TaskControlPayload {
                     task_id: TaskId::new("task_1"),
                     request_id: "req_1".to_string(),
-                    operation: ControlOperation::Pause,
-                    message: None,
+                    operation: ControlOperation::Append,
+                    message: Some("more".into()),
                     delivery: None,
                 },
                 "msg_control",

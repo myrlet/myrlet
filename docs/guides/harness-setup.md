@@ -1,8 +1,10 @@
 # Harness Setup
 
-**Optional operational guidance, not part of the Worker Core contract.** Myrlet does not install, configure, update, or authenticate a Harness. The user and their Agent decide which executable to use and how it is obtained.
+**Optional operational guidance, not part of the Worker Core contract.**
 
-Use this checklist when you want a Harness to be available to a Worker. The adapter contract and launch behavior are owned by [Harness integration](../architecture/harness-integration.md); the `worker.yaml` field shape by [`worker.yaml`](../architecture/storage.md#workeryaml).
+By the end of this checklist, the Worker can launch the Harness you choose, `worker check-config` passes, and one real invocation has produced a response. Myrlet does not install, configure, update, or authenticate a Harness; you and your Agent decide which executable to use and how it is obtained.
+
+The adapter contract and launch behavior are owned by [Harness integration](../architecture/harness-integration.md); the `worker.yaml` field shape by [`worker.yaml`](../architecture/storage.md#workeryaml).
 
 ## What the Worker needs
 
@@ -36,24 +38,9 @@ Each kind appears at most once. The `process` kind is for tests, demos, and cust
 
 ## What a Harness does inside a Task
 
-Once the Worker launches the Harness, the Harness reports through the execution-local `myrlet` CLI on the Worker's control socket; it never receives Hub credentials and never talks to the Hub directly. Start every Task by running `myrlet context <task-id>` once; every other command names the same Task ID from the startup prompt. Exact flags and reply semantics are owned by the [CLI reference](../../skills/myrlet/references/cli.md); the reporting contract by [Harness integration](../architecture/harness-integration.md).
+Once the Worker launches the Harness, it talks to Myrlet only through the execution-local `myrlet` CLI on the Worker's control socket. It never receives Hub credentials and never contacts the Hub directly.
 
-```bash
-myrlet context '<task-id>'                      # the complete Hub/Space/Worker/Task Context, read once
-myrlet progress '<task-id>'                     # after each complete progress.json write
-myrlet result '<task-id>'                       # reconcile the Hub Result copy now
-myrlet result '<task-id>' --check               # advisory Markdown feedback
-myrlet result '<task-id>' --status              # compare the local and Hub Result copies
-myrlet attach '<task-id>' ./dist/report.pdf
-myrlet link '<task-id>' https://example.com/report
-myrlet done '<task-id>'                         # signals work finished; requests Result reconciliation
-```
-
-- **Context** is the complete claim-captured input in one call: `# Hub`, `# Space`, `# Worker`, and `# Task` Markdown sections, including the three reusable Prompt texts, the Task's original assignment, and Worker-owned execution facts such as paths. It reads the local snapshot, works while the Hub is unreachable, and never paginates. See [Scoped Prompts and Context — Context](../architecture/context.md#context).
-- **Progress** is one complete JSON plan written to `progress.json`; the Worker validates it and reconciles the latest snapshot. Progress never changes Task status.
-- **Result** is the latest Markdown written to `result.md`; the Worker is the only component that reads and syncs it. `done` signals that the Harness finished its work and requests Result reconciliation; Finish is reported only when the Worker observes execution end. A missing `done` does not block Finish.
-- **Deliverables** are explicit: a file becomes an Artifact only after `attach`, and a URL becomes a Link only after `link`. The Worker stages the file and uploads it; the Hub verifies length and SHA-256 before it is downloadable. Because each Task launches a fresh native Session in its own per-Task directory, record concrete conclusions and paths in `result.md` and register reusable files with `attach` rather than relying on local Session state.
-- The local receipt and Hub confirmation are separate facts; a printed local receipt does not prove the Hub stored the value. `hubConfirmed` is true only for a confirmed write.
+Run `myrlet context <task-id>` once at the start, then use the same Task ID for reporting. The mandatory bootstrap, the three scoped Prompts, Progress and Result reporting, Deliverables, and continuity rules are covered in [Worker Harness Execution](worker-harness-execution.md); exact contracts are owned by [Harness integration](../architecture/harness-integration.md).
 
 ## Run it in the Worker environment
 

@@ -1,7 +1,7 @@
 //! The minimal Harness Adapter contract: `submit`, `cancel`, and the one live native
 //! `control` operation authorized by `harness-integration.md#interactive-execution`
-//! (Pause, Resume, Append Message, and a live status read). Capability probing,
-//! reconciliation, reattach, and native user-input requests are deliberately absent.
+//! (append only). Capability probing, reconciliation, reattach, pause/resume, and native
+//! user-input requests are deliberately absent.
 
 use async_trait::async_trait;
 use myrlet_protocol::ExecutorKind;
@@ -61,10 +61,9 @@ pub trait ExecutorAdapter: Send + Sync {
     /// Signal the backend and relay its answer without claiming physical termination.
     async fn cancel(&self, execution_ref: &ExecutionRef) -> CancelState;
 
-    /// Apply one live native control request to a running execution and answer honestly
+    /// Apply one live native append request to a running execution and answer honestly
     /// within `NATIVE_CONTROL_BOUND_MS`. Executors without a native interactive interface
-    /// answer `unsupported`. A Pause answer carries the wait deadline in its state; the
-    /// runtime persists it before the answer leaves the Worker.
+    /// answer `unsupported`.
     async fn control(
         &self,
         _execution_ref: &ExecutionRef,

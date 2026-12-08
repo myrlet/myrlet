@@ -102,6 +102,7 @@ function localeInfo(name) {
     languageName: raw.languageName || (name === 'zh' ? '简体中文' : 'English'),
     docsLabel: raw.docsLabel || (name === 'zh' ? '文档' : 'Docs'),
     titleSuffix: raw.titleSuffix || (name === 'zh' ? 'Myrlet 文档' : 'Myrlet Docs'),
+    reference: raw.reference || null,
     chrome: CHROME[name] || CHROME.en,
   };
 }
@@ -385,6 +386,13 @@ for (const sec of config.sections) {
   }
 
   const order = orderList.length > 0 ? orderList : Array.isArray(sec.include) ? sec.include : [];
+  const unpairedFiles = Array.isArray(sec.unpaired) ? sec.unpaired : [];
+  const missingUnpaired = unpairedFiles.filter((file) => !files.includes(file));
+  if (missingUnpaired.length > 0) {
+    throw new Error(
+      `Section "${sec.title}" marks missing unpaired files: ${missingUnpaired.join(', ')}`
+    );
+  }
 
   files.sort((a, b) => {
     const ia = order.indexOf(a);
@@ -406,6 +414,7 @@ for (const sec of config.sections) {
         : slugOverrides[rel] || slugify(rel.replace(/\.md$/i, '').replace(/\//g, '-'));
 
     items.push({
+      file: rel,
       slug,
       title: titleOverrides[rel] || extracted.title,
       summary: extracted.summary,
@@ -413,9 +422,54 @@ for (const sec of config.sections) {
       section: sec.title,
       rawMd,
       locale,
+      unpaired: unpairedFiles.includes(rel),
     });
   }
-  resolvedSections.push({ title: sec.title, locale, items });
+
+  // Optional navigation groups. `order` still drives the flat pager and search
+  // order; `groups` only reorganizes the sidebar into audiences.
+  let groups;
+  if (Array.isArray(sec.groups) && sec.groups.length > 0) {
+    const assigned = new Set();
+    groups = sec.groups.map((group) => {
+      if (typeof group.title !== 'string' || !group.title.trim() || !Array.isArray(group.files)) {
+        throw new Error(`Section "${sec.title}" has an invalid navigation group`);
+      }
+      const groupItems = group.files.map((file) => {
+        const item = items.find((entry) => entry.file === file);
+        if (!item) {
+          throw new Error(
+            `Section "${sec.title}" group "${group.title}" names a missing file: ${file}`
+          );
+        }
+        if (assigned.has(file)) {
+          throw new Error(
+            `Section "${sec.title}" lists ${file} in more than one navigation group`
+          );
+        }
+        assigned.add(file);
+        return item;
+      });
+      return {
+        title: group.title,
+        items: groupItems,
+        links: Array.isArray(group.links) ? group.links : [],
+      };
+    });
+    const ungrouped = items.filter((item) => !assigned.has(item.file));
+    if (ungrouped.length > 0) {
+      throw new Error(
+        `Section "${sec.title}" navigation groups omit: ${ungrouped.map((item) => item.file).join(', ')}`
+      );
+    }
+  } else {
+    groups = [{ title: sec.title, items, links: [] }];
+  }
+  for (const group of groups) {
+    for (const item of group.items) item.section = group.title;
+  }
+
+  resolvedSections.push({ title: sec.title, locale, items, groups });
 }
 
 const allItems = resolvedSections.flatMap((s) => s.items);
@@ -430,29 +484,175 @@ for (const name of localeInfos.keys()) {
   );
 }
 
-// Every locale must publish the same guide slugs. This makes a missing Chinese
-// page (or a stray one) a build failure instead of a dead language switch.
-if (localeItems.size > 1) {
-  const referenceName = localeItems.keys().next().value;
-  const referenceItems = localeItems.get(referenceName);
-  const referenceSlugs = new Set(referenceItems.map((item) => item.slug));
-  if (!referenceSlugs.has('index')) {
-    throw new Error(`Locale "${referenceName}" has no index page; set an indexFile that exists`);
+const unpairedSlugs = new Set(
+  allItems.filter((item) => item.unpaired).map((item) => item.slug)
+);
+
+// Intentionally unpaired guides (for example an agent-only guide written in
+// English) are reached from another locale through an explicit navigation
+// link instead of a translated page.
+const crossLocaleLinks = new Map();
+for (const section of resolvedSections) {
+  for (const group of section.groups) {
+    for (const link of group.links) {
+      if (
+        typeof link.title !== 'string' ||
+        !link.title.trim() ||
+        typeof link.slug !== 'string' ||
+        !link.slug.trim()
+      ) {
+        throw new Error(
+          `Locale "${section.locale.name}" has an invalid cross-locale navigation link`
+        );
+      }
+      const targetName = link.locale || 'en';
+      if (targetName === section.locale.name) {
+        throw new Error(
+          `Locale "${section.locale.name}" cross-locale link "${link.slug}" targets itself; use a guide file`
+        );
+      }
+      const targetItems = localeItems.get(targetName);
+      if (!targetItems) {
+        throw new Error(
+          `Locale "${section.locale.name}" cross-locale link targets unknown locale "${targetName}"`
+        );
+      }
+      const target = targetItems.find((item) => item.slug === link.slug);
+      if (!target) {
+        throw new Error(
+          `Locale "${section.locale.name}" cross-locale link targets missing guide "${link.slug}" in "${targetName}"`
+        );
+      }
+      if (!crossLocaleLinks.has(section.locale.name)) {
+        crossLocaleLinks.set(section.locale.name, new Set());
+      }
+      crossLocaleLinks.get(section.locale.name).add(link.slug);
+    }
   }
+}
+
+// Every locale must publish the same paired guide slugs. Declared unpaired
+// guides are exempt from the mirror check but must be reachable by navigation.
+if (localeItems.size > 1) {
+  const primaryName = localeItems.keys().next().value;
+  const primarySlugs = new Set(localeItems.get(primaryName).map((item) => item.slug));
+  if (!primarySlugs.has('index')) {
+    throw new Error(`Locale "${primaryName}" has no index page; set an indexFile that exists`);
+  }
+  for (const slug of unpairedSlugs) {
+    if (!primarySlugs.has(slug)) {
+      throw new Error(`Unpaired guide "${slug}" is not published by "${primaryName}"`);
+    }
+  }
+  const pairedSlugs = new Set([...primarySlugs].filter((slug) => !unpairedSlugs.has(slug)));
   for (const [name, items] of localeItems) {
     const slugs = new Set(items.map((item) => item.slug));
-    const missing = [...referenceSlugs].filter((slug) => !slugs.has(slug));
-    const extra = [...slugs].filter((slug) => !referenceSlugs.has(slug));
+    if (name === primaryName) {
+      const unexpected = [...slugs].filter(
+        (slug) => !pairedSlugs.has(slug) && !unpairedSlugs.has(slug)
+      );
+      if (unexpected.length > 0) {
+        throw new Error(
+          `Locale "${name}" publishes undeclared guides: ${unexpected.join(', ')}`
+        );
+      }
+      continue;
+    }
+    const missing = [...pairedSlugs].filter((slug) => !slugs.has(slug));
+    const extra = [...slugs].filter((slug) => !pairedSlugs.has(slug));
     if (missing.length > 0 || extra.length > 0) {
       const parts = [];
       if (missing.length > 0) parts.push(`missing ${missing.join(', ')}`);
       if (extra.length > 0) parts.push(`unexpected ${extra.join(', ')}`);
       throw new Error(
-        `Locale "${name}" must mirror every guide slug of "${referenceName}": ${parts.join('; ')}`
+        `Locale "${name}" must mirror every paired guide slug of "${primaryName}": ${parts.join('; ')}`
       );
     }
     if (!slugs.has('index')) {
       throw new Error(`Locale "${name}" has no index page; set an indexFile that exists`);
+    }
+    for (const slug of unpairedSlugs) {
+      if (!crossLocaleLinks.get(name)?.has(slug)) {
+        throw new Error(
+          `Locale "${name}" navigation must link to the unpaired "${slug}" guide`
+        );
+      }
+    }
+  }
+}
+
+// Navigation groups must describe the same paired guide membership in every
+// locale, even though their titles are localized. Unpaired guides are reached
+// through cross-locale links and do not participate in this mirror check.
+if (localeItems.size > 1) {
+  const primaryName = localeItems.keys().next().value;
+  const groupSignature = (name) =>
+    resolvedSections
+      .filter((section) => section.locale.name === name)
+      .flatMap((section) =>
+        section.groups.map((group) =>
+          group.items
+            .filter((item) => !item.unpaired)
+            .map((item) => item.slug)
+            .sort()
+            .join(',')
+        )
+      );
+  const referenceSignature = groupSignature(primaryName);
+  for (const name of localeItems.keys()) {
+    const signature = groupSignature(name);
+    if (
+      signature.length !== referenceSignature.length ||
+      signature.some((value, index) => value !== referenceSignature[index])
+    ) {
+      throw new Error(
+        `Locale "${name}" navigation groups must mirror "${primaryName}"`
+      );
+    }
+  }
+}
+
+// Technical Reference entries are navigation-only links to authoritative
+// sources. Validate that they exist and that every locale lists the same set.
+const referencePaths = new Map();
+for (const info of localeInfos.values()) {
+  const reference = info.reference;
+  if (!reference) continue;
+  if (
+    typeof reference.title !== 'string' ||
+    !reference.title.trim() ||
+    !Array.isArray(reference.links)
+  ) {
+    throw new Error(`Locale "${info.name}" has an invalid Technical Reference block`);
+  }
+  const paths = [];
+  for (const link of reference.links) {
+    if (
+      typeof link.title !== 'string' ||
+      !link.title.trim() ||
+      typeof link.path !== 'string' ||
+      !link.path.trim()
+    ) {
+      throw new Error(`Locale "${info.name}" has an invalid Technical Reference link`);
+    }
+    try {
+      await fs.stat(path.join(repoRoot, link.path));
+    } catch {
+      throw new Error(
+        `Locale "${info.name}" Technical Reference points at a missing source: ${link.path}`
+      );
+    }
+    paths.push(link.path);
+  }
+  referencePaths.set(info.name, paths.sort());
+}
+if (referencePaths.size > 1) {
+  const [referenceName, referenceList] = referencePaths.entries().next().value;
+  for (const [name, paths] of referencePaths) {
+    if (paths.join('\n') !== referenceList.join('\n')) {
+      throw new Error(
+        `Locale "${name}" Technical Reference must list the same sources as "${referenceName}"`
+      );
     }
   }
 }
@@ -747,24 +947,50 @@ function renderBlocks(lines, item, toc, usedIds) {
 }
 
 function buildSidebar(currentItem) {
-  return resolvedSections
+  const groups = resolvedSections
     .filter((sec) => sec.locale.name === currentItem.locale.name)
-    .map((sec) => {
-      const links = sec.items
+    .flatMap((sec) => sec.groups)
+    .map((group) => {
+      const guideLinks = group.items
         .map((item) => {
           const active = item === currentItem ? ' is-active' : '';
           const aria = item === currentItem ? ' aria-current="page"' : '';
           return `<a class="side-link${active}" href="${escapeHtml(relativeUrl(currentItem, item))}"${aria}>${escapeHtml(item.title)}</a>`;
         })
         .join('\n');
-      return `<div class="side-group"><div class="side-title">${escapeHtml(sec.title)}</div>${links}</div>`;
-    })
-    .join('\n');
+      const crossLinks = group.links
+        .map((link) => {
+          const target = (localeItems.get(link.locale || 'en') || []).find(
+            (entry) => entry.slug === link.slug
+          );
+          if (!target) return '';
+          return `<a class="side-link side-link-other-locale" href="${escapeHtml(relativeUrl(currentItem, target))}" hreflang="${escapeHtml(target.locale.htmlLang)}" lang="${escapeHtml(target.locale.htmlLang)}">${escapeHtml(link.title)}<span class="side-external-mark" aria-hidden="true"> ↗</span></a>`;
+        })
+        .filter(Boolean)
+        .join('\n');
+      const links = [guideLinks, crossLinks].filter(Boolean).join('\n');
+      return `<div class="side-group"><div class="side-title">${escapeHtml(group.title)}</div>${links}</div>`;
+    });
+
+  const reference = currentItem.locale.reference;
+  if (reference) {
+    const links = reference.links
+      .map(
+        (link) =>
+          `<a class="side-link side-link-external" href="${escapeHtml(`${config.githubRepo}/${link.path}`)}" target="_blank" rel="noopener noreferrer">${escapeHtml(link.title)}<span class="side-external-mark" aria-hidden="true"> ↗</span></a>`
+      )
+      .join('\n');
+    groups.push(
+      `<div class="side-group side-group-reference"><div class="side-title">${escapeHtml(reference.title)}</div>${links}</div>`
+    );
+  }
+  return groups.join('\n');
 }
 
-// Every guide carries a keyboard-operable switch to its exact counterpart in
-// each other locale. The active locale is marked, not linked.
+// A language switch appears only for genuine translation pairs. An unpaired,
+// English-only guide has no counterpart to switch to.
 function languageSwitchHtml(item) {
+  if (item.unpaired) return '';
   const links = [...localeInfos.values()]
     .map((info) => {
       const target = (localeItems.get(info.name) || []).find(
@@ -779,6 +1005,7 @@ function languageSwitchHtml(item) {
     })
     .filter(Boolean)
     .join('');
+  if (links.length < 2) return '';
   return `<nav class="lang-switch" aria-label="${escapeHtml(item.locale.chrome.langSwitchLabel)}">${links}</nav>`;
 }
 

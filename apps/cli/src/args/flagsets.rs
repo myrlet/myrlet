@@ -77,6 +77,8 @@ pub(super) const FINISH: &[FlagDef] = &[flag("--idempotency-key")];
 
 pub(super) const TAKE: &[FlagDef] = &[flag("--idempotency-key")];
 
+pub(super) const DOWNLOAD: &[FlagDef] = &[flag("--output")];
+
 pub(super) const ENROLL: &[FlagDef] = &[flag("--ttl-seconds"), flag("--suggested-worker-id")];
 
 pub(super) const UPDATE_WORKER: &[FlagDef] =
@@ -99,9 +101,5 @@ pub(super) const RESULT: &[FlagDef] = &[switch("--check"), switch("--status")];
 pub(super) const LOCAL_SWITCH: &[FlagDef] = &[switch("--local")];
 
 pub(super) const REVOKE: &[FlagDef] = &[switch("--all"), switch("--local")];
-
-pub(super) const PAUSE: &[FlagDef] = &[flag("--request-id")];
-
-pub(super) const RESUME: &[FlagDef] = &[flag("--request-id"), flag("--message")];
 
 pub(super) const APPEND: &[FlagDef] = &[flag("--request-id"), flag("--message"), switch("--steer")];

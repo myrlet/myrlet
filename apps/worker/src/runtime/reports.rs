@@ -83,8 +83,6 @@ impl RuntimeCore {
                         record.execution_ref = Some(execution_ref);
                         record.mark_finish_pending_at(crate::now_ms());
                         record.group_observed_gone = true;
-                        // Handling ended, so no interactive wait remains to expire.
-                        record.interactive_wait_deadline_ms = None;
                     }
                 })
                 .await

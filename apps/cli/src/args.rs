@@ -6,7 +6,7 @@
 //! `worker:<id>`, `space:<id>`, `prompt:<scope>`, `capability:<name>`, `device:<id>`,
 //! `credential:<id>`, `policy`, or `web-token`.
 
-use myrlet_protocol::{ControlOperation, ExecutorKind, PermissionTier};
+use myrlet_protocol::{ExecutorKind, PermissionTier};
 
 use crate::CliError;
 
@@ -24,8 +24,8 @@ use flags::suggest;
 pub(crate) use flags::RawArgs;
 
 pub use command::{
-    AuthCommand, Command, CreateCommand, DeleteCommand, ListCommand, ShowCommand, TasksCommand,
-    UpdateCommand,
+    AuthCommand, Command, CreateCommand, DeleteCommand, DownloadCommand, ListCommand, ShowCommand,
+    TasksCommand, UpdateCommand,
 };
 use locator::*;
 
@@ -38,6 +38,7 @@ pub const DEFAULT_HUB_URL: &str = "http://127.0.0.1:4140";
 const COMMANDS: &[&str] = &[
     "list",
     "show",
+    "download",
     "create",
     "update",
     "delete",
@@ -51,10 +52,7 @@ const COMMANDS: &[&str] = &[
     "tree",
     "activity",
     "eligibility",
-    "pause",
-    "resume",
     "append",
-    "control",
     "watch",
     "stats",
     "context",
@@ -223,6 +221,7 @@ fn parse_command(scanner: &mut Scanner) -> Result<Command, CliError> {
     match word.as_str() {
         "list" => resources::parse_list(scanner).map(Command::List),
         "show" => resources::parse_show(scanner).map(Command::Show),
+        "download" => resources::parse_download(scanner).map(Command::Download),
         "create" => resources::parse_create(scanner).map(Command::Create),
         "update" => resources::parse_update(scanner).map(Command::Update),
         "delete" => resources::parse_delete(scanner).map(Command::Delete),
@@ -236,10 +235,7 @@ fn parse_command(scanner: &mut Scanner) -> Result<Command, CliError> {
         "tree" => tasks::parse_tree(scanner).map(Command::Tasks),
         "activity" => tasks::parse_activity(scanner).map(Command::Tasks),
         "eligibility" => tasks::parse_eligibility(scanner).map(Command::Tasks),
-        "pause" => control::parse(scanner, "pause", ControlOperation::Pause).map(Command::Tasks),
-        "resume" => control::parse(scanner, "resume", ControlOperation::Resume).map(Command::Tasks),
-        "append" => control::parse(scanner, "append", ControlOperation::Append).map(Command::Tasks),
-        "control" => control::parse_status(scanner).map(Command::Tasks),
+        "append" => control::parse(scanner).map(Command::Tasks),
         "watch" => resources::parse_watch(scanner),
         "stats" => resources::parse_stats(scanner),
         "context" | "progress" | "result" | "attach" | "detach" | "link" | "unlink" | "done" => {

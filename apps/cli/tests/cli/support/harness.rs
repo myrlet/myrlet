@@ -11,6 +11,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
+use futures::StreamExt;
 use serde_json::{json, Value};
 
 use crate::support::events::events_route;
@@ -97,6 +98,22 @@ pub(crate) struct Hub {
     pub(crate) task_cursor: Arc<Mutex<Option<u64>>>,
     /// The `(id, status)` a targeted event mode finishes and reports.
     pub(crate) targeted_task: Arc<Mutex<Option<(String, String)>>>,
+    /// One confirmed Artifact advertised on Task detail and served by its download route.
+    pub(crate) artifact: Arc<Mutex<Option<ArtifactStub>>>,
+}
+
+/// A confirmed Artifact the stub advertises and serves.
+#[derive(Clone)]
+pub(crate) struct ArtifactStub {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) media_type: Option<String>,
+    pub(crate) size_bytes: u64,
+    pub(crate) sha256: String,
+    /// The bytes the download route serves, which may deliberately differ from the metadata.
+    pub(crate) bytes: Vec<u8>,
+    /// End the response body with a transport error after serving `bytes`.
+    pub(crate) interrupted: bool,
 }
 
 impl Hub {
@@ -110,6 +127,13 @@ impl Hub {
     pub(crate) fn with_cancel_reply(reply: CancelReply) -> Self {
         Self {
             cancel_reply: Arc::new(Mutex::new(reply)),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn with_artifact(artifact: ArtifactStub) -> Self {
+        Self {
+            artifact: Arc::new(Mutex::new(Some(artifact))),
             ..Self::default()
         }
     }
@@ -185,6 +209,8 @@ pub(crate) fn router(hub: Hub) -> Router {
     let task_read_delays = Arc::clone(&hub.task_read_delays);
     let task_cursor = Arc::clone(&hub.task_cursor);
     let device_token_reply = Arc::clone(&hub.device_token_reply);
+    let task_read_artifact = Arc::clone(&hub.artifact);
+    let download_artifact = Arc::clone(&hub.artifact);
     Router::new()
         .route(
             "/v1/health",
@@ -354,19 +380,16 @@ pub(crate) fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/tasks/:id/control",
-            get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
-                Json(control_reply(&id, "hub_status", "status", "accepted", None))
-            })
-            .post(
+            axum::routing::post(
                 |axum::extract::Path(id): axum::extract::Path<String>,
                  Json(body): Json<Value>| async move {
                     let request_id = body["requestId"].as_str().unwrap_or_default().to_owned();
                     let operation = body["operation"].as_str().unwrap_or_default().to_owned();
-                    // Resume answers `rejected notPaused`, so a non-accepted outcome is covered.
-                    let (outcome, reason) = match operation.as_str() {
-                        "resume" => ("rejected", Some("notPaused")),
-                        "append" => ("accepted", Some("heldByWorker")),
-                        _ => ("accepted", None),
+                    // One message value exercises a non-accepted outcome.
+                    let (outcome, reason) = if body["message"] == "REJECT" {
+                        ("rejected", Some("closing"))
+                    } else {
+                        ("accepted", Some("heldByWorker"))
                     };
                     Json(control_reply(&id, &request_id, &operation, outcome, reason))
                 },
@@ -431,6 +454,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                 let forbidden_tasks = Arc::clone(&forbidden_tasks);
                 let task_read_delays = Arc::clone(&task_read_delays);
                 let task_input = Arc::clone(&task_input);
+                let artifact = Arc::clone(&task_read_artifact);
                 async move {
                     let delay = task_read_delays.lock().unwrap().get(&id).copied();
                     if let Some(delay) = delay {
@@ -473,10 +497,76 @@ pub(crate) fn router(hub: Hub) -> Router {
                     if let Some(input) = task_input.lock().unwrap().clone() {
                         read["task"]["task"]["input"] = input;
                     }
+                    if let Some(artifact) = artifact.lock().unwrap().clone() {
+                        read["task"]["deliverable"]["artifacts"] = json!([{
+                            "id": artifact.id,
+                            "name": artifact.name,
+                            "mediaType": artifact.media_type,
+                            "sizeBytes": artifact.size_bytes,
+                            "sha256": artifact.sha256,
+                        }]);
+                    }
                     Json(read).into_response()
                 }
             })
             .post(|| async { Json(task("queued", Value::Null)) }),
+        )
+        .route(
+            "/v1/tasks/:id/deliverable/artifacts/:artifact_id",
+            get(
+                move |axum::extract::Path((_id, artifact_id)): axum::extract::Path<(
+                    String,
+                    String,
+                )>| {
+                    let artifact = Arc::clone(&download_artifact);
+                    async move {
+                        let Some(artifact) = artifact.lock().unwrap().clone() else {
+                            return StatusCode::NOT_FOUND.into_response();
+                        };
+                        if artifact.id != artifact_id {
+                            return StatusCode::NOT_FOUND.into_response();
+                        }
+                        let body = if artifact.interrupted {
+                            let chunk = artifact.bytes.clone();
+                            let stream = futures::stream::once(async move {
+                                Ok::<Vec<u8>, std::io::Error>(chunk)
+                            })
+                            .chain(futures::stream::once(async move {
+                                Err::<Vec<u8>, std::io::Error>(std::io::Error::new(
+                                    std::io::ErrorKind::UnexpectedEof,
+                                    "simulated interruption",
+                                ))
+                            }));
+                            Body::from_stream(stream)
+                        } else {
+                            Body::from(artifact.bytes)
+                        };
+                        let mut response = Response::new(body);
+                        let headers = response.headers_mut();
+                        headers.insert(
+                            axum::http::header::CONTENT_TYPE,
+                            axum::http::HeaderValue::from_static("application/octet-stream"),
+                        );
+                        headers.insert(
+                            axum::http::header::CONTENT_DISPOSITION,
+                            axum::http::HeaderValue::from_str(&format!(
+                                "attachment; filename=\"{}\"",
+                                artifact.name
+                            ))
+                            .unwrap(),
+                        );
+                        headers.insert(
+                            axum::http::header::ETAG,
+                            axum::http::HeaderValue::from_str(&format!(
+                                "\"{}\"",
+                                artifact.sha256
+                            ))
+                            .unwrap(),
+                        );
+                        response
+                    }
+                },
+            ),
         )
         .route(
             "/v1/tasks/:id/eligibility",

@@ -110,6 +110,7 @@ impl CodexParser {
                     Some(key),
                     p::ReasoningData {
                         status,
+                        text: None,
                         display_summary: display.map(|text| bounded(text, 4096)),
                         duration_ms: None,
                         estimated_tokens: None,

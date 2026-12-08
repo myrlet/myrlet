@@ -627,7 +627,17 @@ li.raw-logs.activity-group-item {
   color: var(--text-secondary);
 }
 
-.raw-logs .activity-reasoning-summary {
+.raw-logs .activity-reasoning-block {
+  margin-top: var(--space-2);
+}
+
+.raw-logs .activity-reasoning-block .activity-io-label {
+  display: block;
+  margin-bottom: 3px;
+}
+
+.raw-logs .activity-reasoning-summary,
+.raw-logs .activity-reasoning-text {
   margin: var(--space-1) 0 0;
   padding: 6px 10px;
   border-inline-start: 2px solid var(--border-strong);
@@ -638,6 +648,11 @@ li.raw-logs.activity-group-item {
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.raw-logs .activity-reasoning-text {
+  margin: 0;
+  font-family: var(--font-sans, inherit);
 }
 
 .raw-logs .activity-message-full {

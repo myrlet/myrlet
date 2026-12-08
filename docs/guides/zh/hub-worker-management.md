@@ -1,6 +1,6 @@
 # Hub 与 Worker 管理
 
-本指南涵盖维持 Myrlet 集群可用的 Admin 与 Owner 操作：配对、批准、权限层级、凭据轮换、capability 名称、逻辑 Space 以及作用域 Markdown Prompt。确切命令语法见 [CLI 参考](../../../skills/myrlet/references/cli.md)。每项操作的授权由[授权](../../architecture/authorization.md)定义；Space 模型由 [Space](../../architecture/spaces.md) 定义，Prompt 模型由[作用域 Prompt 与 Context](../../architecture/context.md)定义。
+读完本指南，你将能够配对和批准 Worker、设置权限层级、轮换或吊销凭据、管理 capability 名称、Space 和作用域 Prompt，并验证 `worker.yaml` 的调度变更。完整命令语法见 [CLI 参考](../../../skills/myrlet/references/cli.md)。每项操作的授权由[授权](../../architecture/authorization.md)定义；Space 模型由 [Space](../../architecture/spaces.md) 定义，Prompt 模型由[作用域 Prompt 与 Context](../../architecture/context.md)定义。
 
 大多数写操作需要 Admin 凭据。除非另有说明，Worker 状态、Space 和 Prompt 的读取对 Owner 和 Admin 开放。
 
@@ -10,7 +10,7 @@
 
 ```bash
 export MYRLET_HUB_URL='https://hub.example.com'
-export MYRLET_HOME="$HOME/.local/share/myrlet"   # trusted operator root; login writes here
+export MYRLET_HOME="$HOME/.local/share/myrlet"   # 可信操作者根；login 会写入这里
 install -d -m 0700 "$MYRLET_HOME"
 myrlet login
 ```
@@ -20,13 +20,13 @@ myrlet login
 ## 配对、批准并检查 Worker
 
 ```bash
-# Issue a one-time code (deliver it privately)
+# 签发一次性代码（私下交付）
 myrlet --json enroll
 
-# On the Worker host
+# 在 Worker 主机上
 printf '%s\n' "$code" | worker pair --hub-url "$MYRLET_HUB_URL"
 
-# Approve the pending Worker
+# 批准待批准的 Worker
 myrlet --json list workers
 myrlet --json approve worker:<worker-id>
 myrlet --json show worker:<worker-id>
@@ -72,7 +72,7 @@ myrlet --json update worker:<worker-id> \
    worker credential-import --file /secure/worker-credentials.json
    rm /secure/worker-credentials.json
    ```
-   也接受 `credential-import --stdin`。绝不要把凭据放进命令参数、shell 历史、日志、Task 数据或聊天中。
+   也接受 `credential-import --stdin`。绝不要把凭据放进命令参数、shell 历史、日志、任务数据或聊天中。
 5. 重启 Worker 并确认它重新连接：
    ```bash
    myrlet --json show worker:<worker-id>
@@ -95,11 +95,11 @@ myrlet --json create capability:gpu --description 'Host with an attached NVIDIA 
 myrlet --json delete capability:gpu
 ```
 
-Task 的 `requiredCapabilities` 必须引用此列表中的条目；未知名称会被拒绝。Worker `worker.yaml` 中的 capability 由操作者选择，列表中缺失的名称会报告为 `unknownCapabilities`，但不阻塞连接或调度。参见 [capability 列表](../../architecture/authorization.md#capability-list)。
+任务的 `requiredCapabilities` 必须引用此列表中的条目；未知名称会被拒绝。Worker `worker.yaml` 中的 capability 由操作者选择，列表中缺失的名称会报告为 `unknownCapabilities`，但不阻塞连接或调度。参见 [capability 列表](../../architecture/authorization.md#capability-list)。
 
 ## 管理 Space
 
-Space 是 Task 的逻辑分组，具有 id 和显示名称，可选地携带一个共享 Prompt；它不是文件系统工作区、沙箱或 Worker 亲和性。
+Space 是任务的逻辑分组，具有 id 和显示名称，可选地携带一个共享 Prompt；它不是文件系统工作区、沙箱或 Worker 亲和性。
 
 ```bash
 myrlet --json list spaces
@@ -108,7 +108,7 @@ myrlet --json update space:release-1 --name 'Release 1 (Q4)'
 myrlet --json delete space:release-1
 ```
 
-`general` 始终存在且不可删除。被任何 Task（包括终态 Task）引用的 Space 不可删除。Task 用 `--space` 选择一个 Space；未知 id 会被拒绝。参见 [Space](../../architecture/spaces.md)。
+`general` 始终存在且不可删除。被任何任务（包括终态任务）引用的 Space 不可删除。任务用 `--space` 选择一个 Space；未知 id 会被拒绝。参见 [Space](../../architecture/spaces.md)。
 
 ## 管理作用域 Prompt
 
@@ -116,8 +116,8 @@ myrlet --json delete space:release-1
 
 | 作用域 | 目标 | 适用于 |
 | --- | --- | --- |
-| Hub | `prompt:hub` | 每次 Task claim。 |
-| Space | `prompt:space:<space-id>` | 该现有 Space 中 Task 的 claim。 |
+| Hub | `prompt:hub` | 每次任务 claim。 |
+| Space | `prompt:space:<space-id>` | 该现有 Space 中任务的 claim。 |
 | Worker | `prompt:worker:<worker-id>` | 该现有 Worker 发起的 claim。 |
 
 把源文件保留在你自己的布局中；每个作用域一个文件最简单。推荐的目录树：
@@ -149,7 +149,7 @@ myrlet --json delete prompt:worker:<worker-id>
 - 删除 Hub Prompt 会使其保持为空：重启不会恢复默认值或替换为隐藏文本。现有安装不会与默认值自动合并；它们当前的 Prompt 会保留。
 - Prompt 文本是 UTF-8 Markdown，最大 64 KiB，且不得包含机密；它是 Harness 可读的执行上下文，不是安全边界。这些规则和确切字段边界由[作用域 Prompt 与 Context](../../architecture/context.md#scoped-prompts)定义；本指南不再重述。
 
-首次提交的 claim 会把三个 Prompt 文本与 Task 定义一起快照并存储在 Task 上；编辑或删除 Prompt 只影响未来的 claim。claim 随后通过 `myrlet context <task-id>` 返回完整 Context。Hub 不再存储 Skill：请把 Skill（包括随附的 Myrlet Agent Skill）原生安装到每个 Harness 中。参见[作用域 Prompt 与 Context](../../architecture/context.md#removed-catalog-and-skills)。
+首次提交的 claim 会把三个 Prompt 文本与任务定义一起快照并存储在任务上；编辑或删除 Prompt 只影响未来的 claim。claim 随后通过 `myrlet context <task-id>` 返回完整 Context。Hub 不再存储 Skill：请把 Skill（包括随附的 Myrlet Agent Skill）原生安装到每个 Harness 中。参见[作用域 Prompt 与 Context](../../architecture/context.md#removed-catalog-and-skills)。
 
 ## Worker 配置
 

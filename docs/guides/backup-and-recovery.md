@@ -1,6 +1,6 @@
 # Backup and Recovery
 
-This guide covers backing up Myrlet, restoring it, and upgrading or rolling back a deployment. The on-disk layout is owned by [Storage, configuration, and runtime state](../architecture/storage.md); Result reconciliation rules by [Harness integration — Progress and Result files](../architecture/harness-integration.md#progress-and-result-files).
+By the end of this guide you will be able to back up a Hub and its Workers, restore them with Artifacts and Result state intact, and upgrade or roll back a deployment in the right order. The on-disk layout is owned by [Storage, configuration, and runtime state](../architecture/storage.md); Result reconciliation rules by [Harness integration — Progress and Result files](../architecture/harness-integration.md#progress-and-result-files).
 
 ## What to back up
 

@@ -1,12 +1,10 @@
-//! Human rendering of a live Task control reply (`tasks pause|resume|append|control`).
+//! Human rendering of a live Task append reply (`tasks append`).
 
 use std::io::{self, Write};
 
-use myrlet_protocol::{
-    AppendDelivery, ExecutionCondition, ExecutionControlState, TaskControlReply,
-};
+use myrlet_protocol::{AppendDelivery, TaskControlReply};
 
-/// `outcome` with its reason, as one phrase (`rejected (notPaused)`).
+/// `outcome` with its reason, as one phrase (`rejected (closing)`).
 pub fn control_outcome(reply: &TaskControlReply) -> String {
     let outcome = serde_label(&reply.outcome);
     match &reply.reason {
@@ -15,7 +13,7 @@ pub fn control_outcome(reply: &TaskControlReply) -> String {
     }
 }
 
-/// Print one control answer: outcome, delivery, reason, and the live state when observed.
+/// Print one append answer: outcome, delivery, and reason.
 pub fn task_control<W: Write>(out: &mut W, reply: &TaskControlReply) -> io::Result<()> {
     writeln!(out, "Task: {}", reply.task_id)?;
     writeln!(out, "Operation: {}", reply.operation.as_str())?;
@@ -30,46 +28,6 @@ pub fn task_control<W: Write>(out: &mut W, reply: &TaskControlReply) -> io::Resu
             AppendDelivery::FollowUp => "followUp",
         };
         writeln!(out, "Delivery: {delivery}")?;
-    }
-    match &reply.state {
-        Some(state) => live_state(out, state),
-        None => writeln!(out, "State: not observed"),
-    }
-}
-
-fn live_state<W: Write>(out: &mut W, state: &ExecutionControlState) -> io::Result<()> {
-    let condition = match state.condition {
-        ExecutionCondition::Running => "running",
-        ExecutionCondition::Pausing => "pausing",
-        ExecutionCondition::Paused => "paused",
-        ExecutionCondition::Closing => "closing",
-    };
-    writeln!(out, "Condition: {condition}")?;
-    writeln!(out, "TurnActive: {}", state.turn_active)?;
-    if let Some(remaining) = state.wait_remaining_ms {
-        writeln!(out, "WaitRemaining: {}s", remaining.max(0) / 1000)?;
-    }
-    writeln!(
-        out,
-        "Messages: {} queued in the Harness, {} held by the Worker",
-        state.queued_messages, state.held_messages
-    )?;
-    let capabilities = &state.capabilities;
-    let offered: Vec<&str> = [
-        (capabilities.pause, "pause"),
-        (capabilities.resume, "resume"),
-        (capabilities.steer, "steer"),
-        (capabilities.follow_up, "followUp"),
-    ]
-    .into_iter()
-    .filter_map(|(offered, name)| offered.then_some(name))
-    .collect();
-    writeln!(out, "Capabilities: {}", offered.join(", "))?;
-    if capabilities.pause && !capabilities.pause_stops_tools {
-        writeln!(
-            out,
-            "Note: Pause stops the agent turn; tool processes may continue"
-        )?;
     }
     Ok(())
 }
