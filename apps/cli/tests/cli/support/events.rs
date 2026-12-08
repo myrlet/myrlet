@@ -48,6 +48,16 @@ pub(crate) async fn events_route(hub: Hub, headers: axum::http::HeaderMap) -> Re
             finish_target(&hub);
             gone()
         }
+        EventsMode::TransientFailure => {
+            if request == 1 {
+                // The target turns terminal while the stream is open; the unrelated
+                // event still advances the cursor before the body fails.
+                finish_target(&hub);
+                transient_event(&[(100, "task.created", Some("task_other"))])
+            } else {
+                terminal_event(&hub, 101)
+            }
+        }
     }
 }
 
@@ -102,6 +112,46 @@ pub(crate) fn events_body(seqs: &[u64]) -> Response {
 
 /// One SSE body carrying `(seq, kind, taskId)` invalidation events.
 pub(crate) fn event_response(events: &[(u64, &str, Option<&str>)]) -> Response {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "text/event-stream")
+        .body(Body::from(event_frames(events)))
+        .unwrap()
+}
+
+/// One SSE body carrying `events`, then a transport failure that ends the stream.
+fn transient_event(events: &[(u64, &str, Option<&str>)]) -> Response {
+    let body = event_frames(events).into_bytes();
+    // Yield the frame first, then fail after a short pause so the frame has certainly
+    // reached the client before the connection drops.
+    let stream = futures::stream::unfold(0u8, move |state| {
+        let body = body.clone();
+        async move {
+            match state {
+                0 => Some((Ok::<Vec<u8>, std::io::Error>(body), 1)),
+                1 => {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    Some((
+                        Err(std::io::Error::new(
+                            std::io::ErrorKind::ConnectionReset,
+                            "connection reset",
+                        )),
+                        2,
+                    ))
+                }
+                _ => None,
+            }
+        }
+    });
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "text/event-stream")
+        .body(Body::from_stream(stream))
+        .unwrap()
+}
+
+/// Serialize `events` as `data:` frames.
+fn event_frames(events: &[(u64, &str, Option<&str>)]) -> String {
     let mut body = String::new();
     for (seq, kind, task_id) in events {
         let payload = match task_id {
@@ -116,9 +166,5 @@ pub(crate) fn event_response(events: &[(u64, &str, Option<&str>)]) -> Response {
         });
         body.push_str(&format!("data: {event}\n\n"));
     }
-    Response::builder()
-        .status(StatusCode::OK)
-        .header("content-type", "text/event-stream")
-        .body(Body::from(body.into_bytes()))
-        .unwrap()
+    body
 }

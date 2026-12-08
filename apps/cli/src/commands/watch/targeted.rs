@@ -179,7 +179,9 @@ async fn anchor(client: &Client, deadline: Option<Instant>) -> Result<u64, CliEr
 ///
 /// A transient read failure never becomes a status: that target is retried with backoff,
 /// and if the deadline passes first it stays outstanding rather than being reported
-/// terminal. A missing or forbidden target is fatal instead of silently ignored.
+/// terminal. A target already confirmed terminal earlier in the same pass is preserved even
+/// when a later read reaches the deadline, so a timeout never overrides the `any` decision.
+/// A missing or forbidden target is fatal instead of silently ignored.
 async fn probe(
     client: &Client,
     targets: &[String],
@@ -193,10 +195,25 @@ async fn probe(
         for index in pending.drain(..) {
             let id = TaskId::new(targets[index].as_str());
             match before(deadline, client.get_task(&id)).await {
-                Err(error) => return Err(error),
                 Ok(Ok(read)) => statuses[index] = Some(read_status(&read)),
                 Ok(Err(error)) if error.is_retryable() => failed.push(index),
                 Ok(Err(error)) => return Err(runtime(error)),
+                // The deadline expired mid-pass. A status already confirmed earlier in
+                // this pass is authoritative, so it must outrank the timeout: keep it and
+                // leave only unverified targets outstanding. Without one, the whole
+                // command has genuinely timed out.
+                Err(CliError::Timeout) => {
+                    let (terminal, remaining) = split(targets, &statuses);
+                    return if terminal.is_empty() {
+                        Err(CliError::Timeout)
+                    } else {
+                        Ok(Wake::Terminal {
+                            terminal,
+                            remaining,
+                        })
+                    };
+                }
+                Err(error) => return Err(error),
             }
         }
         let (terminal, remaining) = split(targets, &statuses);

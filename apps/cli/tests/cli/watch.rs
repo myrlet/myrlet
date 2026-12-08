@@ -37,6 +37,13 @@ fn task_reads(hub: &Hub, id: &str) -> usize {
         .count()
 }
 
+fn delay_task_read(hub: &Hub, id: &str, delay: Duration) {
+    hub.task_read_delays
+        .lock()
+        .unwrap()
+        .insert(id.to_string(), delay);
+}
+
 /// Targeted stdout carries exactly one compact decision object; nothing else leaks.
 fn decision(out: &str) -> Value {
     let lines: Vec<&str> = out.lines().collect();
@@ -183,6 +190,53 @@ async fn a_clean_end_without_events_reconnects_until_the_deadline() {
 }
 
 #[tokio::test]
+async fn a_later_read_timeout_keeps_an_already_confirmed_terminal_target() {
+    let hub = Hub::default();
+    set_status(&hub, "task_a", "finished");
+    set_status(&hub, "task_b", "dispatched");
+    // The second target read outlives the whole-command deadline.
+    delay_task_read(&hub, "task_b", Duration::from_secs(5));
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &["--json", "watch", "task_a", "task_b", "--timeout", "1"],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    // The `any` condition was already satisfied, so the deadline must not override it.
+    let decision = decision(&out);
+    assert_eq!(decision["outcome"], "terminal");
+    assert_eq!(
+        decision["terminal"],
+        json!([{ "id": "task_a", "status": "finished" }])
+    );
+    // The unread target stays outstanding and the unfabricated order is preserved.
+    assert_eq!(decision["remaining"], json!(["task_b"]));
+}
+
+#[tokio::test]
+async fn a_deadline_during_a_later_read_without_a_terminal_target_still_times_out() {
+    let hub = Hub::default();
+    set_status(&hub, "task_a", "dispatched");
+    delay_task_read(&hub, "task_b", Duration::from_secs(5));
+    let url = start(hub.clone()).await;
+
+    let (code, out, err) = run(
+        &["--json", "watch", "task_a", "task_b", "--timeout", "1"],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(8u8), "{err}");
+    assert_eq!(err, "");
+    let decision = decision(&out);
+    assert_eq!(decision["outcome"], "timeout");
+    assert_eq!(decision["terminal"], json!([]));
+    assert_eq!(decision["remaining"], json!(["task_a", "task_b"]));
+}
+
+#[tokio::test]
 async fn a_missing_target_is_fatal_and_never_waits() {
     let hub = Hub::default();
     hub.missing_tasks
@@ -267,6 +321,48 @@ async fn an_expired_cursor_reanchors_then_rereads_authoritative_state() {
         "a new anchor must precede the re-read: {paths:?}"
     );
     assert_eq!(paths[events + 2], "/v1/tasks/task_a", "{paths:?}");
+}
+
+#[tokio::test]
+async fn a_transient_stream_failure_reconnects_from_the_last_cursor_and_rereads() {
+    let hub = Hub::default();
+    set_status(&hub, "task_a", "dispatched");
+    finish_later(&hub, "task_a", "finished");
+    set_mode(&hub, EventsMode::TransientFailure);
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(&["--json", "watch", "task_a", "--timeout", "10"], &url).await;
+    assert_eq!(err, "");
+    // The Task turned terminal while the first stream was open; the reconnect's
+    // authoritative re-read must still detect it.
+    let decision = decision(&out);
+    assert_eq!(decision["outcome"], "terminal");
+    assert_eq!(
+        decision["terminal"],
+        json!([{ "id": "task_a", "status": "finished" }])
+    );
+    assert_eq!(decision["remaining"], json!([]));
+
+    let cursors: Vec<Option<String>> = hub
+        .all()
+        .iter()
+        .filter(|request| request.path == "/v1/events")
+        .map(|request| request.last_event_id.clone())
+        .collect();
+    assert_eq!(
+        cursors.len(),
+        2,
+        "one retryable failure, one reconnect: {cursors:?}"
+    );
+    assert_eq!(
+        cursors[1],
+        Some("100".to_string()),
+        "the reconnect must resume from the last delivered event"
+    );
+    assert!(
+        task_reads(&hub, "task_a") >= 2,
+        "the reconnect must re-read authoritative state"
+    );
 }
 
 #[tokio::test]

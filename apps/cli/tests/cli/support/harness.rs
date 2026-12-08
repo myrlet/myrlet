@@ -34,6 +34,9 @@ pub(crate) enum EventsMode {
     TerminalOnFirstEvent,
     /// Finish `targeted_task` when the first request arrives, then answer `410`.
     ExpireAfterTerminal,
+    /// Deliver one unrelated event, finish `targeted_task`, then fail the stream body so
+    /// the client sees a retryable transport error and reconnects from the delivered cursor.
+    TransientFailure,
 }
 
 /// How the stub answers `POST /v1/tasks`.
@@ -75,6 +78,8 @@ pub(crate) struct Hub {
     pub(crate) missing_tasks: Arc<Mutex<HashSet<String>>>,
     /// Task IDs this stub answers with `403 Forbidden`.
     pub(crate) forbidden_tasks: Arc<Mutex<HashSet<String>>>,
+    /// Per-Task delay before a full Task read answers, used to exercise the deadline.
+    pub(crate) task_read_delays: Arc<Mutex<HashMap<String, std::time::Duration>>>,
     /// Overrides the `eventCursor` every Task list returns.
     pub(crate) task_cursor: Arc<Mutex<Option<u64>>>,
     /// The `(id, status)` a targeted event mode finishes and reports.
@@ -164,6 +169,7 @@ pub(crate) fn router(hub: Hub) -> Router {
     let task_statuses = Arc::clone(&hub.task_statuses);
     let missing_tasks = Arc::clone(&hub.missing_tasks);
     let forbidden_tasks = Arc::clone(&hub.forbidden_tasks);
+    let task_read_delays = Arc::clone(&hub.task_read_delays);
     let task_cursor = Arc::clone(&hub.task_cursor);
     Router::new()
         .route(
@@ -326,8 +332,13 @@ pub(crate) fn router(hub: Hub) -> Router {
                 let task_statuses = Arc::clone(&task_statuses);
                 let missing_tasks = Arc::clone(&missing_tasks);
                 let forbidden_tasks = Arc::clone(&forbidden_tasks);
+                let task_read_delays = Arc::clone(&task_read_delays);
                 let task_input = Arc::clone(&task_input);
                 async move {
+                    let delay = task_read_delays.lock().unwrap().get(&id).copied();
+                    if let Some(delay) = delay {
+                        tokio::time::sleep(delay).await;
+                    }
                     if id == "task_related" {
                         return Json(summary_only_read(&id)).into_response();
                     }
