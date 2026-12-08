@@ -19,6 +19,9 @@ use super::build_hub_frame;
 /// of keeping the Worker half-admitted; its next `worker.hello` retries the replay.
 const CANCEL_REPLAY_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Maximum time a failed replay's best-effort close frame may block teardown.
+const SESSION_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+
 /// A cancellation replay that could not finish. The caller closes the session so the
 /// Worker reconnects and `worker.hello` retries; no queue or scheduler is involved.
 #[derive(Debug, thiserror::Error)]
@@ -47,6 +50,47 @@ fn replay_superseded(
     rx: &mpsc::Receiver<Outbound>,
 ) -> bool {
     rx.is_closed() || !state.is_current_connection(worker_id, connection_id)
+}
+
+/// Unregister a session whose replay failed, then best-effort close it.
+///
+/// Unregistration comes first: a replay that timed out may have stalled on this very
+/// socket, and an unbounded close write must never keep the Worker advertised as online.
+/// The close frame is therefore bounded and may be dropped.
+pub(super) async fn close_after_replay_failure<S>(
+    state: &HubState,
+    worker_id: &WorkerId,
+    connection_id: &str,
+    socket: &mut S,
+) where
+    S: futures::Sink<Message, Error = axum::Error> + Unpin,
+{
+    close_after_replay_failure_within(
+        state,
+        worker_id,
+        connection_id,
+        socket,
+        SESSION_CLOSE_TIMEOUT,
+    )
+    .await
+}
+
+/// [`close_after_replay_failure`] with an explicit close bound, so tests need not wait 1 s.
+async fn close_after_replay_failure_within<S>(
+    state: &HubState,
+    worker_id: &WorkerId,
+    connection_id: &str,
+    socket: &mut S,
+    limit: Duration,
+) where
+    S: futures::Sink<Message, Error = axum::Error> + Unpin,
+{
+    state.unregister_connection(worker_id, connection_id);
+    let close = Message::Close(Some(axum::extract::ws::CloseFrame {
+        code: 1011,
+        reason: "cancel replay failed".into(),
+    }));
+    let _ = tokio::time::timeout(limit, futures::SinkExt::send(&mut *socket, close)).await;
 }
 
 /// Replay one `task.cancel` for each retained Task whose cancellation is still unacknowledged.
@@ -375,6 +419,39 @@ mod replay_tests {
             gate.frames()
         );
         assert!(state.is_current_connection(&worker, "conn_new"));
+    }
+
+    /// A replay that timed out may have stalled on the socket itself. Teardown must
+    /// unregister the connection first, then bound the close write instead of blocking on it.
+    #[tokio::test]
+    async fn a_failed_replay_unregisters_before_a_stalled_close() {
+        let (_home, state) = replay_state();
+        let worker = WorkerId::new(REPLAY_WORKER);
+        let _rx = install(&state, &worker, "conn_replay");
+        let gate = Gate::closed_at(0);
+        let mut sink = RecordingSink::new(gate.clone());
+
+        let started = Instant::now();
+        close_after_replay_failure_within(
+            &state,
+            &worker,
+            "conn_replay",
+            &mut sink,
+            Duration::from_millis(20),
+        )
+        .await;
+
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(
+            !state.is_online(&worker),
+            "teardown must not wait for a stalled close write"
+        );
+        assert!(state.current_connection(&worker).is_none());
+        assert_eq!(
+            gate.frames(),
+            0,
+            "the stalled close frame was never written"
+        );
     }
 
     #[tokio::test]

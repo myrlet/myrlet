@@ -24,7 +24,7 @@ use crate::error::ApiError;
 use crate::state::{now_ms, HubState, LiveWorker, Outbound, CONNECTION_QUEUE};
 use crate::wakeup::spawn_wakeup;
 use myrlet_protocol::LEASE_TTL_MS;
-use replay::{replay_cancels, ReplayOutcome};
+use replay::{close_after_replay_failure, replay_cancels, ReplayOutcome};
 
 mod frames;
 mod replay;
@@ -199,7 +199,9 @@ async fn run(state: HubState, worker_id: WorkerId, token: String, mut socket: We
                 // so the Worker reconnects and `worker.hello` retries the replay; never
                 // enter the lease loop with cancellations undelivered.
                 tracing::warn!(%error, %worker_id, "cancel replay failed; closing the session");
-                close(&mut socket, 1011, "cancel replay failed").await;
+                // Teardown is bounded independently of replay: unregister first, then try
+                // the close frame without letting a stalled socket keep the Worker online.
+                close_after_replay_failure(&state, &worker_id, &connection_id, &mut socket).await;
             }
         }
     }
