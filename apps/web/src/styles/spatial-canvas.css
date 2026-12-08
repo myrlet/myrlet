@@ -665,6 +665,7 @@
   background: var(--status-held-fg);
 }
 
+.atlas-group-segment[data-tone="draft"] { background: var(--status-draft-fg); }
 .atlas-group-segment[data-tone="held"] { background: var(--status-held-fg); }
 .atlas-group-segment[data-tone="queued"] { background: var(--status-queued-fg); }
 .atlas-group-segment[data-tone="dispatched"] { background: var(--status-dispatched-fg); }

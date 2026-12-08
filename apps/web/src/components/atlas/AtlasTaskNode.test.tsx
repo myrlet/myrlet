@@ -79,6 +79,27 @@ describe("Atlas Task card information allocation", () => {
     expect(node?.getAttribute("aria-label")).toContain("Dispatched");
   });
 
+  it("renders a draft as captured but not released, never as a held execution", () => {
+    const task = makeSnapshot("task-draft", {
+      title: "Captured idea",
+      status: "draft",
+    });
+    const { container } = renderCard(task);
+
+    // Draft gets its own captured marker; the Held lock and tooltip never appear.
+    expect(container.querySelector(".atlas-draft-marker")).not.toBeNull();
+    expect(container.querySelector(".atlas-held-lock")).toBeNull();
+    expect(statusName(container)).toBe("Draft");
+    expect(textOf(container, ".atlas-node-signal-text")).toBe(
+      "Draft · not released for execution",
+    );
+    // The footer states capture, not a pending Worker claim.
+    expect(textOf(container, ".atlas-node-unclaimed")).toBe("Not released");
+    expect(container.querySelector(".atlas-node")?.getAttribute("aria-label")).toContain(
+      "Draft · not released for execution",
+    );
+  });
+
   it("keeps the same facts and compact archive footprint when selected", () => {
     const task = makeSnapshot("task-stable", {
       title: "Stable card",
