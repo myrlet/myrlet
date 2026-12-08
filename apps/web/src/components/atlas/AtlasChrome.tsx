@@ -26,7 +26,7 @@ export function AtlasEmptyBoard({
   onShowAll,
 }: AtlasEmptyBoardProps) {
   return (
-    <div className="pane-empty">
+    <div className="pane-empty atlas-empty">
       <Waypoints size={20} aria-hidden="true" />
       {activeStatusLabel !== null || filterActive ? (
         <>
