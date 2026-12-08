@@ -85,10 +85,15 @@ fn terminal_event(hub: &Hub, seq: u64) -> Response {
     event_response(&[(seq, kind, Some(id.as_str()))])
 }
 
+/// The Hub's documented `410 CursorExpired` refusal. An empty body would be an ordinary
+/// HTTP error rather than the cursor re-anchor signal, so the stub sends the real payload.
 fn gone() -> Response {
     Response::builder()
         .status(StatusCode::GONE)
-        .body(Body::empty())
+        .header("content-type", "application/json")
+        .body(Body::from(
+            r#"{"error":"CursorExpired","message":"the event cursor fell outside retention"}"#,
+        ))
         .unwrap()
 }
 
