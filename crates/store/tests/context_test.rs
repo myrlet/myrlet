@@ -137,7 +137,7 @@ async fn a_fresh_file_seeds_the_editable_hub_default_once() {
 #[tokio::test]
 async fn a_fresh_default_is_captured_once_and_edits_do_not_rewrite_a_replay() {
     let dir = tempfile::tempdir().unwrap();
-    let store = HubStore::open(dir.path().join("hub.sqlite")).unwrap();
+    let store = HubStore::open(&dir.path().join("hub.sqlite")).unwrap();
     let (worker, _credential) = enrolled(&store).await;
     let task_id = submit(&store, "default-context", definition("default")).await;
     let (claimed, _) = store
