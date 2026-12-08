@@ -115,6 +115,25 @@ pub(crate) fn task_tree(query: Vec<(String, String)>) -> Result<TreeQuery, ApiEr
     })
 }
 
+/// Reject traversal bounds on a Worker-scoped tree read.
+///
+/// A Worker anchor always returns the claimed Task plus its fixed one-hop related page, so
+/// `direction`, `maxDepth`, and `limit` cannot change the response. Any other query
+/// parameter is still an unknown-parameter error.
+pub(crate) fn worker_task_tree(query: Vec<(String, String)>) -> Result<(), ApiError> {
+    if let Some((name, _)) = unique_pairs(query)?.into_iter().next() {
+        return match name.as_str() {
+            "direction" | "maxDepth" | "limit" => Err(ApiError::invalid_param(
+                name,
+                "tree traversal bounds apply only to Owner/Admin reads",
+                "omit direction, maxDepth, and limit for a Worker-scoped tree read",
+            )),
+            _ => Err(unknown_query_parameter(&name)),
+        };
+    }
+    Ok(())
+}
+
 /// Parse `after` and `limit` for `GET /v1/tasks/{id}/activity`.
 pub(crate) fn task_activity(query: Vec<(String, String)>) -> Result<ActivityQuery, ApiError> {
     let mut after = None;

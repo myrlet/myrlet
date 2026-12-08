@@ -37,7 +37,7 @@ impl RuntimeCore {
             // An outstanding intent replays under its persisted stamp and body.
             PendingIntent::Replay(pending) => ResultReportRequest {
                 observed_at_ms: pending.observed_at_ms,
-                text: pending.text,
+                text: Some(pending.text),
             },
             // Nothing to send: the Hub already holds this content and no write is pending.
             PendingIntent::Confirmed => return,
@@ -51,7 +51,7 @@ impl RuntimeCore {
                 };
                 ResultReportRequest {
                     observed_at_ms,
-                    text: wanted,
+                    text: Some(wanted),
                 }
             }
         };
@@ -74,7 +74,7 @@ impl RuntimeCore {
         connection_id: &str,
         request: &ResultReportRequest,
     ) -> Result<ResultReceipt, ReportError> {
-        let pending = PendingResult::new(request.observed_at_ms, request.text.clone());
+        let pending = PendingResult::new(request.observed_at_ms, request.text.clone().flatten());
         let observed_at_ms = request.observed_at_ms;
         blocking::update_record(Arc::clone(&self.store), task_id.clone(), {
             let pending = pending.clone();
@@ -177,7 +177,7 @@ impl RuntimeCore {
         ) {
             PendingIntent::Replay(pending) => ResultReportRequest {
                 observed_at_ms: pending.observed_at_ms,
-                text: pending.text,
+                text: Some(pending.text),
             },
             // A manual `done` / `result sync` forces one reconciliation even when the Hub
             // already holds the same content: a fresh intent still replays safely.
@@ -189,7 +189,7 @@ impl RuntimeCore {
                 .ok_or_else(|| ReportError::ResultStampExhausted(task_id.to_string()))?;
                 ResultReportRequest {
                     observed_at_ms,
-                    text: wanted,
+                    text: Some(wanted),
                 }
             }
         };

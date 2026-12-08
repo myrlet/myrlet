@@ -231,19 +231,23 @@ pub async fn get_task_tree(
     Query(query): Query<Vec<(String, String)>>,
 ) -> Result<Response, ApiError> {
     let caller = authenticate(&state, &headers).await?;
-    let query::TreeQuery {
-        direction,
-        max_depth,
-        limit,
-    } = query::task_tree(query)?;
     let task_id = ids::task_id(task_id)?;
     if caller.is_global() {
+        let query::TreeQuery {
+            direction,
+            max_depth,
+            limit,
+        } = query::task_tree(query)?;
         let tree = state
             .store
             .get_task_tree(task_id, direction, max_depth, limit)
             .await?;
         return Ok(Json(tree).into_response());
     }
+    // Worker-scoped tree reads are always the anchor Task plus the fixed one-hop related
+    // page. Traversal bounds apply only to the global bounded walk, so reject them rather
+    // than accept parameters that have no effect.
+    query::worker_task_tree(query)?;
     let worker_id = caller.worker_scope()?;
     concealed(state.store.worker_task_tree(worker_id, task_id).await?)
 }

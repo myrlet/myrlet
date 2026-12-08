@@ -17,7 +17,13 @@ async fn result_reconciles_latest_content_and_clears_on_explicit_absence() {
         .await
         .unwrap();
     assert!(!receipt.duplicate && !receipt.cleared);
-    assert_eq!(event.unwrap().kind, "task.deliverable");
+    let event = event.unwrap();
+    assert_eq!(event.kind, "task.deliverable");
+    assert_eq!(
+        event.payload,
+        serde_json::json!({ "taskId": record.id.as_str() }),
+        "every Deliverable invalidation carries only the stable taskId payload"
+    );
 
     let replay = store
         .record_result(
@@ -103,6 +109,42 @@ async fn result_reconciles_latest_content_and_clears_on_explicit_absence() {
         .unwrap()
         .0;
     assert!(repeat.duplicate && !repeat.cleared);
+}
+
+#[tokio::test]
+async fn an_omitted_result_text_is_rejected_without_clearing_the_stored_value() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("missing-text"), "missing-text").await;
+    store
+        .record_result(
+            worker(),
+            record.id.clone(),
+            result(1, Some("# Kept")),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+
+    let omitted: ResultReportRequest = serde_json::from_str(r#"{"observedAtMs":2}"#).unwrap();
+    let rejected = store
+        .record_result(worker(), record.id.clone(), omitted, T0 + 2)
+        .await;
+    assert!(
+        matches!(rejected, Err(StoreError::InvalidInput(_))),
+        "an omitted text is invalid input: {rejected:?}"
+    );
+    assert_eq!(
+        store
+            .get_task(record.id)
+            .await
+            .unwrap()
+            .deliverable
+            .result
+            .as_ref()
+            .map(|result| result.markdown.as_str()),
+        Some("# Kept")
+    );
 }
 
 #[tokio::test]

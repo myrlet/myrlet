@@ -23,8 +23,8 @@ fn is_online(worker: &SnapshotWorker) -> bool {
     worker.may_receive_work()
 }
 
-/// Whether an online Worker could run this Task right now: it has Slots and reports every
-/// required capability.
+/// Whether an online Worker satisfies the configured eligibility predicate: it has
+/// configured Slot capacity and reports every required capability.
 fn is_fully_eligible(worker: &SnapshotWorker, definition: &TaskDefinition) -> bool {
     is_online(worker)
         && worker

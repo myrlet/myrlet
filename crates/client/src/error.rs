@@ -96,10 +96,11 @@ impl ClientError {
                 None => Self::Unauthorized(None),
             };
         }
-        if status == 410 {
-            return Self::CursorExpired;
-        }
         match decoded {
+            // Only the event-log cursor code maps to the re-anchor convenience error. A 410
+            // that names a terminal Device Authorization state stays an ordinary HTTP error so
+            // `myrlet login` can report that state instead of a cursor-expiry message.
+            Some(error) if status == 410 && error.error == "CursorExpired" => Self::CursorExpired,
             Some(error) => {
                 let message = match &error.current_tier {
                     Some(tier) => format!("{} (current tier: {tier})", error.message),
@@ -148,7 +149,7 @@ fn status_code(status: u16) -> &'static str {
         404 => "NotFound",
         408 => "RequestTimeout",
         409 => "Conflict",
-        410 => "CursorExpired",
+        410 => "Gone",
         413 => "PayloadTooLarge",
         429 => "TooManyRequests",
         500 => "InternalError",
@@ -180,6 +181,47 @@ mod tests {
         );
         assert!(message.contains("owner tier required"), "{message}");
         assert!(message.contains("current tier: worker"), "{message}");
+    }
+
+    #[test]
+    fn a_410_only_becomes_cursor_expired_for_the_cursor_code() {
+        for code in ["DeviceAuthorizationExpired", "DeviceAuthorizationConsumed"] {
+            let body = format!(r#"{{"error":"{code}","message":"terminal device state"}}"#);
+            let error = ClientError::from_http_response(410, body.as_bytes());
+            let ClientError::Http {
+                status,
+                code: actual,
+                ..
+            } = &error
+            else {
+                panic!("expected an HTTP error for {code}: {error:?}");
+            };
+            assert_eq!(*status, 410);
+            assert_eq!(actual, code);
+        }
+
+        assert_eq!(
+            ClientError::from_http_response(
+                410,
+                br#"{"error":"CursorExpired","message":"cursor expired"}"#
+            ),
+            ClientError::CursorExpired
+        );
+        // A 410 without a decodable body is an ordinary HTTP error: the cursor shortcut is
+        // reserved for the explicit `CursorExpired` code, so a future or unrelated 410 can
+        // never be misreported as cursor expiry.
+        let error = ClientError::from_http_response(410, b"not json");
+        let ClientError::Http {
+            status,
+            code: fallback,
+            ..
+        } = &error
+        else {
+            panic!("expected an ordinary HTTP error for a body-less 410: {error:?}");
+        };
+        assert_eq!(*status, 410);
+        assert_eq!(fallback, "Gone");
+        assert_ne!(error, ClientError::CursorExpired);
     }
 
     #[test]

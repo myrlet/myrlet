@@ -148,8 +148,10 @@ pub struct TaskRouting {
 }
 
 impl TaskRouting {
-    /// Whether a Worker with this inventory can take the Task right now: it has a free
-    /// Slot and reports every required capability. Soft preferences never affect this.
+    /// Whether a Worker with this inventory satisfies the configured eligibility predicate:
+    /// it has configured Slot capacity (`slots > 0`) and reports every required capability.
+    /// This is not live free capacity; busy Slots are Worker-local, and no Slot is reserved.
+    /// Soft preferences never affect this.
     pub fn is_supported_by(&self, inventory: &WorkerInventory) -> bool {
         inventory.slots > 0
             && self

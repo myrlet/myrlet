@@ -315,6 +315,28 @@ async fn eligibility_diagnostics_explain_why_a_queued_task_is_unclaimed() {
     );
 }
 
+#[tokio::test]
+async fn eligibility_counts_configured_slots_even_with_an_active_claim() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let active = submit(&store, "active", definition("active")).await;
+    store
+        .claim_task(worker(), claim(&active.id), T0)
+        .await
+        .unwrap();
+    let waiting = submit(&store, "waiting", definition("waiting")).await;
+
+    let online: HashSet<WorkerId> = [worker()].into_iter().collect();
+    let eligibility = store
+        .task_eligibility_diagnostics(waiting.id.clone(), online, T0)
+        .await
+        .unwrap();
+    assert_eq!(
+        eligibility.diagnostics.online_eligible_worker_count, 1,
+        "the documented predicate is configured slots > 0, not live free capacity"
+    );
+}
+
 /// Two Workers each satisfy one of two required capabilities but neither satisfies both;
 /// diagnostics must report both capabilities as covered while no single Worker is eligible.
 #[tokio::test]

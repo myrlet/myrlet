@@ -11,7 +11,7 @@ Myrlet has two principal kinds and three permission tiers. The `worker` and `own
 | Permission tier | Principal / credential | Authority |
 | --- | --- | --- |
 | `worker` | Worker principal authenticated by its Hub-issued bearer credential | Execute Tasks it claims, read its claimed Task and direct related-Task summaries, and report its own execution state. |
-| `owner` | The same Worker principal and credential, with an Admin-assigned tier | All Worker permissions, global Task reads, Task coordination subject to Task ownership, and read-only observation of Worker and Worker-reported Agent runtime state. |
+| `owner` | The same Worker principal and credential, with an Admin-assigned tier | All Worker permissions, global Task reads, Task coordination subject to Task ownership, and read-only observation of Worker operational and reported runtime state. |
 | `admin` | Admin principal authenticated by a per-device Admin CLI credential or the Hub's single Web Admin Token | Global Task coordination plus Worker, credential, permission-tier, Hub, and system administration. |
 
 The `owner` tier is an authorization level on a Worker identity, **not a separate Agent identity**. A Worker credential authenticates `workerId`; the Hub loads the Worker's permission tier from server-controlled state. The client cannot select or elevate its tier. A newly paired Worker defaults to `worker`; only Admin may promote or demote it to `owner`. The `admin` tier is never assigned to a Worker.
@@ -51,7 +51,7 @@ An `owner` principal includes all Worker permissions and may:
 - Use Task coordination operations subject to **Task ownership**: create a Root Task; create, edit, cancel, and manually trigger a draft Task; manage a Task it effectively owns or whose ancestor it effectively owns (edit, cancel, coordination-finish, create children, in-flight Task `append`); take ownership via `POST /v1/tasks/{id}/owner`.
 - Read all Worker operational status and scheduling-relevant inventory, including connectivity, health/availability, Slots, capabilities, Executor kinds and their advisory model lists, and the Worker's `name` and `roles`.
 - Read the [Space](spaces.md) catalog and the current [scoped Prompts](context.md).
-- Read internal Agent runtime state when it is reported by the Worker.
+- Read Worker and Task runtime data that the current protocol reports. No separate Agent or Session runtime-state frame or read field is defined; richer Agent telemetry is future work under #43.
 
 Owner is observational and coordinative with respect to Workers. It cannot enroll, approve, revoke, rotate, or otherwise administer a Worker; change Worker capabilities, name/roles, or inventory; issue or revoke credentials; change permission tiers; or modify Hub/system/security configuration.
 
@@ -161,7 +161,7 @@ Owner and Admin may read all Task records and their full supported coordination/
 
 ## Worker and Agent Observability
 
-Owner and Admin may read Worker status, scheduling-relevant inventory, the latest accepted resource-metric sample with its freshness, the bounded raw metric history, and the server-assigned `permissionTier`; this tier is observational information, not a credential. Metric reads are served entirely from Hub storage and never contact the Worker. Owner may also read internal Agent runtime state that the Worker reports for coordination. Such state is telemetry owned by the Worker, not a separate Agent identity, and grants no control over the Agent process.
+Owner and Admin may read Worker status, scheduling-relevant inventory, the latest accepted resource-metric sample with its freshness, the bounded raw metric history, and the server-assigned `permissionTier`; this tier is observational information, not a credential. Metric reads are served entirely from Hub storage and never contact the Worker. The current Worker protocol defines no separate Agent or Session runtime-state frame or read field, so no such observations are exposed today; richer Agent telemetry is future work under #43. Any future Agent runtime state would be telemetry owned by the Worker, not a separate Agent identity, and would grant no control over the Agent process.
 
 Myrlet can expose only runtime information actually reported by the Worker. The current Worker protocol does not define a separate Agent-state frame or separate Harness-private subagent/Session inventory; richer Agent telemetry requires its own approved protocol contract. Harness Sessions stay Harness-private and are never read or restored across Tasks by Myrlet. Worker-tier principals do not receive global Worker or Agent observability.
 
