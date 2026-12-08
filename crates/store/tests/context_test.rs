@@ -111,9 +111,15 @@ async fn a_fresh_file_seeds_the_editable_hub_default_once() {
         let seeded = store.get_prompt("hub".into()).await.unwrap();
         assert_eq!(seeded.text, DEFAULT_HUB_PROMPT);
         assert!(seeded.is_default);
+        assert!(
+            seeded.created_at_ms > 0,
+            "the seed carries a real timestamp"
+        );
+        assert!(seeded.updated_at_ms >= seeded.created_at_ms);
         let listed = store.list_prompts().await.unwrap();
         assert_eq!(listed.prompts.len(), 1);
         assert!(listed.prompts[0].is_default);
+        assert!(listed.prompts[0].created_at_ms > 0);
 
         let edited = store
             .put_prompt(

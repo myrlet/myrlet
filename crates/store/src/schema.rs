@@ -26,13 +26,26 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
     reject_previous_schema(&tx)?;
     tx.execute_batch(SCHEMA)?;
     if seed_hub_prompt {
+        // A real initialization stamp: the UI renders `updatedAtMs` relative to now, and a
+        // zero would present the freshly seeded default as thousands of days old.
+        let now_ms = initialization_timestamp_ms();
         tx.execute(
             "INSERT OR IGNORE INTO prompts (id, text, created_at_ms, updated_at_ms) \
-             VALUES ('hub', ?1, 0, 0)",
-            [DEFAULT_HUB_PROMPT],
+             VALUES ('hub', ?1, ?2, ?2)",
+            rusqlite::params![DEFAULT_HUB_PROMPT, now_ms],
         )?;
     }
     tx.commit()
+}
+
+/// The wall-clock stamp for a row created by this initialization.
+fn initialization_timestamp_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+        .unwrap_or(0)
+        .max(1)
 }
 
 /// Fail closed when an existing database predates the current schema.
