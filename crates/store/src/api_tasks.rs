@@ -11,7 +11,8 @@ use myrlet_protocol::{
     ClaimTaskRequest, ClaimTaskResponse, FinishTaskRequest, GlobalSnapshot, HubEventEnvelope,
     LinkRegistrationReceipt, LinkRegistrationRequest, PendingTaskUpdate, StatsResponse,
     TaskBundleImportRequest, TaskCursor, TaskDefinition, TaskEligibility, TaskId, TaskListQuery,
-    TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection, TaskTreeResponse, WorkerId,
+    TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection, TaskTreeResponse,
+    TriggerTaskRequest, WorkerId,
 };
 
 use crate::access::CoordinationCredential;
@@ -19,7 +20,7 @@ use crate::archive::ArchiveDownload;
 use crate::deliverable::ArtifactDownload;
 use crate::{
     activity, archive, bundle, capability, claim, commands, deliverable, events, reads, scoped,
-    BundleOutcome, CancellationOutcome, HubStore, StoreError, TaskMutation,
+    BundleOutcome, CancellationOutcome, HubStore, StoreError, TaskMutation, TriggerOutcome,
 };
 
 /// Rows changed by one [`HubStore::prune_retained`] sweep.
@@ -48,6 +49,16 @@ store_facade! {
         -> TaskMutation
     {
         commands::create_task(conn, &idempotency_key, &task, owner.as_ref(), now_ms)
+    }
+    create_draft(idempotency_key: String, task: TaskDefinition, owner: Option<CoordinationCredential>, now_ms: i64)
+        -> TaskMutation
+    {
+        commands::create_draft(conn, &idempotency_key, &task, owner.as_ref(), now_ms)
+    }
+    trigger_task(idempotency_key: String, task_id: TaskId, request: TriggerTaskRequest, caller: Option<CoordinationCredential>, now_ms: i64)
+        -> TriggerOutcome
+    {
+        commands::trigger_task(conn, &idempotency_key, &task_id, &request, caller.as_ref(), now_ms)
     }
     update_task(idempotency_key: String, task_id: TaskId, request: PendingTaskUpdate, caller: Option<CoordinationCredential>, now_ms: i64)
         -> TaskMutation

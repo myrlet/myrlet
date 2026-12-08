@@ -71,6 +71,7 @@ export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
   /** Counts inside the perspective, before the status narrowing. */
   const perspectiveCounts = useMemo<Record<TaskStatus, number>>(() => {
     const counts: Record<TaskStatus, number> = {
+      draft: 0,
       held: 0,
       queued: 0,
       dispatched: 0,

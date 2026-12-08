@@ -88,6 +88,7 @@ const countStatuses = (
   tasks: readonly SnapshotTaskSummary[],
 ): Record<TaskStatus, number> => {
   const counts: Record<TaskStatus, number> = {
+    draft: 0,
     held: 0,
     queued: 0,
     dispatched: 0,

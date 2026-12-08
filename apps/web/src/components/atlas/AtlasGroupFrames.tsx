@@ -3,7 +3,7 @@
  *
  * The frame states the group's title, an aggregate progress bar with one
  * segment per Task in the group, and a collapse control. Its numbers are plain
- * counts of the Hub's five states — `finished` is "Ended", never success.
+ * counts of the Hub's six states — `finished` is "Ended", never success.
  *
  * Collapsing only changes presentation: the frame shrinks to its summary card
  * and the child cards stop rendering. Nothing about the Tasks changes.
@@ -20,6 +20,7 @@ const SEGMENT_ORDER: readonly TaskStatus[] = [
   "dispatched",
   "queued",
   "held",
+  "draft",
   "cancelled",
 ];
 
@@ -35,6 +36,7 @@ function summaryText(counts: Readonly<Record<TaskStatus, number>>): string {
   if (counts.dispatched > 0) parts.push(`${counts.dispatched} dispatched`);
   if (counts.queued > 0) parts.push(`${counts.queued} queued`);
   if (counts.held > 0) parts.push(`${counts.held} held`);
+  if (counts.draft > 0) parts.push(`${counts.draft} draft`);
   if (counts.finished > 0) parts.push(`${counts.finished} ended`);
   if (counts.cancelled > 0) parts.push(`${counts.cancelled} cancelled`);
   return parts.join(" · ") || "No Tasks";

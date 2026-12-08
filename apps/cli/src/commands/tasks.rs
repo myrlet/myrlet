@@ -5,11 +5,12 @@ use std::io::Write;
 use myrlet_client::Client;
 use myrlet_protocol::{
     CancelTaskRequest, ControlOutcome, FinishTaskRequest, PendingTaskUpdate,
-    TaskBundleImportRequest, TaskControlReply, TaskId, TaskListQuery, TaskReadResponse,
+    TaskBundleImportRequest, TaskControlReply, TaskDefinition, TaskId, TaskListQuery,
+    TaskReadResponse, TriggerTaskRequest,
 };
 
 use super::{new_key, read_json, render, runtime, runtime_idempotent};
-use crate::args::{TasksCommand, UpdateCommand};
+use crate::args::{CreateCommand, TasksCommand, UpdateCommand};
 use crate::output;
 use crate::CliError;
 
@@ -98,6 +99,55 @@ pub(super) async fn update<W: Write>(
         .update_task(&key, &task_id, &update)
         .await
         .map_err(runtime)?;
+    render(stdout, &record, json, |out| {
+        output::task_record(out, &record)
+    })
+}
+
+/// `create task --title <t> [--prompt <p>] [--space <id>] [--repeat]`: save a draft Task.
+///
+/// A draft is visible, editable, and cancellable but is never authorized for execution; it
+/// is released only by an explicit `trigger`.
+pub(super) async fn create_draft<W: Write>(
+    client: &Client,
+    command: CreateCommand,
+    json: bool,
+    stdout: &mut W,
+) -> Result<(), CliError> {
+    let CreateCommand::Task {
+        idempotency_key,
+        title,
+        prompt,
+        space_id,
+        repeat,
+    } = command
+    else {
+        return Err(CliError::Runtime(
+            "internal error: non-Task create routed to Task execution".into(),
+        ));
+    };
+    let definition = TaskDefinition {
+        client_ref: None,
+        parent_task_id: None,
+        source_task_id: None,
+        dependencies: Vec::new(),
+        space_id: space_id.unwrap_or_else(myrlet_protocol::default_space_id),
+        tags: Vec::new(),
+        title,
+        prompt: prompt.unwrap_or_default(),
+        input: None,
+        expected_output: None,
+        external_references: Vec::new(),
+        routing: Default::default(),
+        execution: Default::default(),
+        repeat,
+        metadata: serde_json::Map::new(),
+    };
+    let key = idempotency_key.unwrap_or_else(new_key);
+    let record = client
+        .create_draft(&key, &definition)
+        .await
+        .map_err(|error| runtime_idempotent(error, &key))?;
     render(stdout, &record, json, |out| {
         output::task_record(out, &record)
     })
@@ -207,6 +257,19 @@ pub(super) async fn coordinate<W: Write>(
                 .map_err(|error| runtime_idempotent(error, &key))?;
             render(stdout, &response, json, |out| {
                 output::bundle_import(out, &response)
+            })
+        }
+        TasksCommand::Trigger {
+            id,
+            idempotency_key,
+        } => {
+            let key = idempotency_key.unwrap_or_else(new_key);
+            let response = client
+                .trigger_task(&key, &TaskId::new(id), &TriggerTaskRequest {})
+                .await
+                .map_err(|error| runtime_idempotent(error, &key))?;
+            render(stdout, &response, json, |out| {
+                output::task_trigger(out, &response)
             })
         }
         TasksCommand::Cancel {

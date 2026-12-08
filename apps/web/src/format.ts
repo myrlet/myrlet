@@ -32,6 +32,12 @@ export interface TaskStatusMeta {
 }
 
 export const TASK_STATUS_META: Readonly<Record<TaskStatus, TaskStatusMeta>> = {
+  draft: {
+    label: "Draft",
+    tone: "draft",
+    description: "Captured work that is not authorized to run; trigger it manually to release it.",
+    terminal: false,
+  },
   held: {
     label: "Held",
     tone: "held",
@@ -66,6 +72,7 @@ export const TASK_STATUS_META: Readonly<Record<TaskStatus, TaskStatusMeta>> = {
 
 /** Canonical status order for filters and summaries. */
 export const TASK_STATUSES: readonly TaskStatus[] = [
+  "draft",
   "held",
   "queued",
   "dispatched",

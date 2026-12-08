@@ -16,7 +16,8 @@ use crate::idempotency::{check_idempotency, digest_request, record_idempotency, 
 use crate::task_row::load_task;
 use crate::tasks::{
     build_record, generate_task_id, insert_task, recompute_readiness, require_authority,
-    validate_definition, validate_source_task, NewTask, EVENT_TASK_UPDATED,
+    validate_definition, validate_draft_definition, validate_source_task, NewTask,
+    EVENT_TASK_UPDATED,
 };
 use crate::TaskMutation;
 
@@ -145,7 +146,12 @@ pub fn update_task(
     }
     let mut def = row.definition()?;
     apply_pending_update(&mut def, request);
-    validate_definition(&def)?;
+    if row.status == TaskStatus::Draft {
+        // A draft has not been authorized yet, so it may still lack its prompt.
+        validate_draft_definition(&def)?;
+    } else {
+        validate_definition(&def)?;
+    }
     validate_capabilities(&tx, &def)?;
     crate::space::require_space(&tx, &def)?;
     connect_dependencies(&tx, task_id, &def.parent_task_id, &def.dependencies)?;
@@ -216,6 +222,9 @@ fn apply_pending_update(def: &mut TaskDefinition, update: &PendingTaskUpdate) {
     }
     if let Some(value) = update.execution {
         def.execution = value;
+    }
+    if let Some(value) = update.repeat {
+        def.repeat = value;
     }
     if let Some(value) = update.metadata {
         def.metadata = value;

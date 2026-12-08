@@ -33,11 +33,12 @@ export interface TaskSort {
 
 /** Attention order for sorting: what needs a decision first. */
 const STATUS_RANK: Readonly<Record<TaskStatus, number>> = {
-  held: 0,
-  dispatched: 1,
-  queued: 2,
-  cancelled: 3,
-  finished: 4,
+  draft: 0,
+  held: 1,
+  dispatched: 2,
+  queued: 3,
+  cancelled: 4,
+  finished: 5,
 };
 
 export interface TaskFilterSelection {

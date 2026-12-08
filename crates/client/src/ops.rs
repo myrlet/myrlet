@@ -7,7 +7,7 @@ use myrlet_protocol::{
     PendingTaskUpdate, StatsResponse, TakeOwnershipRequest, TaskBundleImportRequest,
     TaskBundleImportResponse, TaskDefinition, TaskEligibility, TaskId, TaskListQuery,
     TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection, TaskTreeResponse,
-    SNAPSHOT_SCHEMA_VERSION,
+    TriggerTaskRequest, TriggerTaskResponse, SNAPSHOT_SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
 
@@ -140,6 +140,38 @@ impl Client {
             .await?;
         let response: myrlet_protocol::SubmitTaskResponse = decode_direct(&body)?;
         Ok(response.task)
+    }
+
+    /// Create one Task as an editable `draft` without authorizing execution
+    /// (`POST /v1/tasks/drafts`).
+    pub async fn create_draft(
+        &self,
+        idempotency_key: &str,
+        def: &TaskDefinition,
+    ) -> Result<TaskRecord, ClientError> {
+        let body = self
+            .post("/v1/tasks/drafts", Some(idempotency_key), encode_json(def))
+            .await?;
+        decode_direct(&body)
+    }
+
+    /// Manually release an existing draft Task (`POST /v1/tasks/{id}/trigger`).
+    ///
+    /// The Task ID never changes; a repeat draft's response carries `nextDraftId`.
+    pub async fn trigger_task(
+        &self,
+        idempotency_key: &str,
+        id: &TaskId,
+        request: &TriggerTaskRequest,
+    ) -> Result<TriggerTaskResponse, ClientError> {
+        if !id.is_valid_segment() {
+            return Err(invalid_segment());
+        }
+        let path = format!("/v1/tasks/{id}/trigger");
+        let body = self
+            .post(&path, Some(idempotency_key), encode_json(request))
+            .await?;
+        decode_direct(&body)
     }
 
     /// Submit an atomic Task bundle (`POST /v1/task-bundles/import`).

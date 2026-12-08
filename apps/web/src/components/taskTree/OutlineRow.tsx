@@ -5,7 +5,7 @@
  *
  * Presentation only: the row reads a projected `TreeRow` and the live Worker
  * map, and reports selection, expansion, and copy through callbacks. Fact
- * honesty: five Hub states only (`Finished`, never a verdict), worker
+ * honesty: six Hub states only (`Finished`, never a verdict), worker
  * online/offline indicators read strictly from live Worker records, and empty
  * progress/worker cells render nothing rather than an em-dash placeholder.
  * The Worker cell is a dot plus its name; the executor kind and slot stay in

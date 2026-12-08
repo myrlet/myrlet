@@ -17,6 +17,7 @@ import { TaskStatusBadge } from "./StatusBadge";
 afterEach(cleanup);
 
 const LABELS: Readonly<Record<TaskStatus, string>> = {
+  draft: "Draft",
   held: "Held",
   queued: "Queued",
   dispatched: "Dispatched",

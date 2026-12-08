@@ -1,0 +1,466 @@
+//! Draft capture, the explicit manual trigger, and repeat successor creation.
+
+use crate::support::*;
+
+fn draft(title: &str) -> TaskDefinition {
+    serde_json::from_value(serde_json::json!({ "title": title, "prompt": "" })).unwrap()
+}
+
+fn complete_draft(title: &str) -> TaskDefinition {
+    serde_json::from_value(serde_json::json!({
+        "title": title,
+        "prompt": "do the drafted thing",
+    }))
+    .unwrap()
+}
+
+async fn create_draft(store: &HubStore, key: &str, definition: TaskDefinition) -> TaskRecord {
+    let (record, _, _) = store
+        .create_draft(key.into(), definition, None, T0)
+        .await
+        .unwrap();
+    record
+}
+
+async fn trigger(
+    store: &HubStore,
+    key: &str,
+    task_id: &TaskId,
+) -> Result<myrlet_protocol::TriggerTaskResponse, StoreError> {
+    store
+        .trigger_task(
+            key.into(),
+            task_id.clone(),
+            myrlet_protocol::TriggerTaskRequest {},
+            None,
+            T0,
+        )
+        .await
+        .map(|(response, _, _)| response)
+}
+
+async fn total_tasks(store: &HubStore) -> u64 {
+    store.list_tasks(list_limit(50)).await.unwrap().total_tasks
+}
+
+#[tokio::test]
+async fn a_title_only_draft_is_visible_editable_and_never_claimed() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let created = create_draft(&store, "draft", draft("Center the empty canvas")).await;
+    assert_eq!(created.status, TaskStatus::Draft);
+    assert_eq!(created.task.prompt, "");
+    assert!(!created.task.repeat);
+
+    // A draft is a normal readable Task.
+    let read = store.get_task(created.id.clone()).await.unwrap();
+    assert_eq!(read.status, TaskStatus::Draft);
+
+    // The normal edit path works while the missing prompt would block submission.
+    let request: PendingTaskUpdate = serde_json::from_value(serde_json::json!({
+        "prompt": "Center the empty state within the visible canvas",
+    }))
+    .unwrap();
+    store
+        .update_task("edit".into(), created.id.clone(), request, None, T0)
+        .await
+        .unwrap();
+    let edited = store.get_task(created.id.clone()).await.unwrap();
+    assert_eq!(edited.status, TaskStatus::Draft, "an edit never releases");
+    assert_eq!(
+        edited.task.prompt,
+        "Center the empty state within the visible canvas"
+    );
+
+    // No Worker, free Slot, or satisfied dependency can claim a draft.
+    assert!(matches!(
+        store.claim_task(worker(), claim(&created.id), T0).await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(store
+        .claimable_for_worker(worker(), 10, HashSet::from([worker()]))
+        .await
+        .unwrap()
+        .is_empty());
+
+    // The queued backlog and counts exclude drafts; the draft has its own count.
+    let stats = store.stats(HashSet::new(), T0).await.unwrap();
+    assert_eq!(stats.tasks.draft, 1);
+    assert_eq!(stats.tasks.queued, 0);
+    assert_eq!(stats.totals.tasks, 1);
+    assert_eq!(stats.queued.count, 0);
+}
+
+#[tokio::test]
+async fn triggering_an_ordinary_draft_keeps_its_id_and_creates_no_copy() {
+    let store = HubStore::open_in_memory().unwrap();
+    let created = create_draft(&store, "draft", complete_draft("ordinary")).await;
+    let response = trigger(&store, "release", &created.id).await.unwrap();
+    assert_eq!(response.task_id, created.id);
+    assert_eq!(response.status, TaskStatus::Queued);
+    assert_eq!(response.next_draft_id, None);
+
+    let released = store.get_task(created.id.clone()).await.unwrap();
+    assert_eq!(released.status, TaskStatus::Queued);
+    assert_eq!(total_tasks(&store).await, 1);
+}
+
+#[tokio::test]
+async fn triggering_an_incomplete_draft_reports_invalid_input_and_preserves_it() {
+    let store = HubStore::open_in_memory().unwrap();
+    let created = create_draft(&store, "draft", draft("still incomplete")).await;
+    let refused = trigger(&store, "release", &created.id).await;
+    assert!(matches!(refused, Err(StoreError::InvalidInput(_))));
+    let read = store.get_task(created.id.clone()).await.unwrap();
+    assert_eq!(read.status, TaskStatus::Draft);
+    assert_eq!(total_tasks(&store).await, 1);
+}
+
+#[tokio::test]
+async fn trigger_uses_the_existing_dependency_readiness_rule() {
+    let store = HubStore::open_in_memory().unwrap();
+    let parent = submit(&store, "parent", definition("parent")).await;
+    let blocker = submit(&store, "blocker", child("blocker", &parent.id)).await;
+
+    let mut waiting = complete_draft("waiting");
+    waiting.parent_task_id = Some(parent.id.clone());
+    waiting.dependencies = vec![blocker.id.clone()];
+    let waiting = create_draft(&store, "waiting", waiting).await;
+    let response = trigger(&store, "release-waiting", &waiting.id)
+        .await
+        .unwrap();
+    assert_eq!(response.status, TaskStatus::Held);
+    assert_eq!(response.next_draft_id, None);
+    let held = store.get_task(waiting.id.clone()).await.unwrap();
+    assert_eq!(held.status, TaskStatus::Held);
+    assert_eq!(held.blocked_by[0].task_id, blocker.id);
+
+    // A satisfied sibling dependency releases a new draft straight to queued.
+    store
+        .finish_coordination_task(
+            "finish-blocker".into(),
+            blocker.id.clone(),
+            finish_request(),
+            None,
+            T0,
+        )
+        .await
+        .unwrap();
+    let mut ready = complete_draft("ready");
+    ready.parent_task_id = Some(parent.id.clone());
+    ready.dependencies = vec![blocker.id.clone()];
+    let ready = create_draft(&store, "ready", ready).await;
+    let response = trigger(&store, "release-ready", &ready.id).await.unwrap();
+    assert_eq!(response.status, TaskStatus::Queued);
+}
+
+#[tokio::test]
+async fn a_repeat_trigger_creates_exactly_one_clean_successor_draft() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (_, token) = enrolled(&store).await;
+    promote(&store, worker()).await;
+    let owner = Some(CoordinationCredential::new(worker(), &token));
+
+    let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "clientRef": "local-submission",
+        "title": "repeat me",
+        "prompt": "carry this prompt",
+        "spaceId": "general",
+        "tags": ["nightly"],
+        "externalReferences": ["https://example.test/spec"],
+        "routing": { "requiredCapabilities": ["shell"], "preferredRole": "builder" },
+        "execution": { "preferredSessionId": "sess-1", "timeoutSeconds": 42 },
+        "repeat": true,
+    }))
+    .unwrap();
+    let (created, _, _) = store
+        .create_draft("draft".into(), definition, owner.clone(), T0)
+        .await
+        .unwrap();
+    let response = store
+        .trigger_task(
+            "release".into(),
+            created.id.clone(),
+            myrlet_protocol::TriggerTaskRequest {},
+            owner,
+            T0,
+        )
+        .await
+        .unwrap()
+        .0;
+    let successor_id = response.next_draft_id.clone().expect("a successor draft");
+    assert_eq!(response.status, TaskStatus::Queued);
+    assert_ne!(successor_id, created.id);
+
+    let successor = store.get_task(successor_id.clone()).await.unwrap();
+    assert_eq!(successor.status, TaskStatus::Draft);
+    assert_eq!(successor.owner_worker_id, created.owner_worker_id);
+    assert_eq!(successor.task.space_id, created.task.space_id);
+    assert_eq!(successor.task.title, "repeat me");
+    assert_eq!(successor.task.prompt, "carry this prompt");
+    assert_eq!(successor.task.tags, vec!["nightly".to_string()]);
+    assert_eq!(
+        successor.task.routing.required_capabilities,
+        vec!["shell".to_string()]
+    );
+    assert_eq!(
+        successor.task.routing.preferred_role.as_deref(),
+        Some("builder")
+    );
+    assert_eq!(
+        successor.task.execution.timeout_seconds,
+        Some(42),
+        "execution hints are reusable"
+    );
+    assert!(successor.task.repeat, "successor keeps the repeat setting");
+    assert_eq!(
+        successor.task.client_ref, None,
+        "a bundle-local correlation is not reused"
+    );
+    assert_eq!(
+        successor.task.execution.preferred_session_id, None,
+        "a fresh Task never resumes the source native Session"
+    );
+    // No runtime state is copied: identity and creation time are fresh.
+    assert!(successor.task.source_task_id.is_none());
+    assert_eq!(successor.depth, created.depth);
+    assert_eq!(successor.root_task_id, created.root_task_id);
+    assert!(successor.claimed_worker_id.is_none());
+    assert!(successor.slot_id.is_none());
+    assert!(successor.executor_kind.is_none());
+    assert!(successor.claimed_at_ms.is_none());
+    assert!(successor.finished_at_ms.is_none());
+    assert!(successor.terminal_at_ms.is_none());
+    assert!(successor.archived_at_ms.is_none());
+    assert!(successor.progress.is_none());
+    assert!(successor.run.is_none());
+    assert_eq!(successor.activity_count, 0);
+    assert_eq!(successor.deliverable, Default::default());
+    assert_eq!(total_tasks(&store).await, 2);
+
+    // Editing the successor affects only the successor.
+    let edit: PendingTaskUpdate =
+        serde_json::from_value(serde_json::json!({ "prompt": "edited successor" })).unwrap();
+    store
+        .update_task("edit".into(), successor_id, edit, None, T0)
+        .await
+        .unwrap();
+    let released = store.get_task(created.id).await.unwrap();
+    assert_eq!(released.task.prompt, "carry this prompt");
+}
+
+#[tokio::test]
+async fn a_repeat_replay_returns_the_same_successor_and_a_different_key_cannot_repeat() {
+    let store = HubStore::open_in_memory().unwrap();
+    let mut definition = complete_draft("repeat replay");
+    definition.repeat = true;
+    let created = create_draft(&store, "draft", definition).await;
+
+    let first = trigger(&store, "release-A", &created.id).await.unwrap();
+    let second = trigger(&store, "release-A", &created.id).await.unwrap();
+    assert_eq!(first, second, "the replay receipt names the same successor");
+    assert_eq!(total_tasks(&store).await, 2);
+
+    // A concurrent distinct request performs the transition at most once.
+    assert!(matches!(
+        trigger(&store, "release-B", &created.id).await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert_eq!(total_tasks(&store).await, 2);
+}
+
+#[tokio::test]
+async fn a_failed_successor_insert_rolls_back_the_release() {
+    let store = HubStore::open_in_memory().unwrap();
+    let mut definition = complete_draft("rollback");
+    definition.repeat = true;
+    let created = create_draft(&store, "draft", definition).await;
+
+    // Deterministic write-time failure: the successor insert aborts, so the whole trigger
+    // transaction must roll back rather than leaving A released or a partial successor.
+    store
+        .execute_test_sql(
+            "CREATE TRIGGER block_successor BEFORE INSERT ON tasks \
+             WHEN NEW.status = 'draft' \
+             BEGIN SELECT RAISE(ABORT, 'blocked successor'); END;"
+                .into(),
+        )
+        .await
+        .unwrap();
+    assert!(trigger(&store, "release", &created.id).await.is_err());
+    let read = store.get_task(created.id.clone()).await.unwrap();
+    assert_eq!(read.status, TaskStatus::Draft, "release rolled back");
+    assert_eq!(total_tasks(&store).await, 1, "no partial successor");
+
+    store
+        .execute_test_sql("DROP TRIGGER block_successor".into())
+        .await
+        .unwrap();
+    let response = trigger(&store, "release-retry", &created.id).await.unwrap();
+    assert!(response.next_draft_id.is_some());
+    assert_eq!(total_tasks(&store).await, 2);
+}
+
+#[tokio::test]
+async fn a_successor_can_be_edited_and_triggered_independently() {
+    let store = HubStore::open_in_memory().unwrap();
+    let mut definition = complete_draft("chain");
+    definition.repeat = true;
+    let first = create_draft(&store, "draft", definition).await;
+    let second = trigger(&store, "release-1", &first.id)
+        .await
+        .unwrap()
+        .next_draft_id
+        .expect("first successor");
+
+    // Edit B; A keeps its definition.
+    let edit: PendingTaskUpdate =
+        serde_json::from_value(serde_json::json!({ "prompt": "edited successor" })).unwrap();
+    store
+        .update_task("edit".into(), second.clone(), edit, None, T0)
+        .await
+        .unwrap();
+    let released = store.get_task(first.id.clone()).await.unwrap();
+    assert_eq!(released.task.prompt, "do the drafted thing");
+
+    // Trigger B independently; it releases B and creates C. A stays as it was.
+    let chain = trigger(&store, "release-2", &second).await.unwrap();
+    assert_eq!(chain.status, TaskStatus::Queued);
+    let third = chain.next_draft_id.expect("second successor");
+    assert_ne!(third, second);
+    assert_eq!(total_tasks(&store).await, 3);
+    let b = store.get_task(second).await.unwrap();
+    assert_eq!(b.status, TaskStatus::Queued);
+    assert_eq!(b.task.prompt, "edited successor");
+    let c = store.get_task(third).await.unwrap();
+    assert_eq!(c.status, TaskStatus::Draft);
+    assert_eq!(c.task.prompt, "edited successor");
+    let a = store.get_task(first.id).await.unwrap();
+    assert_eq!(a.status, TaskStatus::Queued);
+    assert_eq!(a.task.prompt, "do the drafted thing");
+}
+
+#[tokio::test]
+async fn cancelling_an_untriggered_successor_creates_no_replacement() {
+    let store = HubStore::open_in_memory().unwrap();
+    let mut definition = complete_draft("cancel the successor");
+    definition.repeat = true;
+    let first = create_draft(&store, "draft", definition).await;
+    let second = trigger(&store, "release", &first.id)
+        .await
+        .unwrap()
+        .next_draft_id
+        .expect("successor");
+    store
+        .cancel_task("cancel".into(), second.clone(), cancel_request(), None, T0)
+        .await
+        .unwrap();
+    let successor = store.get_task(second).await.unwrap();
+    assert_eq!(successor.status, TaskStatus::Cancelled);
+    assert_eq!(successor.terminal_at_ms, Some(T0));
+    assert_eq!(total_tasks(&store).await, 2, "no replacement draft");
+}
+
+#[tokio::test]
+async fn draft_authority_is_the_ordinary_task_ownership_boundary() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (_, token) = enrolled(&store).await;
+    promote(&store, worker()).await;
+    let (_, other_token) = enrolled_other(&store).await;
+    promote(&store, other()).await;
+    let owner = CoordinationCredential::new(worker(), &token);
+    let stranger = CoordinationCredential::new(other(), &other_token);
+
+    let (created, _, _) = store
+        .create_draft(
+            "draft".into(),
+            complete_draft("owned draft"),
+            Some(owner.clone()),
+            T0,
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.owner_worker_id, Some(worker()));
+
+    let edit: PendingTaskUpdate =
+        serde_json::from_value(serde_json::json!({ "prompt": "hijack" })).unwrap();
+    assert!(matches!(
+        store
+            .update_task(
+                "edit-other".into(),
+                created.id.clone(),
+                edit.clone(),
+                Some(stranger.clone()),
+                T0
+            )
+            .await,
+        Err(StoreError::NotTaskOwner)
+    ));
+    assert!(matches!(
+        store
+            .trigger_task(
+                "trigger-other".into(),
+                created.id.clone(),
+                myrlet_protocol::TriggerTaskRequest {},
+                Some(stranger),
+                T0
+            )
+            .await,
+        Err(StoreError::NotTaskOwner)
+    ));
+
+    // The effective owner still edits and releases it.
+    store
+        .update_task(
+            "edit-owner".into(),
+            created.id.clone(),
+            edit,
+            Some(owner.clone()),
+            T0,
+        )
+        .await
+        .unwrap();
+    store
+        .trigger_task(
+            "trigger-owner".into(),
+            created.id,
+            myrlet_protocol::TriggerTaskRequest {},
+            Some(owner),
+            T0,
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_cancelled_draft_is_terminal_and_cannot_be_triggered() {
+    let store = HubStore::open_in_memory().unwrap();
+    let created = create_draft(&store, "draft", complete_draft("cancel me")).await;
+    store
+        .cancel_task(
+            "cancel".into(),
+            created.id.clone(),
+            cancel_request(),
+            None,
+            T0,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        trigger(&store, "release", &created.id).await,
+        Err(StoreError::InvalidTransition)
+    ));
+    let read = store.get_task(created.id).await.unwrap();
+    assert_eq!(read.status, TaskStatus::Cancelled);
+}
+
+#[tokio::test]
+async fn direct_submit_still_authorizes_execution_and_never_creates_a_draft() {
+    let store = HubStore::open_in_memory().unwrap();
+    let submitted = submit(&store, "submit", complete_draft("ordinary submit")).await;
+    assert_eq!(submitted.status, TaskStatus::Queued);
+    assert_eq!(total_tasks(&store).await, 1);
+    let stats = store.stats(HashSet::new(), T0).await.unwrap();
+    assert_eq!(stats.tasks.draft, 0);
+    assert_eq!(stats.tasks.queued, 1);
+}

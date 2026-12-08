@@ -1,14 +1,14 @@
 /**
  * Shared Task status presentation for every surface.
  *
- * One deliberately drawn 16px inline SVG set carries the five Hub states in
- * `currentColor`: `held` = two dependency lines converging on a vertical gate,
- * `queued` = three receding stack rows, `dispatched` = a solid rightward
- * chevron, `finished` = a line ending in a hollow square endpoint, and
- * `cancelled` = a diagonal cross. Only `dispatched` is filled; the rest stay
- * outlined. Icons are static: no pulse, glow, or ambient motion. `finished`
- * keeps the neutral tone and an endpoint mark, never a check or a green
- * success verdict.
+ * One deliberately drawn 16px inline SVG set carries the six Hub states in
+ * `currentColor`: `draft` = a dashed pencil-like square, `held` = two
+ * dependency lines converging on a vertical gate, `queued` = three receding
+ * stack rows, `dispatched` = a solid rightward chevron, `finished` = a line
+ * ending in a hollow square endpoint, and `cancelled` = a diagonal cross. Only
+ * `dispatched` is filled; the rest stay outlined. Icons are static: no pulse,
+ * glow, or ambient motion. `finished` keeps the neutral tone and an endpoint
+ * mark, never a check or a green success verdict.
  *
  * The Canvas and List render `icon` only; the Chinese name stays in
  * `aria-label` and the description in `title`. The Inspector and the status
@@ -22,6 +22,13 @@ import type { TaskStatus, WorkerApprovalStatus } from "../api/types";
 import { TASK_STATUS_META } from "../format";
 
 const marks = {
+  /* Dashed square + baseline — captured but not released for execution. */
+  draft: (
+    <>
+      <rect x={3.6} y={3.6} width={8.8} height={8.8} rx={1.4} strokeDasharray="2.2 2" strokeWidth={1.5} />
+      <path d="M5.4 10.4h5.2" strokeWidth={1.5} />
+    </>
+  ),
   /* Dashed hollow ring — matches the transparent dashed Held card. */
   held: (
     <circle

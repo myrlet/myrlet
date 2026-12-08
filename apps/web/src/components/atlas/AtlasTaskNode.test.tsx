@@ -153,7 +153,7 @@ describe("Atlas Task card information allocation", () => {
       executorKind: "codex",
       activityCount: 113,
       sourceTaskId: "task-prev",
-      subtree: { total: 5, finished: 2, dispatched: 1, queued: 1, held: 1, cancelled: 0 },
+      subtree: { total: 5, draft: 0, finished: 2, dispatched: 1, queued: 1, held: 1, cancelled: 0 },
     });
     const { container } = render(
       <AtlasTaskNode

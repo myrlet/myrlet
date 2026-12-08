@@ -27,7 +27,12 @@ pub fn stats(
         generated_at_ms: now_ms,
         workers,
         totals: StatsTotals {
-            tasks: tasks.held + tasks.queued + tasks.dispatched + tasks.finished + tasks.cancelled,
+            tasks: tasks.draft
+                + tasks.held
+                + tasks.queued
+                + tasks.dispatched
+                + tasks.finished
+                + tasks.cancelled,
         },
         tasks,
         queued,
@@ -49,6 +54,7 @@ fn task_status_counts(conn: &Connection) -> Result<TaskStatusCounts, StoreError>
         let (status, count) = row?;
         let count = u64::try_from(count).unwrap_or(0);
         match TaskStatus::parse(&status) {
+            Some(TaskStatus::Draft) => counts.draft = count,
             Some(TaskStatus::Held) => counts.held = count,
             Some(TaskStatus::Queued) => counts.queued = count,
             Some(TaskStatus::Dispatched) => counts.dispatched = count,

@@ -68,11 +68,13 @@ pub fn build_router(state: HubState) -> Router {
         .route("/v1/stats", get(stats::stats))
         .route("/v1/events", get(events::events))
         .route("/v1/tasks", get(tasks::list_tasks).post(tasks::create_task))
+        .route("/v1/tasks/drafts", post(tasks::create_draft))
         .route(
             "/v1/tasks/:id",
             get(tasks::get_task).post(tasks::update_task),
         )
         .route("/v1/tasks/:id/tree", get(tasks::get_task_tree))
+        .route("/v1/tasks/:id/trigger", post(tasks::trigger_task))
         .route("/v1/tasks/:id/cancel", post(tasks::cancel_task))
         .route("/v1/tasks/:id/finish", post(tasks::finish_task))
         .route("/v1/tasks/:id/owner", post(tasks::take_ownership))

@@ -289,6 +289,18 @@ pub(crate) fn router(hub: Hub) -> Router {
             }),
         )
         .route(
+            "/v1/tasks/drafts",
+            post(|| async { Json(task("draft", Value::Null)) }),
+        )
+        .route(
+            "/v1/tasks/:id/trigger",
+            post(
+                |axum::extract::Path(id): axum::extract::Path<String>| async move {
+                    Json(json!({ "taskId": id, "status": "queued", "nextDraftId": null }))
+                },
+            ),
+        )
+        .route(
             "/v1/tasks/:id",
             get(move |axum::extract::Path(id): axum::extract::Path<String>| {
                 let task_input = Arc::clone(&task_input);

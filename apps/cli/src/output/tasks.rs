@@ -4,10 +4,21 @@ use std::io::{self, Write};
 
 use myrlet_protocol::{
     ActivityItem, ActivityPage, RelatedTaskSummary, TaskBundleImportResponse, TaskEligibility,
-    TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeResponse,
+    TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeResponse, TriggerTaskResponse,
 };
 
 use super::{label, list, optional, progress_summary, sanitize_terminal, truncate};
+
+/// Print the receipt of one manual draft trigger.
+pub fn task_trigger<W: Write>(out: &mut W, response: &TriggerTaskResponse) -> io::Result<()> {
+    writeln!(out, "Task: {}", response.task_id)?;
+    writeln!(out, "Status: {}", response.status.as_str())?;
+    writeln!(
+        out,
+        "NextDraft: {}",
+        optional(response.next_draft_id.as_ref())
+    )
+}
 
 /// Print one Task read within the credential's visibility.
 pub fn task_read<W: Write>(out: &mut W, read: &TaskReadResponse) -> io::Result<()> {

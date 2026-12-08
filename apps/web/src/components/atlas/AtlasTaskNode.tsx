@@ -69,7 +69,7 @@ interface AtlasTaskNodeProps {
   readonly onSelect: (taskId: string) => void;
 }
 
-type SignalTone = "progress" | "missing" | "held" | "queued" | "finished" | "cancel";
+type SignalTone = "progress" | "missing" | "held" | "queued" | "draft" | "finished" | "cancel";
 
 interface SignalFact {
   readonly text: string;
@@ -97,6 +97,10 @@ function cancelAnswer(cancelState: CancelState | null): string {
 
 function signalFact(task: SnapshotTaskSummary): SignalFact {
   switch (task.status) {
+    case "draft": {
+      const text = "Draft · not released for execution";
+      return { text, ariaText: text, tone: "draft", summary: null };
+    }
     case "held": {
       const blockedCount = task.blockedBy.length;
       const text =

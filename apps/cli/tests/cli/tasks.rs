@@ -3,6 +3,49 @@
 use crate::support::*;
 
 #[tokio::test]
+async fn create_draft_and_trigger_it_manually() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let (human, _) = ok(
+        &[
+            "create",
+            "task",
+            "--title",
+            "Center the empty canvas",
+            "--space",
+            "ops",
+            "--repeat",
+            "--idempotency-key",
+            "draft-1",
+        ],
+        &url,
+    )
+    .await;
+    assert!(human.contains("Status: draft"), "{human}");
+    let create = hub.all().pop().unwrap();
+    assert_eq!(create.method, "POST");
+    assert_eq!(create.path, "/v1/tasks/drafts");
+    assert_eq!(create.key.as_deref(), Some("draft-1"));
+    assert_eq!(create.body["title"], "Center the empty canvas");
+    assert_eq!(create.body["spaceId"], "ops");
+    assert_eq!(create.body["repeat"], true);
+    assert_eq!(create.body["prompt"], "");
+
+    let (human, _) = ok(
+        &["trigger", "task_01", "--idempotency-key", "release-A"],
+        &url,
+    )
+    .await;
+    assert!(human.contains("Status: queued"), "{human}");
+    assert!(human.contains("NextDraft: none"), "{human}");
+    let trigger = hub.all().pop().unwrap();
+    assert_eq!(trigger.method, "POST");
+    assert_eq!(trigger.path, "/v1/tasks/task_01/trigger");
+    assert_eq!(trigger.key.as_deref(), Some("release-A"));
+    assert_eq!(trigger.body, json!({}));
+}
+
+#[tokio::test]
 async fn submit_omits_preferred_model_when_the_default_is_selected() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;

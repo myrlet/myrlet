@@ -111,8 +111,11 @@ pub(super) fn parse_show(scanner: &mut Scanner) -> Result<ShowCommand, CliError>
 pub(super) fn parse_create(scanner: &mut Scanner) -> Result<CreateCommand, CliError> {
     let target = take_target(
         scanner,
-        "create requires a target: space:<id>, capability:<name>, or web-token",
+        "create requires a target: task, space:<id>, capability:<name>, or web-token",
     )?;
+    if target == "task" {
+        return parse_create_task(scanner);
+    }
     match classify(&target) {
         Resource::Space(id) => {
             let mut raw = RawArgs::parse(scanner, "create space", flagsets::SPACE_NAME)?;
@@ -147,9 +150,27 @@ pub(super) fn parse_create(scanner: &mut Scanner) -> Result<CreateCommand, CliEr
         other => Err(unsupported(
             "create",
             other.label(),
-            "space:<id>, capability:<name>, or web-token",
+            "task, space:<id>, capability:<name>, or web-token",
         )),
     }
+}
+
+/// `create task [--title <t>] [--prompt <p>] [--space <id>] [--repeat]`: a draft Task.
+fn parse_create_task(scanner: &mut Scanner) -> Result<CreateCommand, CliError> {
+    let mut raw = RawArgs::parse(scanner, "create task", flagsets::CREATE_TASK)?;
+    let idempotency_key = raw.single("--idempotency-key")?;
+    let title = raw.required("--title")?;
+    let prompt = raw.single("--prompt")?;
+    let space_id = raw.single("--space")?.map(SpaceId::new);
+    let repeat = raw.flag("--repeat");
+    raw.finish("create task")?;
+    Ok(CreateCommand::Task {
+        idempotency_key,
+        title,
+        prompt,
+        space_id,
+        repeat,
+    })
 }
 
 pub(super) fn parse_update(scanner: &mut Scanner) -> Result<UpdateCommand, CliError> {

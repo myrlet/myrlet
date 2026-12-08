@@ -112,6 +112,24 @@ pub struct SubmitTaskResponse {
     pub eligible: bool,
 }
 
+/// `POST /v1/tasks/{id}/trigger` request. It carries no fields.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TriggerTaskRequest {}
+
+/// `POST /v1/tasks/{id}/trigger` response: the released Task ID, its new status, and the
+/// optional successor draft a repeat draft created in the same transaction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerTaskResponse {
+    /// The existing Task ID that was released; it never changes.
+    pub task_id: TaskId,
+    /// `queued` when readiness was satisfied, otherwise `held`.
+    pub status: TaskStatus,
+    /// The one successor draft created for a repeat draft; `null` for an ordinary draft.
+    pub next_draft_id: Option<TaskId>,
+}
+
 /// Fields a principal with authority may still change while a Task is unclaimed: every
 /// `TaskDefinition` field except `parentTaskId`, `sourceTaskId`, and `clientRef`, which are
 /// immutable (`deny_unknown_fields` rejects them). An absent field is left unchanged;
@@ -147,6 +165,9 @@ pub struct PendingTaskUpdate {
     pub routing: Option<TaskRouting>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution: Option<TaskExecution>,
+    /// Draft-only manual-repeat setting; an absent field leaves the stored value unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<serde_json::Map<String, serde_json::Value>>,
 }
@@ -344,6 +365,7 @@ pub struct WorkerStats {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskStatusCounts {
+    pub draft: u64,
     pub held: u64,
     pub queued: u64,
     pub dispatched: u64,

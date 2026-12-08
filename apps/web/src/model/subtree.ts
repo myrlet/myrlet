@@ -16,6 +16,7 @@ function withoutSelf(count: number): number {
 export function descendantCounts(subtree: SubtreeCounts, status: TaskStatus): SubtreeCounts {
   return {
     total: withoutSelf(subtree.total),
+    draft: status === "draft" ? withoutSelf(subtree.draft) : subtree.draft,
     held: status === "held" ? withoutSelf(subtree.held) : subtree.held,
     queued: status === "queued" ? withoutSelf(subtree.queued) : subtree.queued,
     dispatched: status === "dispatched" ? withoutSelf(subtree.dispatched) : subtree.dispatched,
@@ -24,7 +25,7 @@ export function descendantCounts(subtree: SubtreeCounts, status: TaskStatus): Su
   };
 }
 
-/** Descendants in the three non-terminal states. */
+/** Descendants in the three execution-pending states (drafts are not started work). */
 export function descendantUnfinishedCount(subtree: SubtreeCounts, status: TaskStatus): number {
   const descendants = descendantCounts(subtree, status);
   return descendants.held + descendants.queued + descendants.dispatched;

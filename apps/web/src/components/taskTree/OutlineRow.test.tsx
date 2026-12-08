@@ -66,7 +66,7 @@ function queuedParentWithOneChild(): TreeRow {
   const task = makeSnapshot("task-parent", {
     status: "queued",
     title: "Parent",
-    subtree: { total: 2, held: 0, queued: 2, dispatched: 0, finished: 0, cancelled: 0 },
+    subtree: { total: 2, draft: 0, held: 0, queued: 2, dispatched: 0, finished: 0, cancelled: 0 },
   });
   return {
     task,
@@ -89,6 +89,7 @@ function queuedParentWithOneChild(): TreeRow {
 describe("OutlineRow status marker", () => {
   it("renders each List status as an icon-only marker with a status name", () => {
     const labels: Readonly<Record<TaskStatus, string>> = {
+      draft: "Draft",
       held: "Held",
       queued: "Queued",
       dispatched: "Dispatched",

@@ -36,6 +36,7 @@ fn setup() -> (Connection, TaskId) {
         external_references: Vec::new(),
         routing: Default::default(),
         execution: Default::default(),
+        repeat: false,
         metadata: Default::default(),
     };
     let worker_id = WorkerId::new("wkr_000000000001");

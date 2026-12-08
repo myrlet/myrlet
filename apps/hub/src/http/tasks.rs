@@ -9,8 +9,8 @@ use axum::Json;
 use myrlet_protocol::{
     CancelTaskRequest, FinishTaskRequest, PendingTaskUpdate, SubmitTaskResponse,
     TakeOwnershipRequest, TaskBundleImportRequest, TaskCancelPayload, TaskDefinition,
-    TaskEligibility, TaskId, TaskReadResponse, TaskStatus, WorkerId, WorkerWireKind,
-    MAX_WS_FRAME_BYTES,
+    TaskEligibility, TaskId, TaskReadResponse, TaskStatus, TriggerTaskRequest, WorkerId,
+    WorkerWireKind, MAX_WS_FRAME_BYTES,
 };
 use serde::Serialize;
 
@@ -50,6 +50,63 @@ pub async fn create_task(
                 eligible,
             };
             Ok((StatusCode::CREATED, Json(response)).into_response())
+        },
+    )
+    .await
+}
+
+/// `POST /v1/tasks/drafts`: capture a Task without authorizing execution.
+///
+/// A title suffices; the complete executable definition is required only when an authorized
+/// manual trigger releases the existing Task ID.
+pub async fn create_draft(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let (key, owner) = authorize_command(&state, &headers).await?;
+    run_command(
+        state.clone(),
+        body,
+        MAX_BODY_BYTES,
+        move |definition: TaskDefinition| async move {
+            let (record, events, _) = state
+                .store
+                .create_draft(key, definition, owner, now_ms())
+                .await?;
+            state.publish_events(events);
+            Ok((StatusCode::CREATED, Json(record)).into_response())
+        },
+    )
+    .await
+}
+
+/// `POST /v1/tasks/{id}/trigger`: manually release an existing draft Task.
+///
+/// The Task ID never changes. A repeat draft also creates exactly one successor draft in the
+/// same transaction; the response names it.
+pub async fn trigger_task(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path(task_id): Path<String>,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let (key, caller) = authorize_command(&state, &headers).await?;
+    let task_id = ids::task_id(task_id)?;
+    run_command(
+        state.clone(),
+        body,
+        MAX_BODY_BYTES,
+        move |request: TriggerTaskRequest| async move {
+            let (response, events, _) = state
+                .store
+                .trigger_task(key, task_id, request, caller, now_ms())
+                .await?;
+            state.publish_events(events);
+            if response.status == TaskStatus::Queued {
+                spawn_wakeup(&state);
+            }
+            Ok(Json(response).into_response())
         },
     )
     .await

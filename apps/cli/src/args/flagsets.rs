@@ -43,6 +43,16 @@ pub(super) const SUBMIT: &[FlagDef] = &[
 
 pub(super) const RETRY: &[FlagDef] = &[flag("--idempotency-key")];
 
+pub(super) const CREATE_TASK: &[FlagDef] = &[
+    flag("--idempotency-key"),
+    flag("--title"),
+    flag("--prompt"),
+    flag("--space"),
+    switch("--repeat"),
+];
+
+pub(super) const TRIGGER: &[FlagDef] = &[flag("--idempotency-key")];
+
 pub(super) const IMPORT: &[FlagDef] = &[flag("--file"), flag("--idempotency-key")];
 
 pub(super) const UPDATE_TASK: &[FlagDef] = &[

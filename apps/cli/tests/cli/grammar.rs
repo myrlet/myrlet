@@ -30,6 +30,7 @@ fn label(command: &Command) -> &'static str {
         Command::Show(ShowCommand::Space { .. }) => "show space",
         Command::Show(ShowCommand::Prompt { .. }) => "show prompt",
         Command::Show(ShowCommand::Policy) => "show policy",
+        Command::Create(CreateCommand::Task { .. }) => "create task",
         Command::Create(CreateCommand::Space { .. }) => "create space",
         Command::Create(CreateCommand::Capability { .. }) => "create capability",
         Command::Create(CreateCommand::WebToken) => "create web-token",
@@ -43,6 +44,7 @@ fn label(command: &Command) -> &'static str {
         Command::Delete(DeleteCommand::Capability { .. }) => "delete capability",
         Command::Tasks(TasksCommand::Submit { .. }) => "submit",
         Command::Tasks(TasksCommand::Import { .. }) => "import",
+        Command::Tasks(TasksCommand::Trigger { .. }) => "trigger",
         Command::Tasks(TasksCommand::Retry { .. }) => "retry",
         Command::Tasks(TasksCommand::Cancel { .. }) => "cancel",
         Command::Tasks(TasksCommand::Finish { .. }) => "finish",
@@ -113,6 +115,13 @@ fn every_command_parses_to_its_operation() {
             "create capability",
         ),
         (&["create", "web-token", "--local"], "create web-token"),
+        (&["create", "task", "--title", "Center it"], "create task"),
+        (
+            &[
+                "create", "task", "--title", "T", "--prompt", "P", "--space", "ops", "--repeat",
+            ],
+            "create task",
+        ),
         (&["update", "task_01", "--title", "Renamed"], "update task"),
         (
             &["update", "worker:wkr_000000000000", "--name", "builder"],
@@ -136,6 +145,10 @@ fn every_command_parses_to_its_operation() {
         (&["submit", "--title", "T", "--prompt", "P"], "submit"),
         (&["submit", "--file", "def.json"], "submit"),
         (&["import", "--file", "bundle.json"], "import"),
+        (
+            &["trigger", "task_01", "--idempotency-key", "release-A"],
+            "trigger",
+        ),
         (&["retry", "task_01"], "retry"),
         (&["cancel", "task_01", "--reason", "stop"], "cancel"),
         (&["finish", "task_01"], "finish"),

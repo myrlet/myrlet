@@ -29,6 +29,7 @@ pub use self::workers::{
 };
 pub use tasks::{
     bundle_import, task_activity, task_eligibility, task_list, task_read, task_record, task_tree,
+    task_trigger,
 };
 
 pub(crate) fn to_json<W: Write, T: Serialize>(out: &mut W, value: &T) -> io::Result<()> {
