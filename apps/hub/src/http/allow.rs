@@ -19,7 +19,7 @@ pub(crate) fn allowed_methods(path: &str) -> Option<&'static str> {
         | ["v1", "tasks", _, "eligibility"]
         | ["v1", "tasks", _, "activity"]
         | ["v1", "tasks", _, "archive"] => Some("GET, HEAD"),
-        ["v1", "tasks", _, "control"] => Some("GET, HEAD, POST"),
+        ["v1", "tasks", _, "control"] => Some("POST"),
         ["v1", "tasks", _, "cancel"]
         | ["v1", "tasks", _, "finish"]
         | ["v1", "tasks", _, "owner"] => Some("POST"),

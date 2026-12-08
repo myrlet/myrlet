@@ -6,10 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use myrlet_protocol::{
-    CancelState, ControlAnswer, ControlCapabilities, ControlOutcome, ExecutionCondition,
-    ExecutionControlState, ExecutionRef, TaskControlPayload,
-};
+use myrlet_protocol::{CancelState, ControlAnswer, ExecutionRef, TaskControlPayload};
 use myrlet_worker::{AdapterError, ExecutorAdapter, HandlingEnded, ProcessAdapter, SubmitRequest};
 use tokio::sync::mpsc::Sender;
 
@@ -80,37 +77,5 @@ impl ExecutorAdapter for FakeInteractive {
         let (delay, answer) = (self.responder)(request);
         tokio::time::sleep(delay).await;
         answer
-    }
-}
-
-/// A live state in `condition` with an optional wait deadline.
-pub fn state(
-    condition: ExecutionCondition,
-    wait_deadline_ms: Option<i64>,
-) -> ExecutionControlState {
-    ExecutionControlState {
-        capabilities: ControlCapabilities {
-            pause: true,
-            resume: true,
-            steer: false,
-            follow_up: true,
-            pause_stops_tools: true,
-        },
-        condition,
-        turn_active: condition == ExecutionCondition::Running,
-        wait_deadline_ms,
-        wait_remaining_ms: wait_deadline_ms.map(|at| (at - myrlet_protocol::now_ms()).max(0)),
-        queued_messages: 0,
-        held_messages: 0,
-    }
-}
-
-/// An `accepted` answer carrying `state`.
-pub fn accepted(state: ExecutionControlState) -> ControlAnswer {
-    ControlAnswer {
-        outcome: ControlOutcome::Accepted,
-        delivery: None,
-        reason: None,
-        state: Some(state),
     }
 }

@@ -1,6 +1,6 @@
-//! Reliability against a real Harness: Worker SIGKILL while running and while paused, Hub
-//! restart while paused, a superseded (cloned-credential) connection, duplicate controls
-//! racing Cancel, Cancel during finalization, and background children at Finish.
+//! Reliability against a real Harness: Worker SIGKILL, Hub restart, a superseded
+//! (cloned-credential) connection, duplicate appends racing Cancel, Cancel during
+//! finalization, and background children at Finish.
 
 use std::time::{Duration, Instant};
 
@@ -35,15 +35,21 @@ async fn worker_killed_running(kind: &'static str) {
     );
     let started = Instant::now();
     env.spawn_worker();
-    let control = env.control(&["control", &id]);
+    // The re-adopted execution is ended at once; no native control channel survives a restart.
+    let append = env.control(&["append", &id, "--message", "continue"]);
     let task = env.wait_finished(&id, LONG);
     eprintln!(
-        "[evidence] {kind}: after restart: control {:?}; finished {:?} after restart; group \
+        "[evidence] {kind}: after restart: append {:?}; finished {:?} after restart; group \
          alive {}; finishedAtMs {}",
-        outcome(&control),
+        outcome(&append),
         started.elapsed(),
         group_alive(pgid),
         task["finishedAtMs"]
+    );
+    assert_eq!(
+        outcome(&append).0,
+        "unavailable",
+        "no control channel after a Worker restart"
     );
     assert!(!group_alive(pgid), "the recovered group is gone");
     assert!(
@@ -64,117 +70,76 @@ async fn worker_killed_running(kind: &'static str) {
 }
 per_harness!(worker_killed_running);
 
-/// Worker SIGKILL while paused: restart ends it and control is unavailable.
-async fn worker_killed_paused(kind: &'static str) {
-    let mut env = RealEnv::start(kind, 1).await;
-    let id = env.submit("Kill paused", TICKS, &["--timeout-seconds", TIMEOUT]);
-    env.wait_file_lines(&id, "ticks.txt", 2, LONG);
-    let pause = env.control(&["pause", &id]);
-    assert_eq!(outcome(&pause).0, "accepted");
-    let deadline = env.local_record(&id)["interactiveWaitDeadlineMs"].clone();
-    eprintln!("[evidence] {kind}: persisted wait deadline before kill: {deadline}");
-    assert!(
-        deadline.is_i64(),
-        "the wait deadline is persisted before the answer"
-    );
-    let pgid = group(&env, &id);
-    env.kill_worker();
-    let offline = env.control(&["control", &id]);
-    eprintln!(
-        "[evidence] {kind}: control with the Worker dead: {:?}",
-        outcome(&offline)
-    );
-    env.spawn_worker();
-    let after = env.control(&["resume", &id]);
-    let task = env.wait_finished(&id, LONG);
-    eprintln!(
-        "[evidence] {kind}: resume after restart {:?}; finished; group alive {}; local \
-         deadline {}",
-        outcome(&after),
-        group_alive(pgid),
-        env.local_record(&id)["interactiveWaitDeadlineMs"]
-    );
-    assert_ne!(
-        outcome(&after).0,
-        "accepted",
-        "no continuation after control loss"
-    );
-    assert_eq!(task["status"], "finished");
-    assert!(!group_alive(pgid));
-    settled_task_evidence(&env, &id).await;
-}
-per_harness!(worker_killed_paused);
-
-/// Hub restart while paused: control is unavailable while offline and works again after the
-/// Worker reconnects; the wait deadline is not extended.
-async fn hub_restart_paused(kind: &'static str) {
+/// Hub restart while a Harness runs: append is unavailable while the Hub is down and works
+/// again after the Worker reconnects; the Task still converges.
+async fn hub_restart_reconnect(kind: &'static str) {
     let mut env = RealEnv::start(kind, 1).await;
     let id = env.submit("Hub restart", TICKS, &["--timeout-seconds", TIMEOUT]);
     env.wait_file_lines(&id, "ticks.txt", 2, LONG);
-    let pause = env.control(&["pause", &id]);
-    assert_eq!(outcome(&pause).0, "accepted");
-    let deadline = pause["state"]["waitDeadlineMs"].as_i64().expect("deadline");
     env.stop_hub();
-    let down = env.control(&["control", &id]);
+    let down = env.control(&["append", &id, "--message", "continue"]);
     env.restart_hub().await;
-    let early = env.control(&["control", &id]);
     eprintln!(
-        "[evidence] {kind}: control with Hub down: {}; right after Hub restart: {:?}",
-        super::env::short(&down),
-        outcome(&early)
+        "[evidence] {kind}: append with Hub down: {}",
+        super::env::short(&down)
     );
     env.wait("Worker reconnected", Duration::from_secs(60), || {
         env.online().then_some(())
     });
-    let back = env.wait("control answers again", Duration::from_secs(30), || {
-        let reply = env.control(&["control", &id]);
+    let back = env.wait("append answers again", Duration::from_secs(30), || {
+        let reply = env.control(&["append", &id, "--message", "continue"]);
         (reply["outcome"] == "accepted").then_some(reply)
     });
-    let after = back["state"]["waitDeadlineMs"].as_i64();
-    eprintln!("[evidence] {kind}: deadline before {deadline}, after reconnect {after:?}");
-    assert_eq!(after, Some(deadline), "the wait deadline is not extended");
-    assert_eq!(back["state"]["condition"], "paused");
-    let resume = env.control(&[
-        "resume",
-        &id,
-        "--message",
-        "Do not run the command again. Reply with only the word RESUMED-OK.",
-    ]);
-    assert_eq!(outcome(&resume).0, "accepted");
-    env.wait_finished(&id, LONG);
+    assert_eq!(outcome(&back).0, "accepted");
+    env.control(&["cancel", &id]);
+    env.wait("Task terminal", LONG, || {
+        matches!(env.status(&id).as_str(), "cancelled" | "finished").then_some(())
+    });
     settled_task_evidence(&env, &id).await;
 }
-per_harness!(hub_restart_paused);
+per_harness!(hub_restart_reconnect);
 
-/// Pause racing Cancel, then a Cancel issued as the final turn settles: one terminal
+/// An append racing Cancel, then a Cancel issued as the final turn settles: one terminal
 /// outcome, the group is gone and the Slot is released for the next Task.
 async fn cancel_races(kind: &'static str) {
     let env = RealEnv::start(kind, 1).await;
     let id = env.submit("Cancel race", TICKS, &["--timeout-seconds", TIMEOUT]);
     env.wait_file_lines(&id, "ticks.txt", 2, LONG);
     let pgid = group(&env, &id);
-    let (pause, cancel) = std::thread::scope(|scope| {
-        let pause = scope.spawn(|| env.control(&["pause", &id, "--request-id", "race-p"]));
+    let (append, cancel) = std::thread::scope(|scope| {
+        let append = scope.spawn(|| {
+            env.control(&[
+                "append",
+                &id,
+                "--request-id",
+                "race-a",
+                "--message",
+                "also include RACED",
+            ])
+        });
         let cancel = scope.spawn(|| env.cli().run(&["--json", "cancel", &id]));
-        (pause.join().expect("pause"), cancel.join().expect("cancel"))
+        (
+            append.join().expect("append"),
+            cancel.join().expect("cancel"),
+        )
     });
-    let resume = env.control(&["resume", &id]);
     env.wait("group gone after cancel", LONG, || {
         (!group_alive(pgid)).then_some(())
     });
+    let late = env.control(&["append", &id, "--message", "too late"]);
     eprintln!(
-        "[evidence] {kind}: pause racing cancel -> pause {:?}, cancel status {}, later resume \
-         {:?}, Task {}, cancelState {}",
-        outcome(&pause),
+        "[evidence] {kind}: append racing cancel -> append {:?}, cancel status {}, later \
+         append {:?}, Task {}, cancelState {}",
+        outcome(&append),
         cancel["status"],
-        outcome(&resume),
+        outcome(&late),
         env.status(&id),
         env.task(&id)["cancelState"]
     );
     assert_ne!(
-        outcome(&resume).0,
+        outcome(&late).0,
         "accepted",
-        "no continuation after cancel"
+        "no append is accepted after cancellation"
     );
 
     // Cancel right when the only turn settles (closing/finalization).
@@ -271,7 +236,7 @@ fn group_id(pid: &str) -> String {
 }
 
 /// A second process presenting a copied Worker credential supersedes the connection; it
-/// never applies control for a Task it does not hold, and the original Worker converges
+/// never applies append for a Task it does not hold, and the original Worker converges
 /// once it is the current connection again.
 async fn superseded_connection(kind: &'static str) {
     let env = RealEnv::start(kind, 1).await;
@@ -304,14 +269,19 @@ async fn superseded_connection(kind: &'static str) {
     );
     let mut answers = std::collections::BTreeMap::<String, usize>::new();
     let started = Instant::now();
+    let mut attempt = 0;
     while started.elapsed() < Duration::from_secs(12) {
-        let reply = env.control(&["pause", &id]);
+        attempt += 1;
+        let reply = env.control(&[
+            "append",
+            &id,
+            "--request-id",
+            &format!("fence-{attempt}"),
+            "--message",
+            "continue",
+        ]);
         let key = format!("{:?}", outcome(&reply));
         *answers.entry(key).or_default() += 1;
-        if reply["outcome"] == "accepted" {
-            // The original Worker held the connection: undo so the Task keeps going.
-            env.control(&["resume", &id]);
-        }
         std::thread::sleep(Duration::from_millis(500));
     }
     cloned.0.kill().expect("kill clone");
@@ -320,7 +290,7 @@ async fn superseded_connection(kind: &'static str) {
     let worker_log =
         std::fs::read_to_string(env.dir.path().join("worker-1.log")).unwrap_or_default();
     eprintln!(
-        "[evidence] {kind}: pause answers while a cloned credential competed: {answers:?}; clone \
+        "[evidence] {kind}: append answers while a cloned credential competed: {answers:?}; clone \
          log mentions the Task: {}; original Worker log StaleWrite lines: {}",
         clone_log.contains(&id),
         worker_log.matches("StaleWrite").count()
@@ -329,17 +299,17 @@ async fn superseded_connection(kind: &'static str) {
         "original Worker answers again",
         Duration::from_secs(60),
         || {
-            let reply = env.control(&["control", &id]);
+            let reply = env.control(&["append", &id, "--message", "continue"]);
             (reply["outcome"] == "accepted").then_some(reply)
         },
     );
-    assert!(back["state"].is_object());
+    assert_eq!(outcome(&back).0, "accepted");
     let cancelled = env.control(&["cancel", &id]);
     env.wait("Task terminal", LONG, || {
         matches!(env.status(&id).as_str(), "cancelled" | "finished").then_some(())
     });
     eprintln!(
-        "[evidence] {kind}: after the clone stopped: control accepted; cancel -> {}",
+        "[evidence] {kind}: after the clone stopped: append accepted; cancel -> {}",
         cancelled.get("status").unwrap_or(&cancelled)
     );
     assert!(

@@ -25,8 +25,6 @@ import type {
   SecurityTrustSettings,
   SpaceListResponse,
   TaskActivityResponse,
-  TaskControlReply,
-  TaskControlRequest,
   TaskReadResponse,
   TaskTreeDirection,
   TaskTreeResponse,
@@ -141,40 +139,6 @@ export class HubClient {
       "GET",
       `/v1/tasks/${encodeURIComponent(taskId)}/activity`,
       { query: { after, limit }, signal },
-    );
-  }
-
-  /**
-   * Relay one live Pause, Resume or Append Message to the claiming Worker's
-   * native execution. `requestId` is the end-to-end idempotency key: re-sending
-   * the same request with the same ID returns the recorded answer instead of
-   * applying twice. Nothing is persisted and no event follows; re-read status.
-   */
-  async sendTaskControl(
-    taskId: string,
-    request: TaskControlRequest,
-    signal?: AbortSignal,
-  ): Promise<TaskControlReply> {
-    return this.request<TaskControlReply>(
-      "POST",
-      `/v1/tasks/${encodeURIComponent(taskId)}/control`,
-      { body: request, signal },
-    );
-  }
-
-  /**
-   * Read the live execution condition of a dispatched Task. The Hub relays a
-   * `status` request to the claiming Worker; an unreachable Worker answers
-   * `unavailable` rather than an error.
-   */
-  async getTaskControl(
-    taskId: string,
-    signal?: AbortSignal,
-  ): Promise<TaskControlReply> {
-    return this.request<TaskControlReply>(
-      "GET",
-      `/v1/tasks/${encodeURIComponent(taskId)}/control`,
-      { signal },
     );
   }
 

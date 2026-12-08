@@ -310,24 +310,23 @@ pub(super) async fn coordinate<W: Write>(
                 output::task_record(out, &record)
             })
         }
-        TasksCommand::Control { id, request } => {
+        TasksCommand::Append { id, request } => {
             let task_id = TaskId::new(id);
-            let reply = match &request {
-                Some(request) => client.control_task(&task_id, request).await,
-                None => client.task_control_status(&task_id).await,
-            }
-            .map_err(runtime)?;
+            let reply = client
+                .control_task(&task_id, &request)
+                .await
+                .map_err(runtime)?;
             render(stdout, &reply, json, |out| {
                 output::task_control(out, &reply)
             })?;
-            control_exit(&reply, request.is_some())
+            control_exit(&reply)
         }
     }
 }
 
-/// A mutating control that was not `accepted` exits nonzero; the reply is already printed.
-fn control_exit(reply: &TaskControlReply, mutating: bool) -> Result<(), CliError> {
-    if !mutating || reply.outcome == ControlOutcome::Accepted {
+/// An append that was not `accepted` exits nonzero; the reply is already printed.
+fn control_exit(reply: &TaskControlReply) -> Result<(), CliError> {
+    if reply.outcome == ControlOutcome::Accepted {
         return Ok(());
     }
     let mut message = format!(
@@ -337,9 +336,8 @@ fn control_exit(reply: &TaskControlReply, mutating: bool) -> Result<(), CliError
     );
     if reply.outcome == ControlOutcome::Uncertain {
         message.push_str(&format!(
-            "\nthe request may or may not have taken effect; check `myrlet control {}` \
-             or repeat it with --request-id {}",
-            reply.task_id, reply.request_id
+            "\nthe request may or may not have taken effect; repeat it with --request-id {}",
+            reply.request_id
         ));
     }
     Err(CliError::Runtime(message))

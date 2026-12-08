@@ -39,10 +39,7 @@ TASK COORDINATION
   tree        Bounded ancestors or descendants of a Task
   activity    The Task's ordered Activity timeline
   eligibility Whether a Task is claimable now and which prerequisites block it
-  pause       Interrupt a dispatched Harness Task's active turn; it waits for resume
-  resume      Continue a paused Task in the same live Session with a new turn
   append      Hand a follow-up (or --steer) message to the live execution
-  control     Live control status: condition, wait remaining, queued/held messages
   watch       Follow the Hub event stream, or wait for named Tasks to finish
   stats       Read-only Hub operations overview
 
@@ -253,39 +250,12 @@ Credential: Worker, Owner, or Admin.
 ",
     ),
     (
-        "pause",
-        "\
-myrlet pause <task-id> [--request-id <id>]
-
-Interrupt the dispatched Harness Task's active turn; it waits for resume within the fixed wait limit. Prints the outcome, reason and live state; exits 1 unless accepted. Repeat an uncertain request with the same --request-id so it is never applied twice.
-Credential: Owner or Admin.
-",
-    ),
-    (
-        "resume",
-        "\
-myrlet resume <task-id> [--message <text>] [--request-id <id>]
-
-Continue a paused Task in the same live Session with a new turn.
-Credential: Owner or Admin.
-",
-    ),
-    (
         "append",
         "\
 myrlet append <task-id> --message <text> [--steer] [--request-id <id>]
 
 Hand a follow-up message (default) or native steering (--steer) to the live execution; accepted never means consumed.
 Credential: Owner or Admin.
-",
-    ),
-    (
-        "control",
-        "\
-myrlet control <task-id>
-
-Live control status of a dispatched Task: condition, wait remaining, queued and held messages, capabilities.
-Credential: Owner or Admin; the claiming Worker for its own Task.
 ",
     ),
     (

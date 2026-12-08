@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use myrlet_protocol::{
-    AppendDelivery, CancelState, ControlAnswer, ControlOperation, ControlOutcome, ControlReason,
-    ExecutionCondition, ExecutionRef, TaskControlPayload, TaskDefinition, TaskId,
+    AppendDelivery, CancelState, ControlOperation, ControlOutcome, ControlReason, ExecutionRef,
+    TaskControlPayload, TaskDefinition, TaskId,
 };
 use myrlet_worker::{
     ActivityParser, AdapterError, ExecutorAdapter, HandlingEnded, HarnessCliAdapter, HarnessKind,
@@ -99,20 +99,13 @@ async fn launch(
     Some((fixture, submitted))
 }
 
-fn control(id: &str, operation: ControlOperation, message: Option<&str>) -> TaskControlPayload {
+fn append(id: &str, message: &str, delivery: AppendDelivery) -> TaskControlPayload {
     TaskControlPayload {
         task_id: TaskId::new("task_native"),
         request_id: id.to_owned(),
-        operation,
-        message: message.map(str::to_owned),
-        delivery: None,
-    }
-}
-
-fn append(id: &str, message: &str, delivery: AppendDelivery) -> TaskControlPayload {
-    TaskControlPayload {
+        operation: ControlOperation::Append,
+        message: Some(message.to_owned()),
         delivery: Some(delivery),
-        ..control(id, ControlOperation::Append, Some(message))
     }
 }
 
@@ -140,10 +133,6 @@ async fn ended(fixture: &mut Fixture) -> HandlingEnded {
         .await
         .expect("handling ends")
         .expect("end event")
-}
-
-fn condition(answer: &ControlAnswer) -> ExecutionCondition {
-    answer.state.as_ref().expect("live state").condition
 }
 
 /// The prompt reaches the Harness over stdin, the launch is the native one in the Task
@@ -186,7 +175,7 @@ async fn assert_native_launch(kind: HarnessKind, prompt_field: impl Fn(&Value) -
         .adapter
         .control(
             &execution_ref,
-            &control("after", ControlOperation::Status, None),
+            &append("after", "late", AppendDelivery::FollowUp),
         )
         .await;
     assert_eq!(answer.outcome, ControlOutcome::Unavailable);
@@ -224,7 +213,7 @@ async fn codex_opens_a_thread_then_runs_one_turn() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn pi_pause_resume_and_append_over_rpc() {
+async fn pi_steers_and_queues_follow_ups_over_rpc() {
     let Some((mut fixture, submitted)) = launch(HarnessKind::Pi, "WAIT for me").await else {
         return;
     };
@@ -240,46 +229,28 @@ async fn pi_pause_resume_and_append_over_rpc() {
         (steer.outcome, steer.delivery),
         (ControlOutcome::Accepted, Some(AppendDelivery::Steer))
     );
-    let pause = adapter
-        .control(
-            &execution_ref,
-            &control("p1", ControlOperation::Pause, None),
-        )
-        .await;
-    assert_eq!(pause.outcome, ControlOutcome::Accepted, "{pause:?}");
-    assert_eq!(condition(&pause), ExecutionCondition::Paused);
-    assert!(pause.state.as_ref().unwrap().wait_deadline_ms.is_some());
-    let held = adapter
+    let follow = adapter
         .control(
             &execution_ref,
             &append("f1", "later", AppendDelivery::FollowUp),
         )
         .await;
-    assert_eq!(held.reason, Some(ControlReason::HeldByWorker));
+    assert_eq!(
+        (follow.outcome, follow.delivery),
+        (ControlOutcome::Accepted, Some(AppendDelivery::FollowUp))
+    );
     let repeat = adapter
         .control(
             &execution_ref,
-            &control("p1", ControlOperation::Pause, None),
+            &append("s1", "steer now", AppendDelivery::Steer),
         )
         .await;
     assert_eq!(
-        (repeat.outcome, repeat.reason),
-        (pause.outcome, pause.reason),
+        (repeat.outcome, repeat.reason, repeat.delivery),
+        (steer.outcome, steer.reason, steer.delivery),
         "a repeated request ID returns the recorded outcome"
     );
-    assert_eq!(
-        repeat.state.as_ref().unwrap().held_messages,
-        1,
-        "with the live state, not the recorded one"
-    );
-    let resume = adapter
-        .control(
-            &execution_ref,
-            &control("r1", ControlOperation::Resume, None),
-        )
-        .await;
-    assert_eq!(resume.outcome, ControlOutcome::Accepted, "{resume:?}");
-    assert_eq!(resume.state.as_ref().unwrap().wait_deadline_ms, None);
+    assert_eq!(adapter.cancel(&execution_ref).await, CancelState::Confirmed);
     ended(&mut fixture).await;
     let records = stdin_records(&fixture.task_dir);
     let dismissed = records
@@ -290,31 +261,16 @@ async fn pi_pause_resume_and_append_over_rpc() {
         (&dismissed["id"], &dismissed["cancelled"]),
         (&Value::from("ui-1"), &Value::Bool(true))
     );
-    let commands: Vec<&Value> = records
+    let kinds: Vec<&str> = records
         .iter()
         .filter(|record| record["type"] != "extension_ui_response")
-        .collect();
-    let kinds: Vec<&str> = commands
-        .iter()
         .map(|record| record["type"].as_str().unwrap())
         .collect();
-    assert_eq!(
-        kinds,
-        [
-            "get_state",
-            "prompt",
-            "steer",
-            "clear_queue",
-            "abort",
-            "prompt"
-        ],
-        "the queue is withdrawn before abort and the held message resumes"
-    );
-    assert_eq!(commands[5]["message"], "later");
+    assert_eq!(kinds, ["get_state", "prompt", "steer", "follow_up"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn claude_pause_holds_follow_ups_and_declines_cli_requests() {
+async fn claude_declines_steering_and_holds_follow_ups_for_the_next_turn() {
     let Some((mut fixture, submitted)) = launch(HarnessKind::Claude, "WAIT here").await else {
         return;
     };
@@ -324,17 +280,32 @@ async fn claude_pause_holds_follow_ups_and_declines_cli_requests() {
         .control(&execution_ref, &append("s", "x", AppendDelivery::Steer))
         .await;
     assert_eq!(steer.outcome, ControlOutcome::Unsupported);
-    let pause = adapter
-        .control(&execution_ref, &control("p", ControlOperation::Pause, None))
-        .await;
-    assert_eq!(pause.outcome, ControlOutcome::Accepted, "{pause:?}");
-    let resume = adapter
+    assert_eq!(steer.reason, Some(ControlReason::NotSupported));
+    let follow = adapter
         .control(
             &execution_ref,
-            &control("r", ControlOperation::Resume, Some("carry on")),
+            &append("f", "next time", AppendDelivery::FollowUp),
         )
         .await;
-    assert_eq!(resume.outcome, ControlOutcome::Accepted, "{resume:?}");
+    assert_eq!(follow.outcome, ControlOutcome::Accepted);
+    assert_eq!(follow.reason, Some(ControlReason::HeldByWorker));
+    let repeat = adapter
+        .control(
+            &execution_ref,
+            &append("f", "next time", AppendDelivery::FollowUp),
+        )
+        .await;
+    assert_eq!(
+        (repeat.outcome, repeat.reason),
+        (follow.outcome, follow.reason)
+    );
+    wait_for("the CLI request to be answered", || {
+        stdin_records(&fixture.task_dir)
+            .iter()
+            .any(|record| record["type"] == "control_response")
+    })
+    .await;
+    assert_eq!(adapter.cancel(&execution_ref).await, CancelState::Confirmed);
     ended(&mut fixture).await;
     let records = stdin_records(&fixture.task_dir);
     let declined = records
@@ -348,14 +319,11 @@ async fn claude_pause_holds_follow_ups_and_declines_cli_requests() {
         .filter(|record| record["type"] == "user")
         .map(|record| record["message"]["content"].as_str().unwrap())
         .collect();
-    assert_eq!(users, ["WAIT here", "carry on"]);
-    assert!(records
-        .iter()
-        .any(|record| record["request"]["subtype"] == "interrupt"));
+    assert_eq!(users, ["WAIT here"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn codex_pause_reports_tools_may_continue_and_steers_the_active_turn() {
+async fn codex_steers_the_active_turn_and_holds_follow_ups() {
     let Some((mut fixture, submitted)) = launch(HarnessKind::Codex, "WAIT now").await else {
         return;
     };
@@ -390,20 +358,9 @@ async fn codex_pause_reports_tools_may_continue_and_steers_the_active_turn() {
             &append("f", "next", AppendDelivery::FollowUp),
         )
         .await;
+    assert_eq!(follow.outcome, ControlOutcome::Accepted);
     assert_eq!(follow.reason, Some(ControlReason::HeldByWorker));
-    let pause = adapter
-        .control(&execution_ref, &control("p", ControlOperation::Pause, None))
-        .await;
-    assert_eq!(pause.outcome, ControlOutcome::Accepted, "{pause:?}");
-    assert_eq!(pause.reason, Some(ControlReason::ToolsMayContinue));
-    assert!(!pause.state.as_ref().unwrap().capabilities.pause_stops_tools);
-    let resume = adapter
-        .control(
-            &execution_ref,
-            &control("r", ControlOperation::Resume, None),
-        )
-        .await;
-    assert_eq!(resume.outcome, ControlOutcome::Accepted, "{resume:?}");
+    assert_eq!(adapter.cancel(&execution_ref).await, CancelState::Confirmed);
     ended(&mut fixture).await;
     let records = stdin_records(&fixture.task_dir);
     let methods: Vec<&str> = records
@@ -426,11 +383,7 @@ async fn codex_pause_reports_tools_may_continue_and_steers_the_active_turn() {
         .filter(|r| r["method"] == "turn/start")
         .map(|r| r["params"]["input"][0]["text"].as_str().unwrap())
         .collect();
-    assert_eq!(
-        turns,
-        ["WAIT now", "next"],
-        "the held follow-up resumes the paused turn"
-    );
+    assert_eq!(turns, ["WAIT now"], "the held follow-up waits for a turn");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

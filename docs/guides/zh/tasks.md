@@ -165,7 +165,7 @@ myrlet --json retry '<task-id>'
 
 **目标：** 调整正在运行的任务，或停止它并启动干净的后续任务。
 
-在 `claude`、`codex` 或 `pi` Executor 上运行的 `dispatched` 任务可以通过其领取 Worker 接受 CLI 实时控制：`append` 消息、同一任务的 `pause`/`resume`，以及实时 `control` 状态读取。`process` Executor 不支持这些，Web UI 也不暴露任何实时控制界面（追加的消息会被动出现在 Activity 时间线中）。
+在 `claude`、`codex` 或 `pi` Executor 上运行的 `dispatched` 任务可以通过其领取 Worker 接受一次 CLI 实时追加。`process` Executor 不支持，Web UI 也不暴露任何实时控制界面（追加的消息会被动出现在 Activity 时间线中）。
 
 ```bash
 # 为活动执行的下一个轮次排队一条后续消息
@@ -173,13 +173,6 @@ myrlet --json append '<task-id>' --message 'Skip full e2e benchmarks; run unit t
 
 # 在 Harness 原生支持时请求活动轮次转向（Pi 和 Codex）
 myrlet --json append '<task-id>' --message 'Stop editing integration tests and focus on storage unit tests.' --steer
-
-# 中断活动轮次；resume 用新轮次继续同一实时 Session
-myrlet --json pause '<task-id>'
-myrlet --json resume '<task-id>' --message 'Continue with the storage tests.'
-
-# 读取实时状态、剩余等待时间以及排队/保留的消息
-myrlet --json control '<task-id>'
 ```
 
 `append` 打印 `outcome`，以及可选的 `delivery` 和 `reason`，除非 outcome 为 `accepted`，否则以 `1` 退出：
@@ -188,7 +181,7 @@ myrlet --json control '<task-id>'
 - `rejected`、`unsupported` 和 `unavailable` 表示没有向 Harness 发送任何内容（例如在不支持活动轮次转向的 Harness 上使用 `--steer`、任务已在关闭，或 Worker 离线）。
 - `uncertain` 表示在超时或断开前无法确认投递，Myrlet 绝不会自动重试。用相同的 `--request-id` 重复命令，以便 Worker 返回任何已记录的答案，而不会把消息应用两次。
 
-`pause` 会中断活动轮次，任务最多等待 30 分钟以等待 `resume`，后者用新轮次继续同一实时 Session（可选 `--message`）；`control` 报告实时状态。Codex 在 Pause 期间可能保持工具子进程运行，未 Resume 的已暂停任务会在等待到期时停止。Myrlet 不会为了让槽位等待原生用户输入响应而挂起。当总体方向正确、只想添加约束或缩减范围时，使用 `append`。当长时间运行的任务走错方向或你需要时间重新思考时，立即 `cancel` 它以释放 Slot，用 `show` 和 `activity` 检查已捕获的发现，并用 `--source-task-id` 提交干净的后续任务。新的 Harness 支持的任务总是启动全新 Session；Pause/Resume 绝不恢复另一个任务的 Session。词汇和规则由 [Worker 协议 — 实时 Harness 控制](../../architecture/worker-protocol.md#live-harness-control)和 [Harness 集成 — 交互式执行](../../architecture/harness-integration.md#interactive-execution)定义。
+没有 pause 或 resume：实时执行要么继续，要么被取消。当总体方向正确、只想添加约束或缩减范围时，使用 `append`。当长时间运行的任务走错方向或你需要时间重新思考时，立即 `cancel` 它以释放 Slot，用 `show` 和 `activity` 检查已捕获的发现，并用 `--source-task-id` 提交干净的后续任务。新的 Harness 支持的任务总是启动全新 Session；追加绝不恢复另一个任务的 Session。词汇和规则由 [Worker 协议 — 实时 Harness 控制](../../architecture/worker-protocol.md#live-harness-control)和 [Harness 集成 — 交互式执行](../../architecture/harness-integration.md#interactive-execution)定义。
 
 ## 读取 Progress、Result 和 Activity
 

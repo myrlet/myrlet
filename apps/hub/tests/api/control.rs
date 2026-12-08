@@ -1,4 +1,4 @@
-//! Live Task control relay: `POST`/`GET /v1/tasks/{id}/control` through the Hub to a fake
+//! Live append control relay: `POST /v1/tasks/{id}/control` through the Hub to a fake
 //! Worker socket (`hub-api.md#live-task-control`).
 //!
 //! The Hub authorizes and validates, relays one `task.control` on the claiming Worker's
@@ -7,7 +7,8 @@
 
 use crate::common::*;
 
-const PAUSE: &str = r#"{"requestId":"req_pause","operation":"pause"}"#;
+const APPEND: &str =
+    r#"{"requestId":"req_append","operation":"append","message":"Also the changelog."}"#;
 
 /// Send one control request on a background task so the test can play the Worker.
 fn spawn_request(
@@ -79,14 +80,6 @@ fn rand_suffix() -> u128 {
         .as_nanos()
 }
 
-fn paused_state() -> Value {
-    json!({
-        "capabilities": { "pause": true, "resume": true, "steer": false, "followUp": true, "pauseStopsTools": true },
-        "condition": "paused", "turnActive": false, "waitDeadlineMs": 9_000_000, "waitRemainingMs": 1_800_000,
-        "queuedMessages": 0, "heldMessages": 0
-    })
-}
-
 /// An enrolled Worker holding one claimed `claude` Task.
 async fn claimed(hub: &Hub) -> (String, String, Socket, String) {
     let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
@@ -108,7 +101,7 @@ async fn control_needs_task_write_authority_and_a_valid_body() {
 
     // The claiming `worker`-tier credential has no coordination authority.
     let (status, body) = hub
-        .request("POST", &path, Some(&credential), None, Some(PAUSE))
+        .request("POST", &path, Some(&credential), None, Some(APPEND))
         .await;
     assert_eq!(status, 403, "{body}");
 
@@ -116,31 +109,31 @@ async fn control_needs_task_write_authority_and_a_valid_body() {
     let (owner_id, owner_credential) = hub.pair().await;
     hub.set_tier(&owner_id, "owner").await;
     let (status, body) = hub
-        .request("POST", &path, Some(&owner_credential), None, Some(PAUSE))
+        .request("POST", &path, Some(&owner_credential), None, Some(APPEND))
         .await;
     assert_eq!(status, 403, "{body}");
     assert_eq!(body["error"], "NotTaskOwner", "{body}");
 
-    // Another `worker`-tier Worker cannot even see the Task's live status.
+    // The live status read is gone: a GET is not a route.
     let (_other_id, other_credential) = hub.pair().await;
     let (status, _) = hub
         .request("GET", &path, Some(&other_credential), None, None)
         .await;
-    assert_eq!(status, 404);
+    assert_eq!(status, 405);
 
     for malformed in [
-        r#"{"requestId":"has space","operation":"pause"}"#,
-        r#"{"requestId":"req_1","operation":"status"}"#,
-        r#"{"requestId":"req_1","operation":"append"}"#,
-        r#"{"requestId":"req_1","operation":"pause","message":"no"}"#,
+        r#"{"requestId":"has space","operation":"append","message":"x"}"#,
+        r#"{"requestId":"req_1","operation":"append","message":"   "}"#,
     ] {
         let (status, body) = hub.post_admin(&path, None, Some(malformed)).await;
         assert_eq!(status, 400, "{malformed}: {body}");
         assert_eq!(body["error"], "InvalidInput", "{malformed}: {body}");
     }
-    // An undecodable body keeps the Hub's ordinary JSON-decode rejection.
+    // Undecodable bodies keep the Hub's ordinary JSON-decode rejection.
     for undecodable in [
-        r#"{"requestId":"req_1","operation":"pause","extra":true}"#,
+        r#"{"requestId":"req_1","operation":"append"}"#,
+        r#"{"requestId":"req_1","operation":"pause"}"#,
+        r#"{"requestId":"req_1","operation":"append","message":"x","extra":true}"#,
         "not json",
     ] {
         let (status, body) = hub.post_admin(&path, None, Some(undecodable)).await;
@@ -153,17 +146,12 @@ async fn a_task_that_is_not_dispatched_is_rejected_without_a_worker() {
     let hub = start().await;
     let task_id = queued_task(&hub, "queued-control", "Queued").await;
     let path = format!("/v1/tasks/{task_id}/control");
-    let (status, body) = hub.post_admin(&path, None, Some(PAUSE)).await;
+    let (status, body) = hub.post_admin(&path, None, Some(APPEND)).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["outcome"], "rejected");
     assert_eq!(body["reason"], "taskNotDispatched");
-    assert_eq!(body["requestId"], "req_pause");
-    assert_eq!(body["operation"], "pause");
-    let (status, body) = hub.get_admin(&path).await;
-    assert_eq!(status, 200, "{body}");
-    assert_eq!(body["operation"], "status");
-    assert_eq!(body["reason"], "taskNotDispatched");
-    assert!(body["requestId"].as_str().unwrap().starts_with("hub_"));
+    assert_eq!(body["requestId"], "req_append");
+    assert_eq!(body["operation"], "append");
 }
 
 #[tokio::test]
@@ -183,7 +171,7 @@ async fn a_process_executor_is_not_interactive() {
         .claim_one(&mut socket, &credential, &connection, "process-control")
         .await;
     let (status, body) = hub
-        .post_admin(&format!("/v1/tasks/{task_id}/control"), None, Some(PAUSE))
+        .post_admin(&format!("/v1/tasks/{task_id}/control"), None, Some(APPEND))
         .await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["outcome"], "unsupported");
@@ -205,7 +193,7 @@ async fn an_offline_claiming_worker_is_unavailable() {
         "the closed session is unregistered"
     );
     let (status, body) = hub
-        .post_admin(&format!("/v1/tasks/{task_id}/control"), None, Some(PAUSE))
+        .post_admin(&format!("/v1/tasks/{task_id}/control"), None, Some(APPEND))
         .await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["outcome"], "unavailable");
@@ -215,18 +203,19 @@ async fn an_offline_claiming_worker_is_unavailable() {
 #[tokio::test]
 async fn a_correlated_reply_round_trips_and_nothing_is_persisted() {
     let hub = start().await;
-    let (worker_id, credential, mut socket, task_id) = claimed(&hub).await;
+    let (worker_id, _credential, mut socket, task_id) = claimed(&hub).await;
     let before = event_cursor(&hub).await;
 
-    let request = spawn_request(&hub, "POST", &task_id, ADMIN, Some(PAUSE));
+    let request = spawn_request(&hub, "POST", &task_id, ADMIN, Some(APPEND));
     let frame = next_control(&mut socket).await;
     assert_eq!(frame["payload"]["taskId"], task_id);
-    assert_eq!(frame["payload"]["requestId"], "req_pause");
-    assert_eq!(frame["payload"]["operation"], "pause");
+    assert_eq!(frame["payload"]["requestId"], "req_append");
+    assert_eq!(frame["payload"]["operation"], "append");
+    assert_eq!(frame["payload"]["message"], "Also the changelog.");
     let message_id = frame["messageId"].as_str().unwrap().to_owned();
     let reply = json!({
-        "taskId": task_id, "requestId": "req_pause", "operation": "pause",
-        "outcome": "accepted", "state": paused_state(),
+        "taskId": task_id, "requestId": "req_append", "operation": "append",
+        "outcome": "accepted", "delivery": "followUp", "reason": "heldByWorker",
     });
     send_json(
         &mut socket,
@@ -236,28 +225,9 @@ async fn a_correlated_reply_round_trips_and_nothing_is_persisted() {
     let (status, body, _) = request.await.unwrap();
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["outcome"], "accepted");
-    assert_eq!(body["state"]["condition"], "paused");
-    assert_eq!(body["state"]["waitDeadlineMs"], 9_000_000);
-
-    // The claiming Worker may read its own Task's live status.
-    let status_read = spawn_request(&hub, "GET", &task_id, &credential, None);
-    let frame = next_control(&mut socket).await;
-    assert_eq!(frame["payload"]["operation"], "status");
-    let request_id = frame["payload"]["requestId"].as_str().unwrap().to_owned();
-    let reply = json!({
-        "taskId": task_id, "requestId": request_id, "operation": "status",
-        "outcome": "accepted", "state": paused_state(),
-    });
-    let message_id = frame["messageId"].as_str().unwrap().to_owned();
-    send_json(
-        &mut socket,
-        control_result(&worker_id, Some(&message_id), reply),
-    )
-    .await;
-    let (status, body, _) = status_read.await.unwrap();
-    assert_eq!(status, 200, "{body}");
-    assert_eq!(body["requestId"], request_id);
-    assert_eq!(body["state"]["condition"], "paused");
+    assert_eq!(body["delivery"], "followUp");
+    assert_eq!(body["reason"], "heldByWorker");
+    assert!(body.get("state").is_none(), "append carries no live state");
 
     assert_eq!(
         event_cursor(&hub).await,
@@ -276,21 +246,21 @@ async fn a_correlated_reply_round_trips_and_nothing_is_persisted() {
 async fn a_second_request_for_a_busy_task_is_refused() {
     let hub = start().await;
     let (worker_id, _credential, mut socket, task_id) = claimed(&hub).await;
-    let first = spawn_request(&hub, "POST", &task_id, ADMIN, Some(PAUSE));
+    let first = spawn_request(&hub, "POST", &task_id, ADMIN, Some(APPEND));
     let frame = next_control(&mut socket).await;
     let path = format!("/v1/tasks/{task_id}/control");
 
-    let (_, same) = hub.post_admin(&path, None, Some(PAUSE)).await;
+    let (_, same) = hub.post_admin(&path, None, Some(APPEND)).await;
     assert_eq!(same["outcome"], "uncertain");
     assert_eq!(same["reason"], "requestInFlight");
-    let other = r#"{"requestId":"req_other","operation":"resume"}"#;
+    let other = r#"{"requestId":"req_other","operation":"append","message":"other"}"#;
     let (_, busy) = hub.post_admin(&path, None, Some(other)).await;
     assert_eq!(busy["outcome"], "rejected");
     assert_eq!(busy["reason"], "controlBusy");
 
     let reply = json!({
-        "taskId": task_id, "requestId": "req_pause", "operation": "pause",
-        "outcome": "rejected", "reason": "alreadyPaused",
+        "taskId": task_id, "requestId": "req_append", "operation": "append",
+        "outcome": "rejected", "reason": "closing",
     });
     let message_id = frame["messageId"].as_str().unwrap().to_owned();
     send_json(
@@ -299,14 +269,14 @@ async fn a_second_request_for_a_busy_task_is_refused() {
     )
     .await;
     let (_, body, _) = first.await.unwrap();
-    assert_eq!(body["reason"], "alreadyPaused");
+    assert_eq!(body["reason"], "closing");
 }
 
 #[tokio::test]
 async fn a_replaced_connection_answers_connection_changed() {
     let hub = start().await;
     let (worker_id, credential, mut socket, task_id) = claimed(&hub).await;
-    let request = spawn_request(&hub, "POST", &task_id, ADMIN, Some(PAUSE));
+    let request = spawn_request(&hub, "POST", &task_id, ADMIN, Some(APPEND));
     let frame = next_control(&mut socket).await;
     // The frame was written; a newer session for the same Worker supersedes this one.
     let (_newer, _connection) = hub.connect(&worker_id, &credential).await;
@@ -317,7 +287,7 @@ async fn a_replaced_connection_answers_connection_changed() {
 
     // A late reply on the superseded socket is never accepted.
     let reply = json!({
-        "taskId": task_id, "requestId": "req_pause", "operation": "pause", "outcome": "accepted",
+        "taskId": task_id, "requestId": "req_append", "operation": "append", "outcome": "accepted",
     });
     let message_id = frame["messageId"].as_str().unwrap().to_owned();
     let _ = futures::SinkExt::send(
@@ -340,21 +310,21 @@ async fn mismatched_replies_are_ignored_until_the_reply_timeout() {
     let hub = start().await;
     let (worker_id, _credential, mut socket, task_id) = claimed(&hub).await;
     let started = std::time::Instant::now();
-    let request = spawn_request(&hub, "POST", &task_id, ADMIN, Some(PAUSE));
+    let request = spawn_request(&hub, "POST", &task_id, ADMIN, Some(APPEND));
     let frame = next_control(&mut socket).await;
     let message_id = frame["messageId"].as_str().unwrap().to_owned();
     let base = json!({
-        "taskId": task_id, "requestId": "req_pause", "operation": "pause", "outcome": "accepted",
+        "taskId": task_id, "requestId": "req_append", "operation": "append", "outcome": "accepted",
     });
     let mut wrong_request = base.clone();
     wrong_request["requestId"] = json!("req_other");
-    let mut wrong_operation = base.clone();
-    wrong_operation["operation"] = json!("resume");
+    let mut wrong_task = base.clone();
+    wrong_task["taskId"] = json!("task_other");
     for (reply_to, payload) in [
         (Some("msg_not_the_request"), base.clone()),
         (None, base.clone()),
         (Some(message_id.as_str()), wrong_request),
-        (Some(message_id.as_str()), wrong_operation),
+        (Some(message_id.as_str()), wrong_task),
     ] {
         send_json(&mut socket, control_result(&worker_id, reply_to, payload)).await;
     }

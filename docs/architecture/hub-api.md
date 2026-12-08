@@ -175,8 +175,7 @@ Local Root has no HTTP route. `myrlet --local ...` connects to `$MYRLET_HOME/hub
 | `POST /v1/tasks/{id}` | Pending edit of any mutable `TaskDefinition` field or `dependencies` on an unclaimed Task (`Idempotency-Key` required); `parentTaskId`, `sourceTaskId`, and `clientRef` are immutable. See [Task model — Edits to an unclaimed Task](task-model.md#edits-to-an-unclaimed-task). |
 | `POST /v1/tasks/{id}/cancel` | Cancel any non-terminal Task (`Idempotency-Key` required). The optional `reason` is at most 4 KiB; a longer value is `400 InvalidInput`. |
 | `POST /v1/tasks/{id}/finish` | Explicitly finish a coordination-only Task that was never claimed (`Idempotency-Key` required). |
-| `POST /v1/tasks/{id}/control` | Relay one live `pause`, `resume`, or `append` request to the claiming Worker's live native execution. See [Live Task control](#live-task-control). |
-| `GET /v1/tasks/{id}/control` | Read the claiming Worker's live control state (`status`). See [Live Task control](#live-task-control). |
+| `POST /v1/tasks/{id}/control` | Relay one live `append` request to the claiming Worker's live native execution. See [Live Task control](#live-task-control). |
 | `POST /v1/tasks/{id}/owner` | Take ownership of a Task (`Idempotency-Key` required); emits `task.owner_changed`. See [Authorization — Task ownership](authorization.md#task-ownership). |
 | `POST /v1/task-bundles/import` | Atomically submit up to 100 Tasks with local `clientRef` resolution (`Idempotency-Key`). See [Task model — Task Bundle Import](task-model.md#task-bundle-import). |
 
@@ -232,30 +231,21 @@ The Admin principal is not accepted on Worker Control & Reporting routes.
 
 ## Live Task control
 
-`POST /v1/tasks/{id}/control` (Task write authority, as for cancel; no `Idempotency-Key` — `requestId` is the end-to-end idempotency key):
-
-```json
-{ "requestId": "req_7f3a", "operation": "pause" }
-```
-
-```json
-{ "requestId": "req_7f3b", "operation": "resume", "message": "Continue with the storage tests." }
-```
+`POST /v1/tasks/{id}/control` (Task write authority, as for cancel; no `Idempotency-Key` — `requestId` is the end-to-end idempotency key). Append is the only live operation:
 
 ```json
 { "requestId": "req_7f3c", "operation": "append", "message": "Also update the changelog.", "delivery": "followUp" }
 ```
 
-- `operation` is `"pause"`, `"resume"`, or `"append"`. `pause` takes no `message` or `delivery`; `resume` accepts an optional nonblank `message` (at most 64 KiB) and no `delivery`; `append` requires a nonblank `message` (at most 64 KiB) and accepts optional `delivery` (`"steer"` or `"followUp"`, default `"followUp"`). An undecodable body is `400 BadRequest`; an invalid `requestId`, blank/oversized `message`, unexpected field, or any other `operation` is `400 InvalidInput`. `"status"` is a read; use `GET`.
-- `GET /v1/tasks/{id}/control` is the live `status` read with full Task read visibility. It returns the same reply with `operation: "status"` and, when the Worker answers, the current live `state`.
+- `operation` is `"append"`. `message` is required, nonblank, and at most 64 KiB. `delivery` is optional (`"steer"` or `"followUp"`, default `"followUp"`). An undecodable body, an invalid `requestId`, or a blank/oversized `message` is `400` (`InvalidInput` for a shape the DTO accepts but validation rejects).
 - Returns `200 TaskControlReply`:
 
 ```json
 { "taskId": "task_…", "requestId": "req_7f3c", "operation": "append", "outcome": "accepted", "delivery": "followUp", "reason": "heldByWorker" }
 ```
 
-- A Task that is not `dispatched` answers `rejected` (`taskNotDispatched`); a `process` Executor answers `unsupported` (`notInteractive`); an offline claiming Worker answers `unavailable` (`workerOffline`); no Worker answer within the fixed control reply timeout answers `uncertain` (`replyTimeout`). Pause/Resume provider caveats and the full outcome vocabulary are owned by [Worker protocol — Live Harness Control](worker-protocol.md#live-harness-control).
-- Nothing is persisted: no event, Snapshot field, Task column, or idempotency record is written for a control request. Appended messages appear in the Task's Activity timeline once emitted by the Harness. These operations act only on the same live Task execution; they never restore or reuse another Task's native Session.
+- A Task that is not `dispatched` answers `rejected` (`taskNotDispatched`); a `process` Executor answers `unsupported` (`notInteractive`); an offline claiming Worker answers `unavailable` (`workerOffline`); no Worker answer within the fixed control reply timeout answers `uncertain` (`replyTimeout`). The full outcome vocabulary is owned by [Worker protocol — Live Harness Control](worker-protocol.md#live-harness-control).
+- There is no `GET` status read and no pause/resume operation. Nothing is persisted: no event, Snapshot field, Task column, or idempotency record is written for an append request. Appended messages appear in the Task's Activity timeline once emitted by the Harness. The operation acts only on the same live Task execution; it never restores or reuses another Task's native Session.
 
 ## Claiming a Task
 

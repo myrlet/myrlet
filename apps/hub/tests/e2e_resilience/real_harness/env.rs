@@ -195,8 +195,8 @@ impl RealEnv {
         self.task(id)["status"].as_str().unwrap_or("").to_owned()
     }
 
-    /// One live control command (`pause|resume|append|control`); the reply JSON whatever the
-    /// exit status (a mutating request that is not accepted exits 1).
+    /// One live append command; the reply JSON whatever the exit status (a request that is
+    /// not accepted exits 1).
     pub(crate) fn control(&self, args: &[&str]) -> serde_json::Value {
         let started = Instant::now();
         let output = Command::new(&self.cli_bin)
@@ -207,7 +207,7 @@ impl RealEnv {
             .env("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN)
             .stdin(Stdio::null())
             .output()
-            .expect("run myrlet control");
+            .expect("run myrlet append");
         let reply: serde_json::Value =
             serde_json::from_slice(&output.stdout).unwrap_or_else(|_| {
                 serde_json::json!({
@@ -216,12 +216,11 @@ impl RealEnv {
                 })
             });
         eprintln!(
-            "[evidence] {} tasks {:?} -> {} in {:?}: {}",
+            "[evidence] {} tasks {:?} -> {} in {:?}",
             self.kind,
             args.first(),
             short(&reply),
             started.elapsed(),
-            reply.get("state").map(short).unwrap_or_default(),
         );
         reply
     }
