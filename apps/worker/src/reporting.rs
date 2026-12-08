@@ -15,7 +15,7 @@ use myrlet_protocol::{
     ClaimTaskRequest, ClaimTaskResponse, ErrorResponse, FinishReceipt, FinishReportRequest,
     ProgressReceipt, ProgressReportRequest, ProgressValidationError, ResultReceipt,
     ResultReportRequest, ResultValidationError, TaskId, TaskReadResponse, TaskRecord,
-    WorkerResultView, CONNECTION_ID_HEADER,
+    WorkerMetricsReportReceipt, WorkerMetricsReportRequest, WorkerResultView, CONNECTION_ID_HEADER,
 };
 use serde::Serialize;
 
@@ -122,6 +122,34 @@ impl HubReporter {
             .await?;
         serde_json::from_slice(&body)
             .map_err(|error| ReportError::Decode(format!("invalid Activity receipt: {error}")))
+    }
+
+    /// Append one bounded batch of resource samples (`POST /v1/worker/metrics`).
+    pub async fn post_metrics(
+        &self,
+        connection_id: &str,
+        request: &WorkerMetricsReportRequest,
+    ) -> Result<WorkerMetricsReportReceipt, ReportError> {
+        let url = format!("{}/v1/worker/metrics", self.base_url());
+        let response = self
+            .http
+            .post(url)
+            .bearer_auth(&self.bearer)
+            .header(CONNECTION_ID_HEADER, connection_id)
+            .json(request)
+            .send()
+            .await
+            .map_err(|error| ReportError::Transport(error.to_string()))?;
+        let status = response.status();
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| ReportError::Transport(error.to_string()))?;
+        if !status.is_success() {
+            return Err(self.classify("metrics", status.as_u16(), &bytes));
+        }
+        serde_json::from_slice(&bytes)
+            .map_err(|error| ReportError::Decode(format!("invalid metrics receipt: {error}")))
     }
 
     /// Append one bounded chunk of the compressed stdout archive

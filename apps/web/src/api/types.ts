@@ -516,6 +516,54 @@ export interface WorkerInventory {
   executors: ExecutorInventory[];
 }
 
+/** The execution boundary represented by one Worker resource sample. */
+export type MetricScope = "container" | "vm" | "host";
+
+/** Freshness of the latest accepted resource sample, independent of connectivity. */
+export type MetricsFreshness = "fresh" | "stale" | "neverReported";
+
+/** CPU observations in cores, never a precomputed percentage. */
+export interface CpuMetrics {
+  usageCores: number | null;
+  capacityCores: number | null;
+}
+
+/** Current memory usage and effective capacity at the execution boundary. */
+export interface MemoryMetrics {
+  usedBytes: number | null;
+  capacityBytes: number | null;
+}
+
+/** Disk capacity for `MYRLET_HOME`, plus attributable I/O rates. */
+export interface DiskMetrics {
+  totalBytes: number | null;
+  availableBytes: number | null;
+  readBytesPerSecond: number | null;
+  writeBytesPerSecond: number | null;
+}
+
+/** One Worker resource observation. Unknown values are `null`; observed zero stays `0`. */
+export interface WorkerMetricSample {
+  sampleSeq: number;
+  sampledAtMs: number;
+  intervalMs: number;
+  scope: MetricScope;
+  cpu: CpuMetrics;
+  memory: MemoryMetrics;
+  disk: DiskMetrics;
+}
+
+/** One accepted sample with the Hub's separate ingestion timestamp. */
+export interface WorkerMetricSampleRecord extends WorkerMetricSample {
+  acceptedAtMs: number;
+}
+
+/** The latest sample projection carried by the Snapshot and Worker detail; never history. */
+export interface WorkerMetricsSummary {
+  latest: WorkerMetricSampleRecord | null;
+  freshness: MetricsFreshness;
+}
+
 /**
  * One enrolled Worker: connectivity, approval, server-controlled tier, Hub-stored
  * display attributes, and the latest reported scheduling inventory.
@@ -539,6 +587,8 @@ export interface WorkerRecord {
   inventory: WorkerInventory | null;
   unknownCapabilities: string[];
   lastSeenAtMs: number | null;
+  /** Latest accepted sample and Hub-computed freshness; history uses its bounded read. */
+  metrics: WorkerMetricsSummary;
 }
 
 /** `GET /v1/workers/{id}` response: the Admin view of one Worker. */
@@ -664,6 +714,7 @@ export type HubEventKind =
   | "worker.approved"
   | "worker.updated"
   | "worker.inventory_reported"
+  | "worker.metrics_reported"
   | "settings.security_trust"
   | "admin.credential_revoked"
   | "admin.web_token_changed";

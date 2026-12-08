@@ -50,10 +50,12 @@ pub(crate) fn allowed_methods(path: &str) -> Option<&'static str> {
         ["v1", "workers", _, "rotate"]
         | ["v1", "workers", _, "revoke"]
         | ["v1", "workers", _, "approve"] => Some("POST"),
+        ["v1", "workers", _, "metrics", "history"] => Some("GET, HEAD"),
         ["v1", "settings", "security-trust"] => Some("GET, HEAD, PATCH"),
         ["v1", "worker", "tasks", _, "progress"]
         | ["v1", "worker", "tasks", _, "finish"]
         | ["v1", "worker", "tasks", _, "activity"]
+        | ["v1", "worker", "metrics"]
         | ["v1", "worker", "tasks", _, "archive", "chunks"]
         | ["v1", "worker", "tasks", _, "archive", "finalize"]
         | ["v1", "worker", "tasks", _, "deliverable", "artifacts", _, "chunks"]

@@ -158,8 +158,8 @@ Separate measured duration, reported estimates and observed order. Run-level mod
 - **`inputTokens`** always means non-cached input: Codex `last.inputTokens − last.cachedInputTokens`; Claude `input_tokens`; Pi `input`.
 - **`cacheReadTokens`**: Claude `cache_read_input_tokens`, Codex `last.cachedInputTokens`, Pi `cacheRead`.
 - **`cacheWriteTokens`**: Claude `cache_creation_input_tokens`, Codex `last.cacheWriteInputTokens`, Pi `cacheWrite`.
-- **`reasoningTokens`**: Codex `last.reasoningOutputTokens` only.
-- Any value a Harness does not emit stays `null`.
+- **`reasoningTokens`**: Codex `last.reasoningOutputTokens` only. It is a detail subset of `outputTokens`, never an additional amount to add; a reader that derives a total uses `inputTokens + cacheReadTokens + cacheWriteTokens + outputTokens` and no second total counter is persisted.
+- Any value a Harness does not emit stays `null`; an explicitly reported zero stays `0`.
 - Across turns of the same Task, sum per-turn usage deltas: Claude `result.usage` and Codex `tokenUsage.last` are per-turn deltas (never sum Codex's cumulative `tokenUsage.total`), while Pi reports per-assistant-message usage. A restart replays the accepted prefix from a fresh parser so the Task-level totals are recomputed once rather than added to the persisted values.
 
 ### Upload and Reads

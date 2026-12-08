@@ -26,6 +26,7 @@ function worker(workerId: string, name: string): WorkerRecord {
     inventory: null,
     unknownCapabilities: [],
     lastSeenAtMs: null,
+    metrics: { latest: null, freshness: "neverReported" },
   };
 }
 

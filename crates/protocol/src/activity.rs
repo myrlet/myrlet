@@ -1055,4 +1055,47 @@ mod tests {
             serde_json::json!({ "taskId": "task_1", "stored": 3, "changed": true })
         );
     }
+
+    #[test]
+    fn usage_accumulation_keeps_unknowns_apart_from_observed_zeroes_and_reasoning_is_a_subset() {
+        // Claude turn: a measured zero cache field stays zero and an unreported reasoning
+        // field stays null.
+        let mut total = Usage {
+            input_tokens: Some(10),
+            output_tokens: Some(2),
+            cache_read_tokens: Some(0),
+            cache_write_tokens: Some(1),
+            reasoning_tokens: None,
+        };
+        // Codex turn: output already includes its reasoning tokens; `reasoningTokens` is a
+        // detail, so it is never added to `outputTokens` a second time.
+        total.accumulate(&Usage {
+            input_tokens: Some(5),
+            output_tokens: Some(30),
+            cache_read_tokens: Some(4),
+            cache_write_tokens: Some(0),
+            reasoning_tokens: Some(7),
+        });
+        assert_eq!(total.input_tokens, Some(15));
+        assert_eq!(
+            total.output_tokens,
+            Some(32),
+            "reasoning is not added again"
+        );
+        assert_eq!(total.cache_read_tokens, Some(4));
+        assert_eq!(total.cache_write_tokens, Some(1));
+        assert_eq!(total.reasoning_tokens, Some(7));
+
+        // Pi reports only what it emits: absent stays null rather than becoming zero.
+        total.accumulate(&Usage {
+            input_tokens: Some(1),
+            output_tokens: None,
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+            reasoning_tokens: None,
+        });
+        assert_eq!(total.input_tokens, Some(16));
+        assert_eq!(total.output_tokens, Some(32));
+        assert_eq!(total.reasoning_tokens, Some(7));
+    }
 }

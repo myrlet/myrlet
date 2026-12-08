@@ -17,6 +17,7 @@ mod hub_common;
 mod idempotency;
 mod lock;
 mod long_task;
+mod metrics;
 mod progress;
 mod real_harness;
 mod result_boundary;

@@ -5,7 +5,11 @@
 
 use std::collections::HashSet;
 
-use myrlet_protocol::{TaskCursor, TaskListQuery, TaskStatus, TaskTreeDirection, MAX_TREE_DEPTH};
+use myrlet_protocol::{
+    TaskCursor, TaskListQuery, TaskStatus, TaskTreeDirection, DEFAULT_METRIC_HISTORY_LIMIT,
+    DEFAULT_METRIC_HISTORY_RANGE_MS, MAX_METRIC_HISTORY_LIMIT, MAX_METRIC_HISTORY_RANGE_MS,
+    MAX_TREE_DEPTH,
+};
 
 use crate::error::ApiError;
 use crate::http::ids;
@@ -27,6 +31,14 @@ pub(crate) struct TreeQuery {
 /// The Activity page a `GET /v1/tasks/{id}/activity` request selects.
 pub(crate) struct ActivityQuery {
     pub after: Option<u64>,
+    pub limit: usize,
+}
+
+/// The bounded time-range page a `GET /v1/workers/{id}/metrics/history` request selects.
+pub(crate) struct MetricHistoryQuery {
+    pub from_ms: i64,
+    pub to_ms: i64,
+    pub after_seq: Option<u64>,
     pub limit: usize,
 }
 
@@ -144,7 +156,70 @@ pub(crate) fn task_activity(query: Vec<(String, String)>) -> Result<ActivityQuer
     Ok(ActivityQuery { after, limit })
 }
 
-/// Reject a repeated query key instead of silently keeping one of its values.
+/// Parse `fromMs`, `toMs`, `afterSeq`, and `limit` for the Worker metric history route.
+///
+/// The range is always bounded: `fromMs` defaults to one hour before `toMs`, `toMs` defaults
+/// to the Hub's current time, and neither a reversed range nor one wider than the raw
+/// retention window is clamped.
+pub(crate) fn metric_history(
+    query: Vec<(String, String)>,
+    now_ms: i64,
+) -> Result<MetricHistoryQuery, ApiError> {
+    let mut from_ms = None;
+    let mut to_ms = None;
+    let mut after_seq = None;
+    let mut limit = DEFAULT_METRIC_HISTORY_LIMIT;
+    for (name, value) in unique_pairs(query)? {
+        match name.as_str() {
+            "fromMs" => from_ms = Some(nonnegative_i64(&value, "fromMs")?),
+            "toMs" => to_ms = Some(nonnegative_i64(&value, "toMs")?),
+            "afterSeq" => {
+                after_seq = Some(value.parse::<u64>().map_err(|_| {
+                    ApiError::invalid_param(
+                        "afterSeq",
+                        "afterSeq must be a sample sequence number",
+                        "pass afterSeq as a nonnegative integer",
+                    )
+                })?)
+            }
+            "limit" => limit = bounded_in_range(&value, "limit", 1, MAX_METRIC_HISTORY_LIMIT)?,
+            _ => return Err(unknown_query_parameter(&name)),
+        }
+    }
+    let to_ms = to_ms.unwrap_or(now_ms);
+    let from_ms = from_ms.unwrap_or_else(|| to_ms.saturating_sub(DEFAULT_METRIC_HISTORY_RANGE_MS));
+    if from_ms > to_ms {
+        return Err(ApiError::invalid_param(
+            "fromMs",
+            "fromMs must not be after toMs",
+            "pass an observation range with fromMs <= toMs",
+        ));
+    }
+    if to_ms.saturating_sub(from_ms) > MAX_METRIC_HISTORY_RANGE_MS {
+        return Err(ApiError::invalid_param(
+            "fromMs",
+            format!("the metric history range must be at most {MAX_METRIC_HISTORY_RANGE_MS} ms"),
+            "narrow fromMs or toMs",
+        ));
+    }
+    Ok(MetricHistoryQuery {
+        from_ms,
+        to_ms,
+        after_seq,
+        limit,
+    })
+}
+
+fn nonnegative_i64(raw: &str, param: &str) -> Result<i64, ApiError> {
+    match raw.parse::<i64>() {
+        Ok(value) if value >= 0 => Ok(value),
+        _ => Err(ApiError::invalid_param(
+            param,
+            format!("{param} must be a nonnegative Unix millisecond timestamp, got {raw}"),
+            format!("pass {param} as a nonnegative integer"),
+        )),
+    }
+}
 fn unique_pairs(query: Vec<(String, String)>) -> Result<Vec<(String, String)>, ApiError> {
     let mut seen = HashSet::new();
     for (name, _) in &query {

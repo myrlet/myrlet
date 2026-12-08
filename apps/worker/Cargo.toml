@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 base64.workspace = true
 futures.workspace = true
+libc.workspace = true
 myrlet-protocol.workspace = true
 myrlet-worker.workspace = true
 reqwest.workspace = true

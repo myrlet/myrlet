@@ -119,6 +119,11 @@ pub fn build_router(state: HubState) -> Router {
         .route("/v1/workers", get(workers::list_workers))
         .route("/v1/workers/connect", get(crate::ws::connect_worker))
         .route("/v1/workers/claim", post(workers::claim_task))
+        .route("/v1/worker/metrics", post(workers::report_metrics))
+        .route(
+            "/v1/workers/:id/metrics/history",
+            get(workers::worker_metrics_history),
+        )
         .route(
             "/v1/workers/:id",
             get(workers::get_worker).patch(workers::update_worker),

@@ -79,7 +79,7 @@ pub struct EligibilityDiagnostics {
 /// and permission tier. `createdAtMs` and `rotatedAtMs` are administration-only and are
 /// omitted when unset. `claimableTaskIds` is always serialized: empty in the Owner view,
 /// and a bounded list of claimable Task IDs in the Admin view.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkerDetailView {
     /// Connectivity, approval, inventory, permission tier, and `name` / `roles`.
@@ -160,6 +160,7 @@ mod tests {
             unknown_capabilities: Vec::new(),
             name: None,
             roles: Vec::new(),
+            metrics: Default::default(),
         }
     }
 

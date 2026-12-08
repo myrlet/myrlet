@@ -4,6 +4,7 @@
 pub mod boundary;
 pub mod config;
 pub mod credentials;
+pub mod metrics;
 pub mod reporting;
 pub mod runtime;
 pub mod tls;

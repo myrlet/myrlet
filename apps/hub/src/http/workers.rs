@@ -1,19 +1,20 @@
 //! Public health/pairing routes, Worker claims, and the Admin fleet routes.
 
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use myrlet_protocol::{
     ClaimTaskRequest, CreateEnrollmentCodeRequest, HealthResponse, PairWorkerRequest,
-    WorkerDetailView, WorkerListResponse, WorkerUpdateRequest,
+    WorkerDetailView, WorkerListResponse, WorkerMetricsReportRequest, WorkerUpdateRequest,
 };
 
 use crate::auth::{self, require_global_reader};
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
 use crate::http::ids;
+use crate::http::query;
 use crate::http::{read_bounded_json, reports::worker_write, run_bounded};
 use crate::state::{now_ms, HubState};
 use crate::wakeup::spawn_wakeup;
@@ -91,6 +92,54 @@ pub async fn get_worker(
         )
         .await?;
     Ok(Json(detail).into_response())
+}
+
+/// `POST /v1/worker/metrics`: append a bounded batch of resource samples.
+///
+/// The Worker credential and `Myrlet-Connection-Id` fence a superseded process; the Hub
+/// deduplicates identical retries and rejects a reused sequence with different content.
+pub async fn report_metrics(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, ApiError> {
+    worker_write(
+        state,
+        headers,
+        body,
+        move |store, worker_id, request: WorkerMetricsReportRequest, now_ms| async move {
+            Ok(store
+                .record_metric_samples(worker_id, request, now_ms)
+                .await
+                .map(|(receipt, event)| (receipt, event.into_iter().collect()))?)
+        },
+    )
+    .await
+}
+
+/// `GET /v1/workers/{id}/metrics/history`: a bounded, sequence-ordered raw history page.
+///
+/// Owner/Admin only; the Hub answers entirely from stored rows and never contacts the Worker.
+pub async fn worker_metrics_history(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path(worker_id): Path<String>,
+    Query(query): Query<Vec<(String, String)>>,
+) -> Result<Response, ApiError> {
+    require_global_reader(&state, &headers).await?;
+    let worker_id = ids::worker_id(worker_id)?;
+    let query = query::metric_history(query, now_ms())?;
+    let history = state
+        .store
+        .worker_metric_history(
+            worker_id,
+            query.from_ms,
+            query.to_ms,
+            query.after_seq,
+            query.limit,
+        )
+        .await?;
+    Ok(Json(history).into_response())
 }
 
 /// `PATCH /v1/workers/{id}`: update the present `permissionTier`, `name`, or `roles`.

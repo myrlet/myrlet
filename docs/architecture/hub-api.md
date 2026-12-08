@@ -156,8 +156,9 @@ Local Root has no HTTP route. `myrlet --local ...` connects to `$MYRLET_HOME/hub
 | `GET /v1/tasks/{id}/archive` | Owner/Admin for any Task; the claiming Worker for its own Task. The exact uncompressed Harness stdout bytes; `404` when absent or unconfirmed. Never included in summaries or related reads. |
 | `GET /v1/tasks/{taskId}/deliverable/artifacts/{artifactId}` | Owner/Admin for any Task; the claiming Worker for its own Task. Downloads one confirmed Artifact as an attachment. |
 | `GET /v1/events` | Owner/Admin. Resumable global SSE invalidation stream (`Last-Event-ID` or `?cursor=<seq>`; `Last-Event-ID` wins when both are present). `cursor` is the only accepted query parameter; an unknown or repeated parameter is `400 InvalidInput`. Worker-tier credentials do not receive the global event stream. A Worker stream is revalidated against its original credential before it emits: once before replay, on each trust signal for its Worker, and on a 60-second safety tick that runs throughout the stream — replay included. An Admin stream validates its original Admin CLI credential or Web Admin cookie before replay, subscribes to Admin credential-change events, and revalidates on a matching event before emitting another frame. Revoking a CLI credential closes only streams authenticated by that credential; rotating/clearing the shared Web token closes every Web-cookie stream. Admin streams also revalidate on a 60-second safety tick; a lagged/lost invalidation subscription closes the stream fail-closed. Demotion, revocation, or rotation ends a stream without emitting a later protected event. Termination is not atomic: frames already written to the transport are delivered data, so the guarantee covers events not yet emitted. The revalidation rule is owned by [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers). |
-| `GET /v1/workers` | Owner/Admin. The shared operational list view. Each entry is `SnapshotWorker`: connectivity and approval status, scheduling-relevant inventory (`slots`, `capabilities`, ordered `executors` with their advisory `models`), the derived `unknownCapabilities` list, `permissionTier`, and the Worker `name` and `roles`. The list does not carry administration-only `createdAtMs`, `rotatedAtMs`, or `claimableTaskIds`; those appear only on `GET /v1/workers/{id}` in the Admin view. |
-| `GET /v1/workers/{id}` | Owner/Admin. Returns `WorkerDetailView`: `worker` is the same `SnapshotWorker` entry as the list, and `claimableTaskIds` is always present — an empty `[]` for an Owner. Admin additionally receives the credential lifecycle times: `createdAtMs` is always present in the Admin view, while `rotatedAtMs` is omitted (not `null`) until a rotation timestamp exists, and `claimableTaskIds` carries the bounded list of that Worker's claimable Task IDs (empty when it may not claim). No separate Agent or Session runtime-state telemetry is defined by the current protocol; that is future work under #43. |
+| `GET /v1/workers` | Owner/Admin. The shared operational list view. Each entry is `SnapshotWorker`: connectivity and approval status, scheduling-relevant inventory (`slots`, `capabilities`, ordered `executors` with their advisory `models`), the derived `unknownCapabilities` list, the latest resource-metric sample with freshness, `permissionTier`, and the Worker `name` and `roles`. The list does not carry administration-only `createdAtMs`, `rotatedAtMs`, or `claimableTaskIds`; those appear only on `GET /v1/workers/{id}` in the Admin view. |
+| `GET /v1/workers/{id}` | Owner/Admin. Returns `WorkerDetailView`: `worker` is the same `SnapshotWorker` entry as the list, including the latest resource-metric sample and freshness, and `claimableTaskIds` is always present — an empty `[]` for an Owner. Admin additionally receives the credential lifecycle times: `createdAtMs` is always present in the Admin view, while `rotatedAtMs` is omitted (not `null`) until a rotation timestamp exists, and `claimableTaskIds` carries the bounded list of that Worker's claimable Task IDs (empty when it may not claim). No separate Agent or Session runtime-state telemetry is defined by the current protocol; that is future work under #43. |
+| `GET /v1/workers/{id}/metrics/history` | Owner/Admin. Bounded, paginated raw resource-metric history over a requested observation-time range, ordered by `sampleSeq`. Served entirely from Hub storage; the Hub never contacts the Worker. |
 | `GET /v1/settings/security-trust` | Admin only. Read the Hub-wide trust policy `requireWorkerApproval`. Its semantics are owned by [Authorization — Worker trust and approval](authorization.md#worker-trust-and-approval). |
 | `GET /v1/capabilities` | Any authenticated tier. Returns `[{ name, description }]`. See [Authorization — Capability list](authorization.md#capability-list). |
 | `GET /v1/spaces` | Owner/Admin. The whole Space catalog, id-ordered. See [Spaces](spaces.md). |
@@ -214,6 +215,7 @@ A manual trigger returns:
 | --- | --- |
 | `GET /v1/workers/connect` | Authenticated Worker WSS upgrade endpoint. |
 | `POST /v1/workers/claim` | Explicitly claim one `queued` Task for one Slot. |
+| `POST /v1/worker/metrics` | Append a bounded batch of Worker resource-metric samples for the authenticated Worker. |
 | `POST /v1/worker/tasks/{taskId}/progress` | Report latest Harness-authored Progress for a Task claimed by this Worker. |
 | `POST /v1/worker/tasks/{taskId}/result` | Reconcile the Task's latest Markdown Result, or clear it, for a Task claimed by this Worker. |
 | `GET /v1/worker/tasks/{taskId}/result` | Read the current Hub Result copy for this Worker's own Task (`myrlet result <task-id> --status` comparison; no write). |
@@ -359,6 +361,59 @@ In the table, `?` marks an optional field; readers treat absent and null optiona
 | `error` | `text`, `code?` when an explicit Harness, stream or turn error carries one. |
 | `unknown` | `count` (positive integer). `sourceType` is required on this envelope; `sourceSubtype` identifies an unrecognized nested variant when available. |
 
+### Worker resource metric reporting
+
+`POST /v1/worker/metrics` appends resource samples for the authenticated Worker. The body is
+`{ "samples": [sample, …] }` with 1–240 samples ([fixed bounds](storage.md#fixed-constants));
+every sample carries the envelope from
+[Worker protocol — Worker resource metrics](worker-protocol.md#worker-resource-metrics).
+
+```json
+{
+  "sampleSeq": 42,
+  "sampledAtMs": 1796730000000,
+  "intervalMs": 10000,
+  "scope": "container",
+  "cpu": { "usageCores": 1.25, "capacityCores": 2.0 },
+  "memory": { "usedBytes": 1073741824, "capacityBytes": 4294967296 },
+  "disk": { "totalBytes": 107374182400, "availableBytes": 53687091200, "readBytesPerSecond": 102400, "writeBytesPerSecond": 204800 }
+}
+```
+
+The receipt reports the batch outcome:
+
+```json
+{ "accepted": 1, "duplicates": 0, "conflicts": [], "latestSampleSeq": 42 }
+```
+
+- **Append-only**: every accepted sample is stored independently; a new sample never
+  overwrites or erases an older one. The Hub adds `acceptedAtMs` on ingestion and never trusts
+  the Worker for that stamp.
+- **Idempotent retry**: `(workerId, sampleSeq)` is unique. A retry with identical content is
+  counted as a duplicate and changes nothing. Reusing a sequence with different content is
+  rejected for that sequence (`conflicts`), while the rest of the batch commits.
+- **Latest projection**: `latestSampleSeq` and every latest read use the highest accepted
+  `sampleSeq`; an out-of-order or late sample is retained but cannot move the latest view
+  backwards. Ordering never uses `sampledAtMs`.
+- **Fencing**: the write requires the Worker credential and the current
+  `Myrlet-Connection-Id`; a superseded connection receives `409 StaleWrite` and commits
+  nothing.
+- **Bounded batch**: 1–240 samples and the fixed 2 MiB request body. A batch that inserts at
+  least one sample emits one `worker.metrics_reported { workerId, sampleSeq, accepted }`
+  invalidation event; the Hub never fans a full Snapshot out per sample.
+- **Freshness**: reads project `fresh`, `stale`, or `neverReported` from `acceptedAtMs` and the
+  fixed 30-second budget, independently of whether the Worker is connected.
+
+`GET /v1/workers/{id}/metrics/history` returns one bounded page over a requested observation
+range. `fromMs` and `toMs` are nonnegative Unix-millisecond bounds (`toMs` defaults to now,
+`fromMs` to one hour earlier, and the span may not exceed 30 days); `afterSeq` continues
+strictly after a sequence; `limit` is 1–1000 (default 200). Samples are ordered by
+`sampleSeq` ascending. The response is
+`{ workerId, fromMs, toMs, samples: [sample + acceptedAtMs], nextAfterSeq }`, where
+`nextAfterSeq` is `null` on the last page. Unknown, repeated, reversed, or out-of-range query
+parameters are `400 InvalidInput`. Worker Detail and the Global Snapshot expose only the
+latest sample and freshness; the full history is this route's response.
+
 ### Deliverable Artifact and Link reporting
 
 The Task detail response exposes one Deliverable object as defined by [Deliverables](deliverables.md). The Summary is updated through the Activity report; the Result continues to use the Result routes above. Artifact and Link metadata use the Worker-only routes in the route table. Deliverable writes are accepted from the claiming Worker for claimed, `finished`, or `cancelled` Tasks; they never reopen the Task or change its status. This allows a pending upload or Link operation to finish after the Harness exits.
@@ -479,7 +534,7 @@ The Activity model, field sources, token normalization, and the not-collected li
 `GET /v1/snapshot` builds a consistent read from Hub SQLite and in-memory Worker connection state without calling Workers synchronously. It returns:
 
 - `schemaVersion` (`"myrlet.snapshot/v1"`), `generatedAtMs`, `eventCursor`, and `tasksTruncated` (boolean + total count when Task summaries exceed the Snapshot page bound of 500 per [Storage and configuration](storage.md#fixed-constants));
-- connected/disconnected Workers with approval status, permission tier, Hub-stored `name` and `roles`, scheduling inventory (`slots`, `capabilities`, ordered `executors` with their advisory `models`, and the derived `unknownCapabilities` list), and observation timestamps. The Snapshot is a bounded, potentially stale **observation** read model, not a concurrency authority;
+- connected/disconnected Workers with approval status, permission tier, Hub-stored `name` and `roles`, scheduling inventory (`slots`, `capabilities`, ordered `executors` with their advisory `models`, and the derived `unknownCapabilities` list), observation timestamps, and a `metrics` projection carrying only the latest accepted resource sample plus `freshness`. The Snapshot never embeds raw metric history and never calls a Worker. The Snapshot is a bounded, potentially stale **observation** read model, not a concurrency authority;
 - Task summaries (status, hierarchy, `spaceId`, `dependencies`, `blockedBy`, claim summary, `progressSummary`, and `activityCount`). Summaries never carry Activity item bodies, Deliverable contents or metadata, or any claim-captured context.
 
 Snapshot is purely observational and never reserves capacity.
@@ -503,13 +558,13 @@ Snapshot is purely observational and never reserves capacity.
 - `queued` summarises only the `queued` backlog; drafts are never counted there. It reports `count`, `oldestQueuedForMs` (time since the oldest `queued` Task was created, `null` when none; time spent `held` before queuing is included because no queue-entry timestamp is stored), and `dependencyReady` (queued Tasks whose declared dependencies are all `finished`). `dependencyReady` is only the dependency condition: it deliberately ignores Worker connectivity, approval, Slots, and capability fit, so it is never a claimability verdict. The backlog is computed from stored state; it is an observation, not a scheduling promise.
 
 ## Worker Detail
-`GET /v1/workers/{id}` is the Hub's authoritative administrative view of one Worker. Alongside the Snapshot fields it returns the Worker's reported inventory (`slots`, `capabilities`, ordered `executors` with their advisory `models`) with its derived `unknownCapabilities`, its Hub-stored `name` and `roles`, and its claimable Task IDs. Owner and Admin views are differentiated: Owner sees operational status and scheduling-relevant inventory, while Admin additionally sees administration-only fields.
+`GET /v1/workers/{id}` is the Hub's authoritative administrative view of one Worker. Alongside the Snapshot fields it returns the Worker's reported inventory (`slots`, `capabilities`, ordered `executors` with their advisory `models`) with its derived `unknownCapabilities`, its Hub-stored `name` and `roles`, its `metrics` projection (latest accepted resource sample and `freshness`; never the raw history), and its claimable Task IDs. Owner and Admin views are differentiated: Owner sees operational status and scheduling-relevant inventory, while Admin additionally sees administration-only fields.
 
 ## Event Log and SSE
 
 Hub writes one row per committed event to a single append-only `hub_events(seq INTEGER PRIMARY KEY AUTOINCREMENT, kind, payload_json, created_at_ms)` table inside each state-transition transaction, then immediately publishes **every** event that transaction committed — zero, one, or several, in durable sequence order — to an in-process `broadcast` channel after commit. A transaction that rolls back publishes nothing. There is no separate multi-table polling Outbox worker.
 
-- Kinds are complete against the store's `EVENT_*` constants: the Task lifecycle transitions `task.created`, `task.queued`, `task.updated`, `task.dispatched`, `task.finished`, and `task.cancelled`; `task.owner_changed`; `task.progress { taskId, observedAtMs, receivedAtMs }`; `task.activity`; `task.deliverable`; `task.archive`; `task.cancel_reported { taskId, state, reason }`; `capability.changed { name, removed }`; `space.changed { id, removed }`; Worker trust changes `worker.paired { workerId, approval }`, `worker.approved { workerId, approval, changed }`, `worker.rotated { workerId }`, `worker.revoked { workerId }`, `worker.updated { workerId, changedFields }`, and `worker.inventory_reported { workerId }`; the Security & Trust policy change `settings.security_trust { requireWorkerApproval }`; and Admin trust changes `admin.credential_revoked { credentialId }` and `admin.web_token_changed` (no secret material). A draft creation emits `task.created` with `status: "draft"`. A manual trigger emits `task.updated` with the released status and `task.queued` when readiness is satisfied; a repeat trigger also emits `task.created` for the successor draft. No separate trigger event kind exists.
+- Kinds are complete against the store's `EVENT_*` constants: the Task lifecycle transitions `task.created`, `task.queued`, `task.updated`, `task.dispatched`, `task.finished`, and `task.cancelled`; `task.owner_changed`; `task.progress { taskId, observedAtMs, receivedAtMs }`; `task.activity`; `task.deliverable`; `task.archive`; `task.cancel_reported { taskId, state, reason }`; `capability.changed { name, removed }`; `space.changed { id, removed }`; Worker trust changes `worker.paired { workerId, approval }`, `worker.approved { workerId, approval, changed }`, `worker.rotated { workerId }`, `worker.revoked { workerId }`, `worker.updated { workerId, changedFields }`, `worker.inventory_reported { workerId }`, and `worker.metrics_reported { workerId, sampleSeq, accepted }`; the Security & Trust policy change `settings.security_trust { requireWorkerApproval }`; and Admin trust changes `admin.credential_revoked { credentialId }` and `admin.web_token_changed` (no secret material). A draft creation emits `task.created` with `status: "draft"`. A manual trigger emits `task.updated` with the released status and `task.queued` when readiness is satisfied; a repeat trigger also emits `task.created` for the successor draft. No separate trigger event kind exists.
 - `task.owner_changed` payload: `{ taskId, previousOwnerWorkerId, ownerWorkerId, byAdmin }`. It is written on every takeover. The fixed retention window and the single stored owner make this a bounded record, not a permanent audit trail.
 - Deleting an `admin_credentials` row commits `admin.credential_revoked { credentialId }`; rotating or clearing `web_admin_token_hash` commits `admin.web_token_changed`. Revoke-all commits both invalidations. These events contain no token material and are published only after the state transaction commits.
 - Admin SSE handlers subscribe to the in-process event broadcast before their initial authorization check and replay. They revalidate the original credential on a matching invalidation before writing another protected frame; a stream whose subscription reports lag/closure terminates fail-closed. The 60-second safety tick is a backstop, not the primary revocation mechanism. A revoked credential is rejected for new requests immediately after commit.

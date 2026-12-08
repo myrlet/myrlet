@@ -161,7 +161,7 @@ Owner and Admin may read all Task records and their full supported coordination/
 
 ## Worker and Agent Observability
 
-Owner and Admin may read Worker status, scheduling-relevant inventory, and the server-assigned `permissionTier`; this tier is observational information, not a credential. The current Worker protocol defines no separate Agent or Session runtime-state frame or read field, so no such observations are exposed today; richer Agent telemetry is future work under #43. Any future Agent runtime state would be telemetry owned by the Worker, not a separate Agent identity, and would grant no control over the Agent process.
+Owner and Admin may read Worker status, scheduling-relevant inventory, the latest accepted resource-metric sample with its freshness, the bounded raw metric history, and the server-assigned `permissionTier`; this tier is observational information, not a credential. Metric reads are served entirely from Hub storage and never contact the Worker. The current Worker protocol defines no separate Agent or Session runtime-state frame or read field, so no such observations are exposed today; richer Agent telemetry is future work under #43. Any future Agent runtime state would be telemetry owned by the Worker, not a separate Agent identity, and would grant no control over the Agent process.
 
 Myrlet can expose only runtime information actually reported by the Worker. The current Worker protocol does not define a separate Agent-state frame or separate Harness-private subagent/Session inventory; richer Agent telemetry requires its own approved protocol contract. Harness Sessions stay Harness-private and are never read or restored across Tasks by Myrlet. Worker-tier principals do not receive global Worker or Agent observability.
 

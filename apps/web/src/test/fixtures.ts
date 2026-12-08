@@ -136,6 +136,7 @@ export function makeWorker(workerId: string, overrides: Partial<WorkerRecord> = 
     inventory: { slots: 2, capabilities: [], executors: [{ kind: "claude", models: [] }] },
     unknownCapabilities: [],
     lastSeenAtMs: 1,
+    metrics: { latest: null, freshness: "neverReported" },
     ...overrides,
   };
 }

@@ -95,3 +95,12 @@ fn the_abandoned_artifact_prune_uses_the_partial_receiving_index() {
     let plan = plan_text(myrlet_store::deliverable::explain_prune_artifacts(&conn).unwrap());
     assert!(plan.contains("idx_task_artifacts_receiving"), "{plan}");
 }
+
+#[test]
+fn the_latest_worker_metric_lookup_seeks_the_latest_index() {
+    let conn = in_memory_connection().unwrap();
+    let plan = plan_text(myrlet_store::metrics::explain_latest_sample(&conn).unwrap());
+    assert!(plan.contains("idx_worker_metric_samples_latest"), "{plan}");
+    assert!(plan.contains("SEARCH"), "{plan}");
+    assert!(!plan.contains("SCAN worker_metric_samples"), "{plan}");
+}

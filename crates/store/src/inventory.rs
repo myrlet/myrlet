@@ -10,11 +10,13 @@ use rusqlite::params;
 
 use myrlet_protocol::{
     HubEventEnvelope, SnapshotWorker, WorkerDetailView, WorkerId, WorkerInventory,
-    WorkerUpdateRequest, WorkerUpdateResponse, WorkerUpdatedPayload,
+    WorkerMetricSampleRecord, WorkerMetricsSummary, WorkerUpdateRequest, WorkerUpdateResponse,
+    WorkerUpdatedPayload,
 };
 
 use crate::error::StoreError;
 use crate::events::insert_event;
+use crate::metrics;
 use crate::workers::{
     list_worker_rows, load_worker, WorkerRow, EVENT_WORKER_INVENTORY_REPORTED, EVENT_WORKER_UPDATED,
 };
@@ -207,10 +209,12 @@ fn into_snapshot(
     conn: &rusqlite::Connection,
     row: WorkerRow,
     online_map: &HashSet<WorkerId>,
+    now_ms: i64,
 ) -> Result<SnapshotWorker, StoreError> {
     let online = !row.revoked && online_map.contains(&row.worker_id);
     let inventory = row.inventory()?;
     let unknown = unknown_capabilities(conn, &inventory)?;
+    let metrics = WorkerMetricsSummary::new(metrics::latest_sample(conn, &row.worker_id)?, now_ms);
     Ok(SnapshotWorker {
         worker_id: row.worker_id.clone(),
         online,
@@ -223,6 +227,7 @@ fn into_snapshot(
         unknown_capabilities: unknown,
         name: row.name,
         roles: row.roles,
+        metrics,
     })
 }
 
@@ -232,6 +237,8 @@ fn into_snapshot_projected(
     online_map: &HashSet<WorkerId>,
     listed: &HashSet<String>,
     dispatched: &HashMap<WorkerId, u64>,
+    latest_metrics: &HashMap<WorkerId, WorkerMetricSampleRecord>,
+    now_ms: i64,
 ) -> Result<SnapshotWorker, StoreError> {
     let online = !row.revoked && online_map.contains(&row.worker_id);
     let inventory = row.inventory()?;
@@ -247,6 +254,7 @@ fn into_snapshot_projected(
                 .collect()
         })
         .unwrap_or_default();
+    let metrics = WorkerMetricsSummary::new(latest_metrics.get(&row.worker_id).cloned(), now_ms);
     Ok(SnapshotWorker {
         worker_id: row.worker_id.clone(),
         online,
@@ -259,26 +267,38 @@ fn into_snapshot_projected(
         unknown_capabilities: unknown,
         name: row.name,
         roles: row.roles,
+        metrics,
     })
 }
 
 /// Every enrolled Worker with connectivity derived from the live connection map.
 ///
-/// The Hub capability list and dispatched-Task counts are each loaded once, so projecting
-/// the Snapshot costs a constant number of queries rather than two per Worker.
+/// The Hub capability list and dispatched-Task counts load once per Snapshot. Each Worker's
+/// latest metric sample is its own indexed top-1 lookup, so the projection never scans the
+/// retained history; freshness uses the same `nowMs` for the whole projection.
 pub fn list_workers(
     conn: &rusqlite::Connection,
     online_map: &HashSet<WorkerId>,
 ) -> Result<Vec<SnapshotWorker>, StoreError> {
     let listed = listed_capabilities(conn)?;
     let dispatched = dispatched_task_counts(conn)?;
+    let rows = list_worker_rows(conn)?;
+    let mut latest_metrics = HashMap::with_capacity(rows.len());
+    for row in &rows {
+        if let Some(sample) = metrics::latest_sample(conn, &row.worker_id)? {
+            latest_metrics.insert(row.worker_id.clone(), sample);
+        }
+    }
+    let now_ms = myrlet_protocol::now_ms();
     let mut workers = Vec::new();
-    for row in list_worker_rows(conn)? {
+    for row in rows {
         workers.push(into_snapshot_projected(
             row,
             online_map,
             &listed,
             &dispatched,
+            &latest_metrics,
+            now_ms,
         )?);
     }
     Ok(workers)
@@ -291,7 +311,7 @@ pub fn get_worker(
     online_map: &HashSet<WorkerId>,
 ) -> Result<SnapshotWorker, StoreError> {
     let row = load_worker(conn, worker_id)?;
-    into_snapshot(conn, row, online_map)
+    into_snapshot(conn, row, online_map, myrlet_protocol::now_ms())
 }
 
 /// One Worker's detail. The Owner view carries status, inventory, `name`/`roles`, and
@@ -313,7 +333,7 @@ pub fn worker_detail_view(
     } else {
         Vec::new()
     };
-    let worker = into_snapshot(conn, row.clone(), online_map)?;
+    let worker = into_snapshot(conn, row.clone(), online_map, myrlet_protocol::now_ms())?;
     Ok(WorkerDetailView {
         worker,
         created_at_ms: admin.then_some(row.created_at_ms),

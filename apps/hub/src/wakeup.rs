@@ -375,6 +375,7 @@ mod tests {
             unknown_capabilities: Vec::new(),
             name: None,
             roles: Vec::new(),
+            metrics: Default::default(),
         }
     }
 

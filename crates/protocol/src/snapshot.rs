@@ -6,6 +6,7 @@ use serde_json::Value;
 use crate::id::{SlotId, SpaceId, TaskId, WorkerId};
 use crate::inventory::ExecutorKind;
 use crate::inventory::WorkerInventory;
+use crate::metrics::WorkerMetricsSummary;
 use crate::progress::ProgressSummary;
 use crate::task::{BlockingDependency, CancelState, SubtreeCounts, TaskStatus};
 use crate::trust::{PermissionTier, WorkerApprovalStatus};
@@ -16,7 +17,7 @@ use crate::trust::{PermissionTier, WorkerApprovalStatus};
 /// presentation; it is not an authority for concurrency control. It carries the reported
 /// scheduling inventory, the Hub-stored `name` and `roles`, and the derived
 /// `unknownCapabilities` list, but no configuration revision or apply state.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotWorker {
     pub worker_id: WorkerId,
@@ -37,6 +38,9 @@ pub struct SnapshotWorker {
     pub name: Option<String>,
     #[serde(default)]
     pub roles: Vec<String>,
+    /// Latest accepted resource sample and Hub-computed freshness; never full history.
+    #[serde(default)]
+    pub metrics: WorkerMetricsSummary,
 }
 
 impl SnapshotWorker {
@@ -129,6 +133,7 @@ mod tests {
             unknown_capabilities: vec!["gone".into()],
             name: Some("builder".into()),
             roles: vec!["gpu".into()],
+            metrics: WorkerMetricsSummary::default(),
         }
     }
 

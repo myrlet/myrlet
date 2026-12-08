@@ -69,6 +69,7 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 | `admin_credentials` | Independently revocable remote Admin CLI credentials (`credential_id`, SHA-256 `token_hash`, `created_at_ms`). Revocation deletes the credential row; no plaintext token is stored. Owned by [Admin credential lifecycle](authorization.md#admin-credential-lifecycle). |
 | `admin_device_requests` | Short-lived one-time Device Authorization requests (`request_id`, SHA-256 `device_code_hash`, non-secret display `user_code`, `status`, `created_at_ms`, `expires_at_ms`). Status is `pending`, `approved`, `denied`, or `consumed`; successful redemption creates an `admin_credentials` row and marks the request `consumed` in the same writer transaction. The polling device code is stored only as a verifier; the user code is a non-secret identifier the approving operator matches, and is never a credential. |
 | `workers` | Server-controlled `permissionTier` (`worker` or `owner`), Admin-set display `name` and `roles`, approval, revoked state, `inventory_json` (latest `worker.hello` inventory), token hash, last-seen, `created_at_ms`, and `rotated_at_ms`. |
+| `worker_metric_samples` | Append-only Worker resource history: `(worker_id, sample_seq)` primary key, the observation `sampled_at_ms`, actual `interval_ms`, `scope`, nullable CPU cores, memory bytes, disk bytes/rates, and the Hub `accepted_at_ms`. Every accepted sample is its own row; the latest view is `MAX(sample_seq)` per Worker. No latest-only cache, rollup, or downsample table exists. |
 | `capabilities` | Hub-maintained capability list (`name`, `description`, `created_at_ms`). |
 | `hub_settings` | Singleton row with `require_worker_approval`, `hub_id`, and nullable `web_admin_token_hash` for the one shared Web Admin Token. Local Root is an operating-system capability and has no database credential row. |
 | `enrollment_codes` | Short-lived one-time pairing codes. |
@@ -95,6 +96,7 @@ The single writer periodically sweeps retained rows to bound their growth withou
 - `idempotency_keys` rows older than the idempotency retention period are deleted; no caller replays a key that old, so the same key re-applies as a fresh command rather than conflicting.
 - Terminal Tasks whose `terminal_at_ms` is at least [the archive delay](#fixed-constants) old are marked with `archived_at_ms`. The stamp is written once and never moved by later sweeps, so archival is idempotent.
 - Abandoned unconfirmed Artifact uploads are deleted after the fixed Artifact upload retention. Deleting an unconfirmed upload never deletes or rewrites the Task, its Activity, or its Deliverable. Confirmed Artifact rows and files do not expire.
+- `worker_metric_samples` rows are deleted once their Hub `accepted_at_ms` is older than the fixed 30-day raw-history retention. Every sample inside that window is retained at full resolution: there is no downsampling, rollup, or coalescing, and the latest projection remains available until its row is swept.
 
 The Task archive lifecycle never deletes a Task row or any Task-associated data: Task definition and history, dependencies, Progress, Activity and tool-call records, Result, the confirmed or partial Raw Harness Archive, and Deliverables / Artifacts are all retained. The global housekeeping above is independent of that lifecycle.
 
@@ -107,6 +109,8 @@ The Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/
 The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `task.json` and the private `artifacts/` staging directory. The Harness writes its own `progress.json` and `result.md`; its stdout is captured into `events.jsonl` and its stderr into `stderr.log`. The file-ownership and size rules are owned by [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files); Artifact staging and Hub storage are owned by [Deliverables](deliverables.md).
 
 `task.json` also records the `executionRef` that identifies one submitted Harness process (boot ID, process-group ID, and group-leader start time) so restart recovery can prove or disprove process identity. See [Worker protocol — Restart recovery](worker-protocol.md#restart-recovery). The `claimContextSnapshot` object holds the immutable first-claim snapshot (`spaceId`, `workerId`, and the three optional Prompt texts); the sibling `taskDefinition` field holds the claimed definition. The local `myrlet context` command reads these two fields rather than mutable Hub state, including after a restart and while the Hub is unreachable. It also records a local `submitError` observation when the Adapter could not start the Harness, a local `terminalAtMs` stamp once handling reached its terminal report, and the Hub's authoritative `archivedAtMs` once the Worker has read it.
+
+Resource-metric state is Worker-scoped, not Task-scoped: `worker/metrics-spool.json` (`0600`, atomic replacement) holds the persistent `nextSampleSeq`, the bounded pending sample list, and the `droppedSamples` / `rejectedSamples` counters. It is not part of any Task directory and is never pruned by the Task archive lifecycle. A corrupt spool disables metric collection instead of resetting the sequence; Task coordination is unaffected. Deleting the spool is an operator action that loses the persistent sequence: the Hub then rejects newly reused lower sequences as conflicts, so the file must be preserved across restarts.
 
 ### Worker Task-directory retention
 
@@ -237,6 +241,13 @@ These bounds are fixed and are not configurable.
 | Link title | 256 characters | Maximum optional display title. |
 | Link URL | 2048 UTF-8 bytes | Maximum absolute HTTP(S) URL. |
 | Artifact upload retention | 24 h | Abandoned unconfirmed uploads are swept after this age; confirmed Artifacts never expire. |
+| Metric sample cadence | 10 s | Fixed Worker sampling interval; `intervalMs` records the actual elapsed measurement window. |
+| Metric freshness budget | 30 s | A latest sample accepted within this window is `fresh`, otherwise `stale`; no sample is `neverReported`. |
+| Metric raw retention | 30 d | Every accepted `worker_metric_samples` row is kept at full resolution for 30 days after `accepted_at_ms`, then swept. |
+| Metric spool bound | 360 samples | Maximum unacknowledged Worker samples kept durably; a full spool drops the newest sample and increments `droppedSamples`. |
+| Metric report batch | 240 samples | Maximum samples in one `POST /v1/worker/metrics` request; the Worker sends at most 60 per flush. |
+| Metric history page | 200 default, 1000 max | `limit` for `GET /v1/workers/{id}/metrics/history`. |
+| Metric history range | 30 d max | Maximum `fromMs`..`toMs` span; a reversed or wider range is `400 InvalidInput`. |
 | SSE revalidation tick | 60 s | Periodic fallback revalidation of a Worker stream. |
 
 ## Overridable Defaults
