@@ -53,8 +53,8 @@ pub struct ContextTask {
     pub task_directory: String,
     pub progress_file: String,
     pub result_file: String,
-    /// System-owned execution and reporting instructions (Markdown).
-    pub instructions: String,
+    /// Worker-owned runtime facts (Markdown), never behavioral policy.
+    pub runtime_facts: String,
 }
 
 /// The complete Context returned by `myrlet context <task-id>`.
@@ -78,8 +78,7 @@ impl TaskContext {
         progress_file: String,
         result_file: String,
     ) -> Self {
-        let instructions = super::render::task_instructions(
-            &task_id,
+        let runtime_facts = super::render::task_runtime_facts(
             &task_directory,
             &progress_file,
             &result_file,
@@ -99,7 +98,7 @@ impl TaskContext {
                 task_directory,
                 progress_file,
                 result_file,
-                instructions,
+                runtime_facts,
             },
             task_id,
         }

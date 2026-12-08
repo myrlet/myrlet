@@ -34,69 +34,37 @@ Verified against Pi `1.6.0`, Claude Code `2.1.337` and Codex CLI `0.172.0`.
 
 The Worker passes its live Hub URL and optional absolute CA bundle path to each launched Harness through `MYRLET_HUB_URL` and `MYRLET_HUB_CA_FILE` for Myrlet CLI calls. It does not change provider trust settings or inject credentials. See [configuration](storage.md#environment-variables).
 
-All adapters share one startup-prompt builder and pass its byte-stable output unchanged to every Executor kind. The startup prompt is the minimum bootstrap: it identifies the Task and names the one mandatory Context command, with the registered Task ID substituted:
+All adapters share one startup-prompt builder and pass its byte-stable output unchanged to every Executor kind. It is the only Myrlet-authored instruction injected at launch: exactly one sentence naming the mandatory Context command with the registered Task ID substituted.
 
 ```text
-You are executing Myrlet Task <task-id>.
-Before starting any work, run:
-  myrlet context <task-id>
-Read the complete output. It contains the Hub, Space, Worker, and Task sections,
-including the Task's original prompt and how to report Progress, the Result,
-Deliverables, and completion. Then execute the Task accordingly.
+Run myrlet context <task-id>.
 ```
 
-Prompt texts, the Task prompt, and the reporting instructions are **not inlined**. [`myrlet context`](context.md#context) returns all of them in one local call from the claim snapshot and the claimed definition in `task.json`, so a replayed claim or a Worker restart cannot change them. The system-owned execution instructions in the Context's Task section — the Task directory, the Progress and Result paths and formats, the Deliverable commands, and `myrlet done <task-id>` — never depend on an optional user-authored Prompt. Configurable behavioral guidance (collaboration style, delivery conventions) belongs in the [scoped Prompts](context.md#scoped-prompts).
+No Prompt text, Task prompt, reporting rule, source-Task continuation, retry note, or other adapter-authored instruction is inlined. [`myrlet context`](context.md#context) returns the complete reusable guidance from the three claim-snapshotted scoped Prompts plus the submitted Task and its runtime facts in one local call. A replayed claim or Worker restart cannot change them. Append remains explicit user/Owner input and is never synthesized by Myrlet.
 
-The bootstrap is per Task: every claimed Task starts a fresh native Session and receives its startup prompt once. Appended follow-up turns of the same Task do not repeat the bootstrap. One mandatory tool call is the design target, not a guarantee of model compliance; acceptance inspects the actual Harness Activity.
+The bootstrap is per Task: every claimed Task starts a fresh native Session and receives its startup prompt once. Appended follow-up turns of the same Task do not repeat the bootstrap. One mandatory tool call is the design target, not a guarantee of model compliance; acceptance inspects the actual Harness Activity. A `sourceTaskId` remains Task metadata in the definition; the Worker does not turn it into a second launch prompt.
 
 ### Prompt visibility and size
 
 The startup prompt is passed to the Harness but is **not** an Activity item: the submitted Task prompt already lives on the Task, and the exact Harness stdout, including the Context command output, is preserved independently in the [Task archive](#raw-task-archive). Prompt content is execution context and must not contain secrets or credentials. The Context budget and the measured Harness inline limits are owned by [Scoped Prompts and Context](context.md#claim-snapshot).
 
-### Task section instructions
+### Task section runtime facts
 
-The Context's Task section ends with the system-owned execution instructions. The Worker expands `<progress-path>` to the absolute `$MYRLET_HOME/worker/tasks/<task-id>/progress.json`, names the absolute Task directory and optional `result.md` path, and substitutes the registered Task ID in every command. The following is the required content of its Progress portion:
+The Context's Task section ends with `## Execution facts`: the absolute Task directory, Progress file path, and Result file path for this execution. These facts come from the Worker and never depend on a Prompt. The section contains no behavioral instruction, Progress wording, Deliverable command, or `done` command.
 
-```text
-You may report Progress. Write UTF-8 JSON to <progress-path>. The complete file is
-authoritative Progress state. After each complete write, including an estimate-only
-update or an empty plan, close the file and optionally notify the Worker:
-  myrlet progress <task-id>
-This notification is best-effort. If the Worker is offline, its control socket is
-unavailable, or the command fails, continue your work normally. Do not stop, retry
-indefinitely, or treat Progress as failed; reconnect flushing and periodic polling
-recover the latest complete snapshot.
+Structured Task fields (`input`, `expectedOutput`, `externalReferences`, `metadata`) appear exactly as stored, as pretty-printed JSON or a list; the Worker never invents execution semantics for them. The submitted Task prompt and acceptance criteria remain verbatim.
 
-Write one object with a required progress array. Each write replaces the whole
-report. Include the other steps when one changes. Use {"progress":[]} to report
-an explicitly empty plan. Example:
-{"progress":[{"index":1,"title":"Build","status":"done","estimateMin":10,"startedAtMs":1000,"endedAtMs":4000},{"index":2,"title":"Test","status":"running","estimateMin":5},{"index":3,"title":"Review","status":"skipped","estimateMin":2}]}
+## Shipped Hub Prompt
 
-Each step requires index (unique positive integer, stable across reports), title
-(nonblank string), status: pending (planned), running (in progress), blocked
-(waiting), done (completed), or skipped (will not be performed), and estimateMin.
-estimateMin is a positive integer number of minutes (minimum 1) estimating the
-step's duration, not a deadline or a timestamp. Every step, including pending and
-done, must provide it; revise it when that step's estimate changes. Multiple steps
-may be running. Optional detail is a string. startedAtMs and endedAtMs are actual
-observations in nonnegative Unix milliseconds: write startedAtMs when the step
-actually starts and endedAtMs when it actually finishes. They are never estimated,
-never derived from estimateMin or a target clock time, and must be nonnegative; when
-both exist the end must be at or after the start. Omit unknown times and never invent
-a completion timestamp.
-A local sync receipt alone does not confirm Hub storage. Send Progress only through
-the local Worker. Create Progress and Result files with private mode 0600. For
-atomic replacement, create the temporary file with mode 0600 before writing and
-renaming it. Do not change the umask of unrelated workspace operations.
-```
+A fresh installation seeds an ordinary, editable Hub Prompt before its first claim. It teaches Progress reporting, synchronization, Result and Deliverable handoff, and completion using the Task runtime facts rather than per-Task paths. The exact initialization, empty-scope, edit, clear, and existing-install rules are owned by [Scoped Prompts and Context](context.md#hub-default-and-empty-scopes). Changing that policy is an ordinary Hub Prompt edit and does not require rebuilding a Worker.
 
-The instructions also give the [fixed raw file and normalized report limits](storage.md#fixed-constants), the optional Result path, `myrlet attach`/`myrlet link` for Deliverables, and `myrlet done <task-id>` as the last command. Structured Task fields (`input`, `expectedOutput`, `externalReferences`, `metadata`) appear in the Task section exactly as stored, as pretty-printed JSON or a list; the Worker never invents execution semantics for them.
+The shipped policy requires a truthful initial Progress report and an update when a step or estimate changes; a short Task may have one step. Missing Progress remains an observation. It never changes Task state, creates a failure verdict, or owns a liveness timer.
 
 ## Progress and Result Files
 
 The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `task.json`. The Harness inherits the operator's umask; Myrlet does not change it. The Harness writes its own `progress.json` and `result.md` with mode `0600`, including private temporary files before atomic replacement; its stdout is captured into `events.jsonl` and its stderr into `stderr.log`. See [Storage — Data Root](storage.md#data-root-myrlet_home).
 
-- **Progress file ownership**: The Harness may write `progress.json` as a [step snapshot](#progress-steps). The [Context Task section](#task-section-instructions) gives the path, format and sync command. The Worker reads and validates the file before reporting it.
+- **Progress file ownership**: The Harness writes `progress.json` as a [step snapshot](#progress-steps). The Task runtime facts give its path; the effective Hub Prompt supplies the reporting policy, format, and sync command. The Worker reads and validates the file before reporting it.
 - **Result file ownership**: Worker **never** creates, writes, or edits `result.md`. The Harness optionally writes one UTF-8 Markdown Result (max 64 KiB per [Storage and configuration](storage.md#fixed-constants)); Worker polls it, classifies the reading, and reconciles only the Deliverable's Result part by content hash. A missing file is `Absent`; a whitespace-only file is `Empty`; either clears only that Result part. A symlinked, group/world-accessible, oversized, non-UTF-8, or partially written file is `Unreadable` and **never** clears it. Result sync is independent of Progress, Summary, Artifact uploads, Links, and Finish, and never invokes the Harness again. Finish reports observed end of handling without waiting for Result delivery; missing, unreadable, or temporarily unacknowledged Results do not block Finish. A final reconciliation attempt and subsequent fallback polling/restart replay continue independently. The complete Deliverable contract is owned by [Deliverables](deliverables.md).
 - **`done` and end of handling**: The Harness may call `myrlet done <task-id>` as its last command; the signal is optional, repeatable, and idempotent. It requests Result reconciliation and signals that handling should end, but is not evidence of process termination. Acknowledge the local command without cutting off its in-flight response. Apply [Interactive execution](#interactive-execution) for settlement and the existing Worker-observed process-group cleanup for safe Finish.
 

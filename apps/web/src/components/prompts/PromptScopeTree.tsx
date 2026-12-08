@@ -54,6 +54,13 @@ function ScopeRow({ target, summary, selection, onSelect }: ScopeRowProps) {
   const configured = summary !== null;
   const active = selection?.id === target.id;
   const Icon = SCOPE_ICONS[target.kind];
+  const status = !configured
+    ? "Not set"
+    : summary.isDefault
+      ? "Configured · Myrlet default"
+      : target.kind === "hub"
+        ? "Configured · Customized"
+        : "Configured";
 
   return (
     <button
@@ -66,8 +73,12 @@ function ScopeRow({ target, summary, selection, onSelect }: ScopeRowProps) {
     >
       <Icon size={12} strokeWidth={1.75} className="prompts-scope-icon" aria-hidden="true" />
       <span className="prompts-scope-name truncate">{target.label}</span>
-      <span className="prompts-scope-status" data-configured={configured ? "true" : undefined}>
-        {configured ? "Configured" : "Not set"}
+      <span
+        className="prompts-scope-status"
+        data-configured={configured ? "true" : undefined}
+        data-default={summary?.isDefault ? "true" : undefined}
+      >
+        {status}
       </span>
     </button>
   );

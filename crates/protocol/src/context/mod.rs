@@ -10,8 +10,9 @@ mod render;
 mod snapshot;
 
 pub use prompt::{
-    validate_prompt_text, DeletePromptResponse, Prompt, PromptListResponse, PromptScope,
-    PromptSummary, PromptValidationError, PutPromptRequest, HUB_PROMPT_NAME, MAX_PROMPT_TEXT_BYTES,
+    is_default_prompt, validate_prompt_text, DeletePromptResponse, Prompt, PromptListResponse,
+    PromptScope, PromptSummary, PromptValidationError, PutPromptRequest, DEFAULT_HUB_PROMPT,
+    HUB_PROMPT_NAME, MAX_PROMPT_TEXT_BYTES,
 };
 pub use snapshot::{
     ClaimContextSnapshot, ContextSection, ContextTask, TaskContext, MAX_CONTEXT_BYTES,

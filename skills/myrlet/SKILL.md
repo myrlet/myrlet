@@ -27,7 +27,7 @@ When you are the Harness executing a Task, your startup prompt names the Task ID
 myrlet context '<task-id>'
 ```
 
-It returns the `# Hub`, `# Space`, `# Worker`, and `# Task` Markdown sections in one call, including the Task's own prompt and the exact reporting commands. It reads the local claim snapshot, so it works while the Hub is unreachable and never paginates. See [Scoped Prompts and Context — Context](https://github.com/myrlet/myrlet/blob/main/docs/architecture/context.md#context).
+It returns the `# Hub`, `# Space`, `# Worker`, and `# Task` Markdown sections in one call. The Hub, Space, and Worker sections are the three visible reusable instruction texts; the Task section contains the original assignment plus runtime facts and paths. It reads the local claim snapshot, so it works while the Hub is unreachable and never paginates. See [Scoped Prompts and Context — Context](https://github.com/myrlet/myrlet/blob/main/docs/architecture/context.md#context).
 
 ## Submit and inspect
 
@@ -96,11 +96,11 @@ myrlet --json list prompts
 myrlet --json update prompt:hub --file prompts/myrlet.md
 ```
 
-Space and Prompt models are owned by [Spaces](https://github.com/myrlet/myrlet/blob/main/docs/architecture/spaces.md) and [Scoped Prompts and Context](https://github.com/myrlet/myrlet/blob/main/docs/architecture/context.md). Each scope holds at most one Prompt; `update prompt:<scope> --file` creates or replaces it, and `delete prompt:<scope>` removes it. Capability names must come from the Hub list.
+Space and Prompt models are owned by [Spaces](https://github.com/myrlet/myrlet/blob/main/docs/architecture/spaces.md) and [Scoped Prompts and Context](https://github.com/myrlet/myrlet/blob/main/docs/architecture/context.md). Each scope holds at most one Prompt; `update prompt:<scope> --file` creates or replaces it, and `delete prompt:<scope>` removes it. A fresh Hub seeds an editable Hub Prompt labeled **Myrlet default**; new Spaces and Workers start empty, and clearing a Prompt never triggers a hidden fallback or reseed. Capability names must come from the Hub list.
 
 ## Report from a Harness
 
-Every execution-local command names its real Task ID (from the startup prompt) and uses only `MYRLET_HOME`; it needs no Hub token. Start with one `context` read, then report as work proceeds. A Task ID from an old execution never affects a newer one on the same Slot.
+Every execution-local command names its real Task ID and uses only `MYRLET_HOME`; it needs no Hub token. Start with one `context` read. The effective Hub Prompt then asks you to report truthful Progress immediately and whenever a step or estimate changes; a short Task may have one step. A Task ID from an old execution never affects a newer one on the same Slot.
 
 ```bash
 myrlet context '<task-id>'                          # the mandatory one-call Context read
@@ -113,7 +113,7 @@ myrlet link '<task-id>' https://example.com/report  # register one external Link
 myrlet done '<task-id>'                             # signals work finished; requests Result reconciliation
 ```
 
-The reply separates local receipt from Hub confirmation; a local receipt alone does not confirm Hub storage. `done` is optional and repeatable: Worker-observed end of the Harness process group still triggers the final sync and Finish. Because follow-up Tasks start fresh Sessions, record concrete file paths, commit/branch coordinates, and conclusions in `result.md` and register generated patches or outputs with `attach`. The Worker captures your structured stdout as Activity on a best-effort basis; a Summary never replaces the Result.
+The reply separates local receipt from Hub confirmation; a local receipt alone does not confirm Hub storage. `done` is optional and repeatable: Worker-observed end of the Harness process group still triggers the final sync and Finish. Because follow-up Tasks start fresh Sessions, record concrete file paths, commit/branch coordinates, and conclusions in `result.md` and register generated patches or outputs with `attach`. The Worker captures your structured stdout as Activity on a best-effort basis; a Summary never replaces the Result. A missing Progress report is only an observation: never fabricate one, and never infer failure from its absence.
 
 ## Interpret status honestly
 

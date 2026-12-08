@@ -1,5 +1,5 @@
 //! Session reuse against a real Harness: restore with context recall (Claude, Codex), a
-//! fresh Pi Session naming the previous Task, fresh starts without or with an unknown
+//! fresh Pi Session without a previous-Task prompt, fresh starts without or with an unknown
 //! preference, an unauthorized owner, an absent/corrupted/unreadable native Session in a
 //! disposable `sessionDir` copy, a deleted previous directory, and a busy Session.
 
@@ -86,15 +86,15 @@ async fn session_reuse(kind: &'static str) {
     let b_dir = canonical(&env.task_dir(&b));
     eprintln!(
         "[evidence] {kind}: Task B {b} run sessionId {:?} (A {session}); recalled secret: \
-         {recalled}; prompt names A: {}; prompt names A's dir: {}; B cwd on stdout: {}",
+         {recalled}; launch names A: {}; launch names A's dir: {}; B cwd on stdout: {}",
         task_b["run"]["sessionId"],
         events.contains(&format!("{CONTINUES} {a}")),
         events.contains(&env.task_dir(&a).display().to_string()),
         events.contains(&b_dir) || events.contains(&env.task_dir(&b).display().to_string()),
     );
     assert!(
-        events.contains(&format!("{CONTINUES} {a}")),
-        "B's prompt names Task A"
+        !events.contains(&format!("{CONTINUES} {a}")),
+        "B's launch never adds a previous-Task continuation"
     );
     if kind == "pi" {
         assert_ne!(
@@ -351,12 +351,12 @@ async fn session_unusable(kind: &'static str) {
     let items = settled_task_evidence(&env, &gone).await;
     let prompt = prompt_of(&env, &gone);
     eprintln!(
-        "[evidence] {kind}: previous directory deleted -> prompt says unavailable: {}; \
-         recalled: {}",
-        prompt.contains("previous working directory is no longer available"),
+        "[evidence] {kind}: previous directory deleted -> launch names A: {}; recalled: {}",
+        prompt.contains(CONTINUES),
         timeline_mentions(&items, &secret)
     );
-    assert!(prompt.contains("previous working directory is no longer available"));
+    assert!(!prompt.contains(CONTINUES));
+    assert!(!prompt.contains("previous working directory"));
     if kind != "pi" {
         assert!(
             timeline_mentions(&items, &secret),

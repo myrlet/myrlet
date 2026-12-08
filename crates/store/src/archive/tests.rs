@@ -19,7 +19,7 @@ fn gzip(bytes: &[u8]) -> Vec<u8> {
 
 fn setup() -> (Connection, TaskId) {
     let conn = Connection::open_in_memory().unwrap();
-    crate::schema::initialize(&conn).unwrap();
+    crate::schema::initialize(&conn, false).unwrap();
     let task_id = TaskId::new("task_archive");
     let now: i64 = 1_700_000_000_000;
     let definition = TaskDefinition {

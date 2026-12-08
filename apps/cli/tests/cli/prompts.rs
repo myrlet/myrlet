@@ -12,8 +12,13 @@ async fn prompt_crud_sends_the_canonical_routes_and_bodies() {
     assert_eq!(value["prompts"][0]["id"], "hub");
     assert_eq!(value["prompts"][0]["name"], "myrlet");
     assert_eq!(value["prompts"][0]["byteLength"], 14);
+    assert_eq!(value["prompts"][0]["isDefault"], true);
     assert!(value["prompts"][0].get("text").is_none());
     assert_eq!(hub.all().pop().unwrap().path, "/v1/prompts");
+
+    let (human, _) = ok(&["list", "prompts"], &url).await;
+    assert!(human.contains("SOURCE"), "{human}");
+    assert!(human.contains("Myrlet default"), "{human}");
 
     // The default `show` prints the Markdown text verbatim, with no decoration.
     let (text, _) = ok(&["show", "prompt:hub"], &url).await;
@@ -23,6 +28,7 @@ async fn prompt_crud_sends_the_canonical_routes_and_bodies() {
     let (raw, _) = ok(&["--json", "show", "prompt:space:myrlet"], &url).await;
     let value: Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(value["text"], "Review safely.");
+    assert_eq!(value["isDefault"], true);
     assert_eq!(hub.all().pop().unwrap().path, "/v1/prompts/space:myrlet");
 
     let dir = tempfile::tempdir().unwrap();

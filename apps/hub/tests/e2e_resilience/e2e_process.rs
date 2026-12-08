@@ -17,10 +17,10 @@ fn shell_quote(path: &Path) -> String {
     path.display().to_string().replace('\'', r"'\''")
 }
 
-/// A Worker whose `process` Executor relays optional Progress and writes a Result.
+/// A Worker whose `process` Executor publishes Progress and writes a Result.
 ///
-/// The startup prompt is only the bootstrap: the Executor reads the Task ID from its first
-/// line, asks `myrlet context` for the Progress and Result paths, and saves the complete
+/// The startup prompt is one context command: the Executor reads the Task ID from it,
+/// asks `myrlet context` for the Progress and Result paths, and saves the complete
 /// Context so the test can assert on it.
 ///
 /// Executor kinds are unique per Worker and the first is the default, so two Executors for
@@ -45,7 +45,7 @@ executors:
         task=""
         while IFS= read -r line; do
           case "$line" in
-            'You are executing Myrlet Task '*) task="${line#You are executing Myrlet Task }"; task="${task%.}" ;;
+            'Run myrlet context '*) task="${line#Run myrlet context }"; task="${task%.}" ;;
           esac
         done
         umask 077
@@ -201,7 +201,7 @@ executors:
         task=""
         while IFS= read -r line; do
           case "$line" in
-            'You are executing Myrlet Task '*) task="${line#You are executing Myrlet Task }"; task="${task%.}" ;;
+            'Run myrlet context '*) task="${line#Run myrlet context }"; task="${task%.}" ;;
           esac
         done
         context="$(MYRLET_HOME=MYRLET_HOME_VALUE "$MYRLET_CLI" context "$task")"
@@ -310,7 +310,7 @@ async fn harness_cli_registers_an_artifact_and_link() {
          task=\"\"\n\
          while IFS= read -r line; do\n\
            case \"$line\" in\n\
-             'You are executing Myrlet Task '*) task=\"${{line#You are executing Myrlet Task }}\"; task=\"${{task%.}}\" ;;\n\
+             'Run myrlet context '*) task=\"${{line#Run myrlet context }}\"; task=\"${{task%.}}\" ;;\n\
            esac\n\
          done\n\
          umask 077\n\

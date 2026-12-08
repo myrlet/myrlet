@@ -45,8 +45,8 @@ pub struct SubmitRequest {
     pub hub_ca_file: Option<PathBuf>,
     /// How the native Session starts: fresh, or restored from a locally verified Session.
     pub native_session: NativeSessionStart,
-    /// An authorized earlier Task the startup prompt may name, so the Harness can decide
-    /// whether to reuse its files. Myrlet never copies or moves that directory.
+    /// An authorized earlier Task relationship. The startup prompt never names it; the
+    /// claimed Task definition remains the only Task-specific assignment.
     pub previous_task: Option<PreviousTask>,
 }
 
@@ -154,48 +154,9 @@ pub enum AdapterError {
     },
 }
 
-/// The exact startup prompt: the minimum bootstrap that identifies the Task and names the
-/// one mandatory Context command (`harness-integration.md#startup-prompt`).
-///
-/// Prompt texts, the Task prompt, and the reporting instructions are never inlined; the
-/// Harness reads all of them through `myrlet context <task-id>`. The output is byte-stable
-/// and passed unchanged to every Executor kind.
+/// The exact startup prompt: one instruction naming the mandatory Context command
+/// (`harness-integration.md#startup-prompt`). All reusable behavior and the Task assignment
+/// come from that Context, never from adapter text.
 pub fn build_startup_prompt(req: &SubmitRequest) -> String {
-    let task = &req.task_id;
-    let continuation = previous_task_section(req);
-    format!(
-        "You are executing Myrlet Task {task}.\n\
-Before starting any work, run:\n  \
-myrlet context {task}\n\
-Read the complete output. It contains the Hub, Space, Worker, and Task sections,\n\
-including the Task's original prompt and how to report Progress, the Result,\n\
-Deliverables, and completion. Then execute the Task accordingly.\n\
-{continuation}"
-    )
-}
-
-/// The continuation block naming an authorized earlier Task, or an empty string.
-///
-/// It is byte-stable and appended after the bootstrap lines. It states only facts the
-/// Worker knows: the Task ID, whether its directory is still present, and that the current
-/// Task's identity and paths supersede older Session context. The Harness alone decides what
-/// to do with the old files.
-fn previous_task_section(req: &SubmitRequest) -> String {
-    let Some(previous) = &req.previous_task else {
-        return String::new();
-    };
-    let location = match &previous.task_dir {
-        Some(dir) => format!(
-            "Its previous working directory is {}. Myrlet did not copy or move it; inspect, \
-reuse, copy or recreate files there only as you judge useful.\n",
-            dir.display()
-        ),
-        None => "Its previous working directory is no longer available.\n".to_owned(),
-    };
-    format!(
-        "\nThis Task continues earlier work from Myrlet Task {}.\n\
-{location}\
-This Task's ID and its `myrlet context` output supersede any earlier Session context.\n",
-        previous.task_id,
-    )
+    format!("Run myrlet context {}.\n", req.task_id)
 }

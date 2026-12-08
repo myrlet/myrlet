@@ -13,21 +13,14 @@ use super::common::{submit_request, submit_request_with};
 
 /// The exact bootstrap `harness-integration.md#startup-prompt` requires.
 fn expected_bootstrap(task_id: &str) -> String {
-    format!(
-        "You are executing Myrlet Task {task_id}.\n\
-Before starting any work, run:\n  \
-myrlet context {task_id}\n\
-Read the complete output. It contains the Hub, Space, Worker, and Task sections,\n\
-including the Task's original prompt and how to report Progress, the Result,\n\
-Deliverables, and completion. Then execute the Task accordingly.\n"
-    )
+    format!("Run myrlet context {task_id}.\n")
 }
 
 #[test]
 fn startup_prompt_is_the_exact_minimal_bootstrap() {
     let prompt = build_startup_prompt(&submit_request(Path::new("/tmp/task")));
     assert_eq!(prompt, expected_bootstrap("task_01"));
-    assert!(prompt.ends_with('\n'));
+    assert_eq!(prompt.lines().count(), 1);
     assert!(
         prompt.is_ascii(),
         "the bootstrap is fixed text plus the Task ID"
@@ -63,11 +56,11 @@ fn startup_prompt_is_the_exact_minimal_bootstrap() {
 fn startup_prompt_substitutes_the_task_id_byte_for_byte() {
     let prompt = build_startup_prompt(&submit_request_with(Path::new("/tmp/task"), "task_other"));
     assert_eq!(prompt, expected_bootstrap("task_other"));
-    assert_eq!(prompt.matches("task_other").count(), 2);
+    assert_eq!(prompt.matches("task_other").count(), 1);
 }
 
 #[test]
-fn startup_prompt_names_an_authorized_previous_task_after_the_bootstrap() {
+fn startup_prompt_never_adds_a_previous_task_continuation() {
     let dir = Path::new("/var/lib/myrlet/worker/tasks/task_new");
     let mut req = submit_request_with(dir, "task_new");
     let plain = build_startup_prompt(&req);
@@ -76,29 +69,21 @@ fn startup_prompt_names_an_authorized_previous_task_after_the_bootstrap() {
         task_dir: Some(PathBuf::from("/var/lib/myrlet/worker/tasks/task_old")),
     });
     let prompt = build_startup_prompt(&req);
-    assert!(
-        prompt.starts_with(&plain),
-        "the continuation block follows the unchanged bootstrap: {prompt}"
-    );
-    assert!(prompt.contains("This Task continues earlier work from Myrlet Task task_old."));
-    assert!(
-        prompt.contains("Its previous working directory is /var/lib/myrlet/worker/tasks/task_old.")
-    );
-    assert!(prompt.contains(
-        "This Task's ID and its `myrlet context` output supersede any earlier Session context."
-    ));
+    assert_eq!(prompt, plain);
+    assert!(!prompt.contains("task_old"));
+    assert!(!prompt.contains("previous working directory"));
+    assert!(!prompt.contains("continues earlier work"));
 
-    // A missing previous directory changes only the location sentence.
+    // A missing previous directory is equally absent from the bootstrap.
     req.previous_task = Some(myrlet_worker::PreviousTask {
         task_id: TaskId::new("task_gone"),
         task_dir: None,
     });
     let prompt = build_startup_prompt(&req);
-    assert!(prompt.contains("This Task continues earlier work from Myrlet Task task_gone."));
-    assert!(prompt.contains("Its previous working directory is no longer available."));
-    assert!(!prompt.contains("Its previous working directory is /"));
+    assert_eq!(prompt, plain);
+    assert!(!prompt.contains("task_gone"));
+    assert!(!prompt.contains("previous working directory"));
 
-    // No previous Task leaves the prompt byte-identical to the plain form.
     assert!(!plain.contains("This Task continues earlier work"));
     assert!(!plain.contains("supersede any earlier Session context"));
 }

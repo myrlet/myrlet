@@ -65,6 +65,13 @@ function scopePhrase(selection: PromptSelection): string {
   return `Worker “${selection.label}”`;
 }
 
+/** UI-only help for an empty scope; never stored, snapshotted, or sent as instructions. */
+function emptyScopeHint(selection: PromptSelection): string {
+  if (selection.kind === "hub") return "Set shared Myrlet usage and delivery guidance here.";
+  if (selection.kind === "space") return "Add project conventions here.";
+  return "Describe this Worker’s tools and environment.";
+}
+
 /** A blank or whitespace-only Prompt is rejected by the Hub; mirror it locally. */
 function validatePromptText(text: string): string | null {
   if (text.trim() === "") {
@@ -163,6 +170,15 @@ export function PromptPreview(props: PromptPreviewProps) {
           </span>
           <h3 className="prompts-preview-name mono">{selection.promptName}</h3>
           <div className="prompts-preview-meta-row">
+            {summary?.isDefault ? (
+              <span className="prompts-source-badge" data-source="default">
+                Myrlet default
+              </span>
+            ) : selection.kind === "hub" && summary ? (
+              <span className="prompts-source-badge" data-source="custom">
+                Customized
+              </span>
+            ) : null}
             {summary ? (
               <span className="prompts-preview-meta tabular">
                 {formatBytes(summary.byteLength)} · Updated{" "}
@@ -313,8 +329,7 @@ export function PromptPreview(props: PromptPreviewProps) {
               <Icon size={20} strokeWidth={1.5} aria-hidden="true" />
               <h3>No Prompt set</h3>
               <p>
-                {scopePhrase(selection)} has no Prompt. Tasks in this scope claim
-                without instructions from it.
+                {scopePhrase(selection)} is empty. {emptyScopeHint(selection)}
               </p>
               <button
                 type="button"

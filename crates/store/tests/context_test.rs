@@ -2,7 +2,7 @@
 
 use myrlet_protocol::{
     ClaimContextSnapshot, CreateSpaceRequest, DeletePromptResponse, PutPromptRequest, SpaceId,
-    TaskStatus, MAX_CONTEXT_BYTES,
+    TaskStatus, DEFAULT_HUB_PROMPT, MAX_CONTEXT_BYTES,
 };
 use myrlet_store::{HubStore, StoreError};
 
@@ -82,10 +82,79 @@ async fn prompt_list_is_metadata_only_while_reads_keep_the_body() {
     assert_eq!(list.prompts.len(), 1);
     assert_eq!(list.prompts[0].name, "myrlet");
     assert_eq!(list.prompts[0].byte_length, body.len() as u64);
+    assert!(!list.prompts[0].is_default);
     let serialized = serde_json::to_value(&list).unwrap();
     assert!(serialized["prompts"][0].get("text").is_none());
 
     assert_eq!(store.get_prompt("hub".into()).await.unwrap().text, body);
+}
+
+#[tokio::test]
+async fn a_fresh_file_seeds_the_editable_hub_default_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hub.sqlite");
+
+    {
+        let store = HubStore::open(&path).unwrap();
+        let seeded = store.get_prompt("hub".into()).await.unwrap();
+        assert_eq!(seeded.text, DEFAULT_HUB_PROMPT);
+        assert!(seeded.is_default);
+        let listed = store.list_prompts().await.unwrap();
+        assert_eq!(listed.prompts.len(), 1);
+        assert!(listed.prompts[0].is_default);
+
+        let edited = store
+            .put_prompt(
+                "hub".into(),
+                PutPromptRequest {
+                    text: "# Custom Hub\n\nKeep this text.\n".into(),
+                },
+                T0,
+            )
+            .await
+            .unwrap();
+        assert!(!edited.is_default);
+    }
+
+    {
+        let store = HubStore::open(&path).unwrap();
+        let preserved = store.get_prompt("hub".into()).await.unwrap();
+        assert_eq!(preserved.text, "# Custom Hub\n\nKeep this text.\n");
+        assert!(!preserved.is_default);
+        store.delete_prompt("hub".into()).await.unwrap();
+    }
+
+    {
+        let store = HubStore::open(&path).unwrap();
+        assert!(matches!(
+            store.get_prompt("hub".into()).await.unwrap_err(),
+            StoreError::NotFound
+        ));
+        assert!(store.list_prompts().await.unwrap().prompts.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_fresh_default_is_captured_once_and_edits_do_not_rewrite_a_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = HubStore::open(dir.path().join("hub.sqlite")).unwrap();
+    let (worker, _credential) = enrolled(&store).await;
+    let task_id = submit(&store, "default-context", definition("default")).await;
+    let (claimed, _) = store
+        .claim_task(worker.clone(), claim(&task_id), T0)
+        .await
+        .unwrap();
+    assert_eq!(
+        claimed.context.hub_prompt.as_deref(),
+        Some(DEFAULT_HUB_PROMPT)
+    );
+
+    put_prompt(&store, "hub", "# Edited after claim\n").await;
+    let (replay, _) = store
+        .claim_task(worker, claim(&task_id), T0 + 1)
+        .await
+        .unwrap();
+    assert_eq!(replay.context, claimed.context);
 }
 
 #[tokio::test]

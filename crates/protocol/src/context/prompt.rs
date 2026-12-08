@@ -9,6 +9,71 @@ pub const HUB_PROMPT_NAME: &str = "myrlet";
 /// Maximum UTF-8 size of one scoped Prompt.
 pub const MAX_PROMPT_TEXT_BYTES: usize = 64 * 1024;
 
+/// The editable Prompt seeded once into a fresh Hub installation.
+///
+/// This is ordinary Hub Prompt text after initialization. Operators may edit or delete it;
+/// the Hub does not treat it as a hidden fallback or restore it on later starts.
+pub const DEFAULT_HUB_PROMPT: &str = r#"# Myrlet Hub
+
+Use this Hub to execute the assigned Task and hand back an honest record of the work.
+
+## Progress
+
+You must report truthful Progress. After reading the Task Context, write an initial step snapshot
+before starting work, then update it whenever a step or estimate changes. A short Task may
+have one step. The Task section names the Task ID, Task directory, Progress file, and Result
+file; use those runtime facts rather than assuming paths.
+
+Write one complete UTF-8 JSON object to the Progress file. Each write replaces the whole
+report, so include every step that has not been removed. Use `{"progress":[]}` for an
+explicitly empty plan. Example:
+
+{"progress":[{"index":1,"title":"Build","status":"done","estimateMin":10,"startedAtMs":1000,"endedAtMs":4000},{"index":2,"title":"Test","status":"running","estimateMin":5},{"index":3,"title":"Review","status":"skipped","estimateMin":2}]}
+
+Each step requires `index` (a unique positive integer, stable across reports), `title` (a
+nonblank string), `status` (`pending`, `running`, `blocked`, `done`, or `skipped`), and
+`estimateMin` (a positive integer of at least 1). `estimateMin` estimates that step's
+duration; it is not a deadline or timestamp. Every step, including `pending` and `done`,
+must carry one. Optional `detail` is a string. `startedAtMs` and `endedAtMs` are actual
+observations in nonnegative Unix milliseconds: write them when the step actually starts and
+finishes, never estimate them, and never invent a completion time.
+
+After each complete write, sync it through the local Worker:
+
+  myrlet progress <task-id>
+
+This notification is best-effort. If the Worker is offline, its control socket is
+unavailable, or the command fails, continue your work normally. Do not stop, retry
+indefinitely, or treat Progress as failed; reconnect flushing and periodic polling recover
+the latest complete snapshot. A local sync receipt alone does not confirm Hub storage. An
+absent Progress report is an observation; it does not change Task state or imply execution
+failure.
+
+Create Progress and Result files with private mode 0600. For atomic replacement, create the
+temporary file with mode 0600 before writing and renaming it. Do not change the umask of
+unrelated workspace operations.
+
+## Delivery
+
+When useful, write the final Markdown Result to the Result file. Register a produced file as
+a Deliverable Artifact with:
+
+  myrlet attach <task-id> <path>
+
+Register an external URL as a Deliverable Link with:
+
+  myrlet link <task-id> <url> [--title <title>]
+
+Before exiting, run:
+
+  myrlet done <task-id>
+"#;
+
+/// Whether `text` is the shipped Hub Prompt for `id`.
+pub fn is_default_prompt(id: &str, text: &str) -> bool {
+    id == "hub" && text == DEFAULT_HUB_PROMPT
+}
+
 /// One Prompt scope. Its canonical ID is `hub`, `space:<spaceId>`, or `worker:<workerId>`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum PromptScope {
@@ -60,6 +125,8 @@ pub struct Prompt {
     pub id: String,
     pub name: String,
     pub text: String,
+    /// True only when this is the Hub scope and its text equals the shipped default.
+    pub is_default: bool,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
 }
@@ -72,6 +139,8 @@ pub struct PromptSummary {
     pub name: String,
     /// UTF-8 byte length of the current text.
     pub byte_length: u64,
+    /// True only when this is the Hub scope and its text equals the shipped default.
+    pub is_default: bool,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
 }
@@ -166,5 +235,25 @@ mod tests {
             validate_prompt_text(&large),
             Err(PromptValidationError::TooLarge { .. })
         ));
+    }
+
+    #[test]
+    fn shipped_hub_default_teaches_progress_and_delivery() {
+        validate_prompt_text(DEFAULT_HUB_PROMPT).expect("valid default");
+        for required in [
+            "You must report truthful Progress",
+            "initial step snapshot",
+            "myrlet progress <task-id>",
+            "myrlet attach <task-id> <path>",
+            "myrlet link <task-id>",
+            "myrlet done <task-id>",
+        ] {
+            assert!(DEFAULT_HUB_PROMPT.contains(required), "{required}");
+        }
+        assert!(!DEFAULT_HUB_PROMPT.contains("You may report Progress"));
+        assert!(!DEFAULT_HUB_PROMPT.contains("task_"));
+        assert!(is_default_prompt("hub", DEFAULT_HUB_PROMPT));
+        assert!(!is_default_prompt("space:general", DEFAULT_HUB_PROMPT));
+        assert!(!is_default_prompt("hub", "# Custom Hub\n"));
     }
 }

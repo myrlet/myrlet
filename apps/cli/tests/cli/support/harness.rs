@@ -193,6 +193,7 @@ pub(crate) fn router(hub: Hub) -> Router {
             get(|| async {
                 Json(json!({ "prompts": [{
                     "id": "hub", "name": "myrlet", "byteLength": 14,
+                    "isDefault": true,
                     "createdAtMs": 1, "updatedAtMs": 2
                 }] }))
             }),
@@ -202,6 +203,7 @@ pub(crate) fn router(hub: Hub) -> Router {
             get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
                 Json(json!({
                     "id": id, "name": "myrlet", "text": "Review safely.",
+                    "isDefault": true,
                     "createdAtMs": 1, "updatedAtMs": 2
                 }))
             })
@@ -210,6 +212,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                  Json(body): Json<Value>| async move {
                     Json(json!({
                         "id": id, "name": "myrlet", "text": body["text"],
+                        "isDefault": false,
                         "createdAtMs": 1, "updatedAtMs": 2
                     }))
                 },
