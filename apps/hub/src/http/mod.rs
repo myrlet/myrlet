@@ -359,15 +359,36 @@ pub(crate) struct Download {
 /// Run one large download under its own concurrency permit and the request timeout.
 ///
 /// Archive and Artifact responses may buffer up to the fixed 128 MiB bounds, so they use
-/// the smaller download pool instead of occupying the general command pool. Decompression,
-/// hashing, and file reads run outside the single-writer Store permit (see the Store
-/// facade); the 30 s bound covers response preparation. The permit is returned to the
-/// caller so it can live for the body's lifetime (see [`download_response`]) instead of
-/// bounding only preparation.
-pub(crate) async fn run_download<T>(
+/// the smaller download pool instead of occupying the general command pool. The 30 s bound
+/// covers **response preparation** (the Store load plus decompression, hashing, and file
+/// reads); it does not cover streaming the prepared body, which is bounded by holding the
+/// permit for the body's lifetime (see [`download_response`]).
+///
+/// The preparation future runs in its own task. If the timeout fires while a blocking
+/// Store read is still running, Tokio cannot cancel that closure, so the detached task
+/// keeps the permit until the work actually finishes; capacity is never released while
+/// timed-out work still consumes memory or CPU.
+pub(crate) async fn run_download<T, F>(
     state: HubState,
-    download: impl Future<Output = Result<T, ApiError>>,
-) -> Result<(T, tokio::sync::OwnedSemaphorePermit), ApiError> {
+    download: F,
+) -> Result<(T, tokio::sync::OwnedSemaphorePermit), ApiError>
+where
+    T: Send + 'static,
+    F: Future<Output = Result<T, ApiError>> + Send + 'static,
+{
+    run_download_with_limit(state, Duration::from_millis(REQUEST_TIMEOUT_MS), download).await
+}
+
+/// [`run_download`] with an explicit preparation bound, so tests need not wait 30 s.
+pub(crate) async fn run_download_with_limit<T, F>(
+    state: HubState,
+    timeout: Duration,
+    download: F,
+) -> Result<(T, tokio::sync::OwnedSemaphorePermit), ApiError>
+where
+    T: Send + 'static,
+    F: Future<Output = Result<T, ApiError>> + Send + 'static,
+{
     if state.is_shutting_down() {
         return Err(ApiError::service_unavailable());
     }
@@ -376,10 +397,16 @@ pub(crate) async fn run_download<T>(
         .clone()
         .try_acquire_owned()
         .map_err(|_| ApiError::service_unavailable())?;
-    let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
-    let outcome = tokio::time::timeout(timeout, download).await;
-    match outcome {
-        Ok(result) => Ok((result?, permit)),
+    // The task owns the permit. Dropping the JoinHandle on timeout does not stop the task,
+    // so a still-running blocking read continues to hold capacity until it exits.
+    let task = tokio::spawn(async move {
+        let result = download.await;
+        (result, permit)
+    });
+    match tokio::time::timeout(timeout, task).await {
+        Ok(Ok((Ok(value), permit))) => Ok((value, permit)),
+        Ok(Ok((Err(error), _permit))) => Err(error),
+        Ok(Err(_join_error)) => Err(ApiError::internal()),
         Err(_) => Err(ApiError::request_timeout()),
     }
 }

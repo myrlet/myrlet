@@ -200,3 +200,37 @@ async fn a_download_permit_is_held_until_its_body_is_dropped() {
         crate::state::MAX_CONCURRENT_DOWNLOADS
     );
 }
+
+/// A timed-out preparation keeps its download permit until the detached blocking work
+/// actually finishes; Tokio cannot cancel an already-running `spawn_blocking` closure.
+#[tokio::test]
+async fn a_timed_out_download_keeps_capacity_until_its_work_finishes() {
+    let state = state();
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let work_gate = gate.clone();
+    let result = run_download_with_limit(state.clone(), Duration::from_millis(10), async move {
+        work_gate.notified().await;
+        Ok::<_, ApiError>(())
+    })
+    .await;
+
+    assert!(matches!(
+        result,
+        Err(ref error) if error.status() == axum::http::StatusCode::REQUEST_TIMEOUT
+    ));
+    assert_eq!(
+        state.download_permits.available_permits(),
+        crate::state::MAX_CONCURRENT_DOWNLOADS - 1,
+        "the timed-out work still holds its permit"
+    );
+
+    gate.notify_one();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while state.download_permits.available_permits() != crate::state::MAX_CONCURRENT_DOWNLOADS {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "capacity was never released after the work finished"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}

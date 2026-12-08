@@ -11,8 +11,8 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use myrlet_protocol::{
-    HubWelcomePayload, TaskCancelPayload, WorkerHelloPayload, WorkerId, WorkerWireEnvelope,
-    WorkerWireKind, MAX_WS_FRAME_BYTES, WORKER_PROTOCOL_VERSION,
+    HubWelcomePayload, WorkerHelloPayload, WorkerId, WorkerWireEnvelope, WorkerWireKind,
+    MAX_WS_FRAME_BYTES, WORKER_PROTOCOL_VERSION,
 };
 use serde::Serialize;
 use tokio::sync::mpsc;
@@ -24,8 +24,10 @@ use crate::error::ApiError;
 use crate::state::{now_ms, HubState, LiveWorker, Outbound, CONNECTION_QUEUE};
 use crate::wakeup::spawn_wakeup;
 use myrlet_protocol::LEASE_TTL_MS;
+use replay::{replay_cancels, ReplayOutcome};
 
 mod frames;
+mod replay;
 
 const HANDSHAKE_TIMEOUT_MS: u64 = 10_000;
 
@@ -173,54 +175,35 @@ async fn run(state: HubState, worker_id: WorkerId, token: String, mut socket: We
         lease_ttl_ms: LEASE_TTL_MS,
     };
     if send_frame(&mut socket, WorkerWireKind::HubWelcome, &worker_id, welcome).await {
-        match replay_cancels(&state, &worker_id, retained_task_ids, &mut socket).await {
-            Ok(()) => {
+        match replay_cancels(
+            &state,
+            &worker_id,
+            &connection_id,
+            &rx,
+            retained_task_ids,
+            &mut socket,
+        )
+        .await
+        {
+            Ok(ReplayOutcome::Complete) => {
                 spawn_wakeup(&state);
                 lease_loop(&state, &worker_id, &connection_id, &mut socket, &mut rx).await;
             }
+            Ok(ReplayOutcome::Superseded) => {
+                // A newer session installed itself while this one replayed. It owns the
+                // Worker's current connection and will receive the durable cancellations.
+                tracing::debug!(%worker_id, "cancel replay stopped: connection superseded");
+            }
             Err(error) => {
-                // The cancellation replay never fit the socket: return so this session
-                // closes and the Worker retries, where `worker.hello` replays again.
+                // A Store read, socket write, or the replay bound failed. Close the session
+                // so the Worker reconnects and `worker.hello` retries the replay; never
+                // enter the lease loop with cancellations undelivered.
                 tracing::warn!(%error, %worker_id, "cancel replay failed; closing the session");
+                close(&mut socket, 1011, "cancel replay failed").await;
             }
         }
     }
     state.unregister_connection(&worker_id, &connection_id);
-}
-
-/// Replay one `task.cancel` for each retained Task whose cancellation is still unacknowledged.
-///
-/// Frames are written straight to the socket in store order: the outbound queue is not yet
-/// drained here, so queueing them would drop every replay past [`CONNECTION_QUEUE`].
-async fn replay_cancels(
-    state: &HubState,
-    worker_id: &WorkerId,
-    retained_task_ids: Vec<myrlet_protocol::TaskId>,
-    socket: &mut WebSocket,
-) -> Result<(), axum::Error> {
-    if retained_task_ids.is_empty() {
-        return Ok(());
-    }
-    let cancels = match state
-        .store
-        .unacknowledged_cancels(worker_id.clone(), retained_task_ids)
-        .await
-    {
-        Ok(cancels) => cancels,
-        Err(error) => {
-            tracing::warn!(%error, %worker_id, "could not replay pending cancels");
-            return Ok(());
-        }
-    };
-    for (task_id, reason) in cancels {
-        let payload = TaskCancelPayload { task_id, reason };
-        let Some(frame) = build_hub_frame(WorkerWireKind::TaskCancel, worker_id, now_ms(), payload)
-        else {
-            continue;
-        };
-        send_message(socket, Message::Text(frame)).await?;
-    }
-    Ok(())
 }
 
 async fn lease_loop(
@@ -392,7 +375,7 @@ mod tests {
     #[test]
     fn a_maximum_length_cancel_reason_fits_one_wss_frame() {
         let worker_id = WorkerId::new(WORKER);
-        let payload = TaskCancelPayload {
+        let payload = myrlet_protocol::TaskCancelPayload {
             task_id: myrlet_protocol::TaskId::new("task_1"),
             reason: Some("x".repeat(myrlet_protocol::MAX_CANCEL_REASON_BYTES)),
         };

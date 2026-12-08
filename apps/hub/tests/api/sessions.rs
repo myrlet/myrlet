@@ -115,3 +115,42 @@ async fn same_worker_recovers_claim_after_reconnect() {
     assert_eq!(replayed.0, 200, "{}", replayed.1);
     assert_eq!(replayed.1["task"]["executorKind"], "claude");
 }
+
+/// A pending-cancel Store read that fails must close the session instead of admitting it
+/// into the lease loop with cancellations undelivered.
+#[tokio::test]
+async fn a_replay_store_failure_closes_the_session() {
+    let hub = start().await;
+    let (worker_id, credential) = hub.pair().await;
+    hub.approve(&worker_id).await;
+    hub.state
+        .as_ref()
+        .expect("the test Hub state")
+        .store
+        .execute_test_sql("ALTER TABLE tasks RENAME TO tasks_unavailable".to_string())
+        .await
+        .expect("break the replay read");
+
+    let (mut socket, _) = hub
+        .connect_with_retained(&worker_id, &credential, vec!["task_pending".to_owned()])
+        .await;
+
+    assert!(
+        is_closed(&mut socket).await,
+        "a failed cancel replay must close the session, not enter the lease loop"
+    );
+    let worker = WorkerId::new(worker_id.clone());
+    let state = hub.state.as_ref().expect("the test Hub state");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while state.is_online(&worker) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "a session whose replay failed stayed online"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        state.current_connection(&worker).is_none(),
+        "the failed session must not remain the Worker's current connection"
+    );
+}
