@@ -1,6 +1,6 @@
 # 部署
 
-你可以从已发布的容器镜像部署 Myrlet，也可以从源码构建二进制。本指南涵盖 Hub 与 Worker 的启动、Worker 批准、TLS 和容器布局。首次从源码本地运行请参见[快速开始](getting-started.md)。备份、恢复和升级请参见[备份与恢复](backup-and-recovery.md)。
+读完本指南，你会有一个正在运行的 Hub，以及至少一个已登记、已批准并已连接的 Worker；你可以使用已发布镜像或源码构建。下面依次介绍数据根、原生启动、Worker 登记与批准、TLS 和容器布局。首次本地运行请从[快速开始](getting-started.md)开始；备份、恢复和升级见[备份与恢复](backup-and-recovery.md)。
 
 Myrlet 提供三个二进制——`hub`、`worker` 和 `myrlet`——或对应的已发布镜像（`ghcr.io/myrlet/{hub,worker,myrlet}`）。Hub 和一体化镜像从同一来源提供内置 Web UI。
 
@@ -10,10 +10,10 @@ Myrlet 提供三个二进制——`hub`、`worker` 和 `myrlet`——或对应�
 
 | 要查看 | 到哪里找 |
 | --- | --- |
-| Task、Activity、Progress 和最新 Result | Hub，位于 `hub/hub.sqlite` |
-| 原始 Harness stdout 和 stderr | 领取该 Task 的 Worker，位于 `worker/tasks/<taskId>/events.jsonl` 和 `stderr.log` |
+| 任务、Activity、Progress 和最新 Result | Hub，位于 `hub/hub.sqlite` |
+| 原始 Harness stdout 和 stderr | 领取该任务的 Worker，位于 `worker/tasks/<taskId>/events.jsonl` 和 `stderr.log` |
 
-Hub 保存解析后的 Activity，因此即使 Worker 本地的原始日志已被清理，工具调用仍然可读。Worker 会保留 Task 目录，至少直到 Hub 将该 Task 标记为已归档（首次观测到终态后 24 小时）并再经过 72 小时，且只有确认 Finish、没有待处理的 Deliverable 写入、暂存 Artifact 文件已删除并确认 stdout 归档后才删除。请按大约 96 小时加清扫间隔来规划；具体门禁由 [Worker Task 目录保留](../../architecture/storage.md#worker-task-directory-retention)定义。
+Hub 保存解析后的 Activity，因此即使 Worker 本地的原始日志已被清理，工具调用仍然可读。Worker 会保留任务目录，至少直到 Hub 将该任务标记为已归档（首次观测到终态后 24 小时）并再经过 72 小时，且只有确认 Finish、没有待处理的 Deliverable 写入、暂存 Artifact 文件已删除并确认 stdout 归档后才删除。请按大约 96 小时加清扫间隔来规划；具体门禁由 [Worker 任务目录保留](../../architecture/storage.md#worker-task-directory-retention)定义。
 
 ## 从源码构建
 
@@ -43,14 +43,14 @@ Hub 启动时没有 Admin 凭据；它不读取 `MYRLET_ADMIN_TOKEN`。Hub 在�
 Hub Local Root 是首个 Admin 的路径，也是恢复路径。它只对 Hub 主机上的操作系统管理员开放，通过本地套接字提供，绝不通过 HTTP：
 
 ```bash
-# On another trusted operator machine, set the Hub URL and the data root that will hold the
-# new credential, then start a Device Authorization login and note the Request ID:
-export MYRLET_HOME="$HOME/.local/share/myrlet"     # trusted operator path, not a Worker root
+# 在另一台可信操作者机器上，设置 Hub URL 以及将保存
+# 新凭据的数据根，然后启动 Device Authorization 登录并记下 Request ID：
+export MYRLET_HOME="$HOME/.local/share/myrlet"     # 可信操作者路径，不是 Worker 根
 export MYRLET_HUB_URL='https://hub.example.invalid'
 install -d -m 0700 "$MYRLET_HOME"
 myrlet login
 
-# On the Hub host, approve that request over Local Root:
+# 在 Hub 主机上，通过 Local Root 批准该请求：
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local
 ```
 
@@ -72,7 +72,7 @@ Hub 在其进程生命周期内持有 `hub/hub.lock`。同一个 `MYRLET_HOME` �
 
 ```bash
 export MYRLET_HUB_URL='https://hub.example.invalid'
-export MYRLET_HUB_CA_FILE='/etc/myrlet/hub-ca.pem'   # private CA only
+export MYRLET_HUB_CA_FILE='/etc/myrlet/hub-ca.pem'   # 仅私有 CA 需要
 myrlet --json enroll
 ```
 
@@ -150,14 +150,14 @@ sudo install -d -m 0700 -o 10001 -g 10001 /var/lib/myrlet
 对于仅 Hub 镜像，还要在 `hub/hub.yaml` 中设置 `bindAddr: 0.0.0.0:4140`；未挂载配置时，一体化入口会写入该默认值。一次只运行一个示例。
 
 ```bash
-# Hub only: API and, by default, the built-in Web UI on the same origin
+# 仅 Hub：API，以及默认在同一来源提供的内置 Web UI
 docker run --rm \
   -v /var/lib/myrlet:/var/lib/myrlet \
   -p 127.0.0.1:4140:4140 \
   ghcr.io/myrlet/hub:edge
 
-# All-in-one local/homelab: Hub, Web UI, and an auto-paired local Worker.
-# The shared data root needs the operator's explicit acknowledgement.
+# 一体化本地/家庭实验室：Hub、Web UI 和自动配对的本地 Worker。
+# 共享数据根需要操作者显式确认。
 docker run --rm \
   -e MYRLET_WORKER_EXECUTION_BOUNDARY=shared \
   -v /var/lib/myrlet:/var/lib/myrlet \
@@ -169,7 +169,7 @@ docker run --rm \
 
 一体化镜像总是让其 Hub 和本地 Worker 共用一个 `MYRLET_HOME`，因此除非服务环境恰好设置 `MYRLET_WORKER_EXECUTION_BOUNDARY=shared`，否则拒绝启动；该值从不使用默认值。在 Compose 文件中，把 `MYRLET_WORKER_EXECUTION_BOUNDARY: shared` 加入服务的 `environment:`。参见[安全运维 — 让 Hub 与 Worker 使用独立的数据根](security.md#让-hub-与-worker-使用独立的数据根)。
 
-一体化镜像不改变批准策略。其入口只批准自己登记的 Worker，并在每次重启时再次收敛；任何其他 Worker 仍受所配置的门禁约束。本地 Worker 运行 `slots: 2`，并使用单个 `process` Executor 展示第一个 Task。`process` Executor 仅用于测试、演示和自定义桥接：它不捕获 Activity，也没有 session。生产 Worker 在隔离的 VM 或容器中运行真实 Harness。
+一体化镜像不改变批准策略。其入口只批准自己登记的 Worker，并在每次重启时再次收敛；任何其他 Worker 仍受所配置的门禁约束。本地 Worker 运行 `slots: 2`，并使用单个 `process` Executor 展示第一个任务。`process` Executor 仅用于测试、演示和自定义桥接：它不捕获 Activity，也没有 session。生产 Worker 在隔离的 VM 或容器中运行真实 Harness。
 
 #### 一体化镜像的信任边界
 
@@ -203,7 +203,7 @@ printf '%s\n' "$code" | docker run --rm -i \
 unset code
 ```
 
-配对会把 `worker/credentials.json` 写到 `worker.yaml` 旁边。每次启动都复用该挂载，以保留 Worker 身份和 Task 记录。对于已配对的 Worker，跳过配对：
+配对会把 `worker/credentials.json` 写到 `worker.yaml` 旁边。每次启动都复用该挂载，以保留 Worker 身份和任务记录。对于已配对的 Worker，跳过配对：
 
 ```bash
 docker run --rm -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge check-config
@@ -211,7 +211,7 @@ docker run -d --name myrlet-worker --restart unless-stopped \
   -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge
 ```
 
-批准 `pair` 打印的 ID，并确认 `myrlet --json list workers` 显示它在线。对于真实 Harness，请按 [Harness 设置](harness-setup.md)所述，使可执行文件及其凭据在容器内可用，并准备其 Task 所需的任何仓库检出。
+批准 `pair` 打印的 ID，并确认 `myrlet --json list workers` 显示它在线。对于真实 Harness，请按 [Harness 设置](harness-setup.md)所述，使可执行文件及其凭据在容器内可用，并准备其任务所需的任何仓库检出。
 
 ### 就绪与健康
 

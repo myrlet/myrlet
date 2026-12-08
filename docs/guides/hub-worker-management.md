@@ -1,6 +1,6 @@
 # Hub and Worker Management
 
-This guide covers the Admin and Owner operations that keep a Myrlet fleet usable: pairing, approval, permission tiers, credential rotation, capability names, logical Spaces, and the scoped Markdown Prompts. Exact command syntax is in the [CLI reference](../../skills/myrlet/references/cli.md). Authority for each operation is owned by [Authorization](../architecture/authorization.md); the Space model by [Spaces](../architecture/spaces.md) and the Prompt model by [Scoped Prompts and Context](../architecture/context.md).
+By the end of this guide you will be able to pair and approve Workers, set permission tiers, rotate or revoke credentials, manage capability names, Spaces, and scoped Prompts, and validate `worker.yaml` scheduling changes. Exact command syntax is in the [CLI reference](../../skills/myrlet/references/cli.md). Authority for each operation is owned by [Authorization](../architecture/authorization.md); the Space model by [Spaces](../architecture/spaces.md) and the Prompt model by [Scoped Prompts and Context](../architecture/context.md).
 
 Most write operations require an Admin credential. Reads of Worker status, Spaces, and Prompts are available to Owner and Admin unless noted.
 

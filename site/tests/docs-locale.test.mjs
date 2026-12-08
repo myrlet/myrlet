@@ -36,15 +36,62 @@ for (const section of config.sections) {
   const name = section.locale || 'en';
   const meta = localeMeta(name);
   if (!locales.has(name)) {
-    locales.set(name, { ...meta, title: section.title, indexFile: section.indexFile, items: [] });
-  }
-  const locale = locales.get(name);
-  for (const file of section.order || []) {
-    locale.items.push({
-      file,
-      slug: file === section.indexFile ? 'index' : file.replace(/\.md$/i, '').replace(/\//g, '-'),
+    locales.set(name, {
+      ...meta,
+      title: section.title,
+      indexFile: section.indexFile,
+      items: [],
+      groups: [],
+      unpaired: new Set(),
+      reference: config.locales?.[name]?.reference || null,
     });
   }
+  const locale = locales.get(name);
+  const unpaired = new Set(section.unpaired || []);
+  const itemsByFile = new Map();
+  for (const file of section.order || []) {
+    const item = {
+      file,
+      slug: file === section.indexFile ? 'index' : file.replace(/\.md$/i, '').replace(/\//g, '-'),
+      unpaired: unpaired.has(file),
+    };
+    locale.items.push(item);
+    itemsByFile.set(file, item);
+    if (item.unpaired) locale.unpaired.add(item.slug);
+  }
+  const groups =
+    Array.isArray(section.groups) && section.groups.length > 0
+      ? section.groups
+      : [{ title: section.title, files: section.order || [] }];
+  for (const group of groups) {
+    locale.groups.push({
+      title: group.title,
+      items: group.files.map((file) => itemsByFile.get(file)),
+      links: Array.isArray(group.links) ? group.links : [],
+    });
+  }
+}
+
+function itemFor(locale, slug) {
+  return locale.items.find((item) => item.slug === slug);
+}
+
+// Relative clean URL from one generated page to another locale's guide page.
+function crossLocaleHref(fromLocale, fromSlug, toLocale, toSlug) {
+  const fromFile = pageFile(fromLocale, fromSlug);
+  const toFile = pageFile(toLocale, toSlug);
+  let rel = path.posix.relative(path.posix.dirname(fromFile), toFile).replace(/\.html$/, '');
+  if (rel === '') return './';
+  if (!rel.startsWith('.')) rel = `./${rel}`;
+  return rel;
+}
+
+function sectionBySlug(locale) {
+  const map = new Map();
+  for (const group of locale.groups) {
+    for (const item of group.items) map.set(item.slug, group.title);
+  }
+  return map;
 }
 
 function pageFile(locale, slug) {
@@ -90,23 +137,44 @@ try {
 }
 const skip = built ? false : 'site/docs has no generated pages; run `node site/build-docs.mjs` first';
 
-test('every locale publishes the same guide slugs and a start page', { skip }, async () => {
-  let reference = null;
+test('locales publish every paired guide and link declared English-only guides', { skip }, async () => {
+  const primaryName = locales.keys().next().value;
+  const primary = locales.get(primaryName);
+  const unpaired = primary.unpaired;
+  const paired = new Set(
+    primary.items.map((item) => item.slug).filter((slug) => !unpaired.has(slug))
+  );
   for (const locale of locales.values()) {
-    const slugs = new Set();
+    const slugs = new Set(locale.items.map((item) => item.slug));
     for (const item of locale.items) {
-      slugs.add(item.slug);
-      const file = pageFile(locale, item.slug);
-      assert.ok(await pageExists(file), `${locale.name}: missing generated page ${file}`);
+      assert.ok(
+        await pageExists(pageFile(locale, item.slug)),
+        `${locale.name}: missing generated page ${pageFile(locale, item.slug)}`
+      );
     }
     assert.ok(slugs.has('index'), `${locale.name}: no start page (indexFile missing)`);
-    if (!reference) reference = slugs;
-    else {
+    if (locale.name === primaryName) {
+      for (const slug of paired) assert.ok(slugs.has(slug), `${primaryName}: missing paired ${slug}`);
+    } else {
       assert.deepEqual(
         [...slugs].sort(),
-        [...reference].sort(),
-        `${locale.name}: guide slugs must mirror the default locale`
+        [...paired].sort(),
+        `${locale.name}: paired guide slugs must mirror ${primaryName}`
       );
+      for (const slug of unpaired) {
+        assert.ok(
+          !slugs.has(slug),
+          `${locale.name}: ${slug} is declared English-only but has a translated page`
+        );
+        assert.ok(
+          locale.groups.some((group) =>
+            group.links.some(
+              (link) => (link.locale || 'en') === primaryName && link.slug === slug
+            )
+          ),
+          `${locale.name}: navigation must link to English-only ${slug}`
+        );
+      }
     }
   }
 });
@@ -133,13 +201,18 @@ test('html lang, title suffix, and shared asset depth follow the locale', { skip
   }
 });
 
-test('each guide switches to its exact counterpart in every locale', { skip }, async () => {
+test('only genuine translation pairs show the language switch', { skip }, async () => {
   const byLang = new Map([...locales.values()].map((locale) => [locale.htmlLang, locale]));
   for (const locale of locales.values()) {
     for (const item of locale.items) {
       const file = pageFile(locale, item.slug);
       const html = await readPage(file);
       const links = languageLinks(html);
+      if (item.unpaired) {
+        assert.equal(links.length, 0, `${file}: English-only guide must not show a language switch`);
+        assert.doesNotMatch(html, /<nav class="lang-switch"/, `${file}: unexpected switch`);
+        continue;
+      }
       assert.equal(
         links.length,
         locales.size,
@@ -168,17 +241,168 @@ test('each guide switches to its exact counterpart in every locale', { skip }, a
   }
 });
 
-test('the sidebar lists exactly the locale guide order', { skip }, async () => {
+function decodeEntities(value) {
+  return value
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+function parseSidebar(html) {
+  const sidebar = html.match(/<aside class="docs-sidebar"[\s\S]*?<\/aside>/)?.[0] || '';
+  return [...sidebar.matchAll(
+    /<div class="side-group[^"]*"><div class="side-title">([^<]*)<\/div>([\s\S]*?)<\/div>/g
+  )].map((match) => ({
+    title: decodeEntities(match[1]),
+    hrefs: [...match[2].matchAll(/class="side-link[^"]*" href="([^"]*)"/g)].map(
+      (link) => decodeEntities(link[1])
+    ),
+  }));
+}
+
+test('the sidebar groups guides by audience and follows the configured order', { skip }, async () => {
   for (const locale of locales.values()) {
-    const html = await readPage(pageFile(locale, 'index'));
-    const sidebar = html.match(/<aside class="docs-sidebar"[\s\S]*?<\/aside>/)?.[0] || '';
-    const hrefs = [...sidebar.matchAll(/class="side-link[^"]*" href="([^"]*)"/g)].map(
-      (match) => match[1]
+    const groups = parseSidebar(await readPage(pageFile(locale, 'index')));
+    const expectedTitles = locale.groups.map((group) => group.title);
+    if (locale.reference) expectedTitles.push(locale.reference.title);
+    assert.deepEqual(
+      groups.map((group) => group.title),
+      expectedTitles,
+      `${locale.name}: wrong navigation areas`
     );
-    const expected = locale.items.map((item) => (item.slug === 'index' ? './' : `./${item.slug}`));
-    assert.deepEqual(hrefs, expected, `${locale.name}: sidebar order drifted from docs-config.json`);
-    assert.match(sidebar, new RegExp(`<div class="side-title">${locale.title}</div>`));
+    for (let index = 0; index < locale.groups.length; index += 1) {
+      const group = locale.groups[index];
+      const expected = group.items.map((item) =>
+        item.slug === 'index' ? './' : `./${item.slug}`
+      );
+      for (const link of group.links) {
+        const targetLocale = locales.get(link.locale || 'en');
+        const target = itemFor(targetLocale, link.slug);
+        assert.ok(target, `${locale.name}: cross-locale link targets missing ${link.slug}`);
+        expected.push(crossLocaleHref(locale, 'index', targetLocale, target.slug));
+      }
+      assert.deepEqual(
+        groups[index].hrefs,
+        expected,
+        `${locale.name}: group "${groups[index].title}" order drifted from docs-config.json`
+      );
+    }
+    if (locale.reference) {
+      const expected = locale.reference.links.map(
+        (link) => `${config.githubRepo}/${link.path}`
+      );
+      assert.deepEqual(
+        groups.at(-1).hrefs,
+        expected,
+        `${locale.name}: Technical Reference links drifted`
+      );
+    }
   }
+});
+
+test('both locales expose User & Operator, Agent, and Technical Reference areas', { skip }, async () => {
+  const expected = {
+    en: {
+      groups: ['User & Operator Guides', 'Agent Guides'],
+      reference: 'Technical Reference',
+    },
+    zh: {
+      groups: ['用户与运维指南', 'Agent 指南'],
+      reference: '技术参考',
+    },
+  };
+  for (const [name, locale] of locales) {
+    assert.deepEqual(
+      locale.groups.map((group) => group.title),
+      expected[name].groups,
+      `${name}: audience groups are not distinct`
+    );
+    assert.equal(locale.reference.title, expected[name].reference, `${name}: wrong reference title`);
+    const paths = locale.reference.links.map((link) => link.path);
+    for (const required of [
+      'docs/architecture/README.md',
+      'docs/architecture/hub-api.md',
+      'docs/architecture/worker-protocol.md',
+      'skills/myrlet/references/cli.md',
+      'skills/myrlet/SKILL.md',
+    ]) {
+      assert.ok(paths.includes(required), `${name}: Technical Reference lacks ${required}`);
+    }
+    const agentGroup = locale.groups.find((group) => /Agent/.test(group.title));
+    if (name === 'en') {
+      assert.ok(
+        agentGroup.items.some((item) => item.slug === 'worker-harness-execution'),
+        'en: Worker guide is not an Agent guide'
+      );
+    } else {
+      const link = agentGroup.links.find((entry) => entry.slug === 'worker-harness-execution');
+      assert.ok(link, 'zh: missing English-only Worker guide navigation entry');
+      assert.match(link.title, /英文/, 'zh: English-only entry must say 英文');
+      assert.equal(link.locale, 'en', 'zh: English-only entry must target the English original');
+    }
+  }
+  const enPaths = locales.get('en').reference.links.map((link) => link.path).sort();
+  const zhPaths = locales.get('zh').reference.links.map((link) => link.path).sort();
+  assert.deepEqual(zhPaths, enPaths, 'Technical Reference sources must match across locales');
+});
+
+test('Technical Reference points at existing authoritative sources without publishing them', { skip }, async () => {
+  const repoRoot = path.join(siteRoot, '..');
+  for (const locale of locales.values()) {
+    for (const link of locale.reference.links) {
+      const source = path.join(repoRoot, link.path);
+      assert.ok((await stat(source)).isFile(), `${locale.name}: missing source ${link.path}`);
+      assert.ok(!link.path.startsWith('docs/guides/'), `${locale.name}: ${link.path} is a guide, not a reference`);
+    }
+  }
+});
+
+test('the English-only Worker Harness guide is linked with 英文 and has no switch', { skip }, async () => {
+  const en = locales.get('en');
+  const zh = locales.get('zh');
+  const worker = itemFor(en, 'worker-harness-execution');
+  const ownerEn = itemFor(en, 'agent-integration');
+  const ownerZh = itemFor(zh, 'agent-integration');
+  assert.ok(worker && worker.unpaired, 'en: Worker guide must be declared English-only');
+  assert.ok(await pageExists(pageFile(en, worker.slug)), 'en: missing Worker guide page');
+  assert.ok(
+    !(await pageExists(pageFile(zh, worker.slug))),
+    'zh: must not publish a translated Worker Harness guide'
+  );
+  assert.ok(ownerZh, 'zh: the human-facing Owner Agent guide must remain translated');
+  assert.ok(await pageExists(pageFile(zh, ownerZh.slug)), 'zh: missing Owner Agent guide');
+
+  const workerHtml = await readPage(pageFile(en, worker.slug));
+  assert.match(workerHtml, /<h1 id="[^"]*">[^<]*Worker Harness/, 'en: Worker title is unclear');
+  assert.doesNotMatch(workerHtml, /<nav class="lang-switch"/, 'en: English-only guide must have no switch');
+  assert.ok(
+    workerHtml.includes('href="./agent-integration"'),
+    'en: Worker guide does not link to the Owner guide'
+  );
+
+  const zhIndex = await readPage(pageFile(zh, 'index'));
+  const sidebar = zhIndex.match(/<aside class="docs-sidebar"[\s\S]*?<\/aside>/)?.[0] || '';
+  assert.match(
+    sidebar,
+    /href="\.\.\/worker-harness-execution"[^>]*hreflang="en"[^>]*>[^<]*Worker Harness 执行（英文）/,
+    'zh: navigation must link to the English Worker guide and say 英文'
+  );
+
+  for (const slug of ['tasks', 'harness-setup', 'agent-integration']) {
+    const html = await readPage(pageFile(zh, slug));
+    assert.ok(
+      html.includes('../worker-harness-execution'),
+      `zh/${slug}: missing link to the English Worker guide`
+    );
+  }
+
+  const ownerHtml = await readPage(pageFile(en, ownerEn.slug));
+  assert.ok(
+    ownerHtml.includes('href="./worker-harness-execution"'),
+    'en: Owner guide does not link to the Worker Harness guide'
+  );
 });
 
 test('search indexes stay inside their own language', { skip }, async () => {
@@ -193,8 +417,13 @@ test('search indexes stay inside their own language', { skip }, async () => {
       expectedSlugs,
       `${indexFile}: search leaked pages from another locale`
     );
+    const sectionFor = sectionBySlug(locale);
     for (const page of index.pages) {
-      assert.equal(page.section, locale.title, `${indexFile}: wrong section for ${page.slug}`);
+      assert.equal(
+        page.section,
+        sectionFor.get(page.slug),
+        `${indexFile}: wrong section for ${page.slug}`
+      );
     }
     if (locale.name !== 'en') {
       const titled = index.pages.filter((page) => /[一-鿿]/.test(page.title));

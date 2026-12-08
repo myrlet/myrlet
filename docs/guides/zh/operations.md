@@ -1,6 +1,6 @@
 # 运维
 
-本指南涵盖已部署 Myrlet Hub 及其 Worker 的日常运维：健康检查、集群观察、日志位置、drain 和关闭，以及一线故障排查。底层状态模型由[架构契约](../../architecture/README.md)定义；确切命令由 [CLI 参考](../../../skills/myrlet/references/cli.md)定义。
+读完本指南，你将能够检查 Hub 与 Worker 是否健康、观察集群、找到日志与数据、安全地 drain 或停止 Worker，并诊断最常见的故障。底层状态模型由[架构契约](../../architecture/README.md)定义；完整命令由 [CLI 参考](../../../skills/myrlet/references/cli.md)定义。
 
 ## 健康与就绪
 
@@ -18,21 +18,21 @@ myrlet --json show worker:<worker-id>
 ## 观察集群
 
 ```bash
-# Read-only operational overview
+# 只读运维概览
 myrlet --json stats
 
-# Global observation
+# 全局观察
 myrlet --json list tasks --status queued
 myrlet --json show '<task-id>'
 myrlet --json eligibility '<task-id>'
 
-# Follow invalidations
+# 跟踪失效事件
 myrlet --json watch
 ```
 
-`stats` 报告在线/离线/待批准的 Worker 数量、各状态的 Task 数量，以及 queued 积压（`count`、`oldestQueuedForMs`、`dependencyReady`）。`dependencyReady` 只表示依赖条件；它忽略连接性、批准、Slot 和 capability，因此不是可领取性判定。
+`stats` 报告在线/离线/待批准的 Worker 数量、各状态的任务数量，以及 queued 积压（`count`、`oldestQueuedForMs`、`dependencyReady`）。`dependencyReady` 只表示依赖条件；它忽略连接性、批准、Slot 和 capability，因此不是可领取性判定。
 
-SSE 行是失效提示，不是权威状态。行动前重新读取 Snapshot 或 Task 详情。`410 CursorExpired` 表示请求的事件游标落在保留窗口之外；CLI 会重新读取 Snapshot 并从其 `eventCursor` 继续。内置 Web UI 渲染相同的只读集群与 Task 视图，用于可视化监控和 Admin 管理；Task 变更和飞行中的 `append` 仍保留在 `myrlet` 上。
+SSE 行是失效提示，不是权威状态。行动前重新读取 Snapshot 或任务详情。`410 CursorExpired` 表示请求的事件游标落在保留窗口之外；CLI 会重新读取 Snapshot 并从其 `eventCursor` 继续。内置 Web UI 渲染相同的只读集群与任务视图，用于可视化监控和 Admin 管理；任务变更和飞行中的 `append` 仍保留在 `myrlet` 上。
 
 ## 恢复 Admin 访问
 
@@ -51,7 +51,7 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 
 | 要检查 | 查看位置 |
 | --- | --- |
-| Task、Activity、Progress、最新 Result | `MYRLET_HOME` 下 Hub 的 `hub/hub.sqlite` |
+| 任务、Activity、Progress、最新 Result | `MYRLET_HOME` 下 Hub 的 `hub/hub.sqlite` |
 | Admin CLI 凭据和 Web token 验证器 | Hub 的 `hub/hub.sqlite`（`admin_credentials`、`hub_settings`）；明文只存在于操作者文件/浏览器中 |
 | 原始 Harness stdout/stderr | 领取的 Worker，`worker/tasks/<taskId>/events.jsonl` 和 `stderr.log` |
 | Worker 身份和凭据 | 领取的 Worker，`worker/credentials.json`（`0600`） |
@@ -61,7 +61,7 @@ Hub 和 Worker 把日志写入 `stdout`/`stderr`，交给 supervisor（`systemd`
 
 ## Drain 与关闭
 
-**Drain** 会让 Worker 退出轮转而无需停止它。向 Worker 进程发送 `SIGUSR1`。在 drain 状态下，Worker 忽略唤醒且不接受新 claim，但保留其 WSS 会话、心跳、取消处理和飞行中的 Task，直到它们完成。Drain 仅存在于内存中；重启会清除它。规则由 [Drain 模式](../../architecture/worker-protocol.md#drain-mode)定义。
+**Drain** 会让 Worker 退出轮转而无需停止它。向 Worker 进程发送 `SIGUSR1`。在 drain 状态下，Worker 忽略唤醒且不接受新 claim，但保留其 WSS 会话、心跳、取消处理和飞行中的任务，直到它们完成。Drain 仅存在于内存中；重启会清除它。规则由 [Drain 模式](../../architecture/worker-protocol.md#drain-mode)定义。
 
 **关闭**会停止进程。收到 `SIGTERM` 或 `SIGINT` 时，Hub 停止接受变更并最多用 `shutdownTimeoutMs` 排空飞行中的请求；Worker 关闭 WSS、停止接受 claim、最多用 `shutdownTimeoutMs` 排空活动工作、回收自己拥有的进程组，并在不伪造 `finished` 报告的情况下退出。当你只想停止接收新工作时，drain 是更温和的步骤。
 
@@ -71,8 +71,8 @@ Hub 和 Worker 把日志写入 `stdout`/`stderr`，交给 supervisor（`systemd`
 | --- | --- |
 | 刚配对的 Worker 从不领取工作 | 批准仍处于待处理状态。运行 `list workers`，然后 `approve worker:<id>`；用 `show policy` 确认门禁策略。 |
 | Worker 离线 | 检查 Worker 进程及其 Supervisor 日志。Hub 在缺失帧超过固定租约 TTL 后将 Worker 标记为离线；缺失心跳不能证明执行已停止。 |
-| Task 一直处于 `held` | `show <task-id>` 列出 `blockedBy`。完成前置条件或编辑依赖。取消前置条件不会释放依赖者。 |
-| Task 一直处于 `queued` | `eligibility <task-id>` 报告缺失的 capability、在线且符合条件的 Worker 数量，以及软偏好匹配情况。Slot 数量和 capability 是硬约束；偏好不是。 |
+| 任务一直处于 `held` | `show <task-id>` 列出 `blockedBy`。完成前置条件或编辑依赖。取消前置条件不会释放依赖者。 |
+| 任务一直处于 `queued` | `eligibility <task-id>` 报告缺失的 capability、在线且符合条件的 Worker 数量，以及软偏好匹配情况。Slot 数量和 capability 是硬约束；偏好不是。 |
 | 没有 Progress 或 Result | Hub Prompt 要求 Progress，并把 Result 视为可选，但两者都不是存活信号或成功/失败判定。检查 Worker 本地的 `stderr.log`、运行记录和 `activity <task-id>`。 |
 | Worker 报告出现 `409 StaleWrite` | Worker 使用了已被取代的连接 token。它会用当前 token 重新连接并重试；参见[当前连接](../../architecture/worker-protocol.md#current-connection)。 |
 | `409 StaleObservation` | Progress 或 Result 写入携带的 `observedAtMs` 比已存储值更旧。较新的值保留；Worker 推进其时间戳。 |
@@ -80,9 +80,9 @@ Hub 和 Worker 把日志写入 `stdout`/`stderr`，交给 supervisor（`systemd`
 | Hub 无法启动 | 另一个进程持有 `hub/hub.lock`。错误会指出其 PID。不要删除活动锁；停止另一个进程。 |
 | Worker 无法启动 | 另一个进程持有 `worker/worker.lock`，或 `MYRLET_HOME`/`worker.yaml` 未通过路径、符号链接或权限检查。Myrlet 会安全失败，而不是更改操作者文件。 |
 | `SECURITY ERROR: Co-located Hub detected` | Worker 的 `MYRLET_HOME` 也持有 Hub 状态。请在独立的数据根上运行 Worker，或设置 `MYRLET_WORKER_EXECUTION_BOUNDARY=shared` 接受共享主机风险；参见[安全运维 — 让 Hub 与 Worker 使用独立的数据根](security.md#让-hub-与-worker-使用独立的数据根)。 |
-| `403 NotTaskOwner` | Worker 不是该 Task 或某个祖先的有效 owner。取得所有权或以 Admin 身份操作；参见 [Task 所有权](../../architecture/authorization.md#task-ownership)。 |
-| `myrlet append` 返回 `unavailable` 或 `rejected` | 实时 `append` 只能到达活动的 `dispatched` Harness 执行，且其领取 Worker 仍持有原生 stdin 管道。Worker 重启后（`controlChannelLost`）或处理开始关闭后（`closing`），`append` 会被拒绝；检查 `show` / `activity`，并在需要时提交后续 Task。 |
+| `403 NotTaskOwner` | Worker 不是该任务或某个祖先的有效 owner。取得所有权或以 Admin 身份操作；参见 [任务所有权](../../architecture/authorization.md#task-ownership)。 |
+| `myrlet append` 返回 `unavailable` 或 `rejected` | 实时 `append` 只能到达活动的 `dispatched` Harness 执行，且其领取 Worker 仍持有原生 stdin 管道。Worker 重启后（`controlChannelLost`）或处理开始关闭后（`closing`），`append` 会被拒绝；检查 `show` / `activity`，并在需要时提交后续任务。 |
 
 ## 保持 Hub 与 Worker 一致
 
-预发布版本不提供混合版本的线上兼容性。请一起升级 Hub 与 Worker：停止 Worker、停止 Hub、备份状态、部署新二进制、先启动 Hub 再启动 Worker，并验证握手以及一个提交的 Task 达到 `finished`。参见[备份与恢复](backup-and-recovery.md)。
+预发布版本不提供混合版本的线上兼容性。请一起升级 Hub 与 Worker：停止 Worker、停止 Hub、备份状态、部署新二进制、先启动 Hub 再启动 Worker，并验证握手以及一个提交的任务达到 `finished`。参见[备份与恢复](backup-and-recovery.md)。

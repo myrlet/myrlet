@@ -1,8 +1,10 @@
 # Harness 设置
 
-**可选的操作指导，不属于 Worker Core 契约。** Myrlet 不安装、配置、更新或认证 Harness。用户及其 Agent 决定使用哪个可执行文件以及如何获取它。
+**可选的操作指导，不属于 Worker Core 契约。**
 
-当你希望某个 Harness 可供 Worker 使用时，请使用本清单。适配器契约和启动行为由 [Harness 集成](../../architecture/harness-integration.md)定义；`worker.yaml` 字段结构由 [`worker.yaml`](../../architecture/storage.md#workeryaml)定义。
+完成本清单后，Worker 能启动你选择的 Harness，`worker check-config` 通过，并且一次真实调用已经产生响应。Myrlet 不安装、配置、更新或认证 Harness；使用哪个可执行文件以及如何获取它，由你和你的 Agent 决定。
+
+适配器契约和启动行为由 [Harness 集成](../../architecture/harness-integration.md)定义；`worker.yaml` 字段结构由 [`worker.yaml`](../../architecture/storage.md#workeryaml)定义。
 
 ## Worker 需要什么
 
@@ -15,7 +17,7 @@
 
 只配置你打算使用的 Harness 类型。Worker 可以暴露受支持 Executor 类型的任意非空子集。第一个配置的 Executor 是默认值。
 
-Executor 还可以声明 `models`：一个参考性的原生 CLI 模型字符串列表，Task 提交者可以从中选择。该列表由操作者维护；Myrlet 从不探测、安装或验证它，未提供或为空时使用 Harness 默认值，Task 仍可请求任意值。参见 [`worker.yaml`](../../architecture/storage.md#workeryaml)。
+Executor 还可以声明 `models`：一个参考性的原生 CLI 模型字符串列表，任务提交者可以从中选择。该列表由操作者维护；Myrlet 从不探测、安装或验证它，未提供或为空时使用 Harness 默认值，任务仍可请求任意值。参见 [`worker.yaml`](../../architecture/storage.md#workeryaml)。
 
 示例 `worker.yaml`：
 
@@ -36,24 +38,9 @@ executors:
 
 ## Harness 在 Task 内做什么
 
-Worker 启动 Harness 后，Harness 通过 Worker 控制套接字上的执行本地 `myrlet` CLI 进行报告；它从不接收 Hub 凭据，也从不直接与 Hub 通信。每个 Task 开始时先运行一次 `myrlet context <task-id>`；其他每条命令都使用启动提示中的同一个 Task ID。确切标志和回复语义由 [CLI 参考](../../../skills/myrlet/references/cli.md)定义；报告契约由 [Harness 集成](../../architecture/harness-integration.md)定义。
+Worker 启动 Harness 后，Harness 只通过 Worker 控制套接字上的执行本地 `myrlet` CLI 与 Myrlet 通信。它从不接收 Hub 凭据，也从不直接与 Hub 通信。
 
-```bash
-myrlet context '<task-id>'                      # the complete Hub/Space/Worker/Task Context, read once
-myrlet progress '<task-id>'                     # after each complete progress.json write
-myrlet result '<task-id>'                       # reconcile the Hub Result copy now
-myrlet result '<task-id>' --check               # advisory Markdown feedback
-myrlet result '<task-id>' --status              # compare the local and Hub Result copies
-myrlet attach '<task-id>' ./dist/report.pdf
-myrlet link '<task-id>' https://example.com/report
-myrlet done '<task-id>'                         # signals work finished; requests Result reconciliation
-```
-
-- **Context** 是一次调用取得的完整 claim 捕获输入：`# Hub`、`# Space`、`# Worker` 和 `# Task` Markdown 小节，包含三个可复用 Prompt 文本、Task 的原始分配，以及路径等 Worker 所有的执行事实。它读取本地快照，在 Hub 不可达时也能工作，并且从不分页。参见[作用域 Prompt 与 Context — Context](../../architecture/context.md#context)。
-- **Progress** 是写入 `progress.json` 的一份完整 JSON 计划；Worker 验证它并同步最新快照。Progress 绝不改变 Task 状态。
-- **Result** 是写入 `result.md` 的最新 Markdown；Worker 是唯一读取并同步它的组件。`done` 表示 Harness 已完成工作并请求 Result 同步；只有在 Worker 观察到执行结束时才报告 Finish。缺少 `done` 不会阻塞 Finish。
-- **Deliverable** 是显式的：文件只有在 `attach` 后才成为 Artifact，URL 只有在 `link` 后才成为 Link。Worker 暂存文件并上传；Hub 在允许下载前验证长度和 SHA-256。由于每个 Task 都在自己的每 Task 目录中启动全新的原生 Session，请把具体结论和路径记录到 `result.md`，并用 `attach` 注册可复用文件，而不是依赖本地 Session 状态。
-- 本地回执和 Hub 确认是两个不同事实；打印出的本地回执不能证明 Hub 已存储该值。只有已确认的写入才会令 `hubConfirmed` 为 true。
+开始时运行一次 `myrlet context <task-id>`，之后所有报告都使用同一个任务 ID。强制的引导流程、三个作用域 Prompt、Progress 与 Result 报告、Deliverable 以及连续性规则由 [Worker Harness 执行（英文）](../worker-harness-execution.md)介绍；具体契约由 [Harness 集成](../../architecture/harness-integration.md)定义。
 
 ## 在 Worker 环境中运行
 
