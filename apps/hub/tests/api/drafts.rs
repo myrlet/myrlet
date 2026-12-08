@@ -9,7 +9,8 @@ async fn a_title_only_draft_is_visible_but_never_claimable() {
         .post_admin(
             "/v1/tasks/drafts",
             Some("draft-1"),
-            Some(&json!({ "title": "Center the empty canvas", "prompt": "" }).to_string()),
+            // Title-only capture: `prompt` is omitted entirely until the draft is edited.
+            Some(&json!({ "title": "Center the empty canvas" }).to_string()),
         )
         .await;
     assert_eq!(created.0, 201, "{}", created.1);
@@ -145,6 +146,9 @@ async fn a_repeat_trigger_creates_one_successor_and_replays_its_receipt() {
     assert_eq!(shown.1["task"]["status"], "draft");
     assert_eq!(shown.1["task"]["task"]["prompt"], "p");
     assert_eq!(shown.1["task"]["task"]["repeat"], true);
+    // The released draft was a root, so the successor is a new root.
+    assert_eq!(shown.1["task"]["rootTaskId"], successor);
+    assert_eq!(shown.1["task"]["depth"], 1);
     assert!(shown.1["task"]["claimedWorkerId"].is_null());
     assert!(shown.1["task"]["progress"].is_null());
 
@@ -224,6 +228,17 @@ async fn direct_submit_keeps_authorizing_execution() {
     assert_eq!(submitted.0, 201, "{}", submitted.1);
     assert_eq!(submitted.1["task"]["status"], "queued");
     assert_eq!(submitted.1["eligible"], true);
+
+    // Title-only capture is a draft behavior: ordinary submit still requires a prompt.
+    let missing_prompt = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("submit-title-only"),
+            Some(&json!({ "title": "Direct" }).to_string()),
+        )
+        .await;
+    assert_eq!(missing_prompt.0, 400, "{}", missing_prompt.1);
+
     let stats = hub.get_admin("/v1/stats").await;
     assert_eq!(stats.1["tasks"]["draft"], 0);
 }

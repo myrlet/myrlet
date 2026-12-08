@@ -213,12 +213,19 @@ fn create_successor_draft(
     let successor = successor_definition(definition);
     validate_draft_definition(&successor)?;
     let successor_id = generate_task_id();
+    // A root Task is its own tree root; a successor of a root is a new root, so it cannot
+    // inherit the released Task's ID. A child successor stays in the released Task's tree.
+    let (root_task_id, depth) = if released.parent_task_id.is_none() {
+        (successor_id.clone(), 1)
+    } else {
+        (released.root_task_id.clone(), released.depth)
+    };
     insert_task_with_status(
         tx,
         &NewTask {
             id: &successor_id,
-            root_task_id: &released.root_task_id,
-            depth: released.depth,
+            root_task_id: &root_task_id,
+            depth,
             owner_worker_id: released.owner_worker_id.as_ref(),
         },
         &successor,

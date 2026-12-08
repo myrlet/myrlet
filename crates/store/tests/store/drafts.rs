@@ -219,8 +219,10 @@ async fn a_repeat_trigger_creates_exactly_one_clean_successor_draft() {
     );
     // No runtime state is copied: identity and creation time are fresh.
     assert!(successor.task.source_task_id.is_none());
-    assert_eq!(successor.depth, created.depth);
-    assert_eq!(successor.root_task_id, created.root_task_id);
+    // The released draft is a root, so its successor starts its own tree.
+    assert_eq!(successor.depth, 1);
+    assert_eq!(successor.root_task_id, successor_id);
+    assert_eq!(successor.task.parent_task_id, None);
     assert!(successor.claimed_worker_id.is_none());
     assert!(successor.slot_id.is_none());
     assert!(successor.executor_kind.is_none());
@@ -243,6 +245,142 @@ async fn a_repeat_trigger_creates_exactly_one_clean_successor_draft() {
         .unwrap();
     let released = store.get_task(created.id).await.unwrap();
     assert_eq!(released.task.prompt, "carry this prompt");
+}
+
+#[tokio::test]
+async fn a_root_successor_becomes_its_own_tree_root() {
+    let store = HubStore::open_in_memory().unwrap();
+    let mut definition = complete_draft("root repeat");
+    definition.repeat = true;
+    let released = create_draft(&store, "draft", definition).await;
+    assert_eq!(released.depth, 1);
+    assert_eq!(released.root_task_id, released.id);
+
+    let successor_id = trigger(&store, "release", &released.id)
+        .await
+        .unwrap()
+        .next_draft_id
+        .expect("a successor draft");
+    let successor = store.get_task(successor_id.clone()).await.unwrap();
+    assert_eq!(successor.status, TaskStatus::Draft);
+    assert_eq!(
+        successor.depth, 1,
+        "the successor of a root is itself a root"
+    );
+    assert_eq!(
+        successor.root_task_id, successor_id,
+        "rootTaskId equals the successor's own ID"
+    );
+    assert_eq!(successor.task.parent_task_id, None);
+
+    // Descendants of the new root hang under the successor, not the released Task.
+    let mut descendant = complete_draft("descendant");
+    descendant.parent_task_id = Some(successor_id.clone());
+    let descendant = create_draft(&store, "descendant", descendant).await;
+    assert_eq!(descendant.root_task_id, successor_id);
+    assert_eq!(descendant.depth, 2);
+}
+
+#[tokio::test]
+async fn a_child_successor_stays_in_the_released_tasks_tree() {
+    let store = HubStore::open_in_memory().unwrap();
+    let parent = submit(&store, "parent", definition("parent")).await;
+    let mut definition = complete_draft("child repeat");
+    definition.parent_task_id = Some(parent.id.clone());
+    definition.repeat = true;
+    let released = create_draft(&store, "draft", definition).await;
+    assert_eq!(released.root_task_id, parent.id);
+    assert_eq!(released.depth, 2);
+
+    let successor_id = trigger(&store, "release", &released.id)
+        .await
+        .unwrap()
+        .next_draft_id
+        .expect("a successor draft");
+    let successor = store.get_task(successor_id).await.unwrap();
+    assert_eq!(
+        successor.root_task_id, parent.id,
+        "a child successor stays under the original tree root"
+    );
+    assert_eq!(successor.depth, released.depth);
+    assert_eq!(successor.task.parent_task_id, Some(parent.id));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_concurrent_distinct_trigger_keys_release_at_most_once() {
+    let store = HubStore::open_in_memory().unwrap();
+    let mut definition = complete_draft("concurrent repeat");
+    definition.repeat = true;
+    let created = create_draft(&store, "draft", definition).await;
+
+    // Two different keys are submitted concurrently; the single writer must let exactly one
+    // release the draft and create its one successor.
+    let (first, second) = tokio::join!(
+        trigger(&store, "release-A", &created.id),
+        trigger(&store, "release-B", &created.id),
+    );
+    let released = match (first, second) {
+        (Ok(response), Err(StoreError::InvalidTransition)) => response,
+        (Err(StoreError::InvalidTransition), Ok(response)) => response,
+        _ => panic!("exactly one concurrent trigger must release the draft"),
+    };
+    assert_eq!(released.status, TaskStatus::Queued);
+    let successor = released.next_draft_id.expect("exactly one successor");
+    assert_eq!(
+        store.get_task(successor).await.unwrap().status,
+        TaskStatus::Draft
+    );
+    assert_eq!(
+        total_tasks(&store).await,
+        2,
+        "one released Task and one successor, never a second copy"
+    );
+}
+
+#[tokio::test]
+async fn a_draft_blocked_by_a_finished_dependency_stays_draft_until_triggered() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let parent = submit(&store, "parent", definition("parent")).await;
+    let blocker = submit(&store, "blocker", child("blocker", &parent.id)).await;
+
+    let mut waiting = complete_draft("waiting");
+    waiting.parent_task_id = Some(parent.id.clone());
+    waiting.dependencies = vec![blocker.id.clone()];
+    let waiting = create_draft(&store, "draft", waiting).await;
+    assert_eq!(waiting.status, TaskStatus::Draft);
+
+    // Completing the dependency satisfies readiness, but readiness alone never releases a
+    // draft: it stays non-claimable until the explicit trigger.
+    store
+        .finish_coordination_task(
+            "finish-blocker".into(),
+            blocker.id.clone(),
+            finish_request(),
+            None,
+            T0,
+        )
+        .await
+        .unwrap();
+    let still_draft = store.get_task(waiting.id.clone()).await.unwrap();
+    assert_eq!(still_draft.status, TaskStatus::Draft);
+    assert!(
+        still_draft.blocked_by.is_empty(),
+        "the finished dependency no longer blocks"
+    );
+    let claimable = store
+        .claimable_for_worker(worker(), 10, HashSet::from([worker()]))
+        .await
+        .unwrap();
+    assert!(
+        !claimable.contains(&waiting.id),
+        "a draft is never claimable"
+    );
+
+    // The manual trigger applies readiness and releases it as queued.
+    let response = trigger(&store, "release", &waiting.id).await.unwrap();
+    assert_eq!(response.status, TaskStatus::Queued);
+    assert_eq!(response.next_draft_id, None);
 }
 
 #[tokio::test]

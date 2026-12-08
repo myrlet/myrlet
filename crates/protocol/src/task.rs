@@ -185,8 +185,9 @@ pub struct TaskDefinition {
     #[serde(default)]
     pub tags: Vec<String>,
     pub title: String,
-    /// May be the empty string while a `draft` has captured only its title; a released Task
-    /// requires a non-blank prompt.
+    /// May be omitted or the empty string while a `draft` has captured only its title; a
+    /// released Task requires a non-blank prompt.
+    #[serde(default)]
     pub prompt: String,
     pub input: Option<serde_json::Value>,
     pub expected_output: Option<serde_json::Value>,

@@ -57,7 +57,7 @@ The successor is a new Task. Its exact field treatment is:
 | `createdAtMs`, `updatedAtMs` | Fresh timestamps from the trigger transaction. |
 | `status` | `draft`. |
 | `ownerWorkerId` | Copied from the released draft. An Admin-created draft keeps `null`. |
-| `rootTaskId`, `depth` | Same values as the released draft; the successor is a sibling copy, not a child. |
+| `rootTaskId`, `depth` | A child successor keeps the released draft's `rootTaskId` and `depth`. A root successor is its own tree root, so its `rootTaskId` is the new ID and its `depth` is `1`. The successor is a sibling copy, not a child. |
 | `parentTaskId`, `sourceTaskId`, `dependencies` | Copied verbatim, preserving normal tree, sibling, and dependency validity. |
 | `spaceId` | Copied verbatim. |
 | `tags`, `title`, `prompt`, `input`, `expectedOutput`, `externalReferences`, `metadata` | Copied verbatim. |
