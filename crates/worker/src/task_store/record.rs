@@ -214,11 +214,6 @@ pub struct LocalTaskRecord {
     /// When the Worker observed local handling end (exit, group gone, or start failure),
     /// persisted so the run record's `endedAtMs` never reflects a later upload attempt.
     pub ended_at_ms: Option<i64>,
-    /// The native Session this execution restored, recorded before launch so concurrent
-    /// local admission to the same Session is refused until this execution is observed
-    /// ended. A fresh Session's actual ID arrives through the Activity run facts.
-    #[serde(default)]
-    pub native_session_id: Option<String>,
     /// Worker-clock deadline of the active bounded interactive wait (paused), persisted
     /// before the wait is exposed. A restart or Hub reconnect never extends it.
     #[serde(default)]
@@ -259,7 +254,6 @@ impl LocalTaskRecord {
             archived_at_ms: None,
             started_at_ms: None,
             ended_at_ms: None,
-            native_session_id: None,
             interactive_wait_deadline_ms: None,
         }
     }

@@ -51,7 +51,6 @@ pub(super) async fn run(
         events_path,
         start_offset,
         startup_prompt,
-        resume_thread,
         model,
         task_dir,
         runner,
@@ -80,7 +79,6 @@ pub(super) async fn run(
     if let Err(failure) = open_session(
         &mut driver,
         kind,
-        resume_thread.as_deref(),
         &task_dir,
         model.as_deref(),
         startup_prompt,
@@ -103,13 +101,12 @@ pub(super) async fn run(
 async fn open_session(
     driver: &mut Driver,
     kind: HarnessKind,
-    restore: Option<&str>,
     task_dir: &std::path::Path,
     model: Option<&str>,
     startup_prompt: String,
 ) -> Result<(), open::OpenFailure> {
     match kind {
-        HarnessKind::Codex => open::codex(driver, restore, task_dir, model).await?,
+        HarnessKind::Codex => open::codex(driver, task_dir, model).await?,
         // The run record's Session ID and model come from Pi's `get_state` reply.
         HarnessKind::Pi if !driver.write(&PiCodec::get_state()).await => {
             return Err(open::OpenFailure::Undelivered)
@@ -121,9 +118,6 @@ async fn open_session(
     if driver.stdin.is_none() {
         // A failed write closes the control channel: the prompt was never handed over.
         return Err(open::OpenFailure::Undelivered);
-    }
-    if kind == HarnessKind::Claude && restore.is_some() {
-        open::claude_restored(driver).await?;
     }
     Ok(())
 }
@@ -308,7 +302,6 @@ mod tests {
             events_path: dir.join("missing.jsonl"),
             start_offset: 0,
             startup_prompt: "go".into(),
-            resume_thread: None,
             model: None,
             task_dir: dir.clone(),
             runner,

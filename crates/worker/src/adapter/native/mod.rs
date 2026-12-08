@@ -45,9 +45,6 @@ pub struct NativeLaunch {
     /// Length of `events.jsonl` before the child started.
     pub start_offset: u64,
     pub startup_prompt: String,
-    /// The native Session being restored: Codex resumes it on open; Claude restores it
-    /// through its launch arguments and must report `system/init` before it counts as open.
-    pub resume_thread: Option<String>,
     pub model: Option<String>,
     pub task_dir: PathBuf,
     pub runner: ProcessRunner,
@@ -58,9 +55,9 @@ pub struct NativeLaunch {
 pub enum Opened {
     /// The Session is open and the startup prompt was handed over.
     Ready,
-    /// The Session never opened (no startup prompt was handed over, or a restored Claude
-    /// Session ended before starting). `terminated` reports whether the group was observed
-    /// gone, so the start-failure path is truthful.
+    /// The Session never opened (no startup prompt was handed over, or the Harness exited
+    /// before starting). `terminated` reports whether the group was observed gone, so the
+    /// start-failure path is truthful.
     Failed {
         diagnostic: String,
         terminated: bool,
@@ -76,6 +73,10 @@ struct ControlMsg {
 #[derive(Debug, Default)]
 pub struct Registry {
     live: Mutex<HashMap<ExecutionRef, mpsc::Sender<ControlMsg>>>,
+    /// The execution phase, recorded before the driver owns it. A control request can arrive
+    /// after the process group ended but before the driver deregisters, so the phase tells
+    /// the registry there is no live execution instead of reporting an unknown delivery.
+    phases: Mutex<HashMap<ExecutionRef, watch::Receiver<ExecutionPhase>>>,
     ended: Mutex<VecDeque<ExecutionRef>>,
 }
 
@@ -95,6 +96,7 @@ impl Registry {
         let (commands_tx, commands) = mpsc::channel(8);
         let execution_ref = launch.execution_ref.clone();
         lock(&self.live).insert(execution_ref.clone(), commands_tx);
+        lock(&self.phases).insert(execution_ref.clone(), launch.phase.clone());
         let registry = Arc::clone(self);
         tokio::spawn(async move {
             driver::run(launch, commands, opened_tx).await;
@@ -109,6 +111,21 @@ impl Registry {
         execution_ref: &ExecutionRef,
         request: &TaskControlPayload,
     ) -> ControlAnswer {
+        // The runner marks the phase ended before it reports the end of handling, so this
+        // answers `noLiveExecution` for the window before the driver deregisters instead of
+        // sending a request that can only time out as an unknown delivery.
+        let ended_phase = lock(&self.phases).get(execution_ref).is_some_and(|phase| {
+            matches!(
+                *phase.borrow(),
+                ExecutionPhase::Ended | ExecutionPhase::Unresolved
+            )
+        });
+        if ended_phase {
+            return ControlAnswer::bare(
+                ControlOutcome::Unavailable,
+                ControlReason::NoLiveExecution,
+            );
+        }
         let sender = lock(&self.live).get(execution_ref).cloned();
         let Some(sender) = sender else {
             let reason = if lock(&self.ended).contains(execution_ref) {
@@ -142,6 +159,7 @@ impl Registry {
 
     fn finished(&self, execution_ref: &ExecutionRef) {
         lock(&self.live).remove(execution_ref);
+        lock(&self.phases).remove(execution_ref);
         let mut ended = lock(&self.ended);
         if ended.len() >= ENDED_REMEMBERED {
             ended.pop_front();

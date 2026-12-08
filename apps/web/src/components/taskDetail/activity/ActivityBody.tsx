@@ -23,6 +23,8 @@ import {
   formatDuration,
   itemStatus,
   lineRange,
+  reasoningMeta,
+  reasoningSummary,
   safeHttpUrl,
   structuredInput,
 } from "../activityFacts";
@@ -107,21 +109,17 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
     }
     case "reasoning": {
       const data = dataAs<ReasoningData>(item.data);
+      const summary = reasoningSummary(data);
       return (
         <div className="activity-row-body">
-          <MetaLine
-            parts={[
-              activeStatusLabel(item),
-              formatDuration(data.durationMs),
-              data.estimatedTokens == null ? null : `~${data.estimatedTokens} tokens`,
-            ]}
-          />
-          {data.displaySummary == null ? (
+          <MetaLine parts={[activeStatusLabel(item), ...reasoningMeta(data)]} />
+          {summary === null ? (
             <p className="activity-io-missing">
-              No reasoning summary emitted by this Harness; raw thinking is preserved in the raw log archive.
+              No provider display summary was supplied for this reasoning block. Raw thinking
+              remains in the raw log archive.
             </p>
           ) : (
-            <p className="activity-reasoning-summary">{data.displaySummary}</p>
+            <p className="activity-reasoning-summary">{summary}</p>
           )}
         </div>
       );

@@ -147,7 +147,6 @@ pub(super) fn parse_submit(scanner: &mut Scanner) -> Result<TasksCommand, CliErr
                 },
                 execution: TaskExecution {
                     preferred_model: raw.single("--preferred-model")?,
-                    preferred_session_id: raw.single("--preferred-session-id")?,
                     timeout_seconds: raw.number::<u64>("--timeout-seconds")?,
                     parameters: serde_json::Map::new(),
                 },

@@ -5,7 +5,7 @@ description: Execute, submit, inspect, and coordinate Myrlet Hub Tasks through t
 
 # Myrlet Tasks
 
-Use the `myrlet` CLI (built on `myrlet-client`). Do not build another HTTP client, scheduler, or Worker loop. Every command is one English word with a typed target; a bare target is a Task ID. Myrlet is CLI-first: as the Owner Agent, you hold the user's ongoing conversation and decisions, delegate scoped work to remote Workers, and inspect results over `myrlet` (the Web UI is a read-only Task monitor and Admin console). Every claimed Task runs in a fresh native Session; there is no cross-Task native Session restore or execution Pause/Resume.
+Use the `myrlet` CLI (built on `myrlet-client`). Do not build another HTTP client, scheduler, or Worker loop. Every command is one English word with a typed target; a bare target is a Task ID. Myrlet is CLI-first: as the Owner Agent, you hold the user's ongoing conversation and decisions, delegate scoped work to remote Workers, and inspect results over `myrlet` (the Web UI is a read-only Task monitor and Admin console). Every claimed Harness-backed Task runs in a fresh native Session; there is no cross-Task native Session restore or execution Pause/Resume.
 
 - Exact command syntax and exit behavior: [CLI reference](references/cli.md).
 - Online background (not required for offline operation): [Architecture](https://github.com/myrlet/myrlet/blob/main/docs/architecture/README.md), [Task workflow](https://github.com/myrlet/myrlet/blob/main/docs/guides/tasks.md), and [Owner Agent integration](https://github.com/myrlet/myrlet/blob/main/docs/guides/agent-integration.md).

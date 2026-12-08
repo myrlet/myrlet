@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 
-use myrlet_protocol::{sha256_hex, AuthorizedSessionReuse, ExecutorKind, TaskId};
+use myrlet_protocol::{sha256_hex, ExecutorKind};
 
 use super::archive::ConfirmedArchive;
 use super::claim::ClaimFixture;
@@ -137,20 +137,6 @@ pub async fn start_with_claim_fixture(kind: ExecutorKind, fixture: ClaimFixture)
     launch(Options {
         executor_kind: Some(kind),
         claim_fixture: Some(fixture),
-        ..Options::default()
-    })
-    .await
-}
-
-/// Start a stub Hub whose committed claim resolves `claude` and carries an authorized
-/// `sessionReuse` for `session_id`.
-pub async fn start_with_claude_session_reuse(session_id: &str) -> StubHub {
-    launch(Options {
-        executor_kind: Some(ExecutorKind::Claude),
-        session_reuse: Some(AuthorizedSessionReuse {
-            session_id: session_id.to_owned(),
-            session_source_task_id: TaskId::new("task_source"),
-        }),
         ..Options::default()
     })
     .await

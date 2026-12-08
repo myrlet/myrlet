@@ -146,10 +146,10 @@ Credential: Admin.
     (
         "submit",
         "\
-myrlet submit [--idempotency-key <key>] --title <t> --prompt <p> [--parent-task-id <id>] [--source-task-id <id>] [--space <id>] [--depends-on <id>]... [--tag <tag>]... [--capability <name>]... [--input <json>] [--expected-output <json>] [--ref <string>]... [--preferred-worker-id <wkr_…>] [--preferred-role <role>] [--preferred-executor-kind claude|codex|pi|process] [--preferred-model <model>] [--preferred-session-id <id>] [--timeout-seconds <n>]
+myrlet submit [--idempotency-key <key>] --title <t> --prompt <p> [--parent-task-id <id>] [--source-task-id <id>] [--space <id>] [--depends-on <id>]... [--tag <tag>]... [--capability <name>]... [--input <json>] [--expected-output <json>] [--ref <string>]... [--preferred-worker-id <wkr_…>] [--preferred-role <role>] [--preferred-executor-kind claude|codex|pi|process] [--preferred-model <model>] [--timeout-seconds <n>]
 myrlet submit --file <def.json> [--idempotency-key <key>]
 
-Submit a Task inline or from a full TaskDefinition. --preferred-session-id is a best-effort native Session preference ([A-Za-z0-9_-], 1-128 bytes, not starting with -), authorized when the Task is claimed.
+Submit a Task inline or from a full TaskDefinition. Every claimed Harness-backed Task starts a fresh native Session in its own per-Task directory.
 Credential: Owner or Admin.
 ",
     ),
@@ -167,7 +167,7 @@ Credential: Owner or Admin.
         "\
 myrlet retry <task-id> [--idempotency-key <key>]
 
-Submit a new Task with the same definition (except preferredSessionId, cleared so the retry starts a fresh Session) and sourceTaskId = <task-id>; never cancels or replaces the source.
+Submit a new Task with the same definition and sourceTaskId = <task-id>; never cancels or replaces the source.
 Credential: Owner or Admin.
 ",
     ),

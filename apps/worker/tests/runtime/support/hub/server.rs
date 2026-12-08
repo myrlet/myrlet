@@ -13,9 +13,7 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::Mutex;
 
-use myrlet_protocol::{
-    ActivityItem, AuthorizedSessionReuse, ExecutorKind, ProgressFileDocument, RunRecord, TaskRecord,
-};
+use myrlet_protocol::{ActivityItem, ExecutorKind, ProgressFileDocument, RunRecord, TaskRecord};
 
 use super::archive::{archive_chunks, archive_finalize, ConfirmedArchive};
 use super::auth::initial_connection;
@@ -119,8 +117,6 @@ pub(super) struct HubState {
     pub(super) claim_fixture: Arc<Mutex<Option<ClaimFixture>>>,
     /// The Executor kind the Hub resolves for a claim.
     pub(super) executor_kind: ExecutorKind,
-    /// An authorized Session preference the claim reply carries, if any.
-    pub(super) session_reuse: Option<AuthorizedSessionReuse>,
     /// Return a server error for the first N Progress writes (a lost acknowledgement).
     pub(super) progress_failures: Arc<AtomicUsize>,
     /// Reject or ambiguously fail the Nth Activity request (1-based attempt index).
@@ -331,8 +327,6 @@ pub(super) struct Options {
     pub(super) claim_refused: bool,
     pub(super) finish_fails: bool,
     pub(super) executor_kind: Option<ExecutorKind>,
-    /// An authorized Session preference the claim reply carries, if any.
-    pub(super) session_reuse: Option<AuthorizedSessionReuse>,
     pub(super) progress_failures: usize,
     pub(super) activity_fail_at: Option<(usize, StatusCode)>,
     /// A Result the stub already holds, so a replay is answered as a duplicate.
@@ -381,7 +375,6 @@ pub(super) async fn launch(options: Options) -> StubHub {
         finish_fails: options.finish_fails,
         claim_fixture: Arc::new(Mutex::new(options.claim_fixture)),
         executor_kind: options.executor_kind.unwrap_or(ExecutorKind::Process),
-        session_reuse: options.session_reuse,
         progress_failures: Arc::new(AtomicUsize::new(options.progress_failures)),
         activity_fail_at: options.activity_fail_at,
         activity_attempts: Arc::new(AtomicUsize::new(0)),
