@@ -1,6 +1,6 @@
-//! Shared fixtures for the one Worker integration-test binary: a stub Hub, a disposable
-//! home, process probes, and the runtime boot/stop lifecycle. A helper a given topic module
-//! does not touch is still part of the shared fixture surface rather than dead code.
+//! Shared fixtures for the Worker integration-test binaries: a stub Hub, a disposable home,
+//! process probes, and the runtime boot/stop lifecycle. A helper a given topic module does
+//! not touch is still part of the shared fixture surface rather than dead code.
 //!
 //! The surface is re-exported flat, so topic modules keep using `support::<helper>` no
 //! matter which stub-Hub, Worker, process, or claim fixture owns it.
@@ -24,11 +24,6 @@ pub use worker::*;
 pub const WORKER_ID: &str = "wkr_000000000000";
 pub const CREDENTIAL: &str = "test-worker-credential";
 pub const CONNECTION_ID: &str = "conn_stub";
-
-/// Serialize tests that raise the process-wide `SIGUSR1` drain signal with tests that must
-/// not observe it. `SIGUSR1` reaches every Worker in this test binary, so a drain test must
-/// not run beside a test that expects to claim after a Task finishes.
-pub static DRAIN_SIGNAL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The Hub's shared request-body bound echoed by the stub, so an oversized Activity upload
 /// is rejected with `413` exactly as the real Hub would reject it.

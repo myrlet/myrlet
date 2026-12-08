@@ -106,9 +106,6 @@ fn stdin_records(task_dir: &Path) -> Vec<String> {
 /// Session and receives its bootstrap exactly once.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_linked_task_still_starts_a_fresh_session_with_one_bootstrap() {
-    // The drain tests raise the process-wide SIGUSR1 signal; taking the same lock keeps
-    // this Worker out of drain mode while it claims its second Task.
-    let _drain = support::DRAIN_SIGNAL_LOCK.lock().await;
     let mut hub = support::start_with_claim_fixture(
         ExecutorKind::Claude,
         ClaimFixture {

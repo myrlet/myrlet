@@ -1,9 +1,8 @@
 //! Drain mode driven through the real `SIGUSR1` path: the processor keeps its session but
 //! stops taking new work, and an in-flight claim keeps its recovery behavior.
 //!
-//! `SIGUSR1` is process-wide, so these tests take turns on one shared lock and raise it only
-//! after their own session is established. Tests that expect to claim after a Task finishes
-//! take the same lock so a drain signal cannot reach their Worker.
+//! `SIGUSR1` is process-wide, so these tests live in their own test binary (no other Worker
+//! runs in the same process) and take turns on one static lock inside it.
 #![cfg(unix)]
 
 use crate::support;
@@ -12,8 +11,8 @@ use std::time::Duration;
 
 use support::{eventually, Report};
 
-/// Serialize the process-wide signal across tests in this binary.
-use support::DRAIN_SIGNAL_LOCK as DRAIN_TEST_LOCK;
+/// Serialize the process-wide signal across the tests in this binary.
+static DRAIN_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Raise the drain signal and give the signal watcher a chance to observe it.
 async fn enter_drain() {

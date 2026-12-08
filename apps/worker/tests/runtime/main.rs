@@ -12,7 +12,6 @@ mod worker_config_reload;
 mod worker_control;
 mod worker_daemon;
 mod worker_deliverable_commands;
-mod worker_drain;
 mod worker_fresh_session;
 mod worker_progress;
 mod worker_recovery;
