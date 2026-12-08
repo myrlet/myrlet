@@ -157,7 +157,25 @@ async fn run_hub<W: Write>(
         }
         Command::Tasks(command) => tasks::coordinate(client, command, json, stdout).await,
         Command::Stats => setup::stats(client, json, stdout).await,
-        Command::Watch { cursor, limit } => watch::watch(client, cursor, limit, json, stdout).await,
+        Command::Watch {
+            cursor,
+            limit,
+            targets,
+            timeout_seconds,
+        } => {
+            watch::watch(
+                client,
+                watch::Request {
+                    cursor,
+                    limit,
+                    targets,
+                    timeout_seconds,
+                },
+                json,
+                stdout,
+            )
+            .await
+        }
         _ => Err(CliError::Runtime(
             "internal error: command was not dispatched over the Hub".into(),
         )),
@@ -303,6 +321,7 @@ mod tests {
         match runtime_idempotent(error, "fixed-key-1") {
             CliError::Runtime(message) => message,
             CliError::Usage(message) => panic!("unexpected usage error: {message}"),
+            CliError::Timeout => panic!("unexpected timeout"),
         }
     }
 

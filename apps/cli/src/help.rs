@@ -40,7 +40,7 @@ TASK COORDINATION
   resume      Continue a paused Task in the same live Session with a new turn
   append      Hand a follow-up (or --steer) message to the live execution
   control     Live control status: condition, wait remaining, queued/held messages
-  watch       Follow the Hub Snapshot and event stream
+  watch       Follow the Hub event stream, or wait for named Tasks to finish
   stats       Read-only Hub operations overview
 
 EXECUTION (no Hub credential; Worker control socket)
@@ -265,8 +265,12 @@ Credential: Owner or Admin; the claiming Worker for its own Task.
         "watch",
         "\
 myrlet watch [--cursor <seq>] [--limit <n>]
+myrlet watch <task-id>... [--timeout <seconds>]
 
-Follow the Hub Snapshot and event stream until --limit is reached or the process is stopped.
+Without targets, follow the Hub Snapshot and event stream until --limit is reached or the process is stopped.
+With one or more bare Task IDs, wait until ANY named Task is finished or cancelled. A target
+already terminal at startup returns immediately. --timeout (1..86400 seconds) bounds the whole
+wait, including reads and reconnects; reaching it exits 8. A missing or forbidden target is fatal.
 Credential: Owner or Admin.
 ",
     ),
