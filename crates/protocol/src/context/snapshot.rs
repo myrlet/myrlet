@@ -78,11 +78,8 @@ impl TaskContext {
         progress_file: String,
         result_file: String,
     ) -> Self {
-        let runtime_facts = super::render::task_runtime_facts(
-            &task_directory,
-            &progress_file,
-            &result_file,
-        );
+        let runtime_facts =
+            super::render::task_runtime_facts(&task_directory, &progress_file, &result_file);
         Self {
             hub: ContextSection::new(PromptScope::Hub, snapshot.hub_prompt.clone()),
             space: ContextSection::new(
