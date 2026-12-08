@@ -45,19 +45,13 @@ async fn next_report(hub: &mut support::StubHub, step: &str) -> Report {
 /// stays queued. Model that instead of assuming the first hint is accepted.
 async fn wait_for_claim(hub: &mut support::StubHub, task: &str) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    let mut reconnects = 0;
     loop {
-        // The real Hub answers every reconnect with a fresh welcome. Without this the
-        // Worker would wait for a welcome forever and could never claim again.
-        if hub.welcome_reconnect().await {
-            reconnects += 1;
-        }
         hub.send_frame(support::wakeup_frame(task));
         let rehint = tokio::time::Instant::now() + Duration::from_millis(250);
         loop {
             let now = tokio::time::Instant::now();
             if now >= deadline {
-                panic!("timed out waiting for the claim for {task} ({reconnects} reconnect(s))");
+                panic!("timed out waiting for the claim for {task}");
             }
             let wait = rehint.min(deadline).saturating_duration_since(now);
             match tokio::time::timeout(wait, hub.next_report()).await {
@@ -112,6 +106,9 @@ fn stdin_records(task_dir: &Path) -> Vec<String> {
 /// Session and receives its bootstrap exactly once.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_linked_task_still_starts_a_fresh_session_with_one_bootstrap() {
+    // The drain tests raise the process-wide SIGUSR1 signal; taking the same lock keeps
+    // this Worker out of drain mode while it claims its second Task.
+    let _drain = support::DRAIN_SIGNAL_LOCK.lock().await;
     let mut hub = support::start_with_claim_fixture(
         ExecutorKind::Claude,
         ClaimFixture {

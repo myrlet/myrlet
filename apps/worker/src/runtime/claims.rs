@@ -36,44 +36,22 @@ impl RuntimeCore {
         // A draining Worker takes no new work: the wakeup hint reserves nothing, so
         // ignoring it simply lets another eligible Worker claim the Task.
         if self.shutting_down.load(Ordering::SeqCst) || self.session.is_draining() {
-            eprintln!("[myrlet-diag] wakeup {} ignored: draining", wakeup.task_id);
             return Ok(());
         }
         if self.session.connection_id().is_none() {
-            eprintln!(
-                "[myrlet-diag] wakeup {} ignored: no connection",
-                wakeup.task_id
-            );
             return Ok(());
         }
         // The coordinator's pending claim already covers the "request outstanding" case.
         if self.session.has_pending_claim() {
-            eprintln!(
-                "[myrlet-diag] wakeup {} ignored: pending claim",
-                wakeup.task_id
-            );
             return Ok(());
         }
         // A Task already registered is never claimed again (a replayed hint).
         if self.store.get(&wakeup.task_id).is_some() {
-            eprintln!(
-                "[myrlet-diag] wakeup {} ignored: registered",
-                wakeup.task_id
-            );
             return Ok(());
         }
         let Some((slot_id, adapters)) = self.select_slot() else {
-            eprintln!(
-                "[myrlet-diag] wakeup {} ignored: no free slot, occupied={:?}",
-                wakeup.task_id,
-                self.store.occupied_slots()
-            );
             return Ok(());
         };
-        eprintln!(
-            "[myrlet-diag] wakeup {} claiming slot {}",
-            wakeup.task_id, slot_id
-        );
         self.session.install(PendingClaim::new(
             ClaimTaskRequest {
                 task_id: wakeup.task_id,

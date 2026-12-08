@@ -25,6 +25,11 @@ pub const WORKER_ID: &str = "wkr_000000000000";
 pub const CREDENTIAL: &str = "test-worker-credential";
 pub const CONNECTION_ID: &str = "conn_stub";
 
+/// Serialize tests that raise the process-wide `SIGUSR1` drain signal with tests that must
+/// not observe it. `SIGUSR1` reaches every Worker in this test binary, so a drain test must
+/// not run beside a test that expects to claim after a Task finishes.
+pub static DRAIN_SIGNAL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The Hub's shared request-body bound echoed by the stub, so an oversized Activity upload
 /// is rejected with `413` exactly as the real Hub would reject it.
 pub const MAX_BODY_BYTES: usize = myrlet_protocol::MAX_REQUEST_BODY_BYTES;
