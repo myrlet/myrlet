@@ -16,6 +16,7 @@ use crate::CliError;
 mod admin;
 mod auth;
 mod credential;
+mod download;
 mod local;
 mod prompts;
 mod setup;
@@ -118,6 +119,7 @@ async fn run_hub<W: Write>(
             setup::capabilities_list(client, json, stdout).await
         }
         Command::Show(ShowCommand::Task { id }) => tasks::show(client, id, json, stdout).await,
+        Command::Download(command) => download::execute(client, command, json, stdout).await,
         Command::Show(ShowCommand::Worker { id }) => workers::show(client, id, json, stdout).await,
         Command::Show(ShowCommand::Space { id }) => spaces::show(client, id, json, stdout).await,
         Command::Show(ShowCommand::Prompt { id }) => prompts::show(client, id, json, stdout).await,

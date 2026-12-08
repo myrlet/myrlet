@@ -5,6 +5,7 @@
 mod all_in_one;
 
 mod dispatch;
+mod download;
 mod e2e_process;
 mod fixtures;
 mod harness;

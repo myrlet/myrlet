@@ -8,6 +8,7 @@ use crate::support::*;
 const COMMANDS: &[&str] = &[
     "list",
     "show",
+    "download",
     "create",
     "update",
     "delete",

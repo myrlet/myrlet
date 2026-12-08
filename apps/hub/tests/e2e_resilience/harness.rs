@@ -120,6 +120,18 @@ impl Cli<'_> {
         );
         serde_json::from_slice(&output.stdout).expect("cli stdout is json")
     }
+
+    /// Run a subcommand without asserting success, returning its complete output.
+    pub(crate) fn try_run(&self, args: &[&str]) -> std::process::Output {
+        Command::new(self.bin)
+            .args(args)
+            .env("MYRLET_HOME", self.home)
+            .env("MYRLET_HUB_URL", self.hub_url)
+            .env("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN)
+            .stdin(Stdio::null())
+            .output()
+            .expect("run myrlet cli")
+    }
 }
 
 /// Run a foreground `worker` subcommand, asserting a clean exit.

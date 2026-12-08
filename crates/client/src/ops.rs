@@ -10,6 +10,7 @@ use myrlet_protocol::{
     TriggerTaskRequest, TriggerTaskResponse, SNAPSHOT_SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
+use tokio::io::AsyncWriteExt;
 
 use crate::error::ClientError;
 use crate::stream::EventStream;
@@ -196,6 +197,69 @@ impl Client {
             return Err(invalid_segment());
         }
         decode_direct(&self.get(&format!("/v1/tasks/{id}")).await?)
+    }
+
+    /// Stream one confirmed Artifact's exact bytes
+    /// (`GET /v1/tasks/{id}/deliverable/artifacts/{artifactId}`).
+    ///
+    /// The caller reads the confirmed metadata and full-Task visibility before calling;
+    /// the Hub still enforces the same read authorization. The response is written as it
+    /// arrives, so a caller can verify and publish a complete file without buffering the
+    /// whole Artifact in memory.
+    pub async fn download_artifact<W>(
+        &self,
+        id: &TaskId,
+        artifact_id: &str,
+        writer: &mut W,
+    ) -> Result<u64, ClientError>
+    where
+        W: tokio::io::AsyncWrite + Unpin,
+    {
+        if !id.is_valid_segment() || !myrlet_protocol::is_deliverable_id(artifact_id) {
+            return Err(invalid_segment());
+        }
+        let url = format!(
+            "{}/v1/tasks/{id}/deliverable/artifacts/{artifact_id}",
+            self.base_url
+        );
+        let mut response = self
+            .http
+            .get(&url)
+            .bearer_auth(&self.bearer)
+            .send()
+            .await
+            .map_err(|error| ClientError::Transport(error.to_string()))?;
+        let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            let body = response
+                .bytes()
+                .await
+                .map_err(|error| ClientError::Transport(error.to_string()))?
+                .to_vec();
+            return Err(ClientError::from_http_response(status, &body));
+        }
+        let mut written = 0u64;
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|error| ClientError::Transport(error.to_string()))?
+        {
+            if written + chunk.len() as u64 > myrlet_protocol::MAX_ARTIFACT_BYTES {
+                return Err(ClientError::Decode(
+                    "Artifact download exceeds the maximum Artifact size".to_string(),
+                ));
+            }
+            writer
+                .write_all(&chunk)
+                .await
+                .map_err(|error| ClientError::Transport(error.to_string()))?;
+            written += chunk.len() as u64;
+        }
+        writer
+            .flush()
+            .await
+            .map_err(|error| ClientError::Transport(error.to_string()))?;
+        Ok(written)
     }
 
     /// Read bounded ancestors or descendants (`GET /v1/tasks/{id}/tree`).
