@@ -18,8 +18,7 @@ use myrlet_protocol::{
     AppendDelivery, ControlOperation, TaskControlPayload, TaskDefinition, TaskId,
 };
 use myrlet_worker::{
-    ExecutorAdapter, HandlingEnded, HarnessCliAdapter, HarnessKind, NativeSessionStart,
-    SubmitRequest,
+    ExecutorAdapter, HandlingEnded, HarnessCliAdapter, HarnessKind, SubmitRequest,
 };
 use tokio::sync::mpsc;
 
@@ -66,8 +65,6 @@ async fn smoke(kind: HarnessKind) {
                 startup_prompt: PROMPT.to_owned(),
                 hub_url: None,
                 hub_ca_file: None,
-                native_session: NativeSessionStart::Fresh,
-                previous_task: None,
             },
             on_exit,
         )

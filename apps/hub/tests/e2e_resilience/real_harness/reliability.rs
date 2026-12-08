@@ -19,7 +19,7 @@ fn group(env: &RealEnv, id: &str) -> libc::pid_t {
 /// Worker SIGKILL during an active tool call; restart ends the execution and converges one
 /// Finish with the stdout bytes and Activity/Usage replayed exactly once.
 async fn worker_killed_running(kind: &'static str) {
-    let mut env = RealEnv::start(kind, 1, "").await;
+    let mut env = RealEnv::start(kind, 1).await;
     let id = env.submit("Kill running", TICKS, &["--timeout-seconds", TIMEOUT]);
     env.wait_file_lines(&id, "ticks.txt", 3, LONG);
     let pgid = group(&env, &id);
@@ -66,7 +66,7 @@ per_harness!(worker_killed_running);
 
 /// Worker SIGKILL while paused: restart ends it and control is unavailable.
 async fn worker_killed_paused(kind: &'static str) {
-    let mut env = RealEnv::start(kind, 1, "").await;
+    let mut env = RealEnv::start(kind, 1).await;
     let id = env.submit("Kill paused", TICKS, &["--timeout-seconds", TIMEOUT]);
     env.wait_file_lines(&id, "ticks.txt", 2, LONG);
     let pause = env.control(&["pause", &id]);
@@ -108,7 +108,7 @@ per_harness!(worker_killed_paused);
 /// Hub restart while paused: control is unavailable while offline and works again after the
 /// Worker reconnects; the wait deadline is not extended.
 async fn hub_restart_paused(kind: &'static str) {
-    let mut env = RealEnv::start(kind, 1, "").await;
+    let mut env = RealEnv::start(kind, 1).await;
     let id = env.submit("Hub restart", TICKS, &["--timeout-seconds", TIMEOUT]);
     env.wait_file_lines(&id, "ticks.txt", 2, LONG);
     let pause = env.control(&["pause", &id]);
@@ -149,7 +149,7 @@ per_harness!(hub_restart_paused);
 /// Pause racing Cancel, then a Cancel issued as the final turn settles: one terminal
 /// outcome, the group is gone and the Slot is released for the next Task.
 async fn cancel_races(kind: &'static str) {
-    let env = RealEnv::start(kind, 1, "").await;
+    let env = RealEnv::start(kind, 1).await;
     let id = env.submit("Cancel race", TICKS, &["--timeout-seconds", TIMEOUT]);
     env.wait_file_lines(&id, "ticks.txt", 2, LONG);
     let pgid = group(&env, &id);
@@ -216,7 +216,7 @@ per_harness!(cancel_races);
 async fn background_child(kind: &'static str) {
     // Anchored, so only the `sleep` itself matches (never a shell whose text names it).
     const CHILD: &str = "^sleep 377$";
-    let env = RealEnv::start(kind, 1, "").await;
+    let env = RealEnv::start(kind, 1).await;
     let id = env.submit(
         "Background",
         "Run exactly this shell command with your shell tool: (sleep 377; echo late > late.txt) > \
@@ -274,7 +274,7 @@ fn group_id(pid: &str) -> String {
 /// never applies control for a Task it does not hold, and the original Worker converges
 /// once it is the current connection again.
 async fn superseded_connection(kind: &'static str) {
-    let env = RealEnv::start(kind, 1, "").await;
+    let env = RealEnv::start(kind, 1).await;
     let id = env.submit("Fencing", TICKS, &["--timeout-seconds", TIMEOUT]);
     env.wait_file_lines(&id, "ticks.txt", 2, LONG);
     let clone = env.dir.path().join("clone-home");

@@ -37,7 +37,6 @@ pub(super) const SUBMIT: &[FlagDef] = &[
     flag("--preferred-role"),
     flag("--preferred-executor-kind"),
     flag("--preferred-model"),
-    flag("--preferred-session-id"),
     flag("--timeout-seconds"),
 ];
 

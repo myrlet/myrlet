@@ -45,9 +45,6 @@ pub struct NativeLaunch {
     /// Length of `events.jsonl` before the child started.
     pub start_offset: u64,
     pub startup_prompt: String,
-    /// The native Session being restored: Codex resumes it on open; Claude restores it
-    /// through its launch arguments and must report `system/init` before it counts as open.
-    pub resume_thread: Option<String>,
     pub model: Option<String>,
     pub task_dir: PathBuf,
     pub runner: ProcessRunner,
@@ -58,9 +55,9 @@ pub struct NativeLaunch {
 pub enum Opened {
     /// The Session is open and the startup prompt was handed over.
     Ready,
-    /// The Session never opened (no startup prompt was handed over, or a restored Claude
-    /// Session ended before starting). `terminated` reports whether the group was observed
-    /// gone, so the start-failure path is truthful.
+    /// The Session never opened (no startup prompt was handed over, or the Harness exited
+    /// before starting). `terminated` reports whether the group was observed gone, so the
+    /// start-failure path is truthful.
     Failed {
         diagnostic: String,
         terminated: bool,
