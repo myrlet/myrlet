@@ -18,13 +18,19 @@
 import { describe, expect, it } from "vitest";
 
 import type {
+  ActivityKind,
+  CancelState,
   CancelTaskRequest,
+  ExecutorKind,
   GlobalSnapshot,
   HubEventEnvelope,
   HubEventKind,
+  PermissionTier,
   SnapshotTaskSummary,
   TaskReadResponse,
   TaskRecord,
+  TaskStatus,
+  WorkerApprovalStatus,
   WorkerInventory,
 } from "../api/types";
 
@@ -94,6 +100,66 @@ function keysOf(value: object): string[] {
   return Object.keys(value).sort();
 }
 
+/**
+ * Exhaustive literal unions that cross the wire. `Record<Union, true>` fails typecheck when
+ * the union gains or loses a member, so the Web contract cannot silently accept a Rust
+ * enum value it does not model. Fixture values are asserted against these sets below.
+ */
+const TASK_STATUSES: Record<TaskStatus, true> = {
+  held: true,
+  queued: true,
+  dispatched: true,
+  finished: true,
+  cancelled: true,
+};
+
+const CANCEL_STATES: Record<CancelState, true> = {
+  confirmed: true,
+  failed: true,
+  uncertain: true,
+  unsupported: true,
+};
+
+const EXECUTOR_KINDS: Record<ExecutorKind, true> = {
+  claude: true,
+  codex: true,
+  pi: true,
+  process: true,
+};
+
+const WORKER_APPROVALS: Record<WorkerApprovalStatus, true> = {
+  pending: true,
+  approved: true,
+  revoked: true,
+};
+
+const PERMISSION_TIERS: Record<PermissionTier, true> = {
+  worker: true,
+  owner: true,
+};
+
+const ACTIVITY_KINDS: Record<ActivityKind, true> = {
+  lifecycle: true,
+  message: true,
+  reasoning: true,
+  command: true,
+  fileRead: true,
+  fileChange: true,
+  toolCall: true,
+  backgroundTask: true,
+  notification: true,
+  error: true,
+  unknown: true,
+};
+
+function expectLiteral<T extends string>(
+  values: Record<T, true>,
+  value: string,
+  label: string,
+): void {
+  expect(Object.keys(values), `${label} ${value}`).toContain(value);
+}
+
 describe("protocol fixtures match the Web wire interfaces", () => {
   it("TaskRecord carries the lifecycle stamps and execution preference", () => {
     expect(keysOf(taskRecord)).toEqual([
@@ -152,6 +218,32 @@ describe("protocol fixtures match the Web wire interfaces", () => {
     expect(taskRecord.terminalAtMs).not.toBeNull();
     expect(taskRecord.archivedAtMs).not.toBeNull();
     expect(taskRecord.task.execution.preferredSessionId).toBeTruthy();
+  });
+
+  it("fixture literal values stay inside the Web wire unions", () => {
+    expectLiteral(TASK_STATUSES, taskRecord.status, "TaskRecord.status");
+    if (taskRecord.executorKind !== null) {
+      expectLiteral(EXECUTOR_KINDS, taskRecord.executorKind, "TaskRecord.executorKind");
+    }
+    if (taskRecord.cancelState !== null) {
+      expectLiteral(CANCEL_STATES, taskRecord.cancelState, "TaskRecord.cancelState");
+    }
+    expectLiteral(TASK_STATUSES, snapshotTaskSummary.status, "SnapshotTaskSummary.status");
+    if (snapshotTaskSummary.cancelState !== null) {
+      expectLiteral(
+        CANCEL_STATES,
+        snapshotTaskSummary.cancelState,
+        "SnapshotTaskSummary.cancelState",
+      );
+    }
+    const worker = snapshot.workers[0];
+    expectLiteral(WORKER_APPROVALS, worker.approval, "SnapshotWorker.approval");
+    expectLiteral(PERMISSION_TIERS, worker.permissionTier, "SnapshotWorker.permissionTier");
+    for (const executor of worker.inventory!.executors) {
+      expectLiteral(EXECUTOR_KINDS, executor.kind, "ExecutorInventory.kind");
+    }
+    // The Activity timeline's closed kind set is part of the same wire contract.
+    expect(Object.keys(ACTIVITY_KINDS)).toHaveLength(11);
   });
 
   it("SnapshotTaskSummary has no lifecycle stamp the Snapshot does not carry", () => {

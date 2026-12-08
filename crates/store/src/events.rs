@@ -7,6 +7,37 @@ use myrlet_protocol::HubEventEnvelope;
 
 use crate::error::StoreError;
 
+/// Every event kind the store can emit, each named through its owning constant.
+///
+/// The shared Web fixture and `crates/store/tests/event_kinds_test.rs` compare their
+/// coverage against this list. Add a new emitted kind here and in the fixture in the same
+/// change; the constants (not a second string literal) remain the canonical definition.
+pub const EMITTED_EVENT_KINDS: &[&str] = &[
+    crate::activity::EVENT_ACTIVITY,
+    crate::activity::EVENT_DELIVERABLE,
+    crate::tasks::EVENT_TASK_CREATED,
+    crate::tasks::EVENT_TASK_QUEUED,
+    crate::tasks::EVENT_TASK_UPDATED,
+    crate::tasks::EVENT_TASK_DISPATCHED,
+    crate::tasks::EVENT_TASK_FINISHED,
+    crate::tasks::EVENT_TASK_CANCELLED,
+    crate::tasks::EVENT_TASK_OWNER_CHANGED,
+    crate::progress::EVENT_PROGRESS,
+    crate::workers::EVENT_WORKER_PAIRED,
+    crate::workers::EVENT_WORKER_ROTATED,
+    crate::workers::EVENT_WORKER_REVOKED,
+    crate::workers::EVENT_WORKER_APPROVED,
+    crate::workers::EVENT_WORKER_UPDATED,
+    crate::workers::EVENT_WORKER_INVENTORY_REPORTED,
+    crate::space::EVENT_SPACE_CHANGED,
+    crate::settings::EVENT_SECURITY_TRUST_UPDATED,
+    crate::archive::EVENT_ARCHIVE,
+    crate::reports::EVENT_CANCEL_REPORTED,
+    crate::admin::EVENT_ADMIN_CREDENTIAL_REVOKED,
+    crate::admin::EVENT_ADMIN_WEB_TOKEN_CHANGED,
+    crate::capability::EVENT_CAPABILITY_CHANGED,
+];
+
 /// Append one event inside the caller's transaction and return its committed envelope.
 pub fn insert_event(
     tx: &Transaction<'_>,
