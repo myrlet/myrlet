@@ -1,12 +1,48 @@
 {
   "githubRepo": "https://github.com/myrlet/myrlet/blob/main",
   "siteOrigin": "https://myrlet.fabian4.site",
+  "locales": {
+    "en": {
+      "htmlLang": "en",
+      "output": "",
+      "languageName": "English",
+      "docsLabel": "Docs",
+      "titleSuffix": "Myrlet Docs"
+    },
+    "zh": {
+      "htmlLang": "zh-CN",
+      "output": "zh",
+      "languageName": "简体中文",
+      "docsLabel": "文档",
+      "titleSuffix": "Myrlet 文档"
+    }
+  },
   "sections": [
     {
       "title": "Guides",
       "dir": "docs/guides",
       "recursive": true,
       "indexFile": "getting-started.md",
+      "locale": "en",
+      "exclude": ["zh"],
+      "order": [
+        "getting-started.md",
+        "deployment.md",
+        "hub-worker-management.md",
+        "harness-setup.md",
+        "tasks.md",
+        "agent-integration.md",
+        "operations.md",
+        "backup-and-recovery.md",
+        "security.md"
+      ]
+    },
+    {
+      "title": "指南",
+      "dir": "docs/guides/zh",
+      "recursive": true,
+      "indexFile": "getting-started.md",
+      "locale": "zh",
       "order": [
         "getting-started.md",
         "deployment.md",

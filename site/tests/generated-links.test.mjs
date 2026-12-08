@@ -74,11 +74,21 @@ async function resolveTarget(pageFile, rawPath) {
   return { target, info };
 }
 
+// Generated pages live at site/docs/*.html and site/docs/<locale>/*.html.
+async function collectHtml(dir, prefix = '') {
+  const pages = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) pages.push(...(await collectHtml(full, rel)));
+    else if (entry.name.endsWith('.html')) pages.push(rel);
+  }
+  return pages.sort();
+}
+
 let pages = [];
 try {
-  pages = (await readdir(docsRoot))
-    .filter((name) => name.endsWith('.html'))
-    .sort();
+  pages = await collectHtml(docsRoot);
 } catch {
   pages = [];
 }

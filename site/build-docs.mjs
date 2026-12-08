@@ -18,6 +18,95 @@ const config = JSON.parse(
 );
 
 /*
+ * Locale configuration is explicit. Each section names one locale, and the
+ * recursive English section excludes the `zh` directory so the two languages
+ * never blend into a single sidebar or search index.
+ */
+const localeConfigs = config.locales || {};
+
+const CHROME = {
+  en: {
+    langSwitchLabel: 'Language',
+    search: 'Search',
+    searchAria: 'Search documentation',
+    searchPlaceholder: 'Search the guides…',
+    searchHint: 'Use ↑ ↓ to move, Enter to open, Esc to close.',
+    searchResults: 'Search results',
+    navAria: 'Documentation navigation',
+    onThisPage: 'On this page',
+    singleSection: 'Single-section guide',
+    pagerAria: 'Pagination',
+    previous: 'Previous',
+    next: 'Next',
+    copyMarkdown: 'Copy Markdown',
+    copied: 'Copied',
+    copyFailed: 'Copy failed',
+    copy: 'Copy',
+    source: 'Source',
+    home: 'Home',
+    brandHome: 'Myrlet home',
+    colorTheme: 'Color theme',
+    themeSystem: 'Follow the system color theme',
+    themeLight: 'Use the light color theme',
+    themeDark: 'Use the dark color theme',
+    themeSystemTitle: 'System',
+    themeLightTitle: 'Light',
+    themeDarkTitle: 'Dark',
+    searchLoading: 'Loading index…',
+    searchEmpty: 'Type to search the guides and their commands.',
+    searchNoMatches: 'No matches for “{query}”.',
+  },
+  zh: {
+    langSwitchLabel: '语言',
+    search: '搜索',
+    searchAria: '搜索文档',
+    searchPlaceholder: '搜索指南…',
+    searchHint: '使用 ↑ ↓ 移动，Enter 打开，Esc 关闭。',
+    searchResults: '搜索结果',
+    navAria: '文档导航',
+    onThisPage: '本页内容',
+    singleSection: '单节指南',
+    pagerAria: '分页',
+    previous: '上一篇',
+    next: '下一篇',
+    copyMarkdown: '复制 Markdown',
+    copied: '已复制',
+    copyFailed: '复制失败',
+    copy: '复制',
+    source: '源码',
+    home: '首页',
+    brandHome: 'Myrlet 首页',
+    colorTheme: '配色主题',
+    themeSystem: '跟随系统配色主题',
+    themeLight: '使用浅色主题',
+    themeDark: '使用深色主题',
+    themeSystemTitle: '跟随系统',
+    themeLightTitle: '浅色',
+    themeDarkTitle: '深色',
+    searchLoading: '正在加载索引…',
+    searchEmpty: '输入关键字以搜索指南及其中的命令。',
+    searchNoMatches: '未找到“{query}”的匹配项。',
+  },
+};
+
+function localeInfo(name) {
+  const raw = localeConfigs[name] || {};
+  const normalized = name === 'en' ? '' : name;
+  return {
+    name,
+    htmlLang: raw.htmlLang || (name === 'zh' ? 'zh-CN' : name),
+    output:
+      typeof raw.output === 'string'
+        ? raw.output.replace(/^\/+|\/+$/g, '')
+        : normalized,
+    languageName: raw.languageName || (name === 'zh' ? '简体中文' : 'English'),
+    docsLabel: raw.docsLabel || (name === 'zh' ? '文档' : 'Docs'),
+    titleSuffix: raw.titleSuffix || (name === 'zh' ? 'Myrlet 文档' : 'Myrlet Docs'),
+    chrome: CHROME[name] || CHROME.en,
+  };
+}
+
+/*
  * Inline the ant mark once per page as an SVG symbol. The path inherits
  * `currentColor`, so switching themes recolors it without a second request
  * and without the invisible-logo flash caused by swapped background images.
@@ -59,17 +148,19 @@ const themeInitScript = `  <script>
     })();
   </script>`;
 
-const themeSegmentHtml = `        <div class="theme-segment" role="group" aria-label="Color theme">
-          <button type="button" class="theme-segment-btn" data-theme-choice="system" aria-label="Follow the system color theme" title="System" aria-pressed="true">
+function themeSegmentHtml(chrome) {
+  return `        <div class="theme-segment" role="group" aria-label="${escapeHtml(chrome.colorTheme)}">
+          <button type="button" class="theme-segment-btn" data-theme-choice="system" aria-label="${escapeHtml(chrome.themeSystem)}" title="${escapeHtml(chrome.themeSystemTitle)}" aria-pressed="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
           </button>
-          <button type="button" class="theme-segment-btn" data-theme-choice="light" aria-label="Use the light color theme" title="Light" aria-pressed="false">
+          <button type="button" class="theme-segment-btn" data-theme-choice="light" aria-label="${escapeHtml(chrome.themeLight)}" title="${escapeHtml(chrome.themeLightTitle)}" aria-pressed="false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           </button>
-          <button type="button" class="theme-segment-btn" data-theme-choice="dark" aria-label="Use the dark color theme" title="Dark" aria-pressed="false">
+          <button type="button" class="theme-segment-btn" data-theme-choice="dark" aria-label="${escapeHtml(chrome.themeDark)}" title="${escapeHtml(chrome.themeDarkTitle)}" aria-pressed="false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           </button>
         </div>`;
+}
 
 const themeControllerScript = `  <script>
     (() => {
@@ -145,12 +236,14 @@ function unescapeHtml(str) {
     .replace(/&amp;/g, '&');
 }
 
+// Unicode-aware heading slugger. It keeps the historical ASCII output identical
+// while preserving CJK letters, so Chinese headings get stable, linkable ids.
 function slugify(text) {
   return text
     .toLowerCase()
     .replace(/<[^>]+>/g, '')
     .replace(/[`*_~]/g, '')
-    .replace(/[^a-z0-9\s-]/g, '')
+    .replace(/[^\p{L}\p{N}\s-]/gu, '')
     .trim()
     .replace(/\s+/g, '-');
 }
@@ -192,7 +285,6 @@ function githubSlugify(text) {
 // Heading ids exactly as renderBlocks assigns them, for anchor validation.
 function headingIds(rawMd, slugFn = slugify) {
   const lines = stripFrontmatter(rawMd).replace(/\r\n/g, '\n').split('\n');
-  const used = new Map();
   const ids = new Set();
   let inFence = false;
   for (const line of lines) {
@@ -204,9 +296,13 @@ function headingIds(rawMd, slugFn = slugify) {
     const match = line.match(/^(#{1,4})\s+(.+)$/);
     if (!match) continue;
     const base = slugFn(match[2].trim());
-    const count = used.get(base) || 0;
-    used.set(base, count + 1);
-    ids.add(count === 0 ? base : `${base}-${count}`);
+    let candidate = base;
+    let count = 0;
+    while (ids.has(candidate)) {
+      count += 1;
+      candidate = `${base}-${count}`;
+    }
+    ids.add(candidate);
   }
   return ids;
 }
@@ -244,14 +340,15 @@ function extractTitleAndSummary(rawMd, fallbackName) {
   return { title, summary: summary || `${title} documentation for Myrlet.` };
 }
 
-async function listMarkdownFiles(absDir, relPrefix = '', recursive = false) {
+async function listMarkdownFiles(absDir, relPrefix = '', recursive = false, exclude = []) {
   const entries = await fs.readdir(absDir, { withFileTypes: true });
   const results = [];
   for (const entry of entries) {
     const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
     const full = path.join(absDir, entry.name);
     if (entry.isDirectory() && recursive) {
-      results.push(...(await listMarkdownFiles(full, rel, true)));
+      if (relPrefix === '' && exclude.includes(entry.name)) continue;
+      results.push(...(await listMarkdownFiles(full, rel, true, [])));
     } else if (entry.isFile() && entry.name.endsWith('.md')) {
       results.push(rel);
     }
@@ -259,15 +356,25 @@ async function listMarkdownFiles(absDir, relPrefix = '', recursive = false) {
   return results.sort();
 }
 
-// Discover sections and items dynamically from configured directories
+// Discover sections and items dynamically from configured directories. Each
+// section belongs to exactly one locale; the English section excludes `zh` so
+// the recursive scan cannot publish Chinese pages as English ones.
 const resolvedSections = [];
+const localeInfos = new Map();
 for (const sec of config.sections) {
   const absDir = path.join(repoRoot, sec.dir);
   const orderList = sec.order || [];
   const slugOverrides = sec.slugOverrides || {};
   const titleOverrides = sec.titleOverrides || {};
+  const locale = localeInfo(sec.locale || 'en');
+  if (!localeInfos.has(locale.name)) localeInfos.set(locale.name, locale);
 
-  let files = await listMarkdownFiles(absDir, '', Boolean(sec.recursive));
+  let files = await listMarkdownFiles(
+    absDir,
+    '',
+    Boolean(sec.recursive),
+    sec.exclude || []
+  );
 
   if (Array.isArray(sec.include)) {
     const missing = sec.include.filter((file) => !files.includes(file));
@@ -305,27 +412,75 @@ for (const sec of config.sections) {
       source,
       section: sec.title,
       rawMd,
+      locale,
     });
   }
-  resolvedSections.push({ title: sec.title, items });
+  resolvedSections.push({ title: sec.title, locale, items });
 }
 
 const allItems = resolvedSections.flatMap((s) => s.items);
-const sourceToOut = new Map();
-for (const item of allItems) {
-  sourceToOut.set(item.source, item.slug);
+const sourceToItem = new Map();
+for (const item of allItems) sourceToItem.set(item.source, item);
+
+const localeItems = new Map();
+for (const name of localeInfos.keys()) {
+  localeItems.set(
+    name,
+    resolvedSections.filter((s) => s.locale.name === name).flatMap((s) => s.items)
+  );
 }
 
-// GitHub Pages serves `docs/deployment` for `docs/deployment.html`, so all
-// internal documentation links stay extensionless.
-function pageHref(slug) {
-  return slug === 'index' ? './' : `./${slug}`;
+// Every locale must publish the same guide slugs. This makes a missing Chinese
+// page (or a stray one) a build failure instead of a dead language switch.
+if (localeItems.size > 1) {
+  const referenceName = localeItems.keys().next().value;
+  const referenceItems = localeItems.get(referenceName);
+  const referenceSlugs = new Set(referenceItems.map((item) => item.slug));
+  if (!referenceSlugs.has('index')) {
+    throw new Error(`Locale "${referenceName}" has no index page; set an indexFile that exists`);
+  }
+  for (const [name, items] of localeItems) {
+    const slugs = new Set(items.map((item) => item.slug));
+    const missing = [...referenceSlugs].filter((slug) => !slugs.has(slug));
+    const extra = [...slugs].filter((slug) => !referenceSlugs.has(slug));
+    if (missing.length > 0 || extra.length > 0) {
+      const parts = [];
+      if (missing.length > 0) parts.push(`missing ${missing.join(', ')}`);
+      if (extra.length > 0) parts.push(`unexpected ${extra.join(', ')}`);
+      throw new Error(
+        `Locale "${name}" must mirror every guide slug of "${referenceName}": ${parts.join('; ')}`
+      );
+    }
+    if (!slugs.has('index')) {
+      throw new Error(`Locale "${name}" has no index page; set an indexFile that exists`);
+    }
+  }
+}
+
+// Map an item to the path served under site/: `docs/`, `docs/zh/`, or a page.
+function itemPagePath(item) {
+  const dir = item.locale.output ? `${item.locale.output}/` : '';
+  return item.slug === 'index' ? `docs/${dir}` : `docs/${dir}${item.slug}`;
+}
+
+function pageDir(item) {
+  return item.locale.output ? `docs/${item.locale.output}/` : 'docs/';
+}
+
+// Relative clean URL from one page to another, including a locale switch or a
+// cross-locale cross-guide link.
+function relativeUrl(fromItem, toItem) {
+  let rel = path.posix.relative(pageDir(fromItem), itemPagePath(toItem));
+  if (rel === '') return './';
+  if (!rel.startsWith('.')) rel = `./${rel}`;
+  if (toItem.slug === 'index' && !rel.endsWith('/')) rel += '/';
+  return rel;
 }
 
 // `llms.txt` is a standalone entry point for agents, so its links are absolute.
 // `siteOrigin` is optional: without it the build keeps the relative fallback.
-function publicDocHref(slug) {
-  const rel = slug === 'index' ? 'docs/' : `docs/${slug}`;
+function publicDocHref(item) {
+  const rel = itemPagePath(item);
   const origin = typeof config.siteOrigin === 'string' ? config.siteOrigin.replace(/\/+$/, '') : '';
   return origin ? `${origin}/${rel}` : `./${rel}`;
 }
@@ -368,7 +523,7 @@ async function validateGuideLinks() {
         continue;
       }
       if (anchor && stat.isFile() && resolved.endsWith('.md')) {
-        const targetAnchors = sourceToOut.has(resolved)
+        const targetAnchors = sourceToItem.has(resolved)
           ? await anchorsFor(resolved)
           : await anchorsFor(resolved, githubSlugify);
         if (!targetAnchors.has(anchor)) {
@@ -383,17 +538,19 @@ async function validateGuideLinks() {
 }
 await validateGuideLinks();
 
-function resolveLink(href, sourcePath) {
+function resolveLink(href, item) {
   if (!href || href.startsWith('http://') || href.startsWith('https://') || href.startsWith('#') || href.startsWith('mailto:')) {
     return { href, external: href.startsWith('http') };
   }
   const [rawPath, hash] = href.split('#');
-  const sourceDir = path.posix.dirname(sourcePath);
-  const resolved = path.posix.normalize(path.posix.join(sourceDir, rawPath));
+  const resolved = path.posix.normalize(
+    path.posix.join(path.posix.dirname(item.source), rawPath)
+  );
   const suffix = hash ? `#${hash}` : '';
 
-  if (sourceToOut.has(resolved)) {
-    return { href: `${pageHref(sourceToOut.get(resolved))}${suffix}`, external: false };
+  const target = sourceToItem.get(resolved);
+  if (target) {
+    return { href: `${relativeUrl(item, target)}${suffix}`, external: false };
   }
   return {
     href: `${config.githubRepo}/${resolved}${suffix}`,
@@ -401,7 +558,7 @@ function resolveLink(href, sourcePath) {
   };
 }
 
-function renderInline(text, sourcePath) {
+function renderInline(text, item) {
   const tokens = [];
   let work = text.replace(/`([^`]+)`/g, (_, code) => {
     const idx = tokens.length;
@@ -412,7 +569,7 @@ function renderInline(text, sourcePath) {
   work = escapeHtml(work);
 
   work = work.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+&quot;(.*?)&quot;)?\)/g, (_, label, url, title) => {
-    const { href, external } = resolveLink(unescapeHtml(url.trim()), sourcePath);
+    const { href, external } = resolveLink(unescapeHtml(url.trim()), item);
     const titleAttr = title ? ` title="${title}"` : '';
     const attrs = external ? ' target="_blank" rel="noopener noreferrer"' : '';
     return `<a href="${escapeHtml(href)}"${titleAttr}${attrs}>${label}</a>`;
@@ -469,18 +626,23 @@ function renderList(lines, start, renderBlocks) {
   return { html: `<${tag}${offset}>${items.join('')}</${tag}>`, next: i };
 }
 
-function renderMarkdown(rawMd, sourcePath) {
+function renderMarkdown(rawMd, item) {
   const lines = stripFrontmatter(rawMd).replace(/\r\n/g, '\n').split('\n');
   const toc = [];
-  const bodyHtml = renderBlocks(lines, sourcePath, toc, new Map());
+  const bodyHtml = renderBlocks(lines, item, toc, new Map());
   return { bodyHtml, toc };
 }
 
-function renderBlocks(lines, sourcePath, toc, usedIds) {
+function renderBlocks(lines, item, toc, usedIds) {
   function uniqueId(base) {
-    const count = usedIds.get(base) || 0;
-    usedIds.set(base, count + 1);
-    return count === 0 ? base : `${base}-${count}`;
+    let candidate = base;
+    let count = 0;
+    while (usedIds.has(candidate)) {
+      count += 1;
+      candidate = `${base}-${count}`;
+    }
+    usedIds.set(candidate, true);
+    return candidate;
   }
 
   const html = [];
@@ -520,7 +682,7 @@ function renderBlocks(lines, sourcePath, toc, usedIds) {
       const level = headingMatch[1].length;
       const rawText = headingMatch[2].trim();
       const id = uniqueId(slugify(rawText));
-      const rendered = renderInline(rawText, sourcePath);
+      const rendered = renderInline(rawText, item);
       if (level === 2 || level === 3) {
         toc.push({
           level,
@@ -539,7 +701,7 @@ function renderBlocks(lines, sourcePath, toc, usedIds) {
         qLines.push(lines[i].replace(/^\s*>\s?/, ''));
         i += 1;
       }
-      html.push(`<blockquote><p>${renderInline(qLines.join(' '), sourcePath)}</p></blockquote>`);
+      html.push(`<blockquote><p>${renderInline(qLines.join(' '), item)}</p></blockquote>`);
       continue;
     }
 
@@ -551,16 +713,16 @@ function renderBlocks(lines, sourcePath, toc, usedIds) {
         rows.push(parseTableRow(lines[i]));
         i += 1;
       }
-      const thead = `<thead><tr>${headers.map((h) => `<th>${renderInline(h, sourcePath)}</th>`).join('')}</tr></thead>`;
+      const thead = `<thead><tr>${headers.map((h) => `<th>${renderInline(h, item)}</th>`).join('')}</tr></thead>`;
       const tbody = `<tbody>${rows
-        .map((r) => `<tr>${r.map((c) => `<td>${renderInline(c, sourcePath)}</td>`).join('')}</tr>`)
+        .map((r) => `<tr>${r.map((c) => `<td>${renderInline(c, item)}</td>`).join('')}</tr>`)
         .join('')}</tbody>`;
       html.push(`<div class="table-wrap"><table>${thead}${tbody}</table></div>`);
       continue;
     }
 
     if (listMarker.test(line)) {
-      const list = renderList(lines, i, content => renderBlocks(content, sourcePath, toc, usedIds));
+      const list = renderList(lines, i, content => renderBlocks(content, item, toc, usedIds));
       html.push(list.html);
       i = list.next;
       continue;
@@ -579,19 +741,20 @@ function renderBlocks(lines, sourcePath, toc, usedIds) {
       pLines.push(lines[i].trim());
       i += 1;
     }
-    html.push(`<p>${renderInline(pLines.join(' '), sourcePath)}</p>`);
+    html.push(`<p>${renderInline(pLines.join(' '), item)}</p>`);
   }
   return html.join('\n');
 }
 
-function buildSidebar(currentSlug) {
+function buildSidebar(currentItem) {
   return resolvedSections
+    .filter((sec) => sec.locale.name === currentItem.locale.name)
     .map((sec) => {
       const links = sec.items
         .map((item) => {
-          const active = item.slug === currentSlug ? ' is-active' : '';
-          const aria = item.slug === currentSlug ? ' aria-current="page"' : '';
-          return `<a class="side-link${active}" href="${pageHref(item.slug)}"${aria}>${escapeHtml(item.title)}</a>`;
+          const active = item === currentItem ? ' is-active' : '';
+          const aria = item === currentItem ? ' aria-current="page"' : '';
+          return `<a class="side-link${active}" href="${escapeHtml(relativeUrl(currentItem, item))}"${aria}>${escapeHtml(item.title)}</a>`;
         })
         .join('\n');
       return `<div class="side-group"><div class="side-title">${escapeHtml(sec.title)}</div>${links}</div>`;
@@ -599,10 +762,42 @@ function buildSidebar(currentSlug) {
     .join('\n');
 }
 
-function buildPageHtml(item, idx, bodyHtml, toc) {
-  const prev = idx > 0 ? allItems[idx - 1] : null;
-  const next = idx < allItems.length - 1 ? allItems[idx + 1] : null;
-  const sidebarHtml = buildSidebar(item.slug);
+// Every guide carries a keyboard-operable switch to its exact counterpart in
+// each other locale. The active locale is marked, not linked.
+function languageSwitchHtml(item) {
+  const links = [...localeInfos.values()]
+    .map((info) => {
+      const target = (localeItems.get(info.name) || []).find(
+        (entry) => entry.slug === item.slug
+      );
+      if (!target) return '';
+      const active = info.name === item.locale.name;
+      const attrs = active
+        ? ' class="lang-link is-active" aria-current="page"'
+        : ' class="lang-link"';
+      return `<a${attrs} href="${escapeHtml(relativeUrl(item, target))}" hreflang="${escapeHtml(info.htmlLang)}" lang="${escapeHtml(info.htmlLang)}">${escapeHtml(info.languageName)}</a>`;
+    })
+    .filter(Boolean)
+    .join('');
+  return `<nav class="lang-switch" aria-label="${escapeHtml(item.locale.chrome.langSwitchLabel)}">${links}</nav>`;
+}
+
+function buildPageHtml(item, bodyHtml, toc) {
+  const chrome = item.locale.chrome;
+  const localeOrder = localeItems.get(item.locale.name);
+  const idx = localeOrder.indexOf(item);
+  const prev = idx > 0 ? localeOrder[idx - 1] : null;
+  const next = idx < localeOrder.length - 1 ? localeOrder[idx + 1] : null;
+  const sidebarHtml = buildSidebar(item);
+  const languageHtml = languageSwitchHtml(item);
+
+  // Asset URLs are relative to the generated page. Chinese pages live one
+  // directory deeper (`docs/zh/`), so shared assets need an extra `../`.
+  const depth = item.locale.output ? item.locale.output.split('/').filter(Boolean).length : 0;
+  const assetPrefix = '../'.repeat(1 + depth);
+  const homeHref = assetPrefix;
+  const indexItem = localeOrder.find((entry) => entry.slug === 'index') || localeOrder[0];
+  const docsHref = relativeUrl(item, indexItem);
 
   const tocHtml =
     toc.length > 0
@@ -612,72 +807,84 @@ function buildPageHtml(item, idx, bodyHtml, toc) {
               `<a class="toc-link toc-l${h.level}" href="#${escapeHtml(h.id)}">${escapeHtml(h.text)}</a>`
           )
           .join('\n')
-      : '<span class="toc-empty">Single-section guide</span>';
+      : `<span class="toc-empty">${escapeHtml(chrome.singleSection)}</span>`;
 
-  const pagerHtml = `<nav class="doc-pager" aria-label="Pagination">
-    ${prev ? `<a class="pager-card" href="${pageHref(prev.slug)}"><span class="pager-dir">Previous</span><span class="pager-title">${escapeHtml(prev.title)}</span></a>` : '<span></span>'}
-    ${next ? `<a class="pager-card pager-next" href="${pageHref(next.slug)}"><span class="pager-dir">Next</span><span class="pager-title">${escapeHtml(next.title)}</span></a>` : '<span></span>'}
+  const pagerHtml = `<nav class="doc-pager" aria-label="${escapeHtml(chrome.pagerAria)}">
+    ${prev ? `<a class="pager-card" href="${escapeHtml(relativeUrl(item, prev))}"><span class="pager-dir">${escapeHtml(chrome.previous)}</span><span class="pager-title">${escapeHtml(prev.title)}</span></a>` : '<span></span>'}
+    ${next ? `<a class="pager-card pager-next" href="${escapeHtml(relativeUrl(item, next))}"><span class="pager-dir">${escapeHtml(chrome.next)}</span><span class="pager-title">${escapeHtml(next.title)}</span></a>` : '<span></span>'}
   </nav>`;
 
   const rawJson = JSON.stringify(item.rawMd).replace(/</g, '\\u003c');
+  const copyStrings = JSON.stringify({
+    copied: chrome.copied,
+    copyFailed: chrome.copyFailed,
+    copy: chrome.copy,
+    copyMarkdown: chrome.copyMarkdown,
+  }).replace(/</g, '\\u003c');
+  const searchI18n = JSON.stringify({
+    loading: chrome.searchLoading,
+    empty: chrome.searchEmpty,
+    noMatchesTemplate: chrome.searchNoMatches,
+  }).replace(/</g, '\\u003c');
 
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="${escapeHtml(item.locale.htmlLang)}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${escapeHtml(item.title)} — Myrlet Docs</title>
+  <title>${escapeHtml(item.title)} — ${escapeHtml(item.locale.titleSuffix)}</title>
   <meta name="description" content="${escapeHtml(item.summary)}">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0b0d11" media="(prefers-color-scheme: dark)">
-  <link rel="icon" type="image/svg+xml" sizes="any" href="../assets/favicon-light.svg" media="(prefers-color-scheme: light)">
-  <link rel="icon" type="image/svg+xml" sizes="any" href="../assets/favicon-dark.svg" media="(prefers-color-scheme: dark)">
+  <link rel="icon" type="image/svg+xml" sizes="any" href="${assetPrefix}assets/favicon-light.svg" media="(prefers-color-scheme: light)">
+  <link rel="icon" type="image/svg+xml" sizes="any" href="${assetPrefix}assets/favicon-dark.svg" media="(prefers-color-scheme: dark)">
 ${themeInitScript}
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="../styles.css">
-  <link rel="stylesheet" href="../docs.css">
+  <link rel="stylesheet" href="${assetPrefix}styles.css">
+  <link rel="stylesheet" href="${assetPrefix}docs.css">
 </head>
 <body class="docs-page">
 ${markSprite}
   <header class="topbar" id="top">
     <div class="docs-topbar-inner">
       <div class="topbar-left">
-        <a class="brand" href="../" aria-label="Myrlet home">
+        <a class="brand" href="${homeHref}" aria-label="${escapeHtml(chrome.brandHome)}">
           ${brandMark(22)}
           <span class="brand-name">Myrlet</span>
         </a>
         <span class="topbar-sep">/</span>
-        <a class="topbar-docs-label" href="./">Docs</a>
+        <a class="topbar-docs-label" href="${escapeHtml(docsHref)}">${escapeHtml(item.locale.docsLabel)}</a>
       </div>
       <div class="topbar-actions">
-        <button type="button" class="search-open" id="search-open" aria-label="Search documentation" aria-haspopup="dialog" aria-controls="search-dialog">
+        <button type="button" class="search-open" id="search-open" aria-label="${escapeHtml(chrome.searchAria)}" aria-haspopup="dialog" aria-controls="search-dialog">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-          <span class="search-open-label">Search</span>
+          <span class="search-open-label">${escapeHtml(chrome.search)}</span>
           <kbd class="search-kbd">Ctrl K</kbd>
         </button>
-${themeSegmentHtml}
-        <a class="btn btn-ghost btn-sm topbar-llms-link" href="../llms.txt">llms.txt</a>
-        <a class="btn btn-ghost btn-sm topbar-home-link" href="../">Home</a>
+${languageHtml}
+${themeSegmentHtml(chrome)}
+        <a class="btn btn-ghost btn-sm topbar-llms-link" href="${assetPrefix}llms.txt">llms.txt</a>
+        <a class="btn btn-ghost btn-sm topbar-home-link" href="${homeHref}">${escapeHtml(chrome.home)}</a>
         <a class="btn btn-primary btn-sm" href="https://github.com/myrlet/myrlet">GitHub</a>
       </div>
     </div>
   </header>
 
-  <dialog class="search-dialog" id="search-dialog" aria-label="Search documentation">
+  <dialog class="search-dialog" id="search-dialog" aria-label="${escapeHtml(chrome.searchAria)}">
     <div class="search-form">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-      <input class="search-input" id="search-input" type="search" placeholder="Search the guides…" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list">
+      <input class="search-input" id="search-input" type="search" placeholder="${escapeHtml(chrome.searchPlaceholder)}" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list">
       <kbd class="search-kbd">Esc</kbd>
     </div>
-    <div class="search-results" id="search-results" role="listbox" aria-label="Search results"></div>
-    <p class="search-hint">Use ↑ ↓ to move, Enter to open, Esc to close.</p>
+    <div class="search-results" id="search-results" role="listbox" aria-label="${escapeHtml(chrome.searchResults)}"></div>
+    <p class="search-hint">${escapeHtml(chrome.searchHint)}</p>
   </dialog>
 
   <div class="docs-layout">
-    <aside class="docs-sidebar" aria-label="Documentation navigation">
+    <aside class="docs-sidebar" aria-label="${escapeHtml(chrome.navAria)}">
       ${sidebarHtml}
     </aside>
 
@@ -685,8 +892,8 @@ ${themeSegmentHtml}
       <div class="doc-meta-bar">
         <span class="doc-crumb">${escapeHtml(item.section)} · <code>${escapeHtml(item.source)}</code></span>
         <div class="doc-meta-actions">
-          <button type="button" class="btn btn-secondary btn-sm" id="copy-md-btn">Copy Markdown</button>
-          <a class="btn btn-ghost btn-sm" href="${escapeHtml(`${config.githubRepo}/${item.source}`)}" target="_blank" rel="noopener noreferrer">Source ↗</a>
+          <button type="button" class="btn btn-secondary btn-sm" id="copy-md-btn">${escapeHtml(chrome.copyMarkdown)}</button>
+          <a class="btn btn-ghost btn-sm" href="${escapeHtml(`${config.githubRepo}/${item.source}`)}" target="_blank" rel="noopener noreferrer">${escapeHtml(chrome.source)} ↗</a>
         </div>
       </div>
 
@@ -697,8 +904,8 @@ ${themeSegmentHtml}
       ${pagerHtml}
     </main>
 
-    <aside class="docs-toc" aria-label="On this page">
-      <div class="toc-heading">On this page</div>
+    <aside class="docs-toc" aria-label="${escapeHtml(chrome.onThisPage)}">
+      <div class="toc-heading">${escapeHtml(chrome.onThisPage)}</div>
       <nav class="toc-nav">
         ${tocHtml}
       </nav>
@@ -709,15 +916,16 @@ ${themeControllerScript}
   <script>
     (() => {
       const rawMarkdown = ${rawJson};
+      const strings = ${copyStrings};
       const copyMdBtn = document.getElementById('copy-md-btn');
       if (copyMdBtn) {
         copyMdBtn.addEventListener('click', async () => {
           try {
             await navigator.clipboard.writeText(rawMarkdown);
-            copyMdBtn.textContent = 'Copied';
-            setTimeout(() => { copyMdBtn.textContent = 'Copy Markdown'; }, 1800);
+            copyMdBtn.textContent = strings.copied;
+            setTimeout(() => { copyMdBtn.textContent = strings.copyMarkdown; }, 1800);
           } catch {
-            copyMdBtn.textContent = 'Copy failed';
+            copyMdBtn.textContent = strings.copyFailed;
           }
         });
       }
@@ -726,14 +934,15 @@ ${themeControllerScript}
           const code = btn.closest('.code-block')?.querySelector('code')?.textContent || '';
           try {
             await navigator.clipboard.writeText(code);
-            btn.textContent = 'Copied';
-            setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
+            btn.textContent = strings.copied;
+            setTimeout(() => { btn.textContent = strings.copy; }, 1500);
           } catch {}
         });
       });
     })();
   </script>
-  <script src="../search.js" defer></script>
+  <script>window.__MYRLET_DOCS_I18N__ = ${searchI18n};</script>
+  <script src="${assetPrefix}search.js" defer></script>
 </body>
 </html>`;
 }
@@ -742,24 +951,15 @@ ${themeControllerScript}
 await fs.rm(outDir, { recursive: true, force: true });
 await fs.mkdir(outDir, { recursive: true });
 
-const llmsLines = [
-  '# Myrlet',
-  '',
-  '> Self-hosted Rust task broker for Claude Code, Codex, and Pi.',
-  '',
-  '## Published Guides',
-  '',
-];
+const localeSearchPages = new Map([...localeInfos.keys()].map((name) => [name, []]));
 
-const searchPages = [];
-
-for (let idx = 0; idx < allItems.length; idx += 1) {
-  const item = allItems[idx];
-  const { bodyHtml, toc } = renderMarkdown(item.rawMd, item.source);
-  const html = buildPageHtml(item, idx, bodyHtml, toc);
-  await fs.writeFile(path.join(outDir, `${item.slug}.html`), html, 'utf8');
-  llmsLines.push(`- [${item.title}](${publicDocHref(item.slug)}): ${item.summary} (source: ${config.githubRepo}/${item.source})`);
-  searchPages.push({
+for (const item of allItems) {
+  const { bodyHtml, toc } = renderMarkdown(item.rawMd, item);
+  const html = buildPageHtml(item, bodyHtml, toc);
+  const targetDir = item.locale.output ? path.join(outDir, item.locale.output) : outDir;
+  await fs.mkdir(targetDir, { recursive: true });
+  await fs.writeFile(path.join(targetDir, `${item.slug}.html`), html, 'utf8');
+  localeSearchPages.get(item.locale.name).push({
     slug: item.slug,
     title: item.title,
     section: item.section,
@@ -769,13 +969,40 @@ for (let idx = 0; idx < allItems.length; idx += 1) {
   });
 }
 
-await fs.writeFile(
-  path.join(outDir, 'search-index.json'),
-  `${JSON.stringify({ pages: searchPages })}\n`,
-  'utf8'
-);
+// Each locale publishes its own index so search never mixes languages.
+for (const [name, pages] of localeSearchPages) {
+  const info = localeInfos.get(name);
+  const targetDir = info.output ? path.join(outDir, info.output) : outDir;
+  await fs.mkdir(targetDir, { recursive: true });
+  await fs.writeFile(
+    path.join(targetDir, 'search-index.json'),
+    `${JSON.stringify({ locale: name, htmlLang: info.htmlLang, pages })}\n`,
+    'utf8'
+  );
+}
 
-llmsLines.push('');
+const llmsLines = [
+  '# Myrlet',
+  '',
+  '> Self-hosted Rust task broker for Claude Code, Codex, and Pi.',
+  '',
+];
+
+for (const [name, items] of localeItems) {
+  const info = localeInfos.get(name);
+  llmsLines.push(
+    `## Published Guides${name === 'en' ? '' : ` (${info.languageName})`}`,
+    ''
+  );
+  for (const item of items) {
+    llmsLines.push(
+      `- [${item.title}](${publicDocHref(item)}): ${item.summary} (source: ${config.githubRepo}/${item.source})`
+    );
+  }
+  llmsLines.push('');
+}
 
 await fs.writeFile(path.join(__dirname, 'llms.txt'), llmsLines.join('\n'), 'utf8');
-console.log(`Built ${allItems.length} guide pages into site/docs/ and generated site/llms.txt`);
+console.log(
+  `Built ${allItems.length} guide pages across ${localeInfos.size} locale(s) into site/docs/ and generated site/llms.txt`
+);
