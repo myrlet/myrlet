@@ -2,7 +2,7 @@
 
 Owner Agent 把 Myrlet 当作持久、CLI 优先的交接层：它自己的 session 持有用户持续的对话、规划和决策（例如一个装备了 [Myrlet Agent Skill](../../../skills/myrlet/SKILL.md) 的本地 Claude Code、Codex 或 Pi session），通过 `myrlet` 把限定范围的工作委派给远程 Worker，观察执行，并决定结果意味着什么。内置 Web UI 保持为只读的 Task 监控器和 Admin 控制台。Owner Agent 绝不为 claim 选择 Worker，也绝不等待 Hub 宣布成功或失败。
 
-本指南介绍负责提交、观察、引导和协调 Task 的 Owner Agent。它不是执行已领取 Task 的 Worker Harness；执行侧工作流见 [Worker Harness 执行](worker-harness-execution.md)。
+本指南介绍负责提交、观察、引导和协调 Task 的 Owner Agent。它不是执行已领取 Task 的 Worker Harness；执行侧工作流见 [Worker Harness 执行（英文）](../worker-harness-execution.md)。
 
 使用 owner 层级的 Worker 凭据或 Admin token。如果你仍需要配对的 Worker，请从[快速开始](getting-started.md)开始。确切命令见 [CLI 参考](../../../skills/myrlet/references/cli.md)；授权语义由[授权](../../architecture/authorization.md#principals-and-permission-tiers)定义；线上契约由 [Hub API](../../architecture/hub-api.md)定义。
 
