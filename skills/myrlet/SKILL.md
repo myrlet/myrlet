@@ -54,6 +54,22 @@ myrlet --json watch
 
 `show worker:<worker-id>` lists the ordered Executors and each Harness's advisory model names. Choose one with `submit --preferred-model '<model>'`, or omit the flag for the Harness default; the Hub accepts any explicit string and never routes on it.
 
+### Wait for selected Tasks without polling
+
+Start one background watch per batch instead of repeatedly calling `show`:
+
+```bash
+myrlet --json watch '<task-a>' '<task-b>' --timeout 600
+```
+
+It stays silent while waiting and prints exactly one decision object when any named Task
+reaches `finished` or `cancelled`, for example
+`{"outcome":"terminal","terminal":[{"id":"task-a","status":"finished"}],"remaining":["task-b"]}`.
+Review the terminal Tasks with `show`, then re-arm with only `remaining`. `--timeout`
+bounds the whole wait and exits `8` with `outcome: "timeout"` and the outstanding IDs.
+Statuses come from a fresh authoritative read, not from the event stream; unrelated
+cluster events do not wake the wait, and `finished` is never a success verdict.
+
 `show` includes `blockedBy`, the claim, latest Progress steps, the one `deliverable` object (Summary, Result Markdown, Artifact metadata, and Links), the run record, and `activityCount`. Activity item bodies are read separately with `activity`. Delivery outputs are registered explicitly with `attach` and `link`. Progress is an observation, not a countdown. The models are owned by [Harness integration — Activity capture](https://github.com/myrlet/myrlet/blob/main/docs/architecture/harness-integration.md#activity-capture) and [Deliverables](https://github.com/myrlet/myrlet/blob/main/docs/architecture/deliverables.md).
 
 ## Change pending work and cancel

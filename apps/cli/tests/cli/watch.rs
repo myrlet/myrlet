@@ -1,0 +1,304 @@
+//! Targeted `watch`: wait for named Tasks without polling `show`.
+//!
+//! Every mode drives the stub Hub's authoritative Task state, so an assertion on the
+//! decision object also proves which read observed it.
+
+use std::time::{Duration, Instant};
+
+use crate::support::*;
+
+fn set_status(hub: &Hub, id: &str, status: &str) {
+    hub.task_statuses
+        .lock()
+        .unwrap()
+        .insert(id.to_string(), status.to_string());
+}
+
+fn finish_later(hub: &Hub, id: &str, status: &str) {
+    *hub.targeted_task.lock().unwrap() = Some((id.to_string(), status.to_string()));
+}
+
+fn set_mode(hub: &Hub, mode: EventsMode) {
+    *hub.events_mode.lock().unwrap() = mode;
+}
+
+fn event_requests(hub: &Hub) -> usize {
+    hub.all()
+        .iter()
+        .filter(|request| request.path == "/v1/events")
+        .count()
+}
+
+fn task_reads(hub: &Hub, id: &str) -> usize {
+    let path = format!("/v1/tasks/{id}");
+    hub.all()
+        .iter()
+        .filter(|request| request.path == path)
+        .count()
+}
+
+/// Targeted stdout carries exactly one compact decision object; nothing else leaks.
+fn decision(out: &str) -> Value {
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines.len(),
+        1,
+        "targeted stdout must carry exactly one decision line: {out:?}"
+    );
+    serde_json::from_str(lines[0]).expect("the decision line is one JSON object")
+}
+
+#[tokio::test]
+async fn an_already_terminal_target_returns_without_opening_the_stream() {
+    let hub = Hub::default();
+    set_status(&hub, "task_a", "finished");
+    set_status(&hub, "task_b", "dispatched");
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(&["--json", "watch", "task_a", "task_b"], &url).await;
+    assert_eq!(err, "");
+    let decision = decision(&out);
+    assert_eq!(decision["outcome"], "terminal");
+    assert_eq!(
+        decision["terminal"],
+        json!([{ "id": "task_a", "status": "finished" }])
+    );
+    assert_eq!(decision["remaining"], json!(["task_b"]));
+
+    // The cursor is anchored before any target is read, and no stream is opened.
+    let paths: Vec<String> = hub
+        .all()
+        .iter()
+        .map(|request| request.path.clone())
+        .collect();
+    assert!(
+        paths[0].starts_with("/v1/tasks?"),
+        "the anchor must come first: {paths:?}"
+    );
+    assert_eq!(paths[1], "/v1/tasks/task_a", "{paths:?}");
+    assert_eq!(paths[2], "/v1/tasks/task_b", "{paths:?}");
+    assert_eq!(event_requests(&hub), 0, "{paths:?}");
+}
+
+#[tokio::test]
+async fn a_target_finishing_between_the_initial_read_and_subscription_wakes_the_watch() {
+    let hub = Hub::default();
+    set_status(&hub, "task_a", "dispatched");
+    finish_later(&hub, "task_a", "finished");
+    set_mode(&hub, EventsMode::TerminalOnFirstEvent);
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(&["--json", "watch", "task_a"], &url).await;
+    assert_eq!(err, "");
+    let decision = decision(&out);
+    assert_eq!(decision["outcome"], "terminal");
+    assert_eq!(
+        decision["terminal"],
+        json!([{ "id": "task_a", "status": "finished" }])
+    );
+    assert_eq!(decision["remaining"], json!([]));
+    assert_eq!(event_requests(&hub), 1);
+    // One read before subscribing and one after the replayed event: the initial read saw
+    // a non-terminal Task, so the decision came from a fresh authoritative read.
+    assert!(task_reads(&hub, "task_a") >= 2);
+}
+
+#[tokio::test]
+async fn unrelated_events_do_not_wake_and_any_terminal_target_is_reported() {
+    let hub = Hub::default();
+    set_status(&hub, "task_a", "dispatched");
+    set_status(&hub, "task_b", "queued");
+    finish_later(&hub, "task_b", "cancelled");
+    set_mode(&hub, EventsMode::UnrelatedThenTerminal);
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(&["--json", "watch", "task_a", "task_b"], &url).await;
+    assert_eq!(err, "");
+    let decision = decision(&out);
+    assert_eq!(decision["outcome"], "terminal");
+    assert_eq!(
+        decision["terminal"],
+        json!([{ "id": "task_b", "status": "cancelled" }])
+    );
+    assert_eq!(decision["remaining"], json!(["task_a"]));
+    // The first stream carried only an unrelated Task's event; the watch kept waiting.
+    assert!(
+        event_requests(&hub) >= 2,
+        "unrelated events must not end the wait"
+    );
+}
+
+#[tokio::test]
+async fn an_explicit_timeout_exits_8_and_reports_outstanding_targets() {
+    let hub = Hub::default();
+    set_status(&hub, "task_a", "dispatched");
+    set_status(&hub, "task_b", "queued");
+    set_mode(&hub, EventsMode::Quiet);
+    let url = start(hub.clone()).await;
+
+    let started = Instant::now();
+    let (code, out, err) = run(
+        &["--json", "watch", "task_a", "task_b", "--timeout", "1"],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(8u8), "{err}");
+    assert_eq!(err, "");
+    let decision = decision(&out);
+    assert_eq!(decision["outcome"], "timeout");
+    assert_eq!(decision["terminal"], json!([]));
+    assert_eq!(decision["remaining"], json!(["task_a", "task_b"]));
+    assert!(
+        started.elapsed() >= Duration::from_secs(1),
+        "the whole-command deadline must cover the quiet stream"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the deadline is bounded"
+    );
+}
+
+#[tokio::test]
+async fn a_clean_end_without_events_reconnects_until_the_deadline() {
+    let hub = Hub::default();
+    set_status(&hub, "task_a", "dispatched");
+    let url = start(hub.clone()).await;
+
+    let (code, out, err) = run(
+        &["--json", "watch", "task_a", "--timeout", "1"],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(8u8), "{err}");
+    assert_eq!(err, "");
+    let decision = decision(&out);
+    assert_eq!(decision["outcome"], "timeout");
+    assert_eq!(decision["remaining"], json!(["task_a"]));
+    assert!(
+        event_requests(&hub) >= 2,
+        "a clean EOF is a reconnect, not an exit"
+    );
+}
+
+#[tokio::test]
+async fn a_missing_target_is_fatal_and_never_waits() {
+    let hub = Hub::default();
+    hub.missing_tasks
+        .lock()
+        .unwrap()
+        .insert("task_gone".to_string());
+    let url = start(hub.clone()).await;
+
+    let (code, out, err) = run(
+        &["--json", "watch", "task_gone"],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(out.is_empty(), "{out}");
+    let error: Value = serde_json::from_str(err.trim()).expect("stderr is one JSON object");
+    assert_eq!(error["error"]["exitCode"], 1);
+    assert!(
+        error["error"]["message"].as_str().unwrap().contains("404"),
+        "{err}"
+    );
+    assert_eq!(event_requests(&hub), 0);
+}
+
+#[tokio::test]
+async fn a_forbidden_target_is_fatal_and_never_waits() {
+    let hub = Hub::default();
+    hub.forbidden_tasks
+        .lock()
+        .unwrap()
+        .insert("task_hidden".to_string());
+    let url = start(hub.clone()).await;
+
+    let (code, out, err) = run(
+        &["--json", "watch", "task_hidden"],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(out.is_empty(), "{out}");
+    let error: Value = serde_json::from_str(err.trim()).expect("stderr is one JSON object");
+    assert_eq!(error["error"]["exitCode"], 1);
+    assert!(
+        error["error"]["message"].as_str().unwrap().contains("403"),
+        "{err}"
+    );
+    assert_eq!(event_requests(&hub), 0);
+}
+
+#[tokio::test]
+async fn an_expired_cursor_reanchors_then_rereads_authoritative_state() {
+    let hub = Hub::default();
+    set_status(&hub, "task_a", "dispatched");
+    finish_later(&hub, "task_a", "finished");
+    set_mode(&hub, EventsMode::ExpireAfterTerminal);
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(&["--json", "watch", "task_a"], &url).await;
+    assert_eq!(err, "");
+    let decision = decision(&out);
+    assert_eq!(decision["outcome"], "terminal");
+    assert_eq!(
+        decision["terminal"],
+        json!([{ "id": "task_a", "status": "finished" }])
+    );
+    assert_eq!(decision["remaining"], json!([]));
+
+    // The fresh anchor and the terminal read both happen after the expired stream.
+    let paths: Vec<String> = hub
+        .all()
+        .iter()
+        .map(|request| request.path.clone())
+        .collect();
+    let events = paths
+        .iter()
+        .position(|path| path == "/v1/events")
+        .expect("the stream was opened");
+    assert!(
+        paths[events + 1].starts_with("/v1/tasks?"),
+        "a new anchor must precede the re-read: {paths:?}"
+    );
+    assert_eq!(paths[events + 2], "/v1/tasks/task_a", "{paths:?}");
+}
+
+#[tokio::test]
+async fn targeted_watch_prints_a_human_decision() {
+    let hub = Hub::default();
+    set_status(&hub, "task_a", "cancelled");
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(&["watch", "task_a"], &url).await;
+    assert_eq!(err, "");
+    assert!(out.contains("outcome: terminal"), "{out}");
+    assert!(out.contains("terminal: task_a cancelled"), "{out}");
+    assert!(out.contains("remaining: none"), "{out}");
+}
+
+#[tokio::test]
+async fn targeted_watch_usage_errors_never_reach_the_hub() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+
+    for args in [
+        vec!["watch", "--timeout", "5"],
+        vec!["watch", "task_a", "--cursor", "5"],
+        vec!["watch", "task_a", "--limit", "1"],
+        vec!["watch", "task_a", "task_a"],
+        vec!["watch", "worker:wkr_000000000000"],
+        vec!["watch", "task_a", "--timeout", "0"],
+        vec!["watch", "task_a", "--timeout", "86401"],
+    ] {
+        let (code, out, err) = ok_err(&args, &url).await;
+        assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
+        assert!(out.is_empty(), "{args:?}: {out}");
+    }
+    assert!(hub.all().is_empty(), "usage errors never reach the Hub");
+}

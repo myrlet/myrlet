@@ -1,4 +1,4 @@
-//! `watch`: a Snapshot line, then the resumable SSE stream, re-anchoring on expiry.
+//! `watch`: the global Snapshot/SSE stream, or a targeted wait for named Tasks.
 
 use std::io::Write;
 use std::time::Duration;
@@ -9,13 +9,43 @@ use super::{render_result, runtime};
 use crate::output;
 use crate::CliError;
 
+mod targeted;
+
 type NativeClient = myrlet_client::Client;
 
 /// Delay before reopening the stream after it ends; doubles up to the cap.
-const INITIAL_RECONNECT_BACKOFF: Duration = Duration::from_millis(500);
-const MAX_RECONNECT_BACKOFF: Duration = Duration::from_secs(10);
+pub(super) const INITIAL_RECONNECT_BACKOFF: Duration = Duration::from_millis(500);
+pub(super) const MAX_RECONNECT_BACKOFF: Duration = Duration::from_secs(10);
+
+/// One parsed `watch`: either the global stream or a named-target wait.
+pub(super) struct Request {
+    pub cursor: Option<u64>,
+    pub limit: Option<usize>,
+    pub targets: Vec<String>,
+    pub timeout_seconds: Option<u64>,
+}
 
 pub(super) async fn watch<W: Write>(
+    client: &NativeClient,
+    request: Request,
+    json: bool,
+    stdout: &mut W,
+) -> Result<(), CliError> {
+    if request.targets.is_empty() {
+        return stream(client, request.cursor, request.limit, json, stdout).await;
+    }
+    targeted::watch(
+        client,
+        request.targets,
+        request.timeout_seconds,
+        json,
+        stdout,
+    )
+    .await
+}
+
+/// Print a Snapshot line, then follow the resumable SSE stream, re-anchoring on expiry.
+async fn stream<W: Write>(
     client: &NativeClient,
     cursor: Option<u64>,
     limit: Option<usize>,

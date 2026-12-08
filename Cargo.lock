@@ -886,6 +886,7 @@ name = "myrlet-cli"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures",
  "myrlet-client",
  "myrlet-protocol",
  "rustls",

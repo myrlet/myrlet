@@ -14,4 +14,5 @@ mod tasks_read;
 mod tasks_update;
 mod tls;
 mod usage;
+mod watch;
 mod workers;
