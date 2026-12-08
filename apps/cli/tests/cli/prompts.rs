@@ -1,6 +1,7 @@
 //! Scoped Prompt management: `list prompts`, `show`, `update`, and `delete`.
 
 use crate::support::*;
+use myrlet_protocol::DEFAULT_HUB_PROMPT;
 
 #[tokio::test]
 async fn prompt_crud_sends_the_canonical_routes_and_bodies() {
@@ -11,7 +12,10 @@ async fn prompt_crud_sends_the_canonical_routes_and_bodies() {
     let value: Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(value["prompts"][0]["id"], "hub");
     assert_eq!(value["prompts"][0]["name"], "myrlet");
-    assert_eq!(value["prompts"][0]["byteLength"], 14);
+    assert_eq!(
+        value["prompts"][0]["byteLength"].as_u64(),
+        Some(DEFAULT_HUB_PROMPT.len() as u64)
+    );
     assert_eq!(value["prompts"][0]["isDefault"], true);
     assert!(value["prompts"][0].get("text").is_none());
     assert_eq!(hub.all().pop().unwrap().path, "/v1/prompts");
@@ -22,13 +26,16 @@ async fn prompt_crud_sends_the_canonical_routes_and_bodies() {
 
     // The default `show` prints the Markdown text verbatim, with no decoration.
     let (text, _) = ok(&["show", "prompt:hub"], &url).await;
-    assert_eq!(text, "Review safely.");
+    assert_eq!(text, DEFAULT_HUB_PROMPT);
     assert_eq!(hub.all().pop().unwrap().path, "/v1/prompts/hub");
 
     let (raw, _) = ok(&["--json", "show", "prompt:space:myrlet"], &url).await;
     let value: Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(value["text"], "Review safely.");
-    assert_eq!(value["isDefault"], true);
+    assert_eq!(
+        value["isDefault"], false,
+        "only the unedited hub scope is the shipped default"
+    );
     assert_eq!(hub.all().pop().unwrap().path, "/v1/prompts/space:myrlet");
 
     let dir = tempfile::tempdir().unwrap();

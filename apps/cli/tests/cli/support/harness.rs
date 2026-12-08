@@ -220,7 +220,8 @@ pub(crate) fn router(hub: Hub) -> Router {
             "/v1/prompts",
             get(|| async {
                 Json(json!({ "prompts": [{
-                    "id": "hub", "name": "myrlet", "byteLength": 14,
+                    "id": "hub", "name": "myrlet",
+                    "byteLength": myrlet_protocol::DEFAULT_HUB_PROMPT.len(),
                     "isDefault": true,
                     "createdAtMs": 1, "updatedAtMs": 2
                 }] }))
@@ -229,18 +230,33 @@ pub(crate) fn router(hub: Hub) -> Router {
         .route(
             "/v1/prompts/:id",
             get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
+                let text = if id == "hub" {
+                    myrlet_protocol::DEFAULT_HUB_PROMPT
+                } else {
+                    "Review safely."
+                };
+                let name = id
+                    .split_once(':')
+                    .map_or_else(|| "myrlet".to_owned(), |(_, value)| value.to_owned());
+                let is_default = myrlet_protocol::is_default_prompt(&id, text);
                 Json(json!({
-                    "id": id, "name": "myrlet", "text": "Review safely.",
-                    "isDefault": true,
+                    "id": id, "name": name, "text": text,
+                    "isDefault": is_default,
                     "createdAtMs": 1, "updatedAtMs": 2
                 }))
             })
             .put(
                 |axum::extract::Path(id): axum::extract::Path<String>,
                  Json(body): Json<Value>| async move {
+                    let name = id
+                        .split_once(':')
+                        .map_or_else(|| "myrlet".to_owned(), |(_, value)| value.to_owned());
+                    let is_default = body["text"]
+                        .as_str()
+                        .is_some_and(|text| myrlet_protocol::is_default_prompt(&id, text));
                     Json(json!({
-                        "id": id, "name": "myrlet", "text": body["text"],
-                        "isDefault": false,
+                        "id": id, "name": name, "text": body["text"],
+                        "isDefault": is_default,
                         "createdAtMs": 1, "updatedAtMs": 2
                     }))
                 },
