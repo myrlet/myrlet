@@ -16,15 +16,31 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToLine, ArrowUpToLine, Brain, ChevronRight, Download, FileText, Search } from "lucide-react";
 
 import type { ActivityItem, TaskRecord } from "../../api/types";
+import { isOmitted } from "../../api/types";
 import type { ActivityFilter } from "../../model/activityFilters";
 import { toggleIn } from "../../model/taskFilters";
 import { useActivityUiCache } from "../../state/ActivityUiCacheContext";
 import type { TaskActivityState } from "../../state/useTaskActivity";
 import { ActivityRow } from "./ActivityRow";
 import { RunTelemetry } from "./RunTelemetry";
-import { ACTIVITY_FILTERS, matchesFilter, matchesSearch, reportedError } from "./activityFacts";
+import { ACTIVITY_FILTERS, matchesFilter, matchesSearch, reasoningSummary, reportedError } from "./activityFacts";
 
 const formatSeq = (seq: number): string => `#${String(seq).padStart(3, "0")}`;
+
+/** How many blocks in a consecutive reasoning group carry a supplied provider summary. */
+function reasoningGroupSummary(items: readonly ActivityItem[]): string {
+  const supplied = items.filter(
+    (item) =>
+      item.kind === "reasoning" &&
+      !isOmitted(item.data) &&
+      reasoningSummary(item.data) !== null,
+  ).length;
+  if (supplied > 0) return `${supplied} with summary`;
+  const omitted = items.some(
+    (item) => item.kind === "reasoning" && isOmitted(item.data),
+  );
+  return omitted ? "summary unavailable" : "no summaries";
+}
 
 export interface ActivityTabViewProps {
   readonly task: TaskRecord;
@@ -590,7 +606,7 @@ export function ActivityTabView({
                           <span className="activity-row-head">
                             <span className="activity-kind">Reasoning</span>
                             <span className="activity-summary-line tabular">
-                              {entry.items.length} steps
+                              {entry.items.length} steps · {reasoningGroupSummary(entry.items)}
                             </span>
                           </span>
                         </summary>
