@@ -57,6 +57,7 @@
       "indexFile": "getting-started.md",
       "locale": "en",
       "exclude": ["zh"],
+      "unpaired": ["worker-harness-execution.md"],
       "order": [
         "getting-started.md",
         "deployment.md",
@@ -104,8 +105,7 @@
         "operations.md",
         "backup-and-recovery.md",
         "security.md",
-        "agent-integration.md",
-        "worker-harness-execution.md"
+        "agent-integration.md"
       ],
       "groups": [
         {
@@ -123,7 +123,14 @@
         },
         {
           "title": "Agent 指南",
-          "files": ["agent-integration.md", "worker-harness-execution.md"]
+          "files": ["agent-integration.md"],
+          "links": [
+            {
+              "title": "Worker Harness 执行（英文）",
+              "slug": "worker-harness-execution",
+              "locale": "en"
+            }
+          ]
         }
       ]
     }

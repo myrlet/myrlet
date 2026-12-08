@@ -181,7 +181,7 @@ Harness 可以在其 Task 目录中写入两个可选文件：
 - `progress.json` —— 一份完整的执行步骤计划，包含状态、预估和实际时间。
 - `result.md` —— 最新的 Markdown 报告。
 
-Worker 会验证两者并将其同步到 Hub。Hub 为每个 Task 保留最新 Progress 和 Result，并按 `(taskId, seq)` 为每个 Activity 保留一行。Progress 绝不改变 Task 状态，Progress 和 Activity 都不是成功/失败判定。完整模型由 [Harness 集成 — Progress 与 Result 文件](../../architecture/harness-integration.md#progress-and-result-files)和 [Activity 捕获](../../architecture/harness-integration.md#activity-capture)定义。Harness 侧的报告机制由 [Worker Harness 执行 — 报告 Progress](worker-harness-execution.md#报告-progress)介绍。
+Worker 会验证两者并将其同步到 Hub。Hub 为每个 Task 保留最新 Progress 和 Result，并按 `(taskId, seq)` 为每个 Activity 保留一行。Progress 绝不改变 Task 状态，Progress 和 Activity 都不是成功/失败判定。完整模型由 [Harness 集成 — Progress 与 Result 文件](../../architecture/harness-integration.md#progress-and-result-files)和 [Activity 捕获](../../architecture/harness-integration.md#activity-capture)定义。Harness 侧的报告机制由 [Worker Harness 执行（英文）— 报告 Progress](../worker-harness-execution.md#report-progress)介绍。
 
 Task 列表和 Snapshot 只携带 `progressSummary`（`resolvedSteps`、`totalSteps` 和一个向下取整的 `percentage`）。完整 Task 详情携带有序步骤。没有整个 Task 的预估或倒计时。
 
@@ -189,7 +189,7 @@ Task 列表和 Snapshot 只携带 `progressSummary`（`resolvedSteps`、`totalSt
 
 每个 Task 恰好有一个 Deliverable，包含四个独立更新的部分：最后一条 Assistant **Summary**、Harness 写入的 **Result**、显式注册的 **Artifact** 和外部 **Link**。Deliverable 变更绝不改变 Task 状态或 Progress。模型由 [Deliverable](../../architecture/deliverables.md)定义。
 
-输出由 Harness 在执行内部通过本地控制套接字注册；文件只有在 `attach` 后才成为 Artifact，URL 只有在 `link` 后才成为 Link。完整报告工作流、结果状态和验证规则由 [Worker Harness 执行 — 注册 Artifact 与 Link](worker-harness-execution.md#注册-artifact-与-link)介绍。Artifact 随 Task 持久保存，与原始日志归档的保留期无关。
+输出由 Harness 在执行内部通过本地控制套接字注册；文件只有在 `attach` 后才成为 Artifact，URL 只有在 `link` 后才成为 Link。完整报告工作流、结果状态和验证规则由 [Worker Harness 执行（英文）— 注册 Artifact 与 Link](../worker-harness-execution.md#register-artifacts-and-links)介绍。Artifact 随 Task 持久保存，与原始日志归档的保留期无关。
 
 通过 `show` 读取元数据；用与其他私有 Task 内容相同的完整 Task 读取授权，从 `GET /v1/tasks/{id}/deliverable/artifacts/{artifactId}` 下载已确认的 Artifact。Hub 绝不抓取、代理或缓存 Link。
 

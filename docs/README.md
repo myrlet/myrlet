@@ -18,7 +18,7 @@ The governed set is every Markdown document under `docs/`, those root files, and
 ## Publication boundary
 
 - Only Markdown under `docs/guides/` generates website pages. The builder rejects any configured section outside that directory.
-- Publication is bilingual with English as the default: `docs/guides/` renders under `docs/` regardless of browser locale, and its Simplified Chinese counterparts under `docs/guides/zh/` render under `docs/zh/` with matching per-guide slugs and a Chinese start page. Locale discovery is explicit in `site/docs-config.json`; the English recursive scan excludes the `zh` tree, and the build fails when the locales do not publish the same guide slugs.
+- Publication is bilingual with English as the default: `docs/guides/` renders under `docs/` regardless of browser locale, and its Simplified Chinese counterparts under `docs/guides/zh/` render under `docs/zh/` with matching paired per-guide slugs and a Chinese start page. Locale discovery is explicit in `site/docs-config.json`; the English recursive scan excludes the `zh` tree, and the build fails when the locales do not publish the same paired guide slugs. A declared English-only agent guide is linked from the other locale's navigation and marked `英文` instead of being duplicated or given a language switch.
 - `site/llms.txt` contains public Guide entries only. Internal documents are not listed in website navigation or `llms.txt`. Set `siteOrigin` in `site/docs-config.json` to the published docs origin so its links are absolute; without it the builder falls back to relative links.
 - A guide may link to an internal document; the site renders that link to the document's GitHub source instead of publishing it. Internal architecture and other internal documents stay canonical in English.
 - Guide-to-guide links and anchors must resolve at build time in every locale. Removed guides disappear from the generated output on the next build.
@@ -56,7 +56,7 @@ An Agent Skill intended for standalone installation keeps every operational refe
 
 ## Guides
 
-Guides are organized around user journeys, not architecture chapters. Every guide is complete in English and Simplified Chinese; the English source at `docs/guides/<name>.md` remains the default page, and `docs/guides/zh/<name>.md` is its language-switch counterpart.
+Guides are organized around user journeys, not architecture chapters. Operator and Owner guides are complete in English and Simplified Chinese; the English source at `docs/guides/<name>.md` remains the default page, and `docs/guides/zh/<name>.md` is its language-switch counterpart. The agent-facing Worker Harness Execution guide is English-only: Chinese navigation links to the English original and marks it `英文`, and the page has no language switch.
 
 | Area | Journey | Guide |
 | --- | --- | --- |
@@ -69,7 +69,7 @@ Guides are organized around user journeys, not architecture chapters. Every guid
 | User & Operator | Back up, restore, upgrade, and roll back | [Backup and recovery](guides/backup-and-recovery.md) |
 | User & Operator | Apply operational security controls | [Security operations](guides/security.md) |
 | Agent | Submit, observe, steer, and coordinate Tasks as an external Owner Agent | [Owner Agent guide](guides/agent-integration.md) |
-| Agent | Execute one claimed Task as the Worker Harness | [Worker Harness execution](guides/worker-harness-execution.md) |
+| Agent | Execute one claimed Task as the Worker Harness (English only) | [Worker Harness execution](guides/worker-harness-execution.md) |
 
 The website navigation groups these journeys as **User & Operator Guides** and **Agent Guides**, and adds a **Technical Reference** group of links to the authoritative architecture, CLI, API, protocol, and data-model sources. Technical Reference is navigation only: those internal documents are not published as site pages, and the Doc Site never becomes Prompt storage or a runtime dependency.
 

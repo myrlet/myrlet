@@ -284,6 +284,14 @@
   color: var(--text-primary);
 }
 
+.side-link-other-locale {
+  color: var(--text-muted);
+}
+
+.side-link-other-locale:hover {
+  color: var(--text-primary);
+}
+
 .side-external-mark {
   font-size: 11px;
   opacity: 0.65;

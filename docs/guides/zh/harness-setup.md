@@ -38,7 +38,7 @@ executors:
 
 Worker 启动 Harness 后，Harness 只通过 Worker 控制套接字上的执行本地 `myrlet` CLI 与 Myrlet 通信。它从不接收 Hub 凭据，也从不直接与 Hub 通信。
 
-开始时运行一次 `myrlet context <task-id>`，之后所有报告都使用同一个 Task ID。强制的引导流程、三个作用域 Prompt、Progress 与 Result 报告、Deliverable 以及连续性规则由 [Worker Harness 执行](worker-harness-execution.md)介绍；确切契约由 [Harness 集成](../../architecture/harness-integration.md)定义。
+开始时运行一次 `myrlet context <task-id>`，之后所有报告都使用同一个 Task ID。强制的引导流程、三个作用域 Prompt、Progress 与 Result 报告、Deliverable 以及连续性规则由 [Worker Harness 执行（英文）](../worker-harness-execution.md)介绍；确切契约由 [Harness 集成](../../architecture/harness-integration.md)定义。
 
 ## 在 Worker 环境中运行
 
