@@ -60,9 +60,12 @@ impl ClaimFixture {
         if !self.task_prompt.is_empty() {
             task.task.prompt = self.task_prompt.clone();
         }
+        // Apply the link only to a different Task, so a fixture naming the first claimed
+        // Task never makes that Task link to itself.
         task.task.source_task_id = self
             .source_task_id
             .as_ref()
+            .filter(|source| source.as_str() != task.id.as_str())
             .map(|id| myrlet_protocol::TaskId::new(id.clone()));
     }
 }

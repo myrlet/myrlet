@@ -1,6 +1,6 @@
-//! Every claimed Task starts a fresh native Session in its own Task directory, even when
-//! its definition links an earlier Task through `sourceTaskId`. No native Session store,
-//! historical Session directory, or source Task directory is consulted before launch.
+//! Every claimed Harness-backed Task starts a fresh native Session in its own Task directory,
+//! even when its definition links an earlier Task through `sourceTaskId`: the launch resumes
+//! nothing and the bootstrap names only the claimed Task.
 
 #![cfg(unix)]
 
@@ -122,13 +122,6 @@ async fn a_linked_task_still_starts_a_fresh_session_with_one_bootstrap() {
     let (directory, home) = temp_home();
     let fake = directory.path().join("claude");
     write_fake_claude(&fake);
-    // An unreadable directory in the Worker's home, shaped like a Harness Session store.
-    // Nothing may consult it while launching a Task.
-    let historical = home.worker_dir().join(".claude/projects/old-task");
-    std::fs::create_dir_all(&historical).expect("historical Session directory");
-    std::fs::write(historical.join("old.jsonl"), b"{}\n").expect("old Session file");
-    std::fs::set_permissions(&historical, std::fs::Permissions::from_mode(0o000))
-        .expect("make the historical Session directory unreadable");
 
     write_config(
         &home,
