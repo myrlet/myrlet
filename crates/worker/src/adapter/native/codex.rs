@@ -1,5 +1,5 @@
 //! Codex App Server (`codex app-server`, stdio JSON-RPC 2.0). Method and field names are
-//! the 0.172.0 generated schema's: `initialize`/`initialized`, `thread/start|resume`,
+//! the 0.172.0 generated schema's: `initialize`/`initialized`, `thread/start`,
 //! `turn/start|steer|interrupt`, and the `turn/started`/`turn/completed` notifications.
 
 use std::collections::HashMap;
@@ -40,12 +40,8 @@ impl CodexCodec {
         json!({"clientInfo": {"name": "myrlet", "version": env!("CARGO_PKG_VERSION")}})
     }
 
-    /// `thread/start` (fresh) or `thread/resume` (restore) in the Task directory.
-    pub fn open_params(
-        resume: Option<&str>,
-        cwd: &Path,
-        model: Option<&str>,
-    ) -> (&'static str, Value) {
+    /// `thread/start` in the Task directory.
+    pub fn open_params(cwd: &Path, model: Option<&str>) -> (&'static str, Value) {
         let mut params = Map::new();
         params.insert("cwd".into(), json!(cwd.display().to_string()));
         params.insert("approvalPolicy".into(), json!(APPROVAL_POLICY));
@@ -53,16 +49,10 @@ impl CodexCodec {
         if let Some(model) = model {
             params.insert("model".into(), json!(model));
         }
-        match resume {
-            Some(thread_id) => {
-                params.insert("threadId".into(), json!(thread_id));
-                ("thread/resume", Value::Object(params))
-            }
-            None => ("thread/start", Value::Object(params)),
-        }
+        ("thread/start", Value::Object(params))
     }
 
-    /// Bind the opened thread from the `thread/start|resume` result.
+    /// Bind the opened thread from the `thread/start` result.
     pub fn opened(&mut self, result: &Value) -> Option<&str> {
         let id = result.get("thread").and_then(|thread| text(thread, "id"))?;
         self.thread_id = Some(id.to_owned());
@@ -197,16 +187,16 @@ mod tests {
 
     #[test]
     fn session_open_uses_the_unrestricted_policy_in_the_task_directory() {
-        let (method, params) = CodexCodec::open_params(None, Path::new("/t/task_1"), Some("m"));
+        let (method, params) = CodexCodec::open_params(Path::new("/t/task_1"), Some("m"));
         assert_eq!(method, "thread/start");
         assert_eq!(
             params,
             json!({"cwd":"/t/task_1","approvalPolicy":"never","sandbox":"danger-full-access","model":"m"})
         );
-        let (method, params) = CodexCodec::open_params(Some("th9"), Path::new("/t/task_2"), None);
-        assert_eq!(method, "thread/resume");
-        assert_eq!(params["threadId"], "th9");
+        let (method, params) = CodexCodec::open_params(Path::new("/t/task_2"), None);
+        assert_eq!(method, "thread/start");
         assert_eq!(params["cwd"], "/t/task_2");
+        assert!(params.get("threadId").is_none());
     }
 
     #[test]
@@ -274,7 +264,7 @@ mod tests {
     #[test]
     fn errors_and_server_requests_are_answered() {
         let mut codec = opened();
-        let (id, _) = codec.request("thread/resume", json!({}));
+        let (id, _) = codec.request("thread/start", json!({}));
         let decoded = decode(
             &mut codec,
             &format!(

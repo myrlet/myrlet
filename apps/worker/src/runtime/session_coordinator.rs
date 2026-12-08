@@ -298,7 +298,6 @@ mod tests {
                         path: Some("/bin/true".into()),
                         args: None,
                         models: Vec::new(),
-                        session_dir: None,
                     })
                     .collect(),
             }

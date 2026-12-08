@@ -4,7 +4,6 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use myrlet_protocol::TaskId;
 use myrlet_worker::ExecutorAdapter as _;
 use myrlet_worker::{build_startup_prompt, ProcessAdapter};
 use tokio::sync::mpsc;
@@ -64,43 +63,6 @@ fn startup_prompt_substitutes_the_task_id_byte_for_byte() {
     let prompt = build_startup_prompt(&submit_request_with(Path::new("/tmp/task"), "task_other"));
     assert_eq!(prompt, expected_bootstrap("task_other"));
     assert_eq!(prompt.matches("task_other").count(), 2);
-}
-
-#[test]
-fn startup_prompt_names_an_authorized_previous_task_after_the_bootstrap() {
-    let dir = Path::new("/var/lib/myrlet/worker/tasks/task_new");
-    let mut req = submit_request_with(dir, "task_new");
-    let plain = build_startup_prompt(&req);
-    req.previous_task = Some(myrlet_worker::PreviousTask {
-        task_id: TaskId::new("task_old"),
-        task_dir: Some(PathBuf::from("/var/lib/myrlet/worker/tasks/task_old")),
-    });
-    let prompt = build_startup_prompt(&req);
-    assert!(
-        prompt.starts_with(&plain),
-        "the continuation block follows the unchanged bootstrap: {prompt}"
-    );
-    assert!(prompt.contains("This Task continues earlier work from Myrlet Task task_old."));
-    assert!(
-        prompt.contains("Its previous working directory is /var/lib/myrlet/worker/tasks/task_old.")
-    );
-    assert!(prompt.contains(
-        "This Task's ID and its `myrlet context` output supersede any earlier Session context."
-    ));
-
-    // A missing previous directory changes only the location sentence.
-    req.previous_task = Some(myrlet_worker::PreviousTask {
-        task_id: TaskId::new("task_gone"),
-        task_dir: None,
-    });
-    let prompt = build_startup_prompt(&req);
-    assert!(prompt.contains("This Task continues earlier work from Myrlet Task task_gone."));
-    assert!(prompt.contains("Its previous working directory is no longer available."));
-    assert!(!prompt.contains("Its previous working directory is /"));
-
-    // No previous Task leaves the prompt byte-identical to the plain form.
-    assert!(!plain.contains("This Task continues earlier work"));
-    assert!(!plain.contains("supersede any earlier Session context"));
 }
 
 #[cfg(unix)]

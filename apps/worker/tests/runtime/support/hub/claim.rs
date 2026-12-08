@@ -29,6 +29,8 @@ pub struct ClaimFixture {
     pub worker_prompt: Option<String>,
     pub title: String,
     pub task_prompt: String,
+    /// A retry-lineage link the claimed Task definition carries, if any.
+    pub source_task_id: Option<String>,
 }
 
 impl ClaimFixture {
@@ -58,6 +60,13 @@ impl ClaimFixture {
         if !self.task_prompt.is_empty() {
             task.task.prompt = self.task_prompt.clone();
         }
+        // Apply the link only to a different Task, so a fixture naming the first claimed
+        // Task never makes that Task link to itself.
+        task.task.source_task_id = self
+            .source_task_id
+            .as_ref()
+            .filter(|source| source.as_str() != task.id.as_str())
+            .map(|id| myrlet_protocol::TaskId::new(id.clone()));
     }
 }
 
@@ -132,7 +141,6 @@ pub(super) async fn claim(
                 serde_json::to_value(ClaimTaskResponse {
                     task: mismatched,
                     context: claim_snapshot(&state).await,
-                    session_reuse: None,
                 })
                 .expect("claim response json"),
             ),
@@ -144,7 +152,6 @@ pub(super) async fn claim(
             let response = ClaimTaskResponse {
                 task: committed,
                 context: claim_snapshot(&state).await,
-                session_reuse: None,
             };
             return (
                 StatusCode::OK,
@@ -180,7 +187,6 @@ pub(super) async fn claim(
             serde_json::to_value(ClaimTaskResponse {
                 task,
                 context: claim_snapshot(&state).await,
-                session_reuse: state.session_reuse.clone(),
             })
             .expect("claim response json"),
         ),

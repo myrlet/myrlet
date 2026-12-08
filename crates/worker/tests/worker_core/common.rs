@@ -20,7 +20,5 @@ pub(super) fn submit_request_with(task_dir: &Path, task_id: &str) -> SubmitReque
         startup_prompt: String::new(),
         hub_url: None,
         hub_ca_file: None,
-        native_session: Default::default(),
-        previous_task: None,
     }
 }

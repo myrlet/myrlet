@@ -42,7 +42,6 @@ mod reports;
 mod results;
 mod session;
 mod session_coordinator;
-mod session_reuse;
 mod shutdown;
 
 use std::collections::HashMap;
@@ -111,9 +110,6 @@ pub(super) struct RuntimeCore {
     /// Bounded: end-of-handling is never dropped under backpressure.
     pub(super) on_exit: mpsc::Sender<HandlingEnded>,
     pub(super) on_exit_rx: Mutex<Option<mpsc::Receiver<HandlingEnded>>>,
-    /// Serializes native-Session admission: the busy check plus the persistence of the
-    /// Session being restored, so two Slots can never admit the same Session at once.
-    pub(super) session_admission: tokio::sync::Mutex<()>,
     /// Registered Tasks whose launch is still running off the session loop.
     pub(super) admitting: AtomicUsize,
 }
@@ -165,7 +161,6 @@ impl WorkerRuntime {
                 registry: ActiveTaskRegistry::default(),
                 on_exit,
                 on_exit_rx: Mutex::new(Some(on_exit_rx)),
-                session_admission: tokio::sync::Mutex::new(()),
                 admitting: AtomicUsize::new(0),
             }),
         })
@@ -195,23 +190,42 @@ impl WorkerRuntime {
             async move { core.watch_drain_signal().await }
         });
         Arc::clone(&self.core).recover().await;
+        let mut control_finished = false;
         let result = tokio::select! {
             result = self.core.connect_loop(&mut shutdown) => result,
-            served = &mut control => match served {
-                Ok(result) => result,
-                Err(error) => Err(RuntimeError::ControlTask(error.to_string())),
-            },
+            served = &mut control => {
+                // The control task already completed; polling its handle again panics.
+                control_finished = true;
+                match served {
+                    Ok(result) => result,
+                    Err(error) => Err(RuntimeError::ControlTask(error.to_string())),
+                }
+            }
         };
         if result.is_ok() {
             self.core.drain().await;
         }
         watcher.abort();
         drain_signal.abort();
-        control.abort();
+        if !control_finished {
+            control.abort();
+        }
         exit_task.abort();
         report_task.abort();
         probe_task.abort();
         maintenance.abort();
+        // Await the aborted tasks so every `Arc<RuntimeCore>` clone is dropped before `run`
+        // returns. Otherwise the single-instance lock can outlive this run and a restart on
+        // the same `MYRLET_HOME` races the previous instance.
+        let _ = watcher.await;
+        let _ = drain_signal.await;
+        if !control_finished {
+            let _ = control.await;
+        }
+        let _ = exit_task.await;
+        let _ = report_task.await;
+        let _ = probe_task.await;
+        let _ = maintenance.await;
         result
     }
 

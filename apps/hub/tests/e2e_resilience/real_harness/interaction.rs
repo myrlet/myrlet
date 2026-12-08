@@ -35,7 +35,7 @@ fn claim(task: &Value) -> (Value, Value, Value) {
 
 /// Pause while the model streams text, hold a follow-up, dedupe request IDs, then Resume.
 async fn multi_turn(kind: &'static str) {
-    let env = RealEnv::start(kind, 1, "").await;
+    let env = RealEnv::start(kind, 1).await;
     let id = env.submit(
         "Generation",
         "Do not use any tools. Write the English words for the numbers one to three hundred, \
@@ -194,7 +194,7 @@ pub(crate) const TICKS: &str = "Run exactly this shell command with your shell t
 
 /// Steer during a tool call, Pause during it, observe whether the tool keeps running, Resume.
 async fn tool_pause(kind: &'static str) {
-    let env = RealEnv::start(kind, 1, "").await;
+    let env = RealEnv::start(kind, 1).await;
     let id = env.submit("Tool", TICKS, &["--timeout-seconds", TIMEOUT]);
     env.wait_file_lines(&id, "ticks.txt", 3, LONG);
 
@@ -259,7 +259,7 @@ per_harness!(tool_pause);
 /// A follow-up appended during a short turn and another right at its completion: each is
 /// either accepted and delivered, or refused; never accepted and lost.
 async fn near_completion(kind: &'static str) {
-    let env = RealEnv::start(kind, 1, "").await;
+    let env = RealEnv::start(kind, 1).await;
     let id = env.submit(
         "Short",
         "Do not use any tools. Reply with only the word FIRST.",

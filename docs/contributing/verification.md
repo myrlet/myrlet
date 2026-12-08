@@ -60,7 +60,7 @@ Start with the suite that crosses the boundary you changed. The [local build ste
 | A Worker reconnects, recovers after a restart, or retries an unacknowledged report | [Worker runtime tests](../../apps/worker/tests/runtime/) |
 | An adapter interprets Harness output or a local Task record survives recovery | [Worker core](../../crates/worker/src/activity/) and [Worker integration tests](../../crates/worker/tests/) |
 | A state transition or ownership check commits atomically | [Store tests](../../crates/store/tests/) |
-| Native Harness interaction, Session reuse, or recovery against the installed Pi, Claude Code, or Codex | [Real-Harness acceptance](#real-harness-acceptance) (opt-in) |
+| Native Harness interaction, fresh native Session launch, or recovery against the installed Pi, Claude Code, or Codex | [Real-Harness acceptance](#real-harness-acceptance) (opt-in) |
 
 The cross-process suite uses disposable data roots and loopback ports. To run it after building the workspace binaries:
 
