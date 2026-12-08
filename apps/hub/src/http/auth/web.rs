@@ -4,14 +4,20 @@
 //! Token or an operator-chosen passphrase. A successful login issues a separate opaque
 //! random browser session; only that session value is ever placed in the `HttpOnly` cookie.
 
+use std::time::Duration;
+
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::{header::CONTENT_TYPE, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{
+    header::{CONTENT_TYPE, LOCATION},
+    HeaderMap, HeaderValue, StatusCode,
+};
 use axum::response::{IntoResponse, Response};
 use futures::StreamExt;
 use myrlet_protocol::{WEB_ADMIN_COOKIE, WEB_ADMIN_COOKIE_MAX_AGE_SECONDS};
 
 use crate::auth::web_cookie_token;
+use crate::config::REQUEST_TIMEOUT_MS;
 use crate::error::ApiError;
 use crate::state::{now_ms, HubState};
 
@@ -19,6 +25,9 @@ use super::origin::{ensure_same_origin, request_is_https};
 
 /// Largest accepted Web login form body: one field with one credential.
 const MAX_LOGIN_BODY_BYTES: usize = 8 * 1024;
+
+/// Fixed, credential-free destination after a failed browser sign-in.
+const LOGIN_FAILED_LOCATION: &str = "/?sign-in=failed";
 
 /// `POST /v1/auth/web/login`: native same-origin form post that sets the HttpOnly cookie.
 ///
@@ -35,66 +44,87 @@ pub async fn web_login(
     }
     let secure = request_is_https(&headers);
     // The form cannot be a JSON command, so the origin and content-type checks stay here,
-    // outside the body read. The body itself is read inside `run_bounded`, so the same
-    // timeout and concurrency permit bound a slow or oversized login.
+    // outside the body read. Read the bounded form outside the global command pool: a slow
+    // unauthenticated body must not consume Hub-wide command capacity while it waits.
     ensure_same_origin(&headers)?;
     require_form_content_type(&headers)?;
-    // Admit a login to the bounded KDF pool before entering the global command pool, and
-    // never wait for a slot: a burst of unauthenticated logins must not hold global command
-    // permits while queued behind the four concurrent derivations.
+    let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
+    let bytes = tokio::time::timeout(timeout, read_bounded(body, MAX_LOGIN_BODY_BYTES))
+        .await
+        .map_err(|_| ApiError::request_timeout())??;
+    let form = std::str::from_utf8(&bytes)
+        .map_err(|_| ApiError::bad_request("the login form is not valid UTF-8"))?;
+    let submitted = form_field(form, "password")
+        .ok_or_else(|| ApiError::bad_request("the login form must carry one `password` field"))?;
+    // Read the stored verifier under normal command capacity before admitting costed work.
+    let store = state.store.clone();
+    let verifier = crate::http::run_bounded(state.clone(), async move {
+        store
+            .web_credential_verifier()
+            .await
+            .map_err(ApiError::from)
+    })
+    .await?;
+    let Some(verifier) = verifier else {
+        return Ok(login_failed());
+    };
+    // Fail fast at capacity, after the bounded body is parsed. Moving the owned permit into
+    // the blocking closure ties it to the actual PBKDF2 work: cancelling the HTTP request
+    // cannot release a slot while the detached derivation is still running.
     let permit = state
         .web_login_permits
         .clone()
         .try_acquire_owned()
         .map_err(|_| ApiError::service_unavailable())?;
-    let bounded = state.clone();
-    let session = crate::http::run_bounded(state, async move {
-        let bytes = read_bounded(body, MAX_LOGIN_BODY_BYTES).await?;
-        let form = std::str::from_utf8(&bytes)
-            .map_err(|_| ApiError::bad_request("the login form is not valid UTF-8"))?;
-        let submitted = form_field(form, "password").ok_or_else(|| {
-            ApiError::bad_request("the login form must carry one `password` field")
-        })?;
-        let Some(verifier) = bounded
-            .store
-            .web_credential_verifier()
-            .await
-            .map_err(ApiError::from)?
-        else {
-            return Err(ApiError::unauthorized());
-        };
-        // A passphrase verifier is deliberately costed. The admission permit acquired by
-        // the handler bounds CPU use, and the derivation stays off the async worker threads.
-        let expected = verifier.clone();
-        let valid = tokio::task::spawn_blocking(move || {
+    let expected = verifier.clone();
+    let valid = tokio::time::timeout(
+        timeout,
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
             myrlet_protocol::verify_web_credential(&expected, &submitted)
-        })
-        .await
-        .map_err(|_| ApiError::internal())?;
-        drop(permit);
-        if !valid {
-            return Err(ApiError::unauthorized());
-        }
-        // The session is issued only if the stored credential is still the one just
-        // verified, so a concurrent rotation cannot leave a live session behind.
-        bounded
-            .store
+        }),
+    )
+    .await
+    .map_err(|_| ApiError::request_timeout())?
+    .map_err(|_| ApiError::internal())?;
+    if !valid {
+        return Ok(login_failed());
+    }
+    // The session is issued only if the stored credential is still the one just verified,
+    // so a concurrent rotation cannot leave a live session behind.
+    let store = state.store.clone();
+    let session = crate::http::run_bounded(state, async move {
+        store
             .create_web_admin_session(verifier, now_ms())
             .await
-            .map_err(ApiError::from)?
-            .ok_or_else(ApiError::unauthorized)
+            .map_err(ApiError::from)
     })
     .await?;
+    let Some(session) = session else {
+        return Ok(login_failed());
+    };
     let mut response = StatusCode::SEE_OTHER.into_response();
     response
         .headers_mut()
-        .insert(axum::http::header::LOCATION, HeaderValue::from_static("/"));
+        .insert(LOCATION, HeaderValue::from_static("/"));
     if let Ok(cookie) = HeaderValue::from_str(&web_cookie(&session, secure, false)) {
         response
             .headers_mut()
             .append(axum::http::header::SET_COOKIE, cookie);
     }
     Ok(response)
+}
+
+/// Return the browser to the login page after a failed credential check.
+///
+/// The destination and marker are fixed, so the submitted credential never enters the URL,
+/// the redirect target, or a log line.
+fn login_failed() -> Response {
+    let mut response = StatusCode::SEE_OTHER.into_response();
+    response
+        .headers_mut()
+        .insert(LOCATION, HeaderValue::from_static(LOGIN_FAILED_LOCATION));
+    response
 }
 
 /// `POST /v1/auth/web/logout`: clear this browser's cookie and end that session.

@@ -82,6 +82,11 @@ impl Pty {
 
     /// Run the real CLI with this pty as its controlling terminal.
     fn spawn_cli(&self, home: &std::path::Path) -> Child {
+        self.spawn_cli_with_env(home, &[])
+    }
+
+    /// Run the real CLI with additional environment variables (test-only hooks).
+    fn spawn_cli_with_env(&self, home: &std::path::Path, envs: &[(&str, &str)]) -> Child {
         let stdin = self.slave.try_clone().unwrap();
         let stdout = self.slave.try_clone().unwrap();
         let stderr = self.slave.try_clone().unwrap();
@@ -93,6 +98,9 @@ impl Pty {
             .stdin(Stdio::from(stdin))
             .stdout(Stdio::from(stdout))
             .stderr(Stdio::from(stderr));
+        for (key, value) in envs {
+            command.env(key, value);
+        }
         // SAFETY: `setsid` and `ioctl` are async-signal-safe and run after fork, before exec.
         unsafe {
             command.pre_exec(|| {
@@ -189,5 +197,55 @@ fn sigint_during_a_hidden_read_restores_terminal_echo() {
     assert!(
         pty.echo_enabled(),
         "SIGINT left the terminal with ECHO disabled"
+    );
+}
+
+/// A signal delivered while cleanup is starting must still leave echo restored.
+///
+/// The debug-only cleanup hook holds the start of `Drop` for long enough to deliver the
+/// signal deterministically inside the cleanup transition rather than during the read.
+#[test]
+#[cfg(debug_assertions)]
+fn sigint_during_cleanup_restores_terminal_echo() {
+    let home = tempfile::tempdir().expect("temporary MYRLET_HOME");
+    let mut pty = Pty::open();
+    assert!(pty.echo_enabled(), "a fresh pty echoes by default");
+
+    let mut child = pty.spawn_cli_with_env(
+        home.path(),
+        &[("MYRLET_TEST_PASSWORD_CLEANUP_PAUSE_MS", "1500")],
+    );
+    pty.read_until("New Web login passphrase:", Duration::from_secs(10));
+    pty.master
+        .write_all(b"correct horse battery\n")
+        .expect("write");
+    pty.master.flush().expect("flush");
+    pty.read_until("Repeat the passphrase:", Duration::from_secs(10));
+    pty.master
+        .write_all(b"correct horse battery\n")
+        .expect("write");
+    pty.master.flush().expect("flush");
+
+    // The cleanup hook is now holding `Drop` open with echo still disabled. Interrupt at
+    // the start of the transition, then verify the handler restored the original flags.
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        !pty.echo_enabled(),
+        "cleanup started before echo was restored"
+    );
+
+    // SAFETY: `child.id()` is this child's process ID.
+    let sent = unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGINT) };
+    assert_eq!(sent, 0);
+
+    let status = wait_for_exit(&mut child, Duration::from_secs(10));
+    assert_eq!(
+        status.signal(),
+        Some(libc::SIGINT),
+        "SIGINT during cleanup must still terminate the process"
+    );
+    assert!(
+        pty.echo_enabled(),
+        "SIGINT during cleanup left the terminal with ECHO disabled"
     );
 }

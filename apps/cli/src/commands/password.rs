@@ -107,6 +107,11 @@ extern "C" fn restore_echo_and_reraise(signal: libc::c_int) {
 fn restore_echo() {
     let fd = ECHO_FD.load(std::sync::atomic::Ordering::SeqCst);
     let original_lflag = ORIGINAL_LFLAG.load(std::sync::atomic::Ordering::SeqCst) as libc::tcflag_t;
+    restore_echo_flags(fd, original_lflag);
+}
+
+/// Restore `fd`'s local-mode flags to `original_lflag`.
+fn restore_echo_flags(fd: libc::c_int, original_lflag: libc::tcflag_t) {
     // SAFETY: `term` is plain-old-data overwritten by `tcgetattr`; the saved descriptor
     // and flags came from the same terminal.
     unsafe {
@@ -187,20 +192,21 @@ impl EchoOff {
 
 impl Drop for EchoOff {
     fn drop(&mut self) {
-        // Disarm the handler first so a signal racing the normal restore cannot run twice.
-        ECHO_DISABLED.store(false, std::sync::atomic::Ordering::SeqCst);
-        // SAFETY: `termios` is plain-old-data, so an all-zero value is a valid initial value
-        // that `tcgetattr` overwrites.
-        let mut term: libc::termios = unsafe { std::mem::zeroed() };
-        // SAFETY: read the current attributes for `fd`; `term` is valid and aligned.
-        if unsafe { libc::tcgetattr(self.fd, &mut term) } == 0 {
-            term.c_lflag = self.original_lflag;
-            // SAFETY: `term` came from `tcgetattr` for this same descriptor and carries the
-            // original local-mode flags; restoring them changes no other terminal state.
-            unsafe {
-                libc::tcsetattr(self.fd, libc::TCSANOW, &term);
-            }
+        // Test-only, debug builds: hold the cleanup window open so a PTY test can deliver
+        // a signal exactly while cleanup is starting.
+        #[cfg(debug_assertions)]
+        if let Some(ms) = std::env::var("MYRLET_TEST_PASSWORD_CLEANUP_PAUSE_MS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+        {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
         }
+        // Restore echo *before* disarming the signal path. A SIGINT/SIGTERM in this window
+        // then either sees the handler still armed and restores again (a harmless no-op),
+        // or arrives after the terminal is already back to its original flags. Clearing the
+        // flag first would let a racing signal skip restoration and exit with echo off.
+        restore_echo_flags(self.fd, self.original_lflag);
+        ECHO_DISABLED.store(false, std::sync::atomic::Ordering::SeqCst);
         for (index, signal) in RESTORED_SIGNALS.iter().enumerate() {
             // SAFETY: `previous[index]` was filled by a successful `sigaction` in `new`.
             unsafe {

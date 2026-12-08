@@ -30,10 +30,24 @@ export interface AuthGateProps {
 /** Where the native login form posts, and where the Hub redirects on success. */
 const LOGIN_ACTION = "/v1/auth/web/login";
 const SIGNED_IN_QUERY = "signed-in=1";
+/** Fixed marker the Hub adds when it returns the browser to the login page. */
+const FAILED_QUERY = "sign-in=failed";
+const SIGN_IN_FAILED_MESSAGE = "Sign-in failed. Check the credential and try again.";
 
 export function AuthGate(props: AuthGateProps) {
   const { error, theme, onChangeTheme, onSignedIn } = props;
   const signedInHandled = useRef(false);
+  // The native form posts and navigates back here on failure. Read the fixed marker once,
+  // then strip it from the address bar without re-submitting or retaining the credential.
+  const [signInError] = useState<string | null>(() =>
+    window.location.search.includes(FAILED_QUERY) ? SIGN_IN_FAILED_MESSAGE : null,
+  );
+
+  useEffect(() => {
+    if (window.location.search.includes(FAILED_QUERY)) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, []);
 
   // The Hub redirects a successful login to `/?signed-in=1`; finish by restoring
   // the cookie session. Guarded so a re-render cannot repeat the restore.
@@ -48,6 +62,7 @@ export function AuthGate(props: AuthGateProps) {
     }
   }, [onSignedIn]);
 
+  const visibleError = signInError ?? error;
   const [revealed, setRevealed] = useState(false);
   const toggleToken = (event: FormEvent<HTMLButtonElement>): void => {
     event.preventDefault();
@@ -150,10 +165,10 @@ export function AuthGate(props: AuthGateProps) {
               </span>
             </p>
 
-            {error ? (
+            {visibleError ? (
               <div className="alert alert-error" role="alert">
                 <AlertCircle size={14} aria-hidden="true" />
-                <span>{error}</span>
+                <span>{visibleError}</span>
               </div>
             ) : null}
 

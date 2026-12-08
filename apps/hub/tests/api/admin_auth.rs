@@ -6,7 +6,7 @@
 
 #![allow(unused_imports)]
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::http::header::{COOKIE, LOCATION, ORIGIN, SET_COOKIE};
 
@@ -269,15 +269,18 @@ async fn web_login_rejects_a_wrong_token_and_cross_origin_requests() {
     let hub = start().await;
     let _ = create_web_token(&hub).await;
 
-    let (status, _) = post_login(&hub, "wrong-token", Some(&hub.base)).await;
-    assert_eq!(status, 401);
+    // A wrong credential returns the browser to the login page without setting a cookie.
+    let (status, cookie, location) = post_login(&hub, "wrong-token", Some(&hub.base)).await;
+    assert_eq!(status, 303);
+    assert_eq!(location.as_deref(), Some("/?sign-in=failed"));
+    assert!(cookie.is_none(), "a failed login must not set a cookie");
 
     // A cross-origin form post is refused before the token is considered.
-    let (status, _) = post_login(&hub, "anything", Some("https://evil.example")).await;
+    let (status, _, _) = post_login(&hub, "anything", Some("https://evil.example")).await;
     assert_eq!(status, 403);
 
     // A missing Origin is refused too.
-    let (status, _) = post_login(&hub, "anything", None).await;
+    let (status, _, _) = post_login(&hub, "anything", None).await;
     assert_eq!(status, 403);
 }
 
@@ -324,14 +327,104 @@ async fn a_saturated_kdf_pool_fails_fast_without_taking_global_command_permits()
 }
 
 #[tokio::test]
+async fn cancelling_a_login_does_not_release_its_kdf_slot_before_the_derivation_finishes() {
+    let hub = start().await;
+    // A deliberately expensive but schema-valid verifier keeps the blocking derivation
+    // running long enough to observe cancellation without racing a normal 600k derivation.
+    let expensive = format!(
+        "pbkdf2-sha256$1000000${}${}",
+        "00".repeat(myrlet_protocol::PASSWORD_SALT_BYTES),
+        "00".repeat(myrlet_protocol::PASSWORD_KEY_BYTES)
+    );
+    let (reply, events) = hub
+        .store()
+        .run_local_admin(
+            myrlet_protocol::LocalAdminCommand::WebPasswordCreate {
+                verifier: expensive,
+            },
+            myrlet_hub::state::now_ms(),
+        )
+        .await
+        .unwrap();
+    assert!(reply.ok);
+    hub.state().publish_events(events);
+
+    // Hold three of the four slots, leaving exactly one for the request we cancel.
+    let mut held = Vec::new();
+    for _ in 0..3 {
+        held.push(
+            hub.state()
+                .web_login_permits
+                .clone()
+                .try_acquire_owned()
+                .expect("one of the four KDF slots is free"),
+        );
+    }
+
+    let base = hub.base.clone();
+    let origin = base.clone();
+    let login = tokio::spawn(async move {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap()
+            .post(format!("{base}/v1/auth/web/login"))
+            .header(ORIGIN, origin)
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body("password=not-the-passphrase")
+            .send()
+            .await
+            .map(|response| response.status().as_u16())
+    });
+
+    // Wait until the request owns the last slot, then let its blocking closure start.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while hub.state().web_login_permits.available_permits() != 0 {
+        assert!(
+            Instant::now() < deadline,
+            "the login request never acquired the last KDF slot"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    // Dropping the request future must not free the slot while the detached blocking task
+    // still derives. Under the old lifetime the permit dropped with this future.
+    login.abort();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        hub.state().web_login_permits.available_permits(),
+        0,
+        "cancelling the request released a KDF slot while the derivation was still running"
+    );
+
+    // A new login therefore fails fast instead of starting a fifth derivation.
+    let (status, _, _) = post_login(&hub, "another-wrong-passphrase", Some(&hub.base)).await;
+    assert_eq!(status, 503);
+
+    // The detached derivation eventually finishes and returns its slot.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while hub.state().web_login_permits.available_permits() == 0 {
+        assert!(
+            Instant::now() < deadline,
+            "the detached KDF task never released its slot"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(hub.state().web_login_permits.available_permits(), 1);
+    drop(held);
+}
+
+#[tokio::test]
 async fn web_login_with_a_chosen_passphrase_issues_a_distinct_session_and_rotation_kills_it() {
     let hub = start().await;
     let passphrase = "correct-horse-battery-staple";
     create_web_password(&hub, passphrase).await;
 
     // A wrong passphrase is rejected without issuing a cookie.
-    let (status, refused) = post_login(&hub, "wrong-passphrase", Some(&hub.base)).await;
-    assert_eq!(status, 401);
+    let (status, refused, location) = post_login(&hub, "wrong-passphrase", Some(&hub.base)).await;
+    assert_eq!(status, 303);
+    assert_eq!(location.as_deref(), Some("/?sign-in=failed"));
     assert!(refused.is_none());
 
     let cookie = login(&hub, passphrase).await;
@@ -376,7 +469,7 @@ async fn web_login_with_a_chosen_passphrase_issues_a_distinct_session_and_rotati
     );
     assert_eq!(
         post_login(&hub, passphrase, Some(&hub.base)).await.0,
-        401,
+        303,
         "the old passphrase must stop working"
     );
     let new_cookie = login(&hub, "a-different-long-passphrase").await;
@@ -610,7 +703,7 @@ async fn create_web_token(hub: &Hub) -> String {
 
 /// Post the native login form and return the complete `myrlet_admin` Set-Cookie value.
 async fn login_set_cookie(hub: &Hub, token: &str) -> String {
-    let (status, _) = post_login(hub, token, Some(&hub.base)).await;
+    let (status, _, _) = post_login(hub, token, Some(&hub.base)).await;
     assert_eq!(status, 303, "login did not redirect");
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -636,12 +729,16 @@ async fn login_set_cookie(hub: &Hub, token: &str) -> String {
 
 /// Post the native login form and return the `myrlet_admin` cookie pair.
 async fn login(hub: &Hub, token: &str) -> String {
-    let (status, cookie) = post_login_with_cookie(hub, token, Some(&hub.base)).await;
+    let (status, cookie, _) = post_login_with_cookie(hub, token, Some(&hub.base)).await;
     assert_eq!(status, 303, "login did not redirect");
     cookie.expect("a Set-Cookie header")
 }
 
-async fn post_login(hub: &Hub, token: &str, origin: Option<&str>) -> (u16, Option<String>) {
+async fn post_login(
+    hub: &Hub,
+    token: &str,
+    origin: Option<&str>,
+) -> (u16, Option<String>, Option<String>) {
     post_login_with_cookie(hub, token, origin).await
 }
 
@@ -649,7 +746,7 @@ async fn post_login_with_cookie(
     hub: &Hub,
     token: &str,
     origin: Option<&str>,
-) -> (u16, Option<String>) {
+) -> (u16, Option<String>, Option<String>) {
     post_login_with_existing_cookie(hub, token, origin, None).await
 }
 
@@ -658,7 +755,7 @@ async fn post_login_with_existing_cookie(
     token: &str,
     origin: Option<&str>,
     existing_cookie: Option<&str>,
-) -> (u16, Option<String>) {
+) -> (u16, Option<String>, Option<String>) {
     // A login redirect must be observed, not followed: following it would lose the
     // Set-Cookie header and turn the 303 into a 200 page load.
     let http = reqwest::Client::builder()
@@ -677,6 +774,11 @@ async fn post_login_with_existing_cookie(
     }
     let response = request.send().await.unwrap();
     let status = response.status().as_u16();
+    let location = response
+        .headers()
+        .get(LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
     let cookie = response
         .headers()
         .get_all(SET_COOKIE)
@@ -686,7 +788,7 @@ async fn post_login_with_existing_cookie(
         // The request carries only the `name=value` pair. The complete header value is
         // asserted separately in the cookie-attribute test.
         .map(|value| value.split(';').next().unwrap().to_string());
-    (status, cookie)
+    (status, cookie, location)
 }
 
 /// Issue one independent Admin CLI credential through the real Device Authorization path.
@@ -738,7 +840,7 @@ async fn disabling_the_ui_rejects_web_login_and_an_existing_cookie() {
     let hub = start_with_ui(false).await;
     let token = create_web_token(&hub).await;
 
-    let (status, _) = post_login(&hub, &token, Some(&hub.base)).await;
+    let (status, _, _) = post_login(&hub, &token, Some(&hub.base)).await;
     assert_eq!(status, 404, "Web login is unavailable with the UI disabled");
 
     // Any Web cookie is rejected on an API-only Hub.
@@ -816,7 +918,7 @@ async fn a_stale_cookie_does_not_block_a_fresh_login() {
     // A cookie left over from another Hub instance (or an earlier token) must not be able
     // to block signing in: login sets the cookie and the handler itself enforces Origin.
     let stale = "myrlet_admin=stale-value-from-a-previous-instance";
-    let (status, cookie) =
+    let (status, cookie, _) =
         post_login_with_existing_cookie(&hub, &token, Some(&hub.base), Some(stale)).await;
     assert_eq!(status, 303, "a stale cookie must not block login");
     let cookie = cookie.expect("a fresh cookie");
