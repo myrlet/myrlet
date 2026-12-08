@@ -378,3 +378,50 @@ async fn a_worker_attribute_change_is_observable_by_another_connected_client() {
     assert_eq!(event["payload"]["workerId"], worker_id);
     assert_eq!(event["payload"]["changedFields"], json!(["name", "roles"]));
 }
+
+#[tokio::test]
+async fn worker_list_and_detail_shapes_follow_the_documented_tier_split() {
+    let hub = start().await;
+    let (worker_id, credential) = hub.pair().await;
+    hub.approve(&worker_id).await;
+    hub.set_tier(&worker_id, "owner").await;
+
+    let admin_list = hub.get_admin("/v1/workers").await;
+    let owner_list = hub
+        .request("GET", "/v1/workers", Some(&credential), None, None)
+        .await;
+    for (tier, (status, body)) in [("admin", admin_list), ("owner", owner_list)] {
+        assert_eq!(status, 200, "{tier}: {body}");
+        let entry = &body["workers"][0];
+        assert!(entry["workerId"].is_string(), "{tier}: {entry}");
+        for field in ["createdAtMs", "rotatedAtMs", "claimableTaskIds"] {
+            assert!(
+                entry.get(field).is_none(),
+                "the shared list shape must not carry administration-only {field}: {entry}"
+            );
+        }
+    }
+
+    let admin_detail = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
+    assert_eq!(admin_detail.0, 200, "{}", admin_detail.1);
+    assert!(
+        admin_detail.1["createdAtMs"].is_number(),
+        "{}",
+        admin_detail.1
+    );
+    assert!(admin_detail.1["claimableTaskIds"].is_array());
+
+    let owner_detail = hub
+        .request(
+            "GET",
+            &format!("/v1/workers/{worker_id}"),
+            Some(&credential),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(owner_detail.0, 200, "{}", owner_detail.1);
+    assert!(owner_detail.1.get("createdAtMs").is_none());
+    assert!(owner_detail.1.get("rotatedAtMs").is_none());
+    assert_eq!(owner_detail.1["claimableTaskIds"], json!([]));
+}

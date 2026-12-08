@@ -163,7 +163,8 @@ pub(super) async fn result(
     if !connection_ok(&state, &headers) {
         return stale_write();
     }
-    let digest = body.text.as_deref().map(myrlet_protocol::result_sha256);
+    let text = body.text.clone().flatten();
+    let digest = text.as_deref().map(myrlet_protocol::result_sha256);
     let duplicate = {
         let mut stored = state.result_sha.lock().unwrap();
         let duplicate = *stored == digest;
@@ -174,17 +175,17 @@ pub(super) async fn result(
     };
     let receipt = ResultReceipt {
         task_id: TaskId::new(task_id.clone()),
-        recorded_at_ms: body.text.as_ref().map(|_| 3),
+        recorded_at_ms: text.as_ref().map(|_| 3),
         result_sha256: digest,
-        cleared: body.text.is_none(),
+        cleared: text.is_none(),
         duplicate,
     };
-    let hold = body.text.as_deref() == Some("A");
+    let hold = text.as_deref() == Some("A");
     let _ = state.reports.send(Report::Result {
         task_id,
         connection_id: connection_of(&headers),
         observed_at_ms: body.observed_at_ms,
-        text: body.text,
+        text,
         duplicate,
     });
     if hold {

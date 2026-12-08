@@ -12,15 +12,26 @@ pub(crate) fn allowed_methods(path: &str) -> Option<&'static str> {
     match segments.as_slice() {
         ["health"] | ["v1", "health"] => Some("GET, HEAD"),
         ["v1", "pair"] => Some("POST"),
+        ["v1", "auth", "device-requests"]
+        | ["v1", "auth", "device-token"]
+        | ["v1", "auth", "web", "login"]
+        | ["v1", "auth", "web", "logout"] => Some("POST"),
+        ["v1", "admin", "device-requests"] | ["v1", "admin", "credentials"] => Some("GET, HEAD"),
+        ["v1", "admin", "device-requests", _, "approve"]
+        | ["v1", "admin", "device-requests", _, "deny"]
+        | ["v1", "admin", "web-token", "rotate"] => Some("POST"),
+        ["v1", "admin", "credentials", _] => Some("DELETE"),
         ["v1", "snapshot"] | ["v1", "stats"] | ["v1", "events"] => Some("GET, HEAD"),
         ["v1", "tasks"] => Some("GET, HEAD, POST"),
+        ["v1", "tasks", "drafts"] => Some("POST"),
         ["v1", "tasks", _] => Some("GET, HEAD, POST"),
         ["v1", "tasks", _, "tree"]
         | ["v1", "tasks", _, "eligibility"]
         | ["v1", "tasks", _, "activity"]
         | ["v1", "tasks", _, "archive"] => Some("GET, HEAD"),
         ["v1", "tasks", _, "control"] => Some("GET, HEAD, POST"),
-        ["v1", "tasks", _, "cancel"]
+        ["v1", "tasks", _, "trigger"]
+        | ["v1", "tasks", _, "cancel"]
         | ["v1", "tasks", _, "finish"]
         | ["v1", "tasks", _, "owner"] => Some("POST"),
         ["v1", "tasks", _, "deliverable", "artifacts", _] => Some("GET, HEAD"),

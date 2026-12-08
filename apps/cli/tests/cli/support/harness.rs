@@ -63,9 +63,22 @@ pub(crate) enum CancelReply {
     InvalidInput,
 }
 
+/// How the stub answers `POST /v1/auth/device-token`.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum DeviceTokenReply {
+    /// A normal one-time approval.
+    #[default]
+    Approved,
+    /// The request expired before redemption.
+    Expired,
+    /// The request's credential was already redeemed.
+    Consumed,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Hub {
     pub(crate) log: Arc<Mutex<Vec<Recorded>>>,
+    pub(crate) device_token_reply: Arc<Mutex<DeviceTokenReply>>,
     /// Structured `input` the stub reports on every full Task read.
     pub(crate) task_input: Arc<Mutex<Option<Value>>>,
     pub(crate) events_mode: Arc<Mutex<EventsMode>>,
@@ -171,10 +184,63 @@ pub(crate) fn router(hub: Hub) -> Router {
     let forbidden_tasks = Arc::clone(&hub.forbidden_tasks);
     let task_read_delays = Arc::clone(&hub.task_read_delays);
     let task_cursor = Arc::clone(&hub.task_cursor);
+    let device_token_reply = Arc::clone(&hub.device_token_reply);
     Router::new()
         .route(
             "/v1/health",
             get(|| async { Json(json!({ "status": "ok", "hubId": "hub_cli_stub" })) }),
+        )
+        .route(
+            "/v1/auth/device-requests",
+            post(|| async {
+                (
+                    StatusCode::CREATED,
+                    Json(json!({
+                        "requestId": "req_login",
+                        "deviceCode": "device-secret",
+                        "userCode": "7K3M9QZX",
+                        "verificationUrl": "http://127.0.0.1/approve",
+                        "expiresAtMs": 3_000,
+                        "pollIntervalSeconds": 1,
+                    })),
+                )
+            }),
+        )
+        .route(
+            "/v1/auth/device-token",
+            post(move || {
+                let device_token_reply = Arc::clone(&device_token_reply);
+                async move {
+                    match *device_token_reply.lock().unwrap() {
+                        DeviceTokenReply::Approved => (
+                            StatusCode::OK,
+                            Json(json!({
+                                "status": "approved",
+                                "hubId": "hub_cli_stub",
+                                "credentialId": "adm_login",
+                                "credential": "new-admin-token",
+                            })),
+                        )
+                            .into_response(),
+                        DeviceTokenReply::Expired => (
+                            StatusCode::GONE,
+                            Json(json!({
+                                "error": "DeviceAuthorizationExpired",
+                                "message": "the device authorization request expired",
+                            })),
+                        )
+                            .into_response(),
+                        DeviceTokenReply::Consumed => (
+                            StatusCode::GONE,
+                            Json(json!({
+                                "error": "DeviceAuthorizationConsumed",
+                                "message": "the device authorization request was already redeemed",
+                            })),
+                        )
+                            .into_response(),
+                    }
+                }
+            }),
         )
         .route(
             "/v1/admin/device-requests",

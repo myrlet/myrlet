@@ -339,6 +339,29 @@ async fn result_reconciles_latest_content_and_clears_when_absent() {
     assert_eq!(read_back.0, 200, "{}", read_back.1);
     assert_eq!(read_back.1["text"], "# Different");
 
+    // An omitted `text` is malformed, not a clear: it is rejected and leaves the value alone.
+    let omitted = hub
+        .post_worker(
+            &path,
+            &credential,
+            &connection,
+            &json!({ "observedAtMs": 25 }).to_string(),
+        )
+        .await;
+    assert_eq!(omitted.0, 400, "{}", omitted.1);
+    assert_eq!(omitted.1["error"], "InvalidInput");
+    assert!(
+        omitted.1["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("text")),
+        "{}",
+        omitted.1
+    );
+    assert_eq!(
+        hub.get_admin(&task_path).await.1["task"]["deliverable"]["result"]["markdown"],
+        "# Different"
+    );
+
     // Finish is independent, and an explicit absence clears the stored value.
     assert_eq!(
         hub.post_worker(
