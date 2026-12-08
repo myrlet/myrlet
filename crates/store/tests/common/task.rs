@@ -1,0 +1,44 @@
+//! Task and claim fixtures: canonical definitions and timestamped submissions.
+
+use myrlet_protocol::{ClaimTaskRequest, TaskDefinition, TaskId};
+use myrlet_store::HubStore;
+
+use super::T0;
+
+const SLOT: &str = "slot-1";
+
+pub fn definition(title: &str) -> TaskDefinition {
+    serde_json::from_value(serde_json::json!({ "title": title, "prompt": "do the thing" })).unwrap()
+}
+
+pub fn child(title: &str, parent: &TaskId) -> TaskDefinition {
+    let mut definition = definition(title);
+    definition.parent_task_id = Some(parent.clone());
+    definition
+}
+
+pub fn claim(task_id: &TaskId) -> ClaimTaskRequest {
+    ClaimTaskRequest {
+        task_id: task_id.clone(),
+        slot_id: SLOT.into(),
+        executor_kind: None,
+    }
+}
+
+pub async fn submit(store: &HubStore, key: &str, definition: TaskDefinition) -> TaskId {
+    submit_at(store, key, definition, T0).await
+}
+
+pub async fn submit_at(
+    store: &HubStore,
+    key: &str,
+    definition: TaskDefinition,
+    now_ms: i64,
+) -> TaskId {
+    store
+        .create_task(key.into(), definition, None, now_ms)
+        .await
+        .unwrap()
+        .0
+        .id
+}

@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict';
+import { readdir, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+const helpSource = await readFile(path.join(repoRoot, 'apps/cli/src/help.rs'), 'utf8');
+
+// The grouped `myrlet --help` summary is the single source of command words.
+// Parse only the four command sections; the USAGE preamble and EXAMPLES list
+// contain prose and example invocations, not command definitions.
+export function summaryCommandWords(source) {
+  const summary = source.match(/pub const SUMMARY: &str = "\\\n([\s\S]*?)";\n/);
+  assert.ok(summary, 'apps/cli/src/help.rs must contain the SUMMARY help block');
+  const commandSections = new Set([
+    'RESOURCE MANAGEMENT',
+    'TASK COORDINATION',
+    'EXECUTION',
+    'ADMINISTRATION',
+  ]);
+  const words = new Set();
+  let inCommands = false;
+  for (const line of summary[1].split('\n')) {
+    if (/^[A-Z][A-Z ]+(?:\(.*\))?$/.test(line)) {
+      inCommands = commandSections.has(line.replace(/\s*\(.*\)$/, '').trim());
+      continue;
+    }
+    if (!inCommands) continue;
+    const command = line.match(/^ {2}([a-z][a-z-]*) +\S/);
+    if (command) words.add(command[1]);
+  }
+  return words;
+}
+
+// Only shell examples carry invocations; JSON, YAML, and directory trees do not.
+function shellBlocks(markdown) {
+  const blocks = [];
+  let current = null;
+  for (const line of markdown.replace(/\r\n/g, '\n').split('\n')) {
+    const fence = line.match(/^```([\w-]*)\s*$/);
+    if (fence) {
+      if (current) {
+        blocks.push(current);
+        current = null;
+      } else {
+        current = { language: fence[1], lines: [] };
+      }
+      continue;
+    }
+    if (current) current.lines.push(line);
+  }
+  if (current) blocks.push(current);
+  return blocks.filter((block) =>
+    ['bash', 'sh', 'shell', 'zsh', 'console'].includes(block.language)
+  );
+}
+
+function stripQuotes(token) {
+  return token.replace(/["'`]/g, '');
+}
+
+// A binary invocation is `myrlet`, a path ending in `/myrlet`, or a command
+// substitution such as `code="$("$REPO/target/release/myrlet" ...)"`. An
+// environment assignment that happens to end in `/myrlet` is not an invocation.
+function isMyrletExecutable(token) {
+  const raw = stripQuotes(token);
+  if (raw === 'myrlet') return true;
+  if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(raw) && !raw.includes('$(')) return false;
+  return /(^|\/)myrlet$/.test(raw);
+}
+
+// A `/var/lib/myrlet` data path also ends in `myrlet`, so the token must sit in
+// command position: start of line, after a known launcher, or after `$(`/`|`.
+function inCommandPosition(prefix) {
+  const normalized = prefix.trim();
+  if (normalized === '') return true;
+  if (/^(?:sudo|env|command|exec)(?:\s+\S+)*$/.test(normalized)) return true;
+  if (/^docker\s+exec(?:\s+\S+)*$/.test(normalized)) return true;
+  if (/\$\(\s*$/.test(normalized)) return true;
+  return /[|;]\s*$/.test(normalized);
+}
+
+export function myrletCommandWord(line) {
+  const trimmed = line.trim();
+  if (!trimmed || trimmed.startsWith('#')) return null;
+  const tokens = trimmed.split(/\s+/);
+  const invocation = tokens.findIndex(
+    (token, index) =>
+      isMyrletExecutable(token) && inCommandPosition(tokens.slice(0, index).join(' '))
+  );
+  if (invocation === -1) return null;
+
+  let index = invocation + 1;
+  while (index < tokens.length && tokens[index].startsWith('-')) index += 1;
+  const word = stripQuotes(tokens[index] ?? '');
+  if (!word || /^(\.\.\.|…|<.*>)$/.test(word)) return null;
+  return word;
+}
+
+export function commandErrors(markdown, allowed) {
+  const errors = [];
+  for (const block of shellBlocks(markdown)) {
+    for (const line of block.lines) {
+      const word = myrletCommandWord(line);
+      if (!word) continue;
+      if (word === 'tasks') {
+        errors.push(`nested \`tasks\` command "${line.trim()}" uses the removed grammar`);
+      } else if (!allowed.has(word)) {
+        errors.push(`unknown command "${word}" in "${line.trim()}"`);
+      }
+    }
+  }
+  return errors;
+}
+
+test('the command allowlist is parsed from the CLI help summary', () => {
+  const commands = summaryCommandWords(helpSource);
+  for (const command of [
+    'list',
+    'show',
+    'submit',
+    'pause',
+    'resume',
+    'append',
+    'control',
+    'context',
+    'done',
+    'revoke',
+  ]) {
+    assert.ok(commands.has(command), `SUMMARY is missing ${command}`);
+  }
+  assert.ok(commands.size >= 36, `SUMMARY parsed only ${commands.size} commands`);
+  assert.equal(commands.has('tasks'), false, 'tasks is not a command word');
+});
+
+async function markdownFiles(dir) {
+  const files = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === 'target') continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...(await markdownFiles(full)));
+    else if (entry.name.endsWith('.md')) files.push(full);
+  }
+  return files.sort();
+}
+
+test('every myrlet example in the guides and Skill uses one flat command word', async () => {
+  const allowed = summaryCommandWords(helpSource);
+  const errors = [];
+  for (const file of [
+    ...(await markdownFiles(path.join(repoRoot, 'docs/guides'))),
+    ...(await markdownFiles(path.join(repoRoot, 'skills/myrlet'))),
+  ]) {
+    const markdown = await readFile(file, 'utf8');
+    for (const error of commandErrors(markdown, allowed)) {
+      errors.push(`${path.relative(repoRoot, file)}: ${error}`);
+    }
+  }
+  assert.deepEqual(errors, []);
+});
+
+test('the scanner rejects the removed nested tasks grammar', () => {
+  const allowed = new Set(['submit', 'pause', 'list']);
+  const markdown = [
+    '```bash',
+    'myrlet --json tasks submit --title x',
+    'myrlet --json tasks pause <task-id>',
+    '```',
+  ].join('\n');
+  const errors = commandErrors(markdown, allowed);
+  assert.equal(errors.length, 2);
+  assert.match(errors[0], /nested `tasks` command/);
+  assert.match(errors[1], /nested `tasks` command/);
+});
+
+test('the scanner accepts flat commands, paths, sudo, and command substitution', () => {
+  const allowed = summaryCommandWords(helpSource);
+  const markdown = [
+    '```bash',
+    '# comment with `myrlet tasks submit` never counts',
+    'myrlet --json submit --title x',
+    'sudo env MYRLET_HOME=/var/lib/myrlet myrlet list devices --local',
+    '"$REPO/target/release/myrlet" --json list tasks',
+    'code="$("$REPO/target/release/myrlet" --json enroll | jq -er .enrollmentCode)"',
+    'myrlet --json revoke --all --local',
+    '```',
+  ].join('\n');
+  assert.deepEqual(commandErrors(markdown, allowed), []);
+});

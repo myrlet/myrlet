@@ -1,0 +1,109 @@
+/**
+ * SSE invalidation scopes: a hint never widens into the wrong read, and a
+ * merged hint keeps every flag its parts required.
+ */
+
+import { describe, expect, it } from "vitest";
+
+import { mergeIntent, NO_REFRESH, refreshIntentFor, SNAPSHOT_ONLY } from "./refreshIntent";
+
+describe("refreshIntentFor", () => {
+  it("maps detail-only hints to a selected record read", () => {
+    for (const kind of ["task.activity", "task.deliverable"] as const) {
+      expect(refreshIntentFor(kind)).toEqual({
+        selected: "detail",
+        settings: false,
+        snapshot: false,
+      });
+    }
+  });
+
+  it("keeps the Snapshot read for Progress and cancel answers", () => {
+    // Snapshot summaries carry progressSummary/cancelState, so Board and List
+    // rows would stay stale without a Snapshot read.
+    for (const kind of ["task.progress", "task.cancel_reported"] as const) {
+      expect(refreshIntentFor(kind)).toEqual({
+        selected: "detail",
+        settings: false,
+        snapshot: true,
+      });
+    }
+  });
+
+  it("refreshes only the policy for a settings change", () => {
+    expect(refreshIntentFor("settings.security_trust")).toEqual({
+      selected: "none",
+      settings: true,
+      snapshot: false,
+    });
+  });
+
+  it("reads the Snapshot and full selection for lifecycle hints", () => {
+    for (const kind of [
+      "task.created",
+      "task.queued",
+      "task.dispatched",
+      "task.finished",
+      "task.cancelled",
+      "task.updated",
+      "task.owner_changed",
+    ] as const) {
+      expect(refreshIntentFor(kind)).toEqual({
+        selected: "full",
+        settings: false,
+        snapshot: true,
+      });
+    }
+  });
+
+  it("keeps a Snapshot read for Worker, capability, and Space news", () => {
+    for (const kind of [
+      "task.archive",
+      "capability.changed",
+      "space.changed",
+      "worker.paired",
+      "worker.rotated",
+      "worker.revoked",
+      "worker.approved",
+      "worker.updated",
+      "worker.inventory_reported",
+    ] as const) {
+      expect(refreshIntentFor(kind)).toEqual(SNAPSHOT_ONLY);
+    }
+  });
+
+  it("treats Admin credential news as no view change", () => {
+    expect(refreshIntentFor("admin.credential_revoked")).toEqual(NO_REFRESH);
+    expect(refreshIntentFor("admin.web_token_changed")).toEqual(NO_REFRESH);
+  });
+});
+
+describe("mergeIntent", () => {
+  it("keeps a Snapshot read when a detail hint merges with Worker news", () => {
+    expect(
+      mergeIntent(refreshIntentFor("task.activity"), refreshIntentFor("worker.approved")),
+    ).toEqual({ selected: "detail", settings: false, snapshot: true });
+  });
+
+  it("keeps a Snapshot read when a settings hint merges with Worker news", () => {
+    expect(
+      mergeIntent(
+        refreshIntentFor("settings.security_trust"),
+        refreshIntentFor("worker.approved"),
+      ),
+    ).toEqual({ selected: "none", settings: true, snapshot: true });
+  });
+
+  it("widens rather than narrows", () => {
+    expect(
+      mergeIntent(refreshIntentFor("task.activity"), refreshIntentFor("task.finished")),
+    ).toEqual({ selected: "full", settings: false, snapshot: true });
+    expect(
+      mergeIntent(refreshIntentFor("task.finished"), refreshIntentFor("task.activity")),
+    ).toEqual({ selected: "full", settings: false, snapshot: true });
+  });
+
+  it("never invents a read from two neutral hints", () => {
+    expect(mergeIntent(NO_REFRESH, NO_REFRESH)).toEqual(NO_REFRESH);
+  });
+});

@@ -67,7 +67,19 @@ export function makeSnapshot(
   };
 }
 
-export function makeTaskRecord(id: string, overrides: Partial<TaskRecord> = {}): TaskRecord {
+/**
+ * Task record overrides. Unlike `Partial<TaskRecord>`, `task` accepts a partial
+ * definition so a test can change one Task field without rebuilding it.
+ */
+type TaskRecordOverrides = Omit<Partial<TaskRecord>, "task"> & {
+  task?: Partial<TaskDefinition>;
+};
+
+export function makeTaskRecord(
+  id: string,
+  overrides: TaskRecordOverrides = {},
+): TaskRecord {
+  const { task: taskOverrides, ...recordOverrides } = overrides;
   return {
     id,
     rootTaskId: id,
@@ -76,8 +88,10 @@ export function makeTaskRecord(id: string, overrides: Partial<TaskRecord> = {}):
     ownerWorkerId: null,
     createdAtMs: 1,
     updatedAtMs: 1,
+    terminalAtMs: null,
+    archivedAtMs: null,
     finishedAtMs: null,
-    task: definition({ title: `Task ${id}` }),
+    task: definition({ title: `Task ${id}`, ...taskOverrides }),
     claimedWorkerId: null,
     slotId: null,
     executorKind: null,
@@ -90,7 +104,7 @@ export function makeTaskRecord(id: string, overrides: Partial<TaskRecord> = {}):
     activityCount: 0,
     run: null,
     subtree: { total: 1, held: 0, queued: 1, dispatched: 0, finished: 0, cancelled: 0 },
-    ...overrides,
+    ...recordOverrides,
   };
 }
 

@@ -42,7 +42,11 @@ function deferred<T>(): Deferred<T> {
 }
 
 function readOf(reason: string | null): TaskReadResponse {
-  return { task: { cancelReason: reason } as TaskReadResponse["task"], summary: null, related: [], relatedTruncated: false };
+  return {
+    task: makeTaskRecord("task-read", { cancelReason: reason }),
+    related: [],
+    relatedTruncated: false,
+  };
 }
 
 describe("useCancelReasons", () => {

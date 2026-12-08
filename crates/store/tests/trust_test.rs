@@ -4,6 +4,9 @@
 //! policy matrix, the Admin-set attributes, and the claim lifecycle that must survive a
 //! reconnect.
 
+#[path = "common/mod.rs"]
+mod common;
+
 mod trust {
     mod approval;
     mod attributes;

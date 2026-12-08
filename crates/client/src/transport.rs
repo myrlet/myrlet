@@ -1,11 +1,17 @@
 //! Concrete native HTTP transport helpers built on `reqwest`.
 
+use std::time::Duration;
+
 use crate::error::ClientError;
 use crate::stream::{self, EventStream};
 
+/// Fixed command request bound (`storage.md` fixed constants: Request timeout 30 s). It
+/// also bounds the connect phase of the long-lived SSE stream, which has no total bound.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Build a verifying `reqwest` client.
 pub(crate) fn client(ca_file: Option<&std::path::Path>) -> Result<reqwest::Client, ClientError> {
-    let mut builder = reqwest::Client::builder();
+    let mut builder = reqwest::Client::builder().connect_timeout(REQUEST_TIMEOUT);
     if let Some(path) = ca_file {
         let pem = std::fs::read(path).map_err(|error| ClientError::Transport(error.to_string()))?;
         let certificates = reqwest::Certificate::from_pem_bundle(&pem).map_err(transport_error)?;
@@ -41,7 +47,11 @@ pub(crate) async fn send(
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body);
     }
-    let response = request.send().await.map_err(transport_error)?;
+    let response = request
+        .timeout(REQUEST_TIMEOUT)
+        .send()
+        .await
+        .map_err(transport_error)?;
     let status = response.status().as_u16();
     let body = response.bytes().await.map_err(transport_error)?.to_vec();
     Ok((status, body))
@@ -64,7 +74,11 @@ pub(crate) async fn send_with_authorization(
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body);
     }
-    let response = request.send().await.map_err(transport_error)?;
+    let response = request
+        .timeout(REQUEST_TIMEOUT)
+        .send()
+        .await
+        .map_err(transport_error)?;
     let status = response.status().as_u16();
     let body = response.bytes().await.map_err(transport_error)?.to_vec();
     Ok((status, body))
@@ -76,6 +90,10 @@ fn method_for(method: &str) -> Result<reqwest::Method, ClientError> {
 }
 
 /// Open the Hub SSE stream and pump decoded events into a bounded receiver.
+///
+/// The stream is long-lived and explicitly excluded from the 30 s command request bound
+/// (`storage.md` fixed constants), so no per-request `.timeout()` is applied here; the
+/// client-level connect bound still covers establishing the connection.
 pub(crate) async fn open_sse(
     http: &reqwest::Client,
     url: &str,

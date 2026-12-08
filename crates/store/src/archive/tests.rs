@@ -2,10 +2,11 @@
 //! retention, and byte-exact reads.
 
 use super::*;
+use base64::Engine;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use myrlet_protocol::{
-    sha256_hex, SlotId, SpaceId, TaskDefinition, MAX_ARCHIVE_CHUNK_BYTES,
+    sha256_hex, ArchiveChunkRequest, SlotId, SpaceId, TaskDefinition, MAX_ARCHIVE_CHUNK_BYTES,
     MAX_ARCHIVE_COMPRESSED_BYTES, MAX_ARCHIVE_UNCOMPRESSED_BYTES,
 };
 use std::io::Write;
@@ -485,4 +486,108 @@ fn a_chunk_beyond_the_compressed_bound_is_rejected() {
     let error =
         record_archive_chunk(&mut conn, &worker_id, &task_id, &chunk(0, &too_big), 2).unwrap_err();
     assert!(matches!(error, StoreError::InvalidInput(_)));
+}
+
+/// The logical prefix lives in `received_bytes`; `data` is a capacity buffer that is over
+/// allocated while receiving and trimmed to exactly the confirmed stream.
+#[test]
+fn the_capacity_buffer_is_trimmed_to_the_confirmed_prefix() {
+    let (mut conn, task_id) = setup();
+    let worker_id = worker();
+    let raw = b"capacity accounting";
+    let compressed = gzip(raw);
+    let split = compressed.len() / 2;
+
+    record_archive_chunk(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &chunk(0, &compressed[..split]),
+        1,
+    )
+    .unwrap();
+    let (capacity, received): (i64, i64) = conn
+        .query_row(
+            "SELECT length(data), received_bytes FROM task_archives WHERE task_id = ?1",
+            params![task_id.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(received, split as i64);
+    assert!(
+        capacity >= received,
+        "the physical BLOB is a capacity buffer: {capacity} >= {received}"
+    );
+
+    record_archive_chunk(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &chunk(split as u64, &compressed[split..]),
+        2,
+    )
+    .unwrap();
+    finalize_archive(&mut conn, &worker_id, &task_id, &finalize_request(raw), 3).unwrap();
+
+    let (capacity, received, confirmed): (i64, i64, Option<i64>) = conn
+        .query_row(
+            "SELECT length(data), received_bytes, confirmed_at_ms \
+             FROM task_archives WHERE task_id = ?1",
+            params![task_id.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(received, compressed.len() as i64);
+    assert_eq!(
+        capacity, received,
+        "confirmation trims the capacity buffer to the exact stream"
+    );
+    assert!(confirmed.is_some());
+}
+
+/// Replacing a longer unconfirmed prefix with a shorter one shrinks the logical length while
+/// the physical capacity can stay as it was.
+#[test]
+fn an_offset_zero_replacement_shorter_than_the_prefix_updates_the_logical_length() {
+    let (mut conn, task_id) = setup();
+    let worker_id = worker();
+    let first = b"a first stream that is definitely longer than the replacement";
+    let second = b"short";
+    record_archive_chunk(&mut conn, &worker_id, &task_id, &chunk(0, &gzip(first)), 1).unwrap();
+    let capacity_before: i64 = conn
+        .query_row(
+            "SELECT length(data) FROM task_archives WHERE task_id = ?1",
+            params![task_id.as_str()],
+            |row| row.get(0),
+        )
+        .unwrap();
+
+    let replacement = gzip(second);
+    let receipt =
+        record_archive_chunk(&mut conn, &worker_id, &task_id, &chunk(0, &replacement), 2).unwrap();
+    assert_eq!(receipt.received_bytes, replacement.len() as u64);
+
+    let (capacity_after, received): (i64, i64) = conn
+        .query_row(
+            "SELECT length(data), received_bytes FROM task_archives WHERE task_id = ?1",
+            params![task_id.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(received, replacement.len() as i64);
+    assert_eq!(
+        capacity_after, capacity_before,
+        "a shorter replacement can keep the existing capacity"
+    );
+
+    finalize_archive(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &finalize_request(second),
+        3,
+    )
+    .unwrap();
+    let download = read_archive(&conn, &task_id).unwrap().expect("archive");
+    assert_eq!(download.bytes, second);
 }

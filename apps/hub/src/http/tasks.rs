@@ -10,6 +10,7 @@ use myrlet_protocol::{
     CancelTaskRequest, FinishTaskRequest, PendingTaskUpdate, SubmitTaskResponse,
     TakeOwnershipRequest, TaskBundleImportRequest, TaskCancelPayload, TaskDefinition,
     TaskEligibility, TaskId, TaskReadResponse, TaskStatus, WorkerId, WorkerWireKind,
+    MAX_WS_FRAME_BYTES,
 };
 use serde::Serialize;
 
@@ -18,7 +19,7 @@ use crate::config::{MAX_BODY_BYTES, MAX_BUNDLE_BYTES};
 use crate::error::ApiError;
 use crate::http::ids;
 use crate::http::query;
-use crate::http::{authorize_command, run_command};
+use crate::http::{authorize_command, download_response, run_command, run_download, Download};
 use crate::state::{now_ms, HubState};
 use crate::wakeup::spawn_wakeup;
 use crate::ws::build_hub_frame;
@@ -210,7 +211,9 @@ pub async fn task_archive(
     let caller = authenticate(&state, &headers).await?;
     let task_id = ids::task_id(task_id)?;
     if caller.is_global() {
-        return archive_response(state, task_id).await;
+        let (download, permit) =
+            run_download(state.clone(), archive_response(state, task_id)).await?;
+        return Ok(download_response(download, permit));
     }
     let worker_id = caller.worker_scope()?;
     match state
@@ -218,17 +221,20 @@ pub async fn task_archive(
         .worker_task_read(worker_id, task_id.clone())
         .await?
     {
-        Some(TaskReadResponse::Full { .. }) => archive_response(state, task_id).await,
+        Some(TaskReadResponse::Full { .. }) => {
+            let (download, permit) =
+                run_download(state.clone(), archive_response(state, task_id)).await?;
+            Ok(download_response(download, permit))
+        }
         _ => Err(ApiError::not_found()),
     }
 }
 
-async fn archive_response(state: HubState, task_id: TaskId) -> Result<Response, ApiError> {
+async fn archive_response(state: HubState, task_id: TaskId) -> Result<Download, ApiError> {
     let Some(archive) = state.store.read_archive(task_id).await? else {
         return Err(ApiError::not_found());
     };
-    let mut response = Response::new(Body::from(archive.bytes));
-    let headers = response.headers_mut();
+    let mut headers = HeaderMap::new();
     headers.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/octet-stream"),
@@ -242,7 +248,10 @@ async fn archive_response(state: HubState, task_id: TaskId) -> Result<Response, 
         HeaderValue::from_str(&format!("\"{}\"", archive.raw_sha256))
             .map_err(|_| ApiError::internal())?,
     );
-    Ok(response)
+    Ok(Download {
+        bytes: archive.bytes,
+        headers,
+    })
 }
 
 /// `GET /v1/tasks/{id}/deliverable/artifacts/{artifactId}`: one confirmed Artifact's bytes.
@@ -258,7 +267,12 @@ pub async fn task_artifact(
     let task_id = ids::task_id(task_id)?;
     let artifact_id = ids::artifact_id(artifact_id.clone())?;
     if caller.is_global() {
-        return artifact_response(state, task_id, artifact_id).await;
+        let (download, permit) = run_download(
+            state.clone(),
+            artifact_response(state, task_id, artifact_id),
+        )
+        .await?;
+        return Ok(download_response(download, permit));
     }
     let worker_id = caller.worker_scope()?;
     match state
@@ -266,7 +280,14 @@ pub async fn task_artifact(
         .worker_task_read(worker_id, task_id.clone())
         .await?
     {
-        Some(TaskReadResponse::Full { .. }) => artifact_response(state, task_id, artifact_id).await,
+        Some(TaskReadResponse::Full { .. }) => {
+            let (download, permit) = run_download(
+                state.clone(),
+                artifact_response(state, task_id, artifact_id),
+            )
+            .await?;
+            Ok(download_response(download, permit))
+        }
         _ => Err(ApiError::not_found()),
     }
 }
@@ -275,7 +296,7 @@ async fn artifact_response(
     state: HubState,
     task_id: TaskId,
     artifact_id: String,
-) -> Result<Response, ApiError> {
+) -> Result<Download, ApiError> {
     let root = state.config.home.hub_artifacts_dir();
     let Some(artifact) = state
         .store
@@ -284,8 +305,7 @@ async fn artifact_response(
     else {
         return Err(ApiError::not_found());
     };
-    let mut response = Response::new(Body::from(artifact.bytes));
-    let headers = response.headers_mut();
+    let mut headers = HeaderMap::new();
     headers.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/octet-stream"),
@@ -308,7 +328,10 @@ async fn artifact_response(
         HeaderValue::from_str(&format!("\"{}\"", artifact.sha256))
             .map_err(|_| ApiError::internal())?,
     );
-    Ok(response)
+    Ok(Download {
+        bytes: artifact.bytes,
+        headers,
+    })
 }
 
 /// A header-safe ASCII filename: an untrusted display name never injects a header value.
@@ -436,12 +459,34 @@ pub async fn take_ownership(
 }
 
 /// Best-effort `task.cancel` for the live connection of a just-cancelled Task.
+///
+/// A frame that cannot be queued (Worker offline, or its full queue just forced a
+/// reconnect) is not an HTTP failure: the durable Task row plus `worker.hello` replay is
+/// the delivery mechanism.
 fn send_cancel(state: &HubState, task_id: &TaskId, worker_id: &WorkerId, reason: Option<String>) {
     let payload = TaskCancelPayload {
         task_id: task_id.clone(),
         reason,
     };
-    if let Some(frame) = build_hub_frame(WorkerWireKind::TaskCancel, worker_id, now_ms(), payload) {
-        let _ = state.send_to_worker(worker_id, frame);
+    let Some(frame) = build_hub_frame(WorkerWireKind::TaskCancel, worker_id, now_ms(), payload)
+    else {
+        return;
+    };
+    // Defense in depth: the bounded reason keeps this unreachable, but a frame the WSS
+    // transport would reject must never be queued or written.
+    if frame.len() > MAX_WS_FRAME_BYTES {
+        tracing::error!(
+            %task_id,
+            %worker_id,
+            "task.cancel frame exceeds the WSS frame bound"
+        );
+        return;
+    }
+    if !state.send_or_reconnect(worker_id, frame) {
+        tracing::debug!(
+            %task_id,
+            %worker_id,
+            "task.cancel was not queued; replay on reconnect delivers it"
+        );
     }
 }

@@ -360,7 +360,8 @@ describe("Workers fleet capacity and ordering", () => {
 
     const telemetry = within(panel).getByLabelText("Worker telemetry");
     expect(telemetry).toHaveTextContent("1 online · 1/2 free");
-    expect(within(panel).getByText(/2 offline · last reported 6/)).toBeInTheDocument();
+    // The pending Worker is counted only under Pending, not also as offline.
+    expect(within(panel).getByText(/1 offline · last reported 4/)).toBeInTheDocument();
     expect(within(panel).getByText("1 Pending")).toBeInTheDocument();
 
     const filters = within(panel).getByRole("group", { name: "Filter Workers by status" });

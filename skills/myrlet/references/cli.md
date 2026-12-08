@@ -95,7 +95,7 @@ These commands run inside a Harness started by a Worker. They take **no Hub cred
 | `myrlet detach <task-id> <artifact-id>` | Remove one pending or confirmed Artifact; affects only that Artifact |
 | `myrlet link <task-id> <url> [--title <title>]` | Register one external HTTP(S) Link |
 | `myrlet unlink <task-id> <link-id>` | Remove one Link |
-| `myrlet done <task-id>` | The Harness finished its work; requests Result sync and Finish |
+| `myrlet done <task-id>` | Signals that the Harness finished its work and requests Result reconciliation; Finish is reported only when the Worker observes execution end |
 
 `context` prints Prompt texts verbatim and never paginates or truncates. When the Worker cannot return the complete Context (unknown Task, missing snapshot, or a reply over the bound), it prints nothing on `stdout`, reports the reason as an ordinary error on `stderr` (a JSON error object with `--json`), and exits `1`. The other execution commands keep printing their `LocalReply`, including `localReceipt: false`, and exit `0`. Its format and budget are owned by [Scoped Prompts and Context](https://github.com/myrlet/myrlet/blob/main/docs/architecture/context.md#context).
 

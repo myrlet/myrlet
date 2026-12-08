@@ -33,7 +33,7 @@ Common submission options:
 | Harness model | `--preferred-model <model>` (omit for the Harness default) |
 | A full definition file | `--file task.json` |
 
-`--preferred-model` is passed unchanged to the Harness that runs the Task. Worker inventory advertises the operator-maintained model lists per Executor, but the list is advisory: an explicit value that is not advertised is still accepted, and no fallback or validation occurs. Inspect a Worker with `myrlet show worker:<worker-id>` (add `--json` for the same inventory as structured data).
+`--preferred-model` is passed unchanged to the Harness that runs the Task. Worker inventory advertises the operator-maintained model lists per Executor, but the list is advisory: an explicit value that is not advertised is still accepted, and no fallback or validation against the advertised list occurs. Inspect a Worker with `myrlet show worker:<worker-id>` (add `--json` for the same inventory as structured data).
 
 Use a fresh idempotency key for a new request. Repeating the exact request with the same key replays the committed result; a different caller reusing that key performs its own operation.
 
@@ -42,7 +42,7 @@ Use a fresh idempotency key for a new request. Repeating the exact request with 
 A new Task normally starts a fresh native Harness Session. To ask it to continue an earlier Session, pass the Session ID:
 
 ```bash
-myrlet --json tasks submit \
+myrlet --json submit \
   --title 'Continue the auth refactor' \
   --prompt 'Continue from the earlier review.' \
   --preferred-session-id 01a24ec8-5108-72c3-b127-dcf5aca3d2ee
@@ -115,24 +115,24 @@ A `dispatched` Task running on a `claude`, `codex`, or `pi` Executor accepts liv
 
 ```bash
 # Interrupt the active turn; the Task keeps its claim, Session, and directory
-myrlet --json tasks pause '<task-id>'
+myrlet --json pause '<task-id>'
 
 # Continue in the same live Session, optionally with new input
-myrlet --json tasks resume '<task-id>' --message 'Use the staging database.'
+myrlet --json resume '<task-id>' --message 'Use the staging database.'
 
 # Hand over a follow-up message, or steer the active turn
-myrlet --json tasks append '<task-id>' --message 'Also update the changelog.'
-myrlet --json tasks append '<task-id>' --message 'Stop editing tests.' --steer
+myrlet --json append '<task-id>' --message 'Also update the changelog.'
+myrlet --json append '<task-id>' --message 'Stop editing tests.' --steer
 
 # Read the live condition: running, pausing, paused, or closing
-myrlet --json tasks control '<task-id>'
+myrlet --json control '<task-id>'
 ```
 
 Each command prints an `outcome`, an optional `reason`, and the live `state` when the Worker observed it. A mutating command exits `1` unless the outcome is `accepted`:
 
 - `accepted` means the Harness or Worker took the request, not that the Harness consumed a message. `heldByWorker` marks a follow-up the Worker holds for a later turn, and it is lost if the Worker restarts.
 - `rejected`, `unsupported`, and `unavailable` mean nothing was sent to the Harness.
-- `uncertain` means the request may or may not have taken effect, and Myrlet never retries it. Read `tasks control` first. Repeat the request with the same `--request-id`; the Worker answers a repeated ID and never applies it twice.
+- `uncertain` means the request may or may not have taken effect, and Myrlet never retries it. Read `myrlet control <task-id>` first. Repeat the request with the same `--request-id`; the Worker answers a repeated ID and never applies it twice.
 
 A paused Task waits for a fixed time limit. After that, the Worker ends the execution and the Task finishes through the usual Finish report. A Worker restart ends every live Harness execution, because its control channel cannot be recovered. Pause, `state`, and wait are not Task states; nothing about them is stored by the Hub. Vocabulary and rules are owned by [Worker protocol — Live Harness Control](../architecture/worker-protocol.md#live-harness-control) and [Harness integration — Interactive execution](../architecture/harness-integration.md#interactive-execution).
 

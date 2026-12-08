@@ -11,12 +11,6 @@ export interface TaskWorkContext {
   readonly detail: string | null;
 }
 
-export function displayCancelReason(reason: string): string {
-  return reason === "Attempt superseded by a later retry of the same Task"
-    ? "Superseded by a later retry"
-    : reason;
-}
-
 /**
  * One-line relationship context from snapshot facts only. Blocking wins over
  * parentage, parentage wins over downstream impact; ambiguous titles add a
@@ -49,8 +43,7 @@ export function buildTaskContextIndex(
       ["held", "queued", "dispatched"].includes(entry.status),
     );
     const ambiguous = (titleCounts.get(task.title.trim()) ?? 0) > 1;
-    const rawCancelReason = cancelReasonById.get(task.id) ?? null;
-    const cancelReason = rawCancelReason === null ? null : displayCancelReason(rawCancelReason);
+    const cancelReason = cancelReasonById.get(task.id) ?? null;
     const disambiguator = ambiguous
       ? `${
           cancelReason === null ? "" : `${cancelReason} · `

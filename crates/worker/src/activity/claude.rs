@@ -24,7 +24,7 @@ use serde_json::{Map, Value};
 use myrlet_protocol as p;
 
 use super::{
-    background_task_event, bool_field, bounded, error_event, first_string, first_u64, i64_field,
+    background_task_event, bool_field, bounded, error_event, first_string, first_u64,
     lifecycle_event, message_event, notification_event, reasoning_event, string_field, summary,
     u64_field, ActivityEvent, ActivityStatus, Pending, Projected, RunFacts,
 };
@@ -504,10 +504,4 @@ fn with_parent(
     event.source_id = source_id;
     event.timestamp_ms = timestamp;
     event
-}
-
-// Keep the `i64_field` import meaningful for timestamp extraction if a source adds one.
-#[allow(dead_code)]
-fn timestamp_of(obj: &Map<String, Value>) -> Option<i64> {
-    i64_field(obj, "timestamp_ms").or_else(|| i64_field(obj, "timestampMs"))
 }

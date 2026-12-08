@@ -171,6 +171,9 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
     const calls: (string | null)[] = [];
     render(<Harness calls={calls} />);
 
+    const perspective = screen.getByRole("group", { name: "Task perspective" });
+    fireEvent.click(within(perspective).getByRole("button", { name: /Active/ }));
+
     fireEvent.click(screen.getByRole("button", { name: "Status" }));
     const statusMenu = screen.getByRole("menu", { name: "Filter by status" });
     const queuedOption = within(statusMenu).getByRole("menuitemcheckbox", {
@@ -189,8 +192,43 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
 
     await waitFor(() => expect(calls).toContain(TARGET.id));
     expect(screen.getByRole("button", { name: "Status" })).toBeTruthy();
+    expect(
+      within(screen.getByRole("group", { name: "Task perspective" }))
+        .getByRole("button", { name: "All" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
 
     // The hidden-selection effect must not retract what the jump just opened.
+    expect(calls.slice(calls.indexOf(TARGET.id) + 1)).not.toContain(null);
+  });
+
+  it("preserves the current narrowing when the jumped-to Task is already visible", async () => {
+    const calls: (string | null)[] = [];
+    render(<Harness calls={calls} />);
+
+    const perspective = screen.getByRole("group", { name: "Task perspective" });
+    fireEvent.click(within(perspective).getByRole("button", { name: /Active/ }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Status" }));
+    const statusMenu = screen.getByRole("menu", { name: "Filter by status" });
+    fireEvent.click(
+      within(statusMenu).getByRole("menuitemcheckbox", { name: /Dispatched/ }),
+    );
+    expect(screen.getByRole("button", { name: "Dispatched" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Workers" }));
+    const panel = document.querySelector(".workers-panel") as HTMLElement;
+    fireEvent.click(await within(panel).findByText("Filtered target"));
+
+    await waitFor(() => expect(calls).toContain(TARGET.id));
+
+    // TARGET was visible under Active + Dispatched, so neither is cleared.
+    expect(screen.getByRole("button", { name: "Dispatched" })).toBeTruthy();
+    expect(
+      within(screen.getByRole("group", { name: "Task perspective" }))
+        .getByRole("button", { name: /Active/ })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
     expect(calls.slice(calls.indexOf(TARGET.id) + 1)).not.toContain(null);
   });
 });

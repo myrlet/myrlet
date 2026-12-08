@@ -33,6 +33,7 @@ pub fn cancel_task(
     credential: Option<&CoordinationCredential>,
     now_ms: i64,
 ) -> Result<CancellationOutcome, StoreError> {
+    request.validate().map_err(StoreError::invalid)?;
     let digest = digest_request(&serde_json::json!({
         "taskId": task_id.as_str(),
         "request": request,
@@ -54,12 +55,10 @@ pub fn cancel_task(
     }
     let claimed = row.claimed_worker_id.clone();
     transition_task(&tx, &row, TaskStatus::Cancelled, now_ms)?;
-    if claimed.is_some() {
-        tx.execute(
-            "UPDATE tasks SET cancel_reason = ?1 WHERE id = ?2",
-            params![request.reason, task_id.as_str()],
-        )?;
-    }
+    tx.execute(
+        "UPDATE tasks SET cancel_reason = ?1 WHERE id = ?2",
+        params![request.reason, task_id.as_str()],
+    )?;
     let event = insert_event(
         &tx,
         EVENT_TASK_CANCELLED,

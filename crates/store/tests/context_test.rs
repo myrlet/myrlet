@@ -9,7 +9,9 @@ use myrlet_store::{HubStore, StoreError};
 #[path = "common/mod.rs"]
 mod common;
 
-use common::{claim, definition, enrolled, submit, worker, T0};
+use common::task::{claim, definition, submit};
+use common::worker::enrolled;
+use common::T0;
 
 async fn put_prompt(store: &HubStore, id: &str, text: &str) -> myrlet_protocol::Prompt {
     store
@@ -34,7 +36,7 @@ async fn create_space(store: &HubStore, id: &str) {
 #[tokio::test]
 async fn prompt_scopes_are_independent_and_hold_one_prompt_each() {
     let store = HubStore::open_in_memory().unwrap();
-    let _ = enrolled(&store).await;
+    let (_worker, _credential) = enrolled(&store).await;
     create_space(&store, "myrlet").await;
 
     // The Hub name and a Space id may coincide: scopes are independent namespaces.
@@ -111,7 +113,7 @@ async fn delete_removes_the_prompt_and_a_second_delete_is_not_found() {
 #[tokio::test]
 async fn scoped_prompts_require_an_existing_target_and_a_canonical_id() {
     let store = HubStore::open_in_memory().unwrap();
-    let _ = enrolled(&store).await;
+    let (worker, _credential) = enrolled(&store).await;
 
     for id in ["space:missing", "worker:wkr_111111111111"] {
         assert!(
@@ -138,30 +140,35 @@ async fn scoped_prompts_require_an_existing_target_and_a_canonical_id() {
         );
     }
     // An existing Worker accepts its Prompt.
-    put_prompt(&store, "worker:wkr_000000000000", "worker text").await;
+    put_prompt(
+        &store,
+        &format!("worker:{}", worker.as_str()),
+        "worker text",
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn claim_captures_the_three_prompts_and_replay_is_immutable() {
     let store = HubStore::open_in_memory().unwrap();
-    let _ = enrolled(&store).await;
+    let (worker, _credential) = enrolled(&store).await;
     create_space(&store, "release-1").await;
     put_prompt(&store, "hub", "hub v1").await;
     put_prompt(&store, "space:release-1", "space v1").await;
-    put_prompt(&store, "worker:wkr_000000000000", "worker v1").await;
+    put_prompt(&store, &format!("worker:{}", worker.as_str()), "worker v1").await;
 
     let mut task = definition("release work");
     task.space_id = SpaceId::new("release-1");
     let task_id = submit(&store, "release-task", task).await;
     let (claimed, _) = store
-        .claim_task(worker(), claim(&task_id), T0 + 10)
+        .claim_task(worker.clone(), claim(&task_id), T0 + 10)
         .await
         .unwrap();
     assert_eq!(
         claimed.context,
         ClaimContextSnapshot {
             space_id: SpaceId::new("release-1"),
-            worker_id: worker(),
+            worker_id: worker.clone(),
             hub_prompt: Some("hub v1".into()),
             space_prompt: Some("space v1".into()),
             worker_prompt: Some("worker v1".into()),
@@ -171,9 +178,9 @@ async fn claim_captures_the_three_prompts_and_replay_is_immutable() {
     // Edits after the first claim never change the replayed snapshot.
     put_prompt(&store, "hub", "hub v2").await;
     put_prompt(&store, "space:release-1", "space v2").await;
-    put_prompt(&store, "worker:wkr_000000000000", "worker v2").await;
+    put_prompt(&store, &format!("worker:{}", worker.as_str()), "worker v2").await;
     let (replay, _) = store
-        .claim_task(worker(), claim(&task_id), T0 + 20)
+        .claim_task(worker, claim(&task_id), T0 + 20)
         .await
         .unwrap();
     assert_eq!(replay.context, claimed.context);
@@ -183,20 +190,20 @@ async fn claim_captures_the_three_prompts_and_replay_is_immutable() {
 #[tokio::test]
 async fn a_claim_without_prompts_captures_none_for_every_scope() {
     let store = HubStore::open_in_memory().unwrap();
-    let _ = enrolled(&store).await;
+    let (worker, _credential) = enrolled(&store).await;
     let task_id = submit(&store, "plain-task", definition("plain")).await;
     let (claimed, _) = store
-        .claim_task(worker(), claim(&task_id), T0)
+        .claim_task(worker.clone(), claim(&task_id), T0)
         .await
         .unwrap();
     assert_eq!(claimed.context.space_id.as_str(), "general");
-    assert_eq!(claimed.context.worker_id, worker());
+    assert_eq!(claimed.context.worker_id, worker);
     assert!(claimed.context.hub_prompt.is_none());
     assert!(claimed.context.space_prompt.is_none());
     assert!(claimed.context.worker_prompt.is_none());
 
     let (replay, _) = store
-        .claim_task(worker(), claim(&task_id), T0 + 1)
+        .claim_task(worker, claim(&task_id), T0 + 1)
         .await
         .unwrap();
     assert_eq!(replay.context, claimed.context);
@@ -230,12 +237,12 @@ async fn space_delete_removes_its_prompt_in_the_same_transaction() {
 #[tokio::test]
 async fn the_exact_budget_commits_and_one_byte_more_does_not() {
     let store = HubStore::open_in_memory().unwrap();
-    let _ = enrolled(&store).await;
+    let (worker, _credential) = enrolled(&store).await;
     let task = definition("budget");
     let fixed = serde_json::to_vec(&task).unwrap().len()
         + serde_json::to_vec(&ClaimContextSnapshot {
             space_id: SpaceId::new("general"),
-            worker_id: worker(),
+            worker_id: worker.clone(),
             hub_prompt: Some(String::new()),
             space_prompt: Some(String::new()),
             worker_prompt: Some(String::new()),
@@ -255,11 +262,16 @@ async fn the_exact_budget_commits_and_one_byte_more_does_not() {
     );
     put_prompt(&store, "hub", &"a".repeat(hub_len)).await;
     put_prompt(&store, "space:general", &"a".repeat(space_len)).await;
-    put_prompt(&store, "worker:wkr_000000000000", &"a".repeat(worker_len)).await;
+    put_prompt(
+        &store,
+        &format!("worker:{}", worker.as_str()),
+        &"a".repeat(worker_len),
+    )
+    .await;
 
     let ok_task = submit(&store, "exact", definition("budget")).await;
     let (claimed, _) = store
-        .claim_task(worker(), claim(&ok_task), T0 + 1)
+        .claim_task(worker.clone(), claim(&ok_task), T0 + 1)
         .await
         .unwrap();
     assert_eq!(
@@ -269,13 +281,13 @@ async fn the_exact_budget_commits_and_one_byte_more_does_not() {
 
     put_prompt(
         &store,
-        "worker:wkr_000000000000",
+        &format!("worker:{}", worker.as_str()),
         &"a".repeat(worker_len + 1),
     )
     .await;
     let over_task = submit(&store, "over", definition("budget")).await;
     let error = store
-        .claim_task(worker(), claim(&over_task), T0 + 2)
+        .claim_task(worker, claim(&over_task), T0 + 2)
         .await
         .unwrap_err();
     assert!(matches!(

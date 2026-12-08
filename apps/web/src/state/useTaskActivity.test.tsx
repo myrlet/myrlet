@@ -65,11 +65,19 @@ function textOf(entry: ActivityItem): string | null {
   return null;
 }
 
+/**
+ * A Hub session fake exposing only the read `useTaskActivity` performs.
+ * The parameter type type-checks each fake against the real `HubClient`
+ * signature; `HubClient`'s private request plumbing rules out a structural
+ * object, so the verified fake is widened once here.
+ */
+function activityClient(reads: Pick<HubClient, "getTaskActivity">): HubClient {
+  return reads as HubClient;
+}
+
 function fakeClient(items: ActivityItem[]): HubClient {
   const page: TaskActivityResponse = { taskId: "t1", items, truncated: false };
-  return {
-    getTaskActivity: vi.fn(async () => page),
-  } as unknown as HubClient;
+  return activityClient({ getTaskActivity: vi.fn(async () => page) });
 }
 
 describe("useTaskActivity cache session bound", () => {
@@ -105,9 +113,9 @@ function activityPage(
 }
 
 function pagingClient(items: ActivityItem[] = [item(1)]) {
-  const client = {
+  const client = activityClient({
     getTaskActivity: vi.fn(async () => activityPage(items, null)),
-  } as unknown as HubClient;
+  });
   return client;
 }
 

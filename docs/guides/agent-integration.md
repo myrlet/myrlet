@@ -65,7 +65,7 @@ Read the latest Harness-authored Progress, the Task's one Deliverable (`delivera
 - **`409 Conflict` / `409 InvalidTransition` on an edit**: the Task was claimed while you were editing. The claim keeps the context it committed with. Re-read the Task before deciding again; see [Edits to an unclaimed Task](../architecture/task-model.md#edits-to-an-unclaimed-task).
 - **Lost owner**: if the owner Worker was revoked or demoted, its writes are rejected. Take ownership or let the Admin act.
 - **Lost response**: repeat the exact request with the **same `Idempotency-Key`**. Never invent a new key because a response timed out.
-- **Offline Worker or missing Progress**: absence of Progress is not failure or termination. Inspect the last receipt time and decide whether to wait, cancel, or create a separate retry Task.
+- **Offline Worker or missing Progress**: absence of Progress is not failure or termination. Inspect the Task's `updatedAtMs` and `activityCount` (`myrlet --json show <task-id>`) or read the Activity timeline (`myrlet --json activity <task-id>`), then decide whether to wait, cancel, or create a separate retry Task.
 - **Cancellation**: `cancelled` is terminal and is not proof that a remote process or side effect stopped. It also never becomes `finished` later.
 
 ## Minimal operating rules

@@ -78,6 +78,31 @@ fn validate_rejects_blank_and_duplicate_models() {
     assert!(config.validate().is_err());
 }
 
+/// `worker check-config` loads the same `WorkerConfig::validate` path, so the derived
+/// inventory must refuse the same model-count and model-name bounds the Hub enforces.
+#[test]
+fn validate_applies_the_inventory_model_bounds() {
+    let mut too_many = config();
+    too_many.executors[0].models = (0..=myrlet_protocol::MAX_MODELS_PER_EXECUTOR)
+        .map(|index| format!("model-{index}"))
+        .collect();
+    assert!(matches!(
+        too_many.validate(),
+        Err(ConfigError::Inventory(
+            InventoryValidationError::TooManyModelNames { .. }
+        ))
+    ));
+
+    let mut too_long = config();
+    too_long.executors[0].models = vec!["m".repeat(myrlet_protocol::MAX_MODEL_NAME_BYTES + 1)];
+    assert!(matches!(
+        too_long.validate(),
+        Err(ConfigError::Inventory(
+            InventoryValidationError::ModelNameTooLong { .. }
+        ))
+    ));
+}
+
 #[test]
 fn session_dir_accepts_absolute_and_home_relative_paths_only() {
     let mut config = config();

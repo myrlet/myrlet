@@ -227,11 +227,6 @@ fn u64_field(obj: &Map<String, Value>, key: &str) -> Option<u64> {
     obj.get(key).and_then(Value::as_u64)
 }
 
-/// Signed integer field of a JSON object.
-fn i64_field(obj: &Map<String, Value>, key: &str) -> Option<i64> {
-    obj.get(key).and_then(Value::as_i64)
-}
-
 /// Boolean field of a JSON object.
 fn bool_field(obj: &Map<String, Value>, key: &str) -> Option<bool> {
     obj.get(key).and_then(Value::as_bool)

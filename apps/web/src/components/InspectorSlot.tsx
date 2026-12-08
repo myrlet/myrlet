@@ -106,95 +106,61 @@ export function InspectorSlot({
     return null;
   }
 
-  /* Workbench mode is a centered modal with its own backdrop, so it replaces
-     the peek drawer rather than sitting beside it. */
-  if (inspector.expanded && selectedTaskId !== null) {
-    return (
-      <>
-        <button
-          type="button"
-          className="workbench-scrim"
-          tabIndex={-1}
-          aria-hidden="true"
-          onClick={inspector.collapse}
-        />
-        <div
-          ref={inspector.panelRef}
-          className="inspector-slot inspector-slot-workbench"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Task detail workbench"
-          tabIndex={-1}
-        >
-          <TaskDetailPanel
-            selectedTaskId={selectedTaskId}
-            summary={selectedSummary}
-            task={selectedTask}
-            tree={selectedTree}
-            loading={loading}
-            error={error}
-            onClose={onClearSelection}
-            onSelectTask={onSelectTask}
-            onCopyText={onCopyText}
-            onRetry={onRetrySelected}
-            onDismissError={onDismissError}
-            clientRef={clientRef}
-            hubConnected={hubConnected}
-            activityHint={activityHint}
-            taskLabels={taskLabels}
-            workerOnline={workerOnline}
-            workers={workers}
-            onOpenWorker={onOpenWorker}
-            onOpenReport={onOpenReport}
-            returnTask={returnTask}
-            onReturnTask={onReturnTask}
-            onExploreRelations={onExploreRelations}
-            onLocateInList={onLocateInList}
-            expanded
-            onToggleExpanded={inspector.collapse}
-            restoreScrollTop={readingScrollRef.current}
-            onScrollPositionChange={(top) => {
-              readingScrollRef.current = top;
-            }}
-          />
-        </div>
-      </>
-    );
-  }
+  /* Workbench mode is a centered modal with its own backdrop; the peek drawer
+     sits beside the canvas. Both render the same TaskDetailPanel at the same
+     tree position, so expanding never remounts it (an open Activity tab stays
+     open). */
+  const expanded = inspector.expanded && selectedTaskId !== null;
 
   return (
     <>
       {/* Narrow screens: a sibling scrim behind the panel, never a child that could
           swallow the panel's own close button. Pointer-only; keyboard users close with
-          the panel's close button or Escape. */}
+          the panel's close button or Escape. The workbench backdrop collapses instead. */}
       <button
         type="button"
-        className="inspector-scrim"
+        className={expanded ? "workbench-scrim" : "inspector-scrim"}
         tabIndex={-1}
         aria-hidden="true"
-        onClick={selectedTaskId !== null ? onClearSelection : inspector.close}
+        onClick={
+          expanded
+            ? inspector.collapse
+            : selectedTaskId !== null
+              ? onClearSelection
+              : inspector.close
+        }
       />
       <div
         ref={inspector.panelRef}
-        className="inspector-slot"
-        style={{ "--inspector-width": `${inspector.width}px` } as CSSProperties}
+        className={expanded ? "inspector-slot inspector-slot-workbench" : "inspector-slot"}
+        style={
+          expanded
+            ? undefined
+            : ({ "--inspector-width": `${inspector.width}px` } as CSSProperties)
+        }
+        role={expanded ? "dialog" : undefined}
+        aria-modal={expanded ? "true" : undefined}
+        aria-label={expanded ? "Task detail workbench" : undefined}
         tabIndex={-1}
       >
         {/* The grab strip rides the panel's own left edge, inside the padding, so
-            it can never cover a title or the close control. */}
-        <div
-          className="resize-handle"
-          data-floating="true"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize inspector"
-          aria-valuemin={INSPECTOR_MIN_WIDTH}
-          aria-valuemax={INSPECTOR_MAX_WIDTH}
-          aria-valuenow={Math.round(inspector.width)}
-          tabIndex={0}
-          onPointerDown={inspector.beginResize}
-          onKeyDown={inspector.resizeKeyDown}
-        />
+            it can never cover a title or the close control. Its slot stays present
+            (empty in workbench mode) so the panel below keeps its position. */}
+        {expanded ? null : (
+          <div
+            className="resize-handle"
+            data-floating="true"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize inspector"
+            aria-valuemin={INSPECTOR_MIN_WIDTH}
+            aria-valuemax={INSPECTOR_MAX_WIDTH}
+            aria-valuenow={Math.round(inspector.width)}
+            tabIndex={0}
+            onPointerDown={inspector.beginResize}
+            onKeyDown={inspector.resizeKeyDown}
+          />
+        )}
         {selectedTaskId !== null ? (
           <TaskDetailPanel
             selectedTaskId={selectedTaskId}
@@ -220,8 +186,8 @@ export function InspectorSlot({
             onReturnTask={onReturnTask}
             onExploreRelations={onExploreRelations}
             onLocateInList={onLocateInList}
-            expanded={false}
-            onToggleExpanded={inspector.expand}
+            expanded={expanded}
+            onToggleExpanded={expanded ? inspector.collapse : inspector.expand}
             restoreScrollTop={readingScrollRef.current}
             onScrollPositionChange={(top) => {
               readingScrollRef.current = top;

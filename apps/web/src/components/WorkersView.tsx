@@ -36,6 +36,11 @@ import { useEscapeLayer } from "../state/useEscapeLayer";
 
 const NO_TASKS: readonly SnapshotTaskSummary[] = [];
 
+/** The same membership rule the status filter pills apply to the visible list. */
+function workerMatchesFilter(worker: WorkerRecord, filter: WorkerFilter): boolean {
+  return filter === "all" || workerState(worker) === filter;
+}
+
 export interface WorkersViewProps {
   readonly workers: readonly WorkerRecord[];
   readonly tasks?: readonly SnapshotTaskSummary[];
@@ -82,8 +87,24 @@ export function WorkersView(props: WorkersViewProps) {
   const listRef = useRef<HTMLDivElement>(null);
 
   const visible = useMemo(
-    () => sortWorkers(workers.filter((worker) => filter === "all" || workerState(worker) === filter)),
+    () => sortWorkers(workers.filter((worker) => workerMatchesFilter(worker, filter))),
     [workers, filter],
+  );
+
+  /* A user-initiated filter change drops a Drawer whose Worker the new filter
+     excludes; data-driven updates and focusWorkerId keep it (see below). */
+  const changeFilter = useCallback(
+    (next: WorkerFilter) => {
+      setFilter(next);
+      setSelectedId((current) => {
+        if (current === null) return null;
+        const selectedWorker = workers.find((worker) => worker.workerId === current);
+        return selectedWorker !== undefined && workerMatchesFilter(selectedWorker, next)
+          ? current
+          : null;
+      });
+    },
+    [workers],
   );
 
   /* Keep the Drawer open on the selected Worker while it is still enrolled
@@ -114,8 +135,11 @@ export function WorkersView(props: WorkersViewProps) {
     () => workers.filter((worker) => isWorkerOnline(worker)),
     [workers],
   );
+  /* The offline aggregate uses the same classifier as the Offline filter, so a
+     pending Worker is counted only under Pending (it is connected but not
+     approved for work) and never also as offline. */
   const offlineWorkers = useMemo(
-    () => workers.filter((worker) => !isWorkerOnline(worker) && !worker.revoked),
+    () => workers.filter((worker) => workerState(worker) === "offline"),
     [workers],
   );
   const onlineSlots = useMemo(() => workerSlotsFree(onlineWorkers), [onlineWorkers]);
@@ -189,7 +213,7 @@ export function WorkersView(props: WorkersViewProps) {
                 ? "Show all Workers"
                 : "Filter to Workers awaiting approval"
             }
-            onClick={() => setFilter((current) => (current === "pending" ? "all" : "pending"))}
+            onClick={() => changeFilter(filter === "pending" ? "all" : "pending")}
           >
             {counts.pending} Pending
           </button>
@@ -205,7 +229,7 @@ export function WorkersView(props: WorkersViewProps) {
                 data-active={filter === option.value}
                 aria-pressed={filter === option.value}
                 disabled={option.value !== "all" && filterCounts[option.value] === 0}
-                onClick={() => setFilter(option.value)}
+                onClick={() => changeFilter(option.value)}
               >
                 {option.label} <span className="tabular">{filterCounts[option.value]}</span>
               </button>
@@ -250,7 +274,7 @@ export function WorkersView(props: WorkersViewProps) {
         <div className="pane-empty workers-empty">
           <span className="pane-empty-title">No matching Workers</span>
           <span>No Worker matches the current status filter.</span>
-          <button type="button" className="button button-sm" onClick={() => setFilter("all")}>
+          <button type="button" className="button button-sm" onClick={() => changeFilter("all")}>
             Clear filter
           </button>
         </div>

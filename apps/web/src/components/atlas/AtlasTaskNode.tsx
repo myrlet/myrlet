@@ -43,6 +43,7 @@ import {
   CANCEL_STATE_LABELS,
   TASK_STATUS_META,
   formatCount,
+  formatDuration,
   formatProgressCounts,
   formatRelativeTime,
 } from "../../format";
@@ -77,32 +78,15 @@ interface SignalFact {
   readonly summary: ProgressSummary | null;
 }
 
-function formatOutcomeDuration(elapsedMs: number): string {
-  const totalSeconds = Math.max(0, Math.round(elapsedMs / 1_000));
-  if (totalSeconds < 60) {
-    return `${totalSeconds}s`;
-  }
-  const pad = (value: number): string => String(value).padStart(2, "0");
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  if (minutes < 60) {
-    return `${minutes}m ${pad(seconds)}s`;
-  }
-  const hours = Math.floor(minutes / 60);
-  return `${hours}h ${pad(minutes % 60)}m`;
-}
-
-function elapsedBetween(startMs: number, endMs: number): string | null {
-  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+function recordedElapsed(task: SnapshotTaskSummary): string | null {
+  if (
+    task.finishedAtMs === null ||
+    !Number.isFinite(task.createdAtMs) ||
+    !Number.isFinite(task.finishedAtMs)
+  ) {
     return null;
   }
-  return formatOutcomeDuration(endMs - startMs);
-}
-
-function finishedElapsed(task: SnapshotTaskSummary): string | null {
-  return task.finishedAtMs === null
-    ? null
-    : elapsedBetween(task.createdAtMs, task.finishedAtMs);
+  return formatDuration(task.createdAtMs, task.finishedAtMs);
 }
 
 function cancelAnswer(cancelState: CancelState | null): string {
@@ -144,7 +128,7 @@ function signalFact(task: SnapshotTaskSummary): SignalFact {
       };
     }
     case "finished": {
-      const elapsed = finishedElapsed(task);
+      const elapsed = recordedElapsed(task);
       const summary = task.progressSummary;
       const stepsText =
         summary !== null && summary.totalSteps > 0
@@ -155,7 +139,10 @@ function signalFact(task: SnapshotTaskSummary): SignalFact {
       return { text, ariaText: text, tone: "finished", summary: null };
     }
     case "cancelled": {
-      const elapsed = elapsedBetween(task.createdAtMs, task.updatedAtMs);
+      /* Only a recorded end stamp states a duration. `updatedAtMs` keeps moving
+         after the cancellation, so deriving elapsed from it would fabricate a
+         duration that was never observed. */
+      const elapsed = recordedElapsed(task);
       const answer = cancelAnswer(task.cancelState);
       const noteworthy =
         task.cancelState === "uncertain" ||

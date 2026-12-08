@@ -255,6 +255,45 @@ async fn cancellation_fences_the_worker_and_survives_a_late_finish() {
 }
 
 #[tokio::test]
+async fn an_oversized_cancel_reason_is_invalid_input_and_leaves_the_task_unchanged() {
+    let hub = start().await;
+    let task_id = queued_task(&hub, "oversized-cancel", "Oversized").await;
+    let path = format!("/v1/tasks/{task_id}/cancel");
+
+    let oversized = json!({
+        "reason": "x".repeat(myrlet_protocol::MAX_CANCEL_REASON_BYTES + 1),
+    });
+    let rejected = hub
+        .post_admin(
+            &path,
+            Some("oversized-cancel-key"),
+            Some(&oversized.to_string()),
+        )
+        .await;
+    assert_eq!(rejected.0, 400, "{}", rejected.1);
+    assert_eq!(rejected.1["error"], "InvalidInput");
+
+    // Rejection precedes the transaction: status and stored reason are untouched.
+    let unchanged = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(unchanged.1["task"]["status"], "queued");
+    assert!(unchanged.1["task"]["cancelReason"].is_null());
+
+    // The exact byte bound is accepted, so only the documented limit rejects.
+    let at_bound = json!({
+        "reason": "x".repeat(myrlet_protocol::MAX_CANCEL_REASON_BYTES),
+    });
+    let accepted = hub
+        .post_admin(
+            &path,
+            Some("boundary-cancel-key"),
+            Some(&at_bound.to_string()),
+        )
+        .await;
+    assert_eq!(accepted.0, 200, "{}", accepted.1);
+    assert_eq!(accepted.1["status"], "cancelled");
+}
+
+#[tokio::test]
 async fn result_reconciles_latest_content_and_clears_when_absent() {
     let hub = start().await;
     let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;

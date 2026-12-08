@@ -57,6 +57,16 @@ fn reject_previous_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
             ));
         }
     }
+    if table_exists(conn, "task_archives")? {
+        let columns = columns(conn, "task_archives")?;
+        // The received prefix moved out of the BLOB length into its own column; a database
+        // created before that would otherwise open with an archive format the writer misreads.
+        if !columns.iter().any(|column| column == "received_bytes") {
+            return Err(previous_schema(
+                "existing task_archives table lacks received_bytes".to_string(),
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -184,6 +194,7 @@ CREATE TABLE IF NOT EXISTS task_archives (
     task_id         TEXT PRIMARY KEY NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     compression     TEXT NOT NULL,
     data            BLOB NOT NULL,
+    received_bytes  INTEGER NOT NULL DEFAULT 0,
     raw_length      INTEGER,
     raw_sha256      TEXT,
     created_at_ms   INTEGER NOT NULL,
@@ -302,8 +313,21 @@ CREATE INDEX IF NOT EXISTS idx_tasks_status_created ON tasks(status, created_at_
 CREATE INDEX IF NOT EXISTS idx_tasks_space ON tasks(space_id);
 -- Worker-scoped reads and task reads authorize by the committing claim.
 CREATE INDEX IF NOT EXISTS idx_tasks_claimed ON tasks(claimed_worker_id);
+-- The global Task List and Snapshot page read newest first with no filter; this index
+-- supplies their exact `(created_at_ms DESC, id DESC)` order without a temporary B-tree.
+CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at_ms, id);
+-- Owner-scoped Task List filters.
+CREATE INDEX IF NOT EXISTS idx_tasks_owner ON tasks(owner_worker_id);
+-- The periodic archival sweep touches only not-yet-archived terminal Tasks.
+CREATE INDEX IF NOT EXISTS idx_tasks_archive_sweep ON tasks(terminal_at_ms)
+    WHERE archived_at_ms IS NULL AND terminal_at_ms IS NOT NULL;
 -- Reverse dependency lookups (a Task's direct dependents) need their own index.
 CREATE INDEX IF NOT EXISTS idx_task_deps_depends_on ON task_deps(depends_on_task_id);
+-- The retention sweep deletes idempotency keys by age.
+CREATE INDEX IF NOT EXISTS idx_idempotency_keys_created ON idempotency_keys(created_at_ms);
+-- The retention sweep deletes only abandoned receiving Artifacts, by age.
+CREATE INDEX IF NOT EXISTS idx_task_artifacts_receiving ON task_artifacts(created_at_ms)
+    WHERE confirmed_at_ms IS NULL;
 "#;
 
 #[cfg(test)]
@@ -441,6 +465,31 @@ mod tests {
             .map(Result::unwrap)
             .collect();
         assert_eq!(columns, ["name", "text", "created_at_ms", "updated_at_ms"]);
+    }
+
+    #[test]
+    fn a_task_archives_table_without_the_received_prefix_is_rejected() {
+        let conn = Connection::open_in_memory().unwrap();
+        // The previous archive format kept the received length implicitly as the BLOB length;
+        // opening it under the incremental-BLOB writer would misread the capacity tail.
+        conn.execute_batch(
+            "CREATE TABLE task_archives (
+                 task_id TEXT PRIMARY KEY NOT NULL,
+                 compression TEXT NOT NULL,
+                 data BLOB NOT NULL,
+                 raw_length INTEGER,
+                 raw_sha256 TEXT,
+                 created_at_ms INTEGER NOT NULL,
+                 updated_at_ms INTEGER NOT NULL,
+                 confirmed_at_ms INTEGER
+             );",
+        )
+        .unwrap();
+
+        let error = initialize(&conn).expect_err("the old archive table must fail closed");
+        assert!(error.to_string().contains("received_bytes"), "{error}");
+        assert!(error.to_string().contains("fresh hub.sqlite"), "{error}");
+        assert!(!table_names(&conn).contains(&"spaces".to_string()));
     }
 
     #[test]

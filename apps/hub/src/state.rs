@@ -20,6 +20,11 @@ use crate::wakeup::{OversizedContexts, WakeupRotation, WakeupScanCursor};
 /// Outbound frame queue depth of one live Worker session.
 pub const CONNECTION_QUEUE: usize = 256;
 
+/// Concurrent large downloads (raw archive and Artifact bytes). These responses may hold
+/// up to the fixed 128 MiB artifact/archive bounds in memory each, so they get their own
+/// smaller budget instead of sharing the 128-command pool.
+pub const MAX_CONCURRENT_DOWNLOADS: usize = 4;
+
 /// One live Worker WSS session. Its opaque `connection_id` is the current connection token
 /// every Worker HTTP write must present; a superseded session is dropped and closed.
 pub struct LiveWorker {
@@ -75,6 +80,8 @@ pub struct HubState {
     /// a frame and a concurrent `register_connection` always contend on the same lock.
     fences: Arc<Mutex<HashMap<WorkerId, Fence>>>,
     pub command_permits: Arc<Semaphore>,
+    /// Bounds how many large download responses can be buffered at once.
+    pub download_permits: Arc<Semaphore>,
     /// `false` while serving, `true` once a shutdown drain has begun.
     shutdown: watch::Sender<bool>,
     pub config: HubConfig,
@@ -102,6 +109,7 @@ impl HubState {
             connections: Arc::default(),
             fences: Arc::default(),
             command_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
+            download_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOADS)),
             shutdown: watch::Sender::new(false),
             config,
             wakeup_rotation: Arc::new(WakeupRotation::default()),
@@ -278,6 +286,36 @@ impl HubState {
         }
     }
 
+    /// Queue one frame for the Worker's current connection, forcing a reconnect when its
+    /// outbound queue is full.
+    ///
+    /// The lookup, the `try_send`, and (when the queue is full) the removal of that exact
+    /// live entry happen under one write of the connection map, so a concurrent replacement
+    /// can never be the entry removed. Dropping the entry ends the stale session, and the
+    /// reconnecting Worker's `worker.hello` replay redelivers the durable state the frame
+    /// represented. `false` means the frame was not queued: the Worker is offline or its
+    /// connection was just forced to reconnect.
+    pub fn send_or_reconnect(&self, worker_id: &WorkerId, frame: String) -> bool {
+        let removed = {
+            let mut guard = self
+                .connections
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            let Some(live) = guard.get(worker_id) else {
+                return false;
+            };
+            if live.tx.try_send(frame.into()).is_ok() {
+                return true;
+            }
+            guard.remove(worker_id)
+        };
+        if let Some(removed) = removed {
+            self.control
+                .connection_ended(worker_id, &removed.connection_id);
+        }
+        false
+    }
+
     /// Register one live control request and queue its frame on the Worker's current
     /// connection only. The connection is read, the entry registered and the frame queued
     /// under one read of the connection map, so a replacement installed afterwards always
@@ -335,7 +373,7 @@ pub use myrlet_protocol::now_ms;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myrlet_protocol::MyrletHome;
+    use myrlet_protocol::{ControlOperation, MyrletHome, TaskId};
     use std::panic::{catch_unwind, AssertUnwindSafe};
 
     fn state() -> (tempfile::TempDir, HubState) {
@@ -381,5 +419,72 @@ mod tests {
             !state.is_online(&worker_id),
             "revoke still removes the entry from a poisoned map"
         );
+    }
+
+    /// A send that fits the outbound queue keeps the connection installed.
+    #[test]
+    fn a_send_to_a_live_connection_keeps_it_online() {
+        let (_home, state) = state();
+        let worker_id = WorkerId::new("wkr_000000000000");
+        let (tx, mut rx) = mpsc::channel::<Outbound>(CONNECTION_QUEUE);
+        state.install_connection(
+            worker_id.clone(),
+            LiveWorker {
+                connection_id: "conn_live".to_string(),
+                tx,
+            },
+        );
+
+        assert!(state.send_or_reconnect(&worker_id, "frame".into()));
+        assert!(state.is_online(&worker_id));
+        assert_eq!(rx.try_recv().unwrap().frame, "frame");
+    }
+
+    /// A full outbound queue removes exactly the live connection so the Worker reconnects
+    /// and `worker.hello` replay redelivers the durable state; pending controls settle as
+    /// offline instead of waiting for a socket that is being closed.
+    #[tokio::test]
+    async fn a_full_outbound_queue_forces_the_connection_to_reconnect() {
+        let (_home, state) = state();
+        let worker_id = WorkerId::new("wkr_000000000000");
+        let (tx, mut rx) = mpsc::channel::<Outbound>(1);
+        state.install_connection(
+            worker_id.clone(),
+            LiveWorker {
+                connection_id: "conn_live".to_string(),
+                tx,
+            },
+        );
+        assert!(state.send_or_reconnect(&worker_id, "queued".into()));
+        assert!(state.is_online(&worker_id));
+
+        let (_guard, waiter) = state
+            .control
+            .begin(
+                &worker_id,
+                "conn_live",
+                &TaskControlPayload {
+                    task_id: TaskId::new("task_1"),
+                    request_id: "req_1".to_string(),
+                    operation: ControlOperation::Pause,
+                    message: None,
+                    delivery: None,
+                },
+                "msg_control",
+            )
+            .unwrap();
+
+        // The one-slot queue is full: that same connection is removed, never a replacement.
+        assert!(!state.send_or_reconnect(&worker_id, "overflow".into()));
+        assert!(!state.is_online(&worker_id));
+        let answer = waiter.wait().await;
+        assert_eq!(answer.outcome, ControlOutcome::Unavailable);
+        assert_eq!(answer.reason, Some(ControlReason::WorkerOffline));
+
+        // Only the first frame was queued; the overflow frame is never delivered.
+        assert_eq!(rx.try_recv().unwrap().frame, "queued");
+        assert!(rx.try_recv().is_err());
+        // With no live connection left there is nothing more to force.
+        assert!(!state.send_or_reconnect(&worker_id, "late".into()));
     }
 }

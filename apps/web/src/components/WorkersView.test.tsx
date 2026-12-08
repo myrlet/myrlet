@@ -116,6 +116,54 @@ describe("WorkersView one-time credential", () => {
     expect(screen.getByText(ROTATED)).toBeTruthy();
   });
 
+  it("counts a pending Worker only under Pending, never as offline", async () => {
+    const pendingWorker = makeWorker("wkr_pending00001", {
+      name: "Pending Box",
+      approval: "pending",
+      online: true,
+    });
+    render(<Harness initial={[ALPHA, pendingWorker]} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole("button", { name: "1 Pending" })).toBeTruthy();
+    // ALPHA is online; the connected-but-unapproved Worker is not offline too.
+    expect(screen.queryByText(/offline ·/)).toBeNull();
+    expect(
+      within(screen.getByRole("group", { name: "Filter Workers by status" }))
+        .getByRole("button", { name: /Offline/ })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+  });
+
+  it("closes an unrelated drawer when a manual status filter excludes it", async () => {
+    const pendingWorker = makeWorker("wkr_pending00001", {
+      name: "Pending Box",
+      approval: "pending",
+      online: true,
+    });
+    render(<Harness initial={[ALPHA, pendingWorker]} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    fireEvent.click(screen.getByRole("option", { name: /Alpha/ }));
+    expect(
+      document.querySelector(".workers-detail-drawer")?.getAttribute("aria-label"),
+    ).toBe("Alpha detail drawer");
+
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Filter Workers by status" })).getByRole(
+        "button",
+        { name: /Pending/ },
+      ),
+    );
+
+    expect(document.querySelector(".workers-detail-drawer")).toBeNull();
+    expect(screen.getByRole("option", { name: /Pending Box/ })).toBeTruthy();
+  });
+
   it("supports Overview-first rows, clickable Pending chip, Claimable Queue, and rotatedAtMs in Drawer", async () => {
     const onSelectTask = vi.fn();
     const pendingWorker = makeWorker("wkr_pending00001", {

@@ -55,6 +55,11 @@ export interface TaskRoutingHints {
  */
 export interface TaskExecutionHints {
   preferredModel?: string | null;
+  /**
+   * Best-effort native Session preference for a new Task; never a routing
+   * constraint and never an authorization grant. Absent starts a fresh Session.
+   */
+  preferredSessionId?: string | null;
   timeoutSeconds?: number | null;
   parameters?: Record<string, unknown>;
 }
@@ -360,6 +365,16 @@ export interface TaskRecord {
   ownerWorkerId: WorkerId | null;
   createdAtMs: number;
   updatedAtMs: number;
+  /**
+   * When the Hub first observed this Task terminal (`finished` or `cancelled`);
+   * `null` only for legacy rows that predate the lifecycle stamp.
+   */
+  terminalAtMs: number | null;
+  /**
+   * When the Hub marked the terminal Task Archived, 24 hours after
+   * `terminalAtMs`. Archived is a lifecycle attribute, not a `status`.
+   */
+  archivedAtMs: number | null;
   finishedAtMs: number | null;
   task: TaskDefinition;
   /** Claim fields committed by the one claim; all absent until `dispatched`. */
@@ -430,14 +445,25 @@ export interface RelatedTaskSummary {
   status: TaskStatus;
 }
 
-/** `GET /v1/tasks/{id}` response: the Task and its one-hop related summaries. */
-export interface TaskReadResponse {
-  task: TaskRecord | null;
-  summary: RelatedTaskSummary | null;
-  related: RelatedTaskSummary[];
-  /** `true` when more related Tasks exist than the bounded response carries. */
-  relatedTruncated: boolean;
-}
+/**
+ * `GET /v1/tasks/{id}` response: the Task within the caller's visibility.
+ *
+ * This mirrors the Rust `TaskReadResponse` untagged union exactly. A global
+ * reader (the Web UI) receives the full `task` plus its one-hop `related`
+ * summaries; a Worker reading a directly related Task receives only `summary`.
+ */
+export type TaskReadResponse =
+  | {
+      task: TaskRecord;
+      /** One-hop related Tasks; empty for a global reader. */
+      related: RelatedTaskSummary[];
+      /** `true` when more related Tasks exist than the bounded response carries. */
+      relatedTruncated: boolean;
+    }
+  | {
+      /** Present only when the caller may read just a limited related summary. */
+      summary: RelatedTaskSummary;
+    };
 
 /** `GET /v1/tasks/{id}/tree` response. */
 export interface TaskTreeResponse {
@@ -699,8 +725,10 @@ export interface GlobalSnapshot {
 }
 
 /**
- * Hub SSE event kinds. Frames are invalidation hints, never authoritative
- * state: refresh the Snapshot or Task detail instead of trusting the payload.
+ * Hub SSE event kinds emitted by the Hub store. Frames are invalidation hints,
+ * never authoritative state: refresh the Snapshot or Task detail instead of
+ * trusting the payload. `admin.*` frames only trigger server-side credential
+ * revalidation; the Web never needs to refresh view state for them.
  */
 export type HubEventKind =
   | "task.created"
@@ -713,6 +741,7 @@ export type HubEventKind =
   | "task.progress"
   | "task.deliverable"
   | "task.activity"
+  | "task.archive"
   | "task.owner_changed"
   | "capability.changed"
   | "space.changed"
@@ -721,7 +750,10 @@ export type HubEventKind =
   | "worker.revoked"
   | "worker.approved"
   | "worker.updated"
-  | "worker.inventory_reported";
+  | "worker.inventory_reported"
+  | "settings.security_trust"
+  | "admin.credential_revoked"
+  | "admin.web_token_changed";
 
 /** One invalidation hint replayed on the Hub SSE event stream. */
 export interface HubEventEnvelope {
@@ -777,6 +809,11 @@ export interface RemovePromptResponse {
 /* --------------------------------------------------------------------- */
 /* Task commands                                                          */
 /* --------------------------------------------------------------------- */
+
+/** `POST /v1/tasks/{id}/cancel` request; `reason` is optional context. */
+export interface CancelTaskRequest {
+  reason?: string | null;
+}
 
 /** One declared prerequisite that keeps a Task `held`, with its current status. */
 export interface BlockingDependency {

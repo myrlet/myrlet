@@ -4,7 +4,7 @@
 //! answers `hub.welcome`. `unknownCapabilities` is derived on read from the Hub capability
 //! list and never stored.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::params;
 
@@ -154,6 +154,36 @@ fn active_tasks(conn: &rusqlite::Connection, worker_id: &WorkerId) -> Result<u64
     Ok(u64::try_from(count).unwrap_or(0))
 }
 
+/// Dispatched Task counts for every Worker in one grouped read.
+fn dispatched_task_counts(
+    conn: &rusqlite::Connection,
+) -> Result<HashMap<WorkerId, u64>, StoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT claimed_worker_id, COUNT(*) FROM tasks \
+         WHERE status = 'dispatched' AND claimed_worker_id IS NOT NULL \
+         GROUP BY claimed_worker_id",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            WorkerId::new(row.get::<_, String>(0)?),
+            u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
+        ))
+    })?;
+    let mut counts = HashMap::new();
+    for row in rows {
+        let (worker_id, count) = row?;
+        counts.insert(worker_id, count);
+    }
+    Ok(counts)
+}
+
+/// The Hub capability list once, shared by every Worker projection in one Snapshot.
+fn listed_capabilities(conn: &rusqlite::Connection) -> Result<HashSet<String>, StoreError> {
+    let mut stmt = conn.prepare("SELECT name FROM capabilities")?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    Ok(rows.collect::<Result<HashSet<_>, _>>()?)
+}
+
 /// Capability names a Worker reported that are absent from the Hub list; derived only.
 fn unknown_capabilities(
     conn: &rusqlite::Connection,
@@ -196,14 +226,60 @@ fn into_snapshot(
     })
 }
 
+/// Project one Worker from batch-loaded facts, without any per-Worker query.
+fn into_snapshot_projected(
+    row: WorkerRow,
+    online_map: &HashSet<WorkerId>,
+    listed: &HashSet<String>,
+    dispatched: &HashMap<WorkerId, u64>,
+) -> Result<SnapshotWorker, StoreError> {
+    let online = !row.revoked && online_map.contains(&row.worker_id);
+    let inventory = row.inventory()?;
+    // Preserve the reported capability order; only membership is derived from the Hub list.
+    let unknown = inventory
+        .as_ref()
+        .map(|inventory| {
+            inventory
+                .capabilities
+                .iter()
+                .filter(|name| !listed.contains(*name))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(SnapshotWorker {
+        worker_id: row.worker_id.clone(),
+        online,
+        revoked: row.revoked,
+        approval: row.status(),
+        permission_tier: row.permission_tier,
+        last_seen_at_ms: row.last_seen_at_ms,
+        active_tasks: dispatched.get(&row.worker_id).copied().unwrap_or(0),
+        inventory,
+        unknown_capabilities: unknown,
+        name: row.name,
+        roles: row.roles,
+    })
+}
+
 /// Every enrolled Worker with connectivity derived from the live connection map.
+///
+/// The Hub capability list and dispatched-Task counts are each loaded once, so projecting
+/// the Snapshot costs a constant number of queries rather than two per Worker.
 pub fn list_workers(
     conn: &rusqlite::Connection,
     online_map: &HashSet<WorkerId>,
 ) -> Result<Vec<SnapshotWorker>, StoreError> {
+    let listed = listed_capabilities(conn)?;
+    let dispatched = dispatched_task_counts(conn)?;
     let mut workers = Vec::new();
     for row in list_worker_rows(conn)? {
-        workers.push(into_snapshot(conn, row, online_map)?);
+        workers.push(into_snapshot_projected(
+            row,
+            online_map,
+            &listed,
+            &dispatched,
+        )?);
     }
     Ok(workers)
 }

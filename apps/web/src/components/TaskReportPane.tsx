@@ -4,13 +4,15 @@
  * click, or the close button dismisses it cleanly.
  */
 
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { ArrowLeft, Copy, X } from "lucide-react";
 
 import { formatRelativeTime } from "../format";
 import type { TaskRecord } from "../api/types";
 import { useEscapeLayer } from "../state/useEscapeLayer";
-import ResultMarkdown from "./ResultMarkdown";
+
+/** Keep the Markdown renderer out of the main bundle; open the report to load it. */
+const ResultMarkdown = lazy(() => import("./ResultMarkdown"));
 
 export interface TaskReportView {
   readonly taskId: string;
@@ -97,7 +99,11 @@ export function TaskReportPane({
           </button>
         </header>
         <div className="task-report-scroll">
-          <ResultMarkdown markdown={markdown} />
+          <Suspense
+            fallback={<p className="task-report-loading">Loading result…</p>}
+          >
+            <ResultMarkdown markdown={markdown} />
+          </Suspense>
         </div>
       </section>
     </div>

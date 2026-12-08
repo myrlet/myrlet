@@ -1,53 +1,15 @@
 //! Worker-scoped Task reads: the one-hop authorization boundary, deterministic bounded
 //! related summaries, and the indexes that keep the lookup cheap.
 
-use myrlet_protocol::{
-    PermissionTier, TaskDefinition, TaskId, TaskReadResponse, WorkerId, WorkerInventory,
-};
+use myrlet_protocol::{PermissionTier, TaskId, TaskReadResponse, WorkerId};
 use myrlet_store::HubStore;
 
-const T0: i64 = 1_764_070_000_000;
-const SLOT: &str = "slot-1";
+#[path = "common/mod.rs"]
+mod common;
 
-fn inventory() -> WorkerInventory {
-    serde_json::from_value(serde_json::json!({
-        "slots": 1,
-        "capabilities": [],
-        "executors": [{"kind": "claude", "models": []}],
-    }))
-    .unwrap()
-}
-
-fn definition(title: &str, parent: Option<&TaskId>, dependencies: &[&TaskId]) -> TaskDefinition {
-    let mut definition: TaskDefinition =
-        serde_json::from_value(serde_json::json!({ "title": title, "prompt": "p" })).unwrap();
-    definition.parent_task_id = parent.cloned();
-    definition.dependencies = dependencies.iter().map(|id| (*id).clone()).collect();
-    definition
-}
-
-/// Pair, report an inventory, promote to `owner`, and approve one Worker so it may claim.
-async fn enrolled(store: &HubStore) -> (WorkerId, String) {
-    let issued = store
-        .create_enrollment_code(Some(600), None, T0)
-        .await
-        .unwrap();
-    let request = serde_json::from_value(serde_json::json!({
-        "enrollmentCode": issued.enrollment_code,
-    }))
-    .unwrap();
-    let (paired, _) = store
-        .redeem_pairing_code("hub_1".into(), request, T0)
-        .await
-        .unwrap();
-    let worker_id = paired.worker_id;
-    store
-        .record_inventory(worker_id.clone(), inventory(), T0)
-        .await
-        .unwrap();
-    store.approve_worker(worker_id.clone(), T0).await.unwrap();
-    (worker_id, paired.credential)
-}
+use common::task::{child, claim, definition, submit, submit_at};
+use common::worker::enrolled;
+use common::T0;
 
 /// An owner-tier Worker: it may coordinate Tasks and read globally, and owns what it submits.
 async fn owner(store: &HubStore) -> (WorkerId, String) {
@@ -66,30 +28,11 @@ async fn owner(store: &HubStore) -> (WorkerId, String) {
     (worker_id, credential)
 }
 
-async fn claim(store: &HubStore, worker_id: WorkerId, task_id: &TaskId) {
-    let request = serde_json::from_value(serde_json::json!({
-        "taskId": task_id.as_str(),
-        "slotId": SLOT,
-    }))
-    .unwrap();
+async fn claim_as(store: &HubStore, worker_id: WorkerId, task_id: &TaskId) {
     store
-        .claim_task(worker_id, request, T0)
+        .claim_task(worker_id, claim(task_id), T0)
         .await
         .expect("claim succeeds");
-}
-
-/// Create one Task and return its ID.
-async fn create(store: &HubStore, key: &str, def: TaskDefinition) -> TaskId {
-    create_at(store, key, def, T0).await
-}
-
-/// Create one Task committed at `now_ms`, returning its ID.
-async fn create_at(store: &HubStore, key: &str, def: TaskDefinition, now_ms: i64) -> TaskId {
-    let (record, _, _) = store
-        .create_task(key.into(), def, None, now_ms)
-        .await
-        .unwrap();
-    record.id
 }
 
 /// A root plus one claimed Task plus parent, child, dependency, and dependent neighbors.
@@ -103,27 +46,19 @@ struct Graph {
 }
 
 async fn graph(store: &HubStore, worker_id: WorkerId) -> Graph {
-    let root = create(store, "root", definition("Root", None, &[])).await;
-    let assigned = create(store, "assigned", definition("Assigned", Some(&root), &[])).await;
-    let child = create(store, "child", definition("Child", Some(&assigned), &[])).await;
-    let dependency = create(
-        store,
-        "dependency",
-        definition("Dependency", Some(&root), &[]),
-    )
-    .await;
-    let dependent = create(
-        store,
-        "dependent",
-        definition("Dependent", Some(&root), &[&assigned]),
-    )
-    .await;
-    let stranger = create(store, "stranger", definition("Stranger", Some(&root), &[])).await;
-    claim(store, worker_id, &assigned).await;
+    let root = submit(store, "root", definition("Root")).await;
+    let assigned = submit(store, "assigned", child("Assigned", &root)).await;
+    let child_task = submit(store, "child", child("Child", &assigned)).await;
+    let dependency = submit(store, "dependency", child("Dependency", &root)).await;
+    let mut dependent_definition = child("Dependent", &root);
+    dependent_definition.dependencies = vec![assigned.clone()];
+    let dependent = submit(store, "dependent", dependent_definition).await;
+    let stranger = submit(store, "stranger", child("Stranger", &root)).await;
+    claim_as(store, worker_id, &assigned).await;
     Graph {
         root,
         assigned,
-        child,
+        child: child_task,
         dependency,
         dependent,
         stranger,
@@ -201,21 +136,13 @@ async fn one_hop_visibility_covers_all_four_directions() {
 async fn a_declared_dependency_is_visible_in_both_directions() {
     let store = HubStore::open_in_memory().unwrap();
     let (worker_id, _credential) = enrolled(&store).await;
-    let root = create(&store, "root", definition("Root", None, &[])).await;
-    let dependency = create(
-        &store,
-        "dependency",
-        definition("Dependency", Some(&root), &[]),
-    )
-    .await;
-    let assigned = create(
-        &store,
-        "assigned",
-        definition("Assigned", Some(&root), &[&dependency]),
-    )
-    .await;
+    let root = submit(&store, "root", definition("Root")).await;
+    let dependency = submit(&store, "dependency", child("Dependency", &root)).await;
+    let mut assigned_definition = child("Assigned", &root);
+    assigned_definition.dependencies = vec![dependency.clone()];
+    let assigned = submit(&store, "assigned", assigned_definition).await;
     // Claim the prerequisite: the dependent Task becomes visible only up to a summary.
-    claim(&store, worker_id.clone(), &dependency).await;
+    claim_as(&store, worker_id.clone(), &dependency).await;
 
     let from_dependency = store
         .worker_task_read(worker_id.clone(), dependency.clone())
@@ -261,9 +188,9 @@ async fn a_declared_dependency_is_visible_in_both_directions() {
 async fn related_summaries_are_bounded_and_ordered_deterministically() {
     let store = HubStore::open_in_memory().unwrap();
     let (worker_id, _credential) = enrolled(&store).await;
-    let root = create(&store, "root", definition("Root", None, &[])).await;
-    let assigned = create(&store, "assigned", definition("Assigned", Some(&root), &[])).await;
-    claim(&store, worker_id.clone(), &assigned).await;
+    let root = submit(&store, "root", definition("Root")).await;
+    let assigned = submit(&store, "assigned", child("Assigned", &root)).await;
+    claim_as(&store, worker_id.clone(), &assigned).await;
 
     // More children than the bounded page allows.
     let limit = myrlet_store::scoped::MAX_RELATED_SUMMARIES;
@@ -271,10 +198,10 @@ async fn related_summaries_are_bounded_and_ordered_deterministically() {
     for index in 0..overflow {
         // Each child is created a millisecond later than the last, so the bounded page is
         // deterministic and cannot exclude the parent at random.
-        create_at(
+        submit_at(
             &store,
             &format!("child-{index}"),
-            definition(&format!("Child {index:03}"), Some(&assigned), &[]),
+            child(&format!("Child {index:03}"), &assigned),
             T0 + index as i64,
         )
         .await;
@@ -318,8 +245,8 @@ async fn related_summaries_are_bounded_and_ordered_deterministically() {
 async fn zero_related_tasks_is_an_empty_untruncated_page() {
     let store = HubStore::open_in_memory().unwrap();
     let (worker_id, _credential) = enrolled(&store).await;
-    let lonely = create(&store, "lonely", definition("Lonely", None, &[])).await;
-    claim(&store, worker_id.clone(), &lonely).await;
+    let lonely = submit(&store, "lonely", definition("Lonely")).await;
+    claim_as(&store, worker_id.clone(), &lonely).await;
 
     let read = store
         .worker_task_read(worker_id, lonely)
@@ -375,26 +302,21 @@ async fn a_large_claim_history_keeps_the_authorization_boundary_intact() {
     let finish: myrlet_protocol::FinishReportRequest =
         serde_json::from_value(serde_json::json!({})).unwrap();
     for index in 0..200 {
-        let task = create(
+        let task = submit(
             &store,
             &format!("history-{index}"),
-            definition(&format!("History {index}"), None, &[]),
+            definition(&format!("History {index}")),
         )
         .await;
-        claim(&store, worker_id.clone(), &task).await;
+        claim_as(&store, worker_id.clone(), &task).await;
         store
             .record_finish(worker_id.clone(), task, finish.clone(), T0)
             .await
             .unwrap();
     }
-    let target = create(&store, "target", definition("Target", None, &[])).await;
-    claim(&store, worker_id.clone(), &target).await;
-    let neighbor = create(
-        &store,
-        "neighbor",
-        definition("Neighbor", Some(&target), &[]),
-    )
-    .await;
+    let target = submit(&store, "target", definition("Target")).await;
+    claim_as(&store, worker_id.clone(), &target).await;
+    let neighbor = submit(&store, "neighbor", child("Neighbor", &target)).await;
 
     // Correctness across a large history: the direct child is visible as a summary, an
     // unrelated Task is not visible at all.
@@ -408,7 +330,7 @@ async fn a_large_claim_history_keeps_the_authorization_boundary_intact() {
     };
     assert_eq!(summary.id, neighbor);
 
-    let unrelated = create(&store, "unrelated", definition("Unrelated", None, &[])).await;
+    let unrelated = submit(&store, "unrelated", definition("Unrelated")).await;
     assert!(store
         .worker_task_read(worker_id, unrelated)
         .await
@@ -444,7 +366,7 @@ async fn an_owner_submitted_task_is_owned_by_it_and_authorizes_its_worker() {
     let (record, _, _) = store
         .create_task(
             "owned".into(),
-            definition("Owned", None, &[]),
+            definition("Owned"),
             Some(myrlet_store::access::CoordinationCredential::new(
                 worker_id.clone(),
                 &credential,
@@ -466,8 +388,8 @@ async fn an_owner_submitted_task_is_owned_by_it_and_authorizes_its_worker() {
 async fn a_worker_read_of_a_finished_task_stays_visible() {
     let store = HubStore::open_in_memory().unwrap();
     let (worker_id, _credential) = enrolled(&store).await;
-    let task = create(&store, "done", definition("Done", None, &[])).await;
-    claim(&store, worker_id.clone(), &task).await;
+    let task = submit(&store, "done", definition("Done")).await;
+    claim_as(&store, worker_id.clone(), &task).await;
     let finish: myrlet_protocol::FinishReportRequest =
         serde_json::from_value(serde_json::json!({})).unwrap();
     store
@@ -485,7 +407,7 @@ async fn a_worker_read_of_a_finished_task_stays_visible() {
 #[tokio::test]
 async fn unknown_worker_reads_fail_closed() {
     let store = HubStore::open_in_memory().unwrap();
-    let missing = WorkerId::new("wkr_000000000000");
+    let missing = WorkerId::new("wkr_999999999999");
     let task = TaskId::new("task_missing");
     assert!(store
         .worker_task_read(missing, task)
