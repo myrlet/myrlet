@@ -207,6 +207,16 @@ impl WorkerRuntime {
         report_task.abort();
         probe_task.abort();
         maintenance.abort();
+        // Await the aborted tasks so every `Arc<RuntimeCore>` clone is dropped before `run`
+        // returns. Otherwise the single-instance lock can outlive this run and a restart on
+        // the same `MYRLET_HOME` races the previous instance.
+        let _ = watcher.await;
+        let _ = drain_signal.await;
+        let _ = control.await;
+        let _ = exit_task.await;
+        let _ = report_task.await;
+        let _ = probe_task.await;
+        let _ = maintenance.await;
         result
     }
 
