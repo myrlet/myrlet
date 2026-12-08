@@ -4,6 +4,7 @@
 
 mod admin_auth;
 mod credentials;
+mod download;
 mod grammar;
 mod local;
 mod prompts;

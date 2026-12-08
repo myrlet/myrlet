@@ -49,6 +49,7 @@ myrlet --json trigger '<task-id>' --idempotency-key release-A
 
 myrlet --json list tasks --status dispatched
 myrlet --json show '<task-id>'
+myrlet --json download '<task-id>' '<artifact-id>' --output ./report.pdf
 myrlet --json tree '<task-id>'
 myrlet --json eligibility '<task-id>'
 myrlet --json activity '<task-id>'
@@ -77,7 +78,7 @@ bounds the whole wait and exits `8` with `outcome: "timeout"` and the outstandin
 Statuses come from a fresh authoritative read, not from the event stream; unrelated
 cluster events do not wake the wait, and `finished` is never a success verdict.
 
-`show` includes `blockedBy`, the claim, latest Progress steps, the one `deliverable` object (Summary, Result Markdown, Artifact metadata, and Links), the run record, and `activityCount`. Activity item bodies are read separately with `activity`. Delivery outputs are registered explicitly with `attach` and `link`. Progress is an observation, not a countdown. The models are owned by [Harness integration — Activity capture](https://github.com/myrlet/myrlet/blob/main/docs/architecture/harness-integration.md#activity-capture) and [Deliverables](https://github.com/myrlet/myrlet/blob/main/docs/architecture/deliverables.md).
+`show` includes `blockedBy`, the claim, latest Progress steps, the one `deliverable` object (Summary, Result Markdown, Artifact metadata, and Links), the run record, and `activityCount`. Activity item bodies are read separately with `activity`. Delivery outputs are registered explicitly with `attach` and `link`. Download a confirmed Artifact with `download`; it verifies the Hub-confirmed byte count and SHA-256 before publishing and never overwrites an existing file. Progress is an observation, not a countdown. The models are owned by [Harness integration — Activity capture](https://github.com/myrlet/myrlet/blob/main/docs/architecture/harness-integration.md#activity-capture) and [Deliverables](https://github.com/myrlet/myrlet/blob/main/docs/architecture/deliverables.md).
 
 ## Change pending work and cancel
 

@@ -41,6 +41,7 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 | `myrlet list capabilities` | Any authenticated tier | The Hub's Admin-managed capability list |
 | `myrlet list devices [--local]` | Admin, or Local Root with `--local` | Pending Device Authorization requests and issued Admin CLI credentials; device codes are never shown |
 | `myrlet show <task-id>` | Worker, Owner, or Admin | One Task: full for the Worker's claimed Task, Owner/Admin, or a one-hop summary for a directly related Task |
+| `myrlet download <task-id> <artifact-id> --output <path>` | Worker, Owner, or Admin | Download one confirmed Artifact. Reads the confirmed metadata from Task detail, streams the bytes to a temporary file beside `<path>`, verifies the confirmed byte count and SHA-256, then publishes atomically without overwriting an existing destination. `--json` prints a compact `taskId`, `artifactId`, `output`, `sizeBytes`, and `sha256` receipt; Artifact bytes never go to stdout. A one-hop related summary is not enough for a full download |
 | `myrlet show worker:<id>` | Owner or Admin | One Worker, tier, approval, scheduling inventory (with derived `unknownCapabilities`), and claimable Task IDs |
 | `myrlet show space:<id>` | Owner or Admin | One Space |
 | `myrlet show prompt:<scope>` | Owner or Admin | One Prompt; prints its Markdown text, or the full record including `isDefault` with `--json` |

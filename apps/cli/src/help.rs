@@ -21,6 +21,7 @@ USAGE
 RESOURCE MANAGEMENT
   list        List tasks, workers, spaces, prompts, capabilities, or devices
   show        One Task, worker:<id>, space:<id>, prompt:<scope>, or policy
+  download    Download one confirmed Artifact to --output <path>
   create      task --title <t> (draft) | space:<id> --name <n> |
               capability:<name> --description <t> | web-token --local
   update      <task-id> [flags] | worker:<id> [flags] | space:<id> --name <n> |
@@ -68,6 +69,7 @@ ADMINISTRATION
 EXAMPLES
   myrlet list tasks --status dispatched
   myrlet show prompt:hub
+  myrlet download <task-id> <artifact-id> --output report.pdf
   myrlet update prompt:space:myrlet --file prompts/spaces/myrlet.md
   myrlet context <task-id>
   myrlet attach <task-id> report.pdf
@@ -108,6 +110,18 @@ myrlet show policy
 
 Show one Task, Worker, Space, scoped Prompt, or the Worker approval policy.
 Credential: Worker, Owner, or Admin for a Task; Owner or Admin for a Worker, Space, Prompt, or the policy.
+",
+    ),
+    (
+        "download",
+        "\
+myrlet download <task-id> <artifact-id> --output <path>
+
+Download one confirmed Artifact's exact bytes. The metadata comes from Task detail; the bytes
+stream to a temporary file beside --output, are verified against the confirmed byte count and
+SHA-256, and are published without overwriting an existing destination. --json prints a compact
+receipt; Artifact bytes never reach stdout.
+Credential: Worker, Owner, or Admin; the Task must be fully readable.
 ",
     ),
     (

@@ -77,6 +77,8 @@ pub(super) const FINISH: &[FlagDef] = &[flag("--idempotency-key")];
 
 pub(super) const TAKE: &[FlagDef] = &[flag("--idempotency-key")];
 
+pub(super) const DOWNLOAD: &[FlagDef] = &[flag("--output")];
+
 pub(super) const ENROLL: &[FlagDef] = &[flag("--ttl-seconds"), flag("--suggested-worker-id")];
 
 pub(super) const UPDATE_WORKER: &[FlagDef] =

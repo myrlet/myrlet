@@ -30,6 +30,7 @@ fn label(command: &Command) -> &'static str {
         Command::Show(ShowCommand::Space { .. }) => "show space",
         Command::Show(ShowCommand::Prompt { .. }) => "show prompt",
         Command::Show(ShowCommand::Policy) => "show policy",
+        Command::Download(_) => "download",
         Command::Create(CreateCommand::Task { .. }) => "create task",
         Command::Create(CreateCommand::Space { .. }) => "create space",
         Command::Create(CreateCommand::Capability { .. }) => "create capability",
@@ -106,6 +107,10 @@ fn every_command_parses_to_its_operation() {
         (&["show", "prompt:hub"], "show prompt"),
         (&["show", "prompt:space:myrlet"], "show prompt"),
         (&["show", "policy"], "show policy"),
+        (
+            &["download", "task_01", "art_1", "--output", "report.bin"],
+            "download",
+        ),
         (
             &["create", "space:ops", "--name", "Operations"],
             "create space",
