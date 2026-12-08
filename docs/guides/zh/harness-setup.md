@@ -36,24 +36,9 @@ executors:
 
 ## Harness 在 Task 内做什么
 
-Worker 启动 Harness 后，Harness 通过 Worker 控制套接字上的执行本地 `myrlet` CLI 进行报告；它从不接收 Hub 凭据，也从不直接与 Hub 通信。每个 Task 开始时先运行一次 `myrlet context <task-id>`；其他每条命令都使用启动提示中的同一个 Task ID。确切标志和回复语义由 [CLI 参考](../../../skills/myrlet/references/cli.md)定义；报告契约由 [Harness 集成](../../architecture/harness-integration.md)定义。
+Worker 启动 Harness 后，Harness 只通过 Worker 控制套接字上的执行本地 `myrlet` CLI 与 Myrlet 通信。它从不接收 Hub 凭据，也从不直接与 Hub 通信。
 
-```bash
-myrlet context '<task-id>'                      # the complete Hub/Space/Worker/Task Context, read once
-myrlet progress '<task-id>'                     # after each complete progress.json write
-myrlet result '<task-id>'                       # reconcile the Hub Result copy now
-myrlet result '<task-id>' --check               # advisory Markdown feedback
-myrlet result '<task-id>' --status              # compare the local and Hub Result copies
-myrlet attach '<task-id>' ./dist/report.pdf
-myrlet link '<task-id>' https://example.com/report
-myrlet done '<task-id>'                         # signals work finished; requests Result reconciliation
-```
-
-- **Context** 是一次调用取得的完整 claim 捕获输入：`# Hub`、`# Space`、`# Worker` 和 `# Task` Markdown 小节，包含三个可复用 Prompt 文本、Task 的原始分配，以及路径等 Worker 所有的执行事实。它读取本地快照，在 Hub 不可达时也能工作，并且从不分页。参见[作用域 Prompt 与 Context — Context](../../architecture/context.md#context)。
-- **Progress** 是写入 `progress.json` 的一份完整 JSON 计划；Worker 验证它并同步最新快照。Progress 绝不改变 Task 状态。
-- **Result** 是写入 `result.md` 的最新 Markdown；Worker 是唯一读取并同步它的组件。`done` 表示 Harness 已完成工作并请求 Result 同步；只有在 Worker 观察到执行结束时才报告 Finish。缺少 `done` 不会阻塞 Finish。
-- **Deliverable** 是显式的：文件只有在 `attach` 后才成为 Artifact，URL 只有在 `link` 后才成为 Link。Worker 暂存文件并上传；Hub 在允许下载前验证长度和 SHA-256。由于每个 Task 都在自己的每 Task 目录中启动全新的原生 Session，请把具体结论和路径记录到 `result.md`，并用 `attach` 注册可复用文件，而不是依赖本地 Session 状态。
-- 本地回执和 Hub 确认是两个不同事实；打印出的本地回执不能证明 Hub 已存储该值。只有已确认的写入才会令 `hubConfirmed` 为 true。
+开始时运行一次 `myrlet context <task-id>`，之后所有报告都使用同一个 Task ID。强制的引导流程、三个作用域 Prompt、Progress 与 Result 报告、Deliverable 以及连续性规则由 [Worker Harness 执行](worker-harness-execution.md)介绍；确切契约由 [Harness 集成](../../architecture/harness-integration.md)定义。
 
 ## 在 Worker 环境中运行
 

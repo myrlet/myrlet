@@ -2,7 +2,7 @@
 
 本指南涵盖实用的 Task 生命周期：捕获草稿、手动触发、提交、检查、诊断阻塞、编辑未领取的工作、取消、结束仅协调的父 Task、重试、向运行中的 Task 发送消息、通过显式 Deliverable 跨 Task 继续工作，以及读取 Progress、Result 和 Activity。Myrlet 是 CLI 优先的：这些命令通常由你自己的编码 Harness 以 Owner Agent 身份运行，而 Web UI 作为只读的 Task 监控器。规范的 Task 模型由 [Task 模型](../../architecture/task-model.md)定义；确切 CLI 语法由 [CLI 参考](../../../skills/myrlet/references/cli.md)定义。
 
-你需要 owner 层级的 Worker 凭据或 Admin token 来进行 Task 协调。参见 [Owner Agent 集成](agent-integration.md#身份认证)。
+你需要 owner 层级的 Worker 凭据或 Admin token 来进行 Task 协调。参见 [Owner Agent 指南](agent-integration.md#身份认证)。
 
 ## 捕获草稿并手动触发
 
@@ -181,7 +181,7 @@ Harness 可以在其 Task 目录中写入两个可选文件：
 - `progress.json` —— 一份完整的执行步骤计划，包含状态、预估和实际时间。
 - `result.md` —— 最新的 Markdown 报告。
 
-Worker 会验证两者并将其同步到 Hub。Hub 为每个 Task 保留最新 Progress 和 Result，并按 `(taskId, seq)` 为每个 Activity 保留一行。Progress 绝不改变 Task 状态，Progress 和 Activity 都不是成功/失败判定。完整模型由 [Harness 集成 — Progress 与 Result 文件](../../architecture/harness-integration.md#progress-and-result-files)和 [Activity 捕获](../../architecture/harness-integration.md#activity-capture)定义。
+Worker 会验证两者并将其同步到 Hub。Hub 为每个 Task 保留最新 Progress 和 Result，并按 `(taskId, seq)` 为每个 Activity 保留一行。Progress 绝不改变 Task 状态，Progress 和 Activity 都不是成功/失败判定。完整模型由 [Harness 集成 — Progress 与 Result 文件](../../architecture/harness-integration.md#progress-and-result-files)和 [Activity 捕获](../../architecture/harness-integration.md#activity-capture)定义。Harness 侧的报告机制由 [Worker Harness 执行 — 报告 Progress](worker-harness-execution.md#报告-progress)介绍。
 
 Task 列表和 Snapshot 只携带 `progressSummary`（`resolvedSteps`、`totalSteps` 和一个向下取整的 `percentage`）。完整 Task 详情携带有序步骤。没有整个 Task 的预估或倒计时。
 
@@ -189,21 +189,7 @@ Task 列表和 Snapshot 只携带 `progressSummary`（`resolvedSteps`、`totalSt
 
 每个 Task 恰好有一个 Deliverable，包含四个独立更新的部分：最后一条 Assistant **Summary**、Harness 写入的 **Result**、显式注册的 **Artifact** 和外部 **Link**。Deliverable 变更绝不改变 Task 状态或 Progress。模型由 [Deliverable](../../architecture/deliverables.md)定义。
 
-Harness 在其执行内部注册输出，使用本地控制套接字，无需 Hub 凭据：
-
-```bash
-# Register a file produced by the Harness (relative to its working directory)
-myrlet attach '<task-id>' ./dist/report.pdf
-
-# Register an external resource that already exists elsewhere
-myrlet link '<task-id>' https://github.com/acme/repo/pull/42 --title 'Pull request'
-
-# Remove one entry; the other parts stay unchanged
-myrlet detach '<task-id>' '<artifact-id>'
-myrlet unlink '<task-id>' '<link-id>'
-```
-
-Worker 会验证并暂存文件，然后以有界分块上传；Hub 在 Artifact 可见或可下载前验证其确切长度和 SHA-256。`hubConfirmed: true` 表示 Hub 已验证并存储了它；等待上传的暂存文件报告为 pending。`deliverableOutcome` 区分 `confirmed`、`pending`（可重试，包括断开连接期间）和 `rejected`（Hub 永久拒绝，本地意图已丢弃）；只有 `confirmed` 时 `hubConfirmed` 才为 true。Worker 会保留暂存副本直到 Hub 确认，因此重启会恢复上传。Artifact 随 Task 持久保存，与原始日志归档的过期无关。Harness 绝不接收 Hub 凭据，也绝不直接写入 Hub 存储。
+输出由 Harness 在执行内部通过本地控制套接字注册；文件只有在 `attach` 后才成为 Artifact，URL 只有在 `link` 后才成为 Link。完整报告工作流、结果状态和验证规则由 [Worker Harness 执行 — 注册 Artifact 与 Link](worker-harness-execution.md#注册-artifact-与-link)介绍。Artifact 随 Task 持久保存，与原始日志归档的保留期无关。
 
 通过 `show` 读取元数据；用与其他私有 Task 内容相同的完整 Task 读取授权，从 `GET /v1/tasks/{id}/deliverable/artifacts/{artifactId}` 下载已确认的 Artifact。Hub 绝不抓取、代理或缓存 Link。
 

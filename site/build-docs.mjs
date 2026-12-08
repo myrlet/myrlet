@@ -102,6 +102,7 @@ function localeInfo(name) {
     languageName: raw.languageName || (name === 'zh' ? '简体中文' : 'English'),
     docsLabel: raw.docsLabel || (name === 'zh' ? '文档' : 'Docs'),
     titleSuffix: raw.titleSuffix || (name === 'zh' ? 'Myrlet 文档' : 'Myrlet Docs'),
+    reference: raw.reference || null,
     chrome: CHROME[name] || CHROME.en,
   };
 }
@@ -406,6 +407,7 @@ for (const sec of config.sections) {
         : slugOverrides[rel] || slugify(rel.replace(/\.md$/i, '').replace(/\//g, '-'));
 
     items.push({
+      file: rel,
       slug,
       title: titleOverrides[rel] || extracted.title,
       summary: extracted.summary,
@@ -415,7 +417,47 @@ for (const sec of config.sections) {
       locale,
     });
   }
-  resolvedSections.push({ title: sec.title, locale, items });
+
+  // Optional navigation groups. `order` still drives the flat pager and search
+  // order; `groups` only reorganizes the sidebar into audiences.
+  let groups;
+  if (Array.isArray(sec.groups) && sec.groups.length > 0) {
+    const assigned = new Set();
+    groups = sec.groups.map((group) => {
+      if (typeof group.title !== 'string' || !group.title.trim() || !Array.isArray(group.files)) {
+        throw new Error(`Section "${sec.title}" has an invalid navigation group`);
+      }
+      const groupItems = group.files.map((file) => {
+        const item = items.find((entry) => entry.file === file);
+        if (!item) {
+          throw new Error(
+            `Section "${sec.title}" group "${group.title}" names a missing file: ${file}`
+          );
+        }
+        if (assigned.has(file)) {
+          throw new Error(
+            `Section "${sec.title}" lists ${file} in more than one navigation group`
+          );
+        }
+        assigned.add(file);
+        return item;
+      });
+      return { title: group.title, items: groupItems };
+    });
+    const ungrouped = items.filter((item) => !assigned.has(item.file));
+    if (ungrouped.length > 0) {
+      throw new Error(
+        `Section "${sec.title}" navigation groups omit: ${ungrouped.map((item) => item.file).join(', ')}`
+      );
+    }
+  } else {
+    groups = [{ title: sec.title, items }];
+  }
+  for (const group of groups) {
+    for (const item of group.items) item.section = group.title;
+  }
+
+  resolvedSections.push({ title: sec.title, locale, items, groups });
 }
 
 const allItems = resolvedSections.flatMap((s) => s.items);
@@ -453,6 +495,80 @@ if (localeItems.size > 1) {
     }
     if (!slugs.has('index')) {
       throw new Error(`Locale "${name}" has no index page; set an indexFile that exists`);
+    }
+  }
+}
+
+// Navigation groups must describe the same guide membership in every locale,
+// even though their titles are localized.
+if (localeItems.size > 1) {
+  const referenceName = localeItems.keys().next().value;
+  const groupSignature = (name) =>
+    resolvedSections
+      .filter((section) => section.locale.name === name)
+      .flatMap((section) =>
+        section.groups.map((group) =>
+          group.items
+            .map((item) => item.slug)
+            .sort()
+            .join(',')
+        )
+      );
+  const referenceSignature = groupSignature(referenceName);
+  for (const name of localeItems.keys()) {
+    const signature = groupSignature(name);
+    if (
+      signature.length !== referenceSignature.length ||
+      signature.some((value, index) => value !== referenceSignature[index])
+    ) {
+      throw new Error(
+        `Locale "${name}" navigation groups must mirror "${referenceName}"`
+      );
+    }
+  }
+}
+
+// Technical Reference entries are navigation-only links to authoritative
+// sources. Validate that they exist and that every locale lists the same set.
+const referencePaths = new Map();
+for (const info of localeInfos.values()) {
+  const reference = info.reference;
+  if (!reference) continue;
+  if (
+    typeof reference.title !== 'string' ||
+    !reference.title.trim() ||
+    !Array.isArray(reference.links)
+  ) {
+    throw new Error(`Locale "${info.name}" has an invalid Technical Reference block`);
+  }
+  const paths = [];
+  for (const link of reference.links) {
+    if (
+      typeof link.title !== 'string' ||
+      !link.title.trim() ||
+      typeof link.path !== 'string' ||
+      !link.path.trim()
+    ) {
+      throw new Error(`Locale "${info.name}" has an invalid Technical Reference link`);
+    }
+    try {
+      await fs.stat(path.join(repoRoot, link.path));
+    } catch {
+      throw new Error(
+        `Locale "${info.name}" Technical Reference points at a missing source: ${link.path}`
+      );
+    }
+    paths.push(link.path);
+  }
+  referencePaths.set(info.name, paths.sort());
+}
+if (referencePaths.size > 1) {
+  const [referenceName, referenceList] = referencePaths.entries().next().value;
+  for (const [name, paths] of referencePaths) {
+    if (paths.join('\n') !== referenceList.join('\n')) {
+      throw new Error(
+        `Locale "${name}" Technical Reference must list the same sources as "${referenceName}"`
+      );
     }
   }
 }
@@ -747,19 +863,33 @@ function renderBlocks(lines, item, toc, usedIds) {
 }
 
 function buildSidebar(currentItem) {
-  return resolvedSections
+  const groups = resolvedSections
     .filter((sec) => sec.locale.name === currentItem.locale.name)
-    .map((sec) => {
-      const links = sec.items
+    .flatMap((sec) => sec.groups)
+    .map((group) => {
+      const links = group.items
         .map((item) => {
           const active = item === currentItem ? ' is-active' : '';
           const aria = item === currentItem ? ' aria-current="page"' : '';
           return `<a class="side-link${active}" href="${escapeHtml(relativeUrl(currentItem, item))}"${aria}>${escapeHtml(item.title)}</a>`;
         })
         .join('\n');
-      return `<div class="side-group"><div class="side-title">${escapeHtml(sec.title)}</div>${links}</div>`;
-    })
-    .join('\n');
+      return `<div class="side-group"><div class="side-title">${escapeHtml(group.title)}</div>${links}</div>`;
+    });
+
+  const reference = currentItem.locale.reference;
+  if (reference) {
+    const links = reference.links
+      .map(
+        (link) =>
+          `<a class="side-link side-link-external" href="${escapeHtml(`${config.githubRepo}/${link.path}`)}" target="_blank" rel="noopener noreferrer">${escapeHtml(link.title)}<span class="side-external-mark" aria-hidden="true"> ↗</span></a>`
+      )
+      .join('\n');
+    groups.push(
+      `<div class="side-group side-group-reference"><div class="side-title">${escapeHtml(reference.title)}</div>${links}</div>`
+    );
+  }
+  return groups.join('\n');
 }
 
 // Every guide carries a keyboard-operable switch to its exact counterpart in

@@ -2,7 +2,7 @@
 
 This guide covers the practical Task lifecycle: capture a draft, trigger it manually, submit, inspect, diagnose blockers, edit unclaimed work, cancel, finish a coordination-only parent, retry, message a running Task, continue work across Tasks through explicit Deliverables, and read Progress, Result, and Activity. Myrlet is CLI-first: these commands are typically run by your own coding Harness acting as the Owner Agent while the Web UI serves as a read-only Task monitor. The normative Task model is owned by [Task model](../architecture/task-model.md); exact CLI syntax by the [CLI reference](../../skills/myrlet/references/cli.md).
 
-You need an owner-tier Worker credential or an Admin token for Task coordination. See [Owner Agent integration](agent-integration.md#authenticate).
+You need an owner-tier Worker credential or an Admin token for Task coordination. See [Owner Agent guide](agent-integration.md#authenticate).
 
 ## Capture a draft and trigger it manually
 
@@ -181,7 +181,7 @@ The Harness may write two optional files in its Task directory:
 - `progress.json` — one complete plan of execution steps, with status, estimate, and actual times.
 - `result.md` — the latest Markdown report.
 
-The Worker validates and reconciles both to the Hub. The Hub keeps the latest Progress and Result per Task, and Activity as one row per `(taskId, seq)`. Progress never changes Task status, and neither Progress nor Activity is a success/failure verdict. The full models are owned by [Harness integration — Progress and Result files](../architecture/harness-integration.md#progress-and-result-files) and [Activity capture](../architecture/harness-integration.md#activity-capture).
+The Worker validates and reconciles both to the Hub. The Hub keeps the latest Progress and Result per Task, and Activity as one row per `(taskId, seq)`. Progress never changes Task status, and neither Progress nor Activity is a success/failure verdict. The full models are owned by [Harness integration — Progress and Result files](../architecture/harness-integration.md#progress-and-result-files) and [Activity capture](../architecture/harness-integration.md#activity-capture). Harness-facing reporting mechanics are covered in [Worker Harness Execution — Report Progress](worker-harness-execution.md#report-progress).
 
 Task lists and the Snapshot carry only `progressSummary` (`resolvedSteps`, `totalSteps`, and a floor `percentage`). Full Task detail carries the ordered steps. There is no whole-Task estimate or countdown.
 
@@ -189,21 +189,7 @@ Task lists and the Snapshot carry only `progressSummary` (`resolvedSteps`, `tota
 
 Every Task has exactly one Deliverable with four independently updated parts: the last Assistant **Summary**, the Harness-written **Result**, explicitly registered **Artifacts**, and external **Links**. Deliverable changes never alter Task status or Progress. The model is owned by [Deliverables](../architecture/deliverables.md).
 
-A Harness registers outputs from inside its execution, using the local control socket and no Hub credential:
-
-```bash
-# Register a file produced by the Harness (relative to its working directory)
-myrlet attach '<task-id>' ./dist/report.pdf
-
-# Register an external resource that already exists elsewhere
-myrlet link '<task-id>' https://github.com/acme/repo/pull/42 --title 'Pull request'
-
-# Remove one entry; the other parts stay unchanged
-myrlet detach '<task-id>' '<artifact-id>'
-myrlet unlink '<task-id>' '<link-id>'
-```
-
-The Worker validates and stages the file, then uploads it in bounded chunks; the Hub verifies its exact length and SHA-256 before the Artifact becomes visible or downloadable. `hubConfirmed: true` means the Hub verified and stored it; a staged file awaiting upload reports pending. `deliverableOutcome` distinguishes `confirmed`, `pending` (retryable, including while disconnected), and `rejected` (the Hub permanently refused it and the local intent was discarded); `hubConfirmed` is true only for `confirmed`. The Worker retains its staged copy until the Hub confirms, so a restart resumes the upload. Artifacts persist with the Task and are independent of raw-log archive expiry. A Harness never receives Hub credentials and never writes Hub storage directly.
+Outputs are registered from inside the execution by the Harness through the local control socket; a file becomes an Artifact only after `attach`, and a URL becomes a Link only after `link`. The full reporting workflow, outcomes, and verification rules are covered in [Worker Harness Execution — Register Artifacts and Links](worker-harness-execution.md#register-artifacts-and-links). Artifacts persist with the Task independently of raw-log archive expiry.
 
 Read the metadata through `show`; download a confirmed Artifact from `GET /v1/tasks/{id}/deliverable/artifacts/{artifactId}` with the same full-Task read authorization as other private Task content. The Hub never fetches, proxies, or caches a Link.
 

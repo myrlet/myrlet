@@ -260,6 +260,88 @@ test('Chinese headings get Unicode anchors with repetition suffixes', async () =
   assert.match(html, /href="#安装-1"/);
 });
 
+test('navigation groups must cover every guide', async () => {
+  const root = await fixture(
+    [
+      {
+        title: 'Guides',
+        dir: 'docs/guides',
+        recursive: true,
+        order: ['one.md', 'two.md'],
+        groups: [{ title: 'Only one', files: ['one.md'] }],
+      },
+    ],
+    {
+      'docs/guides/one.md': '# One\n',
+      'docs/guides/two.md': '# Two\n',
+    }
+  );
+  assert.match(buildFailure(root), /navigation groups omit: two\.md/);
+});
+
+test('a Technical Reference to a missing source fails the build', async () => {
+  const root = await fixture(
+    [{ title: 'Guides', dir: 'docs/guides', recursive: true, order: ['one.md'] }],
+    { 'docs/guides/one.md': '# One\n' },
+    {
+      locales: {
+        en: {
+          reference: {
+            title: 'Technical Reference',
+            links: [{ title: 'Missing', path: 'docs/architecture/missing.md' }],
+          },
+        },
+      },
+    }
+  );
+  assert.match(buildFailure(root), /Technical Reference points at a missing source/);
+});
+
+test('locales must list the same Technical Reference sources', async () => {
+  const root = await fixture(
+    [
+      {
+        title: 'Guides',
+        dir: 'docs/guides',
+        recursive: true,
+        indexFile: 'one.md',
+        locale: 'en',
+        exclude: ['zh'],
+      },
+      {
+        title: '指南',
+        dir: 'docs/guides/zh',
+        recursive: true,
+        indexFile: 'one.md',
+        locale: 'zh',
+      },
+    ],
+    {
+      'docs/guides/one.md': '# One\n',
+      'docs/guides/zh/one.md': '# 一\n',
+      'docs/architecture/a.md': '# A\n',
+      'docs/architecture/b.md': '# B\n',
+    },
+    {
+      locales: {
+        en: {
+          reference: {
+            title: 'Technical Reference',
+            links: [{ title: 'A', path: 'docs/architecture/a.md' }],
+          },
+        },
+        zh: {
+          reference: {
+            title: '技术参考',
+            links: [{ title: 'B', path: 'docs/architecture/b.md' }],
+          },
+        },
+      },
+    }
+  );
+  assert.match(buildFailure(root), /Technical Reference must list the same sources/);
+});
+
 test('every worker.yaml example with executors includes the required hub', async () => {
   const guides = path.join(repoRoot, 'docs/guides');
   for (const file of await markdownFiles(guides)) {

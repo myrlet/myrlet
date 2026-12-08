@@ -7,14 +7,46 @@
       "output": "",
       "languageName": "English",
       "docsLabel": "Docs",
-      "titleSuffix": "Myrlet Docs"
+      "titleSuffix": "Myrlet Docs",
+      "reference": {
+        "title": "Technical Reference",
+        "links": [
+          { "title": "Architecture contract", "path": "docs/architecture/README.md" },
+          { "title": "Task model", "path": "docs/architecture/task-model.md" },
+          { "title": "Deliverables", "path": "docs/architecture/deliverables.md" },
+          { "title": "Scoped Prompts and Context", "path": "docs/architecture/context.md" },
+          { "title": "Hub API", "path": "docs/architecture/hub-api.md" },
+          { "title": "Worker protocol", "path": "docs/architecture/worker-protocol.md" },
+          { "title": "Harness integration", "path": "docs/architecture/harness-integration.md" },
+          { "title": "Storage, configuration, and runtime state", "path": "docs/architecture/storage.md" },
+          { "title": "Authorization, Worker trust, and security", "path": "docs/architecture/authorization.md" },
+          { "title": "CLI reference", "path": "skills/myrlet/references/cli.md" },
+          { "title": "Agent Skill", "path": "skills/myrlet/SKILL.md" }
+        ]
+      }
     },
     "zh": {
       "htmlLang": "zh-CN",
       "output": "zh",
       "languageName": "简体中文",
       "docsLabel": "文档",
-      "titleSuffix": "Myrlet 文档"
+      "titleSuffix": "Myrlet 文档",
+      "reference": {
+        "title": "技术参考",
+        "links": [
+          { "title": "架构契约", "path": "docs/architecture/README.md" },
+          { "title": "Task 模型", "path": "docs/architecture/task-model.md" },
+          { "title": "Deliverable", "path": "docs/architecture/deliverables.md" },
+          { "title": "作用域 Prompt 与 Context", "path": "docs/architecture/context.md" },
+          { "title": "Hub API", "path": "docs/architecture/hub-api.md" },
+          { "title": "Worker 协议", "path": "docs/architecture/worker-protocol.md" },
+          { "title": "Harness 集成", "path": "docs/architecture/harness-integration.md" },
+          { "title": "存储、配置与运行时状态", "path": "docs/architecture/storage.md" },
+          { "title": "授权、Worker 信任与安全", "path": "docs/architecture/authorization.md" },
+          { "title": "CLI 参考", "path": "skills/myrlet/references/cli.md" },
+          { "title": "Agent Skill", "path": "skills/myrlet/SKILL.md" }
+        ]
+      }
     }
   },
   "sections": [
@@ -31,10 +63,30 @@
         "hub-worker-management.md",
         "harness-setup.md",
         "tasks.md",
-        "agent-integration.md",
         "operations.md",
         "backup-and-recovery.md",
-        "security.md"
+        "security.md",
+        "agent-integration.md",
+        "worker-harness-execution.md"
+      ],
+      "groups": [
+        {
+          "title": "User & Operator Guides",
+          "files": [
+            "getting-started.md",
+            "deployment.md",
+            "hub-worker-management.md",
+            "harness-setup.md",
+            "tasks.md",
+            "operations.md",
+            "backup-and-recovery.md",
+            "security.md"
+          ]
+        },
+        {
+          "title": "Agent Guides",
+          "files": ["agent-integration.md", "worker-harness-execution.md"]
+        }
       ]
     },
     {
@@ -49,10 +101,30 @@
         "hub-worker-management.md",
         "harness-setup.md",
         "tasks.md",
-        "agent-integration.md",
         "operations.md",
         "backup-and-recovery.md",
-        "security.md"
+        "security.md",
+        "agent-integration.md",
+        "worker-harness-execution.md"
+      ],
+      "groups": [
+        {
+          "title": "用户与运维指南",
+          "files": [
+            "getting-started.md",
+            "deployment.md",
+            "hub-worker-management.md",
+            "harness-setup.md",
+            "tasks.md",
+            "operations.md",
+            "backup-and-recovery.md",
+            "security.md"
+          ]
+        },
+        {
+          "title": "Agent 指南",
+          "files": ["agent-integration.md", "worker-harness-execution.md"]
+        }
       ]
     }
   ]

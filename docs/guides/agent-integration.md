@@ -1,6 +1,8 @@
-# Owner Agent Integration
+# Owner Agent Guide
 
 An Owner Agent uses Myrlet as a durable, CLI-first handoff layer: it holds the user's ongoing conversation, planning, and decisions in its own session (for example a local Claude Code, Codex, or Pi session equipped with the [Myrlet Agent Skill](../../skills/myrlet/SKILL.md)), delegates scoped work to remote Workers over `myrlet`, observes execution, and decides what the result means. The embedded Web UI stays a read-only Task monitor and Admin console. The Owner Agent never selects a Worker for a claim and never waits for the Hub to declare success or failure.
+
+This guide is about the Owner Agent that submits, observes, steers, and coordinates Tasks. It is not the Worker Harness that executes a claimed Task; that execution-side workflow is covered in [Worker Harness Execution](worker-harness-execution.md).
 
 Use an owner-tier Worker credential or an Admin token. If you still need a paired Worker, start with [Getting started](getting-started.md). Exact commands are in the [CLI reference](../../skills/myrlet/references/cli.md); authorization semantics are owned by [Authorization](../architecture/authorization.md#principals-and-permission-tiers); the wire contract by [Hub API](../architecture/hub-api.md).
 
