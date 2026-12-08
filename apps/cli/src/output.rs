@@ -30,6 +30,7 @@ pub use self::workers::{
 };
 pub use tasks::{
     bundle_import, task_activity, task_eligibility, task_list, task_read, task_record, task_tree,
+    task_trigger,
 };
 pub use watch::{watch_decision, WatchDecision, WatchOutcome, WatchTerminal};
 

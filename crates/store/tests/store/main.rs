@@ -6,6 +6,7 @@ mod activity;
 mod authority;
 mod claims;
 mod deliverable;
+mod drafts;
 mod events;
 mod graph;
 mod reports;

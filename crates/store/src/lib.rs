@@ -106,6 +106,14 @@ pub type CancellationOutcome = (
     bool,
 );
 
+/// Manual-trigger response, the events the transaction wrote in durable order, and whether
+/// this was an idempotent replay.
+pub type TriggerOutcome = (
+    myrlet_protocol::TriggerTaskResponse,
+    Vec<myrlet_protocol::HubEventEnvelope>,
+    bool,
+);
+
 /// Single-writer Hub SQLite store behind a one-permit async facade.
 pub struct HubStore {
     db: BlockingSqlite,

@@ -150,6 +150,7 @@ pub(super) fn parse_submit(scanner: &mut Scanner) -> Result<TasksCommand, CliErr
                     timeout_seconds: raw.number::<u64>("--timeout-seconds")?,
                     parameters: serde_json::Map::new(),
                 },
+                repeat: false,
                 metadata: serde_json::Map::new(),
             })),
         ),
@@ -335,6 +336,18 @@ pub(super) fn parse_retry(scanner: &mut Scanner) -> Result<TasksCommand, CliErro
     let idempotency_key = raw.single("--idempotency-key")?;
     raw.finish("retry")?;
     Ok(TasksCommand::Retry {
+        id,
+        idempotency_key,
+    })
+}
+
+pub(super) fn parse_trigger(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
+    let target = take_target(scanner, "trigger requires a bare <task-id>")?;
+    let id = task_target(&target)?;
+    let mut raw = RawArgs::parse(scanner, "trigger", flagsets::TRIGGER)?;
+    let idempotency_key = raw.single("--idempotency-key")?;
+    raw.finish("trigger")?;
+    Ok(TasksCommand::Trigger {
         id,
         idempotency_key,
     })

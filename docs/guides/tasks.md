@@ -1,8 +1,39 @@
 # Task Workflow
 
-This guide covers the practical Task lifecycle: submit, inspect, diagnose blockers, edit unclaimed work, cancel, finish a coordination-only parent, retry, message a running Task, continue work across Tasks through explicit Deliverables, and read Progress, Result, and Activity. Myrlet is CLI-first: these commands are typically run by your own coding Harness acting as the Owner Agent while the Web UI serves as a read-only Task monitor. The normative Task model is owned by [Task model](../architecture/task-model.md); exact CLI syntax by the [CLI reference](../../skills/myrlet/references/cli.md).
+This guide covers the practical Task lifecycle: capture a draft, trigger it manually, submit, inspect, diagnose blockers, edit unclaimed work, cancel, finish a coordination-only parent, retry, message a running Task, continue work across Tasks through explicit Deliverables, and read Progress, Result, and Activity. Myrlet is CLI-first: these commands are typically run by your own coding Harness acting as the Owner Agent while the Web UI serves as a read-only Task monitor. The normative Task model is owned by [Task model](../architecture/task-model.md); exact CLI syntax by the [CLI reference](../../skills/myrlet/references/cli.md).
 
 You need an owner-tier Worker credential or an Admin token for Task coordination. See [Owner Agent integration](agent-integration.md#authenticate).
+
+## Capture a draft and trigger it manually
+
+A draft saves work with a stable Task ID without authorizing execution. A title is enough to start; the complete definition is required only when you trigger it.
+
+```bash
+# Capture it
+myrlet --json create task --space myrlet --title 'Center the empty canvas'
+# returns a TaskRecord whose status is "draft"
+
+# Fill in the executable definition
+myrlet --json update '<task-id>' \
+  --prompt 'Center the empty state within the visible canvas' \
+  --preferred-executor-kind pi
+
+# Release the existing Task ID when you are ready
+myrlet --json trigger '<task-id>' --idempotency-key release-A
+```
+
+The trigger validates the definition and applies the ordinary readiness rule: `queued` when every dependency is `finished`, otherwise `held`. The Task ID does not change, and a Worker claim then moves it to `dispatched`. An incomplete draft returns `400 InvalidInput` and remains a draft. A draft is never claimed, woken, or counted in the queued backlog; an eligible idle Worker cannot release it.
+
+Add `--repeat` when creating the draft to opt into a copy-on-trigger chain:
+
+```bash
+myrlet --json create task --space myrlet --title 'Nightly dependency audit' --repeat \
+  --prompt 'Audit dependencies and open one issue if a fix is available.'
+myrlet --json trigger '<task-id>' --idempotency-key audit-2026-12-08
+# {"taskId":"task_…","status":"queued","nextDraftId":"task_…"}
+```
+
+The response names exactly one successor draft. It is visible and editable immediately and can stay a draft indefinitely; triggering it later releases it and creates the next one. Finishing or cancelling the released Task never triggers the successor. Repeating the same `trigger` request with the same idempotency key returns the same receipt and successor ID. Draft capture, trigger, and the exact successor field-copy rules are owned by [Task model — Draft Capture, Trigger, and Repeat](../architecture/task-model.md#draft-capture-trigger-and-repeat).
 
 ## Submit a Task
 
@@ -182,4 +213,4 @@ The Worker keeps the exact uncompressed Harness stdout as a separate per-Task ar
 
 ## Interpret status honestly
 
-Use `myrlet show <task-id>` for the current status. The five values and their legal transitions are owned by [Task model — Lifecycle](../architecture/task-model.md#lifecycle); this guide does not restate them. In practice: `held` and `queued` are not yet running, `dispatched` has a committed claim, `finished` means handling ended and is **not** a success or failure verdict, and `cancelled` is terminal and is not proof that a remote process stopped.
+Use `myrlet show <task-id>` for the current status. The six values and their legal transitions are owned by [Task model — Lifecycle](../architecture/task-model.md#lifecycle); this guide does not restate them. In practice: `draft` is captured but not authorized to run, `held` and `queued` are not yet running, `dispatched` has a committed claim, `finished` means handling ended and is **not** a success or failure verdict, and `cancelled` is terminal and is not proof that a remote process stopped.

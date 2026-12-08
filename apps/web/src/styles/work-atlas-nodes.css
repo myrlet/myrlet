@@ -307,6 +307,16 @@
   color: var(--text-muted);
 }
 
+.atlas-draft-marker {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: var(--status-draft-fg);
+}
+
 .atlas-status-pill {
   flex: none;
   display: inline-flex;
@@ -330,6 +340,12 @@
   background: var(--status-queued-bg);
   color: var(--status-queued-fg);
   border: 1px solid var(--status-queued-border);
+}
+
+.atlas-status-pill[data-status="draft"] {
+  background: var(--status-draft-bg);
+  color: var(--status-draft-fg);
+  border: 1px solid var(--status-draft-border);
 }
 
 .atlas-status-pill[data-status="held"] {
@@ -486,6 +502,10 @@
 
 .atlas-node-signal-row[data-tone="queued"] .atlas-node-signal-text {
   color: var(--status-queued-fg);
+}
+
+.atlas-node-signal-row[data-tone="draft"] .atlas-node-signal-text {
+  color: var(--status-draft-fg);
 }
 
 .atlas-node-signal-row[data-tone="held"] .atlas-node-signal-text {

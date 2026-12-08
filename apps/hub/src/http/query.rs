@@ -148,13 +148,15 @@ fn unknown_query_parameter(name: &str) -> ApiError {
     )
 }
 
-/// Parse a `status` filter into one of the five Task states.
+/// Parse a `status` filter into one of the six Task states.
 fn parse_status(raw: &str) -> Result<TaskStatus, ApiError> {
     TaskStatus::parse(raw).ok_or_else(|| {
         ApiError::invalid_param(
             "status",
-            format!("status must be held, queued, dispatched, finished, or cancelled, got {raw}"),
-            "pass one of the five Task states",
+            format!(
+                "status must be draft, held, queued, dispatched, finished, or cancelled, got {raw}"
+            ),
+            "pass one of the six Task states",
         )
     })
 }

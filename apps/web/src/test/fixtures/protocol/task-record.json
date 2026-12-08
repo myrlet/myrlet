@@ -101,6 +101,7 @@
   },
   "subtree": {
     "total": 1,
+    "draft": 0,
     "held": 0,
     "queued": 0,
     "dispatched": 0,

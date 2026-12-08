@@ -147,7 +147,7 @@ export MYRLET_HUB_URL='http://127.0.0.1:4140'
 "$REPO/target/release/myrlet" watch
 ```
 
-Submission authorizes execution. With no earlier prerequisites the Task becomes `queued`, the Hub wakes an eligible Worker, and that Worker claims it for a free Slot. The five statuses and their readiness rules are owned by the [Task model](../architecture/task-model.md#lifecycle). `finished` means handling ended; it is not a success or failure verdict.
+Submission authorizes execution. With no earlier prerequisites the Task becomes `queued`, the Hub wakes an eligible Worker, and that Worker claims it for a free Slot. A `draft` is the exception: `myrlet create task --title …` captures it without authorizing execution, and only `myrlet trigger <task-id>` releases it. The six statuses and their readiness rules are owned by the [Task model](../architecture/task-model.md#lifecycle). `finished` means handling ended; it is not a success or failure verdict.
 
 A Harness can publish execution steps to `progress.json` and a Markdown report to `result.md` in the Task directory. The Worker reconciles both to the Hub, and `myrlet show <task-id>` lists the steps and latest Result even if the Worker later disconnects. The exact file rules are owned by [Harness integration — Progress and Result files](../architecture/harness-integration.md#progress-and-result-files).
 

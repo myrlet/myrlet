@@ -72,6 +72,12 @@
   text-overflow: ellipsis;
 }
 
+.status-badge[data-tone="draft"] {
+  color: var(--status-draft-fg);
+  background: var(--status-draft-bg);
+  border-color: var(--status-draft-border);
+}
+
 .status-badge[data-tone="held"] {
   color: var(--status-held-fg);
   background: var(--status-held-bg);

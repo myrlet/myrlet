@@ -57,7 +57,7 @@ fn task_record() -> Value {
         "deliverable": { "summary": null, "result": null, "artifacts": [], "links": [] },
         "activityCount": 0,
         "run": null,
-        "subtree": { "total": 1, "held": 1, "queued": 0, "dispatched": 0, "finished": 0, "cancelled": 0 }
+        "subtree": { "total": 1, "draft": 0, "held": 1, "queued": 0, "dispatched": 0, "finished": 0, "cancelled": 0 }
     })
 }
 
@@ -821,7 +821,7 @@ async fn list_tasks_builds_a_filtered_cursor_query_and_reads_stats() {
                 Json(json!({
                     "generatedAtMs": 1,
                     "workers": { "online": 1, "offline": 0, "pendingApproval": 0 },
-                    "tasks": { "held": 0, "queued": 1, "dispatched": 0, "finished": 0, "cancelled": 0 },
+                    "tasks": { "draft": 0, "held": 0, "queued": 1, "dispatched": 0, "finished": 0, "cancelled": 0 },
                     "totals": { "tasks": 1 },
                     "queued": { "count": 1, "oldestQueuedForMs": 100, "dependencyReady": 1 }
                 }))

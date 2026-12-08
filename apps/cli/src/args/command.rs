@@ -33,6 +33,7 @@ impl Command {
         match self {
             Self::List(ListCommand::Devices { local: false }) => true,
             Self::List(_) | Self::Show(_) | Self::Stats | Self::Watch { .. } => false,
+            Self::Create(CreateCommand::Task { .. }) => false,
             Self::Create(_) => true,
             Self::Update(UpdateCommand::Task { .. }) => false,
             Self::Update(_) | Self::Delete(_) => true,
@@ -89,6 +90,14 @@ pub enum ShowCommand {
 
 /// `create <target>`.
 pub enum CreateCommand {
+    /// A draft Task: a title suffices and no execution is authorized.
+    Task {
+        idempotency_key: Option<String>,
+        title: String,
+        prompt: Option<String>,
+        space_id: Option<myrlet_protocol::SpaceId>,
+        repeat: bool,
+    },
     Space {
         id: String,
         name: String,
@@ -159,6 +168,11 @@ pub enum TasksCommand {
         file: Option<String>,
         idempotency_key: Option<String>,
         definition: Option<Box<myrlet_protocol::TaskDefinition>>,
+    },
+    /// Manually release an existing draft Task.
+    Trigger {
+        id: String,
+        idempotency_key: Option<String>,
     },
     Retry {
         id: String,

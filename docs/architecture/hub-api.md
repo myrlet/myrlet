@@ -87,7 +87,7 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 
 `GET /v1/tasks` accepts optional filters and keyset pagination and keeps its bounded newest-first default:
 
-- Filters: `status` (one of the five Task states), `parentTaskId`, `spaceId`, `claimedWorkerId`, `ownerWorkerId`. Filters combine with `AND`; an absent filter is not applied. `spaceId` is an exact match against the Task's referenced [Space](spaces.md).
+- Filters: `status` (one of the six Task states), `parentTaskId`, `spaceId`, `claimedWorkerId`, `ownerWorkerId`. Filters combine with `AND`; an absent filter is not applied. `spaceId` is an exact match against the Task's referenced [Space](spaces.md). A `status=draft` filter selects drafts explicitly; an unfiltered list and the Snapshot also include them. Only the Active/queued backlog, wakeup, and claim candidates exclude drafts, and no queued count includes them.
 - Pagination: `limit` (`1..=2000`, default `500`) and `cursor`. A `limit` outside the range is `400 InvalidInput` naming `limit`; it is never clamped. The cursor is the opaque `nextCursor` a previous response returned. The page is ordered by `(createdAtMs DESC, id DESC)`; the cursor encodes the last returned `(createdAtMs, id)`, so a page continues strictly after it without offset drift as new Tasks arrive.
 - Every page reports `totalTasks` (the total matching the filters, not the page), `truncated` (whether more matches remain), `nextCursor` (`null` on the last page), and `eventCursor`. A Task summary shape is unchanged from the Snapshot summary.
 - An unknown or repeated Task list query parameter, unknown `status` value, or malformed `cursor` is a `400`; filtering never bypasses authorization (the route stays Owner/Admin).
@@ -95,6 +95,8 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 ### Eligibility diagnostics
 
 `GET /v1/tasks/{id}/eligibility` returns the base `TaskEligibility` (`taskId`, `claimable`, `blockedBy`) plus a `diagnostics` object with read-only hints that explain why a `queued` Task is not being claimed. These are advisory observations over the current Hub state, never a reservation or a scheduling decision:
+
+- A `draft` is never claimable (`claimable: false`) regardless of Worker availability, dependencies, or elapsed time; its diagnostics describe capability fit but cannot release it.
 
 - `onlineEligibleWorkerCount`: online, approved, unrevoked Workers with a free Slot capacity and every `requiredCapabilities` entry reported — i.e. a single Worker that could run the Task.
 - `missingCapabilities`: `requiredCapabilities` names that no **online** Worker (approved, unrevoked — not only fully eligible ones) reports. Capability coverage is judged across all online Workers, so two Workers that each cover one required capability report no missing name even when no single Worker covers both.
@@ -168,6 +170,8 @@ Local Root has no HTTP route. `myrlet --local ...` connects to `$MYRLET_HOME/hub
 | Method & Path | Purpose |
 | --- | --- |
 | `POST /v1/tasks` | Submit one Task, authorizing execution (`Idempotency-Key` required). Returns `SubmitTaskResponse { task, eligible }`. Readiness rules are owned by [Task model — Submission and readiness](task-model.md#submission-and-readiness). |
+| `POST /v1/tasks/drafts` | Create one Task as `draft` without authorizing execution (`Idempotency-Key` required). The body is a `TaskDefinition` in which `title` is required and `prompt` may be omitted or the empty string; every other bound still applies. Returns `201` with the created `TaskRecord`. See [Task model — Draft Capture, Trigger, and Repeat](task-model.md#draft-capture-trigger-and-repeat). |
+| `POST /v1/tasks/{id}/trigger` | Manually release an existing `draft` Task under its existing ID (`Idempotency-Key` required). Validates the executable definition and applies the ordinary dependency-readiness rule. Returns `TriggerTaskResponse { taskId, status, nextDraftId }`; `nextDraftId` names the one successor draft created by a repeat draft and is `null` for an ordinary draft. A non-draft, terminal, or already released Task is `409 InvalidTransition`; an incomplete definition is `400 InvalidInput`. |
 | `POST /v1/tasks/{id}` | Pending edit of any mutable `TaskDefinition` field or `dependencies` on an unclaimed Task (`Idempotency-Key` required); `parentTaskId`, `sourceTaskId`, and `clientRef` are immutable. See [Task model — Edits to an unclaimed Task](task-model.md#edits-to-an-unclaimed-task). |
 | `POST /v1/tasks/{id}/cancel` | Cancel any non-terminal Task (`Idempotency-Key` required). The optional `reason` is at most 4 KiB; a longer value is `400 InvalidInput`. |
 | `POST /v1/tasks/{id}/finish` | Explicitly finish a coordination-only Task that was never claimed (`Idempotency-Key` required). |
@@ -176,7 +180,15 @@ Local Root has no HTTP route. `myrlet --local ...` connects to `$MYRLET_HOME/hub
 | `POST /v1/tasks/{id}/owner` | Take ownership of a Task (`Idempotency-Key` required); emits `task.owner_changed`. See [Authorization — Task ownership](authorization.md#task-ownership). |
 | `POST /v1/task-bundles/import` | Atomically submit up to 100 Tasks with local `clientRef` resolution (`Idempotency-Key`). See [Task model — Task Bundle Import](task-model.md#task-bundle-import). |
 
-This tier exposes the Task coordination operations already defined by the [Task model](task-model.md). It does not introduce a separate dispatch or assignment API; Workers still claim queued Tasks, and `preferredWorkerId` remains a soft preference.
+This tier exposes the Task coordination operations already defined by the [Task model](task-model.md). It does not introduce a separate dispatch or assignment API; Workers still claim queued Tasks, and `preferredWorkerId` remains a soft preference. Draft creation, editing, cancellation, and manual trigger use the same Task write authority and caller-scoped idempotency as the other coordination writes.
+
+A manual trigger returns:
+
+```json
+{ "taskId": "task_…", "status": "queued", "nextDraftId": "task_…" }
+```
+
+`status` is `queued` when every declared dependency was already `finished`, otherwise `held`. `nextDraftId` is the one successor draft for a repeat draft and `null` otherwise.
 
 ### Admin Control Plane (`Authorization: Bearer <admin-token>`)
 
@@ -489,15 +501,15 @@ Snapshot is purely observational and never reserves capacity.
 {
   "generatedAtMs": 1764070000500,
   "workers": { "online": 2, "offline": 1, "pendingApproval": 1 },
-  "tasks": { "held": 3, "queued": 1, "dispatched": 2, "finished": 40, "cancelled": 4 },
-  "totals": { "tasks": 50 },
+  "tasks": { "draft": 1, "held": 3, "queued": 1, "dispatched": 2, "finished": 40, "cancelled": 4 },
+  "totals": { "tasks": 51 },
   "queued": { "count": 1, "oldestQueuedForMs": 42000, "dependencyReady": 1 }
 }
 ```
 
 - `workers.online` counts live connections; `workers.offline` is enrolled minus online; `workers.pendingApproval` counts approved-pending Workers regardless of connectivity.
-- `tasks` counts Tasks per stored status; `totals.tasks` is their sum.
-- `queued` summarises the `queued` backlog: `count`, `oldestQueuedForMs` (time since the oldest `queued` Task was created, `null` when none; time spent `held` before queuing is included because no queue-entry timestamp is stored), and `dependencyReady` (queued Tasks whose declared dependencies are all `finished`). `dependencyReady` is only the dependency condition: it deliberately ignores Worker connectivity, approval, Slots, and capability fit, so it is never a claimability verdict. The backlog is computed from stored state; it is an observation, not a scheduling promise.
+- `tasks` counts Tasks per stored status, including `draft`; `totals.tasks` is their sum.
+- `queued` summarises only the `queued` backlog; drafts are never counted there. It reports `count`, `oldestQueuedForMs` (time since the oldest `queued` Task was created, `null` when none; time spent `held` before queuing is included because no queue-entry timestamp is stored), and `dependencyReady` (queued Tasks whose declared dependencies are all `finished`). `dependencyReady` is only the dependency condition: it deliberately ignores Worker connectivity, approval, Slots, and capability fit, so it is never a claimability verdict. The backlog is computed from stored state; it is an observation, not a scheduling promise.
 
 ## Worker Detail
 `GET /v1/workers/{id}` is the Hub's authoritative administrative view of one Worker. Alongside the Snapshot fields it returns the Worker's reported inventory (`slots`, `capabilities`, ordered `executors` with their advisory `models`) with its derived `unknownCapabilities`, its Hub-stored `name` and `roles`, and its claimable Task IDs. Owner and Admin views are differentiated: Owner sees operational status and scheduling-relevant inventory, while Admin additionally sees administration-only fields.
@@ -506,7 +518,7 @@ Snapshot is purely observational and never reserves capacity.
 
 Hub writes one row per committed event to a single append-only `hub_events(seq INTEGER PRIMARY KEY AUTOINCREMENT, kind, payload_json, created_at_ms)` table inside each state-transition transaction, then immediately publishes **every** event that transaction committed — zero, one, or several, in durable sequence order — to an in-process `broadcast` channel after commit. A transaction that rolls back publishes nothing. There is no separate multi-table polling Outbox worker.
 
-- Kinds are complete against the store's `EVENT_*` constants: the Task lifecycle transitions `task.created`, `task.queued`, `task.updated`, `task.dispatched`, `task.finished`, and `task.cancelled`; `task.owner_changed`; `task.progress { taskId, observedAtMs, receivedAtMs }`; `task.activity`; `task.deliverable`; `task.archive`; `task.cancel_reported { taskId, state, reason }`; `capability.changed { name, removed }`; `space.changed { id, removed }`; Worker trust changes `worker.paired { workerId, approval }`, `worker.approved { workerId, approval, changed }`, `worker.rotated { workerId }`, `worker.revoked { workerId }`, `worker.updated { workerId, changedFields }`, and `worker.inventory_reported { workerId }`; the Security & Trust policy change `settings.security_trust { requireWorkerApproval }`; and Admin trust changes `admin.credential_revoked { credentialId }` and `admin.web_token_changed` (no secret material).
+- Kinds are complete against the store's `EVENT_*` constants: the Task lifecycle transitions `task.created`, `task.queued`, `task.updated`, `task.dispatched`, `task.finished`, and `task.cancelled`; `task.owner_changed`; `task.progress { taskId, observedAtMs, receivedAtMs }`; `task.activity`; `task.deliverable`; `task.archive`; `task.cancel_reported { taskId, state, reason }`; `capability.changed { name, removed }`; `space.changed { id, removed }`; Worker trust changes `worker.paired { workerId, approval }`, `worker.approved { workerId, approval, changed }`, `worker.rotated { workerId }`, `worker.revoked { workerId }`, `worker.updated { workerId, changedFields }`, and `worker.inventory_reported { workerId }`; the Security & Trust policy change `settings.security_trust { requireWorkerApproval }`; and Admin trust changes `admin.credential_revoked { credentialId }` and `admin.web_token_changed` (no secret material). A draft creation emits `task.created` with `status: "draft"`. A manual trigger emits `task.updated` with the released status and `task.queued` when readiness is satisfied; a repeat trigger also emits `task.created` for the successor draft. No separate trigger event kind exists.
 - `task.owner_changed` payload: `{ taskId, previousOwnerWorkerId, ownerWorkerId, byAdmin }`. It is written on every takeover. The fixed retention window and the single stored owner make this a bounded record, not a permanent audit trail.
 - Deleting an `admin_credentials` row commits `admin.credential_revoked { credentialId }`; rotating or clearing `web_admin_token_hash` commits `admin.web_token_changed`. Revoke-all commits both invalidations. These events contain no token material and are published only after the state transaction commits.
 - Admin SSE handlers subscribe to the in-process event broadcast before their initial authorization check and replay. They revalidate the original credential on a matching invalidation before writing another protected frame; a stream whose subscription reports lag/closure terminates fail-closed. The 60-second safety tick is a backstop, not the primary revocation mechanism. A revoked credential is rejected for new requests immediately after commit.

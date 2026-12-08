@@ -21,7 +21,8 @@ USAGE
 RESOURCE MANAGEMENT
   list        List tasks, workers, spaces, prompts, capabilities, or devices
   show        One Task, worker:<id>, space:<id>, prompt:<scope>, or policy
-  create      space:<id> --name <n> | capability:<name> --description <t> | web-token --local
+  create      task --title <t> (draft) | space:<id> --name <n> |
+              capability:<name> --description <t> | web-token --local
   update      <task-id> [flags] | worker:<id> [flags] | space:<id> --name <n> |
               prompt:<scope> --file <p> | policy --auto-approve <bool>
   delete      space:<id> | prompt:<scope> | capability:<name>
@@ -29,6 +30,7 @@ RESOURCE MANAGEMENT
 TASK COORDINATION
   submit      Submit inline (--title/--prompt) or from a full TaskDefinition (--file)
   import      Atomically submit up to 100 Tasks from a --file Bundle
+  trigger     Manually release an existing draft Task under the same ID
   cancel      Cancel a non-terminal Task
   retry       Submit a new Task with the same definition and sourceTaskId
   finish      Finish a coordination-only Task that was never claimed
@@ -113,10 +115,12 @@ Credential: Worker, Owner, or Admin for a Task; Owner or Admin for a Worker, Spa
         "\
 myrlet create space:<id> --name <name>
 myrlet create capability:<name> --description <text>
+myrlet create task --title <t> [--prompt <p>] [--space <id>] [--repeat] [--idempotency-key <key>]
 myrlet create web-token --local
 
-Create a Space, a capability name, or the initial Web Admin Token.
-Credential: Admin for space/capability; Local Root with --local for web-token. `create prompt:<scope>` is a usage error: a scope's Prompt slot already exists and is written with `update prompt:<scope> --file <path>`.
+Create a Space, a capability name, a draft Task, or the initial Web Admin Token.
+A draft Task is visible and editable but never authorized for execution; release it with `myrlet trigger <task-id>`. --repeat makes the manual trigger create one successor draft in the same transaction.
+Credential: Admin for space/capability; Owner or Admin for task; Local Root with --local for web-token. `create prompt:<scope>` is a usage error: a scope's Prompt slot already exists and is written with `update prompt:<scope> --file <path>`.
 ",
     ),
     (
@@ -168,6 +172,15 @@ Credential: Owner or Admin.
 myrlet retry <task-id> [--idempotency-key <key>]
 
 Submit a new Task with the same definition and sourceTaskId = <task-id>; never cancels or replaces the source.
+Credential: Owner or Admin.
+",
+    ),
+    (
+        "trigger",
+        "\
+myrlet trigger <task-id> [--idempotency-key <key>]
+
+Manually release an existing draft Task under the same Task ID. The complete executable definition is validated; when every dependency is finished the Task becomes queued, otherwise held. A repeat draft also creates exactly one editable successor draft, reported as nextDraftId. A non-draft, terminal, or already released Task cannot be triggered.
 Credential: Owner or Admin.
 ",
     ),

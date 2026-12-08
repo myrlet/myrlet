@@ -5,7 +5,7 @@
  * the same world. The deterministic layout lives in
  * `spatialLayout`, the camera in `atlas/useAtlasViewport`, persisted offsets in
  * `atlas/useAtlasOffsets`, and pointer gestures in `atlas/useAtlasPointer`.
- * Everything shown is factual — five Task states and Harness-reported Progress
+ * Everything shown is factual — six Task states and Harness-reported Progress
  * only. Positions are presentation state: dragging a card never mutates a Task.
  */
 

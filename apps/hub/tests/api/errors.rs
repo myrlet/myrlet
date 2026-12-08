@@ -34,18 +34,18 @@ async fn body_decode_errors_name_the_offending_field() {
     assert_eq!(unknown.1["field"], "titel");
 
     let missing = hub
-        .post_admin("/v1/tasks", Some("missing"), Some(r#"{"title":"T"}"#))
+        .post_admin("/v1/tasks", Some("missing"), Some(r#"{"prompt":"p"}"#))
         .await;
     assert_eq!(missing.0, 400, "{}", missing.1);
     assert!(
         missing.1["message"]
             .as_str()
             .unwrap()
-            .contains("missing field `prompt`"),
+            .contains("missing field `title`"),
         "{}",
         missing.1
     );
-    assert_eq!(missing.1["field"], "prompt");
+    assert_eq!(missing.1["field"], "title");
 
     let wrong_type = hub
         .post_admin(

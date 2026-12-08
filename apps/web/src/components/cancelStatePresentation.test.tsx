@@ -45,7 +45,7 @@ function summary(
     cancelState: null,
     progressSummary: null,
     activityCount: 0,
-    subtree: { total: 1, held: 0, queued: 0, dispatched: 0, finished: 0, cancelled: 1 },
+    subtree: { total: 1, draft: 0, held: 0, queued: 0, dispatched: 0, finished: 0, cancelled: 1 },
     ...rest,
   };
 }

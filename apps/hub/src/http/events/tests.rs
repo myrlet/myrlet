@@ -103,6 +103,7 @@ fn task_definition(title: &str) -> myrlet_protocol::TaskDefinition {
         external_references: Vec::new(),
         routing: Default::default(),
         execution: Default::default(),
+        repeat: false,
         metadata: Default::default(),
     }
 }

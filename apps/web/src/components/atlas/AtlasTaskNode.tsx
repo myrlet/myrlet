@@ -1,5 +1,5 @@
 /**
- * One Canvas Task card: five orthogonal visual states distinguishable even in
+ * One Canvas Task card: six orthogonal visual states distinguishable even in
  * grayscale at 50% zoom.
  *
  * - `dispatched` (standard 136px): 1px soft blue border + top blue wash + outer
@@ -7,6 +7,8 @@
  *   with subtle shimmer (the ONLY state with live motion).
  * - `queued` (standard 136px): solid ready surface + soft amber border + 1.5px
  *   amber dashed empty circular avatar slot ("awaiting Worker").
+ * - `draft` (standard 136px): captured but not released; neutral surface with a
+ *   dashed draft mark and a "Not released" footer — never the Held lock.
  * - `held` (standard 136px): fully transparent blueprint (`bg-transparent`)
  *   showing the canvas dot grid + 1.5px crisp dashed border + lock badge.
  * - `finished` (compact 66px): half-height quiet archive capsule, green circular
@@ -69,7 +71,7 @@ interface AtlasTaskNodeProps {
   readonly onSelect: (taskId: string) => void;
 }
 
-type SignalTone = "progress" | "missing" | "held" | "queued" | "finished" | "cancel";
+type SignalTone = "progress" | "missing" | "held" | "queued" | "draft" | "finished" | "cancel";
 
 interface SignalFact {
   readonly text: string;
@@ -97,6 +99,10 @@ function cancelAnswer(cancelState: CancelState | null): string {
 
 function signalFact(task: SnapshotTaskSummary): SignalFact {
   switch (task.status) {
+    case "draft": {
+      const text = "Draft · not released for execution";
+      return { text, ariaText: text, tone: "draft", summary: null };
+    }
     case "held": {
       const blockedCount = task.blockedBy.length;
       const text =
@@ -453,6 +459,14 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
             </svg>
             <span className="atlas-avatar-empty-dot" aria-hidden="true" />
           </span>
+        ) : task.status === "draft" ? (
+          <span
+            className="atlas-draft-marker"
+            title="Draft · not released for execution"
+            aria-hidden="true"
+          >
+            <TaskStatusIcon status="draft" size={14} />
+          </span>
         ) : (
           <span
             className="atlas-held-lock"
@@ -555,7 +569,14 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
 
       {/* 4 — Footer: Worker identity + activity count + hover arrow */}
       <div className="atlas-node-footer">
-        {claimedWorkerId === null ? (
+        {task.status === "draft" ? (
+          <span
+            className="atlas-node-unclaimed"
+            title="Captured draft; trigger it to release it for execution"
+          >
+            Not released
+          </span>
+        ) : claimedWorkerId === null ? (
           <span className="atlas-node-unclaimed">Unclaimed</span>
         ) : (
           <span className="atlas-node-claim" title={metaTitle}>

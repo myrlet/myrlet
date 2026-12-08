@@ -20,12 +20,23 @@ export type SpaceId = string;
 /* Task                                                                   */
 /* --------------------------------------------------------------------- */
 
-/** The five Hub-owned Task states; no `running` and no success/failure verdict. */
-export type TaskStatus = "held" | "queued" | "dispatched" | "finished" | "cancelled";
+/**
+ * The six Hub-owned Task states; no `running` and no success/failure verdict.
+ * A `draft` captures work without authorizing execution; only an explicit
+ * manual trigger releases it.
+ */
+export type TaskStatus =
+  | "draft"
+  | "held"
+  | "queued"
+  | "dispatched"
+  | "finished"
+  | "cancelled";
 
 /** Derived per-status counts for a Task subtree; never changes the Parent's status. */
 export interface SubtreeCounts {
   total: number;
+  draft: number;
   held: number;
   queued: number;
   dispatched: number;
@@ -74,6 +85,11 @@ export interface TaskDefinition {
   externalReferences: string[];
   routing: TaskRoutingHints;
   execution: TaskExecutionHints;
+  /**
+   * Draft-only manual-repeat setting; absent means false. A repeat draft's
+   * authorized manual trigger creates one successor draft.
+   */
+  repeat?: boolean;
   metadata: Record<string, unknown>;
 }
 

@@ -106,6 +106,7 @@ function keysOf(value: object): string[] {
  * enum value it does not model. Fixture values are asserted against these sets below.
  */
 const TASK_STATUSES: Record<TaskStatus, true> = {
+  draft: true,
   held: true,
   queued: true,
   dispatched: true,

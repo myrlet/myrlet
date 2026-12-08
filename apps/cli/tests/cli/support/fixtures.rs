@@ -55,7 +55,7 @@ pub(crate) fn task(status: &str, claim: Value) -> Value {
             "usage":{"inputTokens":1200,"outputTokens":340,"cacheReadTokens":0,
                      "cacheWriteTokens":null,"reasoningTokens":null}
         },
-        "subtree":{"total":1,"held":1,"queued":0,"dispatched":0,"finished":0,"cancelled":0}
+        "subtree":{"total":1,"draft":0,"held":1,"queued":0,"dispatched":0,"finished":0,"cancelled":0}
     });
     if let Value::Object(object) = &mut record {
         match claim {
@@ -95,7 +95,7 @@ pub(crate) fn stats_value() -> Value {
     json!({
         "generatedAtMs":100,
         "workers":{"online":1,"offline":0,"pendingApproval":0},
-        "tasks":{"held":0,"queued":1,"dispatched":0,"finished":0,"cancelled":0},
+        "tasks":{"draft":0,"held":0,"queued":1,"dispatched":0,"finished":0,"cancelled":0},
         "totals":{"tasks":1},
         "queued":{"count":1,"oldestQueuedForMs":100,"dependencyReady":1}
     })
@@ -110,7 +110,7 @@ pub(crate) fn task_list() -> Value {
             "updatedAtMs":20,"finishedAtMs":null,
             "claimedWorkerId":null,"slotId":null,"executorKind":null,
             "progressSummary":{"resolvedSteps":1,"totalSteps":3,"percentage":33},"activityCount":2,
-            "subtree":{"total":1,"held":1,"queued":0,"dispatched":0,"finished":0,"cancelled":0}
+            "subtree":{"total":1,"draft":0,"held":1,"queued":0,"dispatched":0,"finished":0,"cancelled":0}
         }],
         "totalTasks":1,"truncated":false,"nextCursor":null,"eventCursor":41
     })

@@ -432,6 +432,7 @@ fn load_subtree_counts(
                  SELECT s.root_id, t.id FROM tasks t JOIN subtree s ON t.parent_task_id = s.id \
              ) \
              SELECT s.root_id, COUNT(t.id), \
+                    COALESCE(SUM(t.status = 'draft'), 0), \
                     COALESCE(SUM(t.status = 'held'), 0), \
                     COALESCE(SUM(t.status = 'queued'), 0), \
                     COALESCE(SUM(t.status = 'dispatched'), 0), \
@@ -449,14 +450,16 @@ fn load_subtree_counts(
                 row.get::<_, i64>(4)?,
                 row.get::<_, i64>(5)?,
                 row.get::<_, i64>(6)?,
+                row.get::<_, i64>(7)?,
             ))
         })?;
         for row in rows {
-            let (root_id, total, held, queued, dispatched, finished, cancelled) = row?;
+            let (root_id, total, draft, held, queued, dispatched, finished, cancelled) = row?;
             map.insert(
                 TaskId::new(root_id),
                 SubtreeCounts {
                     total: u64::try_from(total).unwrap_or(0),
+                    draft: u64::try_from(draft).unwrap_or(0),
                     held: u64::try_from(held).unwrap_or(0),
                     queued: u64::try_from(queued).unwrap_or(0),
                     dispatched: u64::try_from(dispatched).unwrap_or(0),

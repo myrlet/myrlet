@@ -125,6 +125,9 @@ async fn run_hub<W: Write>(
         Command::Create(CreateCommand::Space { id, name }) => {
             spaces::create(client, id, name, json, stdout).await
         }
+        Command::Create(create @ CreateCommand::Task { .. }) => {
+            tasks::create_draft(client, create, json, stdout).await
+        }
         Command::Create(CreateCommand::Capability { name, description }) => {
             setup::capability_create(client, name, description, json, stdout).await
         }

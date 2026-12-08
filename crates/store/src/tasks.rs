@@ -38,6 +38,20 @@ pub fn insert_task(
     def: &TaskDefinition,
     now_ms: i64,
 ) -> Result<(), StoreError> {
+    insert_task_with_status(tx, new, def, TaskStatus::Held, now_ms)
+}
+
+/// Insert one Task with an explicit initial status.
+///
+/// Submission inserts `held` and then recomputes readiness; a draft is inserted directly as
+/// `draft` and is never released by submission.
+pub fn insert_task_with_status(
+    tx: &Transaction<'_>,
+    new: &NewTask<'_>,
+    def: &TaskDefinition,
+    status: TaskStatus,
+    now_ms: i64,
+) -> Result<(), StoreError> {
     let (id, root_task_id, depth, owner_worker_id) =
         (new.id, new.root_task_id, new.depth, new.owner_worker_id);
     tx.execute(
@@ -53,7 +67,7 @@ pub fn insert_task(
             def.space_id.as_str(),
             def.title,
             serde_json::to_string(def)?,
-            TaskStatus::Held.as_str(),
+            status.as_str(),
             owner_worker_id.map(WorkerId::as_str),
             now_ms
         ],
@@ -177,13 +191,17 @@ pub fn are_dependencies_satisfied(conn: &Connection, task_id: &TaskId) -> Result
 /// Resolve the status a Task should have given its dependencies and current claim.
 ///
 /// `finished` and `cancelled` are terminal and never recomputed; a claimed Task keeps the
-/// execution context it was claimed with.
+/// execution context it was claimed with. A `draft` is never released implicitly: only an
+/// authorized manual trigger moves it to `held` or `queued`.
 pub fn recompute_readiness(
     tx: &Transaction<'_>,
     row: &TaskRow,
     now_ms: i64,
 ) -> Result<TaskRow, StoreError> {
-    if row.status.is_terminal() || row.status == TaskStatus::Dispatched {
+    if row.status == TaskStatus::Draft
+        || row.status.is_terminal()
+        || row.status == TaskStatus::Dispatched
+    {
         return Ok(row.clone());
     }
     let satisfied = are_dependencies_satisfied(tx, &row.id)?;
@@ -202,6 +220,13 @@ pub fn recompute_readiness(
 /// Validate one client-supplied definition, keeping the message stable for clients.
 pub fn validate_definition(def: &TaskDefinition) -> Result<(), StoreError> {
     def.validate()
+        .map_err(|source: TaskValidationError| StoreError::invalid(source.to_string()))
+}
+
+/// Validate a draft definition: every bound applies, but a blank prompt is allowed until
+/// the Task is manually triggered.
+pub fn validate_draft_definition(def: &TaskDefinition) -> Result<(), StoreError> {
+    def.validate_draft()
         .map_err(|source: TaskValidationError| StoreError::invalid(source.to_string()))
 }
 

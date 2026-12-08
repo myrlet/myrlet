@@ -52,6 +52,7 @@ fn task_record() -> TaskRecord {
         "run": null,
         "subtree": {
             "total": 1,
+            "draft": 0,
             "held": 0,
             "queued": 1,
             "dispatched": 0,

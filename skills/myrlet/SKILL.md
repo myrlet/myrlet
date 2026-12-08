@@ -42,6 +42,11 @@ myrlet --json submit \
 myrlet --json submit --file task.json --idempotency-key issue-42-1
 myrlet --json import --file bundle.json --idempotency-key issue-42-bundle-1
 
+# Capture work now, release it later under the same Task ID
+myrlet --json create task --space myrlet --title 'Center the empty canvas'
+myrlet --json update '<task-id>' --prompt 'Center the empty state within the visible canvas'
+myrlet --json trigger '<task-id>' --idempotency-key release-A
+
 myrlet --json list tasks --status dispatched
 myrlet --json show '<task-id>'
 myrlet --json tree '<task-id>'
@@ -53,6 +58,8 @@ myrlet --json watch
 ```
 
 `show worker:<worker-id>` lists the ordered Executors and each Harness's advisory model names. Choose one with `submit --preferred-model '<model>'`, or omit the flag for the Harness default; the Hub accepts any explicit string and never routes on it.
+
+A draft is never claimed, woken, or counted as queued; only the explicit `trigger` releases it, applying the ordinary dependency-readiness rule to the existing Task ID. Add `--repeat` to `create task` when the trigger should also create one editable successor draft. Draft and repeat rules are owned by [Task model — Draft Capture, Trigger, and Repeat](https://github.com/myrlet/myrlet/blob/main/docs/architecture/task-model.md#draft-capture-trigger-and-repeat).
 
 ### Wait for selected Tasks without polling
 
@@ -137,7 +144,7 @@ The reply separates local receipt from Hub confirmation; a local receipt alone d
 
 ## Interpret status honestly
 
-Read the current status from `show`. The five states and their legal transitions are owned by [Task model — Lifecycle](https://github.com/myrlet/myrlet/blob/main/docs/architecture/task-model.md#lifecycle). `finished` is not a success or failure verdict, and `cancelled` is terminal but not proof that a remote process or side effect stopped.
+Read the current status from `show`. The six states and their legal transitions are owned by [Task model — Lifecycle](https://github.com/myrlet/myrlet/blob/main/docs/architecture/task-model.md#lifecycle). A `draft` is captured but not authorized to run. `finished` is not a success or failure verdict, and `cancelled` is terminal but not proof that a remote process or side effect stopped.
 
 ## Retry safely
 

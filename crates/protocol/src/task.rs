@@ -1,4 +1,4 @@
-//! Durable Task domain types: five-state lifecycle, immutable definition, and Hub record.
+//! Durable Task domain types: six-state lifecycle, immutable definition, and Hub record.
 //!
 //! A Task carries its own claim (Worker, Slot, Executor kind, cancel state) and its latest
 //! Result, activity summary, and run record (`task-model.md`).
@@ -33,10 +33,11 @@ pub const MAX_PREFERRED_ROLE_CHARS: usize = 64;
 /// reported model-name bound.
 pub const MAX_PREFERRED_MODEL_BYTES: usize = 128;
 
-/// The five Hub-owned Task states; no `running` and no success/failure verdict.
+/// The six Hub-owned Task states; no `running` and no success/failure verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskStatus {
+    Draft,
     Held,
     Queued,
     Dispatched,
@@ -48,6 +49,7 @@ impl TaskStatus {
     /// Canonical wire token.
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Draft => "draft",
             Self::Held => "held",
             Self::Queued => "queued",
             Self::Dispatched => "dispatched",
@@ -59,6 +61,7 @@ impl TaskStatus {
     /// Parse the canonical wire token; anything else is refused.
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
+            "draft" => Some(Self::Draft),
             "held" => Some(Self::Held),
             "queued" => Some(Self::Queued),
             "dispatched" => Some(Self::Dispatched),
@@ -69,6 +72,8 @@ impl TaskStatus {
     }
 
     /// `finished` and `cancelled` never change again.
+    ///
+    /// A `draft` is not terminal: it can be edited, triggered, or cancelled.
     pub fn is_terminal(&self) -> bool {
         matches!(self, Self::Finished | Self::Cancelled)
     }
@@ -76,9 +81,11 @@ impl TaskStatus {
     /// Whether Hub may move a Task directly from `self` to `next`.
     ///
     /// Submission moves a Task straight to `queued` when its prerequisites are already
-    /// `finished`, and leaves it `held` otherwise. A committed claim moves it to
-    /// `dispatched`. An unclaimed coordination-only Task may be finished directly from
-    /// `held` or `queued`; the store enforces that it was never claimed.
+    /// `finished`, and leaves it `held` otherwise. An explicit manual trigger releases a
+    /// `draft` to `queued` or `held` by the same readiness rule. A committed claim moves a
+    /// `queued` Task to `dispatched`. An unclaimed coordination-only Task may be finished
+    /// directly from `held` or `queued`; the store enforces that it was never claimed. A
+    /// `draft` is never finishable and is never claimed.
     pub fn can_transition_to(&self, next: TaskStatus) -> bool {
         use TaskStatus::*;
         if next == Cancelled {
@@ -86,7 +93,9 @@ impl TaskStatus {
         }
         matches!(
             (self, next),
-            (Held, Queued)
+            (Draft, Held)
+                | (Draft, Queued)
+                | (Held, Queued)
                 | (Queued, Dispatched)
                 | (Dispatched, Finished)
                 | (Held | Queued, Finished)
@@ -176,6 +185,9 @@ pub struct TaskDefinition {
     #[serde(default)]
     pub tags: Vec<String>,
     pub title: String,
+    /// May be omitted or the empty string while a `draft` has captured only its title; a
+    /// released Task requires a non-blank prompt.
+    #[serde(default)]
     pub prompt: String,
     pub input: Option<serde_json::Value>,
     pub expected_output: Option<serde_json::Value>,
@@ -185,20 +197,41 @@ pub struct TaskDefinition {
     pub routing: TaskRouting,
     #[serde(default)]
     pub execution: TaskExecution,
+    /// Draft-only manual-repeat setting (`task-model.md#draft-trigger-and-repeat`).
+    ///
+    /// A `true` value makes an authorized manual trigger of this draft atomically create one
+    /// successor draft. The Hub consults it only while the Task is a `draft`; `submit` and
+    /// `import` carry it but never act on it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub repeat: bool,
     #[serde(default)]
     pub metadata: serde_json::Map<String, serde_json::Value>,
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 impl TaskDefinition {
-    /// Validate immutable client-supplied fields before Hub persists the Task.
+    /// Validate an executable definition before the Hub authorizes execution.
     pub fn validate(&self) -> Result<(), TaskValidationError> {
+        self.validate_common(true)
+    }
+
+    /// Validate a draft definition: every bound applies, but a blank prompt is allowed
+    /// until the Task is triggered.
+    pub fn validate_draft(&self) -> Result<(), TaskValidationError> {
+        self.validate_common(false)
+    }
+
+    fn validate_common(&self, require_prompt: bool) -> Result<(), TaskValidationError> {
         if self.title.trim().is_empty() {
             return Err(TaskValidationError::EmptyTitle);
         }
         if self.title.chars().count() > MAX_TITLE_CHARS {
             return Err(TaskValidationError::TitleTooLong);
         }
-        if self.prompt.trim().is_empty() {
+        if require_prompt && self.prompt.trim().is_empty() {
             return Err(TaskValidationError::EmptyPrompt);
         }
         if self.prompt.len() > MAX_PROMPT_BYTES {
@@ -297,6 +330,7 @@ pub enum TaskValidationError {
 #[serde(rename_all = "camelCase")]
 pub struct SubtreeCounts {
     pub total: u64,
+    pub draft: u64,
     pub held: u64,
     pub queued: u64,
     pub dispatched: u64,
@@ -411,16 +445,72 @@ mod tests {
     }
 
     #[test]
+    fn draft_definitions_accept_a_title_only_but_executable_ones_do_not() {
+        let draft = TaskDefinition {
+            title: "Center the empty canvas".into(),
+            prompt: String::new(),
+            client_ref: None,
+            parent_task_id: None,
+            source_task_id: None,
+            dependencies: Vec::new(),
+            space_id: default_space_id(),
+            tags: Vec::new(),
+            input: None,
+            expected_output: None,
+            external_references: Vec::new(),
+            routing: TaskRouting::default(),
+            execution: TaskExecution::default(),
+            repeat: true,
+            metadata: serde_json::Map::new(),
+        };
+        assert!(draft.validate_draft().is_ok());
+        assert_eq!(draft.validate(), Err(TaskValidationError::EmptyPrompt));
+
+        // An empty prompt is valid on the wire for a draft; the draft validator allows it.
+        let decoded: TaskDefinition =
+            serde_json::from_str(r#"{"title":"Center the empty canvas","prompt":""}"#).unwrap();
+        assert_eq!(decoded.prompt, "");
+        assert!(!decoded.repeat);
+        assert!(decoded.validate_draft().is_ok());
+        let blank = TaskDefinition {
+            title: "  ".into(),
+            ..decoded
+        };
+        assert_eq!(blank.validate_draft(), Err(TaskValidationError::EmptyTitle));
+    }
+
+    #[test]
+    fn repeat_is_omitted_from_the_wire_when_false() {
+        let task = definition();
+        let value = serde_json::to_value(&task).unwrap();
+        assert!(value.get("repeat").is_none());
+        let mut repeated = task;
+        repeated.repeat = true;
+        assert_eq!(
+            serde_json::to_value(&repeated).unwrap()["repeat"],
+            serde_json::Value::Bool(true)
+        );
+    }
+
+    #[test]
     fn statuses_and_transitions_follow_the_contract() {
         let json = serde_json::to_string(&TaskStatus::Dispatched).unwrap();
         assert_eq!(json, "\"dispatched\"");
+        assert_eq!(TaskStatus::Draft.as_str(), "draft");
         assert_eq!(TaskStatus::Held.as_str(), "held");
         assert_eq!(TaskStatus::Queued.as_str(), "queued");
         assert_eq!(TaskStatus::Dispatched.as_str(), "dispatched");
         assert_eq!(TaskStatus::Finished.as_str(), "finished");
         assert_eq!(TaskStatus::Cancelled.as_str(), "cancelled");
         assert!(TaskStatus::Cancelled.is_terminal());
+        assert!(!TaskStatus::Draft.is_terminal());
         assert!(!TaskStatus::Held.is_terminal());
+        assert!(TaskStatus::Draft.can_transition_to(TaskStatus::Queued));
+        assert!(TaskStatus::Draft.can_transition_to(TaskStatus::Held));
+        assert!(TaskStatus::Draft.can_transition_to(TaskStatus::Cancelled));
+        assert!(!TaskStatus::Draft.can_transition_to(TaskStatus::Dispatched));
+        assert!(!TaskStatus::Draft.can_transition_to(TaskStatus::Finished));
+        assert!(!TaskStatus::Held.can_transition_to(TaskStatus::Draft));
         assert!(TaskStatus::Held.can_transition_to(TaskStatus::Queued));
         assert!(!TaskStatus::Held.can_transition_to(TaskStatus::Dispatched));
         assert!(TaskStatus::Held.can_transition_to(TaskStatus::Finished));
@@ -435,6 +525,7 @@ mod tests {
     #[test]
     fn status_and_cancel_state_tokens_round_trip() {
         for status in [
+            TaskStatus::Draft,
             TaskStatus::Held,
             TaskStatus::Queued,
             TaskStatus::Dispatched,

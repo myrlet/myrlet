@@ -54,6 +54,7 @@
       "run": null,
       "subtree": {
         "total": 2,
+        "draft": 0,
         "held": 0,
         "queued": 1,
         "dispatched": 0,

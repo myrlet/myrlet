@@ -127,6 +127,7 @@ mod tests {
                 external_references: Vec::new(),
                 routing: Default::default(),
                 execution: Default::default(),
+                repeat: false,
                 metadata: Default::default(),
             },
             blocked_by: Vec::new(),
