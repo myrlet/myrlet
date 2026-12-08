@@ -45,13 +45,19 @@ async fn next_report(hub: &mut support::StubHub, step: &str) -> Report {
 /// stays queued. Model that instead of assuming the first hint is accepted.
 async fn wait_for_claim(hub: &mut support::StubHub, task: &str) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let mut reconnects = 0;
     loop {
+        // The real Hub answers every reconnect with a fresh welcome. Without this the
+        // Worker would wait for a welcome forever and could never claim again.
+        if hub.welcome_reconnect().await {
+            reconnects += 1;
+        }
         hub.send_frame(support::wakeup_frame(task));
         let rehint = tokio::time::Instant::now() + Duration::from_millis(250);
         loop {
             let now = tokio::time::Instant::now();
             if now >= deadline {
-                panic!("timed out waiting for the claim for {task}");
+                panic!("timed out waiting for the claim for {task} ({reconnects} reconnect(s))");
             }
             let wait = rehint.min(deadline).saturating_duration_since(now);
             match tokio::time::timeout(wait, hub.next_report()).await {

@@ -212,6 +212,35 @@ impl StubHub {
         self.send_frame(welcome_frame());
     }
 
+    /// Welcome a reconnect that happened after the last handshake, mirroring the real Hub,
+    /// which answers every new `worker.hello` (not only the first). Returns whether a new
+    /// connection was authorized. A reconnect may be queued before this call, so the frames
+    /// channel is searched for the new `worker.hello` and late frames from the closed
+    /// connection are skipped.
+    pub async fn welcome_reconnect(&mut self) -> bool {
+        let mut authorized = false;
+        while let Ok(value) = self.authorized.try_recv() {
+            authorized |= value;
+        }
+        if !authorized {
+            return false;
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let Ok(frame) = tokio::time::timeout(remaining, self.frames.recv()).await else {
+                return true;
+            };
+            let Some(frame) = frame else {
+                return true;
+            };
+            if frame["kind"] == "worker.hello" {
+                self.send_frame(welcome_frame());
+                return true;
+            }
+        }
+    }
+
     pub async fn next_frame_within(&mut self, timeout: Duration) -> Value {
         tokio::time::timeout(timeout, self.frames.recv())
             .await
