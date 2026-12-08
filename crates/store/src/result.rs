@@ -66,11 +66,12 @@ pub fn record_result(
 
     let cleared = wanted.is_none();
     let recorded_at_ms = (!cleared).then_some(now_ms);
+    let text = request.text.as_ref().and_then(|text| text.as_deref());
     tx.execute(
         "UPDATE tasks SET deliverable_result_markdown = ?1, deliverable_result_sha256 = ?2, \
          deliverable_result_observed_at_ms = ?3, deliverable_result_recorded_at_ms = ?4, updated_at_ms = ?5 WHERE id = ?6",
         params![
-            request.text,
+            text,
             wanted,
             request.observed_at_ms,
             recorded_at_ms,
@@ -78,14 +79,12 @@ pub fn record_result(
             task_id.as_str()
         ],
     )?;
+    // The invalidation payload is source-independent: every Deliverable write, including a
+    // Result clear, emits exactly `{ taskId }`.
     let event = insert_event(
         &tx,
         EVENT_DELIVERABLE,
-        &serde_json::json!({
-            "taskId": task_id.as_str(),
-            "cleared": cleared,
-            "recordedAtMs": recorded_at_ms,
-        }),
+        &serde_json::json!({ "taskId": task_id.as_str() }),
         now_ms,
     )?;
     tx.commit()?;

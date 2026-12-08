@@ -192,17 +192,154 @@ async fn out_of_range_limits_and_depths_are_rejected_not_clamped() {
 }
 
 #[tokio::test]
-async fn method_not_allowed_advertises_allow_per_route() {
+async fn method_not_allowed_advertises_the_exact_allow_per_registered_route() {
     let hub = start().await;
     let task_id = queued_task(&hub, "allow", "Allow").await;
 
-    for (method, path, expected) in [
-        ("POST", "/v1/snapshot".to_string(), "GET"),
-        ("DELETE", format!("/v1/tasks/{task_id}"), "POST"),
+    // Every registered route, with a method it does not accept, and the exact `Allow` value
+    // its 405 must carry. Static routes (`tasks/drafts`, `workers/connect`, `workers/claim`)
+    // must not be shadowed by their parameterized siblings.
+    let cases = [
+        ("POST", "/health".to_string(), "GET, HEAD"),
+        ("POST", "/v1/health".to_string(), "GET, HEAD"),
+        ("GET", "/v1/pair".to_string(), "POST"),
+        ("GET", "/v1/auth/device-requests".to_string(), "POST"),
+        ("GET", "/v1/auth/device-token".to_string(), "POST"),
+        ("GET", "/v1/auth/web/login".to_string(), "POST"),
+        ("GET", "/v1/auth/web/logout".to_string(), "POST"),
+        ("POST", "/v1/admin/device-requests".to_string(), "GET, HEAD"),
+        (
+            "GET",
+            "/v1/admin/device-requests/req_1/approve".to_string(),
+            "POST",
+        ),
+        (
+            "GET",
+            "/v1/admin/device-requests/req_1/deny".to_string(),
+            "POST",
+        ),
+        ("POST", "/v1/admin/credentials".to_string(), "GET, HEAD"),
+        ("GET", "/v1/admin/credentials/adm_1".to_string(), "DELETE"),
+        ("GET", "/v1/admin/web-token/rotate".to_string(), "POST"),
+        ("POST", "/v1/snapshot".to_string(), "GET, HEAD"),
+        ("POST", "/v1/stats".to_string(), "GET, HEAD"),
+        ("POST", "/v1/events".to_string(), "GET, HEAD"),
+        ("DELETE", "/v1/tasks".to_string(), "GET, HEAD, POST"),
+        ("PATCH", "/v1/tasks/drafts".to_string(), "POST"),
+        ("DELETE", format!("/v1/tasks/{task_id}"), "GET, HEAD, POST"),
+        ("POST", format!("/v1/tasks/{task_id}/tree"), "GET, HEAD"),
+        ("GET", format!("/v1/tasks/{task_id}/trigger"), "POST"),
+        ("GET", format!("/v1/tasks/{task_id}/cancel"), "POST"),
+        ("GET", format!("/v1/tasks/{task_id}/finish"), "POST"),
+        ("GET", format!("/v1/tasks/{task_id}/owner"), "POST"),
+        ("PATCH", format!("/v1/tasks/{task_id}/control"), "POST"),
+        (
+            "POST",
+            format!("/v1/tasks/{task_id}/eligibility"),
+            "GET, HEAD",
+        ),
+        ("POST", format!("/v1/tasks/{task_id}/activity"), "GET, HEAD"),
+        ("POST", format!("/v1/tasks/{task_id}/archive"), "GET, HEAD"),
+        (
+            "POST",
+            format!("/v1/tasks/{task_id}/deliverable/artifacts/art_1"),
+            "GET, HEAD",
+        ),
+        ("GET", "/v1/task-bundles/import".to_string(), "POST"),
+        ("DELETE", "/v1/capabilities".to_string(), "GET, HEAD, POST"),
+        ("GET", "/v1/capabilities/docker".to_string(), "DELETE"),
+        ("POST", "/v1/prompts".to_string(), "GET, HEAD"),
+        (
+            "POST",
+            "/v1/prompts/hub".to_string(),
+            "GET, HEAD, PUT, DELETE",
+        ),
+        ("DELETE", "/v1/spaces".to_string(), "GET, HEAD, POST"),
+        (
+            "POST",
+            "/v1/spaces/general".to_string(),
+            "GET, HEAD, PATCH, DELETE",
+        ),
+        ("GET", "/v1/enrollment-codes".to_string(), "POST"),
+        ("POST", "/v1/workers".to_string(), "GET, HEAD"),
+        ("POST", "/v1/workers/connect".to_string(), "GET, HEAD"),
         ("GET", "/v1/workers/claim".to_string(), "POST"),
-        ("PATCH", format!("/v1/tasks/{task_id}/activity"), "GET"),
-    ] {
-        let response = reqwest::Client::new()
+        (
+            "DELETE",
+            "/v1/workers/wkr_000000000000".to_string(),
+            "GET, HEAD, PATCH",
+        ),
+        (
+            "GET",
+            "/v1/workers/wkr_000000000000/rotate".to_string(),
+            "POST",
+        ),
+        (
+            "GET",
+            "/v1/workers/wkr_000000000000/revoke".to_string(),
+            "POST",
+        ),
+        (
+            "GET",
+            "/v1/workers/wkr_000000000000/approve".to_string(),
+            "POST",
+        ),
+        (
+            "POST",
+            "/v1/settings/security-trust".to_string(),
+            "GET, HEAD, PATCH",
+        ),
+        (
+            "GET",
+            format!("/v1/worker/tasks/{task_id}/progress"),
+            "POST",
+        ),
+        ("GET", format!("/v1/worker/tasks/{task_id}/finish"), "POST"),
+        (
+            "DELETE",
+            format!("/v1/worker/tasks/{task_id}/result"),
+            "GET, HEAD, POST",
+        ),
+        (
+            "GET",
+            format!("/v1/worker/tasks/{task_id}/activity"),
+            "POST",
+        ),
+        (
+            "GET",
+            format!("/v1/worker/tasks/{task_id}/archive/chunks"),
+            "POST",
+        ),
+        (
+            "GET",
+            format!("/v1/worker/tasks/{task_id}/archive/finalize"),
+            "POST",
+        ),
+        (
+            "GET",
+            format!("/v1/worker/tasks/{task_id}/deliverable/artifacts/art_1"),
+            "PUT, DELETE",
+        ),
+        (
+            "GET",
+            format!("/v1/worker/tasks/{task_id}/deliverable/artifacts/art_1/chunks"),
+            "POST",
+        ),
+        (
+            "GET",
+            format!("/v1/worker/tasks/{task_id}/deliverable/artifacts/art_1/finalize"),
+            "POST",
+        ),
+        (
+            "GET",
+            format!("/v1/worker/tasks/{task_id}/deliverable/links/lnk_1"),
+            "PUT, DELETE",
+        ),
+    ];
+
+    let client = reqwest::Client::new();
+    for (method, path, expected) in cases {
+        let response = client
             .request(
                 reqwest::Method::from_bytes(method.as_bytes()).unwrap(),
                 format!("{}{path}", hub.base),
@@ -213,10 +350,9 @@ async fn method_not_allowed_advertises_allow_per_route() {
             .unwrap();
         assert_eq!(response.status().as_u16(), 405, "{method} {path}");
         let allow = response.headers()["allow"].to_str().unwrap();
-        assert!(
-            allow.split(',').map(str::trim).any(|name| name == expected),
-            "{method} {path}: {allow}"
-        );
+        assert_eq!(allow, expected, "{method} {path}");
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["error"], "MethodNotAllowed", "{method} {path}");
     }
 }
 

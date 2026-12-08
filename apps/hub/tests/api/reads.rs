@@ -18,6 +18,12 @@ async fn task_tree_supports_the_documented_query_parameters() {
     assert_eq!(child.0, 201, "{}", child.1);
     let child_id = child.1["task"]["id"].as_str().unwrap().to_string();
 
+    // A global full read never populates `related`: global readers already enumerate Tasks.
+    let (status, body) = hub.get_admin(&format!("/v1/tasks/{root_id}")).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["related"], json!([]));
+    assert_eq!(body["relatedTruncated"], false);
+
     // The Web, CLI, and client all send direction/maxDepth/limit; exercise the cap.
     let (status, body) = hub
         .get_admin(&format!(
@@ -146,11 +152,11 @@ async fn task_list_filters_paginates_and_validates_input() {
     assert_eq!(hub.get_admin("/v1/tasks?cursor=nope").await.0, 400);
     assert_eq!(hub.get_admin("/v1/tasks?statu=queued").await.0, 400);
     let future = hub.store().latest_seq().await.unwrap() + 1;
+    let ahead = hub.get_admin(&format!("/v1/events?cursor={future}")).await;
+    assert_eq!(ahead.0, 400);
     assert_eq!(
-        hub.get_admin(&format!("/v1/events?cursor={future}"))
-            .await
-            .0,
-        400
+        ahead.1["error"], "InvalidInput",
+        "an ahead cursor is query-parameter validation, not BadRequest"
     );
 }
 
@@ -348,6 +354,22 @@ async fn a_worker_reads_only_the_task_it_claimed_and_one_hop_relatives() {
     for related in tree.1["related"].as_array().unwrap() {
         assert!(related["prompt"].is_null());
         assert!(related["claimedWorkerId"].is_null());
+    }
+    // Worker-scoped tree reads have a fixed shape; traversal bounds are rejected rather
+    // than accepted and silently ignored.
+    for query in ["direction=ancestors", "maxDepth=1", "limit=10"] {
+        let rejected = hub
+            .request(
+                "GET",
+                &format!("/v1/tasks/{dependency}/tree?{query}"),
+                Some(&credential),
+                None,
+                None,
+            )
+            .await;
+        assert_eq!(rejected.0, 400, "{query}: {}", rejected.1);
+        assert_eq!(rejected.1["error"], "InvalidInput", "{query}");
+        assert_eq!(rejected.1["param"], query.split('=').next().unwrap());
     }
     // An anchor outside the Worker's claim is concealed.
     let foreign_tree = hub

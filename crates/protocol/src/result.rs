@@ -39,20 +39,40 @@ pub fn result_sha256(text: &str) -> String {
 
 /// Worker HTTP result reconciliation for one Task.
 ///
-/// `text: Some(..)` replaces the Hub copy. `text: None` states that, after local
-/// recovery, there is no Result at all, and clears any stored copy. `observedAtMs` orders
-/// writes so a delayed one can never undo a newer value.
+/// `text: Some(Some(..))` replaces the Hub copy. `text: Some(None)` states that, after local
+/// recovery, there is no Result at all, and clears any stored copy. An **omitted** `text`
+/// is a malformed report, not a clear: it is rejected so a truncated request cannot erase
+/// the stored value. `observedAtMs` orders writes so a delayed one can never undo a newer
+/// value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResultReportRequest {
     pub observed_at_ms: i64,
-    pub text: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub text: Option<Option<String>>,
+}
+
+/// A present field (even `null`) deserializes to `Some(..)`, so omitted and explicit `null`
+/// remain distinguishable.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
 }
 
 impl ResultReportRequest {
     /// Validate bounds that do not depend on stored Task state.
     pub fn validate(&self) -> Result<(), ResultValidationError> {
-        if let Some(text) = &self.text {
+        let Some(text) = &self.text else {
+            return Err(ResultValidationError::MissingText);
+        };
+        if let Some(text) = text {
             if text.len() > MAX_RESULT_BYTES {
                 return Err(ResultValidationError::TooLarge);
             }
@@ -65,7 +85,7 @@ impl ResultReportRequest {
 
     /// Digest the value this report asks the Hub to hold, if any.
     pub fn digest(&self) -> Option<String> {
-        self.text.as_deref().map(result_sha256)
+        self.text.as_ref()?.as_deref().map(result_sha256)
     }
 }
 
@@ -97,6 +117,8 @@ pub struct WorkerResultView {
 
 #[derive(Debug, Error)]
 pub enum ResultValidationError {
+    #[error("result text is required; send null to clear the stored result")]
+    MissingText,
     #[error("result exceeds the maximum size")]
     TooLarge,
     #[error("result is empty")]
@@ -110,8 +132,30 @@ mod tests {
     fn request(observed_at_ms: i64, text: Option<&str>) -> ResultReportRequest {
         ResultReportRequest {
             observed_at_ms,
-            text: text.map(str::to_owned),
+            text: Some(text.map(str::to_owned)),
         }
+    }
+
+    #[test]
+    fn omitted_text_is_rejected_while_explicit_null_clears() {
+        let omitted: ResultReportRequest = serde_json::from_str(r#"{"observedAtMs":7}"#).unwrap();
+        assert_eq!(omitted.text, None);
+        assert!(matches!(
+            omitted.validate(),
+            Err(ResultValidationError::MissingText)
+        ));
+        assert_eq!(omitted.digest(), None);
+
+        let explicit: ResultReportRequest =
+            serde_json::from_str(r#"{"observedAtMs":7,"text":null}"#).unwrap();
+        assert_eq!(explicit.text, Some(None));
+        assert!(explicit.validate().is_ok());
+        assert_eq!(explicit.digest(), None);
+
+        let value: ResultReportRequest =
+            serde_json::from_str(r#"{"observedAtMs":7,"text":"x"}"#).unwrap();
+        assert_eq!(value.text, Some(Some("x".to_owned())));
+        assert!(value.validate().is_ok());
     }
 
     #[test]

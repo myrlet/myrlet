@@ -16,6 +16,27 @@ fn save_admin(home: &std::path::Path, hub_id: &str, hub_origin: &str, credential
 }
 
 #[tokio::test]
+async fn login_reports_terminal_device_states_instead_of_cursor_expiry() {
+    for (reply, code) in [
+        (DeviceTokenReply::Expired, "DeviceAuthorizationExpired"),
+        (DeviceTokenReply::Consumed, "DeviceAuthorizationConsumed"),
+    ] {
+        let hub = Hub::default();
+        *hub.device_token_reply.lock().unwrap() = reply;
+        let url = start(hub).await;
+        let home = short_worker_home("worker-bearer");
+
+        let (status, _out, err) = run_with_home(&["login"], &url, None, home.path()).await;
+        assert_eq!(status, ExitCode::from(1u8), "{err}");
+        assert!(err.contains(code), "{err}");
+        assert!(
+            !err.contains("event cursor"),
+            "a terminal device code must not be reported as cursor expiry: {err}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_readable_root_credential_is_preferred_over_the_worker_file() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;

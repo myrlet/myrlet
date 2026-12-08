@@ -283,7 +283,7 @@ async fn an_undecodable_success_reply_is_not_a_retryable_transport_failure() {
     let reporter = HubReporter::new(hub.url.clone(), CREDENTIAL, http);
     let request = ResultReportRequest {
         observed_at_ms: 10,
-        text: Some("result".to_owned()),
+        text: Some(Some("result".to_owned())),
     };
 
     let error = reporter
