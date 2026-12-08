@@ -149,7 +149,7 @@ Credential: Admin.
 myrlet submit [--idempotency-key <key>] --title <t> --prompt <p> [--parent-task-id <id>] [--source-task-id <id>] [--space <id>] [--depends-on <id>]... [--tag <tag>]... [--capability <name>]... [--input <json>] [--expected-output <json>] [--ref <string>]... [--preferred-worker-id <wkr_…>] [--preferred-role <role>] [--preferred-executor-kind claude|codex|pi|process] [--preferred-model <model>] [--timeout-seconds <n>]
 myrlet submit --file <def.json> [--idempotency-key <key>]
 
-Submit a Task inline or from a full TaskDefinition. Every claimed Task starts a fresh native Session in its own per-Task directory.
+Submit a Task inline or from a full TaskDefinition. Every claimed Harness-backed Task starts a fresh native Session in its own per-Task directory.
 Credential: Owner or Admin.
 ",
     ),

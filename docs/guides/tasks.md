@@ -40,7 +40,7 @@ Use a fresh idempotency key for a new request. Repeating the exact request with 
 
 ### Continue work from an earlier Task
 
-Every claimed Task starts a fresh native Harness Session in its own per-Task directory; Myrlet `0.1.0` does not restore native Sessions across Tasks. Ongoing conversation and multi-day planning live in your Owner Harness, while remote Tasks hand off durable outputs explicitly:
+Every claimed Harness-backed Task starts a fresh native Session in its own per-Task directory; Myrlet `0.1.0` does not restore native Sessions across Tasks. Ongoing conversation and multi-day planning live in your Owner Harness, while remote Tasks hand off durable outputs explicitly:
 
 ```bash
 # Inspect findings, Deliverable metadata, and Activity from the earlier Task
