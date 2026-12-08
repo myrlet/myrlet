@@ -40,7 +40,7 @@ Admin has three credential surfaces, owned by [Authorization — Admin credentia
 
 - **Hub Local Root** is an OS capability over `$MYRLET_HOME/hub/admin.sock`, accepted only from the OS administrator (UID 0). It is used only by `myrlet … --local` commands on the Hub host (or `docker exec --user 0`), never over HTTP.
 - **Admin CLI credentials** are per-device and independently revocable. Run `myrlet login` with `MYRLET_HOME` set to a trusted operator root, approve the request, and the CLI stores the credential in `$MYRLET_HOME/credentials.json` (`0600`). Never run remote `login` under a Worker/Harness identity, and never place an Admin credential in a shared Hub/Worker runtime root.
-- **The Web Admin Token** is one shared token per Hub, kept only in the browser's HttpOnly cookie. It is created and rotated from the Hub host.
+- **The shared Web login credential** is one credential per Hub: either a randomly generated Web Admin Token or an operator-chosen passphrase. The CLI derives a salted, costed verifier for a passphrase; the browser holds a separate opaque session cookie. It is created and rotated from the Hub host.
 
 Rules for all three:
 
@@ -56,6 +56,7 @@ To recover access, use Local Root on the Hub host:
 ```bash
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet list devices --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet create password --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create web-token --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 ```
@@ -88,11 +89,15 @@ Use the complete rotation lifecycle in [Hub and Worker management — Rotate and
 
 ## Secure the Web UI
 
-The Web UI is served same-origin by the Hub with a restrictive CSP and authenticates with the shared Web Admin Token. The token is submitted once through a native login form and kept only in a persistent HttpOnly `myrlet_admin` cookie (`SameSite=Strict`, `Secure` on HTTPS); it never enters JavaScript, browser storage, or URLs. The cookie lasts up to 365 days of browser persistence with no application expiry, so treat it like the token itself.
+The Web UI is served same-origin by the Hub with a restrictive CSP and authenticates with the shared Web login credential — a randomly generated Web Admin Token or an operator-chosen passphrase. The credential is submitted once through a native login form; the Hub verifies it (a passphrase against its salted, costed verifier) and issues a separate opaque browser session in the persistent HttpOnly `myrlet_admin` cookie (`SameSite=Strict`, `Secure` on HTTPS). Neither the credential nor the session enters JavaScript, browser storage, or URLs. The session lasts up to 365 days of browser persistence with no application expiry.
 
-- Rotate the Web Admin Token (`myrlet rotate web-token` or `myrlet rotate web-token --local`) whenever it may have leaked; every existing browser cookie is rejected immediately.
-- Logging out clears only that browser's cookie; it does not rotate the shared token.
-- Do not copy the token into screenshots, shared browser profiles, or ticketing systems. V1 has no per-browser identity: every browser using the token has full Admin authority.
+- Use `myrlet rotate password --local` to replace the credential with a new passphrase, or `myrlet rotate web-token` / `myrlet rotate web-token --local` for a new random token. Either rotation deletes every browser session immediately, so every existing cookie is rejected and must sign in again.
+- `create password` and `create web-token` are initial-only and refuse to replace an existing credential; use `rotate` for replacement.
+- Logging out ends only that browser's session; it does not rotate the shared credential.
+- Do not copy the credential into screenshots, shared browser profiles, or ticketing systems. V1 has no per-browser identity: every browser that logs in with the shared credential has full Admin authority.
+- A passphrase is never stored in plaintext and never accepted as a command argument. Enter it twice at the terminal prompt; a mismatch or missing terminal changes nothing.
+
+The full credential, cookie, and upgrade rules are owned by [Authorization — Single Web login credential](../architecture/authorization.md#single-web-login-credential).
 
 ## Review the trust gate and capabilities
 

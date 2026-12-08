@@ -54,9 +54,11 @@ myrlet login
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local
 ```
 
-`myrlet login` requires `MYRLET_HOME` because it writes the per-device credential there (`$MYRLET_HOME/credentials.json`, `0600`); unset, the command exits with a usage error. Never point that root at a Worker or Harness environment. The operator machine then receives and stores its own credential, bound to the Hub's `hubId` and origin. Create the shared Web Admin Token when browser access is wanted; it is printed once:
+`myrlet login` requires `MYRLET_HOME` because it writes the per-device credential there (`$MYRLET_HOME/credentials.json`, `0600`); unset, the command exits with a usage error. Never point that root at a Worker or Harness environment. The operator machine then receives and stores its own credential, bound to the Hub's `hubId` and origin. When browser access is wanted, create the one shared Web login credential on the Hub host — either a passphrase (entered twice, echo disabled) or a random token (printed once):
 
 ```bash
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet create password --local
+# or:
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create web-token --local
 ```
 
