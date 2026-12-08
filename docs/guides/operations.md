@@ -73,7 +73,7 @@ Hub and Worker log to `stdout`/`stderr` for the supervisor (`systemd`, `launchd`
 | A Worker is offline | Check the Worker process and its Supervisor logs. The Hub marks a Worker offline after the fixed lease TTL of missing frames; missing heartbeats do not prove execution stopped. |
 | A Task stays `held` | `show <task-id>` lists `blockedBy`. Finish the prerequisite or edit the dependencies. Cancelling a prerequisite does not release dependents. |
 | A Task stays `queued` | `eligibility <task-id>` reports missing capabilities, online eligible Worker count, and soft-preference matches. Slot count and capabilities are hard constraints; preferences are not. |
-| No Progress or Result | Both files are optional, and Progress is not a liveness signal. Check the Worker-local `stderr.log`, the run record, and `activity <task-id>`. |
+| No Progress or Result | The Hub Prompt asks for Progress and treats the Result as optional, but neither report is a liveness signal or a success/failure verdict. Check the Worker-local `stderr.log`, the run record, and `activity <task-id>`. |
 | `409 StaleWrite` on Worker reports | The Worker is using a superseded connection token. It reconnects and retries with the current token; see [Current connection](../architecture/worker-protocol.md#current-connection). |
 | `409 StaleObservation` | A Progress or Result write carried an older `observedAtMs` than the stored value. The newer value stays; the Worker advances its stamp. |
 | `410 CursorExpired` | The SSE cursor is older than the retained event window. Restart from the current Snapshot `eventCursor`. |

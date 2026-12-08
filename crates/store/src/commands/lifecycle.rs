@@ -179,7 +179,7 @@ mod tests {
     #[test]
     fn promotion_candidates_use_the_reverse_dependency_index() {
         let conn = Connection::open_in_memory().unwrap();
-        crate::schema::initialize(&conn).unwrap();
+        crate::schema::initialize(&conn, false).unwrap();
         let sql = format!("EXPLAIN QUERY PLAN {PROMOTE_CANDIDATES_SQL}");
         let mut stmt = conn.prepare(&sql).unwrap();
         let plan: Vec<String> = stmt

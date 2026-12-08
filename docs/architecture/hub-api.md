@@ -161,8 +161,8 @@ Local Root has no HTTP route. `myrlet --local ...` connects to `$MYRLET_HOME/hub
 | `GET /v1/capabilities` | Any authenticated tier. Returns `[{ name, description }]`. See [Authorization — Capability list](authorization.md#capability-list). |
 | `GET /v1/spaces` | Owner/Admin. The whole Space catalog, id-ordered. See [Spaces](spaces.md). |
 | `GET /v1/spaces/{id}` | Owner/Admin. One Space. |
-| `GET /v1/prompts` | Owner/Admin. Configured scoped Prompts as `{ id, name, byteLength, createdAtMs, updatedAtMs }`, id-ordered. See [Scoped Prompts and Context](context.md#management). |
-| `GET /v1/prompts/{id}` | Owner/Admin. One Prompt including its `text`; a `space:` or `worker:` scope whose Space or Worker does not exist, and an unconfigured Prompt, are `404 NotFound`. |
+| `GET /v1/prompts` | Owner/Admin. Configured scoped Prompts as `{ id, name, byteLength, isDefault, createdAtMs, updatedAtMs }`, id-ordered. `isDefault` is derived from the shipped Hub template and the effective Hub text. See [Scoped Prompts and Context](context.md#management). |
+| `GET /v1/prompts/{id}` | Owner/Admin. One Prompt including its `text` and derived `isDefault`; a `space:` or `worker:` scope whose Space or Worker does not exist, and an unconfigured Prompt, are `404 NotFound`. |
 | `GET /v1/stats` | Owner/Admin. Lightweight read-only Hub operations overview: online/offline Worker counts, Task counts per status, and queued-wait counts. See [Hub operations statistics](#hub-operations-statistics). |
 
 ### Task Coordination (Owner-tier Worker credential or Admin, subject to Task ownership)

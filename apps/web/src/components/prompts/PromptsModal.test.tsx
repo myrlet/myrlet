@@ -34,12 +34,29 @@ const WORKERS: readonly WorkerRecord[] = [
   },
 ];
 
-function summary(id: string, name: string, textLength: number): PromptSummary {
-  return { id, name, byteLength: textLength, createdAtMs: 10, updatedAtMs: 20 };
+function summary(
+  id: string,
+  name: string,
+  textLength: number,
+  isDefault = false,
+): PromptSummary {
+  return {
+    id,
+    name,
+    byteLength: textLength,
+    isDefault,
+    createdAtMs: 10,
+    updatedAtMs: 20,
+  };
 }
 
-function record(id: string, name: string, text: string): PromptRecord {
-  return { id, name, text, createdAtMs: 10, updatedAtMs: 20 };
+function record(
+  id: string,
+  name: string,
+  text: string,
+  isDefault = false,
+): PromptRecord {
+  return { id, name, text, isDefault, createdAtMs: 10, updatedAtMs: 20 };
 }
 
 interface MockClient {
@@ -53,10 +70,10 @@ interface MockClient {
 function client(overrides: Partial<MockClient> = {}): MockClient {
   const base: MockClient = {
     listPrompts: vi.fn().mockResolvedValue({
-      prompts: [summary("hub", "myrlet", 16)],
+      prompts: [summary("hub", "myrlet", 16, true)],
     }),
     getPrompt: vi.fn().mockImplementation(async (id: string) => {
-      if (id === "hub") return record("hub", "myrlet", "# Hub\n\nBe precise.");
+      if (id === "hub") return record("hub", "myrlet", "# Hub\n\nBe precise.", true);
       throw new HubApiError(404, "NotFound", "not configured");
     }),
     updatePrompt: vi.fn().mockImplementation(async (id: string, request: { text: string }) =>
@@ -131,6 +148,7 @@ describe("PromptsModal", () => {
     // The Hub Prompt renders through the Markdown reader, not a raw frame.
     expect(await screen.findByRole("heading", { name: "Hub" })).toBeTruthy();
     expect(await screen.findByText("Be precise.")).toBeTruthy();
+    expect(screen.getByText("Myrlet default")).toBeTruthy();
     expect(hub.getPrompt).toHaveBeenCalledWith("hub", expect.anything());
   });
 
@@ -142,7 +160,13 @@ describe("PromptsModal", () => {
 
     // A 404 detail read is the empty state, not an error.
     expect(await screen.findByText("No Prompt set")).toBeTruthy();
+    expect(screen.getByText(/Add project conventions here\./)).toBeTruthy();
     expect(screen.queryByText(/not configured/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Builder Not set/ }));
+    expect(await screen.findByText(/Describe this Worker’s tools and environment\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Homelab · homelab Not set/ }));
+    expect(await screen.findByText(/Add project conventions here\./)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Create Prompt" }));
     const editor = screen.getByRole("textbox", { name: "Markdown" });
@@ -171,6 +195,9 @@ describe("PromptsModal", () => {
     await waitFor(() =>
       expect(hub.updatePrompt).toHaveBeenCalledWith("hub", { text: "# Hub\n\nUpdated." }),
     );
+    expect(
+      await screen.findByText("Customized", { selector: ".prompts-source-badge" }),
+    ).toBeTruthy();
   });
 
   it("deletes a Prompt after a confirmation", async () => {
@@ -187,6 +214,7 @@ describe("PromptsModal", () => {
     await waitFor(() => expect(hub.deletePrompt).toHaveBeenCalledWith("hub"));
     // The scope returns to its empty state.
     expect(await screen.findByText("No Prompt set")).toBeTruthy();
+    expect(screen.getByText(/Set shared Myrlet usage and delivery guidance here\./)).toBeTruthy();
   });
 
   it("surfaces a Hub save error inline and keeps the editor open", async () => {

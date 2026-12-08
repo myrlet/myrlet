@@ -130,20 +130,9 @@ pub enum AdapterError {
     },
 }
 
-/// The exact startup prompt: the minimum bootstrap that identifies the Task and names the
-/// one mandatory Context command (`harness-integration.md#startup-prompt`).
-///
-/// Prompt texts, the Task prompt, and the reporting instructions are never inlined; the
-/// Harness reads all of them through `myrlet context <task-id>`. The output is byte-stable
-/// and passed unchanged to every Executor kind.
+/// The exact startup prompt: one instruction naming the mandatory Context command
+/// (`harness-integration.md#startup-prompt`). All reusable behavior and the Task assignment
+/// come from that Context, never from adapter text.
 pub fn build_startup_prompt(req: &SubmitRequest) -> String {
-    let task = &req.task_id;
-    format!(
-        "You are executing Myrlet Task {task}.\n\
-Before starting any work, run:\n  \
-myrlet context {task}\n\
-Read the complete output. It contains the Hub, Space, Worker, and Task sections,\n\
-including the Task's original prompt and how to report Progress, the Result,\n\
-Deliverables, and completion. Then execute the Task accordingly.\n"
-    )
+    format!("Run myrlet context {}.\n", req.task_id)
 }

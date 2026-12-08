@@ -41,14 +41,7 @@ fn fixture() -> ClaimFixture {
 
 /// The exact bootstrap text with the Task ID substituted.
 fn expected_bootstrap(task_id: &str) -> String {
-    format!(
-        "You are executing Myrlet Task {task_id}.\n\
-Before starting any work, run:\n  \
-myrlet context {task_id}\n\
-Read the complete output. It contains the Hub, Space, Worker, and Task sections,\n\
-including the Task's original prompt and how to report Progress, the Result,\n\
-Deliverables, and completion. Then execute the Task accordingly.\n"
-    )
+    format!("Run myrlet context {task_id}.\n")
 }
 
 /// Start one Worker runtime over `home` and return its handle plus the shutdown sender.
@@ -153,8 +146,13 @@ async fn context_returns_all_four_sections_from_the_claim_snapshot() {
     assert!(context.task.task_directory.ends_with(TASK_ID));
     assert!(context.task.progress_file.ends_with("/progress.json"));
     assert!(context.task.result_file.ends_with("/result.md"));
-    assert!(context.task.instructions.contains("myrlet done"));
-    assert!(context.task.instructions.contains(TASK_ID));
+    assert_eq!(
+        context.task.runtime_facts,
+        format!(
+            "Task directory: {}\nProgress file: {}\nResult file: {}\n",
+            context.task.task_directory, context.task.progress_file, context.task.result_file
+        )
+    );
 
     // The Markdown rendering has exactly the four fixed headings in order.
     let markdown = context.to_markdown();

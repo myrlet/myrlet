@@ -112,7 +112,7 @@ The full tier table, authentication rules, and per-tier authority live in [Autho
 - **Owner** — the stored owner recorded on a Task as `ownerWorkerId`; it confers authority only while it is an unrevoked, owner-tier effective owner, and authority inherits from an effectively owned Task down to its subtree. `ownerWorkerId` is a Hub-generated field.
 - **Claim** — the committed assignment of one `queued` Task to one Worker and Slot, recorded on the Task when it moves to `dispatched`.
 - **Capability** — an Admin-listed name for an environment constraint a Harness cannot remove by itself (container/VM support, hardware, network reachability, host access, or a platform such as `xcode`); a Task may require one and a Worker may report it. Owned by [Authorization — Capability list](authorization.md#capability-list).
-- **Progress** — the latest optional [step snapshot](harness-integration.md#progress-steps) written by the Harness.
+- **Progress** — the latest Harness-authored [step snapshot](harness-integration.md#progress-steps); the shipped Hub Prompt asks for it, while absence remains only an observation.
 - **Deliverable** — the one Task-owned container for the last Assistant Summary, latest Markdown Result, explicitly registered Hub-managed Artifacts, and external Links. Its contract is owned by [Deliverables](deliverables.md).
 - **Summary** — the last Assistant text captured passively from native Harness output and stored as one part of the Deliverable; it is not a generated report or verdict.
 - **Result** — the optional latest-value Markdown report written by the Harness and reconciled to the Hub by the claiming Worker; it is one part of the Deliverable.

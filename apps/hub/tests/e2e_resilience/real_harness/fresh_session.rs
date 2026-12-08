@@ -9,7 +9,7 @@ use super::env::RealEnv;
 use super::per_harness;
 
 const TIMEOUT: &str = "600";
-const BOOTSTRAP: &str = "You are executing Myrlet Task";
+const BOOTSTRAP: &str = "Run myrlet context";
 const CONTINUES: &str = "continues earlier work from Myrlet Task";
 
 async fn fresh_session(kind: &'static str) {

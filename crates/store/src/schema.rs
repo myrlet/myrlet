@@ -5,11 +5,15 @@
 
 use rusqlite::{Connection, OptionalExtension};
 
-/// Apply the durability pragmas and create the V1 schema on a fresh file.
+use myrlet_protocol::DEFAULT_HUB_PROMPT;
+
+/// Apply the durability pragmas and create the V1 schema.
 ///
 /// The DDL runs in one SQLite transaction: a database that cannot accept the new
-/// schema fails without leaving a partially created catalog or seed row behind.
-pub fn initialize(conn: &Connection) -> Result<(), rusqlite::Error> {
+/// schema fails without leaving a partially created catalog or seed row behind. A fresh
+/// installation seeds the editable Hub Prompt in that same transaction; an existing file
+/// never seeds or replaces it.
+pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqlite::Error> {
     for pragma in [
         "PRAGMA journal_mode = WAL",
         "PRAGMA synchronous = FULL",
@@ -21,7 +25,27 @@ pub fn initialize(conn: &Connection) -> Result<(), rusqlite::Error> {
     let tx = conn.unchecked_transaction()?;
     reject_previous_schema(&tx)?;
     tx.execute_batch(SCHEMA)?;
+    if seed_hub_prompt {
+        // A real initialization stamp: the UI renders `updatedAtMs` relative to now, and a
+        // zero would present the freshly seeded default as thousands of days old.
+        let now_ms = initialization_timestamp_ms();
+        tx.execute(
+            "INSERT OR IGNORE INTO prompts (id, text, created_at_ms, updated_at_ms) \
+             VALUES ('hub', ?1, ?2, ?2)",
+            rusqlite::params![DEFAULT_HUB_PROMPT, now_ms],
+        )?;
+    }
     tx.commit()
+}
+
+/// The wall-clock stamp for a row created by this initialization.
+fn initialization_timestamp_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+        .unwrap_or(0)
+        .max(1)
 }
 
 /// Fail closed when an existing database predates the current schema.
@@ -359,7 +383,7 @@ mod tests {
         )
         .unwrap();
 
-        let error = initialize(&conn).expect_err("the legacy tasks table has no space_id");
+        let error = initialize(&conn, false).expect_err("the legacy tasks table has no space_id");
         assert!(error.to_string().contains("space_id"), "{error}");
 
         // The failed DDL batch left no new table or seed row behind.
@@ -404,7 +428,7 @@ mod tests {
         )
         .unwrap();
 
-        let error = initialize(&conn).expect_err("the previous schema must fail closed");
+        let error = initialize(&conn, false).expect_err("the previous schema must fail closed");
         assert!(error.to_string().contains("terminal_at_ms"), "{error}");
         // The whole initialization rolled back: no partial catalog or seed rows.
         assert!(!table_names(&conn).contains(&"spaces".to_string()));
@@ -419,7 +443,7 @@ mod tests {
             ))
             .unwrap();
 
-            let error = initialize(&conn).expect_err("a legacy table must fail closed");
+            let error = initialize(&conn, false).expect_err("a legacy table must fail closed");
             assert!(error.to_string().contains(legacy), "{legacy}: {error}");
             assert!(
                 error.to_string().contains("fresh hub.sqlite"),
@@ -454,7 +478,8 @@ mod tests {
         )
         .unwrap();
 
-        let error = initialize(&conn).expect_err("the named prompt catalog must fail closed");
+        let error =
+            initialize(&conn, false).expect_err("the named prompt catalog must fail closed");
         assert!(error.to_string().contains("prompts"), "{error}");
         assert!(error.to_string().contains("fresh hub.sqlite"), "{error}");
         // No rewrite: the operator's prompts table keeps its original shape.
@@ -486,7 +511,7 @@ mod tests {
         )
         .unwrap();
 
-        let error = initialize(&conn).expect_err("the old archive table must fail closed");
+        let error = initialize(&conn, false).expect_err("the old archive table must fail closed");
         assert!(error.to_string().contains("received_bytes"), "{error}");
         assert!(error.to_string().contains("fresh hub.sqlite"), "{error}");
         assert!(!table_names(&conn).contains(&"spaces".to_string()));
@@ -495,7 +520,7 @@ mod tests {
     #[test]
     fn a_fresh_database_gets_the_catalog_and_seed_in_one_commit() {
         let conn = Connection::open_in_memory().unwrap();
-        initialize(&conn).unwrap();
+        initialize(&conn, false).unwrap();
         assert!(table_names(&conn).contains(&"spaces".to_string()));
         let general: i64 = conn
             .query_row(

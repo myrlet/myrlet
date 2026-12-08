@@ -3,18 +3,19 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use myrlet_protocol::{
-    validate_prompt_text, DeletePromptResponse, Prompt, PromptListResponse, PromptScope,
-    PromptSummary, PutPromptRequest,
+    is_default_prompt, validate_prompt_text, DeletePromptResponse, Prompt, PromptListResponse,
+    PromptScope, PromptSummary, PutPromptRequest, DEFAULT_HUB_PROMPT,
 };
 
 use crate::error::StoreError;
 
 pub fn list_prompts(conn: &Connection) -> Result<PromptListResponse, StoreError> {
     let mut stmt = conn.prepare(
-        "SELECT id, length(CAST(text AS BLOB)), created_at_ms, updated_at_ms FROM prompts \
-         ORDER BY id",
+        "SELECT id, length(CAST(text AS BLOB)), created_at_ms, updated_at_ms, \
+                id = 'hub' AND text = ?1 \
+         FROM prompts ORDER BY id",
     )?;
-    let rows = stmt.query_map([], |row| {
+    let rows = stmt.query_map([DEFAULT_HUB_PROMPT], |row| {
         let id: String = row.get(0)?;
         let name = PromptScope::parse(&id)
             .map(|scope| scope.name())
@@ -27,6 +28,7 @@ pub fn list_prompts(conn: &Connection) -> Result<PromptListResponse, StoreError>
             id,
             name,
             byte_length: row.get::<_, i64>(1)?.try_into().unwrap_or(0),
+            is_default: row.get::<_, i64>(4)? != 0,
             created_at_ms: row.get(2)?,
             updated_at_ms: row.get(3)?,
         })
@@ -77,6 +79,7 @@ pub fn put_prompt(
         id: id.to_string(),
         name: scope.name(),
         text: request.text.clone(),
+        is_default: is_default_prompt(id, &request.text),
         created_at_ms,
         updated_at_ms: now_ms,
     })
@@ -129,15 +132,17 @@ fn require_scope_target(conn: &Connection, scope: &PromptScope) -> Result<(), St
 
 fn prompt_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Prompt> {
     let id: String = row.get(0)?;
+    let text: String = row.get(1)?;
     let name = PromptScope::parse(&id)
         .map(|scope| scope.name())
         .ok_or_else(|| {
             rusqlite::Error::InvalidParameterName(format!("stored prompt {id:?} is not a scope"))
         })?;
     Ok(Prompt {
+        is_default: is_default_prompt(&id, &text),
         id,
         name,
-        text: row.get(1)?,
+        text,
         created_at_ms: row.get(2)?,
         updated_at_ms: row.get(3)?,
     })

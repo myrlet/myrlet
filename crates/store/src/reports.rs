@@ -109,7 +109,7 @@ mod tests {
 
     fn connection_with_worker() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
-        schema::initialize(&conn).unwrap();
+        schema::initialize(&conn, false).unwrap();
         conn.execute(
             "INSERT INTO workers (worker_id, token_sha256, revoked, approval, permission_tier, \
              roles_json, created_at_ms) VALUES (?1, 'deadbeef', 0, 'approved', 'worker', '[]', 1)",
