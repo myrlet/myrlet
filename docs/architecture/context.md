@@ -27,6 +27,16 @@ prompts/
     └── wkr_….md         # worker:wkr_…
 ```
 
+### Hub default and empty scopes
+
+A fresh Hub database initializes the Hub Prompt before any Task can be claimed. The stored row contains the shipped Myrlet default, which teaches a Harness how to read the Task facts, report truthful Progress when the plan or an estimate changes, sync that report through the Worker, hand back a Result and Deliverables, and finish. The Web Prompts editor labels text equal to the shipped template as **Myrlet default**; after any edit the same scope is labeled **Customized**. `GET /v1/prompts` and `GET /v1/prompts/{id}` expose that derived `isDefault` boolean, and `myrlet show prompt:hub` reads the same stored text. The Hub computes the label from the shipped template and the effective row; it stores no second copy and has no hidden fallback.
+
+The initial `general` Space, every newly created Space, and every newly enrolled Worker start with no Prompt row. Their Web editors show a scope-specific empty-state hint only. The hint is UI help: it is never stored, included in a claim snapshot, or sent to a Harness. An absent row is the complete representation of an empty scope.
+
+- `list prompts` omits an empty scope; reading or deleting it is `404 NotFound`. `update prompt:<scope> --file` creates the row on its first write. Writes remain nonblank.
+- Deleting the Hub Prompt removes its row. A later Hub restart, repeated initialization, or upgrade does not recreate or silently substitute the shipped default; the Hub section is empty until an operator writes it.
+- An existing Hub database is never auto-merged with the shipped template. Startup preserves every existing Prompt row, including a customized Hub Prompt. If an existing database has no Hub row, it remains empty; the operator can inspect the shipped template in a fresh installation or write equivalent guidance through the supported CLI and Web operations.
+
 ### Storage
 
 The Hub SQLite `prompts` table is the only authoritative copy of current Prompt text: one row per configured scope (`id`, `text`, timestamps). An absent row means the scope has no Prompt. Source files are operator inputs that the CLI reads with `--file`; the Hub never reads, watches, or writes them. Deleting a Space deletes its Space Prompt in the same transaction. Workers are revoked rather than deleted, so a Worker Prompt remains until an Admin deletes it.
@@ -43,7 +53,7 @@ Reads require an Owner or Admin global reader; every write requires Admin.
 | Delete one Prompt | `myrlet delete prompt:worker:wkr_…` | `DELETE /v1/prompts/worker:wkr_…` |
 
 - A scope has one optional Prompt slot, so setting it is one operation: `update` (`PUT`) creates the Prompt when absent and replaces it otherwise. There is no separate Prompt create command.
-- The list returns configured Prompts only, id-ordered, as metadata (`id`, `name`, UTF-8 `byteLength`, timestamps). Reading or writing returns the full Prompt (`id`, `name`, `text`, timestamps).
+- The list returns configured Prompts only, id-ordered, as metadata (`id`, `name`, UTF-8 `byteLength`, `isDefault`, timestamps). Reading or writing returns the full Prompt (`id`, `name`, `text`, `isDefault`, timestamps).
 - A malformed Prompt ID or invalid text is `400 InvalidInput`. A `space:` or `worker:` scope whose Space or Worker does not exist, reading an unconfigured Prompt, and deleting an unconfigured Prompt are `404 NotFound`.
 
 ## Claim snapshot
@@ -85,8 +95,8 @@ The default output is Markdown with four top-level sections in this fixed order:
 ```
 
 - Prompt texts appear byte for byte. An absent optional Prompt renders as one line naming the scope (for example `_No Space Prompt is set for space:general._`), so every section is always present.
-- The **Task** section lists the Task ID, title, Space, claiming Worker, parent, source, dependencies, and tags when present, plus `execution.timeoutSeconds` as a `- Timeout: <seconds> s` fact line, then the original Task `prompt` verbatim, then `input`, `expectedOutput` (pretty-printed JSON), `externalReferences`, non-empty `metadata`, and non-empty `execution.parameters` (pretty-printed JSON, preserved structurally) when present, and finally the system-owned execution instructions: the Task directory, the absolute Progress and Result paths, the [Progress format](harness-integration.md#progress-steps), the Deliverable commands, and `myrlet done <task-id>`. These operational requirements come from the Worker, not from an optional Prompt, so they are present even when no Prompt is configured.
-- `myrlet --json context <task-id>` prints one `LocalReply` whose `context` object has `taskId`, `hub`, `space`, and `worker` sections (`id`, `name`, `prompt` or `null`) and a `task` object (`definition`, `taskDirectory`, `progressFile`, `resultFile`, `instructions`). JSON carries the complete claimed `TaskDefinition` in `task.definition`; the Markdown is its Harness rendering. The Markdown includes every Harness-relevant field — relationships, classification, `title`, `prompt`, `input`, `expectedOutput`, `externalReferences`, `metadata`, `execution.timeoutSeconds`, and `execution.parameters` — and omits Hub routing/scheduling and submitter bookkeeping fields: `routing`, `execution.preferredModel` (the Worker already passes it as the native model flag), and `clientRef`. Those omitted fields remain available with `--json`.
+- The **Task** section lists the Task ID, title, Space, claiming Worker, parent, source, dependencies, and tags when present, plus `execution.timeoutSeconds` as a `- Timeout: <seconds> s` fact line, then the original Task `prompt` verbatim, then `input`, `expectedOutput` (pretty-printed JSON), `externalReferences`, non-empty `metadata`, and non-empty `execution.parameters` (pretty-printed JSON, preserved structurally) when present. It ends with `## Execution facts`, containing only the Worker-owned Task directory and absolute Progress and Result paths. The Task section adds no behavioral policy, reporting sentence, Deliverable command, or other hidden instruction. Reusable behavior belongs exclusively to the three scoped Prompt texts.
+- `myrlet --json context <task-id>` prints one `LocalReply` whose `context` object has `taskId`, `hub`, `space`, and `worker` sections (`id`, `name`, `prompt` or `null`) and a `task` object (`definition`, `taskDirectory`, `progressFile`, `resultFile`, `runtimeFacts`). JSON carries the complete claimed `TaskDefinition` in `task.definition`; the Markdown is its Harness rendering. The Markdown includes every Harness-relevant field — relationships, classification, `title`, `prompt`, `input`, `expectedOutput`, `externalReferences`, `metadata`, `execution.timeoutSeconds`, and `execution.parameters` — and omits Hub routing/scheduling and submitter bookkeeping fields: `routing`, `execution.preferredModel` (the Worker already passes it as the native model flag), and `clientRef`. Those omitted fields remain available with `--json`.
 - There is no index, pagination, cursor, second mandatory read, or truncation. The complete serialized reply must fit the 256 KiB local reply bound; a Context that does not fit is rejected explicitly with its size and the limit, never returned in part. A Task ID the Worker never registered is rejected locally.
 
 ### Inline delivery

@@ -38,6 +38,7 @@ async fn admin_cruds_scoped_prompts_and_a_claim_captures_the_three() {
     assert_eq!(hub_prompt.1["id"], "hub");
     assert_eq!(hub_prompt.1["name"], "myrlet");
     assert_eq!(hub_prompt.1["text"], "Hub instructions.");
+    assert_eq!(hub_prompt.1["isDefault"], false);
     let space_prompt = put(
         &hub,
         "/v1/prompts/space:release-1",
@@ -63,6 +64,7 @@ async fn admin_cruds_scoped_prompts_and_a_claim_captures_the_three() {
     assert_eq!(prompts[0]["name"], "myrlet");
     assert!(prompts[0].get("text").is_none());
     assert_eq!(prompts[0]["byteLength"], "Hub instructions.".len());
+    assert_eq!(prompts[0]["isDefault"], false);
 
     assert_eq!(
         hub.get_admin("/v1/prompts/space:release-1").await.1["text"],

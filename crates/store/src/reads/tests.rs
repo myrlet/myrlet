@@ -100,7 +100,7 @@ fn seed(conn: &Connection, prefix: usize, count: usize, now_ms: i64) {
 #[test]
 fn snapshot_statement_count_is_independent_of_task_count_within_a_chunk() {
     let conn = Connection::open_in_memory().unwrap();
-    schema::initialize(&conn).unwrap();
+    schema::initialize(&conn, false).unwrap();
     seed(&conn, 0, 5, 1);
     let (small, small_count) =
         count_statements(&conn, |conn| list_snapshot(conn, &HashSet::new(), 1_000, 1)).unwrap();
@@ -127,7 +127,7 @@ fn snapshot_statement_count_is_independent_of_task_count_within_a_chunk() {
 #[test]
 fn statement_trace_is_unregistered_when_the_closure_panics() {
     let conn = Connection::open_in_memory().unwrap();
-    schema::initialize(&conn).unwrap();
+    schema::initialize(&conn, false).unwrap();
     seed(&conn, 0, 1, 1);
 
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -156,7 +156,7 @@ fn statement_trace_is_unregistered_when_the_closure_panics() {
 #[test]
 fn queued_scan_pages_every_task_once_in_keyset_order() {
     let conn = Connection::open_in_memory().unwrap();
-    schema::initialize(&conn).unwrap();
+    schema::initialize(&conn, false).unwrap();
     // 205 Tasks at the same timestamp exercise the `id` tie-break of the keyset cursor.
     seed(&conn, 0, 205, 1);
 
@@ -195,7 +195,7 @@ fn inventory(capabilities: &[&str]) -> myrlet_protocol::WorkerInventory {
 #[test]
 fn claimable_scan_propagates_a_corrupt_definition() {
     let conn = Connection::open_in_memory().unwrap();
-    schema::initialize(&conn).unwrap();
+    schema::initialize(&conn, false).unwrap();
     seed(&conn, 0, 1, 1);
     conn.execute("UPDATE tasks SET definition_json = 'not json'", [])
         .unwrap();
@@ -211,7 +211,7 @@ fn claimable_scan_propagates_a_corrupt_definition() {
 #[test]
 fn task_rows_are_read_by_column_name_not_position() {
     let conn = Connection::open_in_memory().unwrap();
-    schema::initialize(&conn).unwrap();
+    schema::initialize(&conn, false).unwrap();
     seed(&conn, 0, 1, 1);
     let id = TaskId::new("task_00000000");
     let row = conn
@@ -230,7 +230,7 @@ fn task_rows_are_read_by_column_name_not_position() {
 #[test]
 fn corrupt_task_status_is_an_internal_storage_error() {
     let conn = Connection::open_in_memory().unwrap();
-    schema::initialize(&conn).unwrap();
+    schema::initialize(&conn, false).unwrap();
     seed(&conn, 0, 1, 1);
     conn.execute("UPDATE tasks SET status = 'bogus'", [])
         .unwrap();

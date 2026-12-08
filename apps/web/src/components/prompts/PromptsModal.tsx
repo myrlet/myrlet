@@ -254,6 +254,7 @@ export function PromptsModal({
           id: saved.id,
           name: saved.name,
           byteLength: new TextEncoder().encode(saved.text).length,
+          isDefault: saved.isDefault,
           createdAtMs: saved.createdAtMs,
           updatedAtMs: saved.updatedAtMs,
         });

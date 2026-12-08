@@ -116,7 +116,7 @@ Hub commits the claim ─> replies ClaimTaskResponse
 - **Worker never reruns Hub policy**: the Worker checks only its authenticated connection, Task readiness, and presence of the requested Adapter—never capacity or Hub capability matching.
 - **No duplicate execution**: Worker durably writes the Task record **before** invoking `Adapter.submit()`. A replayed claim reply for an existing Task is ignored.
 - **Post-registration start failure converges as Finish**: If the local `Adapter.submit()` fails after durable registration (for example the Harness binary is missing or cannot start), the Worker keeps the claim, records the start failure as a local diagnostic on the per-Task record, and reports handling ended through the ordinary `/finish` path — never as a success/failure verdict and never by re-submitting. No Harness received the startup prompt, so neither an Activity timeline nor a raw archive is uploaded for that Task, and the Slot is released once the group is observed gone or the Finish is acknowledged.
-- **No `offer_acceptance_overdue` timer fencing**: because Progress is optional, Hub must never fence a Task merely because no Progress arrived within a timeout.
+- **No `offer_acceptance_overdue` timer fencing**: Progress is an observation. Hub must never fence a Task merely because no Progress arrived within a timeout, even though the shipped Hub Prompt asks the Harness to report it.
 
 ## Restart Recovery
 

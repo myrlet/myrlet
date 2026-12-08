@@ -34,15 +34,36 @@ const WORKERS: readonly WorkerRecord[] = [worker("wkr_local", "local")];
 const CONFIGURED = new Map<string, PromptSummary>([
   [
     "hub",
-    { id: "hub", name: "myrlet", byteLength: 42, createdAtMs: 0, updatedAtMs: 1 },
+    {
+      id: "hub",
+      name: "myrlet",
+      byteLength: 42,
+      isDefault: true,
+      createdAtMs: 0,
+      updatedAtMs: 1,
+    },
   ],
   [
     "space:audit97",
-    { id: "space:audit97", name: "audit97", byteLength: 17, createdAtMs: 0, updatedAtMs: 1 },
+    {
+      id: "space:audit97",
+      name: "audit97",
+      byteLength: 17,
+      isDefault: false,
+      createdAtMs: 0,
+      updatedAtMs: 1,
+    },
   ],
   [
     "worker:wkr_local",
-    { id: "worker:wkr_local", name: "wkr_local", byteLength: 9, createdAtMs: 0, updatedAtMs: 1 },
+    {
+      id: "worker:wkr_local",
+      name: "wkr_local",
+      byteLength: 9,
+      isDefault: false,
+      createdAtMs: 0,
+      updatedAtMs: 1,
+    },
   ],
 ]);
 
@@ -63,10 +84,10 @@ function renderTree(
 }
 
 describe("PromptScopeTree", () => {
-  it("renders one row per scope with Configured / Not set status", () => {
+  it("renders one row per scope with its configured source or Not set status", () => {
     renderTree();
 
-    expect(screen.getByRole("button", { name: /Hub Configured/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Hub Configured · Myrlet default/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Audit 97 · audit97 Configured/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /General · general Not set/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /local Configured/ })).toBeTruthy();

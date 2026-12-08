@@ -16,7 +16,7 @@ use crate::error::StoreError;
 /// An in-memory connection with the current schema, for query-plan and performance tests.
 pub fn in_memory_connection() -> Result<Connection, StoreError> {
     let connection = Connection::open_in_memory()?;
-    crate::schema::initialize(&connection)?;
+    crate::schema::initialize(&connection, false)?;
     Ok(connection)
 }
 
@@ -40,7 +40,7 @@ pub fn open_test_database(path: &Path) -> Result<Connection, StoreError> {
             },
         )?;
     }
-    crate::schema::initialize(&connection)?;
+    crate::schema::initialize(&connection, false)?;
     Ok(connection)
 }
 
@@ -67,7 +67,7 @@ pub fn seed_admin_credential_on_disk(
             },
         )?;
     }
-    crate::schema::initialize(&connection)?;
+    crate::schema::initialize(&connection, false)?;
     connection.execute(
         "INSERT OR REPLACE INTO admin_credentials (credential_id, token_sha256, created_at_ms) \
          VALUES (?1, ?2, 0)",

@@ -12,21 +12,14 @@ use super::common::{submit_request, submit_request_with};
 
 /// The exact bootstrap `harness-integration.md#startup-prompt` requires.
 fn expected_bootstrap(task_id: &str) -> String {
-    format!(
-        "You are executing Myrlet Task {task_id}.\n\
-Before starting any work, run:\n  \
-myrlet context {task_id}\n\
-Read the complete output. It contains the Hub, Space, Worker, and Task sections,\n\
-including the Task's original prompt and how to report Progress, the Result,\n\
-Deliverables, and completion. Then execute the Task accordingly.\n"
-    )
+    format!("Run myrlet context {task_id}.\n")
 }
 
 #[test]
 fn startup_prompt_is_the_exact_minimal_bootstrap() {
     let prompt = build_startup_prompt(&submit_request(Path::new("/tmp/task")));
     assert_eq!(prompt, expected_bootstrap("task_01"));
-    assert!(prompt.ends_with('\n'));
+    assert_eq!(prompt.lines().count(), 1);
     assert!(
         prompt.is_ascii(),
         "the bootstrap is fixed text plus the Task ID"
@@ -62,7 +55,7 @@ fn startup_prompt_is_the_exact_minimal_bootstrap() {
 fn startup_prompt_substitutes_the_task_id_byte_for_byte() {
     let prompt = build_startup_prompt(&submit_request_with(Path::new("/tmp/task"), "task_other"));
     assert_eq!(prompt, expected_bootstrap("task_other"));
-    assert_eq!(prompt.matches("task_other").count(), 2);
+    assert_eq!(prompt.matches("task_other").count(), 1);
 }
 
 #[cfg(unix)]

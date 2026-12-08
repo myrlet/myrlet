@@ -168,9 +168,7 @@ async fn a_linked_task_still_starts_a_fresh_session_with_one_bootstrap() {
     );
     let prompt = stdin_records(&b_dir).join("\n");
     assert_eq!(
-        prompt
-            .matches("You are executing Myrlet Task task_b.")
-            .count(),
+        prompt.matches("Run myrlet context task_b.").count(),
         1,
         "B receives its bootstrap exactly once: {prompt}"
     );

@@ -378,6 +378,7 @@ fn prompt_value(id: &str) -> Value {
         "id": id,
         "name": "myrlet",
         "text": "Review safely.",
+        "isDefault": true,
         "createdAtMs": 1,
         "updatedAtMs": 2
     })
@@ -465,6 +466,7 @@ async fn prompt_crud_uses_the_canonical_routes() {
             get(|| async {
                 Json(json!({ "prompts": [{
                     "id": "hub", "name": "myrlet", "byteLength": 14,
+                    "isDefault": true,
                     "createdAtMs": 1, "updatedAtMs": 2
                 }] }))
             }),
@@ -481,9 +483,11 @@ async fn prompt_crud_uses_the_canonical_routes() {
     let list = client.list_prompts().await.unwrap();
     assert_eq!(list.prompts[0].id, "hub");
     assert_eq!(list.prompts[0].byte_length, 14);
+    assert!(list.prompts[0].is_default);
 
     let prompt = client.get_prompt("space:build+ops:prod").await.unwrap();
     assert_eq!(prompt.id, "hub");
+    assert!(prompt.is_default);
     let recorded = seen.0.lock().unwrap().pop().unwrap();
     assert_eq!(recorded.0, "GET");
     assert_eq!(recorded.1, "/v1/prompts/space:build+ops:prod");

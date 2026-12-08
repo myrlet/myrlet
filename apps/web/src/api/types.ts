@@ -772,6 +772,8 @@ export interface PromptSummary {
   name: string;
   /** UTF-8 byte length of the stored text. */
   byteLength: number;
+  /** True only for the Hub Prompt while it equals the shipped Myrlet default. */
+  isDefault: boolean;
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -786,6 +788,8 @@ export interface PromptRecord {
   id: string;
   name: string;
   text: string;
+  /** True only for the Hub Prompt while it equals the shipped Myrlet default. */
+  isDefault: boolean;
   createdAtMs: number;
   updatedAtMs: number;
 }

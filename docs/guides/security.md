@@ -70,7 +70,7 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 - Give the service account ownership and keep directories private (`0700`); Myrlet-created files are `0600` where required.
 - Do not symlink the database, credentials, locks, state directories, `worker.yaml`, or Task directories.
 - Myrlet fails closed on unsafe paths or modes instead of changing operator files. Fix the path or mode yourself; do not work around the check.
-- Harness-written `progress.json` and `result.md` should be created with mode `0600`; the startup prompt tells the Harness how to replace them atomically.
+- Harness-written `progress.json` and `result.md` should be created with mode `0600`; the editable Hub Prompt tells the Harness how to replace them atomically.
 
 The path and lock rules are owned by [Transport and Filesystem Safety](../architecture/authorization.md#transport-and-filesystem-safety) and [Single-instance locks](../architecture/storage.md#single-instance-locks).
 

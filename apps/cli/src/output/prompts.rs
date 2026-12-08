@@ -4,19 +4,24 @@ use std::io::{self, Write};
 
 use myrlet_protocol::{DeletePromptResponse, Prompt, PromptListResponse};
 
-/// Print the configured Prompts as `ID | NAME | BYTES | UPDATED`.
+/// Print the configured Prompts as `ID | NAME | BYTES | SOURCE | UPDATED`.
 pub fn prompt_list<W: Write>(out: &mut W, list: &PromptListResponse) -> io::Result<()> {
     if list.prompts.is_empty() {
         return writeln!(out, "Prompts: none");
     }
-    writeln!(out, "ID | NAME | BYTES | UPDATED")?;
+    writeln!(out, "ID | NAME | BYTES | SOURCE | UPDATED")?;
     for prompt in &list.prompts {
         writeln!(
             out,
-            "{:<28} {:<16} {:>6} {:>14}",
+            "{:<28} {:<16} {:>6} {:<15} {:>14}",
             super::sanitize_terminal(&prompt.id),
             super::sanitize_terminal(&prompt.name),
             prompt.byte_length,
+            if prompt.is_default {
+                "Myrlet default"
+            } else {
+                "custom"
+            },
             prompt.updated_at_ms
         )?;
     }

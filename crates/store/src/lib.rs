@@ -124,7 +124,7 @@ impl HubStore {
         if !existed {
             restrict_database_mode(db_path)?;
         }
-        schema::initialize(&connection)?;
+        schema::initialize(&connection, !existed)?;
         Ok(Self {
             db: BlockingSqlite::new(connection),
         })
@@ -133,7 +133,7 @@ impl HubStore {
     /// In-memory database with the identical schema, for fast tests.
     pub fn open_in_memory() -> Result<Self, StoreError> {
         let connection = Connection::open_in_memory()?;
-        schema::initialize(&connection)?;
+        schema::initialize(&connection, false)?;
         Ok(Self {
             db: BlockingSqlite::new(connection),
         })

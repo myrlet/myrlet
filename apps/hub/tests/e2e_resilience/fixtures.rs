@@ -205,7 +205,7 @@ executors:
         task=""
         while IFS= read -r line; do
           case "$line" in
-            'You are executing Myrlet Task '*) task="${line#You are executing Myrlet Task }"; task="${task%.}" ;;
+            'Run myrlet context '*) task="${line#Run myrlet context }"; task="${task%.}" ;;
           esac
         done
         context="$(MYRLET_HOME='HOME_PATH' 'CLI_PATH' context "$task")"
@@ -270,7 +270,7 @@ executors:
         task=""
         while IFS= read -r line; do
           case "$line" in
-            'You are executing Myrlet Task '*) task="${line#You are executing Myrlet Task }"; task="${task%.}" ;;
+            'Run myrlet context '*) task="${line#Run myrlet context }"; task="${task%.}" ;;
           esac
         done
         context="$(MYRLET_HOME='HOME_PATH' 'CLI_PATH' context "$task")"
