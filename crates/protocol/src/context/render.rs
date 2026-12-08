@@ -120,7 +120,6 @@ fn fence_for(body: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::context::{ClaimContextSnapshot, TaskContext};
     use crate::id::{SpaceId, TaskId, WorkerId};
     use crate::task::TaskDefinition;
