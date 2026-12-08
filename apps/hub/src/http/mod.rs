@@ -78,10 +78,7 @@ pub fn build_router(state: HubState) -> Router {
         .route("/v1/tasks/:id/cancel", post(tasks::cancel_task))
         .route("/v1/tasks/:id/finish", post(tasks::finish_task))
         .route("/v1/tasks/:id/owner", post(tasks::take_ownership))
-        .route(
-            "/v1/tasks/:id/control",
-            get(control::task_control_status).post(control::task_control),
-        )
+        .route("/v1/tasks/:id/control", post(control::task_control))
         .route("/v1/tasks/:id/eligibility", get(tasks::task_eligibility))
         .route("/v1/tasks/:id/activity", get(tasks::task_activity))
         .route("/v1/tasks/:id/archive", get(tasks::task_archive))

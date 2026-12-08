@@ -165,7 +165,7 @@ myrlet --json retry '<task-id>'
 
 **Goal:** adjust a Task that is already running, or stop it and start a clean follow-up.
 
-A `dispatched` Task running on a `claude`, `codex`, or `pi` Executor accepts live control over the CLI through its claiming Worker: `append` messages, same-Task `pause`/`resume`, and a live `control` status read. A `process` Executor does not, and the Web UI exposes no live control surface (appended messages appear passively in the Activity timeline).
+A `dispatched` Task running on a `claude`, `codex`, or `pi` Executor accepts one live append over the CLI through its claiming Worker. A `process` Executor does not, and the Web UI exposes no live control surface (appended messages appear passively in the Activity timeline).
 
 ```bash
 # Queue a follow-up message for the next turn of the active execution
@@ -173,13 +173,6 @@ myrlet --json append '<task-id>' --message 'Skip full e2e benchmarks; run unit t
 
 # Request active-turn steering where the Harness natively supports it (Pi and Codex)
 myrlet --json append '<task-id>' --message 'Stop editing integration tests and focus on storage unit tests.' --steer
-
-# Interrupt the active turn; resume continues the same live Session with a new turn
-myrlet --json pause '<task-id>'
-myrlet --json resume '<task-id>' --message 'Continue with the storage tests.'
-
-# Read the live condition, wait remaining, and queued/held messages
-myrlet --json control '<task-id>'
 ```
 
 `append` prints an `outcome`, plus optional `delivery` and `reason`, and exits `1` unless the outcome is `accepted`:
@@ -188,7 +181,7 @@ myrlet --json control '<task-id>'
 - `rejected`, `unsupported`, and `unavailable` mean nothing was sent to the Harness (for example `--steer` on a Harness that does not support active-turn steering, a Task that is already closing, or an offline Worker).
 - `uncertain` means delivery could not be confirmed before timeout or disconnect, and Myrlet never retries automatically. Repeat the command with the same `--request-id` so the Worker returns any recorded answer without applying the message twice.
 
-`pause` interrupts the active turn and the Task waits up to 30 minutes for `resume`, which continues the same live Session with a new turn (optional `--message`); `control` reports the live state. Codex may keep tool child processes running during Pause, and a paused Task left without Resume is stopped when its wait expires. Myrlet does not park a Slot waiting for a native user-input response. Use `append` when the overall direction is sound and you only want to add a constraint or trim scope. When a long-running Task has taken the wrong direction or you need time to rethink, `cancel` it immediately to free the Slot, inspect the already-captured findings with `show` and `activity`, and submit a clean follow-up Task with `--source-task-id`. A new Harness-backed Task always starts a fresh Session; Pause/Resume never restores another Task's Session. Vocabulary and rules are owned by [Worker protocol — Live Harness Control](../architecture/worker-protocol.md#live-harness-control) and [Harness integration — Interactive execution](../architecture/harness-integration.md#interactive-execution).
+There is no pause or resume: a live execution either continues or is cancelled. Use `append` when the overall direction is sound and you only want to add a constraint or trim scope. When a long-running Task has taken the wrong direction or you need time to rethink, `cancel` it immediately to free the Slot, inspect the already-captured findings with `show` and `activity`, and submit a clean follow-up Task with `--source-task-id`. A new Harness-backed Task always starts a fresh Session; append never restores another Task's Session. Vocabulary and rules are owned by [Worker protocol — Live Harness Control](../architecture/worker-protocol.md#live-harness-control) and [Harness integration — Interactive execution](../architecture/harness-integration.md#interactive-execution).
 
 ## Read Progress, Result, and Activity
 

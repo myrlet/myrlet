@@ -58,10 +58,6 @@ impl RuntimeCore {
                 tailer.absorb_accepted(&record.events_path());
                 entry.seed_activity(ActivityTracker::new(tailer, record.events_path()));
             }
-            if let Some(deadline) = record.interactive_wait_deadline_ms {
-                // A persisted wait keeps its original deadline across the restart.
-                self.arm_wait_expiry(record.task_id.clone(), deadline);
-            }
             let Some(execution_ref) = record.execution_ref.clone() else {
                 // Registered without a durable execution identity. A start failure already
                 // converges through the Finish path, and a pending Finish needs no probe.
@@ -198,8 +194,6 @@ impl RuntimeCore {
 /// cancel is confirmed without losing its reason.
 pub(super) fn settle_observed_gone(record: &mut LocalTaskRecord) {
     record.group_observed_gone = true;
-    // No execution is left to wait on.
-    record.interactive_wait_deadline_ms = None;
     // Handling has ended whether or not anyone asked for it: an operator may have killed the
     // group by hand and no exit handler will ever report it for this process.
     record.mark_finish_pending_at(crate::now_ms());

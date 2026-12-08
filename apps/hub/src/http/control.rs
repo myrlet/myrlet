@@ -1,5 +1,5 @@
-//! `POST` / `GET /v1/tasks/{id}/control`: relay one live control request or status read to
-//! the claiming Worker (`hub-api.md#live-task-control`).
+//! `POST /v1/tasks/{id}/control`: relay one live append request to the claiming Worker
+//! (`hub-api.md#live-task-control`).
 //!
 //! Authorization and request shape keep their ordinary HTTP errors; every condition after
 //! that is a `200 TaskControlReply`. Nothing is persisted: no event, Task column or
@@ -11,20 +11,18 @@ use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use myrlet_protocol::{
-    ControlAnswer, ControlOperation, ControlOutcome, ControlReason, ControlRequestError,
-    ExecutorKind, TaskControlPayload, TaskControlReply, TaskControlRequest, TaskReadResponse,
-    TaskStatus, WorkerId, WorkerWireKind,
+    ControlAnswer, ControlOutcome, ControlReason, ControlRequestError, ExecutorKind,
+    TaskControlPayload, TaskControlReply, TaskControlRequest, TaskStatus, WorkerId, WorkerWireKind,
 };
 use myrlet_store::commands::ControlTarget;
 
-use crate::auth::authenticate;
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
 use crate::http::{coordination_credential, ids, read_bounded_json, run_bounded};
 use crate::state::{now_ms, HubState};
 use crate::ws::{encode_hub_frame, new_message_id};
 
-/// `POST /v1/tasks/{id}/control`: Pause, Resume or Append Message (Task write authority).
+/// `POST /v1/tasks/{id}/control`: Append Message (Task write authority).
 pub async fn task_control(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -46,49 +44,11 @@ pub async fn task_control(
     .await
 }
 
-/// `GET /v1/tasks/{id}/control`: the live status read (full Task read visibility).
-pub async fn task_control_status(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    Path(task_id): Path<String>,
-) -> Result<Response, ApiError> {
-    let caller = authenticate(&state, &headers).await?;
-    let task_id = ids::task_id(task_id)?;
-    run_bounded(state.clone(), async move {
-        let record = if caller.is_global() {
-            state.store.get_task(task_id.clone()).await?
-        } else {
-            let worker_id = caller.worker_scope()?;
-            match state
-                .store
-                .worker_task_read(worker_id, task_id.clone())
-                .await?
-            {
-                Some(TaskReadResponse::Full { task, .. }) => task,
-                _ => return Err(ApiError::not_found()),
-            }
-        };
-        let payload = TaskControlPayload {
-            task_id,
-            request_id: format!("hub_{}", uuid::Uuid::new_v4().simple()),
-            operation: ControlOperation::Status,
-            message: None,
-            delivery: None,
-        };
-        let target = ControlTarget::from(&record);
-        Ok(Json(answer(&state, &target, payload).await).into_response())
-    })
-    .await
-}
-
 /// A malformed control request is `400 InvalidInput`, naming the offending field.
 fn invalid_request(error: ControlRequestError) -> ApiError {
     let field = match error {
         ControlRequestError::RequestId => "requestId",
-        ControlRequestError::StatusIsRead | ControlRequestError::UnexpectedField(_) => "operation",
-        ControlRequestError::BlankMessage
-        | ControlRequestError::MissingMessage
-        | ControlRequestError::MessageTooLarge => "message",
+        ControlRequestError::BlankMessage | ControlRequestError::MessageTooLarge => "message",
     };
     ApiError::invalid_field(
         field,

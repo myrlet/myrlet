@@ -3,20 +3,17 @@
 
 use std::time::Duration;
 
-use myrlet_protocol::{AppendDelivery, ControlOutcome, ControlReason, INTERACTIVE_WAIT_LIMIT_MS};
+use myrlet_protocol::{AppendDelivery, ControlOutcome, ControlReason};
 
 use super::{
-    Action, Call, Command, Machine, Pause, Purpose, Timer, CLOSE_GRACE, MAX_HELD_MESSAGES,
-    SETTLE_RECHECK,
+    Action, Call, Command, Machine, Purpose, Timer, CLOSE_GRACE, MAX_HELD_MESSAGES, SETTLE_RECHECK,
 };
 
 impl Machine {
     /// Issue a prompt that starts a new turn.
     pub(super) fn begin_turn(&mut self, purpose: Purpose, text: String) {
-        if !matches!(purpose, Purpose::Resume { .. }) {
-            self.turn_active = true;
-            self.turn_ready = !self.profile.turn_id_required;
-        }
+        self.turn_active = true;
+        self.turn_ready = !self.profile.turn_id_required;
         self.issue(purpose, Command::Prompt(text));
     }
 
@@ -38,9 +35,6 @@ impl Machine {
         if !self.started || self.closing || self.ended || self.turn_active {
             return;
         }
-        if self.pause != Pause::None {
-            return;
-        }
         let busy = self
             .inflight
             .values()
@@ -55,11 +49,6 @@ impl Machine {
         } else {
             self.start_closing();
         }
-    }
-
-    /// The deadline of a Pause sent now.
-    pub(super) fn pause_deadline(&self) -> i64 {
-        self.now_ms.saturating_add(INTERACTIVE_WAIT_LIMIT_MS)
     }
 
     /// Hold an accepted follow-up for a later turn.

@@ -1,4 +1,4 @@
-//! Parser for the live control commands: `pause`, `resume`, `append`, `control`.
+//! Parser for the live `append` command.
 
 use myrlet_protocol::{
     valid_control_request_id, AppendDelivery, ControlOperation, TaskControlRequest,
@@ -8,31 +8,15 @@ use crate::CliError;
 
 use super::{flagsets, take_target, task_target, usage, RawArgs, Scanner, TasksCommand};
 
-/// `control <task-id>`: the live status read.
-pub(super) fn parse_status(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
-    let target = take_target(scanner, "control requires a bare <task-id>")?;
-    let id = task_target(&target)?;
-    RawArgs::parse(scanner, "control", &[])?.finish("control")?;
-    Ok(TasksCommand::Control { id, request: None })
-}
-
-/// `pause|resume|append <task-id>`: one live control request.
+/// `append <task-id>`: one live append request.
 ///
 /// `--request-id` defaults to a fresh ID; repeating an ambiguous request with the same ID is
 /// safe because the Worker answers a repeated ID instead of applying it twice.
-pub(super) fn parse(
-    scanner: &mut Scanner,
-    name: &str,
-    operation: ControlOperation,
-) -> Result<TasksCommand, CliError> {
-    let flags = match operation {
-        ControlOperation::Resume => flagsets::RESUME,
-        ControlOperation::Append => flagsets::APPEND,
-        _ => flagsets::PAUSE,
-    };
-    let target = take_target(scanner, &format!("{name} requires a bare <task-id>"))?;
+pub(super) fn parse(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
+    let name = "append";
+    let target = take_target(scanner, "append requires a bare <task-id>")?;
     let id = task_target(&target)?;
-    let mut raw = RawArgs::parse(scanner, name, flags)?;
+    let mut raw = RawArgs::parse(scanner, name, flagsets::APPEND)?;
     let request_id = match raw.single("--request-id")? {
         Some(request_id) if !valid_control_request_id(&request_id) => {
             return Err(usage(
@@ -42,30 +26,21 @@ pub(super) fn parse(
         Some(request_id) => request_id,
         None => format!("cli_{}", uuid::Uuid::new_v4().simple()),
     };
-    let message = match operation {
-        ControlOperation::Append => Some(raw.required("--message")?),
-        ControlOperation::Resume => raw.single("--message")?,
-        _ => None,
-    };
-    let delivery = (operation == ControlOperation::Append).then(|| {
-        if raw.flag("--steer") {
-            AppendDelivery::Steer
-        } else {
-            AppendDelivery::FollowUp
-        }
+    let message = raw.required("--message")?;
+    let delivery = Some(if raw.flag("--steer") {
+        AppendDelivery::Steer
+    } else {
+        AppendDelivery::FollowUp
     });
     raw.finish(name)?;
     let request = TaskControlRequest {
         request_id,
-        operation,
+        operation: ControlOperation::Append,
         message,
         delivery,
     };
     request
         .validate()
         .map_err(|error| usage(format!("{name}: {error}")))?;
-    Ok(TasksCommand::Control {
-        id,
-        request: Some(request),
-    })
+    Ok(TasksCommand::Append { id, request })
 }

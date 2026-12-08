@@ -207,11 +207,10 @@ pub enum TasksCommand {
         id: String,
         idempotency_key: Option<String>,
     },
-    /// Live control of a dispatched Task: Pause, Resume or Append Message when `request` is
-    /// present, otherwise the live status read.
-    Control {
+    /// Live append of one message to a dispatched Task.
+    Append {
         id: String,
-        request: Option<myrlet_protocol::TaskControlRequest>,
+        request: myrlet_protocol::TaskControlRequest,
     },
 }
 

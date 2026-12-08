@@ -1,6 +1,6 @@
 //! Codex App Server (`codex app-server`, stdio JSON-RPC 2.0). Method and field names are
 //! the 0.172.0 generated schema's: `initialize`/`initialized`, `thread/start`,
-//! `turn/start|steer|interrupt`, and the `turn/started`/`turn/completed` notifications.
+//! `turn/start|steer`, and the `turn/started`/`turn/completed` notifications.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -69,10 +69,6 @@ impl CodexCodec {
             Command::Steer(message) => (
                 "turn/steer",
                 json!({"threadId": thread, "expectedTurnId": self.turn_id.clone()?, "input": input(message)}),
-            ),
-            Command::Interrupt => (
-                "turn/interrupt",
-                json!({"threadId": thread, "turnId": self.turn_id.clone()?}),
             ),
             Command::FollowUp(_) | Command::ClearQueue => return None,
         };
@@ -200,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn turns_are_started_steered_and_interrupted_on_the_active_turn() {
+    fn turns_are_started_and_steered_on_the_active_turn() {
         let mut codec = opened();
         let start: Value =
             serde_json::from_slice(&codec.encode(1, &Command::Prompt("go".into())).unwrap())
@@ -211,7 +207,7 @@ mod tests {
             json!({"threadId":"th1","input":[{"type":"text","text":"go"}]})
         );
         assert!(
-            codec.encode(2, &Command::Interrupt).is_none(),
+            codec.encode(2, &Command::Steer("s".into())).is_none(),
             "no turn id yet"
         );
         let id = start["id"].as_i64().unwrap();
@@ -234,12 +230,6 @@ mod tests {
         let steer: Value =
             serde_json::from_slice(&codec.encode(3, &Command::Steer("s".into())).unwrap()).unwrap();
         assert_eq!(steer["params"]["expectedTurnId"], "tu1");
-        let interrupt: Value =
-            serde_json::from_slice(&codec.encode(4, &Command::Interrupt).unwrap()).unwrap();
-        assert_eq!(
-            interrupt["params"],
-            json!({"threadId":"th1","turnId":"tu1"})
-        );
     }
 
     #[test]

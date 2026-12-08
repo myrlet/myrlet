@@ -214,10 +214,6 @@ pub struct LocalTaskRecord {
     /// When the Worker observed local handling end (exit, group gone, or start failure),
     /// persisted so the run record's `endedAtMs` never reflects a later upload attempt.
     pub ended_at_ms: Option<i64>,
-    /// Worker-clock deadline of the active bounded interactive wait (paused), persisted
-    /// before the wait is exposed. A restart or Hub reconnect never extends it.
-    #[serde(default)]
-    pub interactive_wait_deadline_ms: Option<i64>,
 }
 
 impl LocalTaskRecord {
@@ -254,7 +250,6 @@ impl LocalTaskRecord {
             archived_at_ms: None,
             started_at_ms: None,
             ended_at_ms: None,
-            interactive_wait_deadline_ms: None,
         }
     }
 

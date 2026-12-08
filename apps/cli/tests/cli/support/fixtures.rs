@@ -170,7 +170,7 @@ pub(crate) fn temp_json(name: &str, contents: &str) -> tempfile::NamedTempFile {
     file
 }
 
-/// One `TaskControlReply` carrying a paused live state.
+/// One `TaskControlReply` for a live append.
 pub(crate) fn control_reply(
     task_id: &str,
     request_id: &str,
@@ -183,11 +183,6 @@ pub(crate) fn control_reply(
         "requestId": request_id,
         "operation": operation,
         "outcome": outcome,
-        "state": {
-            "capabilities": { "pause": true, "resume": true, "steer": false, "followUp": true, "pauseStopsTools": true },
-            "condition": "paused", "turnActive": false, "waitDeadlineMs": 2_000_000, "waitRemainingMs": 90_000,
-            "queuedMessages": 0, "heldMessages": 1
-        }
     });
     if let Some(reason) = reason {
         reply["reason"] = json!(reason);

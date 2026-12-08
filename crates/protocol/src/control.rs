@@ -1,5 +1,5 @@
-//! Live Harness control: the one shared request/reply envelope relayed Client → Hub →
-//! Worker → Adapter (`worker-protocol.md#live-harness-control`).
+//! Live Harness append control: the one shared request/reply envelope relayed
+//! Client → Hub → Worker → Adapter (`worker-protocol.md#live-harness-control`).
 //!
 //! Nothing here is persisted by the Hub. A control request is correlated end to end by its
 //! Client-chosen `requestId`; the Hub keeps the waiting reply only in memory and the Worker
@@ -13,43 +13,33 @@ use crate::id::TaskId;
 /// Maximum length of a Client-chosen control `requestId`.
 pub const MAX_CONTROL_REQUEST_ID_LEN: usize = 64;
 
-/// Maximum UTF-8 length of an appended or resume message (64 KiB, the Task prompt bound).
+/// Maximum UTF-8 length of an appended message (64 KiB, the Task prompt bound).
 pub const MAX_CONTROL_MESSAGE_BYTES: usize = 64 * 1024;
 
 /// How long the Hub waits for the claiming Worker's `task.control_result` before answering
 /// the Client `uncertain`.
 pub const CONTROL_REPLY_TIMEOUT_MS: u64 = 15_000;
 
-/// Upper bound on any Worker-side wait for a native response or interrupt confirmation
-/// while answering one control request. Strictly below [`CONTROL_REPLY_TIMEOUT_MS`], so the
-/// Worker's more precise answer reaches the Client before the Hub gives up.
+/// Upper bound on any Worker-side wait for a native response while answering one control
+/// request. Strictly below [`CONTROL_REPLY_TIMEOUT_MS`], so the Worker's more precise answer
+/// reaches the Client before the Hub gives up.
 pub const NATIVE_CONTROL_BOUND_MS: u64 = 10_000;
-
-/// Fixed maximum continuous paused interval for a dispatched Harness Task (30 min; see
-/// `storage.md#fixed-constants`). It starts when the Pause is sent to the Harness.
-pub const INTERACTIVE_WAIT_LIMIT_MS: i64 = 30 * 60 * 1000;
 
 /// Maximum outstanding control requests the Hub relays to one Worker at a time; at most one
 /// per Task.
 pub const MAX_PENDING_CONTROLS_PER_WORKER: usize = 16;
 
-/// The live operations. `status` is a read and is only issued by the Hub for
-/// `GET /v1/tasks/{id}/control`; the Client POST accepts the other three.
+/// The one live operation: append a message to the active execution. Pause, resume, and the
+/// live status read are not part of the `0.1.0` contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ControlOperation {
-    Status,
-    Pause,
-    Resume,
     Append,
 }
 
 impl ControlOperation {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Status => "status",
-            Self::Pause => "pause",
-            Self::Resume => "resume",
             Self::Append => "append",
         }
     }
@@ -58,7 +48,7 @@ impl ControlOperation {
 /// How an appended message reaches the Harness.
 ///
 /// `steer` asks for native active-turn steering; `followUp` queues the message to run after
-/// the current turn (or on Resume while paused). Neither claims the Harness consumed it.
+/// the current turn. Neither claims the Harness consumed it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AppendDelivery {
@@ -103,24 +93,14 @@ pub enum ControlReason {
     NotSupported,
     /// Final handling started; only cancellation is accepted.
     Closing,
-    AlreadyPaused,
-    NotPaused,
-    /// A Pause was sent and its interruption is not confirmed yet.
-    PausePending,
     NoActiveTurn,
     /// Accepted caveat: the message is held by the Worker (not yet handed to the Harness) and
     /// is lost if the Worker process restarts.
     HeldByWorker,
-    /// Accepted caveat: Pause stopped the agent turn only; tool child processes may still run.
-    ToolsMayContinue,
-    /// The interrupt was sent but its native confirmation did not arrive within the bound.
-    InterruptUnconfirmed,
     /// The native write or its response could not be observed.
     NativeDeliveryUnknown,
     /// The Harness answered the native request with an error.
     NativeRejected,
-    /// The bounded paused wait has expired.
-    WaitExpired,
     /// The Worker's bounded queue of held messages is full.
     QueueFull,
     /// The Worker did not answer within the Hub's bounded wait.
@@ -135,56 +115,6 @@ pub enum ControlReason {
     RequestIdReused,
 }
 
-/// Operations the live native execution actually offers.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ControlCapabilities {
-    pub pause: bool,
-    pub resume: bool,
-    pub steer: bool,
-    pub follow_up: bool,
-    /// Whether a native interrupt is observed to stop running tool child processes. `false`
-    /// (Codex) means Pause only stops the agent turn; tool children may continue.
-    pub pause_stops_tools: bool,
-}
-
-/// The local execution condition. Not a Task state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ExecutionCondition {
-    /// Handling is running normally (a turn may be active or about to start).
-    Running,
-    /// A Pause was sent and its native interruption is not confirmed yet.
-    Pausing,
-    /// The interruption is confirmed; the Task waits for Resume until the deadline.
-    Paused,
-    /// Final handling started; only cancellation is accepted.
-    Closing,
-}
-
-/// The current live execution condition reported by the Worker. Transient: never persisted
-/// by the Hub.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ExecutionControlState {
-    pub capabilities: ControlCapabilities,
-    pub condition: ExecutionCondition,
-    /// A native turn is currently running.
-    pub turn_active: bool,
-    /// Worker-clock deadline of the bounded paused wait (set from the moment the Pause is
-    /// sent). Persisted by the Worker before this state is exposed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wait_deadline_ms: Option<i64>,
-    /// Milliseconds left until `waitDeadlineMs`, measured by the Worker when it answered,
-    /// so Clients need not compare clocks.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wait_remaining_ms: Option<i64>,
-    /// Messages handed to the Harness's own queue and not yet observed delivered.
-    pub queued_messages: u32,
-    /// Messages held by the Worker for a later turn (lost if the Worker restarts).
-    pub held_messages: u32,
-}
-
 /// `POST /v1/tasks/{id}/control` body (Task write authority).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -193,10 +123,9 @@ pub struct TaskControlRequest {
     /// request with the same ID returns the recorded answer instead of applying twice.
     pub request_id: String,
     pub operation: ControlOperation,
-    /// Required for `append`; optional input of the continuing turn for `resume`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
-    /// `append` only; defaults to `followUp`.
+    /// The message appended to the active execution. Required.
+    pub message: String,
+    /// Defaults to `followUp`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<AppendDelivery>,
 }
@@ -206,16 +135,10 @@ pub struct TaskControlRequest {
 pub enum ControlRequestError {
     #[error("requestId must be 1..=64 characters of [A-Za-z0-9_-]")]
     RequestId,
-    #[error("status is a read; use GET /v1/tasks/{{id}}/control")]
-    StatusIsRead,
     #[error("message must be nonblank")]
     BlankMessage,
-    #[error("append requires a message")]
-    MissingMessage,
     #[error("message exceeds {MAX_CONTROL_MESSAGE_BYTES} bytes")]
     MessageTooLarge,
-    #[error("{0} does not accept this field")]
-    UnexpectedField(&'static str),
 }
 
 /// Whether `id` is a valid Client-chosen control request ID.
@@ -233,29 +156,13 @@ impl TaskControlRequest {
         if !valid_control_request_id(&self.request_id) {
             return Err(ControlRequestError::RequestId);
         }
-        if let Some(message) = &self.message {
-            if message.len() > MAX_CONTROL_MESSAGE_BYTES {
-                return Err(ControlRequestError::MessageTooLarge);
-            }
-            if message.trim().is_empty() {
-                return Err(ControlRequestError::BlankMessage);
-            }
+        if self.message.len() > MAX_CONTROL_MESSAGE_BYTES {
+            return Err(ControlRequestError::MessageTooLarge);
         }
-        match self.operation {
-            ControlOperation::Status => Err(ControlRequestError::StatusIsRead),
-            ControlOperation::Append if self.message.is_none() => {
-                Err(ControlRequestError::MissingMessage)
-            }
-            ControlOperation::Append => Ok(()),
-            ControlOperation::Resume if self.delivery.is_some() => {
-                Err(ControlRequestError::UnexpectedField("resume"))
-            }
-            ControlOperation::Resume => Ok(()),
-            ControlOperation::Pause if self.message.is_some() || self.delivery.is_some() => {
-                Err(ControlRequestError::UnexpectedField("pause"))
-            }
-            ControlOperation::Pause => Ok(()),
+        if self.message.trim().is_empty() {
+            return Err(ControlRequestError::BlankMessage);
         }
+        Ok(())
     }
 
     /// The Hub → Worker payload for this request on `task_id`.
@@ -264,7 +171,7 @@ impl TaskControlRequest {
             task_id,
             request_id: self.request_id,
             operation: self.operation,
-            message: self.message,
+            message: Some(self.message),
             delivery: self.delivery,
         }
     }
@@ -290,22 +197,20 @@ pub struct ControlAnswer {
     pub outcome: ControlOutcome,
     pub delivery: Option<AppendDelivery>,
     pub reason: Option<ControlReason>,
-    pub state: Option<ExecutionControlState>,
 }
 
 impl ControlAnswer {
-    /// An answer with a reason and no live state.
+    /// An answer with a reason and no delivery.
     pub fn bare(outcome: ControlOutcome, reason: ControlReason) -> Self {
         Self {
             outcome,
             delivery: None,
             reason: Some(reason),
-            state: None,
         }
     }
 }
 
-/// `task.control_result` (Worker → Hub) payload, and the `POST`/`GET /v1/tasks/{id}/control`
+/// `task.control_result` (Worker → Hub) payload, and the `POST /v1/tasks/{id}/control`
 /// response body. The Worker sets the envelope `replyTo` to the request frame's
 /// `messageId`; the Hub accepts it only when `replyTo`, `taskId`, `requestId` and
 /// `operation` match its outstanding request.
@@ -321,9 +226,6 @@ pub struct TaskControlReply {
     pub delivery: Option<AppendDelivery>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<ControlReason>,
-    /// The live execution condition after the request, when the Worker could observe it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub state: Option<ExecutionControlState>,
 }
 
 impl TaskControlReply {
@@ -336,7 +238,6 @@ impl TaskControlReply {
             outcome: answer.outcome,
             delivery: answer.delivery,
             reason: answer.reason,
-            state: answer.state,
         }
     }
 }
@@ -345,11 +246,11 @@ impl TaskControlReply {
 mod tests {
     use super::*;
 
-    fn request(operation: ControlOperation) -> TaskControlRequest {
+    fn request() -> TaskControlRequest {
         TaskControlRequest {
             request_id: "req_1".into(),
-            operation,
-            message: None,
+            operation: ControlOperation::Append,
+            message: "continue".into(),
             delivery: None,
         }
     }
@@ -368,22 +269,17 @@ mod tests {
             serde_json::to_value(ControlReason::HeldByWorker).unwrap(),
             "heldByWorker"
         );
-        assert_eq!(
-            serde_json::to_value(ExecutionCondition::Pausing).unwrap(),
-            "pausing"
-        );
         let value = serde_json::to_value(TaskControlRequest {
-            message: Some("hi".into()),
             delivery: Some(AppendDelivery::Steer),
-            ..request(ControlOperation::Append)
+            ..request()
         })
         .unwrap();
         assert_eq!(
             value,
-            serde_json::json!({"requestId":"req_1","operation":"append","message":"hi","delivery":"steer"})
+            serde_json::json!({"requestId":"req_1","operation":"append","message":"continue","delivery":"steer"})
         );
         assert!(serde_json::from_str::<TaskControlRequest>(
-            r#"{"requestId":"r","operation":"pause","extra":1}"#
+            r#"{"requestId":"r","operation":"append","message":"x","extra":1}"#
         )
         .is_err());
         assert!(serde_json::from_str::<ControlReason>(r#""somethingElse""#).is_err());
@@ -391,42 +287,30 @@ mod tests {
 
     #[test]
     fn validation_rejects_malformed_requests() {
-        assert!(request(ControlOperation::Pause).validate().is_ok());
-        assert!(request(ControlOperation::Resume).validate().is_ok());
-        assert_eq!(
-            request(ControlOperation::Status).validate(),
-            Err(ControlRequestError::StatusIsRead)
-        );
-        assert_eq!(
-            request(ControlOperation::Append).validate(),
-            Err(ControlRequestError::MissingMessage)
-        );
-        let mut blank = request(ControlOperation::Resume);
-        blank.message = Some("  \n".into());
+        assert!(request().validate().is_ok());
+        let mut blank = request();
+        blank.message = "  \n".into();
         assert_eq!(blank.validate(), Err(ControlRequestError::BlankMessage));
-        let mut bad = request(ControlOperation::Pause);
+        let mut bad = request();
         bad.request_id = "has space".into();
         assert_eq!(bad.validate(), Err(ControlRequestError::RequestId));
         bad.request_id = "x".repeat(65);
         assert_eq!(bad.validate(), Err(ControlRequestError::RequestId));
-        let mut pause = request(ControlOperation::Pause);
-        pause.message = Some("no".into());
-        assert!(pause.validate().is_err());
-        let mut big = request(ControlOperation::Append);
-        big.message = Some("x".repeat(MAX_CONTROL_MESSAGE_BYTES + 1));
+        let mut big = request();
+        big.message = "x".repeat(MAX_CONTROL_MESSAGE_BYTES + 1);
         assert_eq!(big.validate(), Err(ControlRequestError::MessageTooLarge));
     }
 
     #[test]
     fn reply_binds_the_answer_and_omits_absent_fields() {
-        let payload = request(ControlOperation::Pause).into_payload(TaskId::new("task_1"));
+        let payload = request().into_payload(TaskId::new("task_1"));
         let reply = TaskControlReply::answering(
             &payload,
             ControlAnswer::bare(ControlOutcome::Unavailable, ControlReason::WorkerOffline),
         );
         assert_eq!(
             serde_json::to_value(&reply).unwrap(),
-            serde_json::json!({"taskId":"task_1","requestId":"req_1","operation":"pause","outcome":"unavailable","reason":"workerOffline"})
+            serde_json::json!({"taskId":"task_1","requestId":"req_1","operation":"append","outcome":"unavailable","reason":"workerOffline"})
         );
     }
 

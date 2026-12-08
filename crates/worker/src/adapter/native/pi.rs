@@ -33,7 +33,6 @@ impl PiCodec {
             Command::FollowUp(message) => {
                 json!({"id": id, "type": "follow_up", "message": message})
             }
-            Command::Interrupt => json!({"id": id, "type": "abort"}),
             Command::ClearQueue => json!({"id": id, "type": "clear_queue"}),
         };
         self.pending.insert(id, op);
@@ -116,8 +115,6 @@ mod tests {
             value,
             json!({"id":"myrlet-3","type":"prompt","message":"hi\nthere"})
         );
-        let abort: Value = serde_json::from_slice(&codec.encode(4, &Command::Interrupt)).unwrap();
-        assert_eq!(abort, json!({"id":"myrlet-4","type":"abort"}));
         let follow: Value =
             serde_json::from_slice(&codec.encode(5, &Command::FollowUp("x".into()))).unwrap();
         assert_eq!(follow["type"], "follow_up");

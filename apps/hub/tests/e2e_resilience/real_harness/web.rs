@@ -1,11 +1,7 @@
-//! The Web UI's Live control path against a real Harness: log in with the Web Admin Token
-//! exactly as the login form does, then drive the same `GET`/`POST /v1/tasks/{id}/control`
-//! requests `apps/web/src/api/client.ts` sends, with the HttpOnly cookie and same-origin
-//! `Origin`. `MYRLET_REAL_HOLD=1` additionally keeps the Task paused-capable and the Hub up
-//! (writing `web.json` with the URL and token, mode 0600) until a `release` file appears in
-//! the kept directory, so a browser can be pointed at it.
-
-use std::time::Duration;
+//! Web observation against a real Harness: log in with the Web Admin Token exactly as the
+//! login form does, observe Task detail without a live-control panel, and confirm the
+//! removed `GET /v1/tasks/{id}/control` read no longer exists. Append remains an ordinary
+//! CLI/Hub operation; the Web detail page neither polls nor mutates it.
 
 use serde_json::{json, Value};
 
@@ -57,18 +53,31 @@ impl WebSession {
         }
     }
 
-    async fn status(&self, id: &str) -> Value {
+    /// The read-only Task detail observation the Web UI performs.
+    async fn task(&self, id: &str) -> Value {
         let reply = self
             .client
+            .get(format!("{}/v1/tasks/{id}", self.origin))
+            .header("Cookie", &self.cookie)
+            .send()
+            .await
+            .expect("task detail");
+        reply.json().await.expect("task detail json")
+    }
+
+    /// The removed live-status read: it must not be a route.
+    async fn control_get(&self, id: &str) -> u16 {
+        self.client
             .get(format!("{}/v1/tasks/{id}/control", self.origin))
             .header("Cookie", &self.cookie)
             .send()
             .await
-            .expect("status");
-        reply.json().await.expect("status json")
+            .expect("control GET")
+            .status()
+            .as_u16()
     }
 
-    async fn send(&self, id: &str, request: Value) -> Value {
+    async fn append(&self, id: &str, request: Value) -> Value {
         let reply = self
             .client
             .post(format!("{}/v1/tasks/{id}/control", self.origin))
@@ -77,19 +86,18 @@ impl WebSession {
             .json(&request)
             .send()
             .await
-            .expect("control");
+            .expect("append");
         let status = reply.status();
         let body: Value = reply.json().await.unwrap_or(Value::Null);
         eprintln!(
-            "[evidence] web POST {} -> {status} {}",
-            request["operation"],
+            "[evidence] web POST append -> {status} {}",
             super::env::short(&body)
         );
         body
     }
 }
 
-async fn web_live_control(kind: &'static str) {
+async fn web_detail_observation(kind: &'static str) {
     let mut env = RealEnv::start(kind, 1).await;
     // The initial Web Admin Token needs Local Root (UID 0); like the seeded Admin CLI
     // credential, provision a verifier while the Hub is stopped, then rotate it over the
@@ -110,98 +118,45 @@ async fn web_live_control(kind: &'static str) {
         .as_str()
         .expect("web token")
         .to_owned();
-    let id = env.submit("Web control", TICKS, &["--timeout-seconds", TIMEOUT]);
+    let id = env.submit("Web observation", TICKS, &["--timeout-seconds", TIMEOUT]);
     env.wait_file_lines(&id, "ticks.txt", 2, LONG);
     let web = WebSession::login(&env, &token).await;
 
-    if std::env::var_os("MYRLET_REAL_HOLD").is_some() {
-        let info = json!({ "hubUrl": env.hub_url, "taskId": id, "token": token });
-        let path = env.dir.path().join("web.json");
-        std::fs::write(&path, info.to_string()).expect("web.json");
-        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))
-            .expect("private web.json");
-        eprintln!(
-            "[evidence] {kind}: holding; browser details in {}",
-            path.display()
-        );
-        let release = env.dir.path().join("release");
-        env.wait("browser check released", Duration::from_secs(1_200), || {
-            release.exists().then_some(())
-        });
-        // The browser may have left the Task paused.
-        if web.status(&id).await["state"]["condition"] == "paused" {
-            web.send(
-                &id,
-                json!({"requestId": "web-unhold", "operation": "resume"}),
-            )
-            .await;
-        }
-    }
+    // The detail read carries Task and Delivery facts, never a live-control state.
+    let detail = web.task(&id).await;
+    let task = &detail["task"];
+    assert_eq!(task["status"], "dispatched", "detail: {detail}");
+    assert!(
+        task.get("control").is_none(),
+        "Task detail has no live-control state"
+    );
+    eprintln!(
+        "[evidence] {kind}: web detail observation: status {} activityCount {}",
+        task["status"], task["activityCount"]
+    );
 
-    if env.status(&id) != "dispatched" {
-        // The browser already drove the Task to its end.
-        let after = web.status(&id).await;
-        eprintln!(
-            "[evidence] {kind}: Task ended during the browser check; status {}",
-            super::env::short(&after)
-        );
-        settled_task_evidence(&env, &id).await;
-        return;
-    }
-    let running = web.status(&id).await;
-    eprintln!(
-        "[evidence] {kind}: web status read: {}",
-        super::env::short(&running["state"])
-    );
-    assert_eq!(running["outcome"], "accepted", "status: {running}");
-    assert_eq!(running["operation"], "status");
-    let pause = web
-        .send(
-            &id,
-            json!({"requestId": "web-pause-1", "operation": "pause"}),
-        )
-        .await;
-    assert_eq!(pause["outcome"], "accepted", "pause: {pause}");
-    assert_eq!(web.status(&id).await["state"]["condition"], "paused");
-    let append = web
-        .send(
-            &id,
-            json!({"requestId": "web-append-1", "operation": "append",
-                   "message": "Stop counting. Reply with only the word WEB-OK.", "delivery": "followUp"}),
-        )
-        .await;
+    // The read-only status route is gone; the Web UI cannot poll it.
+    assert_eq!(web.control_get(&id).await, 405);
+
+    // Append is still an ordinary Hub operation with request-ID dedupe, not a Web control UI.
+    let request = json!({
+        "requestId": "web-append-1", "operation": "append",
+        "message": "Also include WEB-OK in your final reply.", "delivery": "followUp"
+    });
+    let append = web.append(&id, request.clone()).await;
+    assert_eq!(append["outcome"], "accepted", "append: {append}");
+    let retry = web.append(&id, request).await;
     assert_eq!(
-        (&append["outcome"], &append["reason"]),
-        (&json!("accepted"), &json!("heldByWorker"))
+        (retry["outcome"].clone(), retry["reason"].clone()),
+        (append["outcome"].clone(), append["reason"].clone()),
+        "a repeated request ID is answered, not applied twice"
     );
-    let retry = web
-        .send(
-            &id,
-            json!({"requestId": "web-append-1", "operation": "append",
-                   "message": "Stop counting. Reply with only the word WEB-OK.", "delivery": "followUp"}),
-        )
-        .await;
-    assert_eq!(
-        retry["state"]["heldMessages"], 1,
-        "a Retry is answered, not applied twice"
-    );
-    let resume = web
-        .send(
-            &id,
-            json!({"requestId": "web-resume-1", "operation": "resume"}),
-        )
-        .await;
-    assert_eq!(resume["outcome"], "accepted", "resume: {resume}");
-    env.wait_finished(&id, LONG);
-    let after = web.status(&id).await;
-    eprintln!(
-        "[evidence] {kind}: web status after Finish: {}",
-        super::env::short(&after)
-    );
-    assert_eq!(
-        (&after["outcome"], &after["reason"]),
-        (&json!("rejected"), &json!("taskNotDispatched"))
-    );
+
+    env.control(&["cancel", &id]);
+    env.wait("Task terminal", LONG, || {
+        matches!(env.status(&id).as_str(), "cancelled" | "finished").then_some(())
+    });
+    assert_eq!(web.control_get(&id).await, 405);
     settled_task_evidence(&env, &id).await;
 }
-per_harness!(web_live_control);
+per_harness!(web_detail_observation);

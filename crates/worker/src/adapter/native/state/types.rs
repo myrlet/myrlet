@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use myrlet_protocol::{ControlAnswer, ControlCapabilities, ControlReason};
+use myrlet_protocol::ControlAnswer;
 
 /// A native operation issued by the machine.
 pub type Op = u64;
@@ -16,7 +16,6 @@ pub enum Command {
     Prompt(String),
     Steer(String),
     FollowUp(String),
-    Interrupt,
     /// Remove natively queued messages and return their texts (Pi).
     ClearQueue,
 }
@@ -24,7 +23,6 @@ pub enum Command {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Timer {
     Response(Op),
-    PauseConfirm(u64),
     CloseGrace,
     SettleRecheck,
 }
@@ -84,15 +82,12 @@ pub enum Written {
 /// The per-Harness behavior the machine needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Profile {
-    pub capabilities: ControlCapabilities,
+    /// Native active-turn steering is supported.
+    pub steer: bool,
     /// Prompts receive a native response (Pi, Codex); Claude user messages do not.
     pub acks_prompt: bool,
     /// Follow-ups go natively while a turn is active (Pi); otherwise the Worker holds them.
     pub native_follow_up: bool,
-    /// Pause withdraws the native queue before interrupting (Pi).
-    pub clear_queue_on_pause: bool,
     /// Interrupt and steer need the native turn id (Codex).
     pub turn_id_required: bool,
-    /// Caveat reason on an accepted Pause (Codex `toolsMayContinue`).
-    pub pause_caveat: Option<ControlReason>,
 }

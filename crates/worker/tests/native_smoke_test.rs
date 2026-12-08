@@ -6,8 +6,8 @@
 //! ```
 //!
 //! Each launches the installed Harness from `PATH` in a temporary Task directory, delivers a
-//! long-running startup prompt, then pauses, appends a follow-up, resumes, and waits for the
-//! settled execution to close.
+//! long-running startup prompt, appends one follow-up message, and waits for the settled
+//! execution to close.
 
 #![cfg(unix)]
 
@@ -27,13 +27,13 @@ mod support;
 const PROMPT: &str =
     "Count from 1 to 300, one number per line, with no other text. Do not use any tools.";
 
-fn control(id: &str, operation: ControlOperation, message: Option<&str>) -> TaskControlPayload {
+fn append(id: &str, message: &str) -> TaskControlPayload {
     TaskControlPayload {
         task_id: TaskId::new("task_smoke"),
         request_id: id.to_owned(),
-        operation,
-        message: message.map(str::to_owned),
-        delivery: (operation == ControlOperation::Append).then_some(AppendDelivery::FollowUp),
+        operation: ControlOperation::Append,
+        message: Some(message.to_owned()),
+        delivery: Some(AppendDelivery::FollowUp),
     }
 }
 
@@ -75,51 +75,22 @@ async fn smoke(kind: HarnessKind) {
         started.elapsed()
     );
 
-    // Let the turn produce output before pausing it.
+    // Let the turn produce output before appending.
     let deadline = Instant::now() + Duration::from_secs(90);
     while events_len(&task_dir) < 4_000 && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     eprintln!(
-        "[{kind:?}] events before pause: {} bytes",
+        "[{kind:?}] events before append: {} bytes",
         events_len(&task_dir)
     );
-    let pause = adapter
-        .control(
-            &execution_ref,
-            &control("smoke-pause", ControlOperation::Pause, None),
-        )
-        .await;
-    eprintln!("[{kind:?}] pause: {pause:?}");
-    let status = adapter
-        .control(
-            &execution_ref,
-            &control("smoke-status", ControlOperation::Status, None),
-        )
-        .await;
-    eprintln!("[{kind:?}] status: {status:?}");
     let append = adapter
         .control(
             &execution_ref,
-            &control(
-                "smoke-append",
-                ControlOperation::Append,
-                Some("Finally reply with only the word DONE."),
-            ),
+            &append("smoke-append", "Finally reply with only the word DONE."),
         )
         .await;
     eprintln!("[{kind:?}] append: {append:?}");
-    let resume = adapter
-        .control(
-            &execution_ref,
-            &control(
-                "smoke-resume",
-                ControlOperation::Resume,
-                Some("Stop counting. Reply with only the word PONG."),
-            ),
-        )
-        .await;
-    eprintln!("[{kind:?}] resume: {resume:?}");
 
     let end = tokio::time::timeout(Duration::from_secs(240), exited.recv())
         .await
@@ -133,10 +104,9 @@ async fn smoke(kind: HarnessKind) {
     let events = std::fs::read_to_string(task_dir.join("events.jsonl")).unwrap_or_default();
     let stderr = std::fs::read_to_string(task_dir.join("stderr.log")).unwrap_or_default();
     eprintln!(
-        "[{kind:?}] events.jsonl {} bytes, {} records; PONG seen: {}; DONE seen: {}; stderr {} bytes",
+        "[{kind:?}] events.jsonl {} bytes, {} records; DONE seen: {}; stderr {} bytes",
         events.len(),
         events.lines().count(),
-        events.contains("PONG"),
         events.contains("DONE"),
         stderr.len()
     );
