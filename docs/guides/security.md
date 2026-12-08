@@ -1,6 +1,6 @@
 # Security Operations
 
-This guide covers the operational controls an operator applies around a Myrlet deployment. The authorization model, credential rules, transport enforcement, and explicit no-sandbox boundary are owned by [Authorization, Worker trust, and security](../architecture/authorization.md). This guide tells you what to do; it does not restate the normative rules.
+By the end of this guide you will have applied the operational controls around a deployment: isolated Workers, separate data roots, protected Admin credentials, verified TLS, safe file permissions, and reviewed trust gates. The authorization model, credential rules, transport enforcement, and explicit no-sandbox boundary are owned by [Authorization, Worker trust, and security](../architecture/authorization.md). This guide tells you what to do; it does not restate the normative rules.
 
 ## Isolate every Worker
 

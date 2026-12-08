@@ -1,14 +1,14 @@
 # 安全运维
 
-本指南涵盖操作者围绕 Myrlet 部署所应用的操作控制。授权模型、凭据规则、传输强制以及明确的非沙箱边界由[授权、Worker 信任与安全](../../architecture/authorization.md)定义。本指南告诉你该做什么；它不再重述规范规则。
+读完本指南，你将为一套部署落实操作控制：隔离每个 Worker、分离数据根、保护 Admin 凭据、验证 TLS、设置安全的文件权限，并审查信任门禁。授权模型、凭据规则、传输强制以及明确的非沙箱边界由[授权、Worker 信任与安全](../../architecture/authorization.md)定义。本指南告诉你该做什么；它不再重述规范规则。
 
 ## 隔离每个 Worker
 
 Myrlet 以一种不受限的模式启动 Harness。Harness 可以访问 Worker 用户能访问的一切，因此：
 
 - 把每个 Worker 运行在专用 VM 或容器中。Myrlet 本身不提供沙箱。
-- 只给 Worker 其 Task 所需的仓库、挂载、网络路由和操作系统凭据。
-- 不要在与其他敏感工作共享主机账户的 Worker 中运行不可信 Task。
+- 只给 Worker 其任务所需的仓库、挂载、网络路由和操作系统凭据。
+- 不要在与其他敏感工作共享主机账户的 Worker 中运行不可信任务。
 
 该边界由[非侵入式 Harness 边界](../../architecture/authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox)定义。
 
@@ -46,7 +46,7 @@ Admin 有三种凭据面，由[授权 — Admin 凭据生命周期](../../archit
 
 - 把它们放在独立的可信操作者环境中。
 - 绝不把它们暴露给 Worker 或 Harness 环境。Worker 不会向 Harness 注入 Admin 凭据。
-- 不要把它们放进 Task prompt、命令、仓库文件、镜像或日志中。
+- 不要把它们放进任务 Prompt、命令、仓库文件、镜像或日志中。
 - `MYRLET_ADMIN_TOKEN` 仍是仅供 CLI 用于非交互场景的可选覆盖；它是普通的可吊销 Admin 凭据，绝不授予 Local Root。
 
 Worker 或 Owner Agent 使用位于 `$MYRLET_HOME/worker/credentials.json` 的 Worker 凭据，并继承 Hub 分配的层级。没有单独的 Agent 凭据。
@@ -68,7 +68,7 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 
 - 把 `MYRLET_HOME` 设置为任何 Git 检出之外的本地文件系统上的绝对路径。
 - 把所有权交给服务账户，并保持目录私有（`0700`）；在需要处，Myrlet 创建的文件为 `0600`。
-- 不要对数据库、凭据、锁、状态目录、`worker.yaml` 或 Task 目录建立符号链接。
+- 不要对数据库、凭据、锁、状态目录、`worker.yaml` 或任务目录建立符号链接。
 - 遇到不安全的路径或模式时，Myrlet 会安全失败，而不是更改操作者文件。请自行修复路径或模式；不要绕过检查。
 - Harness 写入的 `progress.json` 和 `result.md` 应以模式 `0600` 创建；可编辑的 Hub Prompt 会告诉 Harness 如何原子地替换它们。
 
@@ -76,11 +76,11 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 
 ## 把捕获的内容视为敏感数据
 
-Progress、Summary、Activity、工具输入输出和运行记录都是不可信文本，且不会被脱敏。它们遵循 Task 的读取范围（领取的 Worker、Owner、Admin）。Result Markdown 由 Web UI 渲染，原始 HTML 被禁用，且不加载远程图片。
+Progress、Summary、Activity、工具输入输出和运行记录都是不可信文本，且不会被脱敏。它们遵循任务的读取范围（领取的 Worker、Owner、Admin）。Result Markdown 由 Web UI 渲染，原始 HTML 被禁用，且不加载远程图片。
 
-- 不要把凭据或机密放进 Task prompt、Hub 中配置的 Prompt，或你预期会被捕获的 Harness 输出。
+- 不要把凭据或机密放进任务 Prompt、Hub 中配置的 Prompt，或你预期会被捕获的 Harness 输出。
 - 把 Harness Provider 凭据保存在 `MYRLET_HOME` 之外；Myrlet 从不存储或注入它们。
-- 相应地限制 Admin 和 Owner 访问；Owner 和 Admin 可以读取所有 Task 数据，并可能看到被捕获的机密。
+- 相应地限制 Admin 和 Owner 访问；Owner 和 Admin 可以读取所有任务数据，并可能看到被捕获的机密。
 
 ## 轮换与吊销凭据
 

@@ -1,8 +1,10 @@
 # Harness Setup
 
-**Optional operational guidance, not part of the Worker Core contract.** Myrlet does not install, configure, update, or authenticate a Harness. The user and their Agent decide which executable to use and how it is obtained.
+**Optional operational guidance, not part of the Worker Core contract.**
 
-Use this checklist when you want a Harness to be available to a Worker. The adapter contract and launch behavior are owned by [Harness integration](../architecture/harness-integration.md); the `worker.yaml` field shape by [`worker.yaml`](../architecture/storage.md#workeryaml).
+By the end of this checklist, the Worker can launch the Harness you choose, `worker check-config` passes, and one real invocation has produced a response. Myrlet does not install, configure, update, or authenticate a Harness; you and your Agent decide which executable to use and how it is obtained.
+
+The adapter contract and launch behavior are owned by [Harness integration](../architecture/harness-integration.md); the `worker.yaml` field shape by [`worker.yaml`](../architecture/storage.md#workeryaml).
 
 ## What the Worker needs
 

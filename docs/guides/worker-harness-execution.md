@@ -2,7 +2,7 @@
 
 **Audience:** the Harness process that executes a claimed Task. The Owner Agent that submits, observes, steers, and coordinates Tasks has a separate guide: [Owner Agent Guide](agent-integration.md).
 
-This guide covers the execution-side workflow: bootstrap from the captured Context, work within the three scoped Prompts, report Progress, and deliver a Result, Artifacts, and Links. It is guidance, not a contract. The instructions that govern a particular Task arrive in its captured Prompts and startup prompt; exact semantics live in [Harness integration](../architecture/harness-integration.md), [Scoped Prompts and Context](../architecture/context.md), and the other authoritative references at the end. Do not fetch this site at runtime to discover mandatory behavior.
+By the end of this guide you will have bootstrapped from the captured Context, understood the three scoped Prompts, kept continuity through explicit relationships and Deliverables, and reported Progress, Result, Artifacts, Links, and completion. It is guidance, not a contract. The instructions that govern a particular Task arrive in its captured Prompts and startup prompt; exact semantics live in [Harness integration](../architecture/harness-integration.md), [Scoped Prompts and Context](../architecture/context.md), and the other authoritative references at the end. Do not fetch this site at runtime to discover mandatory behavior.
 
 ## Not the Owner Agent
 

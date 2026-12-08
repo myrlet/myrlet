@@ -1,8 +1,10 @@
 # Harness 设置
 
-**可选的操作指导，不属于 Worker Core 契约。** Myrlet 不安装、配置、更新或认证 Harness。用户及其 Agent 决定使用哪个可执行文件以及如何获取它。
+**可选的操作指导，不属于 Worker Core 契约。**
 
-当你希望某个 Harness 可供 Worker 使用时，请使用本清单。适配器契约和启动行为由 [Harness 集成](../../architecture/harness-integration.md)定义；`worker.yaml` 字段结构由 [`worker.yaml`](../../architecture/storage.md#workeryaml)定义。
+完成本清单后，Worker 能启动你选择的 Harness，`worker check-config` 通过，并且一次真实调用已经产生响应。Myrlet 不安装、配置、更新或认证 Harness；使用哪个可执行文件以及如何获取它，由你和你的 Agent 决定。
+
+适配器契约和启动行为由 [Harness 集成](../../architecture/harness-integration.md)定义；`worker.yaml` 字段结构由 [`worker.yaml`](../../architecture/storage.md#workeryaml)定义。
 
 ## Worker 需要什么
 
@@ -15,7 +17,7 @@
 
 只配置你打算使用的 Harness 类型。Worker 可以暴露受支持 Executor 类型的任意非空子集。第一个配置的 Executor 是默认值。
 
-Executor 还可以声明 `models`：一个参考性的原生 CLI 模型字符串列表，Task 提交者可以从中选择。该列表由操作者维护；Myrlet 从不探测、安装或验证它，未提供或为空时使用 Harness 默认值，Task 仍可请求任意值。参见 [`worker.yaml`](../../architecture/storage.md#workeryaml)。
+Executor 还可以声明 `models`：一个参考性的原生 CLI 模型字符串列表，任务提交者可以从中选择。该列表由操作者维护；Myrlet 从不探测、安装或验证它，未提供或为空时使用 Harness 默认值，任务仍可请求任意值。参见 [`worker.yaml`](../../architecture/storage.md#workeryaml)。
 
 示例 `worker.yaml`：
 
@@ -38,7 +40,7 @@ executors:
 
 Worker 启动 Harness 后，Harness 只通过 Worker 控制套接字上的执行本地 `myrlet` CLI 与 Myrlet 通信。它从不接收 Hub 凭据，也从不直接与 Hub 通信。
 
-开始时运行一次 `myrlet context <task-id>`，之后所有报告都使用同一个 Task ID。强制的引导流程、三个作用域 Prompt、Progress 与 Result 报告、Deliverable 以及连续性规则由 [Worker Harness 执行（英文）](../worker-harness-execution.md)介绍；确切契约由 [Harness 集成](../../architecture/harness-integration.md)定义。
+开始时运行一次 `myrlet context <task-id>`，之后所有报告都使用同一个任务 ID。强制的引导流程、三个作用域 Prompt、Progress 与 Result 报告、Deliverable 以及连续性规则由 [Worker Harness 执行（英文）](../worker-harness-execution.md)介绍；具体契约由 [Harness 集成](../../architecture/harness-integration.md)定义。
 
 ## 在 Worker 环境中运行
 
