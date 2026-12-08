@@ -5,6 +5,16 @@
   const results = document.getElementById('search-results');
   if (!dialog || !openBtn || !input || !results) return;
 
+  // The builder injects the active locale's copy; keep English as the fallback
+  // so search.js still works if it is opened outside a generated page.
+  const defaultStrings = {
+    loading: 'Loading index…',
+    empty: 'Type to search the guides and their commands.',
+    noMatchesTemplate: 'No matches for “{query}”.',
+  };
+  const strings = Object.assign({}, defaultStrings, window.__MYRLET_DOCS_I18N__ || {});
+  const noMatches = (query) => strings.noMatchesTemplate.replace('{query}', query);
+
   const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
   const shortcut = isMac ? '⌘K' : 'Ctrl K';
   const shortcutKbd = openBtn.querySelector('.search-kbd');
@@ -109,7 +119,7 @@
 
   function render(query) {
     if (!pages) {
-      results.innerHTML = '<div class="search-empty">Loading index…</div>';
+      results.innerHTML = `<div class="search-empty">${escapeHtml(strings.loading)}</div>`;
       return;
     }
 
@@ -119,13 +129,13 @@
 
     if (query.trim().length === 0) {
       input.removeAttribute('aria-activedescendant');
-      results.innerHTML = '<div class="search-empty">Type to search the guides and their commands.</div>';
+      results.innerHTML = `<div class="search-empty">${escapeHtml(strings.empty)}</div>`;
       return;
     }
 
     if (current.length === 0) {
       input.removeAttribute('aria-activedescendant');
-      results.innerHTML = `<div class="search-empty">No matches for “${escapeHtml(query.trim())}”.</div>`;
+      results.innerHTML = `<div class="search-empty">${escapeHtml(noMatches(query.trim()))}</div>`;
       return;
     }
 
@@ -147,7 +157,7 @@
     if (dialog.open) return;
     dialog.showModal();
     input.value = '';
-    results.innerHTML = '<div class="search-empty">Loading index…</div>';
+    results.innerHTML = `<div class="search-empty">${escapeHtml(strings.loading)}</div>`;
     input.focus();
     await load();
     render(input.value);

@@ -1,0 +1,107 @@
+# 安全运维
+
+本指南涵盖操作者围绕 Myrlet 部署所应用的操作控制。授权模型、凭据规则、传输强制以及明确的非沙箱边界由[授权、Worker 信任与安全](../../architecture/authorization.md)定义。本指南告诉你该做什么；它不再重述规范规则。
+
+## 隔离每个 Worker
+
+Myrlet 以一种不受限的模式启动 Harness。Harness 可以访问 Worker 用户能访问的一切，因此：
+
+- 把每个 Worker 运行在专用 VM 或容器中。Myrlet 本身不提供沙箱。
+- 只给 Worker 其 Task 所需的仓库、挂载、网络路由和操作系统凭据。
+- 不要在与其他敏感工作共享主机账户的 Worker 中运行不可信 Task。
+
+该边界由[非侵入式 Harness 边界](../../architecture/authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox)定义。
+
+## 让 Hub 与 Worker 使用独立的数据根
+
+与 Hub 使用同一 `MYRLET_HOME` 的 Worker 属于共享主机部署：Hub 及其 Worker 通常以同一个操作系统身份运行，因此 Worker 启动的每个 Harness 都能读取 Hub 管理的文件。对于任何不可信内容，优先让 Worker 运行在具有自己 `MYRLET_HOME` 的独立 VM 或主机上。
+
+当 Worker 在自己的数据根下发现 Hub 状态（`hub/hub.sqlite`、`hub/hub.yaml`、`hub/hub.lock` 或 `hub/artifacts/`）且操作者未接受风险时，它会拒绝启动。请显式接受：
+
+```bash
+export MYRLET_WORKER_EXECUTION_BOUNDARY=shared
+```
+
+请在 Worker 服务环境中设置它（例如 systemd unit，或 Compose 中的服务 `environment:`）。只接受确切值 `shared`；空值视为未设置，任何其他值都是配置错误。该变量只由 Worker 读取。
+
+该保护做什么、不做什么：
+
+- 它检查 Worker 自己的数据根。它不会检测同一物理机器上使用不同数据根、容器、命名空间或网络的 Hub，也不证明 Hub 正在运行。不可读的标记路径会导致启动失败，而不是算作“没有 Hub”。
+- 它在 Worker 连接前运行，并在每个 WSS 会话使用连接前再次运行，因此启动后在同一根下创建的 Hub 仍会让该会话以致命错误被拒绝，而不是重试连接。
+- `shared` 记录操作者接受此部署。它不创建沙箱、不改变文件所有权，也不给 Worker 额外隔离；Harness 仍可访问 Worker 用户能访问的一切。
+- 在没有任何 Hub 痕迹的独立 Worker 上设置 `shared` 不会改变任何东西：它会静默启动且不打印警告。
+- `worker pair`、`worker check-config` 和 `myrlet` CLI 不受影响，因此设置和诊断在守护进程启动前仍可工作。
+
+一体化镜像（`ghcr.io/myrlet/myrlet`）总是共享一个数据根，因此除非服务环境恰好设置 `MYRLET_WORKER_EXECUTION_BOUNDARY=shared`，其入口会拒绝启动。参见[部署 — 容器](deployment.md#容器)。该规则由[授权 — 非侵入式 Harness 边界](../../architecture/authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox)定义。
+
+## 把 Admin 凭据保存在可信的操作者机器上
+
+Admin 有三种凭据面，由[授权 — Admin 凭据生命周期](../../architecture/authorization.md#admin-credential-lifecycle)定义：
+
+- **Hub Local Root** 是作用于 `$MYRLET_HOME/hub/admin.sock` 的操作系统能力，只接受操作系统管理员（UID 0）。它只用于 Hub 主机上的 `myrlet … --local` 命令（或 `docker exec --user 0`），绝不通过 HTTP 使用。
+- **Admin CLI 凭据**是每设备且可独立吊销的。在 `MYRLET_HOME` 指向可信操作者根的情况下运行 `myrlet login`，批准请求，CLI 会把凭据保存到 `$MYRLET_HOME/credentials.json`（`0600`）。绝不要在 Worker/Harness 身份下运行远程 `login`，也绝不要把 Admin 凭据放进共享的 Hub/Worker 运行时根。
+- **Web Admin Token** 是每个 Hub 一个共享 token，只保存在浏览器的 HttpOnly cookie 中。它从 Hub 主机创建和轮换。
+
+三者的规则：
+
+- 把它们放在独立的可信操作者环境中。
+- 绝不把它们暴露给 Worker 或 Harness 环境。Worker 不会向 Harness 注入 Admin 凭据。
+- 不要把它们放进 Task prompt、命令、仓库文件、镜像或日志中。
+- `MYRLET_ADMIN_TOKEN` 仍是仅供 CLI 用于非交互场景的可选覆盖；它是普通的可吊销 Admin 凭据，绝不授予 Local Root。
+
+Worker 或 Owner Agent 使用位于 `$MYRLET_HOME/worker/credentials.json` 的 Worker 凭据，并继承 Hub 分配的层级。没有单独的 Agent 凭据。
+
+要恢复访问，请在 Hub 主机上使用 Local Root：
+
+```bash
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet list devices --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet create web-token --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
+```
+
+## 在回环之外使用经过验证的 TLS
+
+`wss://` 始终验证 Hub 证书链和主机名；没有禁用开关。对于私有 CA，把 `worker.yaml` 中的 `hubCaFile` 指向 CA 包。只在回环或私有容器网络上使用明文 `ws://` / `http://`；非回环的明文连接会在没有加密的情况下传输凭据。对暴露到回环之外的 Hub，请在其前面放置 TLS 反向代理。
+
+## 保护数据根与文件
+
+- 把 `MYRLET_HOME` 设置为任何 Git 检出之外的本地文件系统上的绝对路径。
+- 把所有权交给服务账户，并保持目录私有（`0700`）；在需要处，Myrlet 创建的文件为 `0600`。
+- 不要对数据库、凭据、锁、状态目录、`worker.yaml` 或 Task 目录建立符号链接。
+- 遇到不安全的路径或模式时，Myrlet 会安全失败，而不是更改操作者文件。请自行修复路径或模式；不要绕过检查。
+- Harness 写入的 `progress.json` 和 `result.md` 应以模式 `0600` 创建；可编辑的 Hub Prompt 会告诉 Harness 如何原子地替换它们。
+
+路径和锁规则由[传输与文件系统安全](../../architecture/authorization.md#transport-and-filesystem-safety)和[单实例锁](../../architecture/storage.md#single-instance-locks)定义。
+
+## 把捕获的内容视为敏感数据
+
+Progress、Summary、Activity、工具输入输出和运行记录都是不可信文本，且不会被脱敏。它们遵循 Task 的读取范围（领取的 Worker、Owner、Admin）。Result Markdown 由 Web UI 渲染，原始 HTML 被禁用，且不加载远程图片。
+
+- 不要把凭据或机密放进 Task prompt、Hub 中配置的 Prompt，或你预期会被捕获的 Harness 输出。
+- 把 Harness Provider 凭据保存在 `MYRLET_HOME` 之外；Myrlet 从不存储或注入它们。
+- 相应地限制 Admin 和 Owner 访问；Owner 和 Admin 可以读取所有 Task 数据，并可能看到被捕获的机密。
+
+## 轮换与吊销凭据
+
+使用 [Hub 与 Worker 管理 — 轮换与吊销凭据](hub-worker-management.md#轮换与吊销凭据)中的完整轮换生命周期。轮换会使之前的凭据失效并保留层级；吊销会断开 Worker。只在 Worker 停止时导入替换凭据，绝不要把凭据放进命令参数、shell 历史、日志或共享文件。规则由[配对与 Worker 凭据](../../architecture/authorization.md#pairing-and-worker-credentials)定义。
+
+## 保护 Web UI
+
+Web UI 由 Hub 从同一来源提供，带有严格的 CSP，并使用共享 Web Admin Token 认证。token 通过原生登录表单提交一次，只保存在持久化的 HttpOnly `myrlet_admin` cookie 中（`SameSite=Strict`，HTTPS 上为 `Secure`）；它绝不进入 JavaScript、浏览器存储或 URL。该 cookie 在浏览器中最多持续 365 天且没有应用层过期，因此请像对待 token 本身一样对待它。
+
+- 只要 Web Admin Token 可能泄露，就轮换它（`myrlet rotate web-token` 或 `myrlet rotate web-token --local`）；每个现有浏览器 cookie 都会立即被拒绝。
+- 注销只清除该浏览器的 cookie；它不会轮换共享 token。
+- 不要把 token 复制到截图、共享浏览器配置文件或工单系统中。V1 没有每浏览器身份：使用该 token 的每个浏览器都拥有完整 Admin 权限。
+
+## 检查信任门禁与 capability
+
+- 保持 `requireWorkerApproval` 启用，除非你有意信任自动登记。只批准你认识的 Worker。
+- 为环境约束发布 capability 名称，而不是为 Harness 可以自行安装的软件发布。
+- 把 Worker 的 `roles` 和 `preferredRole` 仅视为软调度提示；它们不是授权。
+
+操作命令参见 [Hub 与 Worker 管理](hub-worker-management.md)，策略语义参见 [Worker 信任与批准](../../architecture/authorization.md#worker-trust-and-approval)。
+
+## 报告漏洞
+
+不要使用公开 Issue 报告安全敏感问题。请遵循 [SECURITY.md](../../../SECURITY.md)，并使用 GitHub 私有漏洞报告。

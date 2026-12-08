@@ -58,8 +58,17 @@ after(async () => {
 test('the repository publishes only docs/guides', async () => {
   const config = JSON.parse(await readFile(new URL('../docs-config.json', import.meta.url), 'utf8'));
   for (const section of config.sections) {
-    assert.equal(section.dir, 'docs/guides', `section ${section.title} escapes the publish allowlist`);
+    assert.ok(
+      section.dir === 'docs/guides' || section.dir.startsWith('docs/guides/'),
+      `section ${section.title} escapes the publish allowlist`
+    );
   }
+  assert.deepEqual(
+    config.sections.map((section) => section.locale),
+    ['en', 'zh'],
+    'both locales must be declared explicitly'
+  );
+  assert.deepEqual(config.sections[0].exclude, ['zh'], 'English discovery must exclude the Chinese tree');
 });
 
 test('a configured internal section is rejected', async () => {
@@ -160,11 +169,102 @@ test('a broken guide anchor fails the build', async () => {
   assert.match(buildFailure(root), /missing anchor #nope/);
 });
 
+test('a missing per-locale guide fails the build', async () => {
+  const root = await fixture(
+    [
+      {
+        title: 'Guides',
+        dir: 'docs/guides',
+        recursive: true,
+        indexFile: 'getting-started.md',
+        locale: 'en',
+        exclude: ['zh'],
+        order: ['getting-started.md', 'tasks.md'],
+      },
+      {
+        title: '指南',
+        dir: 'docs/guides/zh',
+        recursive: true,
+        indexFile: 'getting-started.md',
+        locale: 'zh',
+        order: ['getting-started.md'],
+      },
+    ],
+    {
+      'docs/guides/getting-started.md': '# Start\n',
+      'docs/guides/tasks.md': '# Tasks\n',
+      'docs/guides/zh/getting-started.md': '# 开始\n',
+    }
+  );
+  assert.match(buildFailure(root), /must mirror every guide slug/);
+});
+
+test('a broken Chinese guide anchor fails the build', async () => {
+  const root = await fixture(
+    [
+      {
+        title: 'Guides',
+        dir: 'docs/guides',
+        recursive: true,
+        indexFile: 'one.md',
+        locale: 'en',
+        exclude: ['zh'],
+      },
+      {
+        title: '指南',
+        dir: 'docs/guides/zh',
+        recursive: true,
+        indexFile: 'one.md',
+        locale: 'zh',
+      },
+    ],
+    {
+      'docs/guides/one.md': '# One\n',
+      'docs/guides/two.md': '# Two\n',
+      'docs/guides/zh/one.md': '# 一\n\n[二](two.md#不存在)\n',
+      'docs/guides/zh/two.md': '# 二\n',
+    }
+  );
+  assert.match(buildFailure(root), /missing anchor #不存在/);
+});
+
+test('Chinese headings get Unicode anchors with repetition suffixes', async () => {
+  const root = await fixture(
+    [
+      {
+        title: 'Guides',
+        dir: 'docs/guides',
+        recursive: true,
+        indexFile: 'getting-started.md',
+        locale: 'en',
+        exclude: ['zh'],
+      },
+      {
+        title: '指南',
+        dir: 'docs/guides/zh',
+        recursive: true,
+        indexFile: 'getting-started.md',
+        locale: 'zh',
+      },
+    ],
+    {
+      'docs/guides/getting-started.md': '# Start\n',
+      'docs/guides/zh/getting-started.md':
+        '# 开始\n\n## 安装\n\n[一](#安装)\n\n## 安装\n\n[二](#安装-1)\n',
+    }
+  );
+  build(root);
+  const html = await readFile(path.join(root, 'site/docs/zh/index.html'), 'utf8');
+  assert.match(html, /<h2 id="安装">/);
+  assert.match(html, /<h2 id="安装-1">/);
+  assert.match(html, /href="#安装-1"/);
+});
+
 test('every worker.yaml example with executors includes the required hub', async () => {
   const guides = path.join(repoRoot, 'docs/guides');
-  for (const name of await readdir(guides)) {
-    if (!name.endsWith('.md')) continue;
-    const markdown = await readFile(path.join(guides, name), 'utf8');
+  for (const file of await markdownFiles(guides)) {
+    const name = path.relative(guides, file);
+    const markdown = await readFile(file, 'utf8');
     for (const match of markdown.matchAll(/```yaml\n([\s\S]*?)```/g)) {
       const block = match[1];
       if (!/^executors:/m.test(block)) continue;

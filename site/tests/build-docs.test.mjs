@@ -18,9 +18,24 @@ before(async () => {
   await mkdir(path.join(root, 'assets/brand'), { recursive: true });
   await mkdir(architecture, { recursive: true });
   await writeFile(path.join(architecture, 'context.md'), '# Context fixture\n');
-  for (const file of ['build-docs.mjs', 'docs-config.json']) {
-    await cp(new URL(`../${file}`, import.meta.url), path.join(site, file));
-  }
+  await cp(new URL('../build-docs.mjs', import.meta.url), path.join(site, 'build-docs.mjs'));
+  // The fixture stays single-language; locale-specific behavior is covered by
+  // docs-governance.test.mjs and docs-locale.test.mjs.
+  await writeFile(
+    path.join(site, 'docs-config.json'),
+    JSON.stringify({
+      githubRepo: 'https://github.com/myrlet/myrlet/blob/main',
+      sections: [
+        {
+          title: 'Guides',
+          dir: 'docs/guides',
+          recursive: true,
+          indexFile: 'getting-started.md',
+          order: ['getting-started.md', 'next.md'],
+        },
+      ],
+    })
+  );
   await cp(
     new URL('../../assets/brand/myrlet-mark.svg', import.meta.url),
     path.join(root, 'assets/brand/myrlet-mark.svg')
