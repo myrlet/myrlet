@@ -40,6 +40,29 @@ async fn next_report(hub: &mut support::StubHub, step: &str) -> Report {
         .unwrap_or_else(|_| panic!("timed out waiting for {step}"))
 }
 
+/// Hint `task` until the Worker claims it. A wakeup is a stateless hint: the Worker may
+/// decline one while a Slot is still being released, and the real Hub re-hints while the Task
+/// stays queued. Model that instead of assuming the first hint is accepted.
+async fn wait_for_claim(hub: &mut support::StubHub, task: &str) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        hub.send_frame(support::wakeup_frame(task));
+        let rehint = tokio::time::Instant::now() + Duration::from_millis(250);
+        loop {
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                panic!("timed out waiting for the claim for {task}");
+            }
+            let wait = rehint.min(deadline).saturating_duration_since(now);
+            match tokio::time::timeout(wait, hub.next_report()).await {
+                Ok(Report::Claim { task_id, .. }) if task_id == task => return,
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+    }
+}
+
 /// Wait until the worker has finished handling `task` and released its Slot.
 async fn wait_finished(hub: &mut support::StubHub, home: &myrlet_protocol::MyrletHome, task: &str) {
     loop {
@@ -120,19 +143,10 @@ async fn a_linked_task_still_starts_a_fresh_session_with_one_bootstrap() {
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_a"));
-    assert!(
-        matches!(next_report(&mut hub, "the claim for task_a").await, Report::Claim { task_id, .. } if task_id == "task_a")
-    );
+    wait_for_claim(&mut hub, "task_a").await;
     wait_finished(&mut hub, &home, "task_a").await;
 
-    hub.send_frame(support::wakeup_frame("task_b"));
-    loop {
-        match next_report(&mut hub, "the claim for task_b").await {
-            Report::Claim { task_id, .. } if task_id == "task_b" => break,
-            _ => continue,
-        }
-    }
+    wait_for_claim(&mut hub, "task_b").await;
     wait_finished(&mut hub, &home, "task_b").await;
 
     let a_dir = home.worker_tasks_dir().join("task_a");
