@@ -207,7 +207,6 @@ describe("protocol fixtures match the Web wire interfaces", () => {
     expect(keysOf(taskRecord.task.execution)).toEqual([
       "parameters",
       "preferredModel",
-      "preferredSessionId",
       "timeoutSeconds",
     ]);
     expect(keysOf(taskRecord.deliverable)).toEqual([
@@ -218,7 +217,6 @@ describe("protocol fixtures match the Web wire interfaces", () => {
     ]);
     expect(taskRecord.terminalAtMs).not.toBeNull();
     expect(taskRecord.archivedAtMs).not.toBeNull();
-    expect(taskRecord.task.execution.preferredSessionId).toBeTruthy();
   });
 
   it("fixture literal values stay inside the Web wire unions", () => {

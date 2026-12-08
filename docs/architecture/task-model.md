@@ -62,7 +62,7 @@ The successor is a new Task. Its exact field treatment is:
 | `spaceId` | Copied verbatim. |
 | `tags`, `title`, `prompt`, `input`, `expectedOutput`, `externalReferences`, `metadata` | Copied verbatim. |
 | `routing` | Copied verbatim, including hard `requiredCapabilities` and soft preferences. |
-| `execution` | Copied verbatim except `execution.preferredSessionId`, which is cleared so a fresh Task never resumes the released Task's native Session. |
+| `execution` | Copied verbatim. |
 | `repeat` | Copied verbatim, so a repeat chain can continue. |
 | `clientRef` | Cleared to `null`; it is a bundle-local correlation of the original submission and is not reused by a new Task. |
 | `blockedBy`, `subtree` | Derived from stored rows; never copied. |

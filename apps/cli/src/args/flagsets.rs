@@ -37,7 +37,6 @@ pub(super) const SUBMIT: &[FlagDef] = &[
     flag("--preferred-role"),
     flag("--preferred-executor-kind"),
     flag("--preferred-model"),
-    flag("--preferred-session-id"),
     flag("--timeout-seconds"),
 ];
 
@@ -89,7 +88,7 @@ pub(super) const CAPABILITY_ADD: &[FlagDef] = &[flag("--description")];
 
 pub(super) const UPDATE_POLICY: &[FlagDef] = &[flag("--auto-approve")];
 
-pub(super) const WATCH: &[FlagDef] = &[flag("--cursor"), flag("--limit")];
+pub(super) const WATCH: &[FlagDef] = &[flag("--cursor"), flag("--limit"), flag("--timeout")];
 
 pub(super) const UPDATE_PROMPT: &[FlagDef] = &[flag("--file")];
 

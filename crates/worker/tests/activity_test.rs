@@ -1,6 +1,8 @@
 //! Harness stdout parsers: Claude Code, Codex, and Pi JSONL normalize into the shared typed
 //! Activity events plus run facts, and malformed input is skipped rather than fatal.
 
+use std::io::Read;
+
 use myrlet_protocol as p;
 use myrlet_worker::{ActivityEvent, ActivityParser, Projected, RunFacts, Usage};
 use serde_json::json;
@@ -737,6 +739,123 @@ fn codex_reasoning_has_unknown_duration_and_never_projects_lying_text() {
         }
         _ => unreachable!(),
     }
+}
+
+#[test]
+fn codex_reasoning_projects_the_app_server_string_summary_and_never_raw_content() {
+    // The app-server `ThreadItem` carries `summary: Array<string>`; `content` is verbatim
+    // reasoning. Only the provider's summary is Activity data.
+    let stream = [
+        json!({"method":"item/completed","params":{"item":{"id":"r2","type":"reasoning","summary":["Plan the change","Then verify it"],"content":["secret raw reasoning"]},"threadId":"th","turnId":"tu"}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (projected, _) = parse(myrlet_worker::HarnessKind::Codex, &stream);
+    let reasoning = events(projected)
+        .into_iter()
+        .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
+        .expect("a reasoning item");
+    match &reasoning.data {
+        p::ActivityData::Reasoning(data) => {
+            assert_eq!(data.status, p::ActivityStatus::Completed);
+            assert_eq!(
+                data.display_summary.as_deref(),
+                Some("Plan the change\nThen verify it")
+            );
+        }
+        _ => unreachable!(),
+    }
+    let serialized = serde_json::to_string(&reasoning.data).unwrap();
+    assert!(!serialized.contains("secret raw reasoning"), "{serialized}");
+}
+
+#[test]
+fn claude_thinking_without_a_designated_summary_states_no_text_and_archives_exact_bytes() {
+    // A real-shaped thinking block: a nonempty `thinking` field and an opaque signature,
+    // with no provider-designated display summary. The bytes include CRLF and a final line
+    // without a newline so the archive check covers byte fidelity, not a normalized rewrite.
+    let raw = concat!(
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"thinking\",",
+        "\"thinking\":\"secret raw reasoning\",\"signature\":\"sig\"}]},\"uuid\":\"u1\"}\r\n",
+        "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"DONE\"}"
+    );
+    let (projected, _) = parse(myrlet_worker::HarnessKind::Claude, raw);
+    let reasoning = events(projected)
+        .into_iter()
+        .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
+        .expect("a reasoning item");
+    match &reasoning.data {
+        p::ActivityData::Reasoning(data) => {
+            assert_eq!(data.status, p::ActivityStatus::Completed);
+            // No provider summary means no Activity text; metadata is simply absent.
+            assert_eq!(data.display_summary, None);
+            assert_eq!(data.duration_ms, None);
+            assert_eq!(data.estimated_tokens, None);
+        }
+        _ => unreachable!(),
+    }
+    let serialized = serde_json::to_string(&reasoning.data).unwrap();
+    assert!(!serialized.contains("secret raw reasoning"), "{serialized}");
+    assert!(!serialized.contains("sig"), "{serialized}");
+
+    // Raw capture is independent of projection: compression preserves the exact bytes.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("events.jsonl");
+    std::fs::write(&path, raw.as_bytes()).unwrap();
+    let archive = myrlet_worker::compress_events(&path).unwrap();
+    assert_eq!(archive.raw_length, raw.len() as u64);
+    assert_eq!(archive.raw_sha256, p::sha256_hex(raw.as_bytes()));
+    let mut decompressed = Vec::new();
+    flate2::read::GzDecoder::new(archive.compressed.as_slice())
+        .read_to_end(&mut decompressed)
+        .unwrap();
+    assert_eq!(decompressed, raw.as_bytes());
+}
+
+#[test]
+fn pi_thinking_without_a_designated_summary_projects_no_display_text() {
+    let stream = [
+        json!({"type":"message_start","message":{"role":"assistant","content":[]}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","contentIndex":0,"delta":"secret raw reasoning"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"thinking_end","contentIndex":0,"content":"secret raw reasoning"}}),
+        json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"secret raw reasoning"}],"stopReason":"stop"}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (projected, _) = parse(myrlet_worker::HarnessKind::Pi, &stream);
+    let reasoning: Vec<_> = events(projected)
+        .into_iter()
+        .filter(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
+        .collect();
+    assert!(!reasoning.is_empty(), "the emitted block is visible");
+    for event in &reasoning {
+        match &event.data {
+            p::ActivityData::Reasoning(data) => assert_eq!(data.display_summary, None),
+            _ => unreachable!(),
+        }
+        let serialized = serde_json::to_string(&event.data).unwrap();
+        assert!(!serialized.contains("secret raw reasoning"), "{serialized}");
+    }
+}
+
+#[test]
+fn a_stream_without_a_reasoning_block_projects_no_reasoning_item() {
+    let stream = [
+        json!({"type":"assistant","message":{"content":[{"type":"text","text":"DONE"}]},"uuid":"u1"}),
+        json!({"type":"result","subtype":"success","is_error":false,"result":"DONE"}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (projected, _) = parse(myrlet_worker::HarnessKind::Claude, &stream);
+    assert!(events(projected)
+        .iter()
+        .all(|event| !matches!(event.data, p::ActivityData::Reasoning(_))));
 }
 
 #[test]

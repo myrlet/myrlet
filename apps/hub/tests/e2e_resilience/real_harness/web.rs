@@ -90,7 +90,7 @@ impl WebSession {
 }
 
 async fn web_live_control(kind: &'static str) {
-    let mut env = RealEnv::start(kind, 1, "").await;
+    let mut env = RealEnv::start(kind, 1).await;
     // The initial Web Admin Token needs Local Root (UID 0); like the seeded Admin CLI
     // credential, provision a verifier while the Hub is stopped, then rotate it over the
     // ordinary Admin path so the token in use is Hub-issued.

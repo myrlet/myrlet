@@ -233,9 +233,6 @@ pub(super) async fn coordinate<W: Write>(
             let mut definition = source.task;
             definition.client_ref = None;
             definition.source_task_id = Some(source_id);
-            // An ordinary retry starts a fresh native Session, so the source's Session
-            // preference is not carried over.
-            definition.execution.preferred_session_id = None;
             let key = idempotency_key.unwrap_or_else(new_key);
             let record = client
                 .create_task(&key, &definition)

@@ -18,6 +18,10 @@ pub enum Command {
     Watch {
         cursor: Option<u64>,
         limit: Option<usize>,
+        /// Bare Task IDs to wait for; empty follows the global event stream.
+        targets: Vec<String>,
+        /// Whole-command bound in seconds for a targeted wait.
+        timeout_seconds: Option<u64>,
     },
     Auth(AuthCommand),
     Local(LocalCommand),

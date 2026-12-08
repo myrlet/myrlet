@@ -19,10 +19,7 @@ use tokio::sync::mpsc::Sender;
 use super::native::state::Profile;
 use super::native::{NativeLaunch, Opened, Registry};
 use super::runner::ProcessRunner;
-use super::{
-    AdapterError, ExecutorAdapter, HandlingEnded, NativeSessionStart, SpawnSpec, StdinMode,
-    SubmitRequest,
-};
+use super::{AdapterError, ExecutorAdapter, HandlingEnded, SpawnSpec, StdinMode, SubmitRequest};
 use crate::task_store::TaskPaths;
 
 /// The Harness families with a native headless bidirectional interface.
@@ -59,9 +56,8 @@ impl HarnessKind {
     }
 
     /// The documented headless bidirectional invocation, with the requested model where the
-    /// CLI takes it and Claude's restore. Codex takes the model and thread on `thread/start`
-    /// or `thread/resume` instead. The prompt is never an argument.
-    pub fn launch_args(self, preferred_model: Option<&str>, resume: Option<&str>) -> Vec<String> {
+    /// CLI takes it. Codex takes the model on `thread/start`. The prompt is never an argument.
+    pub fn launch_args(self, preferred_model: Option<&str>) -> Vec<String> {
         let fixed: &[&str] = match self {
             Self::Claude => &[
                 "-p",
@@ -80,10 +76,6 @@ impl HarnessKind {
         if let (Self::Claude | Self::Pi, Some(model)) = (self, preferred_model) {
             args.push("--model".to_owned());
             args.push(model.to_owned());
-        }
-        if let (Self::Claude, Some(session_id)) = (self, resume) {
-            args.push("--resume".to_owned());
-            args.push(session_id.to_owned());
         }
         args
     }
@@ -106,17 +98,6 @@ impl HarnessKind {
             pause_caveat: (self == Self::Codex).then_some(ControlReason::ToolsMayContinue),
         }
     }
-}
-
-/// Whether `id` is a native Session ID safe to pass to a Harness: `[A-Za-z0-9_-]`,
-/// 1..=128 characters, never starting with `-` (it could be read as a flag).
-pub fn valid_session_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && !id.starts_with('-')
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
 /// Thin native Adapter over one Harness; process lifecycle and cancel come from
@@ -146,24 +127,6 @@ impl HarnessCliAdapter {
             diagnostic: diagnostic.into(),
         }
     }
-
-    /// The Session to restore, refused before launch when it cannot be passed safely.
-    fn restore_id<'a>(
-        &self,
-        session: &'a NativeSessionStart,
-    ) -> Result<Option<&'a str>, AdapterError> {
-        match session {
-            NativeSessionStart::Fresh => Ok(None),
-            NativeSessionStart::Restore { .. } if self.kind == HarnessKind::Pi => Err(self
-                .start_error(
-                    "Pi Sessions are bound to their original directory and are never restored",
-                )),
-            NativeSessionStart::Restore { session_id } if !valid_session_id(session_id) => {
-                Err(self.start_error("the native Session ID to restore is not a valid ID"))
-            }
-            NativeSessionStart::Restore { session_id } => Ok(Some(session_id)),
-        }
-    }
 }
 
 #[async_trait]
@@ -173,9 +136,8 @@ impl ExecutorAdapter for HarnessCliAdapter {
         req: SubmitRequest,
         on_exit: Sender<HandlingEnded>,
     ) -> Result<ExecutionRef, AdapterError> {
-        let resume = self.restore_id(&req.native_session)?;
         let model = req.task.execution.preferred_model.clone();
-        let args = self.kind.launch_args(model.as_deref(), resume);
+        let args = self.kind.launch_args(model.as_deref());
         let paths = TaskPaths::new(&req.task_dir);
         let events = paths.events_path();
         let stderr = paths.stderr_path();
@@ -210,7 +172,6 @@ impl ExecutorAdapter for HarnessCliAdapter {
             events_path: events,
             start_offset,
             startup_prompt: req.startup_prompt,
-            resume_thread: resume.map(str::to_owned),
             model,
             task_dir: req.task_dir,
             runner: self.runner.clone(),
@@ -249,7 +210,7 @@ mod tests {
     #[test]
     fn launch_arguments_are_the_documented_bidirectional_invocations() {
         assert_eq!(
-            HarnessKind::Claude.launch_args(None, None),
+            HarnessKind::Claude.launch_args(None),
             owned(&[
                 "-p",
                 "--input-format",
@@ -261,46 +222,37 @@ mod tests {
                 "--replay-user-messages",
             ])
         );
-        assert_eq!(
-            HarnessKind::Codex.launch_args(None, None),
-            owned(&["app-server"])
-        );
-        assert_eq!(
-            HarnessKind::Pi.launch_args(None, None),
-            owned(&["--mode", "rpc"])
-        );
+        assert_eq!(HarnessKind::Codex.launch_args(None), owned(&["app-server"]));
+        assert_eq!(HarnessKind::Pi.launch_args(None), owned(&["--mode", "rpc"]));
     }
 
     #[test]
-    fn model_and_restore_pass_unchanged_as_separate_arguments() {
-        let claude = HarnessKind::Claude.launch_args(Some("m-1"), Some("abc-123"));
-        assert_eq!(
-            &claude[claude.len() - 4..],
-            owned(&["--model", "m-1", "--resume", "abc-123"])
-        );
-        let pi = HarnessKind::Pi.launch_args(Some("m-1"), None);
+    fn the_model_passes_unchanged_as_separate_arguments() {
+        let claude = HarnessKind::Claude.launch_args(Some("m-1"));
+        assert_eq!(&claude[claude.len() - 2..], owned(&["--model", "m-1"]));
+        let pi = HarnessKind::Pi.launch_args(Some("m-1"));
         assert_eq!(pi, owned(&["--mode", "rpc", "--model", "m-1"]));
-        // Codex takes both on the native thread request.
+        // Codex takes the model on the native thread request.
         assert_eq!(
-            HarnessKind::Codex.launch_args(Some("m-1"), Some("t")),
+            HarnessKind::Codex.launch_args(Some("m-1")),
             owned(&["app-server"])
         );
         for kind in [HarnessKind::Claude, HarnessKind::Codex, HarnessKind::Pi] {
-            let args = kind.launch_args(None, None);
-            for forbidden in ["--session", "--session-dir", "--session-id", "--fork", "-c"] {
+            let args = kind.launch_args(None);
+            for forbidden in [
+                "--resume",
+                "-r",
+                "--session",
+                "--session-dir",
+                "--session-id",
+                "--fork",
+                "-c",
+            ] {
                 assert!(
                     !args.iter().any(|arg| arg == forbidden),
                     "{kind:?}: {forbidden}"
                 );
             }
-        }
-    }
-
-    #[test]
-    fn session_ids_are_validated_before_reaching_argv() {
-        assert!(valid_session_id("01a24ec8-5108_x"));
-        for bad in ["", "-r", "a b", "a/../b", &"x".repeat(129)] {
-            assert!(!valid_session_id(bad), "{bad:?}");
         }
     }
 

@@ -11,7 +11,6 @@ fn config() -> WorkerConfig {
             path: Some("/bin/true".into()),
             args: None,
             models: vec!["claude-sonnet-5-5".into()],
-            session_dir: None,
         }],
     }
 }
@@ -42,14 +41,12 @@ fn inventory_preserves_each_executors_models_and_default_order() {
             path: None,
             args: None,
             models: vec!["claude-sonnet-5-5".into(), "claude-opus-5-5".into()],
-            session_dir: None,
         },
         ExecutorConfig {
             kind: ExecutorKind::Codex,
             path: None,
             args: None,
             models: Vec::new(),
-            session_dir: None,
         },
     ];
     let inventory = config.inventory();
@@ -103,72 +100,11 @@ fn validate_applies_the_inventory_model_bounds() {
     ));
 }
 
+/// Every Task starts a fresh native Session, so the Worker has no Session locator. A
+/// leftover `sessionDir` is an unknown key and fails closed instead of being ignored.
 #[test]
-fn session_dir_accepts_absolute_and_home_relative_paths_only() {
-    let mut config = config();
-    config.executors[0].session_dir = Some("/var/lib/myrtlet/sessions".into());
-    assert!(config.validate().is_ok());
-    config.executors[0].session_dir = Some("~/.claude/projects".into());
-    assert!(config.validate().is_ok());
-    config.executors[0].session_dir = Some("~/".into());
-    assert!(config.validate().is_ok());
-    for relative in ["./sessions", "relative/path", "../escape", "sessions"] {
-        config.executors[0].session_dir = Some(relative.into());
-        assert!(
-            config.validate().is_err(),
-            "{relative:?} must not be accepted as an absolute or ~/ path"
-        );
-    }
-}
-
-#[test]
-fn session_dir_is_rejected_on_the_process_executor() {
-    let mut config = config();
-    config.executors = vec![ExecutorConfig {
-        kind: ExecutorKind::Process,
-        path: Some("/bin/sh".into()),
-        args: Some(vec!["-c".into(), "true".into()]),
-        models: Vec::new(),
-        session_dir: Some("/tmp/sessions".into()),
-    }];
-    assert!(matches!(
-        config.validate(),
-        Err(ConfigError::UnexpectedSessionDir { .. })
-    ));
-}
-
-#[test]
-fn session_root_expands_home_and_uses_native_defaults() {
-    let home = Path::new("/home/operator");
-    let mut config = config();
-    config.executors[0].session_dir = Some("~/sessions".into());
-    let root = config
-        .session_root(ExecutorKind::Claude, Some(home))
-        .expect("configured root");
-    assert_eq!(root.path, PathBuf::from("/home/operator/sessions"));
-
-    config.executors[0].session_dir = None;
-    let root = config
-        .session_root(ExecutorKind::Claude, Some(home))
-        .expect("native default");
-    assert_eq!(root.path, PathBuf::from("/home/operator/.claude/projects"));
-    assert!(config
-        .session_root(ExecutorKind::Codex, Some(home))
-        .is_none());
-    assert!(
-        config.session_root(ExecutorKind::Claude, None).is_none(),
-        "a ~/ path and a native default both need the execution user's home"
-    );
-}
-
-#[test]
-fn session_dir_never_appears_in_inventory() {
-    let mut config = config();
-    config.executors[0].session_dir = Some("/var/lib/myrtlet/sessions".into());
-    let wire = serde_json::to_value(config.inventory()).unwrap();
-    assert!(
-        wire.get("sessionDir").is_none(),
-        "the local Session locator is never reported"
-    );
-    assert!(!wire.to_string().contains("sessions"));
+fn session_dir_is_no_longer_an_executor_key() {
+    let yaml = "hub: http://127.0.0.1:4140\nslots: 1\nexecutors:\n  - kind: claude\n    sessionDir: /var/lib/myrtlet/sessions\n";
+    let parsed = serde_saphyr::from_str::<WorkerConfig>(yaml);
+    assert!(parsed.is_err(), "sessionDir must be rejected: {parsed:?}");
 }

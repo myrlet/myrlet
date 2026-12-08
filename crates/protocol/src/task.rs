@@ -24,8 +24,6 @@ pub const MAX_TAG_CHARS: usize = 64;
 pub const MAX_DEPENDENCIES: usize = 64;
 pub const MAX_EXTERNAL_REFERENCES: usize = 32;
 pub const MAX_REQUIRED_CAPABILITIES: usize = 32;
-/// Upper bound on the optional native Session preference string.
-pub const MAX_PREFERRED_SESSION_ID_BYTES: usize = 128;
 /// Upper bound on the optional immutable `clientRef` correlation string, in bytes.
 pub const MAX_CLIENT_REF_BYTES: usize = 128;
 /// Upper bound on the soft `routing.preferredRole` string, in characters; matches the
@@ -168,10 +166,6 @@ pub struct TaskExecution {
     /// Absent means the Harness default; an explicit value passes through unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preferred_model: Option<String>,
-    /// Best-effort native Session preference for a new Task; never a routing constraint and
-    /// never an authorization grant (`harness-integration.md#native-sessions`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preferred_session_id: Option<String>,
     pub timeout_seconds: Option<u64>,
     #[serde(default)]
     pub parameters: serde_json::Map<String, serde_json::Value>,
@@ -286,36 +280,8 @@ impl TaskDefinition {
                 return Err(TaskValidationError::PreferredModelTooLong);
             }
         }
-        if let Some(session_id) = &self.execution.preferred_session_id {
-            validate_preferred_session_id(session_id)?;
-        }
         Ok(())
     }
-}
-
-/// Validate one optional native Session preference.
-///
-/// A Session ID is a hint, never a path or a credential, so it is strictly a bounded token:
-/// ASCII `[A-Za-z0-9_-]`, 1..=128 bytes, and never beginning with `-` (so it can never be
-/// mistaken for a CLI flag). The Worker re-runs this before any path lookup or argv use,
-/// because run-record Session IDs originate in untrusted Harness output.
-pub fn validate_preferred_session_id(raw: &str) -> Result<(), TaskValidationError> {
-    if raw.is_empty() {
-        return Err(TaskValidationError::EmptyPreferredSessionId);
-    }
-    if raw.len() > MAX_PREFERRED_SESSION_ID_BYTES {
-        return Err(TaskValidationError::PreferredSessionIdTooLong);
-    }
-    if raw.starts_with('-') {
-        return Err(TaskValidationError::PreferredSessionIdFlagLike);
-    }
-    if !raw
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
-    {
-        return Err(TaskValidationError::PreferredSessionIdInvalidCharacter);
-    }
-    Ok(())
 }
 
 /// The default Space for a Task definition that omits `spaceId`.
@@ -356,14 +322,6 @@ pub enum TaskValidationError {
     PreferredRoleTooLong,
     #[error("execution.preferredModel exceeds the maximum size")]
     PreferredModelTooLong,
-    #[error("execution.preferredSessionId must not be empty")]
-    EmptyPreferredSessionId,
-    #[error("execution.preferredSessionId exceeds the maximum size")]
-    PreferredSessionIdTooLong,
-    #[error("execution.preferredSessionId must not start with '-'")]
-    PreferredSessionIdFlagLike,
-    #[error("execution.preferredSessionId may contain only ASCII letters, digits, '_' and '-'")]
-    PreferredSessionIdInvalidCharacter,
 }
 
 /// Derived per-status counts for a Task subtree; never changes the Parent's status.
@@ -606,44 +564,6 @@ mod tests {
         task.dependencies = vec![TaskId::new("task_a"), TaskId::new("task_a")];
         let duplicate = task.validate();
         assert_eq!(duplicate, Err(TaskValidationError::DuplicateDependency));
-    }
-
-    #[test]
-    fn preferred_session_id_must_be_a_bounded_nonblank_string() {
-        let mut task = definition();
-        task.execution.preferred_session_id = Some("01a24ec8-5108-72c3-b127-dcf5aca3d2ee".into());
-        assert!(task.validate().is_ok());
-        task.execution.preferred_session_id = Some("".into());
-        assert_eq!(
-            task.validate(),
-            Err(TaskValidationError::EmptyPreferredSessionId)
-        );
-        assert_eq!(
-            validate_preferred_session_id("  "),
-            Err(TaskValidationError::PreferredSessionIdInvalidCharacter)
-        );
-        task.execution.preferred_session_id = Some("a".repeat(MAX_PREFERRED_SESSION_ID_BYTES + 1));
-        assert_eq!(
-            task.validate(),
-            Err(TaskValidationError::PreferredSessionIdTooLong)
-        );
-        task.execution.preferred_session_id = Some("-resume".into());
-        assert_eq!(
-            task.validate(),
-            Err(TaskValidationError::PreferredSessionIdFlagLike)
-        );
-        task.execution.preferred_session_id = Some("a/b".into());
-        assert_eq!(
-            task.validate(),
-            Err(TaskValidationError::PreferredSessionIdInvalidCharacter)
-        );
-        task.execution.preferred_session_id = Some("..".into());
-        assert_eq!(
-            task.validate(),
-            Err(TaskValidationError::PreferredSessionIdInvalidCharacter)
-        );
-        task.execution.preferred_session_id = None;
-        assert!(task.validate().is_ok());
     }
 
     #[test]

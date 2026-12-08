@@ -66,11 +66,6 @@ export interface TaskRoutingHints {
  */
 export interface TaskExecutionHints {
   preferredModel?: string | null;
-  /**
-   * Best-effort native Session preference for a new Task; never a routing
-   * constraint and never an authorization grant. Absent starts a fresh Session.
-   */
-  preferredSessionId?: string | null;
   timeoutSeconds?: number | null;
   parameters?: Record<string, unknown>;
 }

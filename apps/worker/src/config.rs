@@ -61,39 +61,6 @@ pub struct ExecutorConfig {
     /// Harness default; Myrlet never probes, installs, or validates a Task value against it.
     #[serde(default)]
     pub models: Vec<String>,
-    /// Optional local read locator for this Harness's native Session store: an absolute
-    /// path or one beginning with `~/`, expanded against the actual execution user's home.
-    /// Never resolved against a Task CWD and never passed to the Harness as a storage
-    /// override. The Process Executor does not accept it.
-    #[serde(default)]
-    pub session_dir: Option<PathBuf>,
-}
-
-/// Reject a `sessionDir` that is not an absolute path or a `~/` home-relative path, and
-/// never accept one on the `process` Executor, which has no native Session store.
-fn validate_session_dir(kind: ExecutorKind, session_dir: &Path) -> Result<(), ConfigError> {
-    if kind == ExecutorKind::Process {
-        return Err(ConfigError::UnexpectedSessionDir {
-            kind: kind.as_str(),
-        });
-    }
-    let text = session_dir.as_os_str().to_string_lossy();
-    if text.is_empty() {
-        return Err(ConfigError::InvalidSessionDir {
-            kind: kind.as_str(),
-            message: "sessionDir must not be empty".to_owned(),
-        });
-    }
-    if text.starts_with("~/") || text == "~" {
-        return Ok(());
-    }
-    if session_dir.is_absolute() {
-        return Ok(());
-    }
-    Err(ConfigError::InvalidSessionDir {
-        kind: kind.as_str(),
-        message: "sessionDir must be an absolute path or begin with '~/'".to_owned(),
-    })
 }
 
 impl WorkerConfig {
@@ -154,9 +121,6 @@ impl WorkerConfig {
                 return Err(ConfigError::EmptyPath {
                     kind: executor.kind.as_str(),
                 });
-            }
-            if let Some(session_dir) = &executor.session_dir {
-                validate_session_dir(executor.kind, session_dir)?;
             }
             let mut models = HashSet::with_capacity(executor.models.len());
             for model in &executor.models {
@@ -238,68 +202,6 @@ impl WorkerConfig {
         self.shutdown_timeout_ms
             .unwrap_or(DEFAULT_SHUTDOWN_TIMEOUT_MS)
     }
-
-    /// This Executor's resolved native Session root, expanded against the actual execution
-    /// user's home. `None` for the Process Executor or when the kind is not configured.
-    pub fn session_root(
-        &self,
-        kind: ExecutorKind,
-        home: Option<&Path>,
-    ) -> Option<myrlet_worker::SessionRoot> {
-        let executor = self
-            .executors
-            .iter()
-            .find(|executor| executor.kind == kind)?;
-        if executor.kind == ExecutorKind::Process {
-            return None;
-        }
-        let path = match &executor.session_dir {
-            Some(path) => expand_session_dir(path, home)?,
-            None => native_default_session_dir(kind, home)?,
-        };
-        Some(myrlet_worker::SessionRoot { path })
-    }
-}
-
-/// Expand a configured `sessionDir`: absolute paths are used as-is and a `~/…` path is
-/// expanded against the actual execution user's home. Any other relative path (and a `~/`
-/// path when the home is unknown) has no meaning for this Worker.
-fn expand_session_dir(configured: &Path, home: Option<&Path>) -> Option<PathBuf> {
-    let text = configured.as_os_str().to_string_lossy();
-    if let Some(rest) = text.strip_prefix("~/") {
-        return Some(home?.join(rest));
-    }
-    if text == "~" {
-        return Some(home?.to_path_buf());
-    }
-    configured.is_absolute().then(|| configured.to_path_buf())
-}
-
-/// The native default Session root for a Harness kind, honoring the documented environment
-/// overrides (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_SESSION_DIR`) before `~`.
-fn native_default_session_dir(kind: ExecutorKind, home: Option<&Path>) -> Option<PathBuf> {
-    let env = |name: &str| {
-        std::env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|p| !p.as_os_str().is_empty())
-    };
-    let home = home?;
-    match kind {
-        ExecutorKind::Claude => Some(
-            env("CLAUDE_CONFIG_DIR")
-                .unwrap_or_else(|| home.join(".claude"))
-                .join("projects"),
-        ),
-        ExecutorKind::Codex => Some(
-            env("CODEX_HOME")
-                .unwrap_or_else(|| home.join(".codex"))
-                .join("sessions"),
-        ),
-        ExecutorKind::Pi => Some(
-            env("PI_CODING_AGENT_SESSION_DIR").unwrap_or_else(|| home.join(".pi/agent/sessions")),
-        ),
-        ExecutorKind::Process => None,
-    }
 }
 
 impl ExecutorConfig {
@@ -348,12 +250,6 @@ pub enum ConfigError {
     EmptyModelName { kind: &'static str },
     #[error("executor kind {kind:?} declares the model {model:?} more than once")]
     DuplicateModelName { kind: &'static str, model: String },
-    #[error(
-        "executor kind {kind:?} must not declare sessionDir; only Harness Executors have Sessions"
-    )]
-    UnexpectedSessionDir { kind: &'static str },
-    #[error("executor kind {kind:?} has an invalid sessionDir: {message}")]
-    InvalidSessionDir { kind: &'static str, message: String },
     #[error("worker.yaml has slots but configures no executor")]
     NoExecutor,
     #[error("capability name {name:?} is not a valid capability name")]

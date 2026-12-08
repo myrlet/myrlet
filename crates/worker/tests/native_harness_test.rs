@@ -12,7 +12,7 @@ use myrlet_protocol::{
 };
 use myrlet_worker::{
     ActivityParser, AdapterError, ExecutorAdapter, HandlingEnded, HarnessCliAdapter, HarnessKind,
-    NativeSessionStart, SubmitRequest,
+    SubmitRequest,
 };
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -58,7 +58,7 @@ fn fake_program(root: &Path) -> Option<PathBuf> {
     Some(program)
 }
 
-fn request(task_dir: &Path, prompt: &str, session: NativeSessionStart) -> SubmitRequest {
+fn request(task_dir: &Path, prompt: &str) -> SubmitRequest {
     let task: TaskDefinition = serde_json::from_value(serde_json::json!({
         "title": "Native",
         "prompt": "unused",
@@ -73,15 +73,12 @@ fn request(task_dir: &Path, prompt: &str, session: NativeSessionStart) -> Submit
         startup_prompt: prompt.to_owned(),
         hub_url: None,
         hub_ca_file: None,
-        native_session: session,
-        previous_task: None,
     }
 }
 
 async fn launch(
     kind: HarnessKind,
     prompt: &str,
-    session: NativeSessionStart,
 ) -> Option<(Fixture, Result<ExecutionRef, AdapterError>)> {
     let temp = tempfile::tempdir().unwrap();
     let Some(program) = fake_program(temp.path()) else {
@@ -92,9 +89,7 @@ async fn launch(
     myrlet_protocol::ensure_private_dir(&task_dir).unwrap();
     let adapter = HarnessCliAdapter::new(kind, Some(program));
     let (on_exit, exited) = mpsc::channel(4);
-    let submitted = adapter
-        .submit(request(&task_dir, prompt, session), on_exit)
-        .await;
+    let submitted = adapter.submit(request(&task_dir, prompt), on_exit).await;
     let fixture = Fixture {
         _temp: temp,
         task_dir,
@@ -154,8 +149,7 @@ fn condition(answer: &ControlAnswer) -> ExecutionCondition {
 /// The prompt reaches the Harness over stdin, the launch is the native one in the Task
 /// directory, and stdout lands unchanged in `events.jsonl`.
 async fn assert_native_launch(kind: HarnessKind, prompt_field: impl Fn(&Value) -> Option<String>) {
-    let Some((mut fixture, submitted)) = launch(kind, "say PONG", NativeSessionStart::Fresh).await
-    else {
+    let Some((mut fixture, submitted)) = launch(kind, "say PONG").await else {
         return;
     };
     let execution_ref = submitted.expect("submit");
@@ -164,7 +158,7 @@ async fn assert_native_launch(kind: HarnessKind, prompt_field: impl Fn(&Value) -
     let dir = &fixture.task_dir;
     let argv: Vec<String> =
         serde_json::from_str(&std::fs::read_to_string(dir.join("argv.json")).unwrap()).unwrap();
-    assert_eq!(argv, kind.launch_args(Some("model-x"), None), "{kind:?}");
+    assert_eq!(argv, kind.launch_args(Some("model-x")), "{kind:?}");
     assert!(
         !argv.iter().any(|arg| arg.contains("PONG")),
         "never argv: {argv:?}"
@@ -231,9 +225,7 @@ async fn codex_opens_a_thread_then_runs_one_turn() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pi_pause_resume_and_append_over_rpc() {
-    let Some((mut fixture, submitted)) =
-        launch(HarnessKind::Pi, "WAIT for me", NativeSessionStart::Fresh).await
-    else {
+    let Some((mut fixture, submitted)) = launch(HarnessKind::Pi, "WAIT for me").await else {
         return;
     };
     let execution_ref = submitted.expect("submit");
@@ -323,9 +315,7 @@ async fn pi_pause_resume_and_append_over_rpc() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn claude_pause_holds_follow_ups_and_declines_cli_requests() {
-    let Some((mut fixture, submitted)) =
-        launch(HarnessKind::Claude, "WAIT here", NativeSessionStart::Fresh).await
-    else {
+    let Some((mut fixture, submitted)) = launch(HarnessKind::Claude, "WAIT here").await else {
         return;
     };
     let execution_ref = submitted.expect("submit");
@@ -366,9 +356,7 @@ async fn claude_pause_holds_follow_ups_and_declines_cli_requests() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn codex_pause_reports_tools_may_continue_and_steers_the_active_turn() {
-    let Some((mut fixture, submitted)) =
-        launch(HarnessKind::Codex, "WAIT now", NativeSessionStart::Fresh).await
-    else {
+    let Some((mut fixture, submitted)) = launch(HarnessKind::Codex, "WAIT now").await else {
         return;
     };
     let execution_ref = submitted.expect("submit");
@@ -446,27 +434,8 @@ async fn codex_pause_reports_tools_may_continue_and_steers_the_active_turn() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_busy_codex_thread_is_a_confirmed_start_failure() {
-    let session = NativeSessionStart::Restore {
-        session_id: "busy".into(),
-    };
-    let Some((fixture, submitted)) = launch(HarnessKind::Codex, "never sent", session).await else {
-        return;
-    };
-    let error = submitted.expect_err("the native Session open is refused");
-    assert!(error.to_string().contains("busy"), "{error}");
-    let records = stdin_records(&fixture.task_dir);
-    assert!(
-        records.iter().all(|r| r["method"] != "turn/start"),
-        "no startup prompt was delivered"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancel_still_confirms_termination_of_a_live_native_execution() {
-    let Some((mut fixture, submitted)) =
-        launch(HarnessKind::Pi, "WAIT forever", NativeSessionStart::Fresh).await
-    else {
+    let Some((mut fixture, submitted)) = launch(HarnessKind::Pi, "WAIT forever").await else {
         return;
     };
     let execution_ref = submitted.expect("submit");
@@ -480,44 +449,8 @@ async fn cancel_still_confirms_termination_of_a_live_native_execution() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn restore_ids_are_refused_before_launch_and_unknown_executions_lost() {
-    let pi = NativeSessionStart::Restore {
-        session_id: "abc".into(),
-    };
-    let Some((fixture, submitted)) = launch(HarnessKind::Pi, "x", pi).await else {
-        return;
-    };
-    assert!(matches!(submitted, Err(AdapterError::Start { .. })));
-    assert!(
-        !fixture.task_dir.join("argv.json").exists(),
-        "nothing was launched"
-    );
-    let flag = NativeSessionStart::Restore {
-        session_id: "--dangerous".into(),
-    };
-    let (fixture, submitted) = launch(HarnessKind::Claude, "x", flag).await.unwrap();
-    assert!(matches!(submitted, Err(AdapterError::Start { .. })));
-    let unknown = fixture
-        .adapter
-        .control(
-            &ExecutionRef::new("exec_unknown"),
-            &control("q", ControlOperation::Status, None),
-        )
-        .await;
-    assert_eq!(
-        (unknown.outcome, unknown.reason),
-        (
-            ControlOutcome::Unavailable,
-            Some(ControlReason::ControlChannelLost)
-        )
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pi_queries_its_state_first_so_the_run_records_the_session() {
-    let Some((mut fixture, submitted)) =
-        launch(HarnessKind::Pi, "say hi", NativeSessionStart::Fresh).await
-    else {
+    let Some((mut fixture, submitted)) = launch(HarnessKind::Pi, "say hi").await else {
         return;
     };
     submitted.expect("submit");
@@ -536,29 +469,4 @@ async fn pi_queries_its_state_first_so_the_run_records_the_session() {
         Some("fake-pi-session")
     );
     assert_eq!(parser.facts().model.as_deref(), Some("model-x"));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_refused_claude_restore_is_a_confirmed_start_failure() {
-    // `refused` reads the prompt then exits; `gone` exits before reading stdin at all.
-    for session_id in ["refused", "gone"] {
-        let session = NativeSessionStart::Restore {
-            session_id: session_id.into(),
-        };
-        let Some((_fixture, submitted)) = launch(HarnessKind::Claude, "hello", session).await
-        else {
-            return;
-        };
-        let error = submitted.expect_err("the restore never started");
-        assert!(
-            matches!(error, AdapterError::Start { .. }),
-            "{session_id}: {error}"
-        );
-    }
-    let session = NativeSessionStart::Restore {
-        session_id: "known".into(),
-    };
-    let (mut fixture, submitted) = launch(HarnessKind::Claude, "hello", session).await.unwrap();
-    submitted.expect("a restore that reports system/init opens");
-    ended(&mut fixture).await;
 }

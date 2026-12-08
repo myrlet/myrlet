@@ -264,8 +264,64 @@ pub(super) fn parse_watch(scanner: &mut Scanner) -> Result<super::Command, CliEr
     let mut raw = RawArgs::parse(scanner, "watch", flagsets::WATCH)?;
     let cursor = raw.number::<u64>("--cursor")?;
     let limit = raw.number::<usize>("--limit")?;
+    let timeout = raw.number::<u64>("--timeout")?;
+    let targets = raw.positionals();
     raw.finish("watch")?;
-    Ok(super::Command::Watch { cursor, limit })
+    if targets.is_empty() {
+        if timeout.is_some() {
+            return Err(usage(
+                "watch --timeout requires at least one <task-id> target",
+            ));
+        }
+        return Ok(super::Command::Watch {
+            cursor,
+            limit,
+            targets,
+            timeout_seconds: None,
+        });
+    }
+    if cursor.is_some() || limit.is_some() {
+        return Err(usage(
+            "watch --cursor and --limit apply only to the no-target event stream; targeted \
+             watch waits for the named Tasks",
+        ));
+    }
+    validate_targets(&targets)?;
+    if let Some(seconds) = timeout {
+        if !(1..=MAX_WATCH_TIMEOUT_SECONDS).contains(&seconds) {
+            return Err(usage(format!(
+                "--timeout must be between 1 and {MAX_WATCH_TIMEOUT_SECONDS} seconds, \
+                 got {seconds}"
+            )));
+        }
+    }
+    Ok(super::Command::Watch {
+        cursor,
+        limit,
+        targets,
+        timeout_seconds: timeout,
+    })
+}
+
+/// Upper bound on `watch --timeout`, so deadline arithmetic stays bounded.
+const MAX_WATCH_TIMEOUT_SECONDS: u64 = 86_400;
+
+/// A targeted wait accepts only distinct bare Task IDs, in argument order.
+fn validate_targets(targets: &[String]) -> Result<(), CliError> {
+    for (index, target) in targets.iter().enumerate() {
+        if !matches!(classify(target), Resource::Task(_)) {
+            return Err(usage(format!(
+                "watch accepts bare <task-id> targets, got a {} target {target:?}",
+                classify(target).label()
+            )));
+        }
+        if targets[..index].iter().any(|earlier| earlier == target) {
+            return Err(usage(format!(
+                "watch target {target:?} is listed more than once"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// A typed command/target pair that does not exist.

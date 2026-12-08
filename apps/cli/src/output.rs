@@ -12,6 +12,7 @@ mod control;
 mod prompts;
 mod setup;
 mod tasks;
+mod watch;
 mod workers;
 
 pub use self::auth::{
@@ -31,6 +32,7 @@ pub use tasks::{
     bundle_import, task_activity, task_eligibility, task_list, task_read, task_record, task_tree,
     task_trigger,
 };
+pub use watch::{watch_decision, WatchDecision, WatchOutcome, WatchTerminal};
 
 pub(crate) fn to_json<W: Write, T: Serialize>(out: &mut W, value: &T) -> io::Result<()> {
     serde_json::to_writer(&mut *out, value).map_err(io::Error::other)?;

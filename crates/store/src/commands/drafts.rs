@@ -233,13 +233,10 @@ fn create_successor_draft(
 /// Copy the reusable definition into a successor draft.
 ///
 /// Every client-supplied reusable field is copied verbatim, including `repeat`, ownership,
-/// and Space (carried by the caller). Two fields are deliberately cleared:
-/// `clientRef` is a bundle-local correlation for the original submission, and
-/// `execution.preferredSessionId` is a best-effort native Session pointer that would make a
-/// fresh Task resume an unrelated Session.
+/// and Space (carried by the caller). `clientRef` is deliberately cleared because it is a
+/// bundle-local correlation for the original submission.
 fn successor_definition(source: &TaskDefinition) -> TaskDefinition {
     let mut definition = source.clone();
     definition.client_ref = None;
-    definition.execution.preferred_session_id = None;
     definition
 }

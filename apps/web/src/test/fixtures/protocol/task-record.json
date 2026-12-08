@@ -29,7 +29,6 @@
     },
     "execution": {
       "preferredModel": "claude-sonnet-5-5",
-      "preferredSessionId": "01a24ec8-5108-72c3-b127-dcf5aca3d2ee",
       "timeoutSeconds": 900,
       "parameters": { "temperature": 0.2 }
     },

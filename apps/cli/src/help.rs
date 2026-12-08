@@ -42,7 +42,7 @@ TASK COORDINATION
   resume      Continue a paused Task in the same live Session with a new turn
   append      Hand a follow-up (or --steer) message to the live execution
   control     Live control status: condition, wait remaining, queued/held messages
-  watch       Follow the Hub Snapshot and event stream
+  watch       Follow the Hub event stream, or wait for named Tasks to finish
   stats       Read-only Hub operations overview
 
 EXECUTION (no Hub credential; Worker control socket)
@@ -150,10 +150,10 @@ Credential: Admin.
     (
         "submit",
         "\
-myrlet submit [--idempotency-key <key>] --title <t> --prompt <p> [--parent-task-id <id>] [--source-task-id <id>] [--space <id>] [--depends-on <id>]... [--tag <tag>]... [--capability <name>]... [--input <json>] [--expected-output <json>] [--ref <string>]... [--preferred-worker-id <wkr_…>] [--preferred-role <role>] [--preferred-executor-kind claude|codex|pi|process] [--preferred-model <model>] [--preferred-session-id <id>] [--timeout-seconds <n>]
+myrlet submit [--idempotency-key <key>] --title <t> --prompt <p> [--parent-task-id <id>] [--source-task-id <id>] [--space <id>] [--depends-on <id>]... [--tag <tag>]... [--capability <name>]... [--input <json>] [--expected-output <json>] [--ref <string>]... [--preferred-worker-id <wkr_…>] [--preferred-role <role>] [--preferred-executor-kind claude|codex|pi|process] [--preferred-model <model>] [--timeout-seconds <n>]
 myrlet submit --file <def.json> [--idempotency-key <key>]
 
-Submit a Task inline or from a full TaskDefinition. --preferred-session-id is a best-effort native Session preference ([A-Za-z0-9_-], 1-128 bytes, not starting with -), authorized when the Task is claimed.
+Submit a Task inline or from a full TaskDefinition. Every claimed Harness-backed Task starts a fresh native Session in its own per-Task directory.
 Credential: Owner or Admin.
 ",
     ),
@@ -171,7 +171,7 @@ Credential: Owner or Admin.
         "\
 myrlet retry <task-id> [--idempotency-key <key>]
 
-Submit a new Task with the same definition (except preferredSessionId, cleared so the retry starts a fresh Session) and sourceTaskId = <task-id>; never cancels or replaces the source.
+Submit a new Task with the same definition and sourceTaskId = <task-id>; never cancels or replaces the source.
 Credential: Owner or Admin.
 ",
     ),
@@ -278,8 +278,12 @@ Credential: Owner or Admin; the claiming Worker for its own Task.
         "watch",
         "\
 myrlet watch [--cursor <seq>] [--limit <n>]
+myrlet watch <task-id>... [--timeout <seconds>]
 
-Follow the Hub Snapshot and event stream until --limit is reached or the process is stopped.
+Without targets, follow the Hub Snapshot and event stream until --limit is reached or the process is stopped.
+With one or more bare Task IDs, wait until ANY named Task is finished or cancelled. A target
+already terminal at startup returns immediately. --timeout (1..86400 seconds) bounds the whole
+wait, including reads and reconnects; reaching it exits 8. A missing or forbidden target is fatal.
 Credential: Owner or Admin.
 ",
     ),

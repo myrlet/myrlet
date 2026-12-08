@@ -91,6 +91,14 @@
   cursor: grabbing;
 }
 
+/* The empty board is the stage's only in-flow child, so it takes the whole
+   visible canvas: its icon and copy centre on the stage instead of sitting at
+   the left edge of a content-width flex item. */
+.atlas-empty {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .atlas-world {
   position: absolute;
   top: 0;

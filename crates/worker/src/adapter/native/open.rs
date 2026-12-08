@@ -1,6 +1,5 @@
 //! Opening the native Session before the startup prompt (Codex `initialize` →
-//! `initialized` → `thread/start|resume`), and ending an execution whose Session never
-//! opened.
+//! `initialized` → `thread/start`), and ending an execution whose Session never opened.
 
 use std::path::Path;
 use std::time::Duration;
@@ -17,8 +16,6 @@ use crate::process_group::CANCEL_ACK_BOUND;
 
 /// Bound for each handshake answer; App Server startup loads configuration and providers.
 pub const OPEN_BOUND: Duration = Duration::from_secs(30);
-/// How long records written just before an exit are still awaited.
-const EXIT_DRAIN: Duration = Duration::from_millis(250);
 
 /// Why the Session did not open. No startup prompt was delivered in any case.
 #[derive(Debug)]
@@ -52,10 +49,9 @@ impl OpenFailure {
     }
 }
 
-/// Initialize the App Server and open (or resume) the thread in the Task directory.
+/// Initialize the App Server and open the thread in the Task directory.
 pub async fn codex(
     driver: &mut Driver,
-    resume: Option<&str>,
     cwd: &Path,
     model: Option<&str>,
 ) -> Result<(), OpenFailure> {
@@ -64,7 +60,7 @@ pub async fn codex(
     if !driver.write(&CodexCodec::notification("initialized")).await {
         return Err(OpenFailure::Exited);
     }
-    let (method, params) = CodexCodec::open_params(resume, cwd, model);
+    let (method, params) = CodexCodec::open_params(cwd, model);
     let result = request(driver, method, params).await?;
     let Codec::Codex(codec) = &mut driver.codec else {
         return Err(OpenFailure::Rejected("not a Codex execution".to_owned()));
@@ -73,46 +69,6 @@ pub async fn codex(
         .opened(&result)
         .map(|_| ())
         .ok_or_else(|| OpenFailure::Rejected(format!("{method} returned no thread id")))
-}
-
-/// Wait until a restored Claude Session reports `system/init`; an exit before that is the
-/// Harness refusing the restore. Records seen meanwhile are processed normally, and a slow
-/// start converges through the ordinary path once [`OPEN_BOUND`] passes.
-pub async fn claude_restored(driver: &mut Driver) -> Result<(), OpenFailure> {
-    let deadline = Instant::now() + OPEN_BOUND;
-    loop {
-        tokio::select! {
-            biased;
-            record = driver.lines.recv() => {
-                let Some(record) = record else {
-                    return Err(OpenFailure::Exited);
-                };
-                if claude_init(driver, &record).await {
-                    return Ok(());
-                }
-            }
-            _ = stopped(&mut driver.phase) => {
-                // The exit can race its last records: read what the follower still has.
-                while let Ok(Some(record)) = tokio::time::timeout(EXIT_DRAIN, driver.lines.recv()).await {
-                    if claude_init(driver, &record).await {
-                        return Ok(());
-                    }
-                }
-                return Err(OpenFailure::Exited);
-            }
-            () = tokio::time::sleep_until(deadline) => return Ok(()),
-        }
-    }
-}
-
-/// Process one record; `true` when it is Claude's `system/init`.
-async fn claude_init(driver: &mut Driver, record: &[u8]) -> bool {
-    let init = serde_json::from_slice::<Value>(record).is_ok_and(|value| {
-        value.get("type").and_then(Value::as_str) == Some("system")
-            && value.get("subtype").and_then(Value::as_str) == Some("init")
-    });
-    driver.on_record(record).await;
-    init
 }
 
 /// Send one handshake request and await its answer, declining server requests meanwhile.

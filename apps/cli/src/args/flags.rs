@@ -91,6 +91,11 @@ impl RawArgs {
         }
     }
 
+    /// Take every remaining positional in the order it was given.
+    pub(crate) fn positionals(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.positionals)
+    }
+
     pub(crate) fn single(&mut self, flag: &str) -> Result<Option<String>, CliError> {
         match self.values.remove(flag) {
             None => Ok(None),

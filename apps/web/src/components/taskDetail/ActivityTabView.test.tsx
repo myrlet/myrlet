@@ -249,13 +249,125 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     );
     const topLevel = container.querySelectorAll(".activity-list > li");
     expect(topLevel).toHaveLength(2);
-    expect(container.querySelector(".activity-reasoning-group")?.textContent).toContain("2 steps");
+    expect(container.querySelector(".activity-reasoning-group")?.textContent).toContain(
+      "2 steps · no summaries",
+    );
     expect(
       Array.from(container.querySelectorAll<HTMLElement>("li[data-seq]"), (element) =>
         element.getAttribute("data-seq"),
       ),
     ).toEqual(["0", "1", "2"]);
-    expect(container.querySelector('li[data-seq="0"] .activity-toggle')).toBeNull();
+    // A metadata-only reasoning block is still expandable to its explicit no-summary note.
+    const row = container.querySelector<HTMLElement>('li[data-seq="0"]');
+    expect(row?.textContent).toContain("No summary supplied");
+    const toggle = row?.querySelector<HTMLElement>(".activity-toggle");
+    expect(toggle).not.toBeNull();
+    fireEvent.click(toggle as HTMLElement);
+    expect(row?.textContent).toContain("No provider display summary was supplied");
+  });
+
+  it("distinguishes supplied, metadata-only, and raw-only reasoning summaries", () => {
+    const items: ActivityItem[] = [
+      {
+        seq: 0,
+        kind: "reasoning",
+        data: { status: "completed", displaySummary: "Inspecting the configuration" },
+      },
+      {
+        seq: 1,
+        kind: "reasoning",
+        data: { status: "completed", durationMs: 1200, estimatedTokens: 40 },
+      },
+      { seq: 2, kind: "reasoning", data: { status: "completed" } },
+      { seq: 3, kind: "command", data: { status: "completed", command: "ls" } },
+    ];
+    const task = makeTaskRecord("task-reasoning-forms", {
+      status: "finished",
+      activityCount: 4,
+    });
+    const { container } = render(
+      <ActivityTabView
+        task={task}
+        activity={makeActivityState(items)}
+        onCopyText={vi.fn()}
+        hideTelemetry
+      />,
+    );
+
+    // The collapsed group says how many of its blocks have a supplied summary.
+    expect(container.querySelector(".activity-reasoning-group")?.textContent).toContain(
+      "3 steps · 1 with summary",
+    );
+
+    const supplied = container.querySelector<HTMLElement>('li[data-seq="0"]');
+    expect(supplied?.textContent).toContain("Inspecting the configuration");
+    expect(supplied?.textContent).not.toContain("No summary supplied");
+
+    const metadataOnly = container.querySelector<HTMLElement>('li[data-seq="1"]');
+    expect(metadataOnly?.textContent).toContain("No summary supplied · 1.2s · ~40 tokens");
+
+    const rawOnly = container.querySelector<HTMLElement>('li[data-seq="2"]');
+    expect(rawOnly?.textContent).toContain("No summary supplied");
+
+    // The supplied display text survives expansion as readable body text.
+    fireEvent.click(supplied?.querySelector(".activity-toggle") as Element);
+    expect(supplied?.querySelector(".activity-reasoning-summary")?.textContent).toBe(
+      "Inspecting the configuration",
+    );
+
+    // The metadata-only block keeps its observations and states the absence explicitly.
+    fireEvent.click(metadataOnly?.querySelector(".activity-toggle") as Element);
+    expect(metadataOnly?.textContent).toContain("1.2s");
+    expect(metadataOnly?.textContent).toContain("~40 tokens");
+    expect(metadataOnly?.textContent).toContain("No provider display summary was supplied");
+
+    fireEvent.click(rawOnly?.querySelector(".activity-toggle") as Element);
+    expect(rawOnly?.textContent).toContain("No provider display summary was supplied");
+  });
+
+  it("treats a blank reasoning summary as absent and never invents reasoning content", () => {
+    const items: ActivityItem[] = [
+      { seq: 0, kind: "reasoning", data: { status: "completed", displaySummary: "   " } },
+      { seq: 1, kind: "command", data: { status: "completed", command: "ls" } },
+    ];
+    const task = makeTaskRecord("task-reasoning-blank", {
+      status: "finished",
+      activityCount: 2,
+    });
+    const { container } = render(
+      <ActivityTabView
+        task={task}
+        activity={makeActivityState(items)}
+        onCopyText={vi.fn()}
+        hideTelemetry
+      />,
+    );
+    const row = container.querySelector<HTMLElement>('li[data-seq="0"]');
+    expect(row?.textContent).toContain("No summary supplied");
+    fireEvent.click(row?.querySelector(".activity-toggle") as Element);
+    expect(row?.querySelector(".activity-reasoning-summary")).toBeNull();
+    expect(row?.textContent).toContain("No provider display summary was supplied");
+  });
+
+  it("renders no reasoning row when the Harness reported no reasoning block", () => {
+    const items: ActivityItem[] = [
+      { seq: 0, kind: "message", data: { role: "assistant", status: "completed", text: "Done" } },
+      { seq: 1, kind: "command", data: { status: "completed", command: "ls" } },
+    ];
+    const task = makeTaskRecord("task-no-reasoning", {
+      status: "finished",
+      activityCount: 2,
+    });
+    const { container } = render(
+      <ActivityTabView
+        task={task}
+        activity={makeActivityState(items)}
+        onCopyText={vi.fn()}
+        hideTelemetry
+      />,
+    );
+    expect(container.querySelector('[data-kind="reasoning"]')).toBeNull();
+    expect(container.textContent).not.toContain("No summary supplied");
   });
 
   it("triggers raw archive download and displays archive status notice", () => {

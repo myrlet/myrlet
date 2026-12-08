@@ -75,11 +75,11 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 | `myrlet tree <task-id> [--direction ancestors\|descendants] [--max-depth <n>] [--limit <n>]` | Worker, Owner, or Admin | Bounded ancestors/descendants for Owner/Admin; Worker access anchors to its claimed Task and returns one-hop related summaries |
 | `myrlet activity <task-id> [--after <seq>] [--limit <n>]` | Worker, Owner, or Admin | The Task's ordered Activity timeline; the claiming Worker for its own Task, Owner/Admin for any Task |
 | `myrlet eligibility <task-id>` | Worker, Owner, or Admin | Whether a Task is claimable right now and which unfinished prerequisites block it |
+| `myrlet pause <task-id> [--request-id <id>]` | Owner or Admin | Interrupt the dispatched Harness Task's active turn; it waits for `resume` within the fixed wait limit. Prints `outcome`, `reason`, and the live state; exits 1 unless `accepted`. Repeat an `uncertain` request with the same `--request-id` (default: a fresh ID) so it is never applied twice |
+| `myrlet resume <task-id> [--message <text>] [--request-id <id>]` | Owner or Admin | Continue a paused Task in the same live Session with a new turn |
 | `myrlet append <task-id> --message <text> [--steer] [--request-id <id>]` | Owner or Admin | Hand a follow-up message (default) or native active-turn steering (`--steer`) to a live `dispatched` Harness execution; prints `outcome`, optional `delivery` and `reason`, and exits 1 unless `accepted`. `accepted` never means consumed; repeat an `uncertain` request with the same `--request-id` (default: a fresh ID) so it is never applied twice |
-| `myrlet pause <task-id> [--request-id <id>]` | Owner or Admin | Interrupt a live interactive Harness Task's active turn; it waits for `resume` in the same Session. Repeat an `uncertain` request with the same `--request-id` |
-| `myrlet resume <task-id> [--message <text>] [--request-id <id>]` | Owner or Admin | Continue a paused Task in the same live Session with an optional new turn message |
-| `myrlet control <task-id>` | Owner or Admin | Read the live control status: condition, wait remaining, and queued/held messages |
-| `myrlet watch [--cursor <seq>] [--limit <n>]` | Owner or Admin | Long-running Snapshot and event lines from the SSE event stream (see [Watch](#watch)) |
+| `myrlet control <task-id>` | Owner or Admin; the claiming Worker for its own Task | Live control status: condition, wait remaining, queued and held messages, and capabilities |
+| `myrlet watch [<task-id>...] [--timeout <seconds>] [--cursor <seq>] [--limit <n>]` | Owner or Admin | Follow the global Snapshot and event stream, or wait until any named Task reaches a terminal state (see [Watch](#watch)) |
 | `myrlet stats` | Owner or Admin | Read-only Hub operations overview: online/offline/pending Workers, Task counts per status, and the queued backlog |
 
 ## Execution
@@ -161,7 +161,11 @@ Every operation of the previous nested CLI maps to exactly one flat command. Rem
 
 ## Watch
 
-`myrlet watch` is a long-running Owner or Admin command that follows the Hub event log. It prints one Snapshot line, then one line per event, and keeps streaming until `--limit` is reached or the process is stopped. The current end of the log is not an exit condition.
+`myrlet watch` has two modes. With no positional target it follows the Hub event log. With one or more bare Task IDs it waits for a named Task instead of streaming global traffic.
+
+### Global event stream (no targets)
+
+`myrlet watch` without a target is a long-running Owner or Admin command that follows the Hub event log. It prints one Snapshot line, then one line per event, and keeps streaming until `--limit` is reached or the process is stopped. The current end of the log is not an exit condition. `--cursor` and `--limit` apply only to this mode; combining either with a target is a usage error.
 
 - **Output.** `--json` prints one JSON object per line: `{"type":"snapshot","snapshot":…}` first, then `{"type":"event","event":…}`. Without `--json` the lines are `snapshot: <n> task(s), <n> worker(s), eventCursor <seq>` and `event <seq> <kind> at <createdAtMs>`. Snapshot lines are never events and never count toward `--limit`.
 - **Start and cursor.** The command always reads `GET /v1/snapshot` first and prints that Snapshot line. `--cursor <seq>` resumes after that sequence (sent as `Last-Event-ID`); without it, the initial Snapshot's `eventCursor` is the starting point. A failure to read a Snapshot is fatal (`exit 1`), even when the underlying error would be retryable on the event stream.
@@ -171,6 +175,23 @@ Every operation of the previous nested CLI maps to exactly one flat command. Rem
 - **Fatal errors.** Any other error exits immediately with code `1` and an `error: …` line on `stderr`: for example `401 Unauthorized`, `403` for an insufficient tier, other non-retryable HTTP statuses such as `500`, an undecodable Snapshot or SSE frame, an SSE frame over the buffer limit, an invalid Hub URL, or a write failure. These are never retried.
 - **Stopping.** There is no shutdown command and the CLI installs no signal handler. `Ctrl-C` (`SIGINT`) or `SIGTERM` terminates the process; a shell reports status `130` or `143`. The command writes each line to `stdout` and never calls `flush()` itself, so termination by signal is not a synchronized stop: no guarantee is made that a line written immediately before it has already reached the reader. `--limit <n>` is the clean stop: it exits `0` immediately after the n-th event of this invocation, counting replayed events and never Snapshot lines. `--limit 0` prints the initial Snapshot and exits `0` without opening the event stream. `--limit` is not a Hub query parameter, and reconnects neither reset the count nor cause an early exit.
 - **Exit codes.** `0` after `--limit` is satisfied; `1` for a fatal Hub, network, decode, or I/O error; `2` for CLI usage. Reaching the end of the log alone is not an exit.
+
+### Targeted wait (one or more Task IDs)
+
+```sh
+myrlet --json watch task_A task_B --timeout 600
+```
+
+One background call waits until **any** named Task is `finished` or `cancelled`, then prints exactly one decision object and exits. A target already terminal on entry returns immediately, without opening the event stream. The Owner reviews the returned Tasks with `show` and re-arms with only `remaining`.
+
+- **Output.** Targeted JSON mode is silent while waiting: no Snapshot line and no event line is ever printed. On a normal wake it prints one compact object:
+  `{"outcome":"terminal","terminal":[{"id":"task_A","status":"finished"}],"remaining":["task_B"]}`.
+  On timeout it prints `{"outcome":"timeout","terminal":[],"remaining":["task_A","task_B"]}`. `terminal` and `remaining` both keep the argument order; `remaining` holds every requested ID not observed terminal. Results, Activity, Deliverables, and archives are fetched separately. Without `--json` the same decision prints as `outcome:`, `terminal:`, and `remaining:` lines.
+- **Verification.** The command anchors the event cursor (`GET /v1/tasks?limit=1` → `eventCursor`) **before** reading any target, then reads each target authoritatively with `GET /v1/tasks/{id}`. A SSE event is only an invalidation hint: the status in `terminal` always comes from a fresh authoritative read, never from an event payload or a cached value. A target whose state cannot be verified stays in `remaining`; it is never reported terminal. `finished` is an observation, not a success or failure verdict, and `cancelled` is terminal but not proof that a remote process stopped.
+- **Events, replay, and reconnects.** The first stream subscribes from the anchor, so a Task finishing between the initial read and the subscription is replayed rather than missed. Unrelated cluster events do not wake the wait; a lifecycle event naming another Task is ignored. Reconnects follow the same 500 ms → 10 s backoff as the global stream and re-read authoritative state. `410 CursorExpired` re-anchors and re-reads every target; it prints no Snapshot line.
+- **Timeout.** `--timeout <seconds>` (`1..=86400`) bounds the whole command: the initial anchor, every target read, streaming, and backoff all share one deadline. Without `--timeout` a targeted wait has no deadline. A missing target (`404`), a forbidden one (`403`), or an authentication failure (`401`) is fatal instead of silently ignored.
+- **Exit codes.** `0` when at least one target is observed terminal (including `cancelled`); `8` when an explicit `--timeout` is reached, with the timeout decision on `stdout`; `1` for a fatal Hub, network, decode, or I/O error; `2` for CLI usage. A timeout is not an error line on `stderr`.
+- **Usage.** At least one bare `<task-id>` selects targeted mode; `--timeout` without a target, `--cursor`/`--limit` with one, a repeated target, or a non-Task locator is a usage error. One targeted wait uses a single event subscription rather than repeated `show` polling. Stopping by signal behaves as in the global stream.
 
 ## Credentials and Tiers
 

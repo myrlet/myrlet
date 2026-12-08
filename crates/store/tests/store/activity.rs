@@ -1,5 +1,7 @@
 //! Worker Activity uploads, pages, and validation.
 
+use myrlet_protocol::ReasoningData;
+
 use crate::support::*;
 
 #[tokio::test]
@@ -94,6 +96,41 @@ async fn activity_upserts_by_seq_and_merges_the_run_record() {
             if data.status == ActivityStatus::Completed
                 && data.output.as_deref() == Some("hello")
     ));
+}
+
+#[tokio::test]
+async fn a_reasoning_display_summary_round_trips_through_the_api_page() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("reasoning"), "reasoning").await;
+
+    let stored = ActivityItem {
+        seq: 0,
+        kind: ActivityKind::Reasoning,
+        data: ActivityData::Reasoning(ReasoningData {
+            status: ActivityStatus::Completed,
+            display_summary: Some("Plan the change".into()),
+            duration_ms: Some(1200),
+            estimated_tokens: Some(40),
+        }),
+        source_type: None,
+        source_subtype: None,
+        source_id: None,
+        parent_seq: None,
+        timestamp_ms: None,
+    };
+    store
+        .record_activity(
+            worker(),
+            record.id.clone(),
+            activity(vec![stored.clone()]),
+            T0,
+        )
+        .await
+        .unwrap();
+
+    let page = store.task_activity(record.id, None, 10).await.unwrap();
+    assert_eq!(page.items, vec![stored]);
 }
 
 #[tokio::test]

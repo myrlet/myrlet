@@ -1,7 +1,7 @@
 //! In-process axum stub Hub used by the CLI integration tests.
 #![allow(unused_imports)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
@@ -26,6 +26,17 @@ pub(crate) enum EventsMode {
     Resume,
     /// Reject the first request with `410 CursorExpired`, then deliver one event.
     ExpireFirst,
+    /// Never send a frame and keep the response open, as a quiet stream.
+    Quiet,
+    /// Send only an unrelated event first; later requests finish `targeted_task`.
+    UnrelatedThenTerminal,
+    /// Finish `targeted_task` when the first request arrives, then send its event.
+    TerminalOnFirstEvent,
+    /// Finish `targeted_task` when the first request arrives, then answer `410`.
+    ExpireAfterTerminal,
+    /// Deliver one unrelated event, finish `targeted_task`, then fail the stream body so
+    /// the client sees a retryable transport error and reconnects from the delivered cursor.
+    TransientFailure,
 }
 
 /// How the stub answers `POST /v1/tasks`.
@@ -61,6 +72,18 @@ pub(crate) struct Hub {
     pub(crate) events_requests: Arc<Mutex<usize>>,
     pub(crate) submit_reply: Arc<Mutex<SubmitReply>>,
     pub(crate) cancel_reply: Arc<Mutex<CancelReply>>,
+    /// Per-Task status this stub reports; absent IDs keep the default `task_01` record.
+    pub(crate) task_statuses: Arc<Mutex<HashMap<String, String>>>,
+    /// Task IDs this stub answers with `404 NotFound`.
+    pub(crate) missing_tasks: Arc<Mutex<HashSet<String>>>,
+    /// Task IDs this stub answers with `403 Forbidden`.
+    pub(crate) forbidden_tasks: Arc<Mutex<HashSet<String>>>,
+    /// Per-Task delay before a full Task read answers, used to exercise the deadline.
+    pub(crate) task_read_delays: Arc<Mutex<HashMap<String, std::time::Duration>>>,
+    /// Overrides the `eventCursor` every Task list returns.
+    pub(crate) task_cursor: Arc<Mutex<Option<u64>>>,
+    /// The `(id, status)` a targeted event mode finishes and reports.
+    pub(crate) targeted_task: Arc<Mutex<Option<(String, String)>>>,
 }
 
 impl Hub {
@@ -142,7 +165,12 @@ pub(crate) fn router(hub: Hub) -> Router {
     let task_input = Arc::clone(&hub.task_input);
     let submit_reply = Arc::clone(&hub.submit_reply);
     let cancel_reply = Arc::clone(&hub.cancel_reply);
-    let events_hub = hub.clone();
+    let event_hub = hub.clone();
+    let task_statuses = Arc::clone(&hub.task_statuses);
+    let missing_tasks = Arc::clone(&hub.missing_tasks);
+    let forbidden_tasks = Arc::clone(&hub.forbidden_tasks);
+    let task_read_delays = Arc::clone(&hub.task_read_delays);
+    let task_cursor = Arc::clone(&hub.task_cursor);
     Router::new()
         .route(
             "/v1/health",
@@ -261,7 +289,17 @@ pub(crate) fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/tasks",
-            get(|| async { Json(task_list()) }).post(move || {
+            get(move || {
+                let task_cursor = Arc::clone(&task_cursor);
+                async move {
+                    let mut list = task_list();
+                    if let Some(cursor) = *task_cursor.lock().unwrap() {
+                        list["eventCursor"] = json!(cursor);
+                    }
+                    Json(list)
+                }
+            })
+            .post(move || {
                 let submit_reply = Arc::clone(&submit_reply);
                 async move {
                     match *submit_reply.lock().unwrap() {
@@ -303,17 +341,54 @@ pub(crate) fn router(hub: Hub) -> Router {
         .route(
             "/v1/tasks/:id",
             get(move |axum::extract::Path(id): axum::extract::Path<String>| {
+                let task_statuses = Arc::clone(&task_statuses);
+                let missing_tasks = Arc::clone(&missing_tasks);
+                let forbidden_tasks = Arc::clone(&forbidden_tasks);
+                let task_read_delays = Arc::clone(&task_read_delays);
                 let task_input = Arc::clone(&task_input);
                 async move {
-                    if id == "task_related" {
-                        Json(summary_only_read(&id))
-                    } else {
-                        let mut read = task_read("dispatched", claim());
-                        if let Some(input) = task_input.lock().unwrap().clone() {
-                            read["task"]["task"]["input"] = input;
-                        }
-                        Json(read)
+                    let delay = task_read_delays.lock().unwrap().get(&id).copied();
+                    if let Some(delay) = delay {
+                        tokio::time::sleep(delay).await;
                     }
+                    if id == "task_related" {
+                        return Json(summary_only_read(&id)).into_response();
+                    }
+                    if forbidden_tasks.lock().unwrap().contains(&id) {
+                        return (
+                            StatusCode::FORBIDDEN,
+                            Json(json!({
+                                "error": "Forbidden",
+                                "message": "the owner or admin tier is required for coordination",
+                                "requiredTier": "owner",
+                                "currentTier": "worker",
+                            })),
+                        )
+                            .into_response();
+                    }
+                    if missing_tasks.lock().unwrap().contains(&id) {
+                        return (
+                            StatusCode::NOT_FOUND,
+                            Json(json!({
+                                "error": "NotFound",
+                                "message": "no such Task",
+                            })),
+                        )
+                            .into_response();
+                    }
+                    let status = task_statuses
+                        .lock()
+                        .unwrap()
+                        .get(&id)
+                        .cloned()
+                        .unwrap_or_else(|| "dispatched".to_string());
+                    let mut read = task_read(&status, claim());
+                    read["task"]["id"] = json!(id);
+                    read["task"]["rootTaskId"] = json!(id);
+                    if let Some(input) = task_input.lock().unwrap().clone() {
+                        read["task"]["task"]["input"] = input;
+                    }
+                    Json(read).into_response()
                 }
             })
             .post(|| async { Json(task("queued", Value::Null)) }),
@@ -499,7 +574,7 @@ pub(crate) fn router(hub: Hub) -> Router {
             "/v1/events",
             get(
                 move |headers: axum::http::HeaderMap| {
-                    let hub = events_hub.clone();
+                    let hub = event_hub.clone();
                     async move { events_route(hub, headers).await }
                 },
             ),

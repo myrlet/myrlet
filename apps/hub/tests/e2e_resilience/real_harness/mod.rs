@@ -18,9 +18,9 @@
 
 mod env;
 mod evidence;
+mod fresh_session;
 mod interaction;
 mod reliability;
-mod session_reuse;
 mod web;
 
 pub(crate) use env::RealEnv;

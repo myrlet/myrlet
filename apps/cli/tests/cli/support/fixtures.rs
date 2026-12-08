@@ -33,7 +33,7 @@ pub(crate) fn task(status: &str, claim: Value) -> Value {
         "task":{
             "title":"Verify the build","prompt":"Run the test suite.",
             "routing": routing_value(),
-            "execution":{"preferredSessionId":"sess_1"},
+            "execution":{"preferredModel":"model-1"},
         },
         "blockedBy":[],
         "deliverable":{

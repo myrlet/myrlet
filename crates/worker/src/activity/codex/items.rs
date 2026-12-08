@@ -238,12 +238,26 @@ fn user_message_text(item: &Map<String, Value>) -> Option<String> {
     (!texts.is_empty()).then(|| texts.join("\n"))
 }
 
+/// The provider-designated display summary of a Codex `reasoning` item.
+///
+/// The app-server `ThreadItem` carries `summary: Array<string>`, while earlier captures use
+/// the core form `[{ "type": "summary_text", "text": "…" }]`. Both are the provider's own
+/// summary. `content`, when present, is verbatim reasoning and is never projected.
 fn reasoning_summary_text(item: &Map<String, Value>) -> Option<String> {
-    let summary = item.get("summary").and_then(Value::as_array)?;
-    let texts: Vec<&str> = summary
-        .iter()
-        .filter_map(|part| part.get("text").and_then(Value::as_str))
-        .collect();
+    let summary = item.get("summary")?;
+    let texts: Vec<&str> = match summary {
+        Value::String(text) => vec![text.as_str()],
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| match part {
+                Value::String(text) => Some(text.as_str()),
+                Value::Object(_) => part.get("text").and_then(Value::as_str),
+                _ => None,
+            })
+            .collect(),
+        _ => return None,
+    };
+    let texts: Vec<&str> = texts.into_iter().filter(|text| !text.is_empty()).collect();
     (!texts.is_empty()).then(|| texts.join("\n"))
 }
 

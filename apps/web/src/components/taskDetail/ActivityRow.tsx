@@ -42,11 +42,9 @@ function isExpandable(item: ActivityItem): boolean {
     case "lifecycle":
       return false;
     case "reasoning":
-      return (
-        !isOmitted(item.data) &&
-        item.data.displaySummary != null &&
-        item.data.displaySummary.trim() !== ""
-      );
+      // A reasoning block with only a status, duration or token estimate is still worth
+      // expanding: the body states explicitly that no provider summary was supplied.
+      return !isOmitted(item.data);
     case "message":
       return !isOmitted(item.data) && item.data.text !== "";
     case "error":

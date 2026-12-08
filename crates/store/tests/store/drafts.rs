@@ -169,7 +169,7 @@ async fn a_repeat_trigger_creates_exactly_one_clean_successor_draft() {
         "tags": ["nightly"],
         "externalReferences": ["https://example.test/spec"],
         "routing": { "requiredCapabilities": ["shell"], "preferredRole": "builder" },
-        "execution": { "preferredSessionId": "sess-1", "timeoutSeconds": 42 },
+        "execution": { "timeoutSeconds": 42 },
         "repeat": true,
     }))
     .unwrap();
@@ -216,10 +216,6 @@ async fn a_repeat_trigger_creates_exactly_one_clean_successor_draft() {
     assert_eq!(
         successor.task.client_ref, None,
         "a bundle-local correlation is not reused"
-    );
-    assert_eq!(
-        successor.task.execution.preferred_session_id, None,
-        "a fresh Task never resumes the source native Session"
     );
     // No runtime state is copied: identity and creation time are fresh.
     assert!(successor.task.source_task_id.is_none());
