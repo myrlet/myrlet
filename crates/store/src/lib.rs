@@ -56,6 +56,7 @@ pub mod events;
 pub mod fleet;
 pub mod idempotency;
 pub mod inventory;
+pub mod metrics;
 pub mod progress;
 #[cfg(any(test, feature = "test-support"))]
 mod query_plan;

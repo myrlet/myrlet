@@ -29,6 +29,7 @@ pub const EMITTED_EVENT_KINDS: &[&str] = &[
     crate::workers::EVENT_WORKER_APPROVED,
     crate::workers::EVENT_WORKER_UPDATED,
     crate::workers::EVENT_WORKER_INVENTORY_REPORTED,
+    crate::metrics::EVENT_WORKER_METRICS_REPORTED,
     crate::space::EVENT_SPACE_CHANGED,
     crate::settings::EVENT_SECURITY_TRUST_UPDATED,
     crate::archive::EVENT_ARCHIVE,

@@ -4,7 +4,7 @@ Workers initiate authenticated **WSS** connections to Hub so Workers behind NAT/
 
 **Channel split:**
 - **WSS** carries handshake, heartbeats, **wakeup hints**, `task.cancel` commands/responses, and [live Harness control](#live-harness-control).
-- **Hub HTTP** carries **claims** (`POST /v1/workers/claim`), Harness-authored **Progress** (`POST /v1/worker/tasks/{taskId}/progress`), the latest Markdown **Result** (`POST/GET /v1/worker/tasks/{taskId}/result`), Worker-reported **Finish** (`POST /v1/worker/tasks/{taskId}/finish`), **Activity** (`POST /v1/worker/tasks/{taskId}/activity`), and Worker-mediated **Deliverable** Artifact/Link writes.
+- **Hub HTTP** carries **claims** (`POST /v1/workers/claim`), Worker **resource metric samples** (`POST /v1/worker/metrics`), Harness-authored **Progress** (`POST /v1/worker/tasks/{taskId}/progress`), the latest Markdown **Result** (`POST/GET /v1/worker/tasks/{taskId}/result`), Worker-reported **Finish** (`POST /v1/worker/tasks/{taskId}/finish`), **Activity** (`POST /v1/worker/tasks/{taskId}/activity`), and Worker-mediated **Deliverable** Artifact/Link writes.
 - **CLI (`myrlet`)** is the **only** supported channel for a Harness to inspect or operate on Myrlet Tasks. Harnesses never connect to Worker WSS or Hub internals directly. Execution-local commands (`context`, `progress`, `result`, `attach`/`detach`, `link`/`unlink`, and `done`) reach the Worker's local control socket; they never talk to the Hub directly.
 
 The HTTP request/response shapes for claims and reporting live in [Hub API](hub-api.md). Harness adapters, Progress/Result files, and activity capture live in [Harness integration](harness-integration.md).
@@ -42,10 +42,51 @@ Slot range and Capability are hard constraints. `preferredWorkerId`, `preferredR
 
 - The Hub keeps each Worker's **current WSS connection in memory**. Frames from a superseded connection are dropped and that connection is closed.
 - `hub.welcome` carries a random opaque `connectionId` that exists only in Hub memory: it is never persisted, never ordered, and needs no resync.
-- Every Worker HTTP write — `POST /v1/workers/claim`, all `POST /v1/worker/tasks/{taskId}/progress|result|finish|activity` routes, the archive `chunks` and `finalize` routes, and every Deliverable `artifacts` and `links` route — MUST send `Myrlet-Connection-Id: <connectionId>`. The Hub accepts the write only when the value equals that Worker's current connection and otherwise returns `409 StaleWrite`. After a reconnect the Worker retries with the new token. This isolates a superseded process that shares a copied credential. `GET /v1/worker/tasks/{taskId}/result` is a read and needs no token. `observedAtMs` orders observations across connections; stale observations are rejected as described in [Hub API](hub-api.md), without forcing a reconnect.
+- Every Worker HTTP write — `POST /v1/workers/claim`, `POST /v1/worker/metrics`, all `POST /v1/worker/tasks/{taskId}/progress|result|finish|activity` routes, the archive `chunks` and `finalize` routes, and every Deliverable `artifacts` and `links` route — MUST send `Myrlet-Connection-Id: <connectionId>`. The Hub accepts the write only when the value equals that Worker's current connection and otherwise returns `409 StaleWrite`. After a reconnect the Worker retries with the new token. This isolates a superseded process that shares a copied credential. `GET /v1/worker/tasks/{taskId}/result` is a read and needs no token. `observedAtMs` orders observations across connections; stale observations are rejected as described in [Hub API](hub-api.md), without forcing a reconnect.
 - **Lease**: the Hub marks a Worker offline when it receives no Worker frame within the lease TTL; the Worker reconnects when it receives no Hub frame within the lease TTL. Missing heartbeats **never prove execution stopped**. Heartbeat interval and lease TTL are fixed constants (see [Storage and configuration](storage.md#fixed-constants)); neither is configurable.
 - A Worker MUST disconnect and stop connecting with an error when `hub.welcome.hubId` or `workerId` differs from the binding in its credential. An identity mismatch is not a transient network failure.
 - If one credential is copied to two hosts, the newest connection wins, the Hub logs the repeated replacement, and the superseded process's writes are rejected by the connection-token check.
+
+## Worker Resource Metrics
+
+Worker resource metrics are a Worker-scoped **append-only time series**, not a replaceable
+latest-value cache. The Worker samples its execution boundary and reports over Hub HTTP; the
+Hub owns every accepted historical sample and serves all metric reads locally. Opening,
+refreshing, or polling a client never makes the Hub call a Worker, and collection continues
+with no browser or client connected.
+
+- **Cadence and freshness**: sample every 10 seconds (`METRIC_SAMPLE_CADENCE_MS`) and report
+  each sample promptly. Freshness is computed from the Hub's `acceptedAtMs` with a 30-second
+  budget (`METRIC_FRESHNESS_MS`); it is `fresh`, `stale`, or `neverReported`, independent of
+  online/offline connection state. `intervalMs` always records the actual elapsed measurement
+  window, not merely the configured timer.
+- **Boundary and units**: `scope` is `container`, `vm`, or `host` and identifies the boundary
+  the measurements represent; host-wide values are never presented as process-only usage.
+  CPU is reported in cores (`cpu.usageCores` over the measured interval and
+  `cpu.capacityCores` when the effective capacity is known), memory and the `MYRLET_HOME`
+  filesystem in bytes, and disk I/O in bytes per second only when attributable to the
+  boundary. This phase excludes network, GPU, swap, load average, process counts, throttling,
+  IOPS/latency, and per-process or per-Task attribution.
+- **Honest unknown**: an unknown, unsupported, unbounded, or un-attributable value is `null`,
+  never a fabricated zero. An observed zero is `0`. The first counter delta, a counter reset,
+  and an unsupported platform reading produce `null` rates, not a fabricated rate or zero.
+  Samples are raw observations, never an execution verdict or scheduling authority.
+- **Persistent sequence**: `sampleSeq` is monotonically increasing per Worker and persists
+  across reconnects and Worker restarts; it is never reset by a connection change. The Hub
+  orders samples by `sampleSeq`, not `sampledAtMs`, because the Worker wall clock can change.
+- **Durable bounded spool**: the Worker keeps unacknowledged samples in
+  `worker/metrics-spool.json` (`0600`, atomic replacement) together with the next sequence,
+  and retries them in sequence after reconnect using the current connection token while
+  preserving each original sequence and payload. At most 360 unacknowledged samples (one
+  hour at the cadence) are kept. When the spool is full, the newly collected sample is
+  dropped, a persisted `droppedSamples` count is incremented, and a warning is logged; an
+  already-spooled sample is never discarded or coalesced to make room. A sample the Hub
+  permanently rejects is removed and counted as `rejectedSamples`, never retried forever.
+- **Isolation**: sampling and reporting run in their own task. A slow, failed, or unavailable
+  sampler or reporting channel never blocks heartbeats, claims, cancellation, Finish, or the
+  Progress/Result/Activity report loop. A corrupt or unusable spool disables metric
+  collection rather than resetting the persistent sequence; Task coordination is unaffected.
+- **No WSS change**: metric reporting adds no frame kind. The closed [frame matrix](#minimal-wss-frame-matrix) is unchanged.
 
 ## Minimal WSS Frame Matrix
 

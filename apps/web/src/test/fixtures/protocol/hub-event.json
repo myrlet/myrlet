@@ -149,5 +149,15 @@
     "kind": "admin.web_token_changed",
     "createdAtMs": 1764001000023,
     "payload": {}
+  },
+  {
+    "seq": 24,
+    "kind": "worker.metrics_reported",
+    "createdAtMs": 1764001000024,
+    "payload": {
+      "workerId": "wkr_A1B2C3D4E5F6",
+      "sampleSeq": 42,
+      "accepted": 1
+    }
   }
 ]

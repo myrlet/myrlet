@@ -59,6 +59,8 @@ Each concept has exactly one owning section. Change the rule there and link to i
 | WSS TLS verification, filesystem and path safety, untrusted input | [Authorization — Transport and Filesystem Safety](authorization.md#transport-and-filesystem-safety) |
 | Explicit no-sandbox Harness boundary and secrets handling | [Authorization — Non-Invasive Harness Boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox) |
 | Worker topology, enrollment flow, WSS transport and frames | [Worker protocol](worker-protocol.md) |
+| Worker resource metric sampling, boundary/units, persistent sequence, durable spool and overflow, latest-by-sequence projection | [Worker protocol — Worker resource metrics](worker-protocol.md#worker-resource-metrics) |
+| Worker metric HTTP report/history routes, DTOs, pagination, freshness projection | [Hub API — Worker resource metric reporting](hub-api.md#worker-resource-metric-reporting) |
 | Current connection | [Worker protocol — Current connection](worker-protocol.md#current-connection) |
 | Live Harness append control | [Worker protocol — Live Harness Control](worker-protocol.md#live-harness-control) |
 | Wakeup and claim, handoff and idempotency | [Worker protocol — Wakeup and claim](worker-protocol.md#wakeup-and-claim) |
@@ -79,6 +81,7 @@ Each concept has exactly one owning section. Change the rule there and link to i
 | Global Snapshot shape | [Hub API — Global Snapshot](hub-api.md#global-snapshot) |
 | Ingress bounds and shutdown behavior | [Hub API — Ingress bounds and shutdown](hub-api.md#ingress-bounds-and-shutdown) |
 | `MYRLET_HOME` layout, locks, SQLite tables, Artifact filesystem layout, per-Task directory, `hub.yaml`, `worker.yaml`, environment variables, fixed constants, overridable defaults | [Storage, configuration, and runtime state](storage.md) |
+| Worker metric history table, raw retention, spool file, cadence/freshness/spool bounds | [Storage, configuration, and runtime state](storage.md) |
 | Crates, binaries, client surfaces | [Platform](platform.md) |
 
 ## Distinct Identity Boundaries

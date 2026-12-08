@@ -32,6 +32,8 @@ pub struct RetentionSweep {
     /// Terminal Tasks marked Archived by this sweep.
     pub archived_tasks: usize,
     pub artifacts: usize,
+    /// Raw Worker metric samples older than the retention boundary.
+    pub metric_samples: usize,
 }
 
 store_facade! {
@@ -324,6 +326,11 @@ impl HubStore {
                     idempotency_retention_ms,
                 )?;
                 let archived_tasks = crate::tasks::archive_terminal_tasks(conn, now_ms)?;
+                let metric_samples = crate::metrics::prune_samples(
+                    conn,
+                    now_ms,
+                    myrlet_protocol::METRIC_RAW_RETENTION_MS,
+                )?;
                 let artifacts = deliverable::prune_artifacts(
                     conn,
                     &artifacts_root,
@@ -341,6 +348,7 @@ impl HubStore {
                     idempotency_keys,
                     archived_tasks,
                     artifacts,
+                    metric_samples,
                 })
             })
             .await

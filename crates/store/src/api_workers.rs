@@ -7,11 +7,12 @@ use myrlet_protocol::{
     PairWorkerRequest, ProgressReceipt, ProgressReportRequest, ResultReceipt, ResultReportRequest,
     SecurityTrustSettings, SnapshotWorker, TaskCancelledPayload, TaskId,
     UpdateSecurityTrustRequest, WorkerCredentials, WorkerDetailView, WorkerId, WorkerInventory,
+    WorkerMetricsHistoryResponse, WorkerMetricsReportReceipt, WorkerMetricsReportRequest,
     WorkerResultView, WorkerUpdateRequest, WorkerUpdateResponse,
 };
 
 use crate::{
-    enrollment, fleet, inventory, progress, reports, result, settings, AuthenticatedWorker,
+    enrollment, fleet, inventory, metrics, progress, reports, result, settings, AuthenticatedWorker,
 };
 
 store_facade! {
@@ -80,6 +81,18 @@ store_facade! {
         -> WorkerDetailView
     {
         inventory::worker_detail_view(conn, &worker_id, &online_map, caller.as_ref(), claimable_limit)
+    }
+
+    // Worker resource metric history.
+    record_metric_samples(worker_id: WorkerId, request: WorkerMetricsReportRequest, now_ms: i64)
+        -> (WorkerMetricsReportReceipt, Option<HubEventEnvelope>)
+    {
+        metrics::record_samples(conn, &worker_id, &request, now_ms)
+    }
+    worker_metric_history(worker_id: WorkerId, from_ms: i64, to_ms: i64, after_seq: Option<u64>, limit: usize)
+        -> WorkerMetricsHistoryResponse
+    {
+        metrics::history(conn, &worker_id, from_ms, to_ms, after_seq, limit)
     }
 
     // Worker reporting.

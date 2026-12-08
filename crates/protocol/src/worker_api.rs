@@ -78,7 +78,7 @@ pub struct EligibilityDiagnostics {
 /// reported inventory with derived `unknownCapabilities`, the Hub-stored `name`, `roles`,
 /// and permission tier. The administration-only fields are the credential lifecycle
 /// timestamps and the claimable Task IDs, present only in the Admin view.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkerDetailView {
     /// Connectivity, approval, inventory, permission tier, and `name` / `roles`.
@@ -158,6 +158,7 @@ mod tests {
             unknown_capabilities: Vec::new(),
             name: None,
             roles: Vec::new(),
+            metrics: Default::default(),
         }
     }
 

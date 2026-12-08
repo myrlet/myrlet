@@ -264,6 +264,36 @@ CREATE TABLE IF NOT EXISTS workers (
     rotated_at_ms    INTEGER
 );
 
+-- Append-only Worker resource history. Every accepted sample is its own row; the latest
+-- projection is `MAX(sample_seq)` per Worker and never overwrites an older sample.
+CREATE TABLE IF NOT EXISTS worker_metric_samples (
+    worker_id                   TEXT NOT NULL,
+    sample_seq                  INTEGER NOT NULL,
+    sampled_at_ms               INTEGER NOT NULL,
+    interval_ms                 INTEGER NOT NULL,
+    scope                       TEXT NOT NULL,
+    cpu_usage_cores             REAL,
+    cpu_capacity_cores          REAL,
+    memory_used_bytes           INTEGER,
+    memory_capacity_bytes       INTEGER,
+    disk_total_bytes            INTEGER,
+    disk_available_bytes        INTEGER,
+    disk_read_bytes_per_second  REAL,
+    disk_write_bytes_per_second REAL,
+    accepted_at_ms              INTEGER NOT NULL,
+    PRIMARY KEY (worker_id, sample_seq)
+);
+
+-- The latest projection and the sequence-ordered history page.
+CREATE INDEX IF NOT EXISTS idx_worker_metric_samples_latest
+    ON worker_metric_samples(worker_id, sample_seq DESC);
+-- The time-range history read filters one Worker by its observation window.
+CREATE INDEX IF NOT EXISTS idx_worker_metric_samples_time
+    ON worker_metric_samples(worker_id, sampled_at_ms);
+-- The retention sweep deletes only samples older than the raw retention window.
+CREATE INDEX IF NOT EXISTS idx_worker_metric_samples_retention
+    ON worker_metric_samples(accepted_at_ms);
+
 CREATE TABLE IF NOT EXISTS capabilities (
     name          TEXT PRIMARY KEY NOT NULL,
     description   TEXT NOT NULL,

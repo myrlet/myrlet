@@ -35,6 +35,7 @@ mod deliverables;
 mod intent;
 mod local;
 mod maintenance;
+mod metrics;
 mod progress;
 mod recovery;
 mod registry;
@@ -173,6 +174,11 @@ impl WorkerRuntime {
             let core = Arc::clone(&self.core);
             async move { core.run_maintenance().await }
         });
+        // Resource metrics have their own task and never join the Task report loop.
+        let metric_task = tokio::spawn({
+            let core = Arc::clone(&self.core);
+            async move { core.run_metrics().await }
+        });
         let socket_path = self.core.home.worker_control_socket();
         // The control socket is part of the Worker's fail-closed surface: a bind or chmod
         // failure must stop the Worker rather than leave it running without its private
@@ -214,6 +220,7 @@ impl WorkerRuntime {
         report_task.abort();
         probe_task.abort();
         maintenance.abort();
+        metric_task.abort();
         // Await the aborted tasks so every `Arc<RuntimeCore>` clone is dropped before `run`
         // returns. Otherwise the single-instance lock can outlive this run and a restart on
         // the same `MYRLET_HOME` races the previous instance.
@@ -226,6 +233,7 @@ impl WorkerRuntime {
         let _ = report_task.await;
         let _ = probe_task.await;
         let _ = maintenance.await;
+        let _ = metric_task.await;
         result
     }
 
