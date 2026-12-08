@@ -17,8 +17,6 @@ Only configure the Harness types you intend to use. A Worker can expose any none
 
 An Executor may also declare `models`: an advisory list of native CLI model strings that Task submitters can choose from. The list is operator-maintained; Myrlet never probes, installs, or verifies it, the Harness default applies when it is absent or empty, and a Task may still request any value. See [`worker.yaml`](../architecture/storage.md#workeryaml).
 
-A Harness Executor may also set `sessionDir`, a read-only locator for that Harness's native Session store. Give it an absolute path or one beginning with `~/` (expanded against the Worker's own home); relative paths and the `process` Executor are rejected. When it is omitted, the Worker uses the Harness default (`~/.claude/projects` or `$CLAUDE_CONFIG_DIR/projects`; `~/.codex/sessions` or `$CODEX_HOME/sessions`; `~/.pi/agent/sessions` or `$PI_CODING_AGENT_SESSION_DIR`). `sessionDir` is only used to look up a preferred native Session for reuse; it is never passed to the Harness as a storage override, never reported in Worker inventory, and changes apply to newly started Tasks after a reload.
-
 Example `worker.yaml`:
 
 ```yaml
@@ -28,7 +26,6 @@ executors:
   - kind: claude
     path: /usr/local/bin/claude
     models: [claude-sonnet-5-5, claude-opus-5-5]
-    sessionDir: /srv/myrlet/claude-sessions
   - kind: codex
     models: [gpt-5-codex]
 ```
@@ -55,7 +52,7 @@ myrlet done '<task-id>'                         # signals work finished; request
 - **Context** is the complete claim-captured input in one call: `# Hub`, `# Space`, `# Worker`, and `# Task` Markdown sections, including the Task's own prompt and the system-owned execution instructions. It reads the local snapshot, works while the Hub is unreachable, and never paginates. See [Scoped Prompts and Context — Context](../architecture/context.md#context).
 - **Progress** is one complete JSON plan written to `progress.json`; the Worker validates it and reconciles the latest snapshot. Progress never changes Task status.
 - **Result** is the latest Markdown written to `result.md`; the Worker is the only component that reads and syncs it. `done` signals that the Harness finished its work and requests Result reconciliation; Finish is reported only when the Worker observes execution end. A missing `done` does not block Finish.
-- **Deliverables** are explicit: a file becomes an Artifact only after `attach`, and a URL becomes a Link only after `link`. The Worker stages the file and uploads it; the Hub verifies length and SHA-256 before it is downloadable.
+- **Deliverables** are explicit: a file becomes an Artifact only after `attach`, and a URL becomes a Link only after `link`. The Worker stages the file and uploads it; the Hub verifies length and SHA-256 before it is downloadable. Because each Task launches a fresh native Session in its own per-Task directory, record concrete conclusions and paths in `result.md` and register reusable files with `attach` rather than relying on local Session state.
 - The local receipt and Hub confirmation are separate facts; a printed local receipt does not prove the Hub stored the value. `hubConfirmed` is true only for a confirmed write.
 
 ## Run it in the Worker environment

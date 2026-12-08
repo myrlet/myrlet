@@ -8,13 +8,13 @@ Myrlet is operational infrastructure, not a chatbot or decorative SaaS dashboard
 
 - **Calm & precise**: restrained solid surfaces, clear labels, aligned identifiers, explicit state.
 - **Truthful**: never invent percentages, step counts, running verdicts, or success/failure from `finished`, `cancelled`, or offline Workers.
-- **Task lifecycle is observational; execution control is authorized**: the workspace never creates, imports, cancels, or finishes Tasks, adds subtasks, retries Executions, or changes Task status. For a dispatched interactive Task, Task Detail may send the existing live Harness controls — Pause, Resume, and Append through `POST /v1/tasks/{id}/control` — under the same Task write authority as the CLI. The transport and vocabulary are owned by [Worker protocol — Live Harness Control](../architecture/worker-protocol.md#live-harness-control). It may expose copy-to-CLI shortcuts, but copying a command never executes it. Worker enrollment and administration remain separate, explicit controls in the Workers surface and must use the Hub's authorization contract.
+- **Task workspace is strictly observational**: the Web UI is a fleet and Task monitor plus operator administration console, never a Task submission or live Harness control/chat surface. The workspace never creates, imports, cancels, finishes, or messages Tasks, adds subtasks, retries Executions, or changes Task status. Appended in-flight messages sent through the CLI appear passively in the Activity timeline. It may expose copy-to-CLI shortcuts, but copying a command never executes it. Worker, Prompt, capability, policy, and device administration remain separate, explicit controls in their dedicated surfaces and must use the Hub's authorization contract.
 - **Accessible without color**: give every Task status a distinct 16px icon with an accessible English name, and show the visible English label in the Inspector and status filters; keep full keyboard reachability, visible focus rings, and reduced-motion support.
 - **Avoid**: nested decorative cards, gradients/glows, ambient animation, hover-only critical actions, native `<select>` elements, or ad-hoc colors/spacing outside shared tokens.
 
 ### Reading workflow facts
 
-Explain `held` with the blocking dependency IDs and statuses, and `queued` with the Slot and capability requirements. Display a Worker assignment only for a committed Claim. Use the latest Hub Result in Task Detail, refresh it on invalidation, and remove it after a confirmed clear. A disconnected Hub leaves the last observation stale. The Web workspace remains a reader of Task lifecycle data; dependency edits, submission, cancellation, and retry belong to the Owner CLI. Live control interacts with the running execution only and never mutates Task status.
+Explain `held` with the blocking dependency IDs and statuses, and `queued` with the Slot and capability requirements. Display a Worker assignment only for a committed Claim. Use the latest Hub Result in Task Detail, refresh it on invalidation, and remove it after a confirmed clear. A disconnected Hub leaves the last observation stale. The Web workspace remains a read-only monitor of Task lifecycle and execution data; submission, in-flight `append`, dependency edits, cancellation, and retry belong to the CLI.
 
 ## 2. Tokens and Shared Controls
 
@@ -73,7 +73,7 @@ Design and review every interactive or data-bearing component across the states 
 - Do not hide critical actions behind hover. A hover-revealed convenience action must also appear on keyboard focus and remain available through an accessible path on touch layouts.
 - Give icon-only controls an accessible name. Pair status icons with visible text wherever the surrounding layout permits; tooltips are supplementary, not the only label.
 - Overlays must define Escape behavior, focus entry, and focus restoration to the actual triggering control. Keep the existing Inspector and Workers overlay interaction contracts.
-- Live Harness control and Worker administration are separate interaction domains. Never add Task lifecycle-mutating controls — create, import, cancel, finish, retry, or dependency edits — to the Task workspace; keep explicitly authorized Worker administration in its dedicated surface.
+- Task observation and operator administration are separate interaction domains. Never add Task lifecycle or live-Harness controls — create, import, append, cancel, finish, retry, or dependency edits — to the Task workspace; keep explicitly authorized administration in its dedicated surfaces.
 
 ### Motion
 
@@ -103,7 +103,7 @@ The workspace is a full-bleed **spatial canvas** workspace beneath a compact two
 - **Workers**: Opens a centered master–detail modal overlay with Worker inventory, approval state, and occupied or available Slots. Reported Executor entries show their kind and advisory `models` list read-only; an empty list reads as the Harness default. A unified `useEscapeLayer` stack dismisses `Pair a Worker` → Worker Detail drawer → Workers overlay in strict order, and on desktop the detail drawer sits beside the table rather than overlapping columns. The [authorization contract](../architecture/authorization.md) defines who can perform each action.
 - **Keyboard**: Use `⌘K` / `Ctrl+K` for the Task finder and `?` for the shortcut sheet. `Escape` dismisses the topmost active overlay layer before clearing filters or selection.
 
-**Excluded from the UI**: Task creation/import/cancel/finish/subtask/retry entry points, graph canvas mutation/workflow editors, Saved Views managers, a raw SSE event browser (the former Events tab), static login topology diagrams, and production-bundled demo fixtures or component galleries (keep fixtures/galleries test-only).
+**Excluded from the UI**: Task creation/import/cancel/finish/subtask/retry entry points, live Harness control/chat panels, graph canvas mutation/workflow editors, Saved Views managers, a raw SSE event browser (the former Events tab), static login topology diagrams, and production-bundled demo fixtures or component galleries (keep fixtures/galleries test-only).
 
 ### Activity timeline
 

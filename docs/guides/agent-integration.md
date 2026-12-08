@@ -1,6 +1,6 @@
 # Owner Agent Integration
 
-An Owner Agent uses Myrlet as a durable handoff layer: it submits work, observes execution, and decides what the result means. It never selects a Worker for a claim and never waits for the Hub to declare success or failure.
+An Owner Agent uses Myrlet as a durable, CLI-first handoff layer: it holds the user's ongoing conversation, planning, and decisions in its own session (for example a local Claude Code, Codex, or Pi session equipped with the [Myrlet Agent Skill](../../skills/myrlet/SKILL.md)), delegates scoped work to remote Workers over `myrlet`, observes execution, and decides what the result means. The embedded Web UI stays a read-only Task monitor and Admin console. The Owner Agent never selects a Worker for a claim and never waits for the Hub to declare success or failure.
 
 Use an owner-tier Worker credential or an Admin token. If you still need a paired Worker, start with [Getting started](getting-started.md). Exact commands are in the [CLI reference](../../skills/myrlet/references/cli.md); authorization semantics are owned by [Authorization](../architecture/authorization.md#principals-and-permission-tiers); the wire contract by [Hub API](../architecture/hub-api.md).
 
@@ -49,15 +49,22 @@ Subscribe to SSE from the Snapshot's `eventCursor`, or run `myrlet --json watch`
 
 A `queued` Task is claimable. The Hub wakes an eligible Worker and exactly one claim wins; you never choose the Worker for a matched claim. Slot choice and `requiredCapabilities` are hard constraints; `preferredWorkerId`, `preferredRole`, and `preferredExecutorKind` are soft preferences and never block a claim. See [Wakeup and claim](../architecture/worker-protocol.md#wakeup-and-claim).
 
-### 6. Evaluate outside the Hub
+### 6. Steer in flight or cancel to pivot
+
+While a Task is `dispatched` on a Harness Executor:
+
+- **Minor course correction**: send one in-flight message with `myrlet --json append '<task-id>' --message '...'` (queued follow-up by default, or `--steer` where active-turn steering is supported). Repeat an `uncertain` request with the same `--request-id`.
+- **Wrong direction or pause to rethink**: do not leave remote Slots running or try to park them—run `myrlet --json cancel '<task-id>'`, inspect the already-captured `show` and `activity` output to retain useful discoveries, align on the revised approach locally, and submit a clean Task linked with `--source-task-id '<task-id>'`.
+
+### 7. Evaluate outside the Hub
 
 Read the latest Harness-authored Progress, the Task's one Deliverable (`deliverable` on Task detail: Summary, Result Markdown, Artifact metadata, and Links), the Activity timeline and run record (`myrlet --json activity <task-id>`), and the `finished` status. The Summary never replaces a Result, and Activity is not a verdict. The Hub never judges success or failure. The models are owned by [Harness integration](../architecture/harness-integration.md) and [Deliverables](../architecture/deliverables.md).
 
-### 7. Follow up or retry
+### 8. Follow up or retry
 
 - A claimed Parent ends via its Worker's `finished` report. A coordination-only Parent that was never claimed can be closed with `myrlet finish <task-id>`.
 - A Worker may manage a Task only if it is the effective owner of that Task or an ancestor. Take ownership with `myrlet take <task-id>`; see [Task ownership](../architecture/authorization.md#task-ownership).
-- To retry work, create a new Task linked by `sourceTaskId` and submit it explicitly: `myrlet retry <task-id>`. Copying or retrying never cancels or overwrites the source Task.
+- Every Task starts a fresh native Session in its own per-Task directory. For multi-step continuation, pass concrete findings, file/branch coordinates, and Deliverable references explicitly in a new `submit --source-task-id <task-id>`; to rerun the exact same definition, use `myrlet retry <task-id>`. Copying or retrying never cancels or overwrites the source Task.
 - Never assume a disconnected Worker stopped executing.
 
 ## Conflict and failure handling
@@ -70,7 +77,7 @@ Read the latest Harness-authored Progress, the Task's one Deliverable (`delivera
 
 ## Minimal operating rules
 
-- One Task carries one goal in `prompt`; reusable instructions belong to the scoped Prompts and are captured at claim, not copied into every Task. See [Scoped Prompts and Context](../architecture/context.md).
+- One Task carries one goal in `prompt`; reusable instructions belong to the scoped Prompts and are captured at claim, not copied into every Task. Ask execution Harnesses (in the Hub or Space Prompt) to write exact file coordinates, branch/commit references, and conclusions in `result.md` and register patches or files with `myrlet attach` so follow-up Tasks start fast in a fresh Session. See [Scoped Prompts and Context](../architecture/context.md).
 - Use `spaceId` to group related Tasks; a Space is logical grouping, not a filesystem or execution sandbox. See [Spaces](../architecture/spaces.md).
 - Treat Progress as an observation. Consumers never predict remaining time from step estimates or prior durations.
 - Keep decisions about dependency changes, cancellation, and retries in the Agent, not in the Hub.

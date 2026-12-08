@@ -1,6 +1,6 @@
 # Getting Started
 
-Myrlet is a self-hosted Task Broker. One Hub owns the Task record; enrolled Workers on the machines you control claim ready Tasks, launch the configured coding Harness (Claude Code, Codex, or Pi), and report Progress, a Markdown Result, and Activity back to the Hub. An Owner Agent or operator decides what the work means; the Hub never declares success or failure.
+Myrlet is a self-hosted, CLI-first Task Broker. One Hub owns the Task record; enrolled Workers on the machines you control claim ready Tasks, launch the configured coding Harness (Claude Code, Codex, or Pi) in a fresh native Session, and report Progress, a Markdown Result, Deliverables, and Activity back to the Hub. In day-to-day use, you talk to your own coding Harness as the Owner Agent—keeping multi-turn planning and context there while it drives the Hub through the headless `myrlet` CLI—and use the built-in Web UI as a visual fleet monitor and Admin console. The Owner Agent or operator decides what the work means; the Hub never declares success or failure.
 
 This guide builds a local Hub, pairs one Worker, approves it, and submits a first Task. For containers, TLS, and multi-host deployment, continue with [Deployment](deployment.md). For the full command surface, see the [CLI reference](../../skills/myrlet/references/cli.md).
 
@@ -83,7 +83,7 @@ sudo env MYRLET_HOME="$HUB_HOME" \
 
 Terminal 2 stops polling and stores the new credential at `$HOME/.local/share/myrlet-operator/credentials.json` (`0600`), bound to the Hub's `hubId` and origin. If `sudo` cannot execute the repository path, copy the three binaries to a root-readable directory and use that path instead.
 
-Open `http://127.0.0.1:4140` for the built-in Web UI and sign in with that Web Admin Token. The browser stores it only in a persistent HttpOnly cookie. To grant another machine Admin access later, run `myrlet login` there and approve its request with `myrlet approve device:<request-id>`.
+Open `http://127.0.0.1:4140` for the built-in Web UI and sign in with that Web Admin Token. The Web UI is a read-only Task monitor plus operator console (Workers, capabilities, scoped Prompts, Security & Trust, and device approvals); Task submission and coordination stay on `myrlet`. The browser stores the token only in a persistent HttpOnly cookie. To grant another machine Admin access later, run `myrlet login` there and approve its request with `myrlet approve device:<request-id>`.
 
 ## 4. Pair and start a Worker (terminals 2 and 4)
 
@@ -155,6 +155,6 @@ A Harness can publish execution steps to `progress.json` and a Markdown report t
 
 - [Deployment](deployment.md) covers published images, containers, TLS, and multi-host installs.
 - [Hub and Worker management](hub-worker-management.md) covers approval, tiers, capabilities, Spaces, and scoped Prompts.
-- [Task workflow](tasks.md) covers dependencies, edits, cancellation, retries, and bundles.
-- [Owner Agent integration](agent-integration.md) shows the autonomous submission and evaluation loop.
+- [Task workflow](tasks.md) covers dependencies, edits, in-flight `append`, cancellation, follow-up Tasks, retries, and bundles.
+- [Owner Agent integration](agent-integration.md) shows how your coding Harness coordinates and evaluates cross-host work over `myrlet`.
 - [Operations](operations.md) covers monitoring, drain, shutdown, and troubleshooting.

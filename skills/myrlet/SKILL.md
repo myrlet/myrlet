@@ -5,7 +5,7 @@ description: Execute, submit, inspect, and coordinate Myrlet Hub Tasks through t
 
 # Myrlet Tasks
 
-Use the `myrlet` CLI (built on `myrlet-client`). Do not build another HTTP client, scheduler, or Worker loop. Every command is one English word with a typed target; a bare target is a Task ID.
+Use the `myrlet` CLI (built on `myrlet-client`). Do not build another HTTP client, scheduler, or Worker loop. Every command is one English word with a typed target; a bare target is a Task ID. Myrlet is CLI-first: as the Owner Agent, you hold the user's ongoing conversation and decisions, delegate scoped work to remote Workers, and inspect results over `myrlet` (the Web UI is a read-only Task monitor and Admin console). Every claimed Task runs in a fresh native Session; there is no cross-Task native Session restore or execution Pause/Resume.
 
 - Exact command syntax and exit behavior: [CLI reference](references/cli.md).
 - Online background (not required for offline operation): [Architecture](https://github.com/myrlet/myrlet/blob/main/docs/architecture/README.md), [Task workflow](https://github.com/myrlet/myrlet/blob/main/docs/guides/tasks.md), and [Owner Agent integration](https://github.com/myrlet/myrlet/blob/main/docs/guides/agent-integration.md).
@@ -65,10 +65,15 @@ myrlet --json update '<task-id>' --depends-on '<other-id>'
 myrlet --json update '<task-id>' --title 'New title'
 myrlet --json update '<task-id>' --capability gpu --capability docker
 myrlet --json update '<task-id>' --clear-capabilities
+myrlet --json append '<task-id>' --message 'Skip e2e benchmarks; run unit tests only.'
+myrlet --json append '<task-id>' --message 'Stop editing tests and revert test changes.' --steer
 myrlet --json cancel '<task-id>'
 myrlet --json finish '<task-id>'   # coordination-only Task that was never claimed
 myrlet --json retry '<task-id>'    # new Task linked by sourceTaskId
 ```
+
+- **Minor in-flight adjustment** (`dispatched` Harness Task): send one message with `append` (queued next-turn follow-up by default, or `--steer` where the Harness natively supports active-turn steering). Repeat an `uncertain` call with the same `--request-id`.
+- **Major course change or multi-step continuation**: `cancel` the running Task if needed to free its Slot, read `show '<task-id>'` and `activity '<task-id>'` to preserve what was already discovered, align on the new plan with the user, and `submit --source-task-id '<task-id>'` a clean Task whose `--prompt` names the concrete findings, repository/branch coordinates, and next goal.
 
 Cancelling a prerequisite does **not** release dependents; they stay `held` until edited or cancelled. Slot choice and `requiredCapabilities` are hard constraints; `preferredWorkerId`, `preferredRole`, and `preferredExecutorKind` are soft and never block a claim. Ownership authority is owned by [Authorization — Task ownership](https://github.com/myrlet/myrlet/blob/main/docs/architecture/authorization.md#task-ownership).
 
@@ -108,7 +113,7 @@ myrlet link '<task-id>' https://example.com/report  # register one external Link
 myrlet done '<task-id>'                             # signals work finished; requests Result reconciliation
 ```
 
-The reply separates local receipt from Hub confirmation; a local receipt alone does not confirm Hub storage. `done` is optional and repeatable: Worker-observed end of the Harness process group still triggers the final sync and Finish. The Worker captures your structured stdout as Activity on a best-effort basis; a Summary never replaces the Result.
+The reply separates local receipt from Hub confirmation; a local receipt alone does not confirm Hub storage. `done` is optional and repeatable: Worker-observed end of the Harness process group still triggers the final sync and Finish. Because follow-up Tasks start fresh Sessions, record concrete file paths, commit/branch coordinates, and conclusions in `result.md` and register generated patches or outputs with `attach`. The Worker captures your structured stdout as Activity on a best-effort basis; a Summary never replaces the Result.
 
 ## Interpret status honestly
 
