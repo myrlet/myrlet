@@ -36,7 +36,11 @@ nonblank string), `status` (`pending`, `running`, `blocked`, `done`, or `skipped
 duration; it is not a deadline or timestamp. Every step, including `pending` and `done`,
 must carry one. Optional `detail` is a string. `startedAtMs` and `endedAtMs` are actual
 observations in nonnegative Unix milliseconds: write them when the step actually starts and
-finishes, never estimate them, and never invent a completion time.
+finishes, never estimate them, and never invent a completion time. When a step reports both
+times, `endedAtMs` must be greater than or equal to `startedAtMs`.
+
+Keep the Progress file at most 64 KiB (65536 bytes) and each complete report at most
+16 KiB (16384 bytes). An oversized report is rejected and not stored.
 
 After each complete write, sync it through the local Worker:
 
@@ -55,8 +59,9 @@ unrelated workspace operations.
 
 ## Delivery
 
-When useful, write the final Markdown Result to the Result file. Register a produced file as
-a Deliverable Artifact with:
+When useful, write the final Markdown Result to the Result file. Keep the Result file at
+most 64 KiB (65536 bytes); a larger Result is unreadable and does not replace the previous
+Result. Register a produced file as a Deliverable Artifact with:
 
   myrlet attach <task-id> <path>
 
@@ -239,6 +244,9 @@ mod tests {
 
     #[test]
     fn shipped_hub_default_teaches_progress_and_delivery() {
+        use crate::progress::{MAX_PROGRESS_FILE_BYTES, MAX_PROGRESS_REPORT_BYTES};
+        use crate::result::MAX_RESULT_BYTES;
+
         validate_prompt_text(DEFAULT_HUB_PROMPT).expect("valid default");
         for required in [
             "You must report truthful Progress",
@@ -250,6 +258,19 @@ mod tests {
         ] {
             assert!(DEFAULT_HUB_PROMPT.contains(required), "{required}");
         }
+        // The shipped Prompt is the Harness-visible contract for the Worker-enforced bounds.
+        for limit in [
+            MAX_PROGRESS_FILE_BYTES,
+            MAX_PROGRESS_REPORT_BYTES,
+            MAX_RESULT_BYTES,
+        ] {
+            assert!(
+                DEFAULT_HUB_PROMPT.contains(&format!("{limit} bytes")),
+                "the shipped Prompt names the {limit}-byte bound"
+            );
+        }
+        assert!(DEFAULT_HUB_PROMPT
+            .contains("`endedAtMs` must be greater than or equal to `startedAtMs`"));
         assert!(!DEFAULT_HUB_PROMPT.contains("You may report Progress"));
         assert!(!DEFAULT_HUB_PROMPT.contains("task_"));
         assert!(is_default_prompt("hub", DEFAULT_HUB_PROMPT));
