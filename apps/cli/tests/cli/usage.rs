@@ -153,6 +153,18 @@ async fn locator_and_command_target_errors_are_usage_errors() {
         (vec!["update", "capability:docker"], "does not accept"),
         (vec!["deny", "worker:wkr_000000000000"], "does not accept"),
         (vec!["create", "web-token"], "requires --local"),
+        (vec!["create", "password"], "requires --local"),
+        (vec!["rotate", "password"], "requires --local"),
+        (
+            vec![
+                "create",
+                "password",
+                "--local",
+                "--password",
+                "leaked-on-argv",
+            ],
+            "unknown flag",
+        ),
         (vec!["revoke", "--all"], "requires --local"),
     ] {
         let (code, _, err) = ok_err(&args, &url).await;

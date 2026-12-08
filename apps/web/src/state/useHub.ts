@@ -7,10 +7,10 @@
  *   `TaskGraphView` (`localStorage["myrlet.atlas.positions"]`).
  * - This hook owns the authenticated session, Snapshot, SSE loop, and Worker
  *   commands, and composes session cleanup for the hooks above.
- * - The Web Admin Token is never in JavaScript: it lives only in the Hub-set
- *   HttpOnly `myrlet_admin` cookie, which persists across reloads and browser
- *   restarts. Restoring a session is one credentialed Snapshot read; a rejected
- *   cookie simply shows the login gate.
+ * - The Web login credential (token or passphrase) is never in JavaScript. The Hub
+ *   issues a separate opaque browser session in the HttpOnly `myrlet_admin` cookie,
+ *   which persists across reloads and browser restarts. Restoring a session is one
+ *   credentialed Snapshot read; a rejected cookie simply shows the login gate.
  * - SSE frames are invalidation hints. On each hint we debounce a lightweight
  *   Snapshot refresh (plus a silent selected Task refresh) rather than trusting
  *   the frame payload as state.

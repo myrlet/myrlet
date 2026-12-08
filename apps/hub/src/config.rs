@@ -17,6 +17,9 @@ pub(crate) const MAX_BODY_BYTES: usize = myrlet_protocol::MAX_REQUEST_BODY_BYTES
 pub(crate) const MAX_BUNDLE_BYTES: usize = 1024 * 1024;
 pub(crate) const REQUEST_TIMEOUT_MS: u64 = 30_000;
 pub(crate) const MAX_CONCURRENT_REQUESTS: usize = 128;
+/// Concurrent costed Web-login verifications. Each attempt performs one fixed-cost PBKDF2
+/// derivation, so this bounds the CPU a burst of login attempts can occupy.
+pub(crate) const MAX_CONCURRENT_WEB_LOGINS: usize = 4;
 const SHUTDOWN_TIMEOUT_MS: u64 = 30_000;
 pub(crate) const EVENT_RETENTION_WINDOW: usize = 10_000;
 /// Redeemed or expired pairing codes are kept this long for debugging, then pruned.

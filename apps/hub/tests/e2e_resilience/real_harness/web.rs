@@ -33,7 +33,7 @@ impl WebSession {
             .post(format!("{}/v1/auth/web/login", env.hub_url))
             .header("Origin", &env.hub_url)
             .header("Content-Type", "application/x-www-form-urlencoded")
-            .body(format!("token={token}"))
+            .body(format!("password={token}"))
             .send()
             .await
             .expect("web login");

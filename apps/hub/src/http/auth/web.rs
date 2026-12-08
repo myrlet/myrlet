@@ -1,4 +1,8 @@
 //! Web UI authentication: the native same-origin login form and logout.
+//!
+//! The form submits the one shared Web login credential — a randomly generated Web Admin
+//! Token or an operator-chosen passphrase. A successful login issues a separate opaque
+//! random browser session; only that session value is ever placed in the `HttpOnly` cookie.
 
 use axum::body::Body;
 use axum::extract::State;
@@ -7,18 +11,20 @@ use axum::response::{IntoResponse, Response};
 use futures::StreamExt;
 use myrlet_protocol::{WEB_ADMIN_COOKIE, WEB_ADMIN_COOKIE_MAX_AGE_SECONDS};
 
+use crate::auth::web_cookie_token;
 use crate::error::ApiError;
-use crate::state::HubState;
+use crate::state::{now_ms, HubState};
 
 use super::origin::{ensure_same_origin, request_is_https};
 
-/// Largest accepted Web login form body: one field with one token.
+/// Largest accepted Web login form body: one field with one credential.
 const MAX_LOGIN_BODY_BYTES: usize = 8 * 1024;
 
 /// `POST /v1/auth/web/login`: native same-origin form post that sets the HttpOnly cookie.
 ///
 /// This is the sole bounded-body exception to authentication-before-body-parsing: the
-/// submitted token *is* the credential. The body is never logged.
+/// submitted credential *is* the login secret. The body is never logged, and the cookie
+/// carries a freshly issued opaque session, never the submitted credential.
 pub async fn web_login(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -34,29 +40,54 @@ pub async fn web_login(
     ensure_same_origin(&headers)?;
     require_form_content_type(&headers)?;
     let bounded = state.clone();
-    let token = crate::http::run_bounded(state, async move {
+    let session = crate::http::run_bounded(state, async move {
         let bytes = read_bounded(body, MAX_LOGIN_BODY_BYTES).await?;
         let form = std::str::from_utf8(&bytes)
             .map_err(|_| ApiError::bad_request("the login form is not valid UTF-8"))?;
-        let token = form_field(form, "token")
-            .ok_or_else(|| ApiError::bad_request("the login form must carry one `token` field"))?;
-        if bounded
+        let submitted = form_field(form, "password").ok_or_else(|| {
+            ApiError::bad_request("the login form must carry one `password` field")
+        })?;
+        let Some(verifier) = bounded
             .store
-            .authenticate_web_token(token.clone())
+            .web_credential_verifier()
             .await
             .map_err(ApiError::from)?
-            .is_none()
-        {
+        else {
+            return Err(ApiError::unauthorized());
+        };
+        // A passphrase verifier is deliberately costed. Bound how many verifications can
+        // occupy CPU at once and keep the derivation off the async worker threads.
+        let permit = bounded
+            .web_login_permits
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| ApiError::service_unavailable())?;
+        let expected = verifier.clone();
+        let valid = tokio::task::spawn_blocking(move || {
+            myrlet_protocol::verify_web_credential(&expected, &submitted)
+        })
+        .await
+        .map_err(|_| ApiError::internal())?;
+        drop(permit);
+        if !valid {
             return Err(ApiError::unauthorized());
         }
-        Ok(token)
+        // The session is issued only if the stored credential is still the one just
+        // verified, so a concurrent rotation cannot leave a live session behind.
+        bounded
+            .store
+            .create_web_admin_session(verifier, now_ms())
+            .await
+            .map_err(ApiError::from)?
+            .ok_or_else(ApiError::unauthorized)
     })
     .await?;
     let mut response = StatusCode::SEE_OTHER.into_response();
     response
         .headers_mut()
         .insert(axum::http::header::LOCATION, HeaderValue::from_static("/"));
-    if let Ok(cookie) = HeaderValue::from_str(&web_cookie(&token, secure, false)) {
+    if let Ok(cookie) = HeaderValue::from_str(&web_cookie(&session, secure, false)) {
         response
             .headers_mut()
             .append(axum::http::header::SET_COOKIE, cookie);
@@ -64,15 +95,24 @@ pub async fn web_login(
     Ok(response)
 }
 
-/// `POST /v1/auth/web/logout`: clear this browser's cookie only.
+/// `POST /v1/auth/web/logout`: clear this browser's cookie and end that session.
 pub async fn web_logout(
-    State(_state): State<HubState>,
+    State(state): State<HubState>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     // Logout is a same-origin cookie operation; a missing Origin is refused like a
     // mismatched one, so a bare cross-site form cannot silently clear a session either.
     ensure_same_origin(&headers)?;
     let secure = request_is_https(&headers);
+    if let Some(session) = web_cookie_token(&headers) {
+        if let Err(error) = state
+            .store
+            .delete_web_admin_session(session.to_string())
+            .await
+        {
+            tracing::warn!(%error, "could not end the Web browser session");
+        }
+    }
     let mut response = StatusCode::NO_CONTENT.into_response();
     if let Ok(cookie) = HeaderValue::from_str(&web_cookie("", secure, true)) {
         response

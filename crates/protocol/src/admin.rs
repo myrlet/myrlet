@@ -1,9 +1,12 @@
 //! Admin credential surfaces: Device Authorization wire DTOs, the per-device CLI
-//! credential document, and the single Web Admin Token (`authorization.md#admin-credential-lifecycle`).
+//! credential document, the shared Web login credential (a randomly generated token or an
+//! operator-chosen passphrase), and its browser sessions
+//! (`authorization.md#admin-credential-lifecycle`).
 //!
-//! Every secret this module issues is high entropy and is stored only as a SHA-256
-//! verifier on the Hub. The plaintext exists in the issuing response and in the trusted
-//! operator's credential file; nothing here is logged.
+//! Every secret this module issues is high entropy and is stored only as a verifier on the
+//! Hub. A passphrase verifier is salted and costed in [`crate::password`]; the plaintext
+//! exists only in the trusted operator's terminal and process memory. Nothing here is
+//! logged.
 
 use std::fmt;
 use std::io::{ErrorKind, Read};

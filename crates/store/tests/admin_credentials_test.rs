@@ -316,11 +316,12 @@ async fn the_web_token_exists_only_once_and_rotation_invalidates_the_old_one() {
         .await
         .unwrap();
     let original = reply.web_admin_token.clone().expect("the new token");
-    assert!(store
-        .authenticate_web_token(original.clone())
+    let stored = store
+        .web_credential_verifier()
         .await
         .unwrap()
-        .is_some());
+        .expect("the token verifier");
+    assert!(myrlet_protocol::verify_web_credential(&stored, &original));
     assert_eq!(events.len(), 1);
 
     // Creation is initial only; a second create is refused.
@@ -328,7 +329,7 @@ async fn the_web_token_exists_only_once_and_rotation_invalidates_the_old_one() {
         .run_local_admin(LocalAdminCommand::WebTokenCreate, T0 + 1)
         .await;
     assert!(
-        matches!(again, Err(StoreError::WebAdminTokenNotProvisioned)),
+        matches!(again, Err(StoreError::WebAdminCredentialExists)),
         "{again:?}"
     );
 
@@ -338,20 +339,13 @@ async fn the_web_token_exists_only_once_and_rotation_invalidates_the_old_one() {
         .unwrap();
     let rotated = reply.web_admin_token.clone().expect("the rotated token");
     assert_ne!(rotated, original);
-    assert!(store
-        .authenticate_web_token(original)
-        .await
-        .unwrap()
-        .is_none());
-    assert!(store
-        .authenticate_web_token(rotated)
-        .await
-        .unwrap()
-        .is_some());
+    let stored = store.web_credential_verifier().await.unwrap().unwrap();
+    assert!(!myrlet_protocol::verify_web_credential(&stored, &original));
+    assert!(myrlet_protocol::verify_web_credential(&stored, &rotated));
 }
 
 #[tokio::test]
-async fn the_cli_rotation_route_requires_a_provisioned_token() {
+async fn the_cli_rotation_route_requires_a_provisioned_credential() {
     let store = store().await;
     let missing = store.rotate_web_admin_token(T0).await;
     assert!(
@@ -365,7 +359,164 @@ async fn the_cli_rotation_route_requires_a_provisioned_token() {
     let (token, event) = store.rotate_web_admin_token(T0 + 2).await.unwrap();
     assert_eq!(event.kind, "admin.web_token_changed");
     // The CLI rotation returns the new token but never persists it in the reply machinery.
-    assert!(store.authenticate_web_token(token).await.unwrap().is_some());
+    let stored = store.web_credential_verifier().await.unwrap().unwrap();
+    assert!(myrlet_protocol::verify_web_credential(&stored, &token));
+}
+
+#[tokio::test]
+async fn a_chosen_passphrase_is_stored_only_as_a_salted_verifier_and_issues_a_session() {
+    let store = store().await;
+    let passphrase = "correct horse battery staple";
+    let verifier = myrlet_protocol::hash_password(passphrase).unwrap();
+    let (reply, events) = store
+        .run_local_admin(
+            LocalAdminCommand::WebPasswordCreate {
+                verifier: verifier.clone(),
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    assert!(reply.ok);
+    assert!(reply.web_admin_token.is_none(), "no secret is returned");
+    assert_eq!(events.len(), 1);
+    assert!(store.has_remote_admin().await.unwrap());
+
+    let stored = store.web_credential_verifier().await.unwrap().unwrap();
+    assert_ne!(stored, passphrase, "the passphrase is never stored");
+    assert!(myrlet_protocol::is_password_verifier(&stored));
+    assert!(myrlet_protocol::verify_web_credential(&stored, passphrase));
+    assert!(!myrlet_protocol::verify_web_credential(
+        &stored,
+        "wrong passphrase"
+    ));
+
+    // A successful login issues a separate opaque session credential.
+    let session = store
+        .create_web_admin_session(stored.clone(), T0 + 1)
+        .await
+        .unwrap()
+        .expect("a session");
+    assert_ne!(session, passphrase);
+    assert_ne!(session, stored);
+    assert!(store
+        .authenticate_web_session(session.clone())
+        .await
+        .unwrap()
+        .is_some());
+    assert!(store
+        .authenticate_web_session("not-a-session".into())
+        .await
+        .unwrap()
+        .is_none());
+
+    // A second initial create is refused; a rotation may switch the passphrase.
+    let again = store
+        .run_local_admin(
+            LocalAdminCommand::WebPasswordCreate {
+                verifier: verifier.clone(),
+            },
+            T0 + 2,
+        )
+        .await;
+    assert!(
+        matches!(again, Err(StoreError::WebAdminCredentialExists)),
+        "{again:?}"
+    );
+
+    let replacement = myrlet_protocol::hash_password("a different long passphrase").unwrap();
+    store
+        .run_local_admin(
+            LocalAdminCommand::WebPasswordRotate {
+                verifier: replacement.clone(),
+            },
+            T0 + 3,
+        )
+        .await
+        .unwrap();
+    let stored = store.web_credential_verifier().await.unwrap().unwrap();
+    assert!(!myrlet_protocol::verify_web_credential(&stored, passphrase));
+    assert!(myrlet_protocol::verify_web_credential(
+        &stored,
+        "a different long passphrase"
+    ));
+    // Rotation invalidates every previously issued browser session.
+    assert!(store
+        .authenticate_web_session(session)
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn a_rotation_may_switch_between_passphrase_and_token_modes() {
+    let store = store().await;
+    let passphrase = "correct horse battery staple";
+    store
+        .run_local_admin(
+            LocalAdminCommand::WebPasswordCreate {
+                verifier: myrlet_protocol::hash_password(passphrase).unwrap(),
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    let session = store
+        .create_web_admin_session(
+            store.web_credential_verifier().await.unwrap().unwrap(),
+            T0 + 1,
+        )
+        .await
+        .unwrap()
+        .expect("a session");
+
+    // `create web-token` is still initial-only, while `rotate web-token` switches mode.
+    let create = store
+        .run_local_admin(LocalAdminCommand::WebTokenCreate, T0 + 2)
+        .await;
+    assert!(
+        matches!(create, Err(StoreError::WebAdminCredentialExists)),
+        "{create:?}"
+    );
+    let (token, _) = store.rotate_web_admin_token(T0 + 3).await.unwrap();
+    let stored = store.web_credential_verifier().await.unwrap().unwrap();
+    assert!(myrlet_protocol::verify_web_credential(&stored, &token));
+    assert!(!myrlet_protocol::verify_web_credential(&stored, passphrase));
+    assert!(store
+        .authenticate_web_session(session)
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn a_passphrase_rotation_without_a_credential_is_refused() {
+    let store = store().await;
+    let missing = store
+        .run_local_admin(
+            LocalAdminCommand::WebPasswordRotate {
+                verifier: myrlet_protocol::hash_password("a long enough passphrase").unwrap(),
+            },
+            T0,
+        )
+        .await;
+    assert!(
+        matches!(missing, Err(StoreError::WebAdminTokenNotProvisioned)),
+        "{missing:?}"
+    );
+    // A malformed verifier is refused rather than stored.
+    let malformed = store
+        .run_local_admin(
+            LocalAdminCommand::WebPasswordCreate {
+                verifier: "not-a-verifier".into(),
+            },
+            T0 + 1,
+        )
+        .await;
+    assert!(
+        matches!(malformed, Err(StoreError::InvalidInput(_))),
+        "{malformed:?}"
+    );
 }
 
 #[tokio::test]

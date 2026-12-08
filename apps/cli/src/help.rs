@@ -13,7 +13,8 @@ USAGE
 
   Every command is one English word. A bare target is a Task ID; other resources
   use worker:<id>, space:<id>, prompt:hub|prompt:space:<id>|prompt:worker:<id>,
-  capability:<name>, device:<request-id>, credential:<id>, policy, or web-token.
+  capability:<name>, device:<request-id>, credential:<id>, policy, web-token, or
+  password.
   `--json` is accepted wherever a flag is accepted. `list` takes a plural kind.
   `--local` selects Hub-local Root and never uses HTTP. Results go to stdout;
   diagnostics go to stderr.
@@ -23,7 +24,8 @@ RESOURCE MANAGEMENT
   show        One Task, worker:<id>, space:<id>, prompt:<scope>, or policy
   download    Download one confirmed Artifact to --output <path>
   create      task --title <t> (draft) | space:<id> --name <n> |
-              capability:<name> --description <t> | web-token --local
+              capability:<name> --description <t> | web-token --local |
+              password --local
   update      <task-id> [flags] | worker:<id> [flags] | space:<id> --name <n> |
               prompt:<scope> --file <p> | policy --auto-approve <bool>
   delete      space:<id> | prompt:<scope> | capability:<name>
@@ -60,13 +62,15 @@ ADMINISTRATION
   enroll      Issue a one-time Worker pairing code
   approve     Admit a pending worker:<id>, or approve a device:<request-id> [--local]
   deny        Deny a pending device:<request-id> [--local]
-  rotate      Rotate a worker:<id> credential, or rotate web-token [--local]
+  rotate      Rotate a worker:<id> credential, rotate web-token [--local], or rotate
+              password --local
   revoke      Revoke worker:<id>, revoke credential:<id> [--local], or revoke --all --local
 
 EXAMPLES
   myrlet list tasks --status dispatched
   myrlet show prompt:hub
   myrlet download <task-id> <artifact-id> --output report.pdf
+  myrlet create password --local
   myrlet update prompt:space:myrlet --file prompts/spaces/myrlet.md
   myrlet context <task-id>
   myrlet attach <task-id> report.pdf
@@ -128,10 +132,13 @@ myrlet create space:<id> --name <name>
 myrlet create capability:<name> --description <text>
 myrlet create task --title <t> [--prompt <p>] [--space <id>] [--repeat] [--idempotency-key <key>]
 myrlet create web-token --local
+myrlet create password --local
 
-Create a Space, a capability name, a draft Task, or the initial Web Admin Token.
+Create a Space, a capability name, a draft Task, the initial Web Admin Token, or the
+initial Web login passphrase.
 A draft Task is visible and editable but never authorized for execution; release it with `myrlet trigger <task-id>`. --repeat makes the manual trigger create one successor draft in the same transaction.
-Credential: Admin for space/capability; Owner or Admin for task; Local Root with --local for web-token. `create prompt:<scope>` is a usage error: a scope's Prompt slot already exists and is written with `update prompt:<scope> --file <path>`.
+`create password` reads the passphrase twice from the controlling terminal with echo disabled; it never accepts a passphrase argument. A mismatch, interrupted input, or absent terminal changes nothing.
+Credential: Admin for space/capability; Owner or Admin for task; Local Root with --local for web-token or password. `create prompt:<scope>` is a usage error: a scope's Prompt slot already exists and is written with `update prompt:<scope> --file <path>`.
 ",
     ),
     (
@@ -415,9 +422,12 @@ Credential: Admin; Local Root with --local.
         "\
 myrlet rotate worker:<id>
 myrlet rotate web-token [--local]
+myrlet rotate password --local
 
-Rotate a Worker credential, or replace the shared Web Admin Token and print it once.
-Credential: Admin; Local Root with --local for web-token.
+Rotate a Worker credential, replace the shared Web Admin Token and print it once, or
+replace the Web login credential with a chosen passphrase.
+`rotate password` reads the passphrase twice from the controlling terminal with echo disabled and replaces either the current token or passphrase; every existing browser session is signed out. It never accepts a passphrase argument.
+Credential: Admin; Local Root with --local for web-token or password.
 ",
     ),
     (

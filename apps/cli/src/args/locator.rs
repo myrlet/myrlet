@@ -14,6 +14,7 @@ pub(super) enum Resource<'a> {
     Credential(&'a str),
     Policy,
     WebToken,
+    Password,
 }
 
 impl Resource<'_> {
@@ -28,6 +29,7 @@ impl Resource<'_> {
             Self::Credential(_) => "credential",
             Self::Policy => "policy",
             Self::WebToken => "web-token",
+            Self::Password => "password",
         }
     }
 }
@@ -55,6 +57,7 @@ pub(super) fn classify(target: &str) -> Resource<'_> {
     match target {
         "policy" => Resource::Policy,
         "web-token" => Resource::WebToken,
+        "password" => Resource::Password,
         _ => Resource::Task(target),
     }
 }

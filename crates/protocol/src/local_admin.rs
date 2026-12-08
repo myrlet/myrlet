@@ -47,6 +47,10 @@ pub enum LocalAdminCommand {
     WebTokenCreate,
     /// Replace the Web Admin Token.
     WebTokenRotate,
+    /// Create the initial operator-chosen Web login passphrase from its derived verifier.
+    WebPasswordCreate { verifier: String },
+    /// Replace the Web login credential with an operator-chosen passphrase verifier.
+    WebPasswordRotate { verifier: String },
 }
 
 impl LocalAdminCommand {
@@ -62,6 +66,8 @@ impl LocalAdminCommand {
             Self::CredentialsList => "credentials_list",
             Self::WebTokenCreate => "web_token_create",
             Self::WebTokenRotate => "web_token_rotate",
+            Self::WebPasswordCreate { .. } => "web_password_create",
+            Self::WebPasswordRotate { .. } => "web_password_rotate",
         }
     }
 }
@@ -256,5 +262,16 @@ mod tests {
         let line = serde_json::to_string(&command).unwrap();
         assert_eq!(parse_local_admin_request(&line).unwrap(), command);
         assert!(parse_local_admin_request(r#"{"operation":"unknown"}"#).is_err());
+    }
+
+    #[test]
+    fn passphrase_commands_carry_only_the_derived_verifier() {
+        let command = LocalAdminCommand::WebPasswordRotate {
+            verifier: "pbkdf2-sha256$600000$aa$bb".into(),
+        };
+        let value = serde_json::to_value(&command).unwrap();
+        assert_eq!(value["operation"], "web_password_rotate");
+        assert_eq!(value["verifier"], "pbkdf2-sha256$600000$aa$bb");
+        assert_eq!(command.kind(), "web_password_rotate");
     }
 }

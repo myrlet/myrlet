@@ -304,11 +304,22 @@ CREATE TABLE IF NOT EXISTS hub_settings (
     singleton               INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
     require_worker_approval INTEGER NOT NULL,
     hub_id                  TEXT NOT NULL,
+    -- The one shared Web login credential verifier. A legacy randomly generated Web Admin
+    -- Token stores its lowercase hex SHA-256; an operator-chosen passphrase stores a
+    -- PBKDF2-HMAC-SHA256 verifier string. At most one credential is provisioned.
     web_admin_token_hash    TEXT
 );
 
 INSERT OR IGNORE INTO hub_settings (singleton, require_worker_approval, hub_id, web_admin_token_hash)
 VALUES (1, 1, 'hub_' || lower(hex(randomblob(16))), NULL);
+
+-- One opaque random browser session credential per successful Web login, stored only as a
+-- SHA-256 verifier. Rotation or clearance of the shared Web credential deletes every row,
+-- so all previously issued browser sessions stop authenticating at once.
+CREATE TABLE IF NOT EXISTS web_admin_sessions (
+    session_sha256 TEXT PRIMARY KEY NOT NULL,
+    created_at_ms  INTEGER NOT NULL
+);
 
 -- Independently revocable remote Admin CLI credentials: one SHA-256 verifier each,
 -- never plaintext. Local Root is an OS capability and has no row here.

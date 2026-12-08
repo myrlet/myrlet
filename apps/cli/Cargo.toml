@@ -10,6 +10,7 @@ name = "myrlet"
 path = "src/main.rs"
 
 [dependencies]
+libc.workspace = true
 myrlet-client.workspace = true
 myrlet-protocol.workspace = true
 serde.workspace = true

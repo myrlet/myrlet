@@ -18,6 +18,7 @@ mod auth;
 mod credential;
 mod download;
 mod local;
+mod password;
 mod prompts;
 mod setup;
 mod spaces;
@@ -54,6 +55,9 @@ pub async fn execute<W: Write>(
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
+    if let Some(create_only) = command.web_password() {
+        return auth::run_web_password(env, create_only, json, stdout);
+    }
     if let Some(local) = command.local_admin() {
         return auth::run_local_admin(env, local, json, stdout);
     }

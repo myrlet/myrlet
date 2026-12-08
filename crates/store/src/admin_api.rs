@@ -34,9 +34,21 @@ store_facade! {
     authenticate_admin_bearer(token: String) -> Option<AuthenticatedAdmin> {
         admin::authenticate_admin_bearer(conn, &token)
     }
-    /// Authenticate the shared Web Admin Token.
-    authenticate_web_token(token: String) -> Option<AuthenticatedAdmin> {
-        admin::authenticate_web_token(conn, &token)
+    /// Read the one Web login credential verifier (token hash or passphrase verifier).
+    web_credential_verifier() -> Option<String> {
+        admin::web_credential_verifier(conn)
+    }
+    /// Authenticate one opaque browser session cookie credential.
+    authenticate_web_session(session: String) -> Option<AuthenticatedAdmin> {
+        admin::authenticate_web_session(conn, &session)
+    }
+    /// Issue one browser session if the stored Web credential still matches the verified one.
+    create_web_admin_session(expected_verifier: String, now_ms: i64) -> Option<String> {
+        admin::create_web_admin_session(conn, &expected_verifier, now_ms)
+    }
+    /// End one browser session server-side.
+    delete_web_admin_session(session: String) -> bool {
+        admin::delete_web_admin_session(conn, &session)
     }
     /// Whether any remote Admin credential currently grants access.
     has_remote_admin() -> bool { admin::has_remote_admin(conn) }

@@ -232,6 +232,9 @@ async fn web_login_sets_a_persistent_httponly_cookie_and_authenticates_the_sessi
     let token = create_web_token(&hub).await;
     let set_cookie = login_set_cookie(&hub, &token).await;
     let cookie = set_cookie.split(';').next().unwrap().to_string();
+    // The browser session is a separate opaque credential, not the login token.
+    assert_ne!(cookie, format!("myrlet_admin={token}"));
+    assert!(!cookie.contains(&token), "the token is never the cookie");
     assert!(set_cookie.starts_with("myrlet_admin="), "{set_cookie}");
     assert!(set_cookie.contains("HttpOnly"), "{set_cookie}");
     assert!(set_cookie.contains("SameSite=Strict"), "{set_cookie}");
@@ -276,6 +279,71 @@ async fn web_login_rejects_a_wrong_token_and_cross_origin_requests() {
     // A missing Origin is refused too.
     let (status, _) = post_login(&hub, "anything", None).await;
     assert_eq!(status, 403);
+}
+
+#[tokio::test]
+async fn web_login_with_a_chosen_passphrase_issues_a_distinct_session_and_rotation_kills_it() {
+    let hub = start().await;
+    let passphrase = "correct-horse-battery-staple";
+    create_web_password(&hub, passphrase).await;
+
+    // A wrong passphrase is rejected without issuing a cookie.
+    let (status, refused) = post_login(&hub, "wrong-passphrase", Some(&hub.base)).await;
+    assert_eq!(status, 401);
+    assert!(refused.is_none());
+
+    let cookie = login(&hub, passphrase).await;
+    // The cookie is a separate opaque session, not the chosen passphrase.
+    assert!(!cookie.contains(passphrase));
+    assert_eq!(
+        hub.request_with_cookie("GET", "/v1/snapshot", &cookie)
+            .await
+            .0,
+        200
+    );
+
+    // The database holds only a salted, costed verifier — never the passphrase text.
+    let stored = hub
+        .store()
+        .web_credential_verifier()
+        .await
+        .unwrap()
+        .expect("the passphrase verifier");
+    assert!(!stored.contains(passphrase));
+    assert!(myrlet_protocol::is_password_verifier(&stored));
+
+    // Replace the passphrase through Local Root: the old session and old passphrase die.
+    let replacement = myrlet_protocol::hash_password("a-different-long-passphrase").unwrap();
+    let (reply, events) = hub
+        .store()
+        .run_local_admin(
+            myrlet_protocol::LocalAdminCommand::WebPasswordRotate {
+                verifier: replacement,
+            },
+            myrlet_hub::state::now_ms(),
+        )
+        .await
+        .unwrap();
+    assert!(reply.ok);
+    hub.state().publish_events(events);
+    assert_eq!(
+        hub.request_with_cookie("GET", "/v1/snapshot", &cookie)
+            .await
+            .0,
+        401
+    );
+    assert_eq!(
+        post_login(&hub, passphrase, Some(&hub.base)).await.0,
+        401,
+        "the old passphrase must stop working"
+    );
+    let new_cookie = login(&hub, "a-different-long-passphrase").await;
+    assert_eq!(
+        hub.request_with_cookie("GET", "/v1/snapshot", &new_cookie)
+            .await
+            .0,
+        200
+    );
 }
 
 #[tokio::test]
@@ -461,6 +529,22 @@ async fn wait_for_task(stream: &mut common::SseStream, task_id: &str, timeout: D
     }
 }
 
+/// Provision the shared Web login credential as an operator-chosen passphrase.
+async fn create_web_password(hub: &Hub, passphrase: &str) {
+    let (reply, events) = hub
+        .store()
+        .run_local_admin(
+            myrlet_protocol::LocalAdminCommand::WebPasswordCreate {
+                verifier: myrlet_protocol::hash_password(passphrase).unwrap(),
+            },
+            myrlet_hub::state::now_ms(),
+        )
+        .await
+        .unwrap();
+    assert!(reply.ok);
+    hub.state().publish_events(events);
+}
+
 /// Provision the shared Web Admin Token over the Hub-local Root path.
 async fn create_web_token(hub: &Hub) -> String {
     let (reply, events) = hub
@@ -487,7 +571,7 @@ async fn login_set_cookie(hub: &Hub, token: &str) -> String {
         .post(format!("{}/v1/auth/web/login", hub.base))
         .header(ORIGIN, &hub.base)
         .header("Content-Type", "application/x-www-form-urlencoded")
-        .body(format!("token={token}"))
+        .body(format!("password={token}"))
         .send()
         .await
         .unwrap();
@@ -535,7 +619,7 @@ async fn post_login_with_existing_cookie(
     let mut request = http
         .post(format!("{}/v1/auth/web/login", hub.base))
         .header("Content-Type", "application/x-www-form-urlencoded")
-        .body(format!("token={token}"));
+        .body(format!("password={token}"));
     if let Some(origin) = origin {
         request = request.header(ORIGIN, origin);
     }
@@ -609,7 +693,7 @@ async fn disabling_the_ui_rejects_web_login_and_an_existing_cookie() {
     assert_eq!(status, 404, "Web login is unavailable with the UI disabled");
 
     // Any Web cookie is rejected on an API-only Hub.
-    let cookie = format!("myrlet_admin={token}");
+    let cookie = "myrlet_admin=unused-session".to_string();
     let read = hub
         .request_with_cookie("GET", "/v1/snapshot", &cookie)
         .await;

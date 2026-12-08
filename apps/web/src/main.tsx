@@ -1,9 +1,10 @@
 /**
  * Browser entry point: mounts the Myrlet workspace into `#root`.
  *
- * The Web Admin Token is never available to this code: the Hub keeps it in the
- * persistent HttpOnly `myrlet_admin` cookie, and every Hub request is same-origin
- * credentialed. No storage key, cookie value, or URL here carries it.
+ * The Web login credential is never available to this code: after sign-in the Hub
+ * keeps a separate opaque session in the persistent HttpOnly `myrlet_admin` cookie,
+ * and every Hub request is same-origin credentialed. No storage key, cookie value,
+ * or URL here carries the credential.
  */
 
 import { StrictMode } from "react";

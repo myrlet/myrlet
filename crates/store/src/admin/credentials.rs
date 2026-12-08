@@ -1,4 +1,5 @@
-//! Per-device Admin CLI credentials and the single Web Admin Token.
+//! Per-device Admin CLI credentials, the single shared Web login credential, and the
+//! browser sessions issued after a successful Web login.
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
@@ -52,22 +53,39 @@ pub(crate) fn delete_credential(
     )?))
 }
 
-/// Write or clear the single Web Admin Token verifier, emitting its invalidation.
-fn write_web_token(
+/// Write or clear the single Web login credential verifier, emitting its invalidation.
+///
+/// Every previously issued browser session is deleted in the same transaction, so the old
+/// cookie is rejected on its next request regardless of whether the credential was a
+/// randomly generated token or an operator-chosen passphrase.
+fn write_web_credential(
     tx: &Transaction<'_>,
-    token_hash: Option<&str>,
+    verifier: Option<&str>,
     now_ms: i64,
 ) -> Result<HubEventEnvelope, StoreError> {
     tx.execute(
         "UPDATE hub_settings SET web_admin_token_hash = ?1 WHERE singleton = 1",
-        params![token_hash],
+        params![verifier],
     )?;
+    tx.execute("DELETE FROM web_admin_sessions", [])?;
     insert_event(
         tx,
         EVENT_ADMIN_WEB_TOKEN_CHANGED,
         &serde_json::json!({}),
         now_ms,
     )
+}
+
+/// Read the provisioned Web login credential verifier, if any.
+fn current_web_verifier(conn: &Connection) -> Result<Option<String>, StoreError> {
+    let stored: Option<Option<String>> = conn
+        .query_row(
+            "SELECT web_admin_token_hash FROM hub_settings WHERE singleton = 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(stored.flatten())
 }
 
 /// Revoke one Admin CLI credential by ID, refusing to revoke the caller's own.
@@ -88,24 +106,19 @@ pub fn revoke_admin_credential(
     Ok(event)
 }
 
-/// Replace the Web Admin Token (Admin CLI path); requires one to be provisioned.
+/// Replace the Web login credential with a fresh random Web Admin Token (Admin CLI path);
+/// requires one to be provisioned. This also switches a passphrase installation back to
+/// token mode and invalidates every browser session.
 pub fn rotate_web_admin_token(
     conn: &mut Connection,
     now_ms: i64,
 ) -> Result<(String, HubEventEnvelope), StoreError> {
-    let provisioned: Option<Option<String>> = conn
-        .query_row(
-            "SELECT web_admin_token_hash FROM hub_settings WHERE singleton = 1",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(Some(_)) = provisioned else {
+    if current_web_verifier(conn)?.is_none() {
         return Err(StoreError::WebAdminTokenNotProvisioned);
-    };
+    }
     let token = random_hex(myrlet_protocol::WEB_ADMIN_TOKEN_BYTES);
     let tx = conn.transaction()?;
-    let event = write_web_token(&tx, Some(&sha256_hex(token.as_bytes())), now_ms)?;
+    let event = write_web_credential(&tx, Some(&sha256_hex(token.as_bytes())), now_ms)?;
     tx.commit()?;
     Ok((token, event))
 }
@@ -116,23 +129,80 @@ pub fn set_web_admin_token(
     create_only: bool,
     now_ms: i64,
 ) -> Result<(String, HubEventEnvelope), StoreError> {
-    if create_only {
-        let existing: Option<Option<String>> = conn
-            .query_row(
-                "SELECT web_admin_token_hash FROM hub_settings WHERE singleton = 1",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if matches!(existing, Some(Some(_))) {
-            return Err(StoreError::WebAdminTokenNotProvisioned);
-        }
-    }
+    let existing = current_web_verifier(conn)?;
+    guard_credential_write(create_only, existing.is_some())?;
     let token = random_hex(myrlet_protocol::WEB_ADMIN_TOKEN_BYTES);
     let tx = conn.transaction()?;
-    let event = write_web_token(&tx, Some(&sha256_hex(token.as_bytes())), now_ms)?;
+    let event = write_web_credential(&tx, Some(&sha256_hex(token.as_bytes())), now_ms)?;
     tx.commit()?;
     Ok((token, event))
+}
+
+/// Create or rotate the operator-chosen Web login passphrase from its derived verifier.
+///
+/// The CLI derives the verifier; the Hub never receives or stores the passphrase itself.
+pub fn set_web_admin_password(
+    conn: &mut Connection,
+    verifier: &str,
+    create_only: bool,
+    now_ms: i64,
+) -> Result<HubEventEnvelope, StoreError> {
+    if !myrlet_protocol::is_password_verifier(verifier) {
+        return Err(StoreError::invalid(
+            "the Web login password verifier is malformed",
+        ));
+    }
+    let existing = current_web_verifier(conn)?;
+    guard_credential_write(create_only, existing.is_some())?;
+    let tx = conn.transaction()?;
+    let event = write_web_credential(&tx, Some(verifier), now_ms)?;
+    tx.commit()?;
+    Ok(event)
+}
+
+/// Enforce that initial creation requires an empty slot and rotation requires an existing
+/// credential. A rotation may switch the credential between token and passphrase modes.
+fn guard_credential_write(create_only: bool, exists: bool) -> Result<(), StoreError> {
+    match (create_only, exists) {
+        (true, true) => Err(StoreError::WebAdminCredentialExists),
+        (false, false) => Err(StoreError::WebAdminTokenNotProvisioned),
+        _ => Ok(()),
+    }
+}
+
+/// Issue one opaque random browser session after a successful Web login.
+///
+/// `expected_verifier` is the stored verifier the login just validated. The session is
+/// inserted only when the stored credential is still byte-identical, so a rotation that
+/// commits between verification and session creation cannot leave a stale session behind.
+pub fn create_web_admin_session(
+    conn: &mut Connection,
+    expected_verifier: &str,
+    now_ms: i64,
+) -> Result<Option<String>, StoreError> {
+    if current_web_verifier(conn)?.as_deref() != Some(expected_verifier) {
+        return Ok(None);
+    }
+    let session = random_hex(myrlet_protocol::WEB_ADMIN_TOKEN_BYTES);
+    let tx = conn.transaction()?;
+    tx.execute(
+        "INSERT INTO web_admin_sessions (session_sha256, created_at_ms) VALUES (?1, ?2)",
+        params![sha256_hex(session.as_bytes()), now_ms],
+    )?;
+    tx.commit()?;
+    Ok(Some(session))
+}
+
+/// End one browser session server-side; used by logout after the Origin check.
+pub fn delete_web_admin_session(conn: &Connection, session: &str) -> Result<bool, StoreError> {
+    if session.is_empty() {
+        return Ok(false);
+    }
+    let deleted = conn.execute(
+        "DELETE FROM web_admin_sessions WHERE session_sha256 = ?1",
+        params![sha256_hex(session.as_bytes())],
+    )?;
+    Ok(deleted > 0)
 }
 
 /// Revoke every remote Admin CLI credential and clear the Web Admin Token.
@@ -162,7 +232,7 @@ pub fn revoke_all_admin_credentials(
             now_ms,
         )?);
     }
-    events.push(write_web_token(&tx, None, now_ms)?);
+    events.push(write_web_credential(&tx, None, now_ms)?);
     tx.commit()?;
     Ok(events)
 }

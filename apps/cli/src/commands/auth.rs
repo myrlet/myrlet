@@ -159,12 +159,46 @@ pub(super) fn run_local_admin<W: Write>(
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
+    let home = local_admin_home(env)?;
+    send_local(&home, command, json, stdout)
+}
+
+/// Prompt for a Web login passphrase, derive its verifier, and dispatch the Local Root
+/// command. The passphrase itself never leaves this process and is never rendered.
+pub(super) fn run_web_password<W: Write>(
+    env: &Env<'_>,
+    create_only: bool,
+    json: bool,
+    stdout: &mut W,
+) -> Result<(), CliError> {
+    // Resolve the Hub data root first, so a missing MYRLET_HOME fails before prompting.
+    let home = local_admin_home(env)?;
+    let passphrase = super::password::read_confirmed_password().map_err(CliError::Runtime)?;
+    let verifier = myrlet_protocol::hash_password(&passphrase)
+        .map_err(|error| CliError::Runtime(format!("{error}; the credential was not changed")))?;
+    let command = if create_only {
+        LocalAdminCommand::WebPasswordCreate { verifier }
+    } else {
+        LocalAdminCommand::WebPasswordRotate { verifier }
+    };
+    send_local(&home, command, json, stdout)
+}
+
+fn local_admin_home(env: &Env<'_>) -> Result<MyrletHome, CliError> {
     let home = env.home.ok_or_else(|| {
         CliError::Usage(
             "Hub-local Root operations need MYRLET_HOME set to the Hub's data root".to_string(),
         )
     })?;
-    let home = resolve_home(home)?;
+    resolve_home(home)
+}
+
+fn send_local<W: Write>(
+    home: &MyrletHome,
+    command: LocalAdminCommand,
+    json: bool,
+    stdout: &mut W,
+) -> Result<(), CliError> {
     let socket = home.hub_admin_socket();
     let reply = send_local_admin(&socket, &command).map_err(|error| {
         CliError::Runtime(format!(

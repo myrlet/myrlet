@@ -2,10 +2,10 @@
  * Fetch-based SSE reader for Hub invalidation hints.
  *
  * Why `fetch` and not `EventSource`: the Hub authenticates the Admin SSE stream with
- * the same-origin HttpOnly `myrlet_admin` cookie, and a `fetch` reader lets this
- * module carry credentials, resume with `Last-Event-ID`, and surface typed failures.
- * This module owns frame parsing and the stream loop; the HTTP client owns reads,
- * writes, and session construction.
+ * the same-origin HttpOnly `myrlet_admin` browser-session cookie, and a `fetch` reader
+ * lets this module carry credentials, resume with `Last-Event-ID`, and surface typed
+ * failures. This module owns frame parsing and the stream loop; the HTTP client owns
+ * reads, writes, and session construction.
  */
 
 import type { HubEventEnvelope } from "./types";

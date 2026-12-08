@@ -35,6 +35,7 @@ fn label(command: &Command) -> &'static str {
         Command::Create(CreateCommand::Space { .. }) => "create space",
         Command::Create(CreateCommand::Capability { .. }) => "create capability",
         Command::Create(CreateCommand::WebToken) => "create web-token",
+        Command::Create(CreateCommand::Password) => "create password",
         Command::Update(UpdateCommand::Task { .. }) => "update task",
         Command::Update(UpdateCommand::Worker { .. }) => "update worker",
         Command::Update(UpdateCommand::Space { .. }) => "update space",
@@ -68,6 +69,7 @@ fn label(command: &Command) -> &'static str {
         Command::Auth(AuthCommand::RotateWorker { .. }) => "rotate worker",
         Command::Auth(AuthCommand::RotateWebToken { local: false }) => "rotate web-token",
         Command::Auth(AuthCommand::RotateWebToken { local: true }) => "rotate web-token --local",
+        Command::Auth(AuthCommand::RotateWebPassword) => "rotate password --local",
         Command::Auth(AuthCommand::RevokeWorker { .. }) => "revoke worker",
         Command::Auth(AuthCommand::RevokeCredential { local: false, .. }) => "revoke credential",
         Command::Auth(AuthCommand::RevokeCredential { local: true, .. }) => {
@@ -116,6 +118,7 @@ fn every_command_parses_to_its_operation() {
             "create capability",
         ),
         (&["create", "web-token", "--local"], "create web-token"),
+        (&["create", "password", "--local"], "create password"),
         (&["create", "task", "--title", "Center it"], "create task"),
         (
             &[
@@ -190,6 +193,10 @@ fn every_command_parses_to_its_operation() {
         (
             &["rotate", "web-token", "--local"],
             "rotate web-token --local",
+        ),
+        (
+            &["rotate", "password", "--local"],
+            "rotate password --local",
         ),
         (&["revoke", "worker:wkr_000000000000"], "revoke worker"),
         (&["revoke", "credential:adm_1"], "revoke credential"),
