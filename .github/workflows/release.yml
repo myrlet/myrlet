@@ -1,31 +1,41 @@
-name: Release
+name: Binary Edge Release
 
-# Publishes prebuilt `hub`, `worker`, and `myrlet` binaries for every supported
-# platform. `apps/web/dist` is built once on Linux and shared as an artifact to
-# every native Rust runner — x86_64 on `ubuntu-latest`, aarch64 Linux on
-# `ubuntu-24.04-arm`, aarch64 macOS on `macos-latest` — so there is neither
-# cross compilation nor redundant Web UI builds.
+# Publishes the latest native `hub`, `worker`, and `myrlet` executables
+# from main. The `edge` release is rolling: its assets are replaced on each
+# successful run and are not tied to a SemVer version.
+#
+# The Web UI is built once and shared with native Rust runners:
+#   linux-amd64  -> x86_64-unknown-linux-gnu
+#   linux-arm64  -> aarch64-unknown-linux-gnu
+#   macos-arm64  -> aarch64-apple-darwin
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "apps/**"
+      - "crates/**"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  group: binary-edge-release-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   BINARIES: hub worker myrlet
 
 jobs:
-  # `hub` embeds `apps/web/dist` at compile time. Because the SPA bundle is
-  # platform-independent, build it once and reuse it across all three targets.
   build-web:
     name: Build Web UI
+    if: github.repository == 'myrlet/myrlet' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -55,7 +65,7 @@ jobs:
           retention-days: 1
 
   build:
-    name: ${{ matrix.target }}
+    name: ${{ matrix.platform }}
     needs: build-web
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -63,9 +73,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: x86_64-unknown-linux-gnu, runner: ubuntu-latest }
-          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
-          - { target: aarch64-apple-darwin, runner: macos-latest }
+          - { platform: linux-amd64, target: x86_64-unknown-linux-gnu, runner: ubuntu-latest }
+          - { platform: linux-arm64, target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
+          - { platform: macos-arm64, target: aarch64-apple-darwin, runner: macos-latest }
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -93,69 +103,139 @@ jobs:
           cargo build --release --locked --target "${{ matrix.target }}" \
             -p myrlet-hub -p myrlet-worker-daemon -p myrlet-cli
 
-      - name: Package and smoke-test tarball
+      # Release the executables directly. The platform suffix only disambiguates
+      # assets in the single GitHub Release; the binary names stay hub/worker/myrlet.
+      - name: Stage and smoke-test binaries
         shell: bash
         run: |
           set -euo pipefail
-          name="myrlet-${{ matrix.target }}"
-          stage="$RUNNER_TEMP/$name"
-          mkdir -p "$stage" dist
+          mkdir -p dist
           for bin in $BINARIES; do
-            install -m 0755 "target/${{ matrix.target }}/release/$bin" "$stage/$bin"
-            test -x "$stage/$bin"
+            asset="$bin-${{ matrix.platform }}"
+            install -m 0755 "target/${{ matrix.target }}/release/$bin" "dist/$asset"
+            test -x "dist/$asset"
+            test -s "dist/$asset"
           done
-          "$stage/myrlet" --help >/dev/null
-          cp README.md LICENSE-MIT LICENSE-APACHE "$stage/"
-          tar -czf "dist/$name.tar.gz" -C "$RUNNER_TEMP" "$name"
+          "dist/myrlet-${{ matrix.platform }}" --help >/dev/null
 
-      - name: Checksum tarball
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd dist
-          file="myrlet-${{ matrix.target }}.tar.gz"
-          if command -v sha256sum >/dev/null 2>&1; then
-            sha256sum "$file" > "$file.sha256"
-          else
-            shasum -a 256 "$file" > "$file.sha256"
-          fi
-
-      - name: Upload artifact
+      - name: Upload binaries
         uses: actions/upload-artifact@v4
         with:
-          name: myrlet-${{ matrix.target }}
+          name: binaries-${{ matrix.platform }}
           path: dist/*
           if-no-files-found: error
           retention-days: 1
 
   publish:
-    name: Publish GitHub Release
+    name: Publish rolling edge release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'myrlet/myrlet'
+    if: github.repository == 'myrlet/myrlet' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      - name: Download artifacts
+      - name: Download all platform binaries
         uses: actions/download-artifact@v4
         with:
-          pattern: myrlet-*
+          pattern: binaries-*
           path: dist
           merge-multiple: true
 
-      - name: Combine checksums
+      - name: Verify release asset set
         shell: bash
         run: |
           set -euo pipefail
-          cd dist
-          ls -1 ./*.sha256 | LC_ALL=C sort | xargs cat > SHA256SUMS.txt
-          rm -f ./*.sha256
+          expected=(
+            hub-linux-amd64 worker-linux-amd64 myrlet-linux-amd64
+            hub-linux-arm64 worker-linux-arm64 myrlet-linux-arm64
+            hub-macos-arm64 worker-macos-arm64 myrlet-macos-arm64
+          )
+          for asset in "${expected[@]}"; do
+            test -s "dist/$asset" || {
+              echo "::error::Missing release asset: $asset"
+              exit 1
+            }
+          done
+          actual="$(find dist -maxdepth 1 -type f | wc -l | tr -d ' ')"
+          test "$actual" -eq "${#expected[@]}"
 
-      - name: Publish release
+      - name: Generate SHA256 manifest
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          sha256sum hub-* worker-* myrlet-* > SHA256SUMS.txt
+
+      # The release action creates the edge Release on the first run and
+      # replaces same-named assets on subsequent runs. Move the tag only after
+      # all nine binaries and the checksum manifest have uploaded successfully.
+      - name: Publish edge release assets
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          tag_name: edge
+          target_commitish: ${{ github.sha }}
+          name: Edge
+          body: |
+            Rolling native binaries built from the latest successful `main` run.
+
+            These assets are unversioned and may be replaced by a later build.
+          prerelease: true
+          make_latest: false
+          overwrite_files: true
+          fail_on_unmatched_files: true
           files: |
-            dist/*.tar.gz
+            dist/hub-*
+            dist/worker-*
+            dist/myrlet-*
             dist/SHA256SUMS.txt
+
+      - name: Remove stale edge assets
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const release = await github.rest.repos.getReleaseByTag({
+              owner,
+              repo,
+              tag: "edge",
+            });
+            const expected = new Set([
+              "hub-linux-amd64", "worker-linux-amd64", "myrlet-linux-amd64",
+              "hub-linux-arm64", "worker-linux-arm64", "myrlet-linux-arm64",
+              "hub-macos-arm64", "worker-macos-arm64", "myrlet-macos-arm64",
+              "SHA256SUMS.txt",
+            ]);
+            for (const asset of release.data.assets) {
+              if (!expected.has(asset.name)) {
+                await github.rest.repos.deleteReleaseAsset({
+                  owner,
+                  repo,
+                  asset_id: asset.id,
+                });
+              }
+            }
+
+      - name: Move edge tag to this commit
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const ref = "tags/edge";
+            try {
+              await github.rest.git.getRef({ owner, repo, ref });
+              await github.rest.git.updateRef({
+                owner,
+                repo,
+                ref,
+                sha: context.sha,
+                force: true,
+              });
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              await github.rest.git.createRef({
+                owner,
+                repo,
+                ref: "refs/tags/edge",
+                sha: context.sha,
+              });
+            }
