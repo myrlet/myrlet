@@ -29,7 +29,31 @@
       },
       "unknownCapabilities": ["gpu"],
       "name": "builder",
-      "roles": ["ci"]
+      "roles": ["ci"],
+      "metrics": {
+        "latest": {
+          "sampleSeq": 42,
+          "sampledAtMs": 1764000990000,
+          "intervalMs": 10000,
+          "scope": "container",
+          "cpu": {
+            "usageCores": 1.25,
+            "capacityCores": 2.0
+          },
+          "memory": {
+            "usedBytes": 1073741824,
+            "capacityBytes": 4294967296
+          },
+          "disk": {
+            "totalBytes": 107374182400,
+            "availableBytes": 53687091200,
+            "readBytesPerSecond": 102400.0,
+            "writeBytesPerSecond": 204800.0
+          },
+          "acceptedAtMs": 1764000991000
+        },
+        "freshness": "fresh"
+      }
     }
   ],
   "tasks": [

@@ -25,6 +25,8 @@ import type {
   GlobalSnapshot,
   HubEventEnvelope,
   HubEventKind,
+  MetricsFreshness,
+  MetricScope,
   PermissionTier,
   SnapshotTaskSummary,
   TaskReadResponse,
@@ -140,6 +142,18 @@ const PERMISSION_TIERS: Record<PermissionTier, true> = {
   owner: true,
 };
 
+const METRIC_SCOPES: Record<MetricScope, true> = {
+  container: true,
+  vm: true,
+  host: true,
+};
+
+const METRICS_FRESHNESS: Record<MetricsFreshness, true> = {
+  fresh: true,
+  stale: true,
+  neverReported: true,
+};
+
 const ACTIVITY_KINDS: Record<ActivityKind, true> = {
   lifecycle: true,
   message: true,
@@ -239,6 +253,10 @@ describe("protocol fixtures match the Web wire interfaces", () => {
     const worker = snapshot.workers[0];
     expectLiteral(WORKER_APPROVALS, worker.approval, "SnapshotWorker.approval");
     expectLiteral(PERMISSION_TIERS, worker.permissionTier, "SnapshotWorker.permissionTier");
+    expectLiteral(METRICS_FRESHNESS, worker.metrics.freshness, "WorkerMetricsSummary.freshness");
+    if (worker.metrics.latest !== null) {
+      expectLiteral(METRIC_SCOPES, worker.metrics.latest.scope, "WorkerMetricSample.scope");
+    }
     for (const executor of worker.inventory!.executors) {
       expectLiteral(EXECUTOR_KINDS, executor.kind, "ExecutorInventory.kind");
     }
@@ -288,6 +306,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "approval",
       "inventory",
       "lastSeenAtMs",
+      "metrics",
       "name",
       "online",
       "permissionTier",
@@ -295,6 +314,31 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "roles",
       "unknownCapabilities",
       "workerId",
+    ]);
+    expect(keysOf(snapshot.workers[0].metrics)).toEqual(["freshness", "latest"]);
+    expect(keysOf(snapshot.workers[0].metrics.latest!)).toEqual([
+      "acceptedAtMs",
+      "cpu",
+      "disk",
+      "intervalMs",
+      "memory",
+      "sampleSeq",
+      "sampledAtMs",
+      "scope",
+    ]);
+    expect(keysOf(snapshot.workers[0].metrics.latest!.cpu)).toEqual([
+      "capacityCores",
+      "usageCores",
+    ]);
+    expect(keysOf(snapshot.workers[0].metrics.latest!.memory)).toEqual([
+      "capacityBytes",
+      "usedBytes",
+    ]);
+    expect(keysOf(snapshot.workers[0].metrics.latest!.disk)).toEqual([
+      "availableBytes",
+      "readBytesPerSecond",
+      "totalBytes",
+      "writeBytesPerSecond",
     ]);
     expect(keysOf(snapshot.workers[0].inventory!)).toEqual([
       "capabilities",

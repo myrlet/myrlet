@@ -31,6 +31,7 @@ const WORKERS: readonly WorkerRecord[] = [
     inventory: null,
     unknownCapabilities: [],
     lastSeenAtMs: null,
+    metrics: { latest: null, freshness: "neverReported" },
   },
 ];
 
