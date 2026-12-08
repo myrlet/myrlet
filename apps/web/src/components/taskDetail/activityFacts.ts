@@ -26,6 +26,7 @@ import type {
   ActivityStatus,
   CommandData,
   FileChange,
+  ReasoningData,
 } from "../../api/types";
 import { isOmitted } from "../../api/types";
 import type { ActivityFilter } from "../../model/activityFilters";
@@ -181,6 +182,26 @@ export function formatDuration(durationMs: number | null | undefined): string | 
   return `${minutes}m ${rest}s`;
 }
 
+/**
+ * The provider-designated display summary of a reasoning block, or `null` when the Harness
+ * supplied none. A blank value is not display text, so it is treated as absent rather than
+ * rendered as an empty summary. Verbatim thinking never reaches Activity.
+ */
+export function reasoningSummary(data: ReasoningData): string | null {
+  const text = data.displaySummary;
+  if (text == null || text.trim() === "") return null;
+  return text;
+}
+
+/** Duration and token estimate of a reasoning block, in a stable display order. */
+export function reasoningMeta(data: ReasoningData): string[] {
+  const parts = [
+    formatDuration(data.durationMs),
+    data.estimatedTokens == null ? null : `~${data.estimatedTokens} tokens`,
+  ];
+  return parts.filter((part): part is string => part != null);
+}
+
 /** Added/deleted counts, or `null` when the evidence was not available. */
 export function fileCounts(file: FileChange): string | null {
   if (file.addedLines == null && file.deletedLines == null) return null;
@@ -280,13 +301,11 @@ export function activityPreview(item: ActivityItem): string | null {
     case "message":
       return firstLine(item.data.text);
     case "reasoning": {
-      const summary = firstLine(item.data.displaySummary);
+      const summary = firstLine(reasoningSummary(item.data));
       if (summary !== null) return summary;
-      const meta = [
-        formatDuration(item.data.durationMs),
-        item.data.estimatedTokens == null ? null : `~${item.data.estimatedTokens} tokens`,
-      ].filter((part): part is string => part != null);
-      return meta.length > 0 ? meta.join(" · ") : null;
+      const meta = reasoningMeta(item.data);
+      // Never let a metadata-only block read like supplied summary text.
+      return meta.length > 0 ? `No summary supplied · ${meta.join(" · ")}` : "No summary supplied";
     }
     case "command":
       return compactCommandPreview(item.data.command);

@@ -10,6 +10,5 @@ mod events;
 mod graph;
 mod reports;
 mod result;
-mod session_reuse;
 mod submission;
 mod support;

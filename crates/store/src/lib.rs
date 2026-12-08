@@ -64,7 +64,6 @@ pub mod reports;
 pub mod result;
 mod schema;
 pub mod scoped;
-pub mod session_reuse;
 pub mod settings;
 pub mod space;
 pub mod space_api;

@@ -43,30 +43,6 @@ pub struct SubmitRequest {
     /// The live Worker connection settings for Myrlet CLI calls in the Harness.
     pub hub_url: Option<String>,
     pub hub_ca_file: Option<PathBuf>,
-    /// How the native Session starts: fresh, or restored from a locally verified Session.
-    pub native_session: NativeSessionStart,
-    /// An authorized earlier Task relationship. The startup prompt never names it; the
-    /// claimed Task definition remains the only Task-specific assignment.
-    pub previous_task: Option<PreviousTask>,
-}
-
-/// How a Harness execution obtains its native Session.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum NativeSessionStart {
-    /// Start a new native Session (the default for every Task).
-    #[default]
-    Fresh,
-    /// Restore one locally verified native Session into the new Task directory (Claude
-    /// `--resume`, Codex `thread/resume`; Pi never restores across directories).
-    Restore { session_id: String },
-}
-
-/// An authorized previous Task named in the startup prompt.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PreviousTask {
-    pub task_id: TaskId,
-    /// Its local Task directory, only when it still exists on this Worker.
-    pub task_dir: Option<PathBuf>,
 }
 
 /// The generic Harness Adapter surface: submit one Task, cancel one execution.

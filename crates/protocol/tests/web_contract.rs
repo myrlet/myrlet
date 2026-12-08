@@ -49,8 +49,8 @@ fn task_record_fixture_matches_the_rust_wire_shape() {
     assert!(record.terminal_at_ms.is_some());
     assert!(record.archived_at_ms.is_some());
     assert_eq!(
-        record.task.execution.preferred_session_id.as_deref(),
-        Some("01a24ec8-5108-72c3-b127-dcf5aca3d2ee")
+        record.task.execution.preferred_model.as_deref(),
+        Some("claude-sonnet-5-5")
     );
     // Literal wire values the Web unions model.
     assert_eq!(record.status, TaskStatus::Finished);

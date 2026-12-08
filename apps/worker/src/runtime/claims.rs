@@ -143,11 +143,7 @@ impl RuntimeCore {
 
     /// Durably register the committed Task, then submit exactly once.
     async fn admit_claim(self: &Arc<Self>, response: ClaimTaskResponse) {
-        let ClaimTaskResponse {
-            task,
-            context,
-            session_reuse,
-        } = response;
+        let ClaimTaskResponse { task, context } = response;
         let Some((pending_request, adapters)) = self.session.pending_admission() else {
             tracing::warn!(task = %task.id, "committed claim has no pending admission");
             return;
@@ -260,7 +256,6 @@ impl RuntimeCore {
                 adapter,
                 task_dir,
                 events_path,
-                session_reuse,
             },
         )
         .await;

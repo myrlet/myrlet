@@ -48,9 +48,8 @@ pub(crate) struct RealEnv {
 }
 
 impl RealEnv {
-    /// Start a Hub and one approved Worker whose single Executor is `kind`; `executor_extra`
-    /// is appended to the Executor entry (for example `    sessionDir: /x\n`).
-    pub(crate) async fn start(kind: &'static str, slots: u32, executor_extra: &str) -> Self {
+    /// Start a Hub and one approved Worker whose single Executor is `kind`.
+    pub(crate) async fn start(kind: &'static str, slots: u32) -> Self {
         let (hub_bin, worker_bin, cli_bin) = binaries();
         let dir = tempfile::Builder::new()
             .prefix(&format!("myrlet-real-{kind}-"))
@@ -77,7 +76,7 @@ impl RealEnv {
             worker_id: String::new(),
         };
         enroll_and_pair(&env.cli(), &env.worker_bin, &env.home, &env.hub_url);
-        env.write_worker_yaml(executor_extra);
+        env.write_worker_yaml();
         env.spawn_worker();
         let worker = env.cli().run(&["--json", "list", "workers"])["workers"][0].clone();
         env.worker_id = worker["workerId"].as_str().expect("worker id").to_owned();
@@ -86,9 +85,9 @@ impl RealEnv {
         env
     }
 
-    fn write_worker_yaml(&self, executor_extra: &str) {
+    fn write_worker_yaml(&self) {
         let yaml = format!(
-            "hub: '{}'\nslots: {}\nexecutors:\n  - kind: {}\n{executor_extra}",
+            "hub: '{}'\nslots: {}\nexecutors:\n  - kind: {}\n",
             self.hub_url, self.slots, self.kind
         );
         myrlet_protocol::write_private_file_atomic(
@@ -96,18 +95,6 @@ impl RealEnv {
             yaml.as_bytes(),
         )
         .expect("write worker.yaml");
-    }
-
-    /// Gracefully restart the Worker with a new Executor entry suffix.
-    pub(crate) fn restart_worker_with(&mut self, executor_extra: &str) {
-        let mut worker = self.worker.take().expect("a running worker");
-        crate::harness::terminate(&worker.0);
-        crate::harness::wait_clean_exit(&mut worker.0, "worker", Duration::from_secs(40));
-        crate::harness::poll("worker offline", Duration::from_secs(20), || {
-            (!self.online()).then_some(())
-        });
-        self.write_worker_yaml(executor_extra);
-        self.spawn_worker();
     }
 
     pub(crate) fn paths(&self) -> (&Path, &Path) {

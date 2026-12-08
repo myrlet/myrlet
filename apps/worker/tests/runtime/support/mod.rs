@@ -1,6 +1,6 @@
-//! Shared fixtures for the one Worker integration-test binary: a stub Hub, a disposable
-//! home, process probes, and the runtime boot/stop lifecycle. A helper a given topic module
-//! does not touch is still part of the shared fixture surface rather than dead code.
+//! Shared fixtures for the Worker integration-test binaries: a stub Hub, a disposable home,
+//! process probes, and the runtime boot/stop lifecycle. A helper a given topic module does
+//! not touch is still part of the shared fixture surface rather than dead code.
 //!
 //! The surface is re-exported flat, so topic modules keep using `support::<helper>` no
 //! matter which stub-Hub, Worker, process, or claim fixture owns it.

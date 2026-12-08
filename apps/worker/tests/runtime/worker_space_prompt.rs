@@ -35,6 +35,7 @@ fn fixture() -> ClaimFixture {
         worker_prompt: Some(WORKER_PROMPT.to_owned()),
         title: "Context fixture".to_owned(),
         task_prompt: TASK_PROMPT.to_owned(),
+        source_task_id: None,
     }
 }
 
