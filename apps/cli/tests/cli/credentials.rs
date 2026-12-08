@@ -86,7 +86,7 @@ async fn admin_commands_never_send_a_worker_credential() {
         vec!["approve", "device:req_1"],
         vec!["deny", "device:req_1"],
         vec!["rotate", "worker:wkr_000000000000"],
-        vec!["rotate", "web-token"],
+        vec!["rotate", "webtoken"],
         vec!["revoke", "worker:wkr_000000000000"],
         vec!["revoke", "credential:adm_1"],
     ] {

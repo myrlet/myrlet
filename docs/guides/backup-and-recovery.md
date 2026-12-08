@@ -72,7 +72,7 @@ A release that renames the logical Workspace to Space and replaces the named Pro
 1. With the **previous** release's CLI, export the content you rely on: `myrlet prompts read <name>` for each Prompt, `myrlet skills read <name>` for each Skill, and `myrlet bindings show <scope>` for each scope.
 2. Stop the Hub and keep the old `hub.sqlite`; start the new Hub from a fresh `hub.sqlite`.
 3. Stop every Worker and move its `worker/tasks/` directory aside after backing it up (or start the Worker from a fresh `MYRLET_HOME`): the new Worker refuses to load pre-cutover `task.json` records rather than reinterpreting them. Confirm the exact path before moving anything.
-4. The fresh database has no credentials: re-create the first Admin over Local Root (`myrlet create web-token --local`, then `myrlet login` with approval) and re-enroll and re-approve each Worker.
+4. The fresh database has no credentials: re-create the first Admin over Local Root (`myrlet create password --local` or `myrlet create webtoken --local`, then `myrlet login` with approval) and re-enroll and re-approve each Worker.
 5. Re-create each Space you need with `myrlet create space:<id> --name <name>`.
 6. Rewrite the exported guidance into one Prompt per scope and publish it with `myrlet update prompt:<scope> --file <path>`.
 7. Install each Skill natively in the Harness that needs it; the Hub no longer stores Skill content.

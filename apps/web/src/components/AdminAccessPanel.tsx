@@ -3,8 +3,8 @@
  *
  * Two read-only-plus-action views over the credential model: pending Admin CLI
  * Device Authorization requests (approve or deny) and issued Admin CLI credentials
- * (revoke). The shared Web Admin Token never appears here: it is not readable by
- * page scripts, and only the Hub CLI can rotate it.
+ * (revoke). The shared Web login credential never appears here: it is not readable
+ * by page scripts, and only the Hub CLI can rotate it.
  */
 
 import { useCallback, useEffect, useId, useState } from "react";
@@ -156,7 +156,8 @@ export function AdminAccessPanel({ open, onClose, client }: AdminAccessPanelProp
             </h2>
             <p className="dialog-description">
               Approve CLI devices that ran <code>myrlet login</code>, and revoke
-              any issued Admin CLI credential. The shared Web Admin Token is never shown.
+              any issued Admin CLI credential. The shared Web login credential is
+              never shown.
             </p>
           </div>
           <button

@@ -7,6 +7,7 @@ mod credentials;
 mod download;
 mod grammar;
 mod local;
+mod password_pty;
 mod prompts;
 mod support;
 mod tasks;

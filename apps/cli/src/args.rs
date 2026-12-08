@@ -4,7 +4,7 @@
 //! table live here; each command family parses its own flags next to the behavior it
 //! selects. A bare target is a Task ID; other resources use a typed locator such as
 //! `worker:<id>`, `space:<id>`, `prompt:<scope>`, `capability:<name>`, `device:<id>`,
-//! `credential:<id>`, `policy`, or `web-token`.
+//! `credential:<id>`, `policy`, or `webtoken`.
 
 use myrlet_protocol::{ExecutorKind, PermissionTier};
 

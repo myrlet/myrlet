@@ -18,6 +18,7 @@ mod auth;
 mod credential;
 mod download;
 mod local;
+mod password;
 mod prompts;
 mod setup;
 mod spaces;
@@ -54,6 +55,9 @@ pub async fn execute<W: Write>(
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
+    if let Some(create_only) = command.web_password() {
+        return auth::run_web_password(env, create_only, json, stdout);
+    }
     if let Some(local) = command.local_admin() {
         return auth::run_local_admin(env, local, json, stdout);
     }
@@ -134,7 +138,7 @@ async fn run_hub<W: Write>(
             setup::capability_create(client, name, description, json, stdout).await
         }
         Command::Create(CreateCommand::WebToken) => Err(CliError::Runtime(
-            "local web-token creation was not dispatched".into(),
+            "local webtoken creation was not dispatched".into(),
         )),
         Command::Update(update @ UpdateCommand::Task { .. }) => {
             tasks::update(client, update, json, stdout).await

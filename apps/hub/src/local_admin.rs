@@ -193,7 +193,10 @@ fn safe_message(error: &myrlet_store::StoreError) -> String {
     match error {
         myrlet_store::StoreError::NotFound => "no such pending request or credential".into(),
         myrlet_store::StoreError::WebAdminTokenNotProvisioned => {
-            "no Web Admin Token exists yet".into()
+            "no Web login credential exists yet; create one first".into()
+        }
+        myrlet_store::StoreError::WebAdminCredentialExists => {
+            "a Web login credential already exists; rotate it instead".into()
         }
         myrlet_store::StoreError::RateLimited => "rate limited; retry later".into(),
         _ => "the operation could not be completed".into(),

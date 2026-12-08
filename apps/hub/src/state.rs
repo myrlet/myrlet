@@ -13,7 +13,7 @@ use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Notify, Semaphore};
 
 use myrlet_protocol::HubEventEnvelope;
 
-use crate::config::{HubConfig, MAX_CONCURRENT_REQUESTS};
+use crate::config::{HubConfig, MAX_CONCURRENT_REQUESTS, MAX_CONCURRENT_WEB_LOGINS};
 use crate::control_relay::{ControlGuard, ControlRelay, ControlWaiter};
 use crate::wakeup::{OversizedContexts, WakeupRotation, WakeupScanCursor};
 
@@ -82,6 +82,8 @@ pub struct HubState {
     pub command_permits: Arc<Semaphore>,
     /// Bounds how many large download responses can be buffered at once.
     pub download_permits: Arc<Semaphore>,
+    /// Bounds concurrent costed passphrase verifications during Web login.
+    pub web_login_permits: Arc<Semaphore>,
     /// `false` while serving, `true` once a shutdown drain has begun.
     shutdown: watch::Sender<bool>,
     pub config: HubConfig,
@@ -110,6 +112,7 @@ impl HubState {
             fences: Arc::default(),
             command_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
             download_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOADS)),
+            web_login_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_WEB_LOGINS)),
             shutdown: watch::Sender::new(false),
             config,
             wakeup_rotation: Arc::new(WakeupRotation::default()),

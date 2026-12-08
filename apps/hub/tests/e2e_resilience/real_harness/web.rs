@@ -33,7 +33,7 @@ impl WebSession {
             .post(format!("{}/v1/auth/web/login", env.hub_url))
             .header("Origin", &env.hub_url)
             .header("Content-Type", "application/x-www-form-urlencoded")
-            .body(format!("token={token}"))
+            .body(format!("password={token}"))
             .send()
             .await
             .expect("web login");
@@ -113,7 +113,7 @@ async fn web_detail_observation(kind: &'static str) {
         .expect("seed the Web Admin Token verifier");
     env.restart_hub().await;
     env.wait("Worker reconnected", LONG, || env.online().then_some(()));
-    let rotated = env.cli().run(&["--json", "auth", "web-token", "rotate"]);
+    let rotated = env.cli().run(&["--json", "rotate", "webtoken"]);
     let token = rotated["webAdminToken"]
         .as_str()
         .expect("web token")

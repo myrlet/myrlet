@@ -159,8 +159,9 @@ export function errorFromBody(status: number, value: unknown): HubApiError {
 /**
  * Credentials the browser attaches to a Hub request.
  *
- * The Web Admin Token lives only in the Hub-set HttpOnly `myrlet_admin` cookie, so
- * every same-origin request is credentialed and no token ever enters JavaScript.
+ * The browser holds only the Hub-issued opaque session in the HttpOnly
+ * `myrlet_admin` cookie, so every same-origin request is credentialed and no
+ * credential ever enters JavaScript.
  */
 export function credentialedRequest(): RequestInit {
   return { credentials: "same-origin" };

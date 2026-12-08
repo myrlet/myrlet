@@ -41,7 +41,7 @@ Admin 凭据是每设备且可吊销的。如果最后一个 Admin CLI 凭据丢
 ```bash
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet list devices --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate web-token --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate webtoken --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 ```
 

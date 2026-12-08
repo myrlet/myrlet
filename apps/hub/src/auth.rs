@@ -1,8 +1,9 @@
 //! Constant-time Admin / Worker authentication and permission-tier checks
 //! (`authorization.md`).
 //!
-//! Admin has two remote credential forms — a per-device Admin CLI bearer and the single
-//! Web Admin cookie — plus the Hub-local OS capability, which never reaches HTTP. The
+//! Admin has two remote credential forms — a per-device Admin CLI bearer and a browser
+//! session cookie issued after the shared Web login credential (random token or chosen
+//! passphrase) is verified — plus the Hub-local OS capability, which never reaches HTTP. The
 //! Admin CLI verifier is checked before the Worker verifier, so a colliding token can only
 //! ever authenticate as Admin and never as a Worker.
 
@@ -22,7 +23,7 @@ const DEVICE_PREFIX: &str = "Device ";
 /// Worker principal, and a Worker credential cannot choose its own tier.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Caller {
-    /// A remote Admin: a per-device CLI credential, or the shared Web cookie.
+    /// A remote Admin: a per-device CLI credential, or a browser session cookie.
     Admin(AdminCredential),
     Worker {
         worker_id: WorkerId,
@@ -39,8 +40,8 @@ pub enum AdminCredential {
         credential_id: String,
         token: String,
     },
-    /// The shared `myrlet_admin` cookie carrying the Web Admin Token.
-    Web { token: String },
+    /// The shared `myrlet_admin` cookie carrying an opaque browser session credential.
+    Web { session: String },
 }
 
 impl AdminCredential {
@@ -143,7 +144,7 @@ fn bearer_token(headers: &HeaderMap) -> Result<&str, ApiError> {
 }
 
 /// Read one `myrlet_admin` cookie value, if present and non-empty.
-fn web_cookie_token(headers: &HeaderMap) -> Option<&str> {
+pub(crate) fn web_cookie_token(headers: &HeaderMap) -> Option<&str> {
     for header in headers.get_all(axum::http::header::COOKIE) {
         let Ok(value) = header.to_str() else {
             continue;
@@ -174,20 +175,20 @@ async fn cli_admin(state: &HubState, token: &str) -> Result<Option<AdminCredenti
     }))
 }
 
-/// Resolve the remote Admin principal from the Web cookie.
-async fn web_admin(state: &HubState, token: &str) -> Result<Option<AdminCredential>, ApiError> {
+/// Resolve the remote Admin principal from the Web cookie's browser session.
+async fn web_admin(state: &HubState, session: &str) -> Result<Option<AdminCredential>, ApiError> {
     // With the Web UI disabled, the browser surface does not authenticate at all, even with
-    // a previously issued cookie or the still-provisioned Web token.
+    // a previously issued cookie or the still-provisioned Web credential.
     if !state.config.ui_enabled {
         return Ok(None);
     }
     let found = state
         .store
-        .authenticate_web_token(token.to_string())
+        .authenticate_web_session(session.to_string())
         .await
         .map_err(ApiError::from)?;
     Ok(found.map(|_| AdminCredential::Web {
-        token: token.to_owned(),
+        session: session.to_owned(),
     }))
 }
 
@@ -333,9 +334,9 @@ pub async fn revalidate_admin(
             .await
             .ok()
             .flatten(),
-        AdminCredential::Web { token } => state
+        AdminCredential::Web { session } => state
             .store
-            .authenticate_web_token(token.clone())
+            .authenticate_web_session(session.clone())
             .await
             .ok()
             .flatten(),

@@ -141,7 +141,7 @@ pub fn revoked_credential<W: Write>(
     writeln!(out, "Revoked Admin credential {credential_id}.")
 }
 
-/// `rotate web-token`: shows the new token exactly once.
+/// `rotate webtoken`: shows the new token exactly once.
 pub fn rotated_web_token<W: Write>(
     out: &mut W,
     response: &RotateWebAdminTokenResponse,

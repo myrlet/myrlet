@@ -81,6 +81,7 @@ pub(super) async fn execute<W: Write>(
         AuthCommand::ApproveDevice { local: true, .. }
         | AuthCommand::DenyDevice { local: true, .. }
         | AuthCommand::RotateWebToken { local: true }
+        | AuthCommand::RotateWebPassword
         | AuthCommand::RevokeCredential { local: true, .. }
         | AuthCommand::RevokeAll => Err(CliError::Runtime(
             "internal error: Local Root command was not dispatched over the socket".into(),

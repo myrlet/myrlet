@@ -7,7 +7,8 @@ use myrlet_protocol::{HubEventEnvelope, LocalAdminCommand, LocalAdminReply};
 use crate::error::StoreError;
 
 use super::credentials::{
-    delete_credential, list_admin_credentials, revoke_all_admin_credentials, set_web_admin_token,
+    delete_credential, list_admin_credentials, revoke_all_admin_credentials,
+    set_web_admin_password, set_web_admin_token,
 };
 use super::device::{decide_device_request, list_pending_device_requests};
 
@@ -61,6 +62,17 @@ pub fn run_local_admin(
             events.push(event);
             reply.web_admin_token = Some(token);
             reply.message = "web admin token issued; store it now, it is not shown again".into();
+        }
+        LocalAdminCommand::WebPasswordCreate { verifier }
+        | LocalAdminCommand::WebPasswordRotate { verifier } => {
+            let create_only = matches!(command, LocalAdminCommand::WebPasswordCreate { .. });
+            let event = set_web_admin_password(conn, verifier, create_only, now_ms)?;
+            events.push(event);
+            reply.message = if create_only {
+                "web login password set; sign in with it at the Web UI".into()
+            } else {
+                "web login password rotated; every existing browser session is signed out".into()
+            };
         }
     }
     Ok((reply, events))

@@ -57,7 +57,7 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local
 `myrlet login` 需要 `MYRLET_HOME`，因为它要把每设备凭据写到那里（`$MYRLET_HOME/credentials.json`，`0600`）；未设置时，命令以用法错误退出。绝不要把该根指向 Worker 或 Harness 环境。操作者机器随后接收并保存自己的凭据，该凭据绑定到 Hub 的 `hubId` 和来源。需要浏览器访问时创建共享 Web Admin Token；它只打印一次：
 
 ```bash
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet create web-token --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet create webtoken --local
 ```
 
 其他 CLI 设备运行 `myrlet login`，并由现有 Admin 或 Web UI 通过 `myrlet approve device:<request-id>` 批准。用 `myrlet revoke credential:<credential-id>` 吊销丢失的设备；只有 Local Root 可以 `revoke --all --local`。在容器中，请在 Hub 容器内以 UID 0 运行这些命令，例如 `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet approve device:<request-id> --local`。

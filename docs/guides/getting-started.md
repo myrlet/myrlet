@@ -84,14 +84,18 @@ export HUB_HOME="$HOME/.local/share/myrlet"
 sudo env MYRLET_HOME="$HUB_HOME" \
   "$REPO/target/release/myrlet" approve device:<request-id> --local
 
-# Create the Web Admin Token for browser access (shown once):
+# Create the Web login credential for browser access. Choose one:
+#  - a passphrase you enter twice (echo is disabled, nothing is printed):
 sudo env MYRLET_HOME="$HUB_HOME" \
-  "$REPO/target/release/myrlet" create web-token --local
+  "$REPO/target/release/myrlet" create password --local
+#  - or a randomly generated token, printed once:
+sudo env MYRLET_HOME="$HUB_HOME" \
+  "$REPO/target/release/myrlet" create webtoken --local
 ```
 
 Terminal 2 stops polling and stores the new credential at `$HOME/.local/share/myrlet-operator/credentials.json` (`0600`), bound to the Hub's `hubId` and origin. If `sudo` cannot execute the repository path, copy the three binaries to a root-readable directory and use that path instead.
 
-Open `http://127.0.0.1:4140` for the built-in Web UI and sign in with that Web Admin Token. The Web UI is a read-only Task monitor plus operator console (Workers, capabilities, scoped Prompts, Security & Trust, and device approvals); Task submission and coordination stay on `myrlet`. The browser stores the token only in a persistent HttpOnly cookie. To grant another machine Admin access later, run `myrlet login` there and approve its request with `myrlet approve device:<request-id>`.
+Open `http://127.0.0.1:4140` for the built-in Web UI and sign in with that passphrase or Web Admin Token. The Web UI is a read-only Task monitor plus operator console (Workers, capabilities, scoped Prompts, Security & Trust, and device approvals); Task submission and coordination stay on `myrlet`. The Hub verifies the credential and keeps only a separate HttpOnly browser-session cookie; the credential is never stored by the browser. To grant another machine Admin access later, run `myrlet login` there and approve its request with `myrlet approve device:<request-id>`.
 
 ## 4. Pair and start a Worker (terminals 2 and 4)
 

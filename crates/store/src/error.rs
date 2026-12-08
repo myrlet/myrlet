@@ -71,8 +71,10 @@ pub enum StoreError {
     RateLimited,
     #[error("a remote admin cannot revoke its own credential")]
     CannotRevokeOwnCredential,
-    #[error("no Web Admin Token is provisioned")]
+    #[error("no Web login credential is provisioned")]
     WebAdminTokenNotProvisioned,
+    #[error("a Web login credential is already provisioned")]
+    WebAdminCredentialExists,
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
     #[error(transparent)]

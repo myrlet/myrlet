@@ -132,7 +132,7 @@ pub(super) fn parse_download(scanner: &mut Scanner) -> Result<DownloadCommand, C
 pub(super) fn parse_create(scanner: &mut Scanner) -> Result<CreateCommand, CliError> {
     let target = take_target(
         scanner,
-        "create requires a target: task, space:<id>, capability:<name>, or web-token",
+        "create requires a target: task, space:<id>, capability:<name>, webtoken, or password",
     )?;
     if target == "task" {
         return parse_create_task(scanner);
@@ -153,16 +153,28 @@ pub(super) fn parse_create(scanner: &mut Scanner) -> Result<CreateCommand, CliEr
             Ok(CreateCommand::Capability { name, description })
         }
         Resource::WebToken => {
-            let mut raw = RawArgs::parse(scanner, "create web-token", flagsets::LOCAL_SWITCH)?;
+            let mut raw = RawArgs::parse(scanner, "create webtoken", flagsets::LOCAL_SWITCH)?;
             let local = raw.flag("--local");
-            raw.finish("create web-token")?;
+            raw.finish("create webtoken")?;
             if !local {
                 return Err(usage(
-                    "create web-token is a Hub-local Root operation and requires --local; run it \
+                    "create webtoken is a Hub-local Root operation and requires --local; run it \
                      on the Hub host as the OS administrator",
                 ));
             }
             Ok(CreateCommand::WebToken)
+        }
+        Resource::Password => {
+            let mut raw = RawArgs::parse(scanner, "create password", flagsets::LOCAL_SWITCH)?;
+            let local = raw.flag("--local");
+            raw.finish("create password")?;
+            if !local {
+                return Err(usage(
+                    "create password is a Hub-local Root operation and requires --local; run it \
+                     on the Hub host as the OS administrator",
+                ));
+            }
+            Ok(CreateCommand::Password)
         }
         Resource::Prompt(_) => Err(usage(
             "a scope's Prompt slot already exists with the scope; use `update prompt:<scope> \
@@ -171,7 +183,7 @@ pub(super) fn parse_create(scanner: &mut Scanner) -> Result<CreateCommand, CliEr
         other => Err(unsupported(
             "create",
             other.label(),
-            "task, space:<id>, capability:<name>, or web-token",
+            "task, space:<id>, capability:<name>, webtoken, or password",
         )),
     }
 }

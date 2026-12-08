@@ -24,7 +24,7 @@ Explain `held` with the blocking dependency IDs and statuses, and `queued` with 
 - **Spacing scale**: `4px`, `8px`, `12px`, `16px`, `24px`. Compact desktop controls `28–32px`; dense rows `28–38px`.
 - **Typography**: System sans for UI, monospace only for IDs, shortcuts, and aligned numbers.
 - **Motion**: `120ms` / `180ms` for state changes; respect `prefers-reduced-motion`. No ambient animation.
-- **Storage**: only non-sensitive view state is persisted — the appearance preference (`myrlet.theme`) and Board layout offsets (`myrlet.atlas.positions`). The Web Admin Token is never in JavaScript or web storage: it lives only in the Hub-set HttpOnly `myrlet_admin` cookie. **Never** store bearer tokens in `localStorage`, `sessionStorage`, URLs, or packaged assets.
+- **Storage**: only non-sensitive view state is persisted — the appearance preference (`myrlet.theme`) and Board layout offsets (`myrlet.atlas.positions`). Neither the Web login credential nor its browser session is in JavaScript or web storage: the Hub keeps the credential server-side and sets only an opaque session in the HttpOnly `myrlet_admin` cookie. **Never** store bearer tokens in `localStorage`, `sessionStorage`, URLs, or packaged assets.
 - **Controls**: no native `<select>` anywhere. Segmented controls (`.mode-switch`, `.theme-segment`), pills, and buttons carry every choice.
 
 ## 3. Shared Visual and Interaction Rules

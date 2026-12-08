@@ -39,6 +39,7 @@ impl Command {
             | Self::Stats
             | Self::Watch { .. } => false,
             Self::Create(CreateCommand::Task { .. }) => false,
+            Self::Create(CreateCommand::Password) => false,
             Self::Create(_) => true,
             Self::Update(UpdateCommand::Task { .. }) => false,
             Self::Update(_) | Self::Delete(_) => true,
@@ -51,7 +52,8 @@ impl Command {
     /// The Hub-local Root operation this command selects, if any.
     ///
     /// These connect only to `$MYRLET_HOME/hub/admin.sock`; the executor never builds an
-    /// HTTP client for them.
+    /// HTTP client for them. A passphrase command is prompted and dispatched separately
+    /// through [`Command::web_password`], because the verifier must be derived first.
     pub(crate) fn local_admin(&self) -> Option<LocalAdminCommand> {
         match self {
             Self::List(ListCommand::Devices { local: true }) => {
@@ -59,6 +61,16 @@ impl Command {
             }
             Self::Create(CreateCommand::WebToken) => Some(LocalAdminCommand::WebTokenCreate),
             Self::Auth(command) => command.local_admin(),
+            _ => None,
+        }
+    }
+
+    /// Whether this command prompts for a Web login passphrase, and whether it creates the
+    /// initial credential (`true`) or rotates an existing one (`false`).
+    pub(crate) fn web_password(&self) -> Option<bool> {
+        match self {
+            Self::Create(CreateCommand::Password) => Some(true),
+            Self::Auth(AuthCommand::RotateWebPassword) => Some(false),
             _ => None,
         }
     }
@@ -120,6 +132,9 @@ pub enum CreateCommand {
     },
     /// The initial Web Admin Token; always a Hub-local Root operation.
     WebToken,
+    /// The initial operator-chosen Web login passphrase; always Hub-local Root, read from
+    /// the controlling terminal by the executor in [`Command::web_password`].
+    Password,
 }
 
 /// `update <target>`.
@@ -240,6 +255,8 @@ pub enum AuthCommand {
     RotateWebToken {
         local: bool,
     },
+    /// Replace the shared Web login credential with a chosen passphrase; always local.
+    RotateWebPassword,
     RevokeWorker {
         id: String,
     },
@@ -260,6 +277,7 @@ impl AuthCommand {
             | Self::ApproveDevice { local: true, .. }
             | Self::DenyDevice { local: true, .. }
             | Self::RotateWebToken { local: true }
+            | Self::RotateWebPassword
             | Self::RevokeCredential { local: true, .. }
             | Self::RevokeAll => false,
             Self::Enroll { .. }

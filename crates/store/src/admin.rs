@@ -1,9 +1,11 @@
-//! Admin credential lifecycle: Device Authorization, per-device Admin CLI credentials, and
-//! the single Web Admin Token (`authorization.md#admin-credential-lifecycle`).
+//! Admin credential lifecycle: Device Authorization, per-device Admin CLI credentials, the
+//! single shared Web login credential (random token or chosen passphrase), and browser
+//! sessions (`authorization.md#admin-credential-lifecycle`).
 //!
 //! Every mutation runs inside the existing single writer transaction, so approval,
-//! denial, expiry, redemption, revocation, and rotation are serialized. Only SHA-256
-//! verifiers are stored; no plaintext secret ever reaches the database.
+//! denial, expiry, redemption, revocation, and rotation are serialized. Only verifiers are
+//! stored: SHA-256 for tokens and high-entropy sessions, PBKDF2-HMAC-SHA256 for a
+//! passphrase. No plaintext secret ever reaches the database.
 
 mod auth;
 mod credentials;
@@ -17,11 +19,13 @@ const CREDENTIAL_BYTES: usize = myrlet_protocol::ADMIN_CREDENTIAL_BYTES;
 const DEVICE_CODE_BYTES: usize = myrlet_protocol::ADMIN_DEVICE_CODE_BYTES;
 
 pub use auth::{
-    authenticate_admin_bearer, authenticate_web_token, has_remote_admin, AuthenticatedAdmin,
+    authenticate_admin_bearer, authenticate_web_session, has_remote_admin, web_credential_verifier,
+    AuthenticatedAdmin,
 };
 pub use credentials::{
-    list_admin_credentials, revoke_admin_credential, revoke_all_admin_credentials,
-    rotate_web_admin_token, set_web_admin_token,
+    create_web_admin_session, delete_web_admin_session, list_admin_credentials,
+    revoke_admin_credential, revoke_all_admin_credentials, rotate_web_admin_token,
+    set_web_admin_password, set_web_admin_token,
 };
 pub use device::{
     create_device_request, list_pending_device_requests, prune_device_requests, redeem_device_code,

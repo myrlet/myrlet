@@ -56,7 +56,7 @@ Worker 或 Owner Agent 使用位于 `$MYRLET_HOME/worker/credentials.json` 的 W
 ```bash
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet list devices --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet create web-token --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet create webtoken --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 ```
 
@@ -90,7 +90,7 @@ Progress、Summary、Activity、工具输入输出和运行记录都是不可信
 
 Web UI 由 Hub 从同一来源提供，带有严格的 CSP，并使用共享 Web Admin Token 认证。token 通过原生登录表单提交一次，只保存在持久化的 HttpOnly `myrlet_admin` cookie 中（`SameSite=Strict`，HTTPS 上为 `Secure`）；它绝不进入 JavaScript、浏览器存储或 URL。该 cookie 在浏览器中最多持续 365 天且没有应用层过期，因此请像对待 token 本身一样对待它。
 
-- 只要 Web Admin Token 可能泄露，就轮换它（`myrlet rotate web-token` 或 `myrlet rotate web-token --local`）；每个现有浏览器 cookie 都会立即被拒绝。
+- 只要 Web Admin Token 可能泄露，就轮换它（`myrlet rotate webtoken` 或 `myrlet rotate webtoken --local`）；每个现有浏览器 cookie 都会立即被拒绝。
 - 注销只清除该浏览器的 cookie；它不会轮换共享 token。
 - 不要把 token 复制到截图、共享浏览器配置文件或工单系统中。V1 没有每浏览器身份：使用该 token 的每个浏览器都拥有完整 Admin 权限。
 

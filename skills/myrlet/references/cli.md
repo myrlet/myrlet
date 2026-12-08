@@ -10,7 +10,7 @@ This is the authoritative reference for exact CLI syntax and behavior. The [Myrl
 myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 ```
 
-- Every command is **one English word**. There are no subcommands, hyphenated command names, or aliases.
+- Every command is **one English word**. There are no subcommands or hyphenated command names.
 - A **target** names what the command acts on. A bare target is a Task ID. Other resources use a typed locator:
 
 | Locator | Resource |
@@ -23,12 +23,15 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 | `device:<request-id>` | One pending Admin CLI Device Authorization request (`req_…`). |
 | `credential:<credential-id>` | One issued Admin CLI credential (`adm_…`). |
 | `policy` | The Hub Worker approval policy. |
-| `web-token` | The shared Web Admin Token. |
+| `webtoken` | The shared randomly generated Web Admin Token. |
+| `password` | The shared operator-chosen Web login passphrase. |
+
+The retired `web-token` target spelling remains accepted as a compatibility alias for `webtoken`; new commands and documentation use `webtoken`.
 
 - `list` takes a plural kind: `tasks`, `workers`, `spaces`, `prompts`, `capabilities`, or `devices`.
 - `--json` may appear anywhere a flag is accepted. Results write to `stdout`; diagnostics write to `stderr`. `--help` (or `-h`) prints the grouped command summary.
 - `--local` selects Hub Local Root for the commands marked **Local Root**. It connects only to `$MYRLET_HOME/hub/admin.sock`, ignores `MYRLET_HUB_URL` and `MYRLET_ADMIN_TOKEN`, and never falls back to HTTP; the Hub accepts it only from the OS administrator. `--local` on any other command is a usage error.
-- Routine commands are non-interactive. `--idempotency-key` is optional on Task mutations; when omitted the CLI generates a fresh key. Supply an explicit key when you may retry the same request after a lost response.
+- Routine commands are non-interactive. `create password` and `rotate password` are the exception: they read the passphrase twice from a controlling terminal with echo disabled, never accept it as a command argument, and change nothing on a mismatch, interrupted read, or absent terminal. `--idempotency-key` is optional on Task mutations; when omitted the CLI generates a fresh key. Supply an explicit key when you may retry the same request after a lost response.
 
 ## Resource management
 
@@ -49,7 +52,8 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 | `myrlet create space:<id> --name <name>` | Admin | Create a Space; a duplicate id is a conflict |
 | `myrlet create capability:<name> --description <text>` | Admin | Add a capability name to the list |
 | `myrlet create task --title <t> [--prompt <p>] [--space <id>] [--repeat] [--idempotency-key <key>]` | Owner or Admin | Save a `draft` Task without authorizing execution. A title suffices and `prompt` may be omitted; `--space` defaults to `general`; `--repeat` opts into one successor draft on manual trigger. Prints the created `TaskRecord` |
-| `myrlet create web-token --local` | Local Root | Create the initial Web Admin Token; prints it once |
+| `myrlet create webtoken --local` | Local Root | Create the initial Web Admin Token; prints it once |
+| `myrlet create password --local` | Local Root | Create the initial Web login passphrase; prompts twice with echo disabled and prints no secret |
 | `myrlet update <task-id> [--title <t>] [--prompt <p>] [--space <id>] [--depends-on <id>…] [--capability <name>…] [--clear-capabilities] [--preferred-worker-id <wkr_…>] [--clear-preferred-worker] [--preferred-role <r>] [--clear-preferred-role] [--preferred-executor-kind claude\|codex\|pi\|process] [--clear-preferred-executor-kind] [--file <update.json>] [--idempotency-key <key>]` | Owner or Admin | Edit an unclaimed Task. Every omitted field stays unchanged; `--space` must reference an existing Space; `--capability` replaces `requiredCapabilities` and `--clear-capabilities` empties it; the `--preferred-*` flags set a soft preference and their `--clear-preferred-*` counterparts clear it (`null`). A value flag and its `--clear-…` flag conflict, and at least one option is required. `--file` takes a JSON object of fields to change and may supply the base routing. Never editable: `parentTaskId`, `sourceTaskId`, `clientRef` |
 | `myrlet update worker:<id> [--permission-tier worker\|owner] [--name <t>] [--role <r>]...` | Admin | Set any present Worker attribute; never creates a credential or Agent identity |
 | `myrlet update space:<id> --name <name>` | Admin | Rename a Space |
@@ -115,10 +119,11 @@ These commands run inside a Harness started by a Worker. They take **no Hub cred
 | `myrlet approve device:<request-id> [--local]` | Admin, or Local Root with `--local` | Approve one pending Device Authorization request |
 | `myrlet deny device:<request-id> [--local]` | Admin, or Local Root with `--local` | Deny one pending Device Authorization request |
 | `myrlet rotate worker:<id>` | Admin | Rotate a Worker credential |
-| `myrlet rotate web-token [--local]` | Admin CLI credential, or Local Root with `--local` | Replace the shared Web Admin Token; prints the new token once |
+| `myrlet rotate webtoken [--local]` | Admin CLI credential, or Local Root with `--local` | Replace the shared Web login credential with a fresh random Web Admin Token; prints the new token once and signs out every browser session |
+| `myrlet rotate password --local` | Local Root | Replace the shared Web login credential with a passphrase; prompts twice with echo disabled and signs out every browser session |
 | `myrlet revoke worker:<id>` | Admin | Revoke a Worker credential |
 | `myrlet revoke credential:<credential-id> [--local]` | Admin, or Local Root with `--local` | Revoke one Admin CLI credential; remote self-revocation is refused |
-| `myrlet revoke --all --local` | Local Root | Revoke every remote Admin credential, clear the Web token, and invalidate pending requests |
+| `myrlet revoke --all --local` | Local Root | Revoke every remote Admin credential, clear the shared Web login credential and all browser sessions, and invalidate pending requests |
 
 ## Command mapping
 
@@ -152,10 +157,11 @@ Every operation of the previous nested CLI maps to exactly one flat command. Rem
 | `auth login` / `auth logout` / `auth status` | `login` / `logout` / `whoami` |
 | `auth devices list` / `approve` / `deny <request-id>` | `list devices` / `approve device:<request-id>` / `deny device:<request-id>` |
 | `auth devices revoke <credential-id>` | `revoke credential:<credential-id>` |
-| `auth web-token rotate` | `rotate web-token` |
+| `auth web-token rotate` | `rotate webtoken` |
 | `auth local devices list` / `approve` / `deny` / `revoke` | `list devices --local` / `approve device:… --local` / `deny device:… --local` / `revoke credential:… --local` |
 | `auth local devices revoke-all` | `revoke --all --local` |
-| `auth local web-token create` / `rotate` | `create web-token --local` / `rotate web-token --local` |
+| `auth local web-token create` / `rotate` | `create webtoken --local` / `rotate webtoken --local` |
+| — | `create password --local` / `rotate password --local` (new passphrase mode) |
 
 ## Watch
 

@@ -41,6 +41,7 @@ thiserror = "1.0"
 url = "2.5"
 uuid = { version = "1.10", features = ["v4", "v7", "serde"] }
 sha2 = "0.10"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 subtle = "2.6"
 rand = "0.8"
 libc = "0.2"

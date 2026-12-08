@@ -173,7 +173,7 @@ fn unknown_flag(raw: &str, command: &str, allowed: &[FlagDef]) -> CliError {
     if raw == "--local" {
         return CliError::Usage(
             "`--local` is only valid for Hub Local Root operations: list devices, create or \
-             rotate web-token, approve or deny device:<request-id>, revoke credential:<id>, \
+             rotate webtoken, approve or deny device:<request-id>, revoke credential:<id>, \
              and revoke --all"
                 .to_string(),
         );
