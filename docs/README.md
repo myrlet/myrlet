@@ -58,17 +58,20 @@ An Agent Skill intended for standalone installation keeps every operational refe
 
 Guides are organized around user journeys, not architecture chapters. Every guide is complete in English and Simplified Chinese; the English source at `docs/guides/<name>.md` remains the default page, and `docs/guides/zh/<name>.md` is its language-switch counterpart.
 
-| Journey | Guide |
-| --- | --- |
-| Understand Myrlet and run a first local Task | [Getting started](guides/getting-started.md) |
-| Deploy Hub and Workers, including containers and TLS | [Deployment](guides/deployment.md) |
-| Manage Workers, tiers, capabilities, Spaces, and Prompts | [Hub and Worker management](guides/hub-worker-management.md) |
-| Make a Harness executable available to a Worker | [Harness setup](guides/harness-setup.md) |
-| Submit, inspect, edit, cancel, and retry Tasks | [Task workflow](guides/tasks.md) |
-| Integrate an external Owner Agent | [Owner Agent integration](guides/agent-integration.md) |
-| Monitor, troubleshoot, drain, and shut down | [Operations](guides/operations.md) |
-| Back up, restore, upgrade, and roll back | [Backup and recovery](guides/backup-and-recovery.md) |
-| Apply operational security controls | [Security operations](guides/security.md) |
+| Area | Journey | Guide |
+| --- | --- | --- |
+| User & Operator | Understand Myrlet and run a first local Task | [Getting started](guides/getting-started.md) |
+| User & Operator | Deploy Hub and Workers, including containers and TLS | [Deployment](guides/deployment.md) |
+| User & Operator | Manage Workers, tiers, capabilities, Spaces, and Prompts | [Hub and Worker management](guides/hub-worker-management.md) |
+| User & Operator | Make a Harness executable available to a Worker | [Harness setup](guides/harness-setup.md) |
+| User & Operator | Submit, inspect, edit, cancel, and retry Tasks | [Task workflow](guides/tasks.md) |
+| User & Operator | Monitor, troubleshoot, drain, and shut down | [Operations](guides/operations.md) |
+| User & Operator | Back up, restore, upgrade, and roll back | [Backup and recovery](guides/backup-and-recovery.md) |
+| User & Operator | Apply operational security controls | [Security operations](guides/security.md) |
+| Agent | Submit, observe, steer, and coordinate Tasks as an external Owner Agent | [Owner Agent guide](guides/agent-integration.md) |
+| Agent | Execute one claimed Task as the Worker Harness | [Worker Harness execution](guides/worker-harness-execution.md) |
+
+The website navigation groups these journeys as **User & Operator Guides** and **Agent Guides**, and adds a **Technical Reference** group of links to the authoritative architecture, CLI, API, protocol, and data-model sources. Technical Reference is navigation only: those internal documents are not published as site pages, and the Doc Site never becomes Prompt storage or a runtime dependency.
 
 A guide contains only what a user needs for its task: purpose, prerequisites, practical instructions, executable examples, expected outcomes, verification, relevant troubleshooting, and links to related guides or internal constraints. A guide may state an operational consequence, but normative schemas, permission matrices, DTOs, and complete configuration tables stay in their owning internal document.
 

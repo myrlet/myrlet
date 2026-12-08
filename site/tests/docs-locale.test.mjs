@@ -36,15 +36,43 @@ for (const section of config.sections) {
   const name = section.locale || 'en';
   const meta = localeMeta(name);
   if (!locales.has(name)) {
-    locales.set(name, { ...meta, title: section.title, indexFile: section.indexFile, items: [] });
-  }
-  const locale = locales.get(name);
-  for (const file of section.order || []) {
-    locale.items.push({
-      file,
-      slug: file === section.indexFile ? 'index' : file.replace(/\.md$/i, '').replace(/\//g, '-'),
+    locales.set(name, {
+      ...meta,
+      title: section.title,
+      indexFile: section.indexFile,
+      items: [],
+      groups: [],
+      reference: config.locales?.[name]?.reference || null,
     });
   }
+  const locale = locales.get(name);
+  const itemsByFile = new Map();
+  for (const file of section.order || []) {
+    const item = {
+      file,
+      slug: file === section.indexFile ? 'index' : file.replace(/\.md$/i, '').replace(/\//g, '-'),
+    };
+    locale.items.push(item);
+    itemsByFile.set(file, item);
+  }
+  const groups =
+    Array.isArray(section.groups) && section.groups.length > 0
+      ? section.groups
+      : [{ title: section.title, files: section.order || [] }];
+  for (const group of groups) {
+    locale.groups.push({
+      title: group.title,
+      items: group.files.map((file) => itemsByFile.get(file)),
+    });
+  }
+}
+
+function sectionBySlug(locale) {
+  const map = new Map();
+  for (const group of locale.groups) {
+    for (const item of group.items) map.set(item.slug, group.title);
+  }
+  return map;
 }
 
 function pageFile(locale, slug) {
@@ -168,16 +196,126 @@ test('each guide switches to its exact counterpart in every locale', { skip }, a
   }
 });
 
-test('the sidebar lists exactly the locale guide order', { skip }, async () => {
+function decodeEntities(value) {
+  return value
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+function parseSidebar(html) {
+  const sidebar = html.match(/<aside class="docs-sidebar"[\s\S]*?<\/aside>/)?.[0] || '';
+  return [...sidebar.matchAll(
+    /<div class="side-group[^"]*"><div class="side-title">([^<]*)<\/div>([\s\S]*?)<\/div>/g
+  )].map((match) => ({
+    title: decodeEntities(match[1]),
+    hrefs: [...match[2].matchAll(/class="side-link[^"]*" href="([^"]*)"/g)].map(
+      (link) => decodeEntities(link[1])
+    ),
+  }));
+}
+
+test('the sidebar groups guides by audience and follows the configured order', { skip }, async () => {
   for (const locale of locales.values()) {
-    const html = await readPage(pageFile(locale, 'index'));
-    const sidebar = html.match(/<aside class="docs-sidebar"[\s\S]*?<\/aside>/)?.[0] || '';
-    const hrefs = [...sidebar.matchAll(/class="side-link[^"]*" href="([^"]*)"/g)].map(
-      (match) => match[1]
+    const groups = parseSidebar(await readPage(pageFile(locale, 'index')));
+    const expectedTitles = locale.groups.map((group) => group.title);
+    if (locale.reference) expectedTitles.push(locale.reference.title);
+    assert.deepEqual(
+      groups.map((group) => group.title),
+      expectedTitles,
+      `${locale.name}: wrong navigation areas`
     );
-    const expected = locale.items.map((item) => (item.slug === 'index' ? './' : `./${item.slug}`));
-    assert.deepEqual(hrefs, expected, `${locale.name}: sidebar order drifted from docs-config.json`);
-    assert.match(sidebar, new RegExp(`<div class="side-title">${locale.title}</div>`));
+    for (let index = 0; index < locale.groups.length; index += 1) {
+      const expected = locale.groups[index].items.map((item) =>
+        item.slug === 'index' ? './' : `./${item.slug}`
+      );
+      assert.deepEqual(
+        groups[index].hrefs,
+        expected,
+        `${locale.name}: group "${groups[index].title}" order drifted from docs-config.json`
+      );
+    }
+    if (locale.reference) {
+      const expected = locale.reference.links.map(
+        (link) => `${config.githubRepo}/${link.path}`
+      );
+      assert.deepEqual(
+        groups.at(-1).hrefs,
+        expected,
+        `${locale.name}: Technical Reference links drifted`
+      );
+    }
+  }
+});
+
+test('both locales expose User & Operator, Agent, and Technical Reference areas', { skip }, async () => {
+  const expected = {
+    en: {
+      groups: ['User & Operator Guides', 'Agent Guides'],
+      reference: 'Technical Reference',
+    },
+    zh: {
+      groups: ['用户与运维指南', 'Agent 指南'],
+      reference: '技术参考',
+    },
+  };
+  for (const [name, locale] of locales) {
+    assert.deepEqual(
+      locale.groups.map((group) => group.title),
+      expected[name].groups,
+      `${name}: audience groups are not distinct`
+    );
+    assert.equal(locale.reference.title, expected[name].reference, `${name}: wrong reference title`);
+    const paths = locale.reference.links.map((link) => link.path);
+    for (const required of [
+      'docs/architecture/README.md',
+      'docs/architecture/hub-api.md',
+      'docs/architecture/worker-protocol.md',
+      'skills/myrlet/references/cli.md',
+      'skills/myrlet/SKILL.md',
+    ]) {
+      assert.ok(paths.includes(required), `${name}: Technical Reference lacks ${required}`);
+    }
+  }
+  const enPaths = locales.get('en').reference.links.map((link) => link.path).sort();
+  const zhPaths = locales.get('zh').reference.links.map((link) => link.path).sort();
+  assert.deepEqual(zhPaths, enPaths, 'Technical Reference sources must match across locales');
+});
+
+test('Technical Reference points at existing authoritative sources without publishing them', { skip }, async () => {
+  const repoRoot = path.join(siteRoot, '..');
+  for (const locale of locales.values()) {
+    for (const link of locale.reference.links) {
+      const source = path.join(repoRoot, link.path);
+      assert.ok((await stat(source)).isFile(), `${locale.name}: missing source ${link.path}`);
+      assert.ok(!link.path.startsWith('docs/guides/'), `${locale.name}: ${link.path} is a guide, not a reference`);
+    }
+  }
+});
+
+test('the Worker Harness Execution guide is paired and distinguished from the Owner guide', { skip }, async () => {
+  for (const locale of locales.values()) {
+    const worker = locale.items.find((item) => item.slug === 'worker-harness-execution');
+    const owner = locale.items.find((item) => item.slug === 'agent-integration');
+    assert.ok(worker, `${locale.name}: Worker Harness Execution guide is not in the guide order`);
+    assert.ok(owner, `${locale.name}: Owner Agent guide is not in the guide order`);
+    const workerHtml = await readPage(pageFile(locale, worker.slug));
+    const ownerHtml = await readPage(pageFile(locale, owner.slug));
+    assert.match(
+      workerHtml,
+      /<h1 id="[^"]*">[^<]*Worker Harness/,
+      `${locale.name}: Worker guide title is unclear`
+    );
+    assert.ok(
+      workerHtml.includes('href="./agent-integration"'),
+      `${locale.name}: Worker guide does not link to the Owner guide`
+    );
+    assert.ok(
+      ownerHtml.includes('href="./worker-harness-execution"'),
+      `${locale.name}: Owner guide does not link to the Worker Harness guide`
+    );
   }
 });
 
@@ -193,8 +331,13 @@ test('search indexes stay inside their own language', { skip }, async () => {
       expectedSlugs,
       `${indexFile}: search leaked pages from another locale`
     );
+    const sectionFor = sectionBySlug(locale);
     for (const page of index.pages) {
-      assert.equal(page.section, locale.title, `${indexFile}: wrong section for ${page.slug}`);
+      assert.equal(
+        page.section,
+        sectionFor.get(page.slug),
+        `${indexFile}: wrong section for ${page.slug}`
+      );
     }
     if (locale.name !== 'en') {
       const titled = index.pages.filter((page) => /[一-鿿]/.test(page.title));

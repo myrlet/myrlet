@@ -156,5 +156,5 @@ A Harness can publish execution steps to `progress.json` and a Markdown report t
 - [Deployment](deployment.md) covers published images, containers, TLS, and multi-host installs.
 - [Hub and Worker management](hub-worker-management.md) covers approval, tiers, capabilities, Spaces, and scoped Prompts.
 - [Task workflow](tasks.md) covers dependencies, edits, in-flight `append`, cancellation, follow-up Tasks, retries, and bundles.
-- [Owner Agent integration](agent-integration.md) shows how your coding Harness coordinates and evaluates cross-host work over `myrlet`.
+- [Owner Agent guide](agent-integration.md) shows how your coding Harness coordinates and evaluates cross-host work over `myrlet`.
 - [Operations](operations.md) covers monitoring, drain, shutdown, and troubleshooting.

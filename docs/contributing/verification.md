@@ -47,7 +47,7 @@ node site/build-docs.mjs
 node --test site/tests/*.test.mjs
 ```
 
-The builder enforces the publication allowlist, rejects broken guide links and anchors in either language, requires matching per-guide slugs and exact language-switch pairs, and regenerates `site/docs/`, `site/docs/zh/`, each locale's `search-index.json`, and `site/llms.txt` from the Guides alone. The governance tests also check repository-internal Markdown links. The `Docs` job in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs the same build and tests on every pull request, including code-only changes, so removing a file referenced by documentation cannot silently pass. The [Pages workflow](../../.github/workflows/pages.yml) builds and deploys `site/` only on pushes to `main`; it does not gate pull requests.
+The builder enforces the publication allowlist, rejects broken guide links and anchors in either language, requires matching per-guide slugs, navigation groups, Technical Reference sources and exact language-switch pairs, and regenerates `site/docs/`, `site/docs/zh/`, each locale's `search-index.json`, and `site/llms.txt` from the Guides alone. The governance tests also check repository-internal Markdown links. The `Docs` job in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs the same build and tests on every pull request, including code-only changes, so removing a file referenced by documentation cannot silently pass. The [Pages workflow](../../.github/workflows/pages.yml) builds and deploys `site/` only on pushes to `main`; it does not gate pull requests.
 
 ## Test-suite map
 

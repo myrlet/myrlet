@@ -156,5 +156,5 @@ Harness 可以把执行步骤发布到 Task 目录中的 `progress.json`，把 M
 - [部署](deployment.md)介绍已发布镜像、容器、TLS 和多主机安装。
 - [Hub 与 Worker 管理](hub-worker-management.md)介绍批准、权限层级、capability、Space 和作用域 Prompt。
 - [Task 工作流](tasks.md)介绍依赖、编辑、飞行中的 `append`、取消、后续 Task、重试和 bundle。
-- [Owner Agent 集成](agent-integration.md)展示你的编码 Harness 如何通过 `myrlet` 协调和评估跨主机工作。
+- [Owner Agent 指南](agent-integration.md)展示你的编码 Harness 如何通过 `myrlet` 协调和评估跨主机工作。
 - [运维](operations.md)介绍监控、drain、关闭和故障排查。
