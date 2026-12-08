@@ -8,8 +8,8 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use myrlet_client::Client;
-use myrlet_protocol::{ArtifactMetadata, TaskId, TaskReadResponse};
+use client::Client;
+use protocol::{ArtifactMetadata, TaskId, TaskReadResponse};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -173,7 +173,7 @@ async fn hash_file(path: &Path) -> Result<String, CliError> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(myrlet_protocol::hex_lower(hasher.finalize()))
+    Ok(protocol::hex_lower(hasher.finalize()))
 }
 
 /// The directory the temporary file must share with the destination for an atomic publish.

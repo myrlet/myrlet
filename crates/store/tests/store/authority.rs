@@ -134,7 +134,7 @@ async fn a_worker_submission_is_owned_and_an_admin_submission_is_not() {
     store
         .update_worker_attributes(
             worker(),
-            myrlet_protocol::WorkerUpdateRequest {
+            protocol::WorkerUpdateRequest {
                 permission_tier: Some(PermissionTier::Owner),
                 ..Default::default()
             },
@@ -161,7 +161,7 @@ async fn ownership_authority_inherits_down_the_tree() {
     store
         .update_worker_attributes(
             worker(),
-            myrlet_protocol::WorkerUpdateRequest {
+            protocol::WorkerUpdateRequest {
                 permission_tier: Some(PermissionTier::Owner),
                 ..Default::default()
             },
@@ -215,7 +215,7 @@ async fn a_worker_without_authority_is_denied_with_not_task_owner() {
     store
         .update_worker_attributes(
             worker(),
-            myrlet_protocol::WorkerUpdateRequest {
+            protocol::WorkerUpdateRequest {
                 permission_tier: Some(PermissionTier::Owner),
                 ..Default::default()
             },
@@ -320,7 +320,7 @@ async fn takeover_is_unconditional_and_emits_owner_changed() {
 #[tokio::test]
 async fn capabilities_add_remove_and_guard_live_tasks() {
     let store = HubStore::open_in_memory().unwrap();
-    let add: myrlet_protocol::CreateCapabilityRequest = serde_json::from_value(
+    let add: protocol::CreateCapabilityRequest = serde_json::from_value(
         serde_json::json!({ "name": "docker", "description": "runs containers" }),
     )
     .unwrap();

@@ -21,7 +21,7 @@ use rusqlite::blob::Blob;
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 
-use myrlet_protocol::{
+use protocol::{
     hex_lower, ArchiveFinalizeReceipt, ArchiveFinalizeRequest, HubEventEnvelope, TaskId, WorkerId,
     MAX_ARCHIVE_COMPRESSED_BYTES, MAX_ARCHIVE_UNCOMPRESSED_BYTES,
 };

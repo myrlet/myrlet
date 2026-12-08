@@ -8,11 +8,11 @@
 use std::os::unix::fs::{symlink, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use myrlet_protocol::ExecutorKind;
-use myrlet_protocol::{ensure_private_dir, write_private_file_atomic};
-use myrlet_protocol::{ClaimContextSnapshot, SpaceId, TaskContext, TaskDefinition, WorkerId};
-use myrlet_protocol::{SlotId, TaskId};
-use myrlet_worker::{LocalTaskRecord, StoreError, TaskStore};
+use execution::{LocalTaskRecord, StoreError, TaskStore};
+use protocol::ExecutorKind;
+use protocol::{ensure_private_dir, write_private_file_atomic};
+use protocol::{ClaimContextSnapshot, SpaceId, TaskContext, TaskDefinition, WorkerId};
+use protocol::{SlotId, TaskId};
 
 mod support;
 

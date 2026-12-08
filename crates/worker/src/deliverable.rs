@@ -8,7 +8,7 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use myrlet_protocol::{
+use protocol::{
     ensure_private_dir, hex_lower, is_deliverable_id, is_valid_artifact_name, MAX_ARTIFACT_BYTES,
 };
 use sha2::{Digest, Sha256};
@@ -232,7 +232,7 @@ mod tests {
         assert_eq!(staged.size_bytes, 9);
         assert_eq!(
             staged.sha256,
-            myrlet_protocol::hex_lower(Sha256::digest(b"# Report\n"))
+            protocol::hex_lower(Sha256::digest(b"# Report\n"))
         );
         assert_eq!(std::fs::read(&staged.staged_path).unwrap(), b"# Report\n");
 
@@ -259,7 +259,7 @@ mod tests {
             stage_artifact(&source, &dir.path().join("task_1"), "art_empty").expect("stage");
         assert_eq!(staged.name, "empty.txt");
         assert_eq!(staged.size_bytes, 0);
-        assert_eq!(staged.sha256, myrlet_protocol::sha256_hex(b""));
+        assert_eq!(staged.sha256, protocol::sha256_hex(b""));
         assert_eq!(std::fs::read(&staged.staged_path).unwrap(), b"");
     }
 

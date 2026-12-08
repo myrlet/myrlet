@@ -2,7 +2,7 @@
 
 use std::io::{self, Write};
 
-use myrlet_protocol::{DeletePromptResponse, Prompt, PromptListResponse};
+use protocol::{DeletePromptResponse, Prompt, PromptListResponse};
 
 /// Print the configured Prompts as `ID | NAME | BYTES | SOURCE | UPDATED`.
 pub fn prompt_list<W: Write>(out: &mut W, list: &PromptListResponse) -> io::Result<()> {

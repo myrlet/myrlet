@@ -4,10 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
-use myrlet_protocol::{
-    ensure_private_dir, write_private_file_atomic, ExecutorKind, SlotId, TaskId,
-};
-use myrlet_worker::{LocalTaskRecord, PendingArtifact, PendingLink, TaskStore};
+use execution::{LocalTaskRecord, PendingArtifact, PendingLink, TaskStore};
+use protocol::{ensure_private_dir, write_private_file_atomic, ExecutorKind, SlotId, TaskId};
 
 mod support;
 
@@ -41,7 +39,7 @@ fn artifact(id: &str, staged_path: PathBuf, confirmed: bool) -> PendingArtifact 
         name: format!("{id}.txt"),
         media_type: None,
         size_bytes: 1,
-        sha256: myrlet_protocol::sha256_hex(b"x"),
+        sha256: protocol::sha256_hex(b"x"),
         staged_path,
         confirmed,
         remove_pending: false,

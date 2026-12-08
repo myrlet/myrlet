@@ -285,7 +285,7 @@ async fn a_colliding_admin_token_never_authenticates_as_a_worker() {
         .pair_with_credential(
             WorkerId::new("wkr_000000000000"),
             COLLIDING_TOKEN.to_string(),
-            myrlet_hub::state::now_ms(),
+            hub::state::now_ms(),
         )
         .await
         .unwrap();

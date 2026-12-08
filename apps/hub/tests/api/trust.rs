@@ -246,7 +246,7 @@ async fn a_reported_inventory_is_latest_only_and_replaces_the_previous_one() {
     // Reconnect with a changed inventory; `worker.hello` is the only report channel.
     drop(socket);
     let hello = json!({
-        "v": myrlet_protocol::WORKER_PROTOCOL_VERSION,
+        "v": protocol::WORKER_PROTOCOL_VERSION,
         "kind": "worker.hello",
         "messageId": "msg_hello_2",
         "workerId": worker_id,

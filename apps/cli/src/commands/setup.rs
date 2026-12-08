@@ -2,7 +2,7 @@
 
 use std::io::Write;
 
-use myrlet_client::Client;
+use client::Client;
 
 use super::{render, runtime};
 use crate::args::UpdateCommand;
@@ -27,7 +27,7 @@ pub(super) async fn capability_create<W: Write>(
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
-    let request = myrlet_protocol::CreateCapabilityRequest { name, description };
+    let request = protocol::CreateCapabilityRequest { name, description };
     let response = client.create_capability(&request).await.map_err(runtime)?;
     render(stdout, &response, json, |out| {
         output::capability_added(out, &response)
@@ -68,7 +68,7 @@ pub(super) async fn policy_update<W: Write>(
             "internal error: non-policy update routed to policy execution".into(),
         ));
     };
-    let request = myrlet_protocol::UpdateSecurityTrustRequest {
+    let request = protocol::UpdateSecurityTrustRequest {
         require_worker_approval: Some(!auto_approve),
     };
     let stored = client

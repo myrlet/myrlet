@@ -4,7 +4,7 @@
 
 use std::io::{self, Write};
 
-use myrlet_protocol::{GlobalSnapshot, HubEventEnvelope, LocalReply, ProgressSummary};
+use protocol::{GlobalSnapshot, HubEventEnvelope, LocalReply, ProgressSummary};
 use serde::Serialize;
 
 pub(crate) mod auth;

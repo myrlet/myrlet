@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use myrlet_protocol::{
+use protocol::{
     AppendDelivery, ControlAnswer, ControlOperation, ControlOutcome, ControlReason, ExecutorKind,
 };
 use serde_json::{json, Value};
@@ -193,22 +193,22 @@ async fn recovery_ends_a_readopted_interactive_execution() {
         .expect("spawn sleep");
     let pid = child.id();
     let _guard = support::KillOnDrop(pid as i32);
-    let identity = myrlet_worker::ProcessIdentity::capture(pid).expect("identity");
+    let identity = execution::ProcessIdentity::capture(pid).expect("identity");
     // Reap the child once it is killed, so the group is observed gone.
     std::thread::spawn(move || {
         let _ = child.wait();
     });
     {
-        let store = myrlet_worker::TaskStore::open(home.worker_tasks_dir()).unwrap();
-        let task_id = myrlet_protocol::TaskId::new(TASK);
+        let store = execution::TaskStore::open(home.worker_tasks_dir()).unwrap();
+        let task_id = protocol::TaskId::new(TASK);
         let task_dir = store.task_dir(&task_id).unwrap();
-        let mut record = myrlet_worker::LocalTaskRecord::new(
+        let mut record = execution::LocalTaskRecord::new(
             task_id,
-            myrlet_protocol::SlotId::new("slot-1"),
+            protocol::SlotId::new("slot-1"),
             ExecutorKind::Claude,
             task_dir,
         );
-        record.execution_ref = Some(myrlet_protocol::ExecutionRef::new(identity.encode()));
+        record.execution_ref = Some(protocol::ExecutionRef::new(identity.encode()));
         assert!(store.register_if_absent(record).unwrap());
     }
     let running = support::boot_in(directory, home, &yaml(&hub), None);
@@ -264,7 +264,7 @@ async fn a_slow_submit_never_stops_heartbeats_append_or_cancellation() {
         &hub,
         &yaml(&hub),
         ExecutorKind::Claude,
-        Arc::clone(&adapter) as Arc<dyn myrlet_worker::ExecutorAdapter>,
+        Arc::clone(&adapter) as Arc<dyn execution::ExecutorAdapter>,
     );
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");

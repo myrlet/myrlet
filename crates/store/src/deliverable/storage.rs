@@ -8,7 +8,7 @@ use base64::Engine;
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 
-use myrlet_protocol::{
+use protocol::{
     hex_lower, is_deliverable_id, ArtifactChunkRequest, ArtifactUploadReceipt, PathError, TaskId,
     MAX_ARTIFACT_BYTES, MAX_ARTIFACT_CHUNK_BYTES,
 };
@@ -88,7 +88,7 @@ pub(super) fn io_error(path: &Path, source: std::io::Error) -> StoreError {
 pub(super) fn ensure_task_dir(root: &Path, task_id: &TaskId) -> Result<PathBuf, StoreError> {
     ensure_artifact_root(root)?;
     let dir = artifact_dir(root, task_id)?;
-    myrlet_protocol::ensure_private_dir(&dir)?;
+    protocol::ensure_private_dir(&dir)?;
     Ok(dir)
 }
 
@@ -115,12 +115,12 @@ fn ensure_artifact_root(root: &Path) -> Result<(), StoreError> {
             }
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                myrlet_protocol::ensure_private_dir(parent)?;
+                protocol::ensure_private_dir(parent)?;
             }
             Err(source) => return Err(io_error(parent, source)),
         }
     }
-    myrlet_protocol::ensure_private_dir(root)?;
+    protocol::ensure_private_dir(root)?;
     Ok(())
 }
 
@@ -156,11 +156,11 @@ pub(super) fn ensure_empty_receiving(
 ) -> Result<(), StoreError> {
     let temp = receiving_path(root, task_id, artifact_id)?;
     if fs::symlink_metadata(&temp).is_ok() {
-        myrlet_protocol::verify_private_file(&temp)?;
+        protocol::verify_private_file(&temp)?;
         return Ok(());
     }
     ensure_task_dir(root, task_id)?;
-    myrlet_protocol::write_private_file_atomic(&temp, b"")?;
+    protocol::write_private_file_atomic(&temp, b"")?;
     Ok(())
 }
 

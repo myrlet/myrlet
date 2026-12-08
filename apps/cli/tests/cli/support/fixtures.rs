@@ -162,7 +162,7 @@ pub(crate) fn summary_only_read(id: &str) -> Value {
 /// Write a JSON fixture file that is removed when the returned handle drops.
 pub(crate) fn temp_json(name: &str, contents: &str) -> tempfile::NamedTempFile {
     let mut file = tempfile::Builder::new()
-        .prefix(&format!("myrlet-cli-{name}-"))
+        .prefix(&format!("myrlet-{name}-"))
         .suffix(".json")
         .tempfile()
         .unwrap();

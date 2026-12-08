@@ -20,14 +20,14 @@
 //! without a live WebSocket.
 
 use axum::extract::ws::{Message, WebSocket};
-use myrlet_protocol::{
+use protocol::{
     HubHeartbeatAckPayload, TaskCancelledAckPayload, TaskCancelledPayload, TaskControlReply,
     WorkerHeartbeatPayload, WorkerId, WorkerWireEnvelope, WorkerWireKind, WORKER_PROTOCOL_VERSION,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use myrlet_store::StoreError;
+use store::StoreError;
 
 use super::{build_hub_frame, send_message};
 use crate::state::{now_ms, HubState};

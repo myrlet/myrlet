@@ -1,7 +1,7 @@
 //! Deliverable parts, Artifact upload/retry/integrity, restart recovery, retention, and Links.
 
 use base64::Engine;
-use myrlet_protocol::{
+use protocol::{
     ArtifactChunkRequest, ArtifactRegistrationRequest, LinkRegistrationRequest,
     ARTIFACT_UPLOAD_RETENTION_MS, MAX_ARTIFACTS_PER_TASK, MAX_ARTIFACT_BYTES,
     MAX_ARTIFACT_CHUNK_BYTES, MAX_ARTIFACT_TOTAL_BYTES, MAX_LINKS_PER_TASK,
@@ -22,7 +22,7 @@ fn registration(name: &str, bytes: &[u8]) -> ArtifactRegistrationRequest {
         name: name.to_string(),
         media_type: Some("text/plain".to_string()),
         size_bytes: bytes.len() as u64,
-        sha256: myrlet_protocol::sha256_hex(bytes),
+        sha256: protocol::sha256_hex(bytes),
     }
 }
 
@@ -487,7 +487,7 @@ async fn artifact_limits_validation_and_authorization() {
                     name: format!("file-{index}.txt"),
                     media_type: None,
                     size_bytes: 1,
-                    sha256: myrlet_protocol::sha256_hex(b"x"),
+                    sha256: protocol::sha256_hex(b"x"),
                 },
                 T0,
             )
@@ -577,7 +577,7 @@ async fn aggregate_artifact_bytes_are_bounded() {
 async fn confirmed_artifacts_survive_restart_and_expiry() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
-    myrlet_protocol::ensure_private_dir(&data).unwrap();
+    protocol::ensure_private_dir(&data).unwrap();
     let db = data.join("hub.sqlite");
     let root = root(&dir);
     let store = HubStore::open(&db).unwrap();
@@ -656,7 +656,7 @@ async fn confirmed_artifacts_survive_restart_and_expiry() {
 async fn restart_resumes_an_interrupted_upload() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
-    myrlet_protocol::ensure_private_dir(&data).unwrap();
+    protocol::ensure_private_dir(&data).unwrap();
     let db = data.join("hub.sqlite");
     let root = root(&dir);
     let bytes = payload();
@@ -738,7 +738,7 @@ async fn restart_resumes_an_interrupted_upload() {
 async fn restart_recovers_an_interrupted_finalization_and_removes_orphans() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
-    myrlet_protocol::ensure_private_dir(&data).unwrap();
+    protocol::ensure_private_dir(&data).unwrap();
     let db = data.join("hub.sqlite");
     let root = root(&dir);
     let bytes = payload();
@@ -993,7 +993,7 @@ async fn zero_byte_artifact_finalizes_and_downloads_empty_bytes() {
     let dir = tempfile::tempdir().unwrap();
     let root = root(&dir);
     let empty = b"";
-    let expected_sha = myrlet_protocol::sha256_hex(empty);
+    let expected_sha = protocol::sha256_hex(empty);
 
     let (registered, _) = store
         .register_artifact(
@@ -1086,7 +1086,7 @@ async fn confirmed_artifact_file(
 async fn a_database_failure_before_commit_keeps_the_artifact_file() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
-    myrlet_protocol::ensure_private_dir(&data).unwrap();
+    protocol::ensure_private_dir(&data).unwrap();
     let db = data.join("hub.sqlite");
     let root = root(&dir);
     let store = HubStore::open(&db).unwrap();

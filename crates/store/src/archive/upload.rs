@@ -9,7 +9,7 @@
 use base64::Engine;
 use rusqlite::{params, Connection, Transaction};
 
-use myrlet_protocol::{
+use protocol::{
     ArchiveChunkReceipt, ArchiveChunkRequest, TaskId, WorkerId, ARCHIVE_COMPRESSION_GZIP,
     MAX_ARCHIVE_CHUNK_BYTES, MAX_ARCHIVE_COMPRESSED_BYTES,
 };

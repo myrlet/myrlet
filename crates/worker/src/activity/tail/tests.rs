@@ -1,7 +1,7 @@
 //! Unit tests for the Activity tailer.
 
 use super::*;
-use myrlet_protocol::{ActivityData, ActivityStatus, ActivityUploadRequest};
+use protocol::{ActivityData, ActivityStatus, ActivityUploadRequest};
 use serde_json::json;
 
 fn append(path: &Path, value: &serde_json::Value) {
@@ -346,10 +346,7 @@ fn a_checkpoint_keeps_the_open_keys_and_next_seq() {
     assert_eq!(checkpoint.pending.len(), 1);
     assert_eq!(checkpoint.pending[0].key, "tool:t1");
     assert_eq!(checkpoint.pending[0].seq, 0);
-    assert_eq!(
-        checkpoint.pending[0].kind,
-        myrlet_protocol::ActivityKind::Command
-    );
+    assert_eq!(checkpoint.pending[0].kind, protocol::ActivityKind::Command);
 }
 
 #[test]
@@ -441,7 +438,7 @@ fn pi_streaming_deltas_coalesce_and_an_interrupted_message_stays_incomplete() {
     let message_rows: Vec<_> = batch
         .items
         .iter()
-        .filter(|item| item.kind == myrlet_protocol::ActivityKind::Message)
+        .filter(|item| item.kind == protocol::ActivityKind::Message)
         .collect();
     assert_eq!(message_rows.len(), 1, "one row for many deltas");
     assert_message(message_rows[0], "partial text");
@@ -486,12 +483,12 @@ fn pi_repeated_snapshots_do_not_append_messages_or_double_count_usage() {
     let messages: Vec<_> = batch
         .items
         .iter()
-        .filter(|item| item.kind == myrlet_protocol::ActivityKind::Message)
+        .filter(|item| item.kind == protocol::ActivityKind::Message)
         .collect();
     assert_eq!(messages.len(), 1, "the snapshot does not add a second row");
     assert_eq!(
         tailer.facts().usage,
-        myrlet_protocol::Usage {
+        protocol::Usage {
             input_tokens: Some(10),
             output_tokens: Some(2),
             cache_read_tokens: None,
@@ -637,7 +634,7 @@ fn pi_restart_preserves_usage_and_does_not_duplicate_items() {
     assert!(first
         .items
         .iter()
-        .any(|item| item.kind == myrlet_protocol::ActivityKind::Message));
+        .any(|item| item.kind == protocol::ActivityKind::Message));
     assert_eq!(tailer.facts().usage.input_tokens, Some(10));
 
     // Restart with the accepted prefix, then observe a second turn.
@@ -697,7 +694,7 @@ fn claude_restart_sums_result_usage_once_across_turns() {
         finished
             .items
             .iter()
-            .all(|item| item.kind != myrlet_protocol::ActivityKind::Message),
+            .all(|item| item.kind != protocol::ActivityKind::Message),
         "result records are not message items"
     );
     let usage = resumed.facts().usage;

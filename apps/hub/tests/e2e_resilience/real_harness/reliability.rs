@@ -243,19 +243,16 @@ async fn superseded_connection(kind: &'static str) {
     let id = env.submit("Fencing", TICKS, &["--timeout-seconds", TIMEOUT]);
     env.wait_file_lines(&id, "ticks.txt", 2, LONG);
     let clone = env.dir.path().join("clone-home");
-    myrlet_protocol::ensure_private_dir(&clone).expect("clone home");
-    myrlet_protocol::ensure_private_dir(&clone.join("worker")).expect("clone worker dir");
+    protocol::ensure_private_dir(&clone).expect("clone home");
+    protocol::ensure_private_dir(&clone.join("worker")).expect("clone worker dir");
     let credentials = std::fs::read(env.home.join("worker/credentials.json")).expect("creds");
-    myrlet_protocol::write_private_file_atomic(
-        &clone.join("worker/credentials.json"),
-        &credentials,
-    )
-    .expect("copy credential");
+    protocol::write_private_file_atomic(&clone.join("worker/credentials.json"), &credentials)
+        .expect("copy credential");
     let yaml = format!(
         "hub: '{}'\nslots: 1\nexecutors:\n  - kind: process\n    path: /bin/sh\n    args: ['-c', 'true']\n",
         env.hub_url
     );
-    myrlet_protocol::write_private_file_atomic(&clone.join("worker/worker.yaml"), yaml.as_bytes())
+    protocol::write_private_file_atomic(&clone.join("worker/worker.yaml"), yaml.as_bytes())
         .expect("clone yaml");
     let log = std::fs::File::create(env.dir.path().join("clone.log")).expect("clone log");
     let mut cloned = crate::harness::ChildGuard(

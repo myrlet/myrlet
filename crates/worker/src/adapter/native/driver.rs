@@ -4,7 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
-use myrlet_protocol::{ControlAnswer, ExecutionRef, TaskId};
+use protocol::{ControlAnswer, ExecutionRef, TaskId};
 use tokio::io::AsyncWriteExt;
 use tokio::process::ChildStdin;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -261,7 +261,7 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
-    use myrlet_protocol::{ExecutionRef, TaskId};
+    use protocol::{ExecutionRef, TaskId};
     use tokio::sync::mpsc;
 
     use super::super::{NativeLaunch, Opened, Registry};
@@ -273,7 +273,7 @@ mod tests {
     async fn a_stopped_stdout_follower_ends_the_execution() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("task");
-        myrlet_protocol::ensure_private_dir(&dir).unwrap();
+        protocol::ensure_private_dir(&dir).unwrap();
         let runner = ProcessRunner::new();
         let (on_exit, mut exited) = mpsc::channel(1);
         let args = ["-c".to_owned(), "exec sleep 30".to_owned()];

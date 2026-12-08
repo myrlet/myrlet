@@ -6,7 +6,7 @@
 use rand::RngCore;
 use rusqlite::{params, Connection, OptionalExtension};
 
-use myrlet_protocol::{PermissionTier, WorkerApprovalStatus, WorkerId, WorkerInventory};
+use protocol::{PermissionTier, WorkerApprovalStatus, WorkerId, WorkerInventory};
 
 use crate::error::StoreError;
 use crate::idempotency::hex;

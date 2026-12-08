@@ -5,7 +5,7 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use myrlet_protocol::{SecurityTrustSettings, UpdateSecurityTrustRequest};
+use protocol::{SecurityTrustSettings, UpdateSecurityTrustRequest};
 
 use crate::auth;
 use crate::config::MAX_BODY_BYTES;

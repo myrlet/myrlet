@@ -7,7 +7,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
-use myrlet_protocol::{
+use protocol::{
     CpuMetrics, DiskMetrics, HubEventEnvelope, MemoryMetrics, MetricScope, WorkerId,
     WorkerMetricSample, WorkerMetricSampleRecord, WorkerMetricsHistoryResponse,
     WorkerMetricsReportReceipt, WorkerMetricsReportRequest, WorkerMetricsSummary,

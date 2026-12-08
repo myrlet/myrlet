@@ -9,9 +9,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
 use axum::{Json, Router};
+use client::{Client, ClientError};
 use futures::StreamExt;
-use myrlet_client::{Client, ClientError};
-use myrlet_protocol::{
+use protocol::{
     PermissionTier, SpaceId, TaskDefinition, TaskId, WorkerId, WorkerUpdateRequest,
     SNAPSHOT_SCHEMA_VERSION,
 };
@@ -418,7 +418,7 @@ async fn prompt_ids_are_validated_before_any_request() {
         );
         assert_eq!(
             client
-                .put_prompt(id, &myrlet_protocol::PutPromptRequest { text: "ok".into() })
+                .put_prompt(id, &protocol::PutPromptRequest { text: "ok".into() })
                 .await
                 .map(|_| ()),
             invalid(),
@@ -495,7 +495,7 @@ async fn prompt_crud_uses_the_canonical_routes() {
     let _ = client
         .put_prompt(
             "hub",
-            &myrlet_protocol::PutPromptRequest {
+            &protocol::PutPromptRequest {
                 text: "# Hub\n".into(),
             },
         )
@@ -591,7 +591,7 @@ async fn valid_ids_and_capability_names_still_reach_the_hub() {
     let client = Client::new(spawn(app).await, "admin-token").unwrap();
 
     let read = client.get_task(&TaskId::new("task_01-a.b")).await.unwrap();
-    let myrlet_protocol::TaskReadResponse::Full { task, .. } = read else {
+    let protocol::TaskReadResponse::Full { task, .. } = read else {
         panic!("the stub returns a full Task");
     };
     assert_eq!(task.id, TaskId::new("task_01"));
@@ -781,7 +781,7 @@ async fn worker_update_and_capabilities_use_the_contract_routes() {
     let list = client.list_capabilities().await.unwrap();
     assert_eq!(list.capabilities[0].name, "docker");
     let added = client
-        .create_capability(&myrlet_protocol::CreateCapabilityRequest {
+        .create_capability(&protocol::CreateCapabilityRequest {
             name: "xcode".into(),
             description: "macOS Xcode".into(),
         })
@@ -830,9 +830,9 @@ async fn list_tasks_builds_a_filtered_cursor_query_and_reads_stats() {
         .with_state(seen.clone());
     let client = Client::new(spawn(app).await, "admin-token").unwrap();
 
-    let query = myrlet_protocol::TaskListQuery {
-        status: Some(myrlet_protocol::TaskStatus::Queued),
-        space_id: Some(myrlet_protocol::SpaceId::new("build+ops:prod")),
+    let query = protocol::TaskListQuery {
+        status: Some(protocol::TaskStatus::Queued),
+        space_id: Some(protocol::SpaceId::new("build+ops:prod")),
         claimed_worker_id: Some(WorkerId::new("wkr_000000000000")),
         limit: Some(25),
         cursor: Some("1764070000000:task_01".into()),

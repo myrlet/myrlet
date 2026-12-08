@@ -5,7 +5,7 @@ use std::io::{self, Read};
 use std::path::Path;
 
 use crate::private_file::{open_private_readonly, unchanged};
-use myrlet_protocol::MAX_RESULT_BYTES;
+use protocol::MAX_RESULT_BYTES;
 
 /// One Worker-side reading of the Result file.
 ///

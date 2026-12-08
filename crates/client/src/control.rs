@@ -4,7 +4,7 @@
 //! not a client error. `requestId` is the end-to-end correlation key, so repeating an
 //! ambiguous request with the same ID is safe and no `Idempotency-Key` is sent.
 
-use myrlet_protocol::{TaskControlReply, TaskControlRequest, TaskId};
+use protocol::{TaskControlReply, TaskControlRequest, TaskId};
 
 use crate::error::ClientError;
 use crate::ops::{decode_direct, invalid_segment, Client};

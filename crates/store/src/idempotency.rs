@@ -24,14 +24,14 @@ pub fn hex(bytes: &[u8]) -> String {
 
 /// Digest the canonical JSON of a request body so replays with different bodies conflict.
 pub fn digest_request<T: Serialize>(request: &T) -> Result<String, StoreError> {
-    Ok(myrlet_protocol::sha256_hex(&serde_json::to_vec(request)?))
+    Ok(protocol::sha256_hex(&serde_json::to_vec(request)?))
 }
 
 /// The effective idempotency caller: `admin` for the Admin principal, else the Worker ID.
 ///
 /// A key is scoped to the caller that sent it, so an Owner reusing another Owner's key can
 /// never receive a cached success for an operation it did not perform.
-pub fn caller_scope(caller: Option<&myrlet_protocol::WorkerId>) -> &str {
+pub fn caller_scope(caller: Option<&protocol::WorkerId>) -> &str {
     match caller {
         Some(worker_id) => worker_id.as_str(),
         None => "admin",
@@ -48,7 +48,7 @@ pub struct IdempotencyScope<'a> {
 
 impl<'a> IdempotencyScope<'a> {
     /// Build the scope for `op`/`key` as seen by the effective caller.
-    pub fn new(op: &'a str, caller: Option<&myrlet_protocol::WorkerId>, key: &'a str) -> Self {
+    pub fn new(op: &'a str, caller: Option<&protocol::WorkerId>, key: &'a str) -> Self {
         Self {
             op,
             caller: caller_scope(caller).to_owned(),
@@ -141,7 +141,7 @@ mod tests {
         let encoded = serde_json::to_vec(&body).unwrap();
         assert_eq!(
             digest_request(&body).unwrap(),
-            myrlet_protocol::sha256_hex(&encoded)
+            protocol::sha256_hex(&encoded)
         );
     }
 }

@@ -20,8 +20,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use myrlet_protocol::TaskId;
-use myrlet_worker::{CompressedArchive, ExecutorAdapter};
+use execution::{CompressedArchive, ExecutorAdapter};
+use protocol::TaskId;
 
 use super::activity::ActivityTracker;
 
@@ -209,7 +209,7 @@ impl ActiveTaskRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myrlet_worker::ProcessAdapter;
+    use execution::ProcessAdapter;
     use std::time::Duration;
 
     /// Two different Tasks hold two different locks: one Task's reconciliation never
@@ -276,9 +276,9 @@ mod tests {
         )
         .unwrap();
         let mut tracker = ActivityTracker::new(
-            myrlet_worker::ActivityTailer::new(
-                myrlet_worker::HarnessKind::Claude,
-                myrlet_worker::ActivityCheckpoint::fresh(),
+            execution::ActivityTailer::new(
+                execution::HarnessKind::Claude,
+                execution::ActivityCheckpoint::fresh(),
             ),
             path,
         );
@@ -298,7 +298,7 @@ mod tests {
         let registry = ActiveTaskRegistry::default();
         let first = registry.entry(&TaskId::new("task_a"));
         let second = registry.entry(&TaskId::new("task_b"));
-        let archive = Arc::new(myrlet_worker::CompressedArchive {
+        let archive = Arc::new(execution::CompressedArchive {
             raw_length: 1,
             raw_sha256: "00".repeat(32),
             compressed: vec![1, 2, 3],

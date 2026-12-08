@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
-use myrlet_protocol::{MyrletHome, PermissionTier, WorkerId, WorkerUpdateRequest};
+use protocol::{MyrletHome, PermissionTier, WorkerId, WorkerUpdateRequest};
 
 use super::*;
 use crate::config::HubConfig;
@@ -15,7 +15,7 @@ fn test_state() -> (HubState, WorkerId) {
         shutdown_timeout_ms: 1_000,
         ui_enabled: false,
     };
-    let store = Arc::new(myrlet_store::HubStore::open_in_memory().unwrap());
+    let store = Arc::new(store::HubStore::open_in_memory().unwrap());
     let state = HubState::new(config, store, "hub_test".to_string());
     let worker_id = WorkerId::new("wkr_000000000000");
     (state, worker_id)
@@ -88,13 +88,13 @@ async fn owner(state: &HubState, worker_id: &WorkerId) -> StreamAuth {
 }
 
 /// One openable Task, so a test can publish a live event through the store.
-fn task_definition(title: &str) -> myrlet_protocol::TaskDefinition {
-    myrlet_protocol::TaskDefinition {
+fn task_definition(title: &str) -> protocol::TaskDefinition {
+    protocol::TaskDefinition {
         client_ref: None,
         parent_task_id: None,
         source_task_id: None,
         dependencies: Vec::new(),
-        space_id: myrlet_protocol::SpaceId::new("general"),
+        space_id: protocol::SpaceId::new("general"),
         tags: Vec::new(),
         title: title.into(),
         prompt: "p".into(),

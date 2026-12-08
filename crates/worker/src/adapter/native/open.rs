@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use myrlet_protocol::CancelState;
+use protocol::CancelState;
 use serde_json::Value;
 use tokio::time::Instant;
 

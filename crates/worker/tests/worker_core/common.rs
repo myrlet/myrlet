@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use myrlet_protocol::{ExecutorKind, TaskDefinition, TaskId};
-use myrlet_worker::SubmitRequest;
+use execution::SubmitRequest;
+use protocol::{ExecutorKind, TaskDefinition, TaskId};
 
 pub(super) fn submit_request(task_dir: &Path) -> SubmitRequest {
     submit_request_with(task_dir, "task_01")

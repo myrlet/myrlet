@@ -8,8 +8,8 @@ use std::future::Future;
 use std::io::Write;
 use std::time::Duration;
 
-use myrlet_client::{Client, ClientError, EventStream};
-use myrlet_protocol::{HubEventEnvelope, TaskId, TaskListQuery, TaskReadResponse, TaskStatus};
+use client::{Client, ClientError, EventStream};
+use protocol::{HubEventEnvelope, TaskId, TaskListQuery, TaskReadResponse, TaskStatus};
 use tokio::time::Instant;
 
 use super::{runtime, INITIAL_RECONNECT_BACKOFF, MAX_RECONNECT_BACKOFF};

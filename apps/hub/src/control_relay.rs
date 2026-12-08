@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use myrlet_protocol::{
+use protocol::{
     ControlAnswer, ControlOperation, ControlOutcome, ControlReason, TaskControlPayload,
     TaskControlReply, TaskId, WorkerId, MAX_PENDING_CONTROLS_PER_WORKER,
 };

@@ -313,7 +313,7 @@ pub(crate) fn router(hub: Hub) -> Router {
             get(|| async {
                 Json(json!({ "prompts": [{
                     "id": "hub", "name": "myrlet",
-                    "byteLength": myrlet_protocol::DEFAULT_HUB_PROMPT.len(),
+                    "byteLength": protocol::DEFAULT_HUB_PROMPT.len(),
                     "isDefault": true,
                     "createdAtMs": 1, "updatedAtMs": 2
                 }] }))
@@ -323,14 +323,14 @@ pub(crate) fn router(hub: Hub) -> Router {
             "/v1/prompts/:id",
             get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
                 let text = if id == "hub" {
-                    myrlet_protocol::DEFAULT_HUB_PROMPT
+                    protocol::DEFAULT_HUB_PROMPT
                 } else {
                     "Review safely."
                 };
                 let name = id
                     .split_once(':')
                     .map_or_else(|| "myrlet".to_owned(), |(_, value)| value.to_owned());
-                let is_default = myrlet_protocol::is_default_prompt(&id, text);
+                let is_default = protocol::is_default_prompt(&id, text);
                 Json(json!({
                     "id": id, "name": name, "text": text,
                     "isDefault": is_default,
@@ -345,7 +345,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                         .map_or_else(|| "myrlet".to_owned(), |(_, value)| value.to_owned());
                     let is_default = body["text"]
                         .as_str()
-                        .is_some_and(|text| myrlet_protocol::is_default_prompt(&id, text));
+                        .is_some_and(|text| protocol::is_default_prompt(&id, text));
                     Json(json!({
                         "id": id, "name": name, "text": body["text"],
                         "isDefault": is_default,
@@ -774,8 +774,7 @@ pub(crate) async fn run(
     env.extend(token.map(|t| ("MYRLET_ADMIN_TOKEN".to_string(), t.to_string())));
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-    let code =
-        myrlet_cli::run_with_io(&args, |k| env.get(k).cloned(), &mut stdout, &mut stderr).await;
+    let code = myrlet::run_with_io(&args, |k| env.get(k).cloned(), &mut stdout, &mut stderr).await;
     (
         code,
         String::from_utf8(stdout).unwrap(),

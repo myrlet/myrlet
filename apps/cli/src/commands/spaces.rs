@@ -2,8 +2,8 @@
 
 use std::io::Write;
 
-use myrlet_client::Client;
-use myrlet_protocol::{CreateSpaceRequest, SpaceId, UpdateSpaceRequest};
+use client::Client;
+use protocol::{CreateSpaceRequest, SpaceId, UpdateSpaceRequest};
 
 use super::{render, runtime};
 use crate::args::UpdateCommand;

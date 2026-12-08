@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use rusqlite::Connection;
 
-use myrlet_protocol::{
+use protocol::{
     QueuedStats, StatsResponse, StatsTotals, TaskStatus, TaskStatusCounts, WorkerId, WorkerStats,
 };
 

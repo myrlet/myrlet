@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use myrlet_protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 
 use crate::support;
 

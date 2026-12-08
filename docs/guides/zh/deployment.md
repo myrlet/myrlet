@@ -22,7 +22,7 @@ Hub 保存解析后的 Activity，因此即使 Worker 本地的原始日志已�
 ```bash
 npm --prefix apps/web ci
 npm --prefix apps/web run build
-cargo build --release -p myrlet-hub -p myrlet-worker-daemon -p myrlet-cli
+cargo build --release -p hub -p worker -p myrlet
 ```
 
 二进制位于 `target/release/` 下。

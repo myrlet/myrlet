@@ -11,13 +11,13 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use myrlet_protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
-use myrlet_protocol::{LocalCommand, LocalReply, TaskId};
-use myrlet_worker::LocalTaskRecord;
-use myrlet_worker_daemon::runtime::WorkerRuntime;
-use myrlet_worker_daemon::WorkerConfig;
+use execution::LocalTaskRecord;
+use protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use protocol::{LocalCommand, LocalReply, TaskId};
 use support::{temp_home, write_config, Report};
 use tokio::sync::watch;
+use worker::runtime::WorkerRuntime;
+use worker::WorkerConfig;
 
 /// Write the Harness-owned Progress file with a private mode, as a Harness would.
 fn write_progress(path: &Path, body: &str) {
@@ -35,7 +35,7 @@ fn write_progress(path: &Path, body: &str) {
 
 fn assert_progress_unavailable(home: &MyrletHome) {
     assert!(
-        myrlet_protocol::send(
+        protocol::send(
             &home.worker_control_socket(),
             &LocalCommand::Progress {
                 task_id: TaskId::new("task_one"),
@@ -48,7 +48,7 @@ fn assert_progress_unavailable(home: &MyrletHome) {
 
 /// Send one `progress sync` and return the reply.
 fn sync(home: &MyrletHome, task_id: &str) -> LocalReply {
-    myrlet_protocol::send(
+    protocol::send(
         &home.worker_control_socket(),
         &LocalCommand::Progress {
             task_id: TaskId::new(task_id),
@@ -64,12 +64,12 @@ fn seed_task(home: &MyrletHome, task_id: &str) {
     ensure_private_dir(&dir).expect("task dir");
     let record = LocalTaskRecord::new(
         TaskId::new(task_id),
-        myrlet_protocol::SlotId::new("slot-1"),
-        myrlet_protocol::ExecutorKind::Process,
+        protocol::SlotId::new("slot-1"),
+        protocol::ExecutorKind::Process,
         dir,
     );
     // A registered, still-running Task: the Slot is occupied and no Finish was posted.
-    myrlet_worker::TaskStore::open(home.worker_tasks_dir())
+    execution::TaskStore::open(home.worker_tasks_dir())
         .expect("store")
         .register_if_absent(record)
         .expect("seed record");
@@ -84,7 +84,7 @@ async fn start_worker(
     home: &MyrletHome,
     report_on_start: bool,
 ) -> (
-    tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+    tokio::task::JoinHandle<Result<(), worker::RuntimeError>>,
     watch::Sender<bool>,
 ) {
     write_config(home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
@@ -118,7 +118,7 @@ async fn restart_worker_with_persisted_task(
     hub: &mut support::StubHub,
     home: &MyrletHome,
 ) -> (
-    tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+    tokio::task::JoinHandle<Result<(), worker::RuntimeError>>,
     watch::Sender<bool>,
 ) {
     write_config(home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
@@ -423,7 +423,7 @@ async fn a_local_persistence_failure_sends_nothing_and_reports_it() {
     assert!(retry.local_receipt, "{retry:?}");
     assert_eq!(retry.hub_confirmed, Some(true), "{retry:?}");
     assert!(matches!(hub.next_report().await, Report::Progress { .. }));
-    let stored = myrlet_worker::TaskStore::open(home.worker_tasks_dir())
+    let stored = execution::TaskStore::open(home.worker_tasks_dir())
         .expect("store")
         .get(&TaskId::new("task_one"))
         .expect("record");
@@ -490,7 +490,7 @@ async fn a_failed_ack_save_keeps_the_exact_intent_for_an_idempotent_replay() {
         }
         other => panic!("expected two Progress reports, got {other:?}"),
     }
-    let stored = myrlet_worker::TaskStore::open(home.worker_tasks_dir())
+    let stored = execution::TaskStore::open(home.worker_tasks_dir())
         .expect("store")
         .get(&TaskId::new("task_one"))
         .expect("record");
@@ -568,7 +568,7 @@ async fn an_offline_sync_receipts_locally_and_keeps_the_file_for_the_next_flush(
             .exists(),
         "the Worker never rewrites or removes the Harness-owned file"
     );
-    let stored = myrlet_worker::TaskStore::open(home.worker_tasks_dir())
+    let stored = execution::TaskStore::open(home.worker_tasks_dir())
         .expect("store")
         .get(&TaskId::new("task_one"))
         .expect("record");
@@ -585,11 +585,8 @@ async fn a_stopped_worker_recovers_the_latest_progress_file_after_restart() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
-    myrlet_worker_daemon::credentials::save_credentials(
-        &home.worker_credentials(),
-        &support::credentials(),
-    )
-    .expect("credentials");
+    worker::credentials::save_credentials(&home.worker_credentials(), &support::credentials())
+        .expect("credentials");
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
     let (shutdown, rx) = watch::channel(false);
@@ -615,7 +612,7 @@ async fn a_stopped_worker_recovers_the_latest_progress_file_after_restart() {
     assert!(matches!(
         hub.next_report().await,
         Report::Progress { ref report, .. }
-            if report.progress[0].status == myrlet_protocol::StepStatus::Running
+            if report.progress[0].status == protocol::StepStatus::Running
     ));
     support::stop_worker(worker, shutdown).await;
     assert_progress_unavailable(&home);
@@ -647,17 +644,14 @@ async fn a_stopped_worker_recovers_the_latest_progress_file_after_restart() {
         unreachable!("the helper only returns Progress")
     };
     assert_eq!(report.progress.len(), 2);
-    assert_eq!(report.progress[0].status, myrlet_protocol::StepStatus::Done);
+    assert_eq!(report.progress[0].status, protocol::StepStatus::Done);
     assert_eq!(
         report.progress[0].ended_at_ms,
         Some(4_000),
         "the latest Harness actual end is recovered"
     );
     assert_eq!(report.progress[1].title, "B");
-    assert_eq!(
-        report.progress[1].status,
-        myrlet_protocol::StepStatus::Pending
-    );
+    assert_eq!(report.progress[1].status, protocol::StepStatus::Pending);
     assert_eq!(
         std::fs::read(&path).expect("read progress after recovery"),
         latest_bytes,
@@ -733,12 +727,11 @@ async fn retention_across_a_restart_replays_the_pending_snapshot() {
     );
 
     // Simulate the previous process: persist the pending intent with a fixed stamp/hash.
-    let document =
-        myrlet_protocol::ProgressFileDocument::parse_bounded(&std::fs::read(&path).unwrap())
-            .expect("valid");
-    let snapshot = myrlet_worker::ProgressSnapshot::of(&document).expect("digest");
-    let intent = myrlet_worker::PendingProgress::new(4_000, &snapshot);
-    myrlet_worker::TaskStore::open(home.worker_tasks_dir())
+    let document = protocol::ProgressFileDocument::parse_bounded(&std::fs::read(&path).unwrap())
+        .expect("valid");
+    let snapshot = execution::ProgressSnapshot::of(&document).expect("digest");
+    let intent = execution::PendingProgress::new(4_000, &snapshot);
+    execution::TaskStore::open(home.worker_tasks_dir())
         .expect("store")
         .update(&TaskId::new("task_one"), |record| {
             record.progress_pending = Some(intent.clone());

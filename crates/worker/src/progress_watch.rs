@@ -10,7 +10,7 @@ use std::io::{self, Read};
 use std::path::Path;
 
 use crate::private_file::{open_private_readonly, unchanged};
-use myrlet_protocol::{
+use protocol::{
     sha256_hex, ProgressFileDocument, ProgressValidationError, MAX_PROGRESS_FILE_BYTES,
 };
 

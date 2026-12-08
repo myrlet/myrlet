@@ -1,6 +1,6 @@
 //! Space catalog operations directly over the native client.
 
-use myrlet_protocol::{
+use protocol::{
     CreateSpaceRequest, DeleteSpaceResponse, Space, SpaceId, SpaceListResponse, UpdateSpaceRequest,
 };
 

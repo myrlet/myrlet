@@ -73,7 +73,7 @@ async fn cross_process_hub_worker_cli_end_to_end() {
     let (hub_bin, worker_bin, cli_bin) = binaries();
     let directory = tempfile::tempdir().expect("temp dir");
     let home = directory.path().join("home");
-    myrlet_protocol::ensure_private_dir(&home).expect("create home");
+    protocol::ensure_private_dir(&home).expect("create home");
     let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
     let cli = cli(&cli_bin, &home, &hub_url);
     register_capability(&cli, "shell");
@@ -87,7 +87,7 @@ async fn cross_process_hub_worker_cli_end_to_end() {
     );
     let sleep_script = write_script(directory.path(), "sleep.sh", "#!/bin/sh\nexec sleep 30\n");
     let context_path = directory.path().join("context.md");
-    myrlet_protocol::write_private_file_atomic(
+    protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
         worker_yaml(&hub_url, &sleep_script, &cli_bin, &home, &context_path).as_bytes(),
     )
@@ -222,12 +222,12 @@ async fn a_harness_can_call_done_and_clear_its_result_after_finish() {
     let (hub_bin, worker_bin, cli_bin) = binaries();
     let directory = tempfile::tempdir().expect("temp dir");
     let home = directory.path().join("home");
-    myrlet_protocol::ensure_private_dir(&home).expect("create home");
+    protocol::ensure_private_dir(&home).expect("create home");
     let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
     let cli = cli(&cli_bin, &home, &hub_url);
     register_capability(&cli, "shell");
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
-    myrlet_protocol::write_private_file_atomic(
+    protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
         done_yaml(&hub_url, &cli_bin, &home).as_bytes(),
     )
@@ -299,7 +299,7 @@ async fn harness_cli_registers_an_artifact_and_link() {
     let (hub_bin, worker_bin, cli_bin) = binaries();
     let directory = tempfile::tempdir().expect("temp dir");
     let home = directory.path().join("home");
-    myrlet_protocol::ensure_private_dir(&home).expect("create home");
+    protocol::ensure_private_dir(&home).expect("create home");
     let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
     let cli = cli(&cli_bin, &home, &hub_url);
     register_capability(&cli, "shell");
@@ -328,11 +328,8 @@ async fn harness_cli_registers_an_artifact_and_link() {
         "hub: '{hub_url}'\nslots: 1\ncapabilities: [shell]\nexecutors:\n  - kind: process\n    path: '{}'\n",
         script_path.display()
     );
-    myrlet_protocol::write_private_file_atomic(
-        &home.join("worker/worker.yaml"),
-        worker_yaml.as_bytes(),
-    )
-    .expect("write worker.yaml");
+    protocol::write_private_file_atomic(&home.join("worker/worker.yaml"), worker_yaml.as_bytes())
+        .expect("write worker.yaml");
     run_worker(&worker_bin, &home, &["check-config"]);
 
     let mut worker_guard = spawn_daemon(
@@ -376,7 +373,7 @@ async fn harness_cli_registers_an_artifact_and_link() {
         .iter()
         .find(|artifact| artifact["sizeBytes"] == 0)
         .expect("an empty Artifact");
-    assert_eq!(empty["sha256"], myrlet_protocol::sha256_hex(b""));
+    assert_eq!(empty["sha256"], protocol::sha256_hex(b""));
     assert_eq!(
         artifacts
             .iter()

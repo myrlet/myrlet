@@ -8,15 +8,15 @@ use crate::support;
 
 use std::time::Duration;
 
-use myrlet_protocol::TaskId;
-use myrlet_protocol::{ensure_private_dir, MyrletHome};
-use myrlet_protocol::{ActivityItem, ActivityKind, RunRecord};
-use myrlet_worker::{ActivityCheckpoint, LocalTaskRecord, TaskStore};
-use myrlet_worker_daemon::runtime::WorkerRuntime;
-use myrlet_worker_daemon::WorkerConfig;
+use execution::{ActivityCheckpoint, LocalTaskRecord, TaskStore};
+use protocol::TaskId;
+use protocol::{ensure_private_dir, MyrletHome};
+use protocol::{ActivityItem, ActivityKind, RunRecord};
 use serde_json::json;
 use support::{temp_home, write_config, Report};
 use tokio::sync::watch;
+use worker::runtime::WorkerRuntime;
+use worker::WorkerConfig;
 
 /// The locally observed run window a recovered Task's record carries. The Worker must report
 /// these values, not the time an upload attempt happens to run.
@@ -61,8 +61,8 @@ fn seed_finished_claude_task(
     std::fs::write(dir.join("events.jsonl"), body).expect("events");
     let mut record = LocalTaskRecord::new(
         TaskId::new(task_id),
-        myrlet_protocol::SlotId::new("slot-1"),
-        myrlet_protocol::ExecutorKind::Claude,
+        protocol::SlotId::new("slot-1"),
+        protocol::ExecutorKind::Claude,
         dir,
     );
     record.started_at_ms = Some(OBSERVED_START_MS);
@@ -80,7 +80,7 @@ async fn start_worker(
     hub: &mut support::StubHub,
     home: &MyrletHome,
 ) -> (
-    tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+    tokio::task::JoinHandle<Result<(), worker::RuntimeError>>,
     watch::Sender<bool>,
 ) {
     write_config(home, &support::claude_yaml(&hub.url, 1, "/bin/true"));
@@ -322,13 +322,13 @@ async fn an_individually_oversized_record_becomes_a_placeholder_and_later_items_
     );
     assert!(matches!(
         &placeholder.data,
-        myrlet_protocol::ActivityData::Omitted(data) if data.omitted_bytes > 0
+        protocol::ActivityData::Omitted(data) if data.omitted_bytes > 0
     ));
     assert!(
         items.iter().any(|item| item.seq == 1
             && matches!(
                 &item.data,
-                myrlet_protocol::ActivityData::Message(data) if data.text == "later item"
+                protocol::ActivityData::Message(data) if data.text == "later item"
             )),
         "records after the oversized one are still delivered"
     );
@@ -491,18 +491,18 @@ async fn an_event_larger_than_the_read_chunk_is_omitted_then_finish_converges() 
     );
     assert!(matches!(
         &items[2].data,
-        myrlet_protocol::ActivityData::Message(data)
+        protocol::ActivityData::Message(data)
             if data.text.contains("exceeds the 4 MiB event read limit")
     ));
     assert!(matches!(
         &items[3].data,
-        myrlet_protocol::ActivityData::Message(data) if data.text == "later"
+        protocol::ActivityData::Message(data) if data.text == "later"
     ));
     assert!(matches!(
         &items[4].data,
-        myrlet_protocol::ActivityData::Lifecycle(data)
-            if data.scope == myrlet_protocol::LifecycleScope::Turn
-                && data.phase == myrlet_protocol::LifecyclePhase::End
+        protocol::ActivityData::Lifecycle(data)
+            if data.scope == protocol::LifecycleScope::Turn
+                && data.phase == protocol::LifecyclePhase::End
     ));
     assert!(reports.iter().any(|report| matches!(
         report,

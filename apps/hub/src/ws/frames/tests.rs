@@ -5,17 +5,17 @@ use super::*;
 
 use std::sync::Arc;
 
-use myrlet_protocol::{
+use protocol::{
     CancelState, CancelTaskRequest, ClaimTaskRequest, ExecutorKind, SlotId, TaskCancelledPayload,
     TaskId, WorkerInventory,
 };
-use myrlet_store::HubStore;
 use serde_json::json;
+use store::HubStore;
 use tokio::sync::mpsc;
 
 use crate::config::HubConfig;
 use crate::state::{LiveWorker, CONNECTION_QUEUE};
-use myrlet_protocol::MyrletHome;
+use protocol::MyrletHome;
 
 const WORKER: &str = "wkr_000000000000";
 

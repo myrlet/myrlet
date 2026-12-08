@@ -2,7 +2,7 @@
 
 #![allow(unused_imports)]
 
-use myrlet_protocol::MAX_CONTEXT_BYTES;
+use protocol::MAX_CONTEXT_BYTES;
 use std::time::Duration;
 
 use serde_json::{json, Value};

@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use myrlet_protocol::{ActivityItem, ActivityKind, ActivityStatus};
+use protocol::{ActivityItem, ActivityKind, ActivityStatus};
 
 use super::{message_event, ActivityEvent, ActivityParser, Projected, RunFacts};
 use crate::HarnessKind;
@@ -408,7 +408,7 @@ fn to_item(event: ActivityEvent, seq: u64, seq_by_key: &HashMap<String, u64>) ->
 fn omitted_record_event() -> ActivityEvent {
     let mut event = message_event(
         None,
-        myrlet_protocol::MessageRole::System,
+        protocol::MessageRole::System,
         "[record omitted by Worker: exceeds the 4 MiB event read limit]".to_owned(),
     );
     event.source_type = Some("worker".to_owned());

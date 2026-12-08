@@ -1,7 +1,7 @@
 //! Human output neutralizes untrusted terminal control characters; `--json` keeps them.
 
-use myrlet_cli::output;
-use myrlet_protocol::{ActivityPage, TaskRecord};
+use myrlet::output;
+use protocol::{ActivityPage, TaskRecord};
 use serde_json::json;
 
 /// No Unicode control character survives except the two layout characters we intend.
@@ -118,18 +118,18 @@ fn human_activity_output_neutralizes_untrusted_controls() {
     let decoded: ActivityPage = serde_json::from_slice(&encoded).unwrap();
     assert!(matches!(
         &decoded.items[0].data,
-        myrlet_protocol::ActivityData::Message(data)
+        protocol::ActivityData::Message(data)
             if data.text == "hello\u{1b}[31m\u{7f}"
     ));
     assert!(matches!(
         &decoded.items[1].data,
-        myrlet_protocol::ActivityData::ToolCall(data) if data.name == "Read\u{9b}"
+        protocol::ActivityData::ToolCall(data) if data.name == "Read\u{9b}"
     ));
 }
 
 #[test]
 fn local_reply_prints_the_deliverable_outcome_and_never_implies_confirmation() {
-    use myrlet_protocol::{DeliverableOutcome, LocalCommand, LocalReply, TaskId};
+    use protocol::{DeliverableOutcome, LocalCommand, LocalReply, TaskId};
 
     let command = LocalCommand::Detach {
         task_id: TaskId::new("task_1"),

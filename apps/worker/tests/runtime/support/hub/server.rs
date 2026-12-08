@@ -13,7 +13,7 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::Mutex;
 
-use myrlet_protocol::{ActivityItem, ExecutorKind, ProgressFileDocument, RunRecord, TaskRecord};
+use protocol::{ActivityItem, ExecutorKind, ProgressFileDocument, RunRecord, TaskRecord};
 
 use super::archive::{archive_chunks, archive_finalize, ConfirmedArchive};
 use super::auth::initial_connection;
@@ -382,7 +382,7 @@ pub(super) async fn launch(options: Options) -> StubHub {
             options
                 .initial_result
                 .as_deref()
-                .map(myrlet_protocol::result_sha256),
+                .map(protocol::result_sha256),
         )),
         malformed_result_reply: options.malformed_result_reply,
         archives: Arc::default(),

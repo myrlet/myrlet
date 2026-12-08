@@ -2,7 +2,7 @@
 
 use rusqlite::{params, Connection, Transaction};
 
-use myrlet_protocol::{
+use protocol::{
     CancelTaskRequest, FinishTaskRequest, HubEventEnvelope, TaskId, TaskRecord, TaskStatus,
 };
 

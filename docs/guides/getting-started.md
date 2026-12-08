@@ -30,7 +30,7 @@ The Hub embeds the browser application at compile time, and every command below 
 ```bash
 npm --prefix apps/web ci
 npm --prefix apps/web run build
-cargo build --release -p myrlet-hub -p myrlet-worker-daemon -p myrlet-cli
+cargo build --release -p hub -p worker -p myrlet
 
 export REPO="$PWD"        # absolute repository path; re-export it in every new terminal
 ```

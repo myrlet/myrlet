@@ -1,10 +1,10 @@
 //! Every flat command parses to the intended operation (table-driven).
 
-use myrlet_cli::args::{
+use myrlet::args::{
     parse_args, AuthCommand, Command, CreateCommand, DeleteCommand, ListCommand, ShowCommand,
     TasksCommand, UpdateCommand,
 };
-use myrlet_protocol::LocalCommand;
+use protocol::LocalCommand;
 
 fn parsed(argv: &[&str]) -> Command {
     let args: Vec<String> = argv.iter().map(|arg| arg.to_string()).collect();

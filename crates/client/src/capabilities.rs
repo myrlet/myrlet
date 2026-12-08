@@ -1,6 +1,6 @@
 //! Hub capability list directly over the native client (`authorization.md#capability-list`).
 
-use myrlet_protocol::{
+use protocol::{
     is_capability_name, CapabilityListResponse, CreateCapabilityRequest, CreateCapabilityResponse,
     RemoveCapabilityResponse,
 };

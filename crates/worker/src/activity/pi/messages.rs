@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use myrlet_protocol as p;
+use protocol as p;
 
 use super::super::{
     bounded, error_event, first_string, first_u64, message_event, reasoning_event, string_field,

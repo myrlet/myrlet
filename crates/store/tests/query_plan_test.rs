@@ -5,7 +5,7 @@
 
 use rusqlite::{params, Connection};
 
-use myrlet_store::test_support::in_memory_connection;
+use store::test_support::in_memory_connection;
 
 const T0: i64 = 1_764_070_000_000;
 const TERMINAL_RETENTION_MS: i64 = 24 * 60 * 60 * 1_000;
@@ -52,7 +52,7 @@ fn plan_text(plan: Vec<String>) -> String {
 fn the_global_task_list_uses_the_created_index_and_never_sorts() {
     let conn = in_memory_connection().unwrap();
     seed_tasks(&conn, 200);
-    let plan = plan_text(myrlet_store::reads::explain_global_task_list(&conn).unwrap());
+    let plan = plan_text(store::reads::explain_global_task_list(&conn).unwrap());
     assert!(plan.contains("idx_tasks_created"), "{plan}");
     assert!(
         !plan.contains("USE TEMP B-TREE FOR ORDER BY"),
@@ -64,7 +64,7 @@ fn the_global_task_list_uses_the_created_index_and_never_sorts() {
 fn the_snapshot_task_page_uses_the_created_index_and_never_sorts() {
     let conn = in_memory_connection().unwrap();
     seed_tasks(&conn, 200);
-    let plan = plan_text(myrlet_store::task_row::explain_all_task_rows(&conn).unwrap());
+    let plan = plan_text(store::task_row::explain_all_task_rows(&conn).unwrap());
     assert!(plan.contains("idx_tasks_created"), "{plan}");
     assert!(
         !plan.contains("USE TEMP B-TREE FOR ORDER BY"),
@@ -76,14 +76,14 @@ fn the_snapshot_task_page_uses_the_created_index_and_never_sorts() {
 fn the_archival_sweep_uses_the_partial_terminal_index() {
     let conn = in_memory_connection().unwrap();
     seed_tasks(&conn, 200);
-    let plan = plan_text(myrlet_store::tasks::explain_archive_sweep(&conn).unwrap());
+    let plan = plan_text(store::tasks::explain_archive_sweep(&conn).unwrap());
     assert!(plan.contains("idx_tasks_archive_sweep"), "{plan}");
 }
 
 #[test]
 fn the_idempotency_prune_uses_the_created_index() {
     let conn = in_memory_connection().unwrap();
-    let plan = plan_text(myrlet_store::idempotency::explain_prune_idempotency_keys(&conn).unwrap());
+    let plan = plan_text(store::idempotency::explain_prune_idempotency_keys(&conn).unwrap());
     assert!(plan.contains("idx_idempotency_keys_created"), "{plan}");
 }
 
@@ -92,14 +92,14 @@ fn the_abandoned_artifact_prune_uses_the_partial_receiving_index() {
     let conn = in_memory_connection().unwrap();
     seed_tasks(&conn, 1);
     seed_receiving_artifacts(&conn, 20);
-    let plan = plan_text(myrlet_store::deliverable::explain_prune_artifacts(&conn).unwrap());
+    let plan = plan_text(store::deliverable::explain_prune_artifacts(&conn).unwrap());
     assert!(plan.contains("idx_task_artifacts_receiving"), "{plan}");
 }
 
 #[test]
 fn the_latest_worker_metric_lookup_seeks_the_latest_index() {
     let conn = in_memory_connection().unwrap();
-    let plan = plan_text(myrlet_store::metrics::explain_latest_sample(&conn).unwrap());
+    let plan = plan_text(store::metrics::explain_latest_sample(&conn).unwrap());
     assert!(plan.contains("idx_worker_metric_samples_latest"), "{plan}");
     assert!(plan.contains("SEARCH"), "{plan}");
     assert!(!plan.contains("SCAN worker_metric_samples"), "{plan}");

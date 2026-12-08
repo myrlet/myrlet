@@ -88,7 +88,7 @@ pub(super) fn take_target(scanner: &mut Scanner, missing: &str) -> Result<String
 
 /// Validate a canonical Worker ID (``wkr_`` + 12 Crockford Base32 characters).
 pub(super) fn worker_id(raw: &str) -> Result<String, CliError> {
-    let id = myrlet_protocol::WorkerId::new(raw);
+    let id = protocol::WorkerId::new(raw);
     if !id.is_canonical() {
         return Err(usage(format!(
             "a Worker ID must be wkr_ + 12 Crockford Base32 characters, got {raw:?}"
@@ -99,7 +99,7 @@ pub(super) fn worker_id(raw: &str) -> Result<String, CliError> {
 
 /// Validate a Space ID with the protocol rule.
 pub(super) fn space_id(raw: &str) -> Result<String, CliError> {
-    if !myrlet_protocol::is_space_id(raw) {
+    if !protocol::is_space_id(raw) {
         return Err(usage(format!(
             "a Space ID must be an ASCII token of at most 64 characters, got {raw:?}"
         )));
@@ -109,7 +109,7 @@ pub(super) fn space_id(raw: &str) -> Result<String, CliError> {
 
 /// Validate a Prompt ID and return its canonical form.
 pub(super) fn prompt_id(raw: &str) -> Result<String, CliError> {
-    myrlet_protocol::PromptScope::parse(raw)
+    protocol::PromptScope::parse(raw)
         .map(|scope| scope.id())
         .ok_or_else(|| {
             usage(format!(
@@ -120,7 +120,7 @@ pub(super) fn prompt_id(raw: &str) -> Result<String, CliError> {
 
 /// Validate a capability name with the protocol rule.
 pub(super) fn capability_name(raw: &str) -> Result<String, CliError> {
-    if !myrlet_protocol::is_capability_name(raw) {
+    if !protocol::is_capability_name(raw) {
         return Err(usage(format!(
             "a capability name must match [a-z0-9][a-z0-9-]* (at most 32 characters), got {raw:?}"
         )));

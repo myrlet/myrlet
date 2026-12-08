@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use rusqlite::Connection;
 
-use myrlet_protocol::{
+use protocol::{
     TaskBundleImportRequest, TaskBundleImportResponse, TaskId, TaskStatus, MAX_TREE_DEPTH,
 };
 

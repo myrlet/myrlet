@@ -355,8 +355,8 @@ async fn an_unaffected_stream_keeps_receiving_while_another_is_revoked() {
         let request_id = issued.1["requestId"].as_str().unwrap().to_string();
         hub.store()
             .run_local_admin(
-                myrlet_protocol::LocalAdminCommand::DeviceRequestApprove { request_id },
-                myrlet_hub::state::now_ms(),
+                protocol::LocalAdminCommand::DeviceRequestApprove { request_id },
+                hub::state::now_ms(),
             )
             .await
             .unwrap();

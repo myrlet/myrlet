@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use myrlet_protocol::WorkerMetricsReportRequest;
+use protocol::WorkerMetricsReportRequest;
 
 use super::RuntimeCore;
 use crate::metrics::{

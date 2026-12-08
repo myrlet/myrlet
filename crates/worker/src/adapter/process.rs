@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use myrlet_protocol::CancelState;
-use myrlet_protocol::ExecutionRef;
+use protocol::CancelState;
+use protocol::ExecutionRef;
 use tokio::sync::mpsc::Sender;
 
 use super::runner::ProcessRunner;

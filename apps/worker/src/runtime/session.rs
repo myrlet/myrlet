@@ -12,20 +12,20 @@ use std::future::Future;
 use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
-use myrlet_protocol::HubHeartbeatAckPayload;
-use myrlet_protocol::HubWakeupPayload;
-use myrlet_protocol::HubWelcomePayload;
-use myrlet_protocol::SlotId;
-use myrlet_protocol::TaskCancelPayload;
-use myrlet_protocol::TaskCancelledAckPayload;
-use myrlet_protocol::TaskControlPayload;
-use myrlet_protocol::WorkerByePayload;
-use myrlet_protocol::WorkerHeartbeatPayload;
-use myrlet_protocol::WorkerHelloPayload;
-use myrlet_protocol::WorkerInventory;
-use myrlet_protocol::WorkerWireEnvelope;
-use myrlet_protocol::WorkerWireKind;
-use myrlet_protocol::WORKER_PROTOCOL_VERSION;
+use protocol::HubHeartbeatAckPayload;
+use protocol::HubWakeupPayload;
+use protocol::HubWelcomePayload;
+use protocol::SlotId;
+use protocol::TaskCancelPayload;
+use protocol::TaskCancelledAckPayload;
+use protocol::TaskControlPayload;
+use protocol::WorkerByePayload;
+use protocol::WorkerHeartbeatPayload;
+use protocol::WorkerHelloPayload;
+use protocol::WorkerInventory;
+use protocol::WorkerWireEnvelope;
+use protocol::WorkerWireKind;
+use protocol::WORKER_PROTOCOL_VERSION;
 use serde::Serialize;
 use serde_json::Value;
 use std::sync::Arc;
@@ -95,7 +95,7 @@ impl RuntimeCore {
                 self.shutting_down.store(true, std::sync::atomic::Ordering::SeqCst);
                 return Ok(Outcome::Shutdown);
             }
-            result = tokio::time::timeout(Duration::from_millis(myrlet_protocol::LEASE_TTL_MS), handshake) => {
+            result = tokio::time::timeout(Duration::from_millis(protocol::LEASE_TTL_MS), handshake) => {
                 match result {
                     Ok(result) => result?,
                     Err(_) => {

@@ -18,4 +18,4 @@ pub use tls::{build_http_client, build_tls_config, hub_ws_url, TlsError};
 pub use wss::WssError;
 
 /// Wall-clock milliseconds since the Unix epoch, shared with the Hub binary.
-pub use myrlet_protocol::now_ms;
+pub use protocol::now_ms;

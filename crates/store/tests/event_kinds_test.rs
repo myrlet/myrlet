@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use myrlet_store::events::EMITTED_EVENT_KINDS;
+use store::events::EMITTED_EVENT_KINDS;
 
 fn fixture_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

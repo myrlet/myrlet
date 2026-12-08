@@ -3,7 +3,7 @@
 use rusqlite::{params, Connection, Transaction};
 use serde_json::Value;
 
-use myrlet_protocol::HubEventEnvelope;
+use protocol::HubEventEnvelope;
 
 use crate::error::StoreError;
 

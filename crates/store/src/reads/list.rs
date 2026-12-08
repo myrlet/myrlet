@@ -2,7 +2,7 @@
 
 use rusqlite::Connection;
 
-use myrlet_protocol::{TaskCursor, TaskListQuery};
+use protocol::{TaskCursor, TaskListQuery};
 
 use crate::error::StoreError;
 use crate::task_row::{task_row, TaskRow, TASK_COLUMNS};

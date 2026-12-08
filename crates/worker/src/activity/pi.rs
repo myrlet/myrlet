@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value};
 
-use myrlet_protocol as p;
+use protocol as p;
 
 use super::{lifecycle_event, string_field, u64_field, ActivityEvent, Projected, RunFacts, Usage};
 

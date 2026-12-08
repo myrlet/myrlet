@@ -1,9 +1,9 @@
 //! Fail-closed coverage for `MYRLET_HOME` resolution and managed-path checks.
 
-use myrlet_protocol::{
+use protocol::{
     ensure_private_dir, verify_private_file, verify_sqlite_sidecars, write_private_file_atomic,
 };
-use myrlet_protocol::{MyrletHome, PathError, TaskId};
+use protocol::{MyrletHome, PathError, TaskId};
 use std::fs;
 use std::path::Path;
 

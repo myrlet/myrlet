@@ -3,11 +3,11 @@
 
 use std::path::Path;
 
-use myrlet_protocol::{load_worker_credentials, CredentialsError as LoadError};
-use myrlet_protocol::{write_private_file_atomic, PathError};
-use myrlet_protocol::{ErrorResponse, PairWorkerRequest, WorkerId};
+use protocol::{load_worker_credentials, CredentialsError as LoadError};
+use protocol::{write_private_file_atomic, PathError};
+use protocol::{ErrorResponse, PairWorkerRequest, WorkerId};
 
-pub use myrlet_protocol::WorkerCredentials;
+pub use protocol::WorkerCredentials;
 
 /// Failure to load, store, or redeem a Worker credential.
 #[derive(Debug, thiserror::Error)]

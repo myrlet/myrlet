@@ -9,7 +9,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use serde_json::{json, Value};
 
-use myrlet_protocol::{
+use protocol::{
     ActivityUploadReceipt, ActivityUploadRequest, FinishReceipt, FinishReportRequest,
     ProgressReceipt, ProgressReportRequest, ResultReceipt, ResultReportRequest, SlotId, TaskId,
     TaskStatus, WorkerResultView,
@@ -164,7 +164,7 @@ pub(super) async fn result(
         return stale_write();
     }
     let text = body.text.clone().flatten();
-    let digest = text.as_deref().map(myrlet_protocol::result_sha256);
+    let digest = text.as_deref().map(protocol::result_sha256);
     let duplicate = {
         let mut stored = state.result_sha.lock().unwrap();
         let duplicate = *stored == digest;
@@ -246,11 +246,11 @@ pub(super) async fn task_read(
         stub_task(
             &TaskId::new(&task_id),
             &SlotId::new("slot-1"),
-            myrlet_protocol::ExecutorKind::Process,
+            protocol::ExecutorKind::Process,
         )
     });
     task.archived_at_ms = archived_at_ms;
-    let response = myrlet_protocol::TaskReadResponse::Full {
+    let response = protocol::TaskReadResponse::Full {
         task,
         related: Vec::new(),
         related_truncated: false,
@@ -264,14 +264,14 @@ pub(super) async fn task_read(
 pub(super) fn stub_task(
     task_id: &TaskId,
     slot_id: &SlotId,
-    executor_kind: myrlet_protocol::ExecutorKind,
-) -> myrlet_protocol::TaskRecord {
-    let definition: myrlet_protocol::TaskDefinition = serde_json::from_value(json!({
+    executor_kind: protocol::ExecutorKind,
+) -> protocol::TaskRecord {
+    let definition: protocol::TaskDefinition = serde_json::from_value(json!({
         "title": "Stub task",
         "prompt": "Write progress, then stop.",
     }))
     .expect("task definition");
-    myrlet_protocol::TaskRecord {
+    protocol::TaskRecord {
         id: task_id.clone(),
         root_task_id: task_id.clone(),
         depth: 1,
@@ -284,7 +284,7 @@ pub(super) fn stub_task(
         finished_at_ms: None,
         task: definition,
         blocked_by: Vec::new(),
-        claimed_worker_id: Some(myrlet_protocol::WorkerId::new(crate::support::WORKER_ID)),
+        claimed_worker_id: Some(protocol::WorkerId::new(crate::support::WORKER_ID)),
         slot_id: Some(slot_id.clone()),
         executor_kind: Some(executor_kind),
         claimed_at_ms: Some(2),

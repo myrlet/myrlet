@@ -1,7 +1,7 @@
 //! Scoped Prompt management: `list prompts`, `show`, `update`, and `delete`.
 
 use crate::support::*;
-use myrlet_protocol::DEFAULT_HUB_PROMPT;
+use protocol::DEFAULT_HUB_PROMPT;
 
 #[tokio::test]
 async fn prompt_crud_sends_the_canonical_routes_and_bodies() {

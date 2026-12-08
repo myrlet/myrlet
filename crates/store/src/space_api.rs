@@ -3,7 +3,7 @@
 //! Validation happens in [`crate::space`], so a direct call cannot bypass the
 //! request rules the HTTP layer relies on.
 
-use myrlet_protocol::{
+use protocol::{
     CreateSpaceRequest, DeleteSpaceResponse, HubEventEnvelope, Space, SpaceId, SpaceListResponse,
     UpdateSpaceRequest,
 };

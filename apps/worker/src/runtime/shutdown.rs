@@ -12,7 +12,7 @@
 
 use std::time::Duration;
 
-use myrlet_worker::CANCEL_ACK_BOUND;
+use execution::CANCEL_ACK_BOUND;
 use tokio::time::Instant;
 
 /// The single absolute drain deadline for one shutdown.

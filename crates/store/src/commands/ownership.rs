@@ -2,7 +2,7 @@
 
 use rusqlite::{params, Connection};
 
-use myrlet_protocol::{TaskId, TaskOwnerChangedPayload, TaskRecord, WorkerId};
+use protocol::{TaskId, TaskOwnerChangedPayload, TaskRecord, WorkerId};
 
 use crate::access::{authenticated_coordinator, CoordinationCredential};
 use crate::error::StoreError;

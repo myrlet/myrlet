@@ -6,7 +6,7 @@
 pub(crate) use std::collections::HashSet;
 pub(crate) use std::sync::Arc;
 
-pub(crate) use myrlet_protocol::{
+pub(crate) use protocol::{
     ActivityData, ActivityItem, ActivityKind, ActivityStatus, ActivityUploadRequest,
     CancelTaskRequest, ClaimTaskRequest, FinishReportRequest, FinishTaskRequest, MessageData,
     MessageRole, PairWorkerRequest, PendingTaskUpdate, PermissionTier, ProgressReportRequest,
@@ -14,12 +14,12 @@ pub(crate) use myrlet_protocol::{
     TaskId, TaskOwnerChangedPayload, TaskRecord, TaskStatus, TaskTreeDirection, ToolCallData,
     Usage, WorkerId, WorkerInventory,
 };
-pub(crate) use myrlet_store::access::CoordinationCredential;
-pub(crate) use myrlet_store::{HubStore, StoreError};
+pub(crate) use store::access::CoordinationCredential;
+pub(crate) use store::{HubStore, StoreError};
 
 /// A no-filter list query bounded to `limit` summaries.
-pub(crate) fn list_limit(limit: usize) -> myrlet_protocol::TaskListQuery {
-    myrlet_protocol::TaskListQuery {
+pub(crate) fn list_limit(limit: usize) -> protocol::TaskListQuery {
+    protocol::TaskListQuery {
         limit: Some(limit),
         ..Default::default()
     }
@@ -97,7 +97,7 @@ pub(crate) async fn enrolled_capabilities(
     capabilities: &[&str],
 ) -> (WorkerId, String) {
     for name in capabilities {
-        let request: myrlet_protocol::CreateCapabilityRequest = serde_json::from_value(
+        let request: protocol::CreateCapabilityRequest = serde_json::from_value(
             serde_json::json!({ "name": name, "description": "test capability" }),
         )
         .unwrap();
@@ -152,7 +152,7 @@ pub(crate) async fn promote(store: &HubStore, worker_id: WorkerId) {
     store
         .update_worker_attributes(
             worker_id,
-            myrlet_protocol::WorkerUpdateRequest {
+            protocol::WorkerUpdateRequest {
                 permission_tier: Some(PermissionTier::Owner),
                 ..Default::default()
             },

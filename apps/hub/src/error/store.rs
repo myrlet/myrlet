@@ -5,7 +5,7 @@
 //! cause is logged rather than echoed.
 
 use axum::http::StatusCode;
-use myrlet_store::StoreError;
+use store::StoreError;
 
 use super::{truncate_message, ApiError, INTERNAL, UNAUTHORIZED};
 

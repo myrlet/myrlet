@@ -40,7 +40,7 @@ async fn owner_cli_downloads_confirmed_artifacts_after_the_worker_disconnects() 
     let (hub_bin, worker_bin, cli_bin) = binaries();
     let directory = tempfile::tempdir().expect("temp dir");
     let home = directory.path().join("home");
-    myrlet_protocol::ensure_private_dir(&home).expect("create home");
+    protocol::ensure_private_dir(&home).expect("create home");
     let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
     let owner = cli(&cli_bin, &home, &hub_url);
     register_capability(&owner, "shell");
@@ -67,7 +67,7 @@ printf 'artifact\000bytes\377\n' > '{binary}'
         empty = empty_file.display(),
     );
     let script_path = write_script(directory.path(), "deliver.sh", &script);
-    myrlet_protocol::write_private_file_atomic(
+    protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
         deliver_yaml(&hub_url, &script_path).as_bytes(),
     )
@@ -119,12 +119,9 @@ printf 'artifact\000bytes\377\n' > '{binary}'
         .to_owned();
     let empty_id = empty["id"].as_str().expect("empty Artifact ID").to_owned();
     assert_eq!(binary["sizeBytes"], json!(PAYLOAD.len() as u64));
-    assert_eq!(
-        binary["sha256"],
-        json!(myrlet_protocol::sha256_hex(PAYLOAD))
-    );
+    assert_eq!(binary["sha256"], json!(protocol::sha256_hex(PAYLOAD)));
     assert_eq!(empty["sizeBytes"], json!(0));
-    assert_eq!(empty["sha256"], json!(myrlet_protocol::sha256_hex(b"")));
+    assert_eq!(empty["sha256"], json!(protocol::sha256_hex(b"")));
 
     // Promote the producing Worker so its own credential is an Owner credential; the
     // credential outlives the process.
@@ -168,10 +165,7 @@ printf 'artifact\000bytes\377\n' > '{binary}'
     assert_eq!(receipt["artifactId"], json!(binary_id));
     assert_eq!(receipt["output"], json!(binary_output.to_str().unwrap()));
     assert_eq!(receipt["sizeBytes"], json!(PAYLOAD.len() as u64));
-    assert_eq!(
-        receipt["sha256"],
-        json!(myrlet_protocol::sha256_hex(PAYLOAD))
-    );
+    assert_eq!(receipt["sha256"], json!(protocol::sha256_hex(PAYLOAD)));
     assert_eq!(
         std::fs::read(&binary_output).expect("downloaded bytes"),
         PAYLOAD
@@ -188,7 +182,7 @@ printf 'artifact\000bytes\377\n' > '{binary}'
         empty_output.to_str().unwrap(),
     ]);
     assert_eq!(receipt["sizeBytes"], json!(0));
-    assert_eq!(receipt["sha256"], json!(myrlet_protocol::sha256_hex(b"")));
+    assert_eq!(receipt["sha256"], json!(protocol::sha256_hex(b"")));
     assert_eq!(
         std::fs::read(&empty_output).expect("downloaded empty bytes"),
         Vec::<u8>::new()
@@ -244,10 +238,9 @@ printf 'artifact\000bytes\377\n' > '{binary}'
     // The same bytes are retrievable with the producing Worker's Owner-tier credential,
     // through the normal CLI credential lookup and without an Admin token.
     let owner_home = directory.path().join("owner-home");
-    myrlet_protocol::ensure_private_dir(&owner_home).expect("create owner home");
-    myrlet_protocol::ensure_private_dir(&owner_home.join("worker"))
-        .expect("create owner worker dir");
-    myrlet_protocol::write_private_file_atomic(
+    protocol::ensure_private_dir(&owner_home).expect("create owner home");
+    protocol::ensure_private_dir(&owner_home.join("worker")).expect("create owner worker dir");
+    protocol::write_private_file_atomic(
         &owner_home.join("worker/credentials.json"),
         &std::fs::read(home.join("worker/credentials.json")).expect("worker credential"),
     )

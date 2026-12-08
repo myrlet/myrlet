@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 
-use myrlet_protocol::{ExecutorKind, MyrletHome, WorkerId};
-use myrlet_worker_daemon::credentials::{save_credentials, WorkerCredentials};
-use myrlet_worker_daemon::runtime::WorkerRuntime;
-use myrlet_worker_daemon::WorkerConfig;
+use protocol::{ExecutorKind, MyrletHome, WorkerId};
+use worker::credentials::{save_credentials, WorkerCredentials};
+use worker::runtime::WorkerRuntime;
+use worker::WorkerConfig;
 
 use crate::support::{temp_home, write_config, CREDENTIAL, WORKER_ID};
 
@@ -18,7 +18,7 @@ pub struct Running {
     _directory: tempfile::TempDir,
     pub home: MyrletHome,
     shutdown: watch::Sender<bool>,
-    worker: tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+    worker: tokio::task::JoinHandle<Result<(), worker::RuntimeError>>,
 }
 
 impl Running {
@@ -40,7 +40,7 @@ pub fn boot_with_adapter(
     hub: &super::StubHub,
     yaml: &str,
     kind: ExecutorKind,
-    adapter: Arc<dyn myrlet_worker::ExecutorAdapter>,
+    adapter: Arc<dyn execution::ExecutorAdapter>,
 ) -> Running {
     assert!(!hub.url.is_empty(), "the stub Hub has a URL");
     let (directory, home) = temp_home();
@@ -52,7 +52,7 @@ pub fn boot_in(
     directory: tempfile::TempDir,
     home: MyrletHome,
     yaml: &str,
-    adapter: Option<(ExecutorKind, Arc<dyn myrlet_worker::ExecutorAdapter>)>,
+    adapter: Option<(ExecutorKind, Arc<dyn execution::ExecutorAdapter>)>,
 ) -> Running {
     write_config(&home, yaml);
     save_credentials(&home.worker_credentials(), &credentials()).expect("credentials");
@@ -82,7 +82,7 @@ const SHUTDOWN_BOUND: Duration = Duration::from_secs(35);
 /// must return `Ok`. Tests that own a live Harness therefore wait out the configured drain
 /// instead of detaching the runtime.
 pub async fn stop_worker(
-    worker: tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+    worker: tokio::task::JoinHandle<Result<(), worker::RuntimeError>>,
     shutdown: tokio::sync::watch::Sender<bool>,
 ) {
     shutdown.send(true).expect("signal shutdown");

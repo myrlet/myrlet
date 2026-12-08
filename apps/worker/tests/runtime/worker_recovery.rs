@@ -7,15 +7,15 @@ use crate::support;
 
 use std::time::Duration;
 
-use myrlet_protocol::ensure_private_dir;
-use myrlet_protocol::ActivityKind;
-use myrlet_protocol::{SlotId, TaskId};
-use myrlet_worker::RunFacts;
-use myrlet_worker::{ActivityCheckpoint, LocalTaskRecord, PendingCorrelation, TaskStore};
-use myrlet_worker_daemon::runtime::WorkerRuntime;
-use myrlet_worker_daemon::WorkerConfig;
+use execution::RunFacts;
+use execution::{ActivityCheckpoint, LocalTaskRecord, PendingCorrelation, TaskStore};
+use protocol::ensure_private_dir;
+use protocol::ActivityKind;
+use protocol::{SlotId, TaskId};
 use support::{temp_home, write_config, write_script, Report};
 use tokio::sync::watch;
+use worker::runtime::WorkerRuntime;
+use worker::WorkerConfig;
 
 /// Rotate the live token, then wait for the Worker to reconnect and welcome it with the
 /// new token. The old token is now `409 StaleWrite`.
@@ -189,7 +189,7 @@ async fn an_ambiguous_timed_out_result_write_replays_without_dropping_the_sessio
     hub.send_frame(support::wakeup_frame("task_result"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
 
-    myrlet_protocol::ensure_private_dir(result.parent().unwrap()).unwrap();
+    protocol::ensure_private_dir(result.parent().unwrap()).unwrap();
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -247,8 +247,8 @@ const REST_OF_STREAM: &str = concat!(
     "\n",
 );
 /// The lifecycle status of a typed Activity item, for compact test assertions.
-fn status_label(item: &myrlet_protocol::ActivityItem) -> String {
-    use myrlet_protocol::ActivityData;
+fn status_label(item: &protocol::ActivityItem) -> String {
+    use protocol::ActivityData;
     let status = match &item.data {
         ActivityData::Message(data) => Some(data.status),
         ActivityData::Reasoning(data) => Some(data.status),
@@ -278,8 +278,8 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         &support::claude_yaml(&hub.url, 1, &program.display().to_string()),
     );
     let events_dir = home.worker_tasks_dir().join("task_restart");
-    myrlet_protocol::ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
-    myrlet_protocol::ensure_private_dir(&events_dir).expect("task dir");
+    protocol::ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
+    protocol::ensure_private_dir(&events_dir).expect("task dir");
 
     // The previous process accepted the init and the start of `t1`, and then stopped.
     let accepted = concat!(
@@ -292,7 +292,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
     let mut record = LocalTaskRecord::new(
         TaskId::new("task_restart"),
         SlotId::new("slot-1"),
-        myrlet_protocol::ExecutorKind::Claude,
+        protocol::ExecutorKind::Claude,
         events_dir.clone(),
     );
     record.execution_ref = None;
@@ -397,7 +397,7 @@ async fn restart_recovery_keeps_a_record_without_an_execution_reference_occupied
     let record = LocalTaskRecord::new(
         TaskId::new("task_unproven"),
         SlotId::new("slot-1"),
-        myrlet_protocol::ExecutorKind::Process,
+        protocol::ExecutorKind::Process,
         events_dir,
     );
     // Registered before `submit`, with neither an execution reference nor a start failure or
@@ -473,7 +473,7 @@ async fn restart_recovery_does_not_upload_activity_for_a_failed_submission() {
     let mut record = LocalTaskRecord::new(
         TaskId::new("task_failed_submit"),
         SlotId::new("slot-1"),
-        myrlet_protocol::ExecutorKind::Claude,
+        protocol::ExecutorKind::Claude,
         task_dir,
     );
     // Exactly the state `record_start_failure` persists: registration stands, the start
@@ -523,7 +523,7 @@ async fn restart_recovery_does_not_upload_activity_for_an_unproven_execution() {
     let record = LocalTaskRecord::new(
         TaskId::new("task_unproven_activity"),
         SlotId::new("slot-1"),
-        myrlet_protocol::ExecutorKind::Claude,
+        protocol::ExecutorKind::Claude,
         task_dir,
     );
     TaskStore::open(home.worker_tasks_dir())

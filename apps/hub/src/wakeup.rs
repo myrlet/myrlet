@@ -25,10 +25,10 @@ use tokio::task::JoinHandle;
 
 use crate::state::{now_ms, HubState};
 use crate::ws::build_hub_frame;
-use myrlet_protocol::{
+use protocol::{
     HubWakeupPayload, SnapshotWorker, TaskCursor, TaskDefinition, TaskId, WorkerId, WorkerWireKind,
 };
-use myrlet_store::StoreError;
+use store::StoreError;
 
 const WAKEUP_SCAN_LIMIT: usize = 100;
 const WAKEUP_INTERVAL: Duration = Duration::from_secs(1);
@@ -311,15 +311,15 @@ fn can_run(worker: &SnapshotWorker, definition: &TaskDefinition) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myrlet_protocol::{ExecutorKind, PermissionTier, WorkerApprovalStatus, WorkerInventory};
-    use myrlet_store::HubStore;
+    use protocol::{ExecutorKind, PermissionTier, WorkerApprovalStatus, WorkerInventory};
     use std::sync::Arc;
+    use store::HubStore;
 
     fn test_state() -> (tempfile::TempDir, HubState) {
         let home = tempfile::tempdir().unwrap();
         let config = crate::config::HubConfig {
             bind_addr: "127.0.0.1:0".parse().unwrap(),
-            home: myrlet_protocol::MyrletHome::resolve(Some(home.path())).unwrap(),
+            home: protocol::MyrletHome::resolve(Some(home.path())).unwrap(),
             shutdown_timeout_ms: 1_000,
             ui_enabled: false,
         };

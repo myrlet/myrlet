@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use axum::extract::ws::Message;
-use myrlet_protocol::{TaskCancelPayload, WorkerId, WorkerWireKind};
+use protocol::{TaskCancelPayload, WorkerId, WorkerWireKind};
 use tokio::sync::mpsc;
 
 use crate::state::{now_ms, HubState, Outbound};
@@ -27,7 +27,7 @@ const SESSION_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 #[derive(Debug, thiserror::Error)]
 pub(super) enum ReplayError {
     #[error("pending cancellations could not be read: {0}")]
-    Store(#[from] myrlet_store::StoreError),
+    Store(#[from] store::StoreError),
     #[error("cancel replay socket write failed: {0}")]
     Socket(#[from] axum::Error),
     #[error("cancel replay exceeded its write bound")]
@@ -105,7 +105,7 @@ pub(super) async fn replay_cancels<S>(
     worker_id: &WorkerId,
     connection_id: &str,
     rx: &mpsc::Receiver<Outbound>,
-    retained_task_ids: Vec<myrlet_protocol::TaskId>,
+    retained_task_ids: Vec<protocol::TaskId>,
     socket: &mut S,
 ) -> Result<ReplayOutcome, ReplayError>
 where
@@ -129,7 +129,7 @@ async fn replay_cancels_within<S>(
     worker_id: &WorkerId,
     connection_id: &str,
     rx: &mpsc::Receiver<Outbound>,
-    retained_task_ids: Vec<myrlet_protocol::TaskId>,
+    retained_task_ids: Vec<protocol::TaskId>,
     socket: &mut S,
     limit: Duration,
 ) -> Result<ReplayOutcome, ReplayError>
@@ -180,8 +180,8 @@ mod replay_tests {
     use std::time::{Duration, Instant};
 
     use futures::Sink;
-    use myrlet_protocol::{MyrletHome, TaskId, WorkerId};
-    use myrlet_store::HubStore;
+    use protocol::{MyrletHome, TaskId, WorkerId};
+    use store::HubStore;
     use tokio::sync::mpsc;
 
     use super::*;

@@ -2,7 +2,7 @@
 
 use std::io::{self, Write};
 
-use myrlet_protocol::{
+use protocol::{
     ActivityItem, ActivityPage, RelatedTaskSummary, TaskBundleImportResponse, TaskEligibility,
     TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeResponse, TriggerTaskResponse,
 };
@@ -335,7 +335,7 @@ pub fn task_activity<W: Write>(out: &mut W, page: &ActivityPage) -> io::Result<(
 }
 
 fn activity_item<W: Write>(out: &mut W, item: &ActivityItem) -> io::Result<()> {
-    use myrlet_protocol::ActivityData;
+    use protocol::ActivityData;
     let seq = item.seq;
     let error = |value: Option<bool>| match value {
         Some(true) => "true".to_owned(),

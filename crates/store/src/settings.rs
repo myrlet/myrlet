@@ -2,7 +2,7 @@
 
 use rusqlite::{params, Connection, Transaction};
 
-use myrlet_protocol::{HubEventEnvelope, SecurityTrustSettings, UpdateSecurityTrustRequest};
+use protocol::{HubEventEnvelope, SecurityTrustSettings, UpdateSecurityTrustRequest};
 
 use crate::error::StoreError;
 use crate::events::insert_event;

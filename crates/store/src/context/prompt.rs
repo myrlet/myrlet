@@ -2,7 +2,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-use myrlet_protocol::{
+use protocol::{
     is_default_prompt, validate_prompt_text, DeletePromptResponse, Prompt, PromptListResponse,
     PromptScope, PromptSummary, PutPromptRequest, DEFAULT_HUB_PROMPT,
 };
@@ -100,7 +100,7 @@ pub fn delete_prompt(conn: &mut Connection, id: &str) -> Result<DeletePromptResp
 /// Delete the Space Prompt belonging to a Space that is being removed.
 pub(crate) fn remove_space_prompt(
     tx: &rusqlite::Transaction<'_>,
-    id: &myrlet_protocol::SpaceId,
+    id: &protocol::SpaceId,
 ) -> Result<(), StoreError> {
     let prompt_id = PromptScope::Space(id.clone()).id();
     tx.execute("DELETE FROM prompts WHERE id = ?1", params![prompt_id])?;

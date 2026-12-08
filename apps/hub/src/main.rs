@@ -2,7 +2,7 @@
 
 use std::process::ExitCode;
 
-use myrlet_hub::{serve, HubConfig};
+use hub::{serve, HubConfig};
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]

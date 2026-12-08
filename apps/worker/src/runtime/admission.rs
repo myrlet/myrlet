@@ -13,11 +13,11 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use myrlet_protocol::{ExecutorKind, TaskDefinition, TaskId};
-use myrlet_worker::{
+use execution::{
     build_startup_prompt, ActivityCheckpoint, ActivityTailer, ExecutorAdapter, HarnessKind,
     SubmitRequest,
 };
+use protocol::{ExecutorKind, TaskDefinition, TaskId};
 
 use super::activity::ActivityTracker;
 use super::blocking;

@@ -1,5 +1,5 @@
 # Keep the build context to what
-# `cargo build --release --locked -p myrlet-hub -p myrlet-worker-daemon -p myrlet-cli`
+# `cargo build --release --locked -p hub -p worker -p myrlet`
 # needs — `Cargo.toml`, `Cargo.lock`, `crates/`, and `apps/` — plus `docker/` for
 # the all-in-one entrypoint. `apps/web/` stays included: the `web-builder` stage
 # compiles the built-in UI from source.

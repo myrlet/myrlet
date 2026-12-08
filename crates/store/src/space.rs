@@ -6,7 +6,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-use myrlet_protocol::{
+use protocol::{
     CreateSpaceRequest, DeleteSpaceResponse, HubEventEnvelope, Space, SpaceChangedPayload, SpaceId,
     SpaceListResponse, SpaceValidationError, TaskDefinition, UpdateSpaceRequest,
 };

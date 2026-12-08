@@ -68,7 +68,7 @@ fn count_statements<T>(
     Ok((result?, counter.load(Ordering::Relaxed)))
 }
 
-fn definition(title: &str) -> myrlet_protocol::TaskDefinition {
+fn definition(title: &str) -> protocol::TaskDefinition {
     serde_json::from_value(serde_json::json!({ "title": title, "prompt": "p" })).unwrap()
 }
 
@@ -181,7 +181,7 @@ fn queued_scan_pages_every_task_once_in_keyset_order() {
     assert_eq!(seen, sorted, "the scan preserves keyset order");
 }
 
-fn inventory(capabilities: &[&str]) -> myrlet_protocol::WorkerInventory {
+fn inventory(capabilities: &[&str]) -> protocol::WorkerInventory {
     serde_json::from_value(serde_json::json!({
         "slots": 1,
         "capabilities": capabilities,

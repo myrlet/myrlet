@@ -2,12 +2,12 @@
 //! Worker's current revocation and tier with the write it guards, so a request authorized
 //! before a revoke, rotate, or demotion cannot commit afterwards.
 
-use myrlet_protocol::{
+use protocol::{
     ActivityItem, ActivityUploadRequest, FinishReportRequest, PermissionTier,
     ProgressReportRequest, ResultReportRequest, TaskCancelledPayload, TaskDefinition, TaskId,
     WorkerUpdateRequest,
 };
-use myrlet_store::{HubStore, StoreError};
+use store::{HubStore, StoreError};
 
 use super::helpers::{
     approve, claim, connect, definition, inventory, list_capability, pair, set_policy, T0,
@@ -48,10 +48,10 @@ fn activity() -> ActivityUploadRequest {
         run: None,
         items: vec![ActivityItem::new(
             0,
-            myrlet_protocol::ActivityKind::Message,
-            myrlet_protocol::ActivityData::Message(myrlet_protocol::MessageData {
-                role: myrlet_protocol::MessageRole::User,
-                status: myrlet_protocol::ActivityStatus::Completed,
+            protocol::ActivityKind::Message,
+            protocol::ActivityData::Message(protocol::MessageData {
+                role: protocol::MessageRole::User,
+                status: protocol::ActivityStatus::Completed,
                 text: "prompt".into(),
                 is_synthetic: None,
             }),
@@ -70,7 +70,7 @@ fn cancellation(task_id: &TaskId) -> TaskCancelledPayload {
 }
 
 /// Pair a Worker and promote it to `owner`, the tier Task coordination requires.
-async fn owner_worker(store: &HubStore) -> (myrlet_protocol::WorkerId, String) {
+async fn owner_worker(store: &HubStore) -> (protocol::WorkerId, String) {
     set_policy(store, false).await;
     let (worker_id, credential) = pair(store).await;
     store
@@ -85,7 +85,7 @@ async fn a_revoked_owner_can_no_longer_create_tasks() {
     let store = HubStore::open_in_memory().unwrap();
     list_capability(&store, "shell").await;
     let (worker_id, credential) = owner_worker(&store).await;
-    let caller = myrlet_store::access::CoordinationCredential::new(worker_id.clone(), &credential);
+    let caller = store::access::CoordinationCredential::new(worker_id.clone(), &credential);
 
     // Baseline: an owner-tier Worker creates root and child Tasks before revocation.
     let (root, _, _) = store
@@ -127,7 +127,7 @@ async fn a_demoted_owner_can_no_longer_coordinate_tasks() {
     let store = HubStore::open_in_memory().unwrap();
     list_capability(&store, "shell").await;
     let (worker_id, credential) = owner_worker(&store).await;
-    let caller = myrlet_store::access::CoordinationCredential::new(worker_id.clone(), &credential);
+    let caller = store::access::CoordinationCredential::new(worker_id.clone(), &credential);
     let (root, _, _) = store
         .create_task("root".into(), definition("shell"), Some(caller.clone()), T0)
         .await
@@ -216,7 +216,7 @@ async fn a_revoked_worker_can_no_longer_report_on_its_claim() {
 
     // Nothing was committed after revocation.
     let stored = store.get_task(task.id).await.unwrap();
-    assert_eq!(stored.status, myrlet_protocol::TaskStatus::Dispatched);
+    assert_eq!(stored.status, protocol::TaskStatus::Dispatched);
     assert_eq!(stored.cancel_state, None);
 }
 
@@ -225,7 +225,7 @@ async fn queued_coordination_with_rotated_credential_cannot_write_or_replay() {
     let store = HubStore::open_in_memory().unwrap();
     list_capability(&store, "shell").await;
     let (worker_id, credential) = owner_worker(&store).await;
-    let old = myrlet_store::access::CoordinationCredential::new(worker_id.clone(), &credential);
+    let old = store::access::CoordinationCredential::new(worker_id.clone(), &credential);
     let task = store
         .create_task("before".into(), definition("shell"), Some(old.clone()), T0)
         .await
@@ -243,7 +243,7 @@ async fn queued_coordination_with_rotated_credential_cannot_write_or_replay() {
         assert!(matches!(denied, Err(StoreError::Unauthorized)));
     }
     assert_eq!(store.latest_seq().await.unwrap(), seq);
-    let current = myrlet_store::access::CoordinationCredential::new(worker_id, &rotated.credential);
+    let current = store::access::CoordinationCredential::new(worker_id, &rotated.credential);
     let replay = store
         .create_task("before".into(), definition("shell"), Some(current), T0)
         .await

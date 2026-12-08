@@ -7,13 +7,13 @@
 use std::net::SocketAddr;
 use std::path::Path;
 
-use myrlet_protocol::{verify_private_file, MyrletHome};
+use protocol::{verify_private_file, MyrletHome};
 use serde::Deserialize;
 
 use crate::error::ConfigError;
 
 const BIND_ADDR: &str = "127.0.0.1:4140";
-pub(crate) const MAX_BODY_BYTES: usize = myrlet_protocol::MAX_REQUEST_BODY_BYTES;
+pub(crate) const MAX_BODY_BYTES: usize = protocol::MAX_REQUEST_BODY_BYTES;
 pub(crate) const MAX_BUNDLE_BYTES: usize = 1024 * 1024;
 pub(crate) const REQUEST_TIMEOUT_MS: u64 = 30_000;
 pub(crate) const MAX_CONCURRENT_REQUESTS: usize = 128;
@@ -28,7 +28,7 @@ pub(crate) const PAIRING_CODE_RETENTION_MS: i64 = 24 * 60 * 60 * 1_000;
 pub(crate) const IDEMPOTENCY_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
 /// Abandoned, unconfirmed Artifact uploads are swept after this age; confirmed Artifacts
 /// never expire.
-pub(crate) const ARTIFACT_UPLOAD_RETENTION_MS: i64 = myrlet_protocol::ARTIFACT_UPLOAD_RETENTION_MS;
+pub(crate) const ARTIFACT_UPLOAD_RETENTION_MS: i64 = protocol::ARTIFACT_UPLOAD_RETENTION_MS;
 pub(crate) const SNAPSHOT_MAX_TASKS: usize = 500;
 pub(crate) const HEARTBEAT_INTERVAL_MS: u64 = 5_000;
 

@@ -5,8 +5,8 @@
 //! identically after a restart (`context.md#context`). Admission and the control socket share
 //! this builder so no Harness starts with a Context the CLI could not read.
 
-use myrlet_protocol::{encode_reply, LocalChannelError, LocalCommand, LocalReply, TaskContext};
-use myrlet_worker::LocalTaskRecord;
+use execution::LocalTaskRecord;
+use protocol::{encode_reply, LocalChannelError, LocalCommand, LocalReply, TaskContext};
 
 /// Build the complete Context from the record's claim snapshot, claimed definition, and the
 /// `worker/tasks/<taskId>` directory.

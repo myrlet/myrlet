@@ -3,7 +3,7 @@
 use std::io::Write;
 use std::time::Duration;
 
-use myrlet_client::ClientError;
+use client::ClientError;
 
 use super::{render_result, runtime};
 use crate::output;
@@ -11,7 +11,7 @@ use crate::CliError;
 
 mod targeted;
 
-type NativeClient = myrlet_client::Client;
+type NativeClient = client::Client;
 
 /// Delay before reopening the stream after it ends; doubles up to the cap.
 pub(super) const INITIAL_RECONNECT_BACKOFF: Duration = Duration::from_millis(500);

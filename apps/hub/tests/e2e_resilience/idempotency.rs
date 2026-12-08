@@ -58,7 +58,7 @@ async fn the_same_idempotency_key_replays_the_task_across_a_hub_restart() {
     let (hub_bin, _worker_bin, cli_bin) = binaries();
     let directory = tempfile::tempdir().expect("temp dir");
     let home = directory.path().join("home");
-    myrlet_protocol::ensure_private_dir(&home).expect("create home");
+    protocol::ensure_private_dir(&home).expect("create home");
     let (mut hub_guard, port) = start_hub_retrying(&hub_bin, &home).await;
     let url = hub_url(port);
     let client = cli(&cli_bin, &home, &url);

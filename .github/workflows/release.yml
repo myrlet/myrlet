@@ -101,7 +101,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo build --release --locked --target "${{ matrix.target }}" \
-            -p myrlet-hub -p myrlet-worker-daemon -p myrlet-cli
+            -p hub -p worker -p myrlet
 
       # Release the executables directly. The platform suffix only disambiguates
       # assets in the single GitHub Release; the binary names stay hub/worker/myrlet.

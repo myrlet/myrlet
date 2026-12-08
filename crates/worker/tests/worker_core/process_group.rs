@@ -4,9 +4,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use myrlet_protocol::{CancelState, TaskId};
-use myrlet_worker::ExecutorAdapter as _;
-use myrlet_worker::ProcessAdapter;
+use execution::ExecutorAdapter as _;
+use execution::ProcessAdapter;
+use protocol::{CancelState, TaskId};
 use tokio::sync::mpsc;
 
 use super::common::{submit_request, submit_request_with};
@@ -24,7 +24,7 @@ async fn a_term_immune_group_is_killed_and_then_confirmed() {
         Some(PathBuf::from("/bin/sh")),
         vec!["-c".to_owned(), script],
     );
-    let (on_exit, mut exited) = mpsc::channel(myrlet_worker::EXIT_CHANNEL_CAPACITY);
+    let (on_exit, mut exited) = mpsc::channel(execution::EXIT_CHANNEL_CAPACITY);
     let execution_ref = adapter
         .submit(submit_request(temp.path()), on_exit)
         .await
@@ -47,7 +47,7 @@ async fn the_process_executor_reports_end_of_handling_and_confirms_cancel() {
         Some(PathBuf::from("/bin/sh")),
         vec!["-c".to_owned(), "sleep 30".to_owned()],
     );
-    let (on_exit, mut exited) = mpsc::channel(myrlet_worker::EXIT_CHANNEL_CAPACITY);
+    let (on_exit, mut exited) = mpsc::channel(execution::EXIT_CHANNEL_CAPACITY);
     let execution_ref = adapter
         .submit(submit_request(temp.path()), on_exit)
         .await
@@ -60,7 +60,7 @@ async fn the_process_executor_reports_end_of_handling_and_confirms_cancel() {
         .expect("end of handling must be reported");
     assert_eq!(
         ended,
-        myrlet_worker::HandlingEnded {
+        execution::HandlingEnded {
             task_id: TaskId::new("task_01"),
             execution_ref: execution_ref.clone(),
         }
@@ -76,7 +76,7 @@ async fn a_natural_exit_reports_handling_once() {
         Some(PathBuf::from("/bin/sh")),
         vec!["-c".to_owned(), "exit 3".to_owned()],
     );
-    let (on_exit, mut exited) = mpsc::channel(myrlet_worker::EXIT_CHANNEL_CAPACITY);
+    let (on_exit, mut exited) = mpsc::channel(execution::EXIT_CHANNEL_CAPACITY);
     adapter
         .submit(submit_request(temp.path()), on_exit)
         .await
@@ -165,11 +165,11 @@ async fn a_stalled_consumer_preserves_every_end_event_under_backpressure() {
     assert_eq!(
         seen,
         vec![
-            myrlet_worker::HandlingEnded {
+            execution::HandlingEnded {
                 task_id: TaskId::new("task_one"),
                 execution_ref: first_ref,
             },
-            myrlet_worker::HandlingEnded {
+            execution::HandlingEnded {
                 task_id: TaskId::new("task_two"),
                 execution_ref: second_ref,
             },

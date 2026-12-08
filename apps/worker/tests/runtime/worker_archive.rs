@@ -10,14 +10,14 @@ use crate::support;
 use std::io::Read;
 use std::time::Duration;
 
+use execution::{LocalTaskRecord, TaskStore};
 use flate2::read::GzDecoder;
-use myrlet_protocol::ensure_private_dir;
-use myrlet_protocol::MyrletHome;
-use myrlet_protocol::{SlotId, TaskId};
-use myrlet_worker::{LocalTaskRecord, TaskStore};
-use myrlet_worker_daemon::runtime::WorkerRuntime;
-use myrlet_worker_daemon::WorkerConfig;
+use protocol::ensure_private_dir;
+use protocol::MyrletHome;
+use protocol::{SlotId, TaskId};
 use tokio::sync::watch;
+use worker::runtime::WorkerRuntime;
+use worker::WorkerConfig;
 
 const RAW: &[u8] = concat!(
     "{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"m1\",\"session_id\":\"s1\"}\n",
@@ -37,7 +37,7 @@ fn seed(home: &MyrletHome) -> TaskId {
     let mut record = LocalTaskRecord::new(
         task_id.clone(),
         SlotId::new("slot-1"),
-        myrlet_protocol::ExecutorKind::Claude,
+        protocol::ExecutorKind::Claude,
         dir,
     );
     record.started_at_ms = Some(1);
@@ -93,7 +93,7 @@ async fn the_worker_uploads_the_exact_stdout_archive_and_confirms_it() {
     }
     let (compressed, raw_length, raw_sha256) = archive.expect("archive");
     assert_eq!(raw_length, RAW.len() as u64);
-    assert_eq!(raw_sha256, myrlet_protocol::sha256_hex(RAW));
+    assert_eq!(raw_sha256, protocol::sha256_hex(RAW));
     assert_eq!(
         decompress(&compressed),
         RAW,
@@ -152,7 +152,7 @@ async fn a_confirmed_hub_archive_cannot_confirm_different_local_stdout() {
     }
     let (raw_length, raw_sha256) = finalized.expect("finalize facts");
     assert_eq!(raw_length, RAW.len() as u64);
-    assert_eq!(raw_sha256, myrlet_protocol::sha256_hex(RAW));
+    assert_eq!(raw_sha256, protocol::sha256_hex(RAW));
 
     // The Hub rejects the mismatch. The Worker retries but must never persist confirmation
     // or delete the local stdout that still differs from the confirmed archive.
@@ -247,7 +247,7 @@ async fn a_failed_submission_uploads_no_archive() {
     let mut record = LocalTaskRecord::new(
         task_id.clone(),
         SlotId::new("slot-1"),
-        myrlet_protocol::ExecutorKind::Claude,
+        protocol::ExecutorKind::Claude,
         dir,
     );
     record.submit_error = Some("spawn failed".to_owned());

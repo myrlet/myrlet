@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 
 use rusqlite::{params_from_iter, Connection};
 
-use myrlet_protocol::{
+use protocol::{
     ArtifactMetadata, BlockingDependency, Deliverable, DeliverableResult, LinkMetadata,
     ProgressFileDocument, SnapshotTaskSummary, SubtreeCounts, TaskId, TaskRecord, TaskStatus,
 };

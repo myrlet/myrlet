@@ -18,10 +18,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use myrlet_protocol::{
+use execution::{CancelReport, ExecutorAdapter, LocalTaskRecord};
+use protocol::{
     CancelState, ExecutionRef, TaskCancelPayload, TaskCancelledPayload, TaskId, WorkerWireKind,
 };
-use myrlet_worker::{CancelReport, ExecutorAdapter, LocalTaskRecord};
 
 use super::blocking;
 use super::shutdown::ShutdownBudget;

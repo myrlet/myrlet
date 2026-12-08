@@ -2,7 +2,7 @@
 
 use std::io::{self, Write};
 
-use myrlet_protocol::{AppendDelivery, TaskControlReply};
+use protocol::{AppendDelivery, TaskControlReply};
 
 /// `outcome` with its reason, as one phrase (`rejected (closing)`).
 pub fn control_outcome(reply: &TaskControlReply) -> String {

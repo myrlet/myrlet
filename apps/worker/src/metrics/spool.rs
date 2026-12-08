@@ -9,9 +9,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use myrlet_protocol::{
-    verify_private_file, write_private_file_atomic, PathError, WorkerMetricSample,
-};
+use protocol::{verify_private_file, write_private_file_atomic, PathError, WorkerMetricSample};
 use serde::{Deserialize, Serialize};
 
 /// Maximum unacknowledged samples kept on disk (one hour at the 10-second cadence).
@@ -211,7 +209,7 @@ pub enum SpoolError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myrlet_protocol::{CpuMetrics, DiskMetrics, MemoryMetrics, MetricScope};
+    use protocol::{CpuMetrics, DiskMetrics, MemoryMetrics, MetricScope};
 
     fn sample(seq: u64) -> WorkerMetricSample {
         WorkerMetricSample {

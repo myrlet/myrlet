@@ -64,8 +64,7 @@ async fn snapshot_and_task_list_stay_bounded_and_camel_case() {
 
     // Fill past the Snapshot bound directly through the store so the cap itself is asserted
     // rather than only the response shape for one Task.
-    let task_definition: myrlet_protocol::TaskDefinition =
-        serde_json::from_str(&definition).unwrap();
+    let task_definition: protocol::TaskDefinition = serde_json::from_str(&definition).unwrap();
     for index in 0..500 {
         hub.store()
             .create_task(

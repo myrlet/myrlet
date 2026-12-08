@@ -17,11 +17,11 @@
 
 use std::path::PathBuf;
 
-use myrlet_protocol::{ActivityItem, ActivityUploadRequest, RunRecord};
-use myrlet_worker::ActivityCheckpoint;
-use myrlet_worker::ActivityTailer;
-use myrlet_worker::LocalTaskRecord;
-use myrlet_worker::RunFacts;
+use execution::ActivityCheckpoint;
+use execution::ActivityTailer;
+use execution::LocalTaskRecord;
+use execution::RunFacts;
+use protocol::{ActivityItem, ActivityUploadRequest, RunRecord};
 
 /// One bounded upload: the encoded request and the checkpoint to persist once the whole queue
 /// is drained.
@@ -274,7 +274,7 @@ fn oversized_placeholder(item: &ActivityItem, bytes: usize) -> ActivityItem {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myrlet_protocol::{ActivityData, ActivityKind, ActivityStatus, MessageData, MessageRole};
+    use protocol::{ActivityData, ActivityKind, ActivityStatus, MessageData, MessageRole};
 
     fn message(seq: u64, text: String) -> ActivityItem {
         ActivityItem::new(
@@ -291,10 +291,7 @@ mod tests {
 
     fn tracker() -> ActivityTracker {
         ActivityTracker::new(
-            ActivityTailer::new(
-                myrlet_worker::HarnessKind::Claude,
-                ActivityCheckpoint::fresh(),
-            ),
+            ActivityTailer::new(execution::HarnessKind::Claude, ActivityCheckpoint::fresh()),
             std::path::PathBuf::from("/tmp/nonexistent-events.jsonl"),
         )
     }
@@ -302,9 +299,9 @@ mod tests {
     #[test]
     fn the_run_record_uses_the_observed_spawn_and_end_times_from_the_record() {
         let mut record = LocalTaskRecord::new(
-            myrlet_protocol::TaskId::new("task_run"),
-            myrlet_protocol::SlotId::new("slot-1"),
-            myrlet_protocol::ExecutorKind::Claude,
+            protocol::TaskId::new("task_run"),
+            protocol::SlotId::new("slot-1"),
+            protocol::ExecutorKind::Claude,
             std::path::PathBuf::from("/tmp/task_run"),
         );
         record.started_at_ms = Some(1_700_000_000_000);

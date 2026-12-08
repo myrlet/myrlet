@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use myrlet_protocol::{CancelState, ControlAnswer, ExecutionRef, ExecutorKind, TaskControlPayload};
+use protocol::{CancelState, ControlAnswer, ExecutionRef, ExecutorKind, TaskControlPayload};
 use tokio::sync::mpsc::Sender;
 
 use super::native::state::Profile;

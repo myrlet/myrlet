@@ -10,9 +10,9 @@ use std::process::Child;
 /// A `worker/tasks/` directory prepared exactly as the daemon prepares it.
 pub(crate) fn tasks_dir(root: &Path) -> PathBuf {
     let worker_dir = root.join("worker");
-    myrlet_protocol::ensure_private_dir(&worker_dir).expect("private worker dir");
+    protocol::ensure_private_dir(&worker_dir).expect("private worker dir");
     let tasks = worker_dir.join("tasks");
-    myrlet_protocol::ensure_private_dir(&tasks).expect("private tasks dir");
+    protocol::ensure_private_dir(&tasks).expect("private tasks dir");
     tasks
 }
 

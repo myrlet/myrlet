@@ -3,8 +3,8 @@
 
 use std::io::Read;
 
-use myrlet_protocol as p;
-use myrlet_worker::{ActivityEvent, ActivityParser, Projected, RunFacts, Usage};
+use execution::{ActivityEvent, ActivityParser, Projected, RunFacts, Usage};
+use protocol as p;
 use serde_json::json;
 
 // Fixtures are real captures sanitized for the repository:
@@ -18,7 +18,7 @@ const CLAUDE: &str = include_str!("fixtures/activity/claude.jsonl");
 const CODEX: &str = include_str!("fixtures/activity/codex.jsonl");
 const PI: &str = include_str!("fixtures/activity/pi.jsonl");
 
-fn parse(kind: myrlet_worker::HarnessKind, jsonl: &str) -> (Vec<Projected>, RunFacts) {
+fn parse(kind: execution::HarnessKind, jsonl: &str) -> (Vec<Projected>, RunFacts) {
     let mut parser = ActivityParser::new(kind);
     let mut projected = Vec::new();
     for line in jsonl.lines() {
@@ -66,7 +66,7 @@ fn usage(
 
 #[test]
 fn claude_stream_projects_the_typed_kinds_with_evidence_based_file_counts() {
-    let (projected, facts) = parse(myrlet_worker::HarnessKind::Claude, CLAUDE);
+    let (projected, facts) = parse(execution::HarnessKind::Claude, CLAUDE);
     let events = events(projected.clone());
 
     // One Session boundary from the first `system/init`, even though the process re-emits init
@@ -209,7 +209,7 @@ fn claude_stream_projects_the_typed_kinds_with_evidence_based_file_counts() {
 
 #[test]
 fn codex_stream_projects_turns_items_and_command_exit() {
-    let (projected, facts) = parse(myrlet_worker::HarnessKind::Codex, CODEX);
+    let (projected, facts) = parse(execution::HarnessKind::Codex, CODEX);
     let events = events(projected.clone());
 
     // Two turns: started and completed each.
@@ -298,7 +298,7 @@ fn codex_stream_projects_turns_items_and_command_exit() {
 
 #[test]
 fn pi_stream_reconciles_tool_representations_and_counts_completed_edits() {
-    let (projected, facts) = parse(myrlet_worker::HarnessKind::Pi, PI);
+    let (projected, facts) = parse(execution::HarnessKind::Pi, PI);
     let events = events(projected.clone());
 
     // Session, agent and turn boundaries.
@@ -435,7 +435,7 @@ fn pi_message_roles_follow_the_native_role_and_the_startup_prompt_is_excluded() 
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, _) = parse(myrlet_worker::HarnessKind::Pi, &stream);
+    let (projected, _) = parse(execution::HarnessKind::Pi, &stream);
     let events = events(projected.clone());
 
     let roles = |text: &str| {
@@ -497,9 +497,9 @@ fn pi_message_roles_follow_the_native_role_and_the_startup_prompt_is_excluded() 
 fn unparsable_lines_are_skipped_for_every_harness() {
     let lines = ["", "   ", "not json", "{\"type\":", "null", "[]"];
     for kind in [
-        myrlet_worker::HarnessKind::Claude,
-        myrlet_worker::HarnessKind::Codex,
-        myrlet_worker::HarnessKind::Pi,
+        execution::HarnessKind::Claude,
+        execution::HarnessKind::Codex,
+        execution::HarnessKind::Pi,
     ] {
         let mut parser = ActivityParser::new(kind);
         for line in lines {
@@ -514,7 +514,7 @@ fn unparsable_lines_are_skipped_for_every_harness() {
 
 #[test]
 fn an_unpaired_tool_start_is_emitted_running() {
-    let mut parser = ActivityParser::new(myrlet_worker::HarnessKind::Claude);
+    let mut parser = ActivityParser::new(execution::HarnessKind::Claude);
     let start = json!({
         "type": "assistant",
         "message": {
@@ -540,7 +540,7 @@ fn an_unpaired_tool_start_is_emitted_running() {
 
 #[test]
 fn a_completion_without_a_start_stays_visible() {
-    let mut parser = ActivityParser::new(myrlet_worker::HarnessKind::Claude);
+    let mut parser = ActivityParser::new(execution::HarnessKind::Claude);
     let result = json!({
         "type": "user",
         "message": {
@@ -568,7 +568,7 @@ fn a_completion_without_a_start_stays_visible() {
 
 #[test]
 fn facts_accumulate_incrementally() {
-    let mut parser = ActivityParser::new(myrlet_worker::HarnessKind::Pi);
+    let mut parser = ActivityParser::new(execution::HarnessKind::Pi);
     assert!(parser
         .push_line(r#"{"type":"session","id":"s1"}"#)
         .into_iter()
@@ -610,7 +610,7 @@ fn claude_background_tasks_publish_and_errors_map_to_their_kinds() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, facts) = parse(myrlet_worker::HarnessKind::Claude, &stream);
+    let (projected, facts) = parse(execution::HarnessKind::Claude, &stream);
     let events = events(projected);
 
     let task_items: Vec<_> = events
@@ -657,7 +657,7 @@ fn codex_errors_and_unknown_item_types_are_projected_without_becoming_a_summary(
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, facts) = parse(myrlet_worker::HarnessKind::Codex, &stream);
+    let (projected, facts) = parse(execution::HarnessKind::Codex, &stream);
     let events = events(projected);
 
     assert!(events.iter().any(|event| matches!(
@@ -694,7 +694,7 @@ fn claude_reasoning_keeps_emitted_text_and_the_display_summary_distinct() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, _) = parse(myrlet_worker::HarnessKind::Claude, &stream);
+    let (projected, _) = parse(execution::HarnessKind::Claude, &stream);
     let reasoning = events(projected)
         .into_iter()
         .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
@@ -729,7 +729,7 @@ fn codex_reasoning_has_unknown_duration_and_never_projects_lying_text() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, _) = parse(myrlet_worker::HarnessKind::Codex, &stream);
+    let (projected, _) = parse(execution::HarnessKind::Codex, &stream);
     let reasoning = events(projected)
         .into_iter()
         .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
@@ -758,7 +758,7 @@ fn codex_reasoning_projects_the_app_server_string_summary_and_never_raw_content(
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, _) = parse(myrlet_worker::HarnessKind::Codex, &stream);
+    let (projected, _) = parse(execution::HarnessKind::Codex, &stream);
     let reasoning = events(projected)
         .into_iter()
         .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
@@ -790,7 +790,7 @@ fn claude_projects_non_redacted_thinking_text_and_ignores_redacted_blocks() {
         "\"signature\":\"redacted-signature-token\"}]},\"uuid\":\"u1\"}\r\n",
         "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"DONE\"}"
     );
-    let (projected, _) = parse(myrlet_worker::HarnessKind::Claude, raw);
+    let (projected, _) = parse(execution::HarnessKind::Claude, raw);
     let reasoning: Vec<_> = events(projected)
         .into_iter()
         .filter(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
@@ -825,7 +825,7 @@ fn claude_projects_non_redacted_thinking_text_and_ignores_redacted_blocks() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("events.jsonl");
     std::fs::write(&path, raw.as_bytes()).unwrap();
-    let archive = myrlet_worker::compress_events(&path).unwrap();
+    let archive = execution::compress_events(&path).unwrap();
     assert_eq!(archive.raw_length, raw.len() as u64);
     assert_eq!(archive.raw_sha256, p::sha256_hex(raw.as_bytes()));
     let mut decompressed = Vec::new();
@@ -843,7 +843,7 @@ fn claude_thinking_text_is_bounded_with_an_explicit_truncation_marker() {
         "type":"thinking","thinking":oversized
     }]},"uuid":"u1"})
     .to_string();
-    let (projected, _) = parse(myrlet_worker::HarnessKind::Claude, &stream);
+    let (projected, _) = parse(execution::HarnessKind::Claude, &stream);
     let reasoning = events(projected)
         .into_iter()
         .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
@@ -867,7 +867,7 @@ fn claude_summary_only_thinking_never_becomes_emitted_text() {
         "type":"thinking","summary":"Provider-designated summary"
     }]},"uuid":"u1"})
     .to_string();
-    let (projected, _) = parse(myrlet_worker::HarnessKind::Claude, &stream);
+    let (projected, _) = parse(execution::HarnessKind::Claude, &stream);
     let reasoning = events(projected)
         .into_iter()
         .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
@@ -896,7 +896,7 @@ fn pi_thinking_without_a_designated_summary_projects_no_display_text() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, _) = parse(myrlet_worker::HarnessKind::Pi, &stream);
+    let (projected, _) = parse(execution::HarnessKind::Pi, &stream);
     let reasoning: Vec<_> = events(projected)
         .into_iter()
         .filter(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
@@ -925,7 +925,7 @@ fn a_stream_without_a_reasoning_block_projects_no_reasoning_item() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, _) = parse(myrlet_worker::HarnessKind::Claude, &stream);
+    let (projected, _) = parse(execution::HarnessKind::Claude, &stream);
     assert!(events(projected)
         .iter()
         .all(|event| !matches!(event.data, p::ActivityData::Reasoning(_))));
@@ -941,7 +941,7 @@ fn repeated_unknown_native_types_share_one_item_and_grow_their_count() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, _) = parse(myrlet_worker::HarnessKind::Claude, &stream);
+    let (projected, _) = parse(execution::HarnessKind::Claude, &stream);
     let unknown = events(projected);
     assert_eq!(unknown.len(), 2, "both observations are emitted");
     assert_eq!(
@@ -975,7 +975,7 @@ fn a_write_counts_a_final_unterminated_line_and_an_empty_file_as_zero() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, _) = parse(myrlet_worker::HarnessKind::Claude, &stream);
+    let (projected, _) = parse(execution::HarnessKind::Claude, &stream);
     let events = events(projected);
     let completed: Vec<_> = events
         .iter()
@@ -1000,7 +1000,7 @@ fn replaying_a_retained_fixture_never_mutates_its_bytes() {
     std::fs::write(&path, CLAUDE).unwrap();
     let before = std::fs::read(&path).unwrap();
     let body = String::from_utf8(before.clone()).unwrap();
-    let _ = parse(myrlet_worker::HarnessKind::Claude, &body);
+    let _ = parse(execution::HarnessKind::Claude, &body);
     let after = std::fs::read(&path).unwrap();
     assert_eq!(before, after, "read-only replay preserves the raw bytes");
 }
@@ -1017,7 +1017,7 @@ fn pi_completion_only_observation_is_still_visible_with_its_specialized_kind() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, _) = parse(myrlet_worker::HarnessKind::Pi, &stream);
+    let (projected, _) = parse(execution::HarnessKind::Pi, &stream);
     let events = events(projected);
     let command = events
         .iter()
@@ -1043,7 +1043,7 @@ fn ambiguous_keyless_observations_stay_independent() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, _) = parse(myrlet_worker::HarnessKind::Claude, &stream);
+    let (projected, _) = parse(execution::HarnessKind::Claude, &stream);
     let messages: Vec<_> = events(projected)
         .into_iter()
         .filter(|event| matches!(event.data, p::ActivityData::Message(_)))
@@ -1087,7 +1087,7 @@ fn pi_protocol_records_supply_facts_but_never_become_activity() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, facts) = parse(myrlet_worker::HarnessKind::Pi, &stream);
+    let (projected, facts) = parse(execution::HarnessKind::Pi, &stream);
     let events = events(projected);
     assert_no_control_activity(&events);
     assert_eq!(
@@ -1116,7 +1116,7 @@ fn codex_responses_and_server_requests_never_become_activity() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, facts) = parse(myrlet_worker::HarnessKind::Codex, &stream);
+    let (projected, facts) = parse(execution::HarnessKind::Codex, &stream);
     let events = events(projected);
     assert_no_control_activity(&events);
     assert!(events.is_empty(), "no Activity from protocol records");
@@ -1137,7 +1137,7 @@ fn claude_control_exchanges_never_become_activity() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, facts) = parse(myrlet_worker::HarnessKind::Claude, &stream);
+    let (projected, facts) = parse(execution::HarnessKind::Claude, &stream);
     let events = events(projected);
     assert_no_control_activity(&events);
     assert!(events.is_empty(), "no Activity from protocol records");
@@ -1167,7 +1167,7 @@ fn codex_resume_replay_of_an_earlier_turn_usage_is_not_this_tasks_usage() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (_, facts) = parse(myrlet_worker::HarnessKind::Codex, &stream);
+    let (_, facts) = parse(execution::HarnessKind::Codex, &stream);
     assert_eq!(
         facts.usage,
         usage(Some(16701 - 14976), Some(96), Some(14976), Some(0), Some(0))
@@ -1194,7 +1194,7 @@ fn codex_run_facts_follow_only_the_opened_thread() {
     ]
     .map(|line| line.to_string())
     .join("\n");
-    let (projected, facts) = parse(myrlet_worker::HarnessKind::Codex, &lines);
+    let (projected, facts) = parse(execution::HarnessKind::Codex, &lines);
     assert_eq!(facts.session_id.as_deref(), Some("th_main"));
     assert_eq!(facts.model.as_deref(), Some("m-main"));
     assert_eq!(

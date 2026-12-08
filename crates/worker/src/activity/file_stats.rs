@@ -5,7 +5,7 @@
 //! content of a confirmed creation or deletion. Path-only changes, binary files, failed edits
 //! and partial evidence stay unknown (`None`) rather than being invented.
 
-use myrlet_protocol::{FileAction, FileChange};
+use protocol::{FileAction, FileChange};
 
 /// Number of logical lines in `text`. An empty string has zero; a final line without a
 /// trailing newline counts once; a single empty line (`"\n"`) counts once.

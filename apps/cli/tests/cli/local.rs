@@ -1,8 +1,6 @@
 //! Execution-local control-socket commands.
 
-use myrlet_protocol::{
-    ClaimContextSnapshot, SpaceId, TaskContext, TaskDefinition, TaskId, WorkerId,
-};
+use protocol::{ClaimContextSnapshot, SpaceId, TaskContext, TaskDefinition, TaskId, WorkerId};
 
 use crate::support::*;
 
@@ -34,7 +32,7 @@ fn result_check_and_status_are_mutually_exclusive() {
         .iter()
         .map(|arg| arg.to_string())
         .collect();
-    assert!(myrlet_cli::args::parse_args(&args).is_err());
+    assert!(myrlet::args::parse_args(&args).is_err());
 }
 
 fn context_reply() -> TaskContext {

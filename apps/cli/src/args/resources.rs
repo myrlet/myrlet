@@ -4,7 +4,7 @@
 //! Each command accepts one typed target; a command/target pair that does not exist is a
 //! usage error that names the accepted targets.
 
-use myrlet_protocol::{SpaceId, TaskId, WorkerId};
+use protocol::{SpaceId, TaskId, WorkerId};
 
 use super::{
     capability_name, classify, flagsets, parse_permission_tier, prompt_id, space_id, take_target,
@@ -79,8 +79,8 @@ fn parse_list_tasks(scanner: &mut Scanner) -> Result<ListCommand, CliError> {
     })
 }
 
-fn parse_status(raw: &str) -> Result<myrlet_protocol::TaskStatus, CliError> {
-    myrlet_protocol::TaskStatus::parse(raw).ok_or_else(|| {
+fn parse_status(raw: &str) -> Result<protocol::TaskStatus, CliError> {
+    protocol::TaskStatus::parse(raw).ok_or_else(|| {
         usage(format!(
             "--status must be held, queued, dispatched, finished, or cancelled, got {raw:?}"
         ))

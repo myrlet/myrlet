@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use myrlet_protocol::{
+use protocol::{
     CreateEnrollmentCodeResponse, FinishReceipt, FinishReportRequest, HubEventEnvelope,
     PairWorkerRequest, ProgressReceipt, ProgressReportRequest, ResultReceipt, ResultReportRequest,
     SecurityTrustSettings, SnapshotWorker, TaskCancelledPayload, TaskId,

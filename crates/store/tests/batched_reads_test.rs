@@ -6,11 +6,11 @@
 
 use std::collections::HashSet;
 
-use myrlet_protocol::{
+use protocol::{
     ActivityItem, ActivityKind, ActivityStatus, ActivityUploadRequest, ProgressReportRequest,
     ResultReportRequest, TaskDefinition, TaskId, TaskListQuery, TaskStatus, TaskTreeDirection,
 };
-use myrlet_store::{HubStore, StoreError};
+use store::{HubStore, StoreError};
 
 #[path = "common/mod.rs"]
 mod common;
@@ -47,8 +47,8 @@ fn prompt(seq: u64, text: &str) -> ActivityItem {
     ActivityItem::new(
         seq,
         ActivityKind::Message,
-        myrlet_protocol::ActivityData::Message(myrlet_protocol::MessageData {
-            role: myrlet_protocol::MessageRole::Assistant,
+        protocol::ActivityData::Message(protocol::MessageData {
+            role: protocol::MessageRole::Assistant,
             status: ActivityStatus::Completed,
             text: text.into(),
             is_synthetic: None,

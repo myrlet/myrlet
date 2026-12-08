@@ -168,7 +168,7 @@ async fn a_queued_task_beyond_the_first_scan_page_still_receives_a_wakeup() {
     let state = hub.state.clone().unwrap();
     let mut hinted = false;
     for _ in 0..4 {
-        myrlet_hub::wakeup::wake_once(&state).await;
+        hub::wakeup::wake_once(&state).await;
         let frame = common::read_frame(&mut socket).await;
         if frame["kind"] == "hub.wakeup" && frame["payload"]["taskId"] == eligible_id.as_str() {
             hinted = true;

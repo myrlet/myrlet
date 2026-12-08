@@ -8,7 +8,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
-use myrlet_protocol::{
+use protocol::{
     AppendDelivery, ControlAnswer, ControlOutcome, ControlReason, TaskControlPayload,
     NATIVE_CONTROL_BOUND_MS,
 };

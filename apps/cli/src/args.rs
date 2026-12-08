@@ -6,7 +6,7 @@
 //! `worker:<id>`, `space:<id>`, `prompt:<scope>`, `capability:<name>`, `device:<id>`,
 //! `credential:<id>`, `policy`, or `webtoken`.
 
-use myrlet_protocol::{ExecutorKind, PermissionTier};
+use protocol::{ExecutorKind, PermissionTier};
 
 use crate::CliError;
 

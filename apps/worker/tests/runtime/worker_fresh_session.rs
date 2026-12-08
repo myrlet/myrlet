@@ -10,12 +10,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
-use myrlet_protocol::{ExecutorKind, TaskId};
-use myrlet_worker::TaskStore;
-use myrlet_worker_daemon::runtime::WorkerRuntime;
-use myrlet_worker_daemon::WorkerConfig;
+use execution::TaskStore;
+use protocol::{ExecutorKind, TaskId};
 use support::{eventually, temp_home, write_config, ClaimFixture, Report};
 use tokio::sync::watch;
+use worker::runtime::WorkerRuntime;
+use worker::WorkerConfig;
 
 /// A fake Claude that records its argv and every stdin record, reports a Session named after
 /// its Task directory, settles one turn, then exits when the Worker closes the control pipe.
@@ -64,7 +64,7 @@ async fn wait_for_claim(hub: &mut support::StubHub, task: &str) {
 }
 
 /// Wait until the worker has finished handling `task` and released its Slot.
-async fn wait_finished(hub: &mut support::StubHub, home: &myrlet_protocol::MyrletHome, task: &str) {
+async fn wait_finished(hub: &mut support::StubHub, home: &protocol::MyrletHome, task: &str) {
     loop {
         match next_report(hub, &format!("the Finish report for {task}")).await {
             Report::Finish { task_id, .. } if task_id == task => break,
@@ -124,11 +124,8 @@ async fn a_linked_task_still_starts_a_fresh_session_with_one_bootstrap() {
         &home,
         &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
     );
-    myrlet_worker_daemon::credentials::save_credentials(
-        &home.worker_credentials(),
-        &support::credentials(),
-    )
-    .expect("credentials");
+    worker::credentials::save_credentials(&home.worker_credentials(), &support::credentials())
+        .expect("credentials");
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");

@@ -1,10 +1,10 @@
 //! Scoped Prompt management, the claim snapshot, and the fixed Context budget.
 
-use myrlet_protocol::{
+use protocol::{
     ClaimContextSnapshot, CreateSpaceRequest, DeletePromptResponse, PutPromptRequest, SpaceId,
     TaskStatus, DEFAULT_HUB_PROMPT, MAX_CONTEXT_BYTES,
 };
-use myrlet_store::{HubStore, StoreError};
+use store::{HubStore, StoreError};
 
 #[path = "common/mod.rs"]
 mod common;
@@ -25,7 +25,7 @@ fn private_tempdir() -> tempfile::TempDir {
     directory
 }
 
-async fn put_prompt(store: &HubStore, id: &str, text: &str) -> myrlet_protocol::Prompt {
+async fn put_prompt(store: &HubStore, id: &str, text: &str) -> protocol::Prompt {
     store
         .put_prompt(id.into(), PutPromptRequest { text: text.into() }, T0)
         .await

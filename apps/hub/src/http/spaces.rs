@@ -6,7 +6,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use myrlet_protocol::{CreateSpaceRequest, UpdateSpaceRequest};
+use protocol::{CreateSpaceRequest, UpdateSpaceRequest};
 
 use crate::auth::{require_admin, require_global_reader};
 use crate::config::MAX_BODY_BYTES;

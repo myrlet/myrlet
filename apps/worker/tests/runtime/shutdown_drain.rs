@@ -9,12 +9,12 @@ use crate::support;
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
-use myrlet_worker::TaskStore;
-use myrlet_worker_daemon::credentials::save_credentials;
-use myrlet_worker_daemon::runtime::WorkerRuntime;
-use myrlet_worker_daemon::WorkerConfig;
+use execution::TaskStore;
 use support::{process_alive, temp_home, write_config, KillOnDrop, Report};
 use tokio::sync::watch;
+use worker::credentials::save_credentials;
+use worker::runtime::WorkerRuntime;
+use worker::WorkerConfig;
 
 /// Poll for the leader PID the harness script wrote.
 fn poll_leader(path: &std::path::Path) -> i32 {
@@ -247,7 +247,7 @@ async fn shutdown_records_no_cancel_answer_and_a_later_real_cancel_signals() {
     // probe alone decides the true state.
     let record = TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .get(&myrlet_protocol::TaskId::new("task_one"))
+        .get(&protocol::TaskId::new("task_one"))
         .expect("retained Task record");
     assert!(
         record.cancel.is_none(),
@@ -279,7 +279,7 @@ async fn shutdown_records_no_cancel_answer_and_a_later_real_cancel_signals() {
     );
     assert_eq!(
         support::occupied_slots(&home),
-        vec![myrlet_protocol::SlotId::new("slot-1")],
+        vec![protocol::SlotId::new("slot-1")],
         "an unprovable-later Slot stays occupied until the Hub asks"
     );
 

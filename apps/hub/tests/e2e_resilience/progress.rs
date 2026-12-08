@@ -168,7 +168,7 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
     let (hub_bin, worker_bin, cli_bin) = binaries();
     let directory = tempfile::tempdir().expect("temp dir");
     let home = directory.path().join("home");
-    myrlet_protocol::ensure_private_dir(&home).expect("create home");
+    protocol::ensure_private_dir(&home).expect("create home");
     let signals = directory.path().join("signals");
     std::fs::create_dir_all(&signals).expect("create signal dir");
     let script = write_script(
@@ -185,7 +185,7 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
     register_capability(&client, "shell");
 
     enroll_and_pair(&client, &worker_bin, &home, &hub_url);
-    myrlet_protocol::write_private_file_atomic(
+    protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
         progress_yaml(&hub_url, &script).as_bytes(),
     )

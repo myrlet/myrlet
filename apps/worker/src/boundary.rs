@@ -10,7 +10,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 
-use myrlet_protocol::MyrletHome;
+use protocol::MyrletHome;
 
 /// The only accepted value is `shared`; any other non-empty value is a configuration error.
 const ENV_EXECUTION_BOUNDARY: &str = "MYRLET_WORKER_EXECUTION_BOUNDARY";

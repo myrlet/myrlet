@@ -6,13 +6,13 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use myrlet_protocol::{
-    AppendDelivery, CancelState, ControlOperation, ControlOutcome, ControlReason, ExecutionRef,
-    TaskControlPayload, TaskDefinition, TaskId,
-};
-use myrlet_worker::{
+use execution::{
     ActivityParser, AdapterError, ExecutorAdapter, HandlingEnded, HarnessCliAdapter, HarnessKind,
     SubmitRequest,
+};
+use protocol::{
+    AppendDelivery, CancelState, ControlOperation, ControlOutcome, ControlReason, ExecutionRef,
+    TaskControlPayload, TaskDefinition, TaskId,
 };
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -86,7 +86,7 @@ async fn launch(
         return None;
     };
     let task_dir = support::tasks_dir(temp.path()).join("task_native");
-    myrlet_protocol::ensure_private_dir(&task_dir).unwrap();
+    protocol::ensure_private_dir(&task_dir).unwrap();
     let adapter = HarnessCliAdapter::new(kind, Some(program));
     let (on_exit, exited) = mpsc::channel(4);
     let submitted = adapter.submit(request(&task_dir, prompt), on_exit).await;

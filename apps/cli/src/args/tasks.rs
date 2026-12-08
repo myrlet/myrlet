@@ -1,7 +1,7 @@
 //! Parser for the task-coordination commands: `submit`, `import`, `retry`, `cancel`,
 //! `finish`, `take`, `tree`, `activity`, `eligibility`, and `update <task-id>`.
 
-use myrlet_protocol::{
+use protocol::{
     is_capability_name, ExecutorKind, SpaceId, TaskDefinition, TaskExecution, TaskId, TaskRouting,
     TaskTreeDirection, WorkerId, MAX_REQUIRED_CAPABILITIES,
 };
@@ -120,7 +120,7 @@ pub(super) fn parse_submit(scanner: &mut Scanner) -> Result<TasksCommand, CliErr
                 space_id: raw
                     .single("--space")?
                     .map(SpaceId::new)
-                    .unwrap_or_else(myrlet_protocol::default_space_id),
+                    .unwrap_or_else(protocol::default_space_id),
                 tags: raw.list("--tag"),
                 title,
                 prompt,

@@ -8,7 +8,7 @@ use axum::Json;
 use base64::Engine;
 use serde_json::{json, Value};
 
-use myrlet_protocol::{
+use protocol::{
     ArchiveChunkReceipt, ArchiveChunkRequest, ArchiveFinalizeReceipt, ArchiveFinalizeRequest,
     TaskId,
 };

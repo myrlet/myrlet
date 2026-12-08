@@ -4,7 +4,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use myrlet_protocol::{
+use protocol::{
     AdminCredentialListResponse, AdminDeviceRequestListResponse, RotateWebAdminTokenResponse,
 };
 

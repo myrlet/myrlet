@@ -9,10 +9,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 
-use myrlet_protocol::{
-    encode_reply, result_sha256, LocalCommand, LocalReply, ResultComparison, TaskId,
-};
-use myrlet_worker::{read_result, LocalResult, LocalTaskRecord};
+use execution::{read_result, LocalResult, LocalTaskRecord};
+use protocol::{encode_reply, result_sha256, LocalCommand, LocalReply, ResultComparison, TaskId};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
@@ -72,7 +70,7 @@ async fn handle_request(core: Arc<RuntimeCore>, stream: UnixStream) {
     let mut line = String::new();
     let reply = match reader.read_line(&mut line).await {
         Ok(0) => return,
-        Ok(_) => match myrlet_protocol::parse_request(&line) {
+        Ok(_) => match protocol::parse_request(&line) {
             Ok(command) => answer(&core, command).await,
             Err(error) => LocalReply::rejected_unknown(error.to_string()),
         },

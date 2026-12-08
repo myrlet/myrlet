@@ -8,8 +8,8 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
-use myrlet_protocol::PathError;
-use myrlet_protocol::{ensure_private_dir, sha256_hex, verify_sqlite_sidecars};
+use protocol::PathError;
+use protocol::{ensure_private_dir, sha256_hex, verify_sqlite_sidecars};
 
 use crate::error::StoreError;
 
@@ -61,7 +61,7 @@ pub fn seed_admin_credential_on_disk(
     if !existed {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(db_path, std::fs::Permissions::from_mode(0o600)).map_err(
-            |source| myrlet_protocol::PathError::Io {
+            |source| protocol::PathError::Io {
                 path: db_path.to_path_buf(),
                 source,
             },

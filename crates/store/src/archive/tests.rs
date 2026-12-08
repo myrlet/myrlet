@@ -5,7 +5,7 @@ use super::*;
 use base64::Engine;
 use flate2::write::GzEncoder;
 use flate2::Compression;
-use myrlet_protocol::{
+use protocol::{
     sha256_hex, ArchiveChunkRequest, SlotId, SpaceId, TaskDefinition, MAX_ARCHIVE_CHUNK_BYTES,
     MAX_ARCHIVE_COMPRESSED_BYTES, MAX_ARCHIVE_UNCOMPRESSED_BYTES,
 };

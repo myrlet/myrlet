@@ -41,7 +41,7 @@ fn latest_sample(cli: &Cli<'_>) -> Value {
 
 /// Read one Worker's bounded Hub-local metric history over the last hour.
 async fn history(hub_url: &str, worker_id: &str) -> Value {
-    let now = myrlet_protocol::now_ms();
+    let now = protocol::now_ms();
     let response = reqwest::Client::new()
         .get(format!(
             "{hub_url}/v1/workers/{worker_id}/metrics/history?fromMs={}&toMs={}&limit=1000",
@@ -65,7 +65,7 @@ async fn a_real_worker_samples_under_load_and_replays_across_restarts() {
     let (hub_bin, worker_bin, cli_bin) = binaries();
     let directory = tempfile::tempdir().expect("temp dir");
     let home = directory.path().join("home");
-    myrlet_protocol::ensure_private_dir(&home).expect("create home");
+    protocol::ensure_private_dir(&home).expect("create home");
     let home_env = home.to_str().expect("utf-8 home");
     let port = free_port();
     let url = hub_url(port);
@@ -73,7 +73,7 @@ async fn a_real_worker_samples_under_load_and_replays_across_restarts() {
     let admin = cli(&cli_bin, &home, &url);
 
     enroll_and_pair(&admin, &worker_bin, &home, &url);
-    myrlet_protocol::write_private_file_atomic(
+    protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
         worker_yaml(&url).as_bytes(),
     )

@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
-pub use myrlet_protocol::{ActivityStatus, Usage};
+pub use protocol::{ActivityStatus, Usage};
 
 use crate::HarnessKind;
 
@@ -28,8 +28,8 @@ pub mod tail;
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActivityEvent {
     pub key: Option<String>,
-    pub kind: myrlet_protocol::ActivityKind,
-    pub data: myrlet_protocol::ActivityData,
+    pub kind: protocol::ActivityKind,
+    pub data: protocol::ActivityData,
     /// Lifecycle status used to pair starts with completions; `None` for one-shot kinds.
     pub status: Option<ActivityStatus>,
     pub source_type: Option<String>,
@@ -53,10 +53,7 @@ pub enum Projected {
 
 impl ActivityEvent {
     /// An event whose status comes from its typed payload.
-    pub(crate) fn new(
-        kind: myrlet_protocol::ActivityKind,
-        data: myrlet_protocol::ActivityData,
-    ) -> Self {
+    pub(crate) fn new(kind: protocol::ActivityKind, data: protocol::ActivityData) -> Self {
         Self {
             key: None,
             kind,
@@ -73,25 +70,13 @@ impl ActivityEvent {
     /// Mark the item incomplete, preserving every other observed field.
     pub(crate) fn into_incomplete(mut self) -> Self {
         match &mut self.data {
-            myrlet_protocol::ActivityData::Message(data) => {
-                data.status = ActivityStatus::Incomplete
-            }
-            myrlet_protocol::ActivityData::Reasoning(data) => {
-                data.status = ActivityStatus::Incomplete
-            }
-            myrlet_protocol::ActivityData::Command(data) => {
-                data.status = ActivityStatus::Incomplete
-            }
-            myrlet_protocol::ActivityData::FileRead(data) => {
-                data.status = ActivityStatus::Incomplete
-            }
-            myrlet_protocol::ActivityData::FileChange(data) => {
-                data.status = ActivityStatus::Incomplete
-            }
-            myrlet_protocol::ActivityData::ToolCall(data) => {
-                data.status = ActivityStatus::Incomplete
-            }
-            myrlet_protocol::ActivityData::BackgroundTask(data) => {
+            protocol::ActivityData::Message(data) => data.status = ActivityStatus::Incomplete,
+            protocol::ActivityData::Reasoning(data) => data.status = ActivityStatus::Incomplete,
+            protocol::ActivityData::Command(data) => data.status = ActivityStatus::Incomplete,
+            protocol::ActivityData::FileRead(data) => data.status = ActivityStatus::Incomplete,
+            protocol::ActivityData::FileChange(data) => data.status = ActivityStatus::Incomplete,
+            protocol::ActivityData::ToolCall(data) => data.status = ActivityStatus::Incomplete,
+            protocol::ActivityData::BackgroundTask(data) => {
                 data.status = ActivityStatus::Incomplete
             }
             _ => {}
@@ -102,8 +87,8 @@ impl ActivityEvent {
 }
 
 /// The lifecycle status carried by a payload, if it has one.
-fn event_status(data: &myrlet_protocol::ActivityData) -> Option<ActivityStatus> {
-    use myrlet_protocol::ActivityData;
+fn event_status(data: &protocol::ActivityData) -> Option<ActivityStatus> {
+    use protocol::ActivityData;
     Some(match data {
         ActivityData::Message(data) => data.status,
         ActivityData::Reasoning(data) => data.status,
@@ -263,12 +248,12 @@ fn first_u64(obj: &Map<String, Value>, keys: &[&str]) -> Option<u64> {
 // ---------------------------------------------------------------------------
 
 pub(crate) fn lifecycle_event(
-    scope: myrlet_protocol::LifecycleScope,
-    phase: myrlet_protocol::LifecyclePhase,
+    scope: protocol::LifecycleScope,
+    phase: protocol::LifecyclePhase,
 ) -> ActivityEvent {
     ActivityEvent::new(
-        myrlet_protocol::ActivityKind::Lifecycle,
-        myrlet_protocol::ActivityData::Lifecycle(myrlet_protocol::LifecycleData {
+        protocol::ActivityKind::Lifecycle,
+        protocol::ActivityData::Lifecycle(protocol::LifecycleData {
             scope,
             phase,
             stop_reason: None,
@@ -280,12 +265,12 @@ pub(crate) fn lifecycle_event(
 
 pub(crate) fn message_event(
     key: Option<String>,
-    role: myrlet_protocol::MessageRole,
+    role: protocol::MessageRole,
     text: String,
 ) -> ActivityEvent {
     let mut event = ActivityEvent::new(
-        myrlet_protocol::ActivityKind::Message,
-        myrlet_protocol::ActivityData::Message(myrlet_protocol::MessageData {
+        protocol::ActivityKind::Message,
+        protocol::ActivityData::Message(protocol::MessageData {
             role,
             status: ActivityStatus::Completed,
             text,
@@ -296,13 +281,10 @@ pub(crate) fn message_event(
     event
 }
 
-pub(crate) fn reasoning_event(
-    key: Option<String>,
-    data: myrlet_protocol::ReasoningData,
-) -> ActivityEvent {
+pub(crate) fn reasoning_event(key: Option<String>, data: protocol::ReasoningData) -> ActivityEvent {
     let mut event = ActivityEvent::new(
-        myrlet_protocol::ActivityKind::Reasoning,
-        myrlet_protocol::ActivityData::Reasoning(data),
+        protocol::ActivityKind::Reasoning,
+        protocol::ActivityData::Reasoning(data),
     );
     event.key = key;
     event
@@ -310,18 +292,18 @@ pub(crate) fn reasoning_event(
 
 pub(crate) fn error_event(text: impl Into<String>) -> ActivityEvent {
     ActivityEvent::new(
-        myrlet_protocol::ActivityKind::Error,
-        myrlet_protocol::ActivityData::Error(myrlet_protocol::ErrorData {
+        protocol::ActivityKind::Error,
+        protocol::ActivityData::Error(protocol::ErrorData {
             text: text.into(),
             code: None,
         }),
     )
 }
 
-pub(crate) fn notification_event(data: myrlet_protocol::NotificationData) -> ActivityEvent {
+pub(crate) fn notification_event(data: protocol::NotificationData) -> ActivityEvent {
     ActivityEvent::new(
-        myrlet_protocol::ActivityKind::Notification,
-        myrlet_protocol::ActivityData::Notification(data),
+        protocol::ActivityKind::Notification,
+        protocol::ActivityData::Notification(data),
     )
 }
 
@@ -340,8 +322,8 @@ pub(crate) fn command_event(
     duration_ms: Option<u64>,
 ) -> ActivityEvent {
     let mut event = ActivityEvent::new(
-        myrlet_protocol::ActivityKind::Command,
-        myrlet_protocol::ActivityData::Command(myrlet_protocol::CommandData {
+        protocol::ActivityKind::Command,
+        protocol::ActivityData::Command(protocol::CommandData {
             status,
             duration_ms,
             is_error,
@@ -357,13 +339,10 @@ pub(crate) fn command_event(
     event
 }
 
-pub(crate) fn file_read_event(
-    key: Option<String>,
-    data: myrlet_protocol::FileReadData,
-) -> ActivityEvent {
+pub(crate) fn file_read_event(key: Option<String>, data: protocol::FileReadData) -> ActivityEvent {
     let mut event = ActivityEvent::new(
-        myrlet_protocol::ActivityKind::FileRead,
-        myrlet_protocol::ActivityData::FileRead(data),
+        protocol::ActivityKind::FileRead,
+        protocol::ActivityData::FileRead(data),
     );
     event.key = key;
     event
@@ -371,23 +350,20 @@ pub(crate) fn file_read_event(
 
 pub(crate) fn file_change_event(
     key: Option<String>,
-    data: myrlet_protocol::FileChangeData,
+    data: protocol::FileChangeData,
 ) -> ActivityEvent {
     let mut event = ActivityEvent::new(
-        myrlet_protocol::ActivityKind::FileChange,
-        myrlet_protocol::ActivityData::FileChange(data),
+        protocol::ActivityKind::FileChange,
+        protocol::ActivityData::FileChange(data),
     );
     event.key = key;
     event
 }
 
-pub(crate) fn tool_call_event(
-    key: Option<String>,
-    data: myrlet_protocol::ToolCallData,
-) -> ActivityEvent {
+pub(crate) fn tool_call_event(key: Option<String>, data: protocol::ToolCallData) -> ActivityEvent {
     let mut event = ActivityEvent::new(
-        myrlet_protocol::ActivityKind::ToolCall,
-        myrlet_protocol::ActivityData::ToolCall(data),
+        protocol::ActivityKind::ToolCall,
+        protocol::ActivityData::ToolCall(data),
     );
     event.key = key;
     event
@@ -395,11 +371,11 @@ pub(crate) fn tool_call_event(
 
 pub(crate) fn background_task_event(
     key: Option<String>,
-    data: myrlet_protocol::BackgroundTaskData,
+    data: protocol::BackgroundTaskData,
 ) -> ActivityEvent {
     let mut event = ActivityEvent::new(
-        myrlet_protocol::ActivityKind::BackgroundTask,
-        myrlet_protocol::ActivityData::BackgroundTask(data),
+        protocol::ActivityKind::BackgroundTask,
+        protocol::ActivityData::BackgroundTask(data),
     );
     event.key = key;
     event

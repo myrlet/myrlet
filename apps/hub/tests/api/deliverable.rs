@@ -12,7 +12,7 @@ fn metadata(name: &str, bytes: &[u8]) -> String {
         "name": name,
         "mediaType": "text/plain",
         "sizeBytes": bytes.len(),
-        "sha256": myrlet_protocol::sha256_hex(bytes),
+        "sha256": protocol::sha256_hex(bytes),
     })
     .to_string()
 }
@@ -240,7 +240,7 @@ async fn artifact_writes_require_the_claimant_and_current_connection() {
             "name": "../escape.txt",
             "mediaType": null,
             "sizeBytes": 1,
-            "sha256": myrlet_protocol::sha256_hex(b"x"),
+            "sha256": protocol::sha256_hex(b"x"),
         })
         .to_string(),
     )
@@ -357,7 +357,7 @@ async fn zero_byte_artifact_finalizes_and_downloads_empty_bytes() {
     assert_eq!(artifact["sizeBytes"], 0);
     assert_eq!(
         artifact["sha256"],
-        myrlet_protocol::sha256_hex(b""),
+        protocol::sha256_hex(b""),
         "the empty byte sequence is verified"
     );
 }

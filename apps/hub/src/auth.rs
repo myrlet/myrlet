@@ -8,8 +8,8 @@
 //! ever authenticate as Admin and never as a Worker.
 
 use axum::http::{header::AUTHORIZATION, HeaderMap};
-use myrlet_protocol::{PermissionTier, WorkerId, WEB_ADMIN_COOKIE};
-use myrlet_store::{AuthenticatedAdmin, AuthenticatedWorker, StoreError};
+use protocol::{PermissionTier, WorkerId, WEB_ADMIN_COOKIE};
+use store::{AuthenticatedAdmin, AuthenticatedWorker, StoreError};
 
 use crate::error::ApiError;
 use crate::state::HubState;

@@ -19,8 +19,8 @@
 
 use std::sync::Arc;
 
-use myrlet_protocol::TaskId;
-use myrlet_worker::{LocalTaskRecord, StoreError, TaskStore};
+use execution::{LocalTaskRecord, StoreError, TaskStore};
+use protocol::TaskId;
 
 /// A blocking operation that could not be completed.
 #[derive(Debug, thiserror::Error)]
@@ -82,8 +82,8 @@ pub(super) async fn prune_record(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myrlet_protocol::ExecutorKind;
-    use myrlet_protocol::{SlotId, TaskId};
+    use protocol::ExecutorKind;
+    use protocol::{SlotId, TaskId};
     use tokio::sync::oneshot;
 
     /// On a current-thread runtime, a store closure that waits for the async side can only be
@@ -94,17 +94,17 @@ mod tests {
     async fn store_work_runs_off_the_async_runtime_thread() {
         let directory = tempfile::tempdir().expect("temp dir");
         let worker = directory.path().join("worker");
-        myrlet_protocol::ensure_private_dir(&worker).expect("worker dir");
+        protocol::ensure_private_dir(&worker).expect("worker dir");
         let tasks = worker.join("tasks");
-        myrlet_protocol::ensure_private_dir(&tasks).expect("tasks dir");
+        protocol::ensure_private_dir(&tasks).expect("tasks dir");
         let store = Arc::new(TaskStore::open(tasks.clone()).expect("store"));
         let task_id = TaskId::new("task_offload");
         // The record's `taskDir` must be the canonical `worker/tasks/<taskId>` directory; the store
         // rejects a path outside that root.
         let dir = tasks.join(task_id.as_str());
-        myrlet_protocol::ensure_private_dir(&dir).expect("task dir");
+        protocol::ensure_private_dir(&dir).expect("task dir");
         store
-            .register_if_absent(myrlet_worker::LocalTaskRecord::new(
+            .register_if_absent(execution::LocalTaskRecord::new(
                 task_id.clone(),
                 SlotId::new("slot-1"),
                 ExecutorKind::Process,

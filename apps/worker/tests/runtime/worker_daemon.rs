@@ -6,13 +6,13 @@ use crate::support;
 
 use std::os::unix::fs::PermissionsExt;
 
-use myrlet_protocol::write_private_file_atomic;
-use myrlet_protocol::{ResultReportRequest, TaskId};
-use myrlet_worker_daemon::credentials::{load_credentials, save_credentials};
-use myrlet_worker_daemon::reporting::{HubReporter, ReportError};
-use myrlet_worker_daemon::tls::{build_http_client, build_tls_config, hub_ws_url};
-use myrlet_worker_daemon::{WorkerConfig, WorkerRuntime};
+use protocol::write_private_file_atomic;
+use protocol::{ResultReportRequest, TaskId};
 use support::{temp_home, write_config, Report, CONNECTION_ID, CREDENTIAL};
+use worker::credentials::{load_credentials, save_credentials};
+use worker::reporting::{HubReporter, ReportError};
+use worker::tls::{build_http_client, build_tls_config, hub_ws_url};
+use worker::{WorkerConfig, WorkerRuntime};
 
 const VALID_YAML: &str = r#"
 hub: "http://127.0.0.1:4140"
@@ -56,15 +56,15 @@ fn flat_worker_yaml_derives_slots_and_inventory() {
     assert_eq!(kinds[0].as_str(), "claude");
     assert_eq!(kinds[2].as_str(), "process");
     assert_eq!(
-        inventory.models_for(myrlet_protocol::ExecutorKind::Claude),
+        inventory.models_for(protocol::ExecutorKind::Claude),
         ["claude-sonnet-5-5", "claude-opus-5-5"]
     );
     assert_eq!(
-        inventory.models_for(myrlet_protocol::ExecutorKind::Codex),
+        inventory.models_for(protocol::ExecutorKind::Codex),
         ["gpt-5-codex"]
     );
     assert!(inventory
-        .models_for(myrlet_protocol::ExecutorKind::Process)
+        .models_for(protocol::ExecutorKind::Process)
         .is_empty());
     assert_eq!(config.build_adapters().len(), 3);
 }
@@ -205,10 +205,7 @@ async fn a_second_runtime_on_the_same_home_fails_closed_naming_the_holder() {
     );
 
     match WorkerRuntime::new(home.clone(), config.clone(), support::credentials()) {
-        Err(myrlet_worker_daemon::RuntimeError::Lock(myrlet_protocol::LockError::HeldBy {
-            path,
-            pid,
-        })) => {
+        Err(worker::RuntimeError::Lock(protocol::LockError::HeldBy { path, pid })) => {
             assert_eq!(path, lock);
             assert_eq!(pid, std::process::id(), "the holder PID is named");
         }

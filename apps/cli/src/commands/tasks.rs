@@ -2,8 +2,8 @@
 
 use std::io::Write;
 
-use myrlet_client::Client;
-use myrlet_protocol::{
+use client::Client;
+use protocol::{
     CancelTaskRequest, ControlOutcome, FinishTaskRequest, PendingTaskUpdate,
     TaskBundleImportRequest, TaskControlReply, TaskDefinition, TaskId, TaskListQuery,
     TaskReadResponse, TriggerTaskRequest,
@@ -131,7 +131,7 @@ pub(super) async fn create_draft<W: Write>(
         parent_task_id: None,
         source_task_id: None,
         dependencies: Vec::new(),
-        space_id: space_id.unwrap_or_else(myrlet_protocol::default_space_id),
+        space_id: space_id.unwrap_or_else(protocol::default_space_id),
         tags: Vec::new(),
         title,
         prompt: prompt.unwrap_or_default(),

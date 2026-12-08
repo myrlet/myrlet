@@ -7,8 +7,8 @@
 
 use std::path::Path;
 
-use myrlet_client::probe_hub_identity;
-use myrlet_protocol::{
+use client::probe_hub_identity;
+use protocol::{
     canonical_origin, load_admin_credentials, load_worker_credentials, AdminCredentialsError,
     MyrletHome,
 };

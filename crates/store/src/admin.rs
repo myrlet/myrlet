@@ -15,8 +15,8 @@ mod local;
 pub const EVENT_ADMIN_CREDENTIAL_REVOKED: &str = "admin.credential_revoked";
 pub const EVENT_ADMIN_WEB_TOKEN_CHANGED: &str = "admin.web_token_changed";
 
-const CREDENTIAL_BYTES: usize = myrlet_protocol::ADMIN_CREDENTIAL_BYTES;
-const DEVICE_CODE_BYTES: usize = myrlet_protocol::ADMIN_DEVICE_CODE_BYTES;
+const CREDENTIAL_BYTES: usize = protocol::ADMIN_CREDENTIAL_BYTES;
+const DEVICE_CODE_BYTES: usize = protocol::ADMIN_DEVICE_CODE_BYTES;
 
 pub use auth::{
     authenticate_admin_bearer, authenticate_web_session, has_remote_admin, web_credential_verifier,

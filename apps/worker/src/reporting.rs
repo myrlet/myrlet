@@ -5,13 +5,13 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use myrlet_protocol::{
+use protocol::{
     ActivityUploadReceipt, ActivityUploadRequest, ArchiveChunkReceipt, ArchiveChunkRequest,
     ArchiveFinalizeReceipt, ArchiveFinalizeRequest, ArtifactChunkRequest,
     ArtifactRegistrationRequest, ArtifactUploadReceipt, LinkRegistrationReceipt,
     LinkRegistrationRequest,
 };
-use myrlet_protocol::{
+use protocol::{
     ClaimTaskRequest, ClaimTaskResponse, ErrorResponse, FinishReceipt, FinishReportRequest,
     ProgressReceipt, ProgressReportRequest, ProgressValidationError, ResultReceipt,
     ResultReportRequest, ResultValidationError, TaskId, TaskReadResponse, TaskRecord,

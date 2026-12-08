@@ -2,9 +2,9 @@
 
 use std::fs;
 
-use myrlet_protocol::ensure_private_dir;
-use myrlet_protocol::LockError;
-use myrlet_protocol::{InstanceLock, MyrletHome};
+use protocol::ensure_private_dir;
+use protocol::LockError;
+use protocol::{InstanceLock, MyrletHome};
 
 #[cfg(unix)]
 use std::os::unix::fs::{symlink, PermissionsExt};
@@ -61,7 +61,7 @@ fn lock_file_is_private_and_never_adopts_a_symlink() {
     symlink(&target, &path).expect("symlink lock path");
     assert!(matches!(
         InstanceLock::acquire(&path),
-        Err(LockError::Path(myrlet_protocol::PathError::Symlink {
+        Err(LockError::Path(protocol::PathError::Symlink {
             path: rejected
         })) if rejected == path
     ));
@@ -77,9 +77,7 @@ fn permissive_lock_file_fails_closed() {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod");
     assert!(matches!(
         InstanceLock::acquire(&path),
-        Err(LockError::Path(
-            myrlet_protocol::PathError::PermissiveMode { .. }
-        ))
+        Err(LockError::Path(protocol::PathError::PermissiveMode { .. }))
     ));
 }
 

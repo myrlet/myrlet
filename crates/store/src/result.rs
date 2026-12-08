@@ -7,7 +7,7 @@
 
 use rusqlite::{params, Connection};
 
-use myrlet_protocol::{
+use protocol::{
     HubEventEnvelope, ResultReceipt, ResultReportRequest, TaskId, WorkerId, WorkerResultView,
 };
 
