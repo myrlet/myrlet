@@ -17,6 +17,7 @@ pub struct MetricsCollector {
     root: PathBuf,
     scope: MetricScope,
     previous: Option<Counters>,
+    started_at: Instant,
     last_collect_at: Option<Instant>,
 }
 
@@ -34,11 +35,13 @@ impl MetricsCollector {
     /// Build a collector for `home` at the execution boundary rooted at `root`.
     pub fn new(home: impl Into<PathBuf>, root: impl Into<PathBuf>) -> Self {
         let root = root.into();
+        let started_at = Instant::now();
         Self {
             home: home.into(),
             scope: detect_scope(&root),
             root,
             previous: None,
+            started_at,
             last_collect_at: None,
         }
     }
@@ -53,17 +56,15 @@ impl MetricsCollector {
     /// sample or after a counter reset.
     pub fn collect(&mut self, sample_seq: u64, sampled_at_ms: i64) -> WorkerMetricSample {
         let now = Instant::now();
-        let interval_ms = self
-            .last_collect_at
-            .map(|previous| now.duration_since(previous).as_millis() as u64)
-            .unwrap_or(1)
-            .max(1);
+        let previous = self.last_collect_at.unwrap_or(self.started_at);
+        let interval_ms = now.duration_since(previous).as_millis() as u64;
+        let interval_ms = interval_ms.max(1);
         self.last_collect_at = Some(now);
 
         let counters = read_counters(&self.root, self.scope);
         let (usage_cores, read_bytes_per_second, write_bytes_per_second) = match self.previous {
             Some(previous) => (
-                delta_rate(counters.cpu_ns, previous.cpu_ns, 1_000_000.0, interval_ms),
+                delta_rate(counters.cpu_ns, previous.cpu_ns, 1e-6, interval_ms),
                 delta_rate(
                     counters.read_bytes,
                     previous.read_bytes,
@@ -169,23 +170,27 @@ fn parse_membership(raw: &str) -> CgroupMembership {
 
 fn detect_scope(root: &Path) -> MetricScope {
     let membership = membership(root);
-    let cgroup_marker = membership
+    let cgroup_boundary = membership
         .unified
         .as_deref()
-        .or_else(|| membership.controllers.values().next().map(String::as_str))
-        .is_some_and(|path| {
-            ["/docker/", "/kubepods", "/containerd/", "/libpod-"]
-                .iter()
-                .any(|marker| path.contains(marker))
-        });
+        .is_some_and(is_cgroup_boundary)
+        || membership
+            .controllers
+            .values()
+            .any(|path| is_cgroup_boundary(path));
     let marker_file = root.join(".dockerenv").exists() || root.join("run/.containerenv").exists();
-    if marker_file || cgroup_marker {
+    if marker_file || cgroup_boundary {
         return MetricScope::Container;
     }
     if is_virtual_machine(root) {
         return MetricScope::Vm;
     }
     MetricScope::Host
+}
+
+fn is_cgroup_boundary(path: &str) -> bool {
+    let path = path.trim();
+    !path.is_empty() && path != "/"
 }
 
 fn is_virtual_machine(root: &Path) -> bool {
@@ -533,6 +538,102 @@ mod tests {
         assert_eq!(membership.v1_path("cpu,cpuacct"), Some("/docker/abc"));
         assert_eq!(membership.v1_path("memory"), Some("/docker/abc"));
         assert_eq!(membership.v1_path("blkio"), Some("/docker/abc"));
+    }
+
+    #[test]
+    fn cpu_nanoseconds_convert_to_cores_over_the_elapsed_milliseconds() {
+        // 10 ms of CPU over a 20 ms interval is half a core.
+        assert_eq!(delta_rate(Some(10_000_000), Some(0), 1e-6, 20), Some(0.5));
+        assert_eq!(
+            delta_rate(Some(10_000_000), Some(10_000_000), 1e-6, 20),
+            Some(0.0)
+        );
+        assert_eq!(delta_rate(Some(1), Some(2), 1e-6, 20), None);
+    }
+
+    #[test]
+    fn the_first_sample_reports_the_actual_elapsed_interval() {
+        let directory = fixture(&[]);
+        let mut collector = MetricsCollector::new(directory.path(), directory.path());
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        let sample = collector.collect(1, 1_000);
+        assert!(
+            sample.interval_ms >= 10,
+            "the first interval measures from construction, not a 1 ms sentinel: {}",
+            sample.interval_ms
+        );
+        assert_eq!(sample.cpu.usage_cores, None);
+    }
+
+    #[test]
+    fn a_systemd_unit_cgroup_is_a_container_boundary() {
+        let directory = fixture(&[
+            (
+                "proc/self/cgroup",
+                "0::/system.slice/myrlet-worker.service\n",
+            ),
+            (
+                "sys/fs/cgroup/system.slice/myrlet-worker.service/cpu.stat",
+                "usage_usec 2000000\n",
+            ),
+            (
+                "sys/fs/cgroup/system.slice/myrlet-worker.service/memory.current",
+                "2048\n",
+            ),
+            (
+                "sys/fs/cgroup/system.slice/myrlet-worker.service/memory.max",
+                "8192\n",
+            ),
+            (
+                "sys/fs/cgroup/system.slice/myrlet-worker.service/io.stat",
+                "8:0 rbytes=100 wbytes=200\n",
+            ),
+        ]);
+        let mut collector = MetricsCollector::new(directory.path(), directory.path());
+        assert_eq!(collector.scope(), MetricScope::Container);
+
+        let first = collector.collect(1, 1_000);
+        assert_eq!(first.memory.used_bytes, Some(2_048));
+        assert_eq!(first.memory.capacity_bytes, Some(8_192));
+
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(
+            directory
+                .path()
+                .join("sys/fs/cgroup/system.slice/myrlet-worker.service/cpu.stat"),
+            "usage_usec 2010000\n",
+        )
+        .unwrap();
+        fs::write(
+            directory
+                .path()
+                .join("sys/fs/cgroup/system.slice/myrlet-worker.service/io.stat"),
+            "8:0 rbytes=300 wbytes=600\n",
+        )
+        .unwrap();
+        let second = collector.collect(2, 2_000);
+        assert!(second.cpu.usage_cores.expect("cpu rate") > 0.0);
+        assert!(second.disk.read_bytes_per_second.expect("read rate") > 0.0);
+        assert!(second.disk.write_bytes_per_second.expect("write rate") > 0.0);
+    }
+
+    #[test]
+    fn every_v1_controller_path_is_checked_for_a_cgroup_boundary() {
+        let directory = fixture(&[(
+            "proc/self/cgroup",
+            "4:cpu,cpuacct:/\n3:memory:/\n2:blkio:/system.slice/myrlet-worker.service\n",
+        )]);
+        // A v1 membership is a HashMap; every path must be checked, not just one arbitrary
+        // controller's. Re-parsing repeatedly exercises different iteration orders.
+        for _ in 0..64 {
+            assert_eq!(detect_scope(directory.path()), MetricScope::Container);
+        }
+    }
+
+    #[test]
+    fn a_root_cgroup_is_not_a_container_boundary() {
+        let directory = fixture(&[("proc/self/cgroup", "0::/\n")]);
+        assert_eq!(detect_scope(directory.path()), MetricScope::Host);
     }
 
     #[test]

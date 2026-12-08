@@ -5,8 +5,6 @@
 //! for that sequence while the rest of the bounded batch commits. The latest projection is
 //! `MAX(sample_seq)`, never the last arrival, so a late sample cannot move it backwards.
 
-use std::collections::HashMap;
-
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use myrlet_protocol::{
@@ -21,11 +19,6 @@ use crate::workers::load_worker;
 
 /// Event kind for a batch that inserted at least one new sample.
 pub const EVENT_WORKER_METRICS_REPORTED: &str = "worker.metrics_reported";
-
-const SAMPLE_COLUMNS: &str = "sample_seq, sampled_at_ms, interval_ms, scope, \
-     cpu_usage_cores, cpu_capacity_cores, memory_used_bytes, memory_capacity_bytes, \
-     disk_total_bytes, disk_available_bytes, disk_read_bytes_per_second, \
-     disk_write_bytes_per_second, accepted_at_ms";
 
 const COLUMNS: &str = "worker_id, sample_seq, sampled_at_ms, interval_ms, scope, \
      cpu_usage_cores, cpu_capacity_cores, memory_used_bytes, memory_capacity_bytes, \
@@ -254,38 +247,31 @@ pub fn record_samples(
     ))
 }
 
+/// The statement shape for the single latest accepted sample of one Worker.
+///
+/// `(worker_id, sample_seq DESC)` is indexed, so this is a bounded top-1 lookup per Worker
+/// rather than a GROUP BY over the whole retained history.
+const LATEST_SAMPLE_WHERE: &str = "WHERE worker_id = ?1 ORDER BY sample_seq DESC LIMIT 1";
+
 /// The single latest accepted sample for one Worker, by highest `sample_seq`.
 pub fn latest_sample(
     conn: &Connection,
     worker_id: &WorkerId,
 ) -> Result<Option<WorkerMetricSampleRecord>, StoreError> {
-    read_one(
-        conn,
-        "WHERE worker_id = ?1 ORDER BY sample_seq DESC LIMIT 1",
-        params![worker_id.as_str()],
-    )
+    read_one(conn, LATEST_SAMPLE_WHERE, params![worker_id.as_str()])
 }
 
-/// The latest accepted sample for every Worker that has ever reported, loaded once for a
-/// whole Snapshot so the projection costs one query rather than one per Worker.
-pub fn latest_samples(
-    conn: &Connection,
-) -> Result<HashMap<WorkerId, WorkerMetricSampleRecord>, StoreError> {
+/// `EXPLAIN QUERY PLAN` for the per-Worker latest-sample lookup.
+///
+/// Test-only performance guard: the Snapshot path must use
+/// `idx_worker_metric_samples_latest` to seek the highest sequence for one Worker instead
+/// of scanning the retained history.
+#[cfg(any(test, feature = "test-support"))]
+pub fn explain_latest_sample(conn: &Connection) -> Result<Vec<String>, StoreError> {
     let sql = format!(
-        "SELECT sample.worker_id, {SAMPLE_COLUMNS} FROM worker_metric_samples AS sample \
-         JOIN (SELECT worker_id AS latest_worker_id, MAX(sample_seq) AS latest_seq \
-               FROM worker_metric_samples GROUP BY worker_id) AS latest \
-           ON sample.worker_id = latest.latest_worker_id \
-          AND sample.sample_seq = latest.latest_seq"
+        "EXPLAIN QUERY PLAN SELECT {COLUMNS} FROM worker_metric_samples {LATEST_SAMPLE_WHERE}"
     );
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, map_sample(row)?)))?;
-    let mut latest = HashMap::new();
-    for row in rows {
-        let (worker_id, raw) = row?;
-        latest.insert(WorkerId::new(worker_id), to_record(raw)?);
-    }
-    Ok(latest)
+    crate::query_plan::explain(conn, &sql)
 }
 
 /// Bounded page of one Worker's raw history over a requested observation-time range.

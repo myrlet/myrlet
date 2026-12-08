@@ -51,6 +51,10 @@ impl RuntimeCore {
                             dropped = spool.dropped_samples(),
                             "metric spool is full; the newest sample was dropped, not an older one"
                         ),
+                        Ok(RecordOutcome::Rejected) => tracing::warn!(
+                            rejected = spool.rejected_samples(),
+                            "an invalid metric sample was dropped before it could poison a batch"
+                        ),
                         Err(error) => {
                             tracing::error!(%error, "a metric sample could not be saved")
                         }

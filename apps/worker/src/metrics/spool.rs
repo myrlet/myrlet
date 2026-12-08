@@ -26,6 +26,8 @@ pub enum RecordOutcome {
     Recorded,
     /// The spool was full; this new sample was dropped and counted.
     Dropped,
+    /// The sample failed protocol validation; it was dropped and counted.
+    Rejected,
 }
 
 /// Durable spool state. It is the only owner of the persistent sequence counter.
@@ -37,7 +39,7 @@ struct SpoolState {
     /// Samples dropped because the spool was full. Preserved for observability.
     #[serde(default)]
     dropped_samples: u64,
-    /// Samples the Hub permanently rejected (a conflicting sequence or an invalid batch).
+    /// Samples permanently rejected locally or by the Hub.
     #[serde(default)]
     rejected_samples: u64,
 }
@@ -122,18 +124,25 @@ impl MetricsSpool {
 
     /// Persist one collected sample, assigning the next persistent sequence.
     ///
-    /// The sequence advances even when the spool is full, so a gap is explicit and a dropped
-    /// observation is never later confused with a stored one.
+    /// The sequence advances even when the sample is invalid or the spool is full, so a gap is
+    /// explicit and a dropped observation is never later confused with a stored one. Every
+    /// mutation is committed only after the replacement state is durable.
     pub fn record(&mut self, mut sample: WorkerMetricSample) -> Result<RecordOutcome, SpoolError> {
-        sample.sample_seq = self.state.next_sample_seq;
-        self.state.next_sample_seq = self.state.next_sample_seq.saturating_add(1);
-        if self.state.samples.len() >= MAX_SPOOL_SAMPLES {
-            self.state.dropped_samples = self.state.dropped_samples.saturating_add(1);
-            self.persist()?;
+        let mut next = self.state.clone();
+        sample.sample_seq = next.next_sample_seq;
+        next.next_sample_seq = next.next_sample_seq.saturating_add(1);
+        if sample.validate().is_err() {
+            next.rejected_samples = next.rejected_samples.saturating_add(1);
+            self.commit(next)?;
+            return Ok(RecordOutcome::Rejected);
+        }
+        if next.samples.len() >= MAX_SPOOL_SAMPLES {
+            next.dropped_samples = next.dropped_samples.saturating_add(1);
+            self.commit(next)?;
             return Ok(RecordOutcome::Dropped);
         }
-        self.state.samples.push(sample);
-        self.persist()?;
+        next.samples.push(sample);
+        self.commit(next)?;
         Ok(RecordOutcome::Recorded)
     }
 
@@ -144,24 +153,17 @@ impl MetricsSpool {
 
     /// Remove samples the Hub accepted (or accepted as idempotent duplicates).
     pub fn acknowledge(&mut self, sent: &[WorkerMetricSample]) -> Result<(), SpoolError> {
-        self.remove(sent)
+        let mut next = self.state.clone();
+        retain_unsent(&mut next.samples, sent);
+        self.commit(next)
     }
 
     /// Remove samples the Hub permanently rejected; counted separately from overflow drops.
     pub fn reject(&mut self, sent: &[WorkerMetricSample]) -> Result<(), SpoolError> {
-        self.state.rejected_samples = self
-            .state
-            .rejected_samples
-            .saturating_add(sent.len() as u64);
-        self.remove(sent)
-    }
-
-    fn remove(&mut self, sent: &[WorkerMetricSample]) -> Result<(), SpoolError> {
-        let sent: HashSet<u64> = sent.iter().map(|sample| sample.sample_seq).collect();
-        self.state
-            .samples
-            .retain(|sample| !sent.contains(&sample.sample_seq));
-        self.persist()
+        let mut next = self.state.clone();
+        next.rejected_samples = next.rejected_samples.saturating_add(sent.len() as u64);
+        retain_unsent(&mut next.samples, sent);
+        self.commit(next)
     }
 
     /// Samples dropped because the spool was full.
@@ -174,11 +176,17 @@ impl MetricsSpool {
         self.state.rejected_samples
     }
 
-    fn persist(&self) -> Result<(), SpoolError> {
-        let bytes = serde_json::to_vec(&self.state)?;
+    fn commit(&mut self, next: SpoolState) -> Result<(), SpoolError> {
+        let bytes = serde_json::to_vec(&next)?;
         write_private_file_atomic(&self.path, &bytes)?;
+        self.state = next;
         Ok(())
     }
+}
+
+fn retain_unsent(samples: &mut Vec<WorkerMetricSample>, sent: &[WorkerMetricSample]) {
+    let sent: HashSet<u64> = sent.iter().map(|sample| sample.sample_seq).collect();
+    samples.retain(|sample| !sent.contains(&sample.sample_seq));
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -285,6 +293,43 @@ mod tests {
         spool.reject(&sent).unwrap();
         assert!(spool.pending_batch(10).is_empty());
         assert_eq!(spool.rejected_samples(), 1);
+    }
+
+    #[test]
+    fn an_invalid_sample_is_isolated_and_consumes_only_its_sequence() {
+        let (_directory, path, mut spool) = spool();
+        let mut invalid = sample(0);
+        invalid.interval_ms = 0;
+        assert_eq!(spool.record(invalid).unwrap(), RecordOutcome::Rejected);
+        assert!(spool.pending_batch(10).is_empty());
+        assert_eq!(spool.rejected_samples(), 1);
+        assert_eq!(spool.next_sample_seq(), 2);
+
+        assert_eq!(spool.record(sample(0)).unwrap(), RecordOutcome::Recorded);
+        assert_eq!(spool.pending_batch(10)[0].sample_seq, 2);
+        let reopened = MetricsSpool::open(&path).unwrap();
+        assert_eq!(reopened.next_sample_seq(), 3);
+        assert_eq!(reopened.rejected_samples(), 1);
+        assert_eq!(reopened.pending_batch(10).len(), 1);
+    }
+
+    #[test]
+    fn a_failed_persist_leaves_the_in_memory_state_matching_disk() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (directory, path, mut spool) = spool();
+        spool.record(sample(0)).unwrap();
+        let worker = path.parent().expect("worker directory");
+        std::fs::set_permissions(worker, std::fs::Permissions::from_mode(0o500)).unwrap();
+        assert!(spool.record(sample(0)).is_err());
+        assert_eq!(spool.next_sample_seq(), 2);
+        assert_eq!(spool.pending_batch(10).len(), 1);
+
+        std::fs::set_permissions(worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let reopened = MetricsSpool::open(&path).unwrap();
+        assert_eq!(reopened.next_sample_seq(), 2);
+        assert_eq!(reopened.pending_batch(10).len(), 1);
+        drop(directory);
     }
 
     #[test]

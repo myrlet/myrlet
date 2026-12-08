@@ -273,19 +273,25 @@ fn into_snapshot_projected(
 
 /// Every enrolled Worker with connectivity derived from the live connection map.
 ///
-/// The Hub capability list, dispatched-Task counts, and latest metric samples are each loaded
-/// once, so projecting the Snapshot costs a constant number of queries rather than several per
-/// Worker. Freshness uses the same `nowMs` for the whole projection.
+/// The Hub capability list and dispatched-Task counts load once per Snapshot. Each Worker's
+/// latest metric sample is its own indexed top-1 lookup, so the projection never scans the
+/// retained history; freshness uses the same `nowMs` for the whole projection.
 pub fn list_workers(
     conn: &rusqlite::Connection,
     online_map: &HashSet<WorkerId>,
 ) -> Result<Vec<SnapshotWorker>, StoreError> {
     let listed = listed_capabilities(conn)?;
     let dispatched = dispatched_task_counts(conn)?;
-    let latest_metrics = metrics::latest_samples(conn)?;
+    let rows = list_worker_rows(conn)?;
+    let mut latest_metrics = HashMap::with_capacity(rows.len());
+    for row in &rows {
+        if let Some(sample) = metrics::latest_sample(conn, &row.worker_id)? {
+            latest_metrics.insert(row.worker_id.clone(), sample);
+        }
+    }
     let now_ms = myrlet_protocol::now_ms();
     let mut workers = Vec::new();
-    for row in list_worker_rows(conn)? {
+    for row in rows {
         workers.push(into_snapshot_projected(
             row,
             online_map,
