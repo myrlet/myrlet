@@ -3,15 +3,16 @@
 //! A passphrase is never stored, logged, or sent to the Hub. The CLI derives a
 //! PBKDF2-HMAC-SHA256 verifier with a fresh random salt and sends only that verifier over
 //! the local Root socket. PBKDF2-HMAC-SHA256 is a standard, salted, costed password
-//! verifier (RFC 8018); nothing here invents a construction.
+//! verifier (RFC 8018) implemented by the maintained RustCrypto `pbkdf2` crate.
 //!
 //! The encoded verifier lives in the existing single Web credential slot. A legacy
 //! randomly generated Web Admin Token stores a plain SHA-256 verifier there, so an
 //! existing installation keeps working without a migration: `verify_web_credential`
 //! recognizes both forms, and `myrlet rotate password --local` replaces either one.
 
+use pbkdf2::pbkdf2_hmac_array;
 use rand::RngCore;
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use subtle::ConstantTimeEq;
 
 use crate::{hex_lower, sha256_hex};
@@ -31,9 +32,6 @@ pub const MAX_PASSWORD_BYTES: usize = 1024;
 /// Upper bound on an iteration count read back from storage, so a corrupt row cannot
 /// turn one login into unbounded CPU work.
 const MAX_STORED_ITERATIONS: u32 = 10_000_000;
-
-const SHA256_BYTES: usize = 32;
-const SHA256_BLOCK_BYTES: usize = 64;
 
 /// Why a passphrase cannot be turned into a verifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -62,8 +60,11 @@ pub fn hash_password(password: &str) -> Result<String, PasswordError> {
     }
     let mut salt = [0u8; PASSWORD_SALT_BYTES];
     rand::thread_rng().fill_bytes(&mut salt);
-    let mut key = [0u8; PASSWORD_KEY_BYTES];
-    pbkdf2_hmac_sha256(password.as_bytes(), &salt, PASSWORD_ITERATIONS, &mut key);
+    let key = pbkdf2_hmac_array::<Sha256, PASSWORD_KEY_BYTES>(
+        password.as_bytes(),
+        &salt,
+        PASSWORD_ITERATIONS,
+    );
     Ok(format!(
         "{PASSWORD_VERIFIER_PREFIX}${PASSWORD_ITERATIONS}${}${}",
         hex_lower(salt),
@@ -95,13 +96,18 @@ fn verify_password(stored: &str, password: &str) -> bool {
     let Some((iterations, salt, expected)) = decode_verifier(stored) else {
         return false;
     };
-    let mut actual = vec![0u8; expected.len()];
-    pbkdf2_hmac_sha256(password.as_bytes(), &salt, iterations, &mut actual);
-    actual.as_slice().ct_eq(expected.as_slice()).into()
+    let actual =
+        pbkdf2_hmac_array::<Sha256, PASSWORD_KEY_BYTES>(password.as_bytes(), &salt, iterations);
+    actual.ct_eq(&expected).into()
 }
 
 /// Decode `pbkdf2-sha256$<iterations>$<salt-hex>$<key-hex>`.
-fn decode_verifier(stored: &str) -> Option<(u32, Vec<u8>, Vec<u8>)> {
+///
+/// The salt and derived key must be exactly the documented 16 and 32 bytes; a value of any
+/// other length is malformed and never authenticates.
+fn decode_verifier(
+    stored: &str,
+) -> Option<(u32, [u8; PASSWORD_SALT_BYTES], [u8; PASSWORD_KEY_BYTES])> {
     let mut parts = stored.split('$');
     if parts.next()? != PASSWORD_VERIFIER_PREFIX {
         return None;
@@ -110,70 +116,23 @@ fn decode_verifier(stored: &str) -> Option<(u32, Vec<u8>, Vec<u8>)> {
     if iterations == 0 || iterations > MAX_STORED_ITERATIONS {
         return None;
     }
-    let salt = decode_hex(parts.next()?)?;
-    let key = decode_hex(parts.next()?)?;
-    if parts.next().is_some() || salt.is_empty() || key.is_empty() {
+    let salt = decode_hex_exact::<PASSWORD_SALT_BYTES>(parts.next()?)?;
+    let key = decode_hex_exact::<PASSWORD_KEY_BYTES>(parts.next()?)?;
+    if parts.next().is_some() {
         return None;
     }
     Some((iterations, salt, key))
 }
 
-/// PBKDF2 (RFC 8018) with HMAC-SHA256 as the pseudorandom function.
-fn pbkdf2_hmac_sha256(password: &[u8], salt: &[u8], iterations: u32, output: &mut [u8]) {
-    for (index, chunk) in output.chunks_mut(SHA256_BYTES).enumerate() {
-        let block = u32::try_from(index + 1).unwrap_or(u32::MAX).to_be_bytes();
-        let mut first_input = Vec::with_capacity(salt.len() + block.len());
-        first_input.extend_from_slice(salt);
-        first_input.extend_from_slice(&block);
-        let mut accumulated = hmac_sha256(password, &first_input);
-        let mut round = accumulated;
-        for _ in 1..iterations.max(1) {
-            round = hmac_sha256(password, &round);
-            for (target, byte) in accumulated.iter_mut().zip(round.iter()) {
-                *target ^= byte;
-            }
-        }
-        chunk.copy_from_slice(&accumulated[..chunk.len()]);
-    }
-}
-
-/// HMAC-SHA256 (RFC 2104). Keys longer than one block are hashed first.
-fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; SHA256_BYTES] {
-    let mut key_block = [0u8; SHA256_BLOCK_BYTES];
-    if key.len() > SHA256_BLOCK_BYTES {
-        key_block[..SHA256_BYTES].copy_from_slice(&Sha256::digest(key));
-    } else {
-        key_block[..key.len()].copy_from_slice(key);
-    }
-    let mut pad = [0u8; SHA256_BLOCK_BYTES];
-    let mut inner = Sha256::new();
-    for (index, byte) in key_block.iter().enumerate() {
-        pad[index] = byte ^ 0x36;
-    }
-    inner.update(pad);
-    inner.update(data);
-    let inner_digest = inner.finalize();
-    let mut outer = Sha256::new();
-    for (index, byte) in key_block.iter().enumerate() {
-        pad[index] = byte ^ 0x5c;
-    }
-    outer.update(pad);
-    outer.update(inner_digest);
-    let digest = outer.finalize();
-    let mut output = [0u8; SHA256_BYTES];
-    output.copy_from_slice(&digest);
-    output
-}
-
-fn decode_hex(value: &str) -> Option<Vec<u8>> {
-    if !value.len().is_multiple_of(2) {
+/// Decode exactly `N` bytes of lowercase or uppercase hex.
+fn decode_hex_exact<const N: usize>(value: &str) -> Option<[u8; N]> {
+    if value.len() != N * 2 {
         return None;
     }
-    let mut bytes = Vec::with_capacity(value.len() / 2);
-    let (pairs, _) = value.as_bytes().as_chunks::<2>();
-    for pair in pairs {
+    let mut bytes = [0u8; N];
+    for (index, pair) in value.as_bytes().as_chunks::<2>().0.iter().enumerate() {
         let pair = std::str::from_utf8(pair).ok()?;
-        bytes.push(u8::from_str_radix(pair, 16).ok()?);
+        bytes[index] = u8::from_str_radix(pair, 16).ok()?;
     }
     Some(bytes)
 }
@@ -181,6 +140,15 @@ fn decode_hex(value: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One encoded verifier whose salt and key are the requested byte lengths.
+    fn encoded(salt_bytes: usize, key_bytes: usize) -> String {
+        format!(
+            "pbkdf2-sha256$10${}${}",
+            "aa".repeat(salt_bytes),
+            "bb".repeat(key_bytes)
+        )
+    }
 
     #[test]
     fn pbkdf2_hmac_sha256_matches_published_vectors() {
@@ -201,8 +169,8 @@ mod tests {
             ),
         ];
         for (iterations, expected) in cases {
-            let mut output = [0u8; 32];
-            pbkdf2_hmac_sha256(b"password", b"salt", iterations, &mut output);
+            let output =
+                pbkdf2_hmac_array::<Sha256, PASSWORD_KEY_BYTES>(b"password", b"salt", iterations);
             assert_eq!(hex_lower(output), expected, "iterations={iterations}");
         }
     }
@@ -255,6 +223,29 @@ mod tests {
             assert!(
                 !verify_web_credential(stored, "correct horse battery staple"),
                 "{stored}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_exact_salt_and_key_lengths_are_accepted() {
+        let passphrase = "correct horse battery staple";
+        // The documented shape authenticates when the derived key is recomputed.
+        let mut salt = [0u8; PASSWORD_SALT_BYTES];
+        salt[0] = 0xaa;
+        let key = pbkdf2_hmac_array::<Sha256, PASSWORD_KEY_BYTES>(passphrase.as_bytes(), &salt, 10);
+        let valid = format!("pbkdf2-sha256$10${}${}", hex_lower(salt), hex_lower(key));
+        assert!(verify_web_credential(&valid, passphrase));
+
+        for stored in [
+            encoded(PASSWORD_SALT_BYTES - 1, PASSWORD_KEY_BYTES),
+            encoded(PASSWORD_SALT_BYTES + 1, PASSWORD_KEY_BYTES),
+            encoded(PASSWORD_SALT_BYTES, PASSWORD_KEY_BYTES - 1),
+            encoded(PASSWORD_SALT_BYTES, PASSWORD_KEY_BYTES + 1),
+        ] {
+            assert!(
+                !verify_web_credential(&stored, passphrase),
+                "accepted a malformed length: {stored}"
             );
         }
     }

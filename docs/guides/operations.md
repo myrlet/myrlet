@@ -41,7 +41,7 @@ Admin credentials are per-device and revocable. If the last Admin CLI credential
 ```bash
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet list devices --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate web-token --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate webtoken --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate password --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 ```

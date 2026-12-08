@@ -282,6 +282,48 @@ async fn web_login_rejects_a_wrong_token_and_cross_origin_requests() {
 }
 
 #[tokio::test]
+async fn a_saturated_kdf_pool_fails_fast_without_taking_global_command_permits() {
+    let hub = start().await;
+    let _ = create_web_token(&hub).await;
+    // Hold every costed-verification slot, as four slow logins would.
+    let mut held = Vec::new();
+    while let Ok(permit) = hub.state().web_login_permits.clone().try_acquire_owned() {
+        held.push(permit);
+    }
+    assert!(!held.is_empty());
+    let global_before = hub.state().command_permits.available_permits();
+
+    // A burst is refused immediately: it never waits while holding a global command permit.
+    let mut logins = Vec::new();
+    for _ in 0..16 {
+        let base = hub.base.clone();
+        logins.push(tokio::spawn(async move {
+            reqwest::Client::new()
+                .post(format!("{base}/v1/auth/web/login"))
+                .header(ORIGIN, base.as_str())
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .body("password=whatever")
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .as_u16()
+        }));
+    }
+    for login in logins {
+        assert_eq!(login.await.unwrap(), 503);
+    }
+    assert_eq!(
+        hub.state().command_permits.available_permits(),
+        global_before,
+        "a login burst must not consume global command permits"
+    );
+    // Unrelated authenticated API traffic is still served while the KDF pool is saturated.
+    assert_eq!(hub.get_admin("/v1/snapshot").await.0, 200);
+    drop(held);
+}
+
+#[tokio::test]
 async fn web_login_with_a_chosen_passphrase_issues_a_distinct_session_and_rotation_kills_it() {
     let hub = start().await;
     let passphrase = "correct-horse-battery-staple";
@@ -412,6 +454,13 @@ async fn logout_clears_the_cookie_without_revoking_the_shared_token() {
         .find(|value| value.contains("myrlet_admin="))
         .expect("a clearing Set-Cookie");
     assert!(cleared.contains("Max-Age=0"), "{cleared}");
+    // The old browser session is invalid server-side, not only cleared client-side.
+    assert_eq!(
+        hub.request_with_cookie("GET", "/v1/snapshot", &cookie)
+            .await
+            .0,
+        401
+    );
     // The token itself is still valid: logging in again works.
     let again = login(&hub, &token).await;
     assert_eq!(

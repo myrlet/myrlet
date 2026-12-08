@@ -57,7 +57,7 @@ To recover access, use Local Root on the Hub host:
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet list devices --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create password --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet create web-token --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet create webtoken --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 ```
 
@@ -91,8 +91,8 @@ Use the complete rotation lifecycle in [Hub and Worker management — Rotate and
 
 The Web UI is served same-origin by the Hub with a restrictive CSP and authenticates with the shared Web login credential — a randomly generated Web Admin Token or an operator-chosen passphrase. The credential is submitted once through a native login form; the Hub verifies it (a passphrase against its salted, costed verifier) and issues a separate opaque browser session in the persistent HttpOnly `myrlet_admin` cookie (`SameSite=Strict`, `Secure` on HTTPS). Neither the credential nor the session enters JavaScript, browser storage, or URLs. The session lasts up to 365 days of browser persistence with no application expiry.
 
-- Use `myrlet rotate password --local` to replace the credential with a new passphrase, or `myrlet rotate web-token` / `myrlet rotate web-token --local` for a new random token. Either rotation deletes every browser session immediately, so every existing cookie is rejected and must sign in again.
-- `create password` and `create web-token` are initial-only and refuse to replace an existing credential; use `rotate` for replacement.
+- Use `myrlet rotate password --local` to replace the credential with a new passphrase, or `myrlet rotate webtoken` / `myrlet rotate webtoken --local` for a new random token. Either rotation deletes every browser session immediately, so every existing cookie is rejected and must sign in again.
+- `create password` and `create webtoken` are initial-only and refuse to replace an existing credential; use `rotate` for replacement.
 - Logging out ends only that browser's session; it does not rotate the shared credential.
 - Do not copy the credential into screenshots, shared browser profiles, or ticketing systems. V1 has no per-browser identity: every browser that logs in with the shared credential has full Admin authority.
 - A passphrase is never stored in plaintext and never accepted as a command argument. Enter it twice at the terminal prompt; a mismatch or missing terminal changes nothing.

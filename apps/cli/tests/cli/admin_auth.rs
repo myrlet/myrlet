@@ -260,7 +260,7 @@ async fn every_local_root_operation_uses_the_socket_and_never_http() {
             "all revoked",
         ),
         (
-            vec!["create", "web-token", "--local"],
+            vec!["create", "webtoken", "--local"],
             "web_token_create",
             json!({
                 "operation": "web_token_create",
@@ -271,7 +271,7 @@ async fn every_local_root_operation_uses_the_socket_and_never_http() {
             "tok_created",
         ),
         (
-            vec!["rotate", "web-token", "--local"],
+            vec!["rotate", "webtoken", "--local"],
             "web_token_rotate",
             json!({
                 "operation": "web_token_rotate",

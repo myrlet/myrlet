@@ -138,7 +138,7 @@ async fn run_hub<W: Write>(
             setup::capability_create(client, name, description, json, stdout).await
         }
         Command::Create(CreateCommand::WebToken) => Err(CliError::Runtime(
-            "local web-token creation was not dispatched".into(),
+            "local webtoken creation was not dispatched".into(),
         )),
         Command::Update(update @ UpdateCommand::Task { .. }) => {
             tasks::update(client, update, json, stdout).await

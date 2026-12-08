@@ -34,7 +34,7 @@ fn label(command: &Command) -> &'static str {
         Command::Create(CreateCommand::Task { .. }) => "create task",
         Command::Create(CreateCommand::Space { .. }) => "create space",
         Command::Create(CreateCommand::Capability { .. }) => "create capability",
-        Command::Create(CreateCommand::WebToken) => "create web-token",
+        Command::Create(CreateCommand::WebToken) => "create webtoken",
         Command::Create(CreateCommand::Password) => "create password",
         Command::Update(UpdateCommand::Task { .. }) => "update task",
         Command::Update(UpdateCommand::Worker { .. }) => "update worker",
@@ -67,8 +67,8 @@ fn label(command: &Command) -> &'static str {
         Command::Auth(AuthCommand::DenyDevice { local: false, .. }) => "deny device",
         Command::Auth(AuthCommand::DenyDevice { local: true, .. }) => "deny device --local",
         Command::Auth(AuthCommand::RotateWorker { .. }) => "rotate worker",
-        Command::Auth(AuthCommand::RotateWebToken { local: false }) => "rotate web-token",
-        Command::Auth(AuthCommand::RotateWebToken { local: true }) => "rotate web-token --local",
+        Command::Auth(AuthCommand::RotateWebToken { local: false }) => "rotate webtoken",
+        Command::Auth(AuthCommand::RotateWebToken { local: true }) => "rotate webtoken --local",
         Command::Auth(AuthCommand::RotateWebPassword) => "rotate password --local",
         Command::Auth(AuthCommand::RevokeWorker { .. }) => "revoke worker",
         Command::Auth(AuthCommand::RevokeCredential { local: false, .. }) => "revoke credential",
@@ -117,7 +117,7 @@ fn every_command_parses_to_its_operation() {
             &["create", "capability:docker", "--description", "containers"],
             "create capability",
         ),
-        (&["create", "web-token", "--local"], "create web-token"),
+        (&["create", "webtoken", "--local"], "create webtoken"),
         (&["create", "password", "--local"], "create password"),
         (&["create", "task", "--title", "Center it"], "create task"),
         (
@@ -189,10 +189,10 @@ fn every_command_parses_to_its_operation() {
         (&["deny", "device:req_1"], "deny device"),
         (&["deny", "device:req_1", "--local"], "deny device --local"),
         (&["rotate", "worker:wkr_000000000000"], "rotate worker"),
-        (&["rotate", "web-token"], "rotate web-token"),
+        (&["rotate", "webtoken"], "rotate webtoken"),
         (
-            &["rotate", "web-token", "--local"],
-            "rotate web-token --local",
+            &["rotate", "webtoken", "--local"],
+            "rotate webtoken --local",
         ),
         (
             &["rotate", "password", "--local"],
@@ -209,6 +209,19 @@ fn every_command_parses_to_its_operation() {
     for (argv, expected) in cases {
         assert_eq!(label(&parsed(argv)), *expected, "{argv:?}");
     }
+}
+
+#[test]
+fn web_token_remains_a_compatibility_alias_for_webtoken() {
+    // Existing automation keeps parsing the retired spelling, while reports stay canonical.
+    assert_eq!(
+        label(&parsed(&["create", "web-token", "--local"])),
+        "create webtoken"
+    );
+    assert_eq!(
+        label(&parsed(&["rotate", "web-token", "--local"])),
+        "rotate webtoken --local"
+    );
 }
 
 #[test]

@@ -59,7 +59,7 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local
 ```bash
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create password --local
 # or:
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet create web-token --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet create webtoken --local
 ```
 
 Further CLI devices run `myrlet login` and are approved with `myrlet approve device:<request-id>` from an existing Admin or the Web UI. Revoke a lost device with `myrlet revoke credential:<credential-id>`; only Local Root can `revoke --all --local`. In a container, run these as UID 0 inside the Hub container, for example `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet approve device:<request-id> --local`.

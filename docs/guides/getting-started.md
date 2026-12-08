@@ -90,7 +90,7 @@ sudo env MYRLET_HOME="$HUB_HOME" \
   "$REPO/target/release/myrlet" create password --local
 #  - or a randomly generated token, printed once:
 sudo env MYRLET_HOME="$HUB_HOME" \
-  "$REPO/target/release/myrlet" create web-token --local
+  "$REPO/target/release/myrlet" create webtoken --local
 ```
 
 Terminal 2 stops polling and stores the new credential at `$HOME/.local/share/myrlet-operator/credentials.json` (`0600`), bound to the Hub's `hubId` and origin. If `sudo` cannot execute the repository path, copy the three binaries to a root-readable directory and use that path instead.

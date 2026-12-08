@@ -61,7 +61,9 @@ pub fn web_credential_verifier(conn: &Connection) -> Result<Option<String>, Stor
 /// Authenticate one opaque browser session credential in constant time.
 ///
 /// Sessions are high-entropy random values; the row holds only their SHA-256 verifier.
-/// Rotation or clearance deletes every row, so an old cookie stops authenticating at once.
+/// The lookup is by the `session_sha256` primary key, so its cost does not grow with the
+/// number of logged-in browsers. Rotation or clearance deletes every row, so an old
+/// cookie stops authenticating at once.
 pub fn authenticate_web_session(
     conn: &Connection,
     session: &str,
@@ -70,14 +72,16 @@ pub fn authenticate_web_session(
         return Ok(None);
     }
     let presented = sha256_hex(session.as_bytes());
-    let mut stmt = conn.prepare("SELECT session_sha256 FROM web_admin_sessions")?;
-    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-    let mut matched = false;
-    for row in rows {
-        let stored = row?;
-        let equal: bool = stored.as_bytes().ct_eq(presented.as_bytes()).into();
-        matched |= equal;
-    }
+    let stored: Option<String> = conn
+        .query_row(
+            "SELECT session_sha256 FROM web_admin_sessions WHERE session_sha256 = ?1",
+            [presented.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let matched = stored
+        .as_deref()
+        .is_some_and(|stored| stored.as_bytes().ct_eq(presented.as_bytes()).into());
     Ok(matched.then_some(AuthenticatedAdmin {
         credential_id: None,
     }))

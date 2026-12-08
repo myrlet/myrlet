@@ -39,6 +39,14 @@ pub async fn web_login(
     // timeout and concurrency permit bound a slow or oversized login.
     ensure_same_origin(&headers)?;
     require_form_content_type(&headers)?;
+    // Admit a login to the bounded KDF pool before entering the global command pool, and
+    // never wait for a slot: a burst of unauthenticated logins must not hold global command
+    // permits while queued behind the four concurrent derivations.
+    let permit = state
+        .web_login_permits
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ApiError::service_unavailable())?;
     let bounded = state.clone();
     let session = crate::http::run_bounded(state, async move {
         let bytes = read_bounded(body, MAX_LOGIN_BODY_BYTES).await?;
@@ -55,14 +63,8 @@ pub async fn web_login(
         else {
             return Err(ApiError::unauthorized());
         };
-        // A passphrase verifier is deliberately costed. Bound how many verifications can
-        // occupy CPU at once and keep the derivation off the async worker threads.
-        let permit = bounded
-            .web_login_permits
-            .clone()
-            .acquire_owned()
-            .await
-            .map_err(|_| ApiError::service_unavailable())?;
+        // A passphrase verifier is deliberately costed. The admission permit acquired by
+        // the handler bounds CPU use, and the derivation stays off the async worker threads.
         let expected = verifier.clone();
         let valid = tokio::task::spawn_blocking(move || {
             myrlet_protocol::verify_web_credential(&expected, &submitted)
@@ -105,13 +107,13 @@ pub async fn web_logout(
     ensure_same_origin(&headers)?;
     let secure = request_is_https(&headers);
     if let Some(session) = web_cookie_token(&headers) {
-        if let Err(error) = state
+        // A failed server-side delete must not look like a successful logout: the cookie
+        // would be cleared in the browser while a copied session row stayed valid.
+        state
             .store
             .delete_web_admin_session(session.to_string())
             .await
-        {
-            tracing::warn!(%error, "could not end the Web browser session");
-        }
+            .map_err(ApiError::from)?;
     }
     let mut response = StatusCode::NO_CONTENT.into_response();
     if let Ok(cookie) = HeaderValue::from_str(&web_cookie("", secure, true)) {

@@ -86,7 +86,7 @@ sudo env MYRLET_HOME="$HUB_HOME" \
 
 # 创建用于浏览器访问的 Web Admin Token（只显示一次）：
 sudo env MYRLET_HOME="$HUB_HOME" \
-  "$REPO/target/release/myrlet" create web-token --local
+  "$REPO/target/release/myrlet" create webtoken --local
 ```
 
 终端 2 停止轮询，并把新凭据保存到 `$HOME/.local/share/myrlet-operator/credentials.json`（`0600`），该凭据绑定到 Hub 的 `hubId` 和来源。如果 `sudo` 无法执行仓库路径，请把三个二进制复制到 root 可读的目录并使用该路径。

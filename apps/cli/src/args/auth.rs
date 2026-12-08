@@ -77,13 +77,13 @@ pub(super) fn parse_deny(scanner: &mut Scanner) -> Result<Command, CliError> {
 pub(super) fn parse_rotate(scanner: &mut Scanner) -> Result<Command, CliError> {
     let mut raw = RawArgs::parse(scanner, "rotate", flagsets::LOCAL_SWITCH)?;
     let local = raw.flag("--local");
-    let target = raw.positional("rotate worker:<id>, web-token, or password")?;
+    let target = raw.positional("rotate worker:<id>, webtoken, or password")?;
     raw.finish("rotate")?;
     match classify(&target) {
         Resource::Worker(id) => {
             if local {
                 return Err(usage(
-                    "`--local` is only valid with rotate web-token or rotate password; Worker \
+                    "`--local` is only valid with rotate webtoken or rotate password; Worker \
                      rotation uses the Hub API",
                 ));
             }
@@ -104,7 +104,7 @@ pub(super) fn parse_rotate(scanner: &mut Scanner) -> Result<Command, CliError> {
         other => Err(unsupported(
             "rotate",
             other.label(),
-            "worker:<id>, web-token, or password",
+            "worker:<id>, webtoken, or password",
         )),
     }
 }

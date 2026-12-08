@@ -449,6 +449,39 @@ async fn a_chosen_passphrase_is_stored_only_as_a_salted_verifier_and_issues_a_se
 }
 
 #[tokio::test]
+async fn every_session_is_found_by_its_primary_key_among_many() {
+    let store = store().await;
+    let _ = store
+        .run_local_admin(LocalAdminCommand::WebTokenCreate, T0)
+        .await
+        .unwrap();
+    let verifier = store.web_credential_verifier().await.unwrap().unwrap();
+    let mut sessions = Vec::new();
+    for offset in 0..32 {
+        sessions.push(
+            store
+                .create_web_admin_session(verifier.clone(), T0 + offset)
+                .await
+                .unwrap()
+                .expect("a session"),
+        );
+    }
+    // The primary-key lookup returns exactly the matching session, not just any row.
+    for session in &sessions {
+        assert!(store
+            .authenticate_web_session(session.clone())
+            .await
+            .unwrap()
+            .is_some());
+    }
+    assert!(store
+        .authenticate_web_session("not-a-session".into())
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
 async fn a_rotation_may_switch_between_passphrase_and_token_modes() {
     let store = store().await;
     let passphrase = "correct horse battery staple";
@@ -470,7 +503,7 @@ async fn a_rotation_may_switch_between_passphrase_and_token_modes() {
         .unwrap()
         .expect("a session");
 
-    // `create web-token` is still initial-only, while `rotate web-token` switches mode.
+    // `create webtoken` is still initial-only, while `rotate webtoken` switches mode.
     let create = store
         .run_local_admin(LocalAdminCommand::WebTokenCreate, T0 + 2)
         .await;

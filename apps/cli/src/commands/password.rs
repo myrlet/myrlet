@@ -64,10 +64,58 @@ fn read_hidden(prompt: &str) -> Result<String, String> {
     Ok(line)
 }
 
-/// Restore the terminal's original local-mode flags when dropped.
+/// Restore the terminal's original local-mode flags on drop or on SIGINT/SIGTERM.
+///
+/// The default SIGINT/SIGTERM action terminates the process without running destructors,
+/// so a Ctrl+C during a passphrase prompt would leave the terminal with `ECHO` disabled.
+/// While echo is off, a signal handler restores the saved local-mode flags and then
+/// re-raises the signal with the default disposition so exit status is unchanged.
 struct EchoOff {
     fd: libc::c_int,
     original_lflag: libc::tcflag_t,
+    previous: [libc::sigaction; RESTORED_SIGNALS.len()],
+}
+
+/// Signals that would terminate the process while echo is disabled.
+const RESTORED_SIGNALS: [libc::c_int; 2] = [libc::SIGINT, libc::SIGTERM];
+
+/// Set while `ECHO` is disabled; the signal handler restores the terminal only then.
+static ECHO_DISABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Standard input descriptor whose local-mode flags were saved.
+static ECHO_FD: std::sync::atomic::AtomicI32 =
+    std::sync::atomic::AtomicI32::new(libc::STDIN_FILENO);
+/// The local-mode flags to restore.
+static ORIGINAL_LFLAG: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Signal handler: restore echo, then terminate by the same signal with its default action.
+extern "C" fn restore_echo_and_reraise(signal: libc::c_int) {
+    if ECHO_DISABLED.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        restore_echo();
+    }
+    // SAFETY: only async-signal-safe libc calls run here. Resetting the disposition and
+    // re-raising preserves the shell-visible "terminated by SIGINT/SIGTERM" status.
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = libc::SIG_DFL;
+        libc::sigemptyset(&mut action.sa_mask);
+        libc::sigaction(signal, &action, std::ptr::null_mut());
+        libc::raise(signal);
+    }
+}
+
+/// Restore the saved local-mode flags without touching any other terminal state.
+fn restore_echo() {
+    let fd = ECHO_FD.load(std::sync::atomic::Ordering::SeqCst);
+    let original_lflag = ORIGINAL_LFLAG.load(std::sync::atomic::Ordering::SeqCst) as libc::tcflag_t;
+    // SAFETY: `term` is plain-old-data overwritten by `tcgetattr`; the saved descriptor
+    // and flags came from the same terminal.
+    unsafe {
+        let mut term: libc::termios = std::mem::zeroed();
+        if libc::tcgetattr(fd, &mut term) == 0 {
+            term.c_lflag = original_lflag;
+            libc::tcsetattr(fd, libc::TCSANOW, &term);
+        }
+    }
 }
 
 impl EchoOff {
@@ -82,18 +130,65 @@ impl EchoOff {
             return Err(io::Error::last_os_error());
         }
         let original_lflag = term.c_lflag;
+        ECHO_FD.store(fd, std::sync::atomic::Ordering::SeqCst);
+        ORIGINAL_LFLAG.store(original_lflag as usize, std::sync::atomic::Ordering::SeqCst);
+
+        let mut previous: [libc::sigaction; RESTORED_SIGNALS.len()] =
+            // SAFETY: `sigaction` is plain-old-data; each slot is filled by the call below.
+            unsafe { std::mem::zeroed() };
+        for (installed, signal) in RESTORED_SIGNALS.into_iter().enumerate() {
+            // SAFETY: `action` is fully initialized below and `previous[installed]` points
+            // at one writable `sigaction`.
+            let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+            action.sa_sigaction = restore_echo_and_reraise as *const () as libc::sighandler_t;
+            action.sa_flags = 0;
+            // SAFETY: `action.sa_mask` is valid and `sigemptyset` initializes it.
+            unsafe {
+                libc::sigemptyset(&mut action.sa_mask);
+            }
+            // SAFETY: `signal` is one of the constants in `RESTORED_SIGNALS`.
+            if unsafe { libc::sigaction(signal, &action, &mut previous[installed]) } != 0 {
+                let error = io::Error::last_os_error();
+                // Undo the handlers installed before the failure.
+                for (index, installed_signal) in RESTORED_SIGNALS[..installed].iter().enumerate() {
+                    // SAFETY: `previous[index]` was filled by a successful `sigaction`.
+                    unsafe {
+                        libc::sigaction(*installed_signal, &previous[index], std::ptr::null_mut());
+                    }
+                }
+                return Err(error);
+            }
+        }
+
+        // Mark echo as disabled before the terminal changes, so a signal in the tiny window
+        // below still restores the original flags (a harmless no-op if echo is still on).
+        ECHO_DISABLED.store(true, std::sync::atomic::Ordering::SeqCst);
         term.c_lflag &= !libc::ECHO;
         // SAFETY: `term` is a fully initialized `termios` for the terminal at `fd`, and
         // `TCSAFLUSH` is a valid optional-actions value.
         if unsafe { libc::tcsetattr(fd, libc::TCSAFLUSH, &term) } != 0 {
-            return Err(io::Error::last_os_error());
+            let error = io::Error::last_os_error();
+            ECHO_DISABLED.store(false, std::sync::atomic::Ordering::SeqCst);
+            for (index, signal) in RESTORED_SIGNALS.iter().enumerate() {
+                // SAFETY: `previous[index]` was filled by a successful `sigaction`.
+                unsafe {
+                    libc::sigaction(*signal, &previous[index], std::ptr::null_mut());
+                }
+            }
+            return Err(error);
         }
-        Ok(Self { fd, original_lflag })
+        Ok(Self {
+            fd,
+            original_lflag,
+            previous,
+        })
     }
 }
 
 impl Drop for EchoOff {
     fn drop(&mut self) {
+        // Disarm the handler first so a signal racing the normal restore cannot run twice.
+        ECHO_DISABLED.store(false, std::sync::atomic::Ordering::SeqCst);
         // SAFETY: `termios` is plain-old-data, so an all-zero value is a valid initial value
         // that `tcgetattr` overwrites.
         let mut term: libc::termios = unsafe { std::mem::zeroed() };
@@ -103,7 +198,13 @@ impl Drop for EchoOff {
             // SAFETY: `term` came from `tcgetattr` for this same descriptor and carries the
             // original local-mode flags; restoring them changes no other terminal state.
             unsafe {
-                libc::tcsetattr(self.fd, libc::TCSAFLUSH, &term);
+                libc::tcsetattr(self.fd, libc::TCSANOW, &term);
+            }
+        }
+        for (index, signal) in RESTORED_SIGNALS.iter().enumerate() {
+            // SAFETY: `previous[index]` was filled by a successful `sigaction` in `new`.
+            unsafe {
+                libc::sigaction(*signal, &self.previous[index], std::ptr::null_mut());
             }
         }
     }

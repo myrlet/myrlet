@@ -72,7 +72,7 @@ Myrlet `0.1.0` 是预发布版本，不提供混合版本的线上兼容性。�
 1. 使用**上一个**版本的 CLI，导出你依赖的内容：对每个 Prompt 运行 `myrlet prompts read <name>`，对每个 Skill 运行 `myrlet skills read <name>`，对每个作用域运行 `myrlet bindings show <scope>`。
 2. 停止 Hub 并保留旧的 `hub.sqlite`；从全新的 `hub.sqlite` 启动新 Hub。
 3. 停止每个 Worker，在备份后把其 `worker/tasks/` 目录移到一旁（或从全新的 `MYRLET_HOME` 启动 Worker）：新 Worker 会拒绝加载切换前的 `task.json` 记录，而不是重新解释它们。移动任何内容前确认确切路径。
-4. 全新数据库没有凭据：通过 Local Root 重新创建首个 Admin（`myrlet create web-token --local`，然后 `myrlet login` 并批准），并重新登记和重新批准每个 Worker。
+4. 全新数据库没有凭据：通过 Local Root 重新创建首个 Admin（`myrlet create webtoken --local`，然后 `myrlet login` 并批准），并重新登记和重新批准每个 Worker。
 5. 用 `myrlet create space:<id> --name <name>` 重新创建你需要的每个 Space。
 6. 把导出的指导改写为每个作用域一个 Prompt，并用 `myrlet update prompt:<scope> --file <path>` 发布它。
 7. 把每个 Skill 原生安装到需要它的 Harness 中；Hub 不再存储 Skill 内容。

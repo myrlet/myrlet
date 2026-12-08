@@ -28,7 +28,7 @@ impl Resource<'_> {
             Self::Device(_) => "device",
             Self::Credential(_) => "credential",
             Self::Policy => "policy",
-            Self::WebToken => "web-token",
+            Self::WebToken => "webtoken",
             Self::Password => "password",
         }
     }
@@ -56,7 +56,9 @@ pub(super) fn classify(target: &str) -> Resource<'_> {
     }
     match target {
         "policy" => Resource::Policy,
-        "web-token" => Resource::WebToken,
+        // `webtoken` is canonical; `web-token` remains the compatibility spelling for
+        // existing automation.
+        "webtoken" | "web-token" => Resource::WebToken,
         "password" => Resource::Password,
         _ => Resource::Task(target),
     }

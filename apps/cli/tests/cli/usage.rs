@@ -152,7 +152,7 @@ async fn locator_and_command_target_errors_are_usage_errors() {
         (vec!["show", "capability:docker"], "does not accept"),
         (vec!["update", "capability:docker"], "does not accept"),
         (vec!["deny", "worker:wkr_000000000000"], "does not accept"),
-        (vec!["create", "web-token"], "requires --local"),
+        (vec!["create", "webtoken"], "requires --local"),
         (vec!["create", "password"], "requires --local"),
         (vec!["rotate", "password"], "requires --local"),
         (
