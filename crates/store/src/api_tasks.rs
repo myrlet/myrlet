@@ -378,6 +378,20 @@ impl HubStore {
             .await
     }
 
+    /// Execute one SQL batch against the store connection.
+    ///
+    /// Test-support only: failure-injection tests use this to make a later query fail
+    /// deterministically (for example by renaming a table the replay path reads).
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn execute_test_sql(&self, sql: String) -> Result<(), StoreError> {
+        self.db
+            .call(move |conn| {
+                conn.execute_batch(&sql)?;
+                Ok(())
+            })
+            .await
+    }
+
     /// Claimability of one Task, used for diagnostic reads.
     #[cfg(any(test, feature = "test-support"))]
     pub async fn task_eligibility(&self, task_id: TaskId) -> Result<TaskEligibility, StoreError> {

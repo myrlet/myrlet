@@ -313,6 +313,28 @@ impl Hub {
         credential: &str,
         inventory: Value,
     ) -> (Socket, String) {
+        self.connect_with_hello(worker_id, credential, inventory, Vec::new())
+            .await
+    }
+
+    /// Connect a Worker whose `worker.hello` retains the given Task IDs.
+    pub async fn connect_with_retained(
+        &self,
+        worker_id: &str,
+        credential: &str,
+        retained_task_ids: Vec<String>,
+    ) -> (Socket, String) {
+        self.connect_with_hello(worker_id, credential, inventory(), retained_task_ids)
+            .await
+    }
+
+    async fn connect_with_hello(
+        &self,
+        worker_id: &str,
+        credential: &str,
+        inventory: Value,
+        retained_task_ids: Vec<String>,
+    ) -> (Socket, String) {
         let mut request = self.connect_url.clone().into_client_request().unwrap();
         let bearer = HeaderValue::from_str(&format!("Bearer {credential}")).unwrap();
         request.headers_mut().insert("authorization", bearer);
@@ -323,7 +345,7 @@ impl Hub {
             "messageId": "msg_hello",
             "workerId": worker_id,
             "sentAtMs": 1,
-            "payload": { "inventory": inventory, "retainedTaskIds": [] },
+            "payload": { "inventory": inventory, "retainedTaskIds": retained_task_ids },
         });
         socket.send(Message::Text(hello.to_string())).await.unwrap();
         let welcome = read_frame(&mut socket).await;

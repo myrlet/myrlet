@@ -5,13 +5,17 @@ use std::time::Duration;
 use crate::error::ClientError;
 use crate::stream::{self, EventStream};
 
-/// Fixed command request bound (`storage.md` fixed constants: Request timeout 30 s). It
-/// also bounds the connect phase of the long-lived SSE stream, which has no total bound.
+/// Connect bound for every command request; it also bounds establishing the SSE stream.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Fixed command request bound (`storage.md` fixed constants: Request timeout 30 s).
+///
+/// It covers the request after the connection is established; the long-lived SSE stream has
+/// no total bound.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Build a verifying `reqwest` client.
 pub(crate) fn client(ca_file: Option<&std::path::Path>) -> Result<reqwest::Client, ClientError> {
-    let mut builder = reqwest::Client::builder().connect_timeout(REQUEST_TIMEOUT);
+    let mut builder = reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT);
     if let Some(path) = ca_file {
         let pem = std::fs::read(path).map_err(|error| ClientError::Transport(error.to_string()))?;
         let certificates = reqwest::Certificate::from_pem_bundle(&pem).map_err(transport_error)?;
@@ -118,4 +122,19 @@ pub(crate) async fn open_sse(
 
 fn transport_error(error: reqwest::Error) -> ClientError {
     ClientError::Transport(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CONNECT_TIMEOUT, REQUEST_TIMEOUT};
+
+    /// The documented contract is a 10 s connect bound and a 30 s command bound; using the
+    /// request bound for connect would let a black-holed connection stall a CLI call 3x
+    /// longer than intended.
+    #[test]
+    fn connect_and_request_timeouts_match_the_documented_bounds() {
+        assert_eq!(CONNECT_TIMEOUT.as_secs(), 10);
+        assert_eq!(REQUEST_TIMEOUT.as_secs(), 30);
+        assert!(CONNECT_TIMEOUT < REQUEST_TIMEOUT);
+    }
 }

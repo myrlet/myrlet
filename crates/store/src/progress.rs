@@ -18,7 +18,7 @@ use crate::events::insert_event;
 use crate::task_row::{load_task, TaskRow};
 use crate::tasks::{self, EVENT_TASK_FINISHED};
 
-const EVENT_PROGRESS: &str = "task.progress";
+pub const EVENT_PROGRESS: &str = "task.progress";
 
 /// The write-side columns of the latest Progress row: stamps only, no report body.
 struct ProgressMeta {

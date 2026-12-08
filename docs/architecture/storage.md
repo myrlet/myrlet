@@ -206,9 +206,10 @@ These bounds are fixed and are not configurable.
 | Inventory payload | 256 KiB, `slots` ≤ 256 | Maximum `worker.hello` inventory; at most 256 Slots. |
 | Heartbeat interval | 5 s | Fixed liveness keepalive interval. |
 | Lease TTL | 15 s | Fixed connection lease. |
+| Cancel replay bound | 10 s | Maximum time a `worker.hello` cancellation replay may hold session admission; a stalled socket or Store failure closes the session so the next `hello` retries. |
 | Request body | 2 MiB | Maximum command request body. |
 | Bundle request body | 1 MiB | Maximum Bundle import request body. |
-| Request timeout | 30 s | Maximum command request duration (health, SSE, WSS excluded). |
+| Request timeout | 30 s | Maximum command request duration (health, SSE, WSS excluded). For archive and Artifact downloads it bounds response preparation (Store load, verification, decompression, file read), not the streamed body; a timed-out preparation keeps its download permit until the running blocking work exits. |
 | Concurrent requests | 128 | Maximum concurrent commands (over-limit returns `413` / `408` / `503`). |
 | Concurrent downloads | 4 | Maximum concurrent raw archive and Artifact downloads, which may each buffer the fixed 128 MiB bound; over-limit returns `503`. |
 | Event retention | 10,000 | Retained events for SSE backfill; older rows are swept periodically. |
