@@ -5,7 +5,7 @@ description: Execute, submit, inspect, and coordinate Myrlet Hub Tasks through t
 
 # Myrlet Tasks
 
-Use the `myrlet` CLI (built on `myrlet-client`). Do not build another HTTP client, scheduler, or Worker loop. Every command is one English word with a typed target; a bare target is a Task ID. Myrlet is CLI-first: as the Owner Agent, you hold the user's ongoing conversation and decisions, delegate scoped work to remote Workers, and inspect results over `myrlet` (the Web UI is a read-only Task monitor and Admin console). Every claimed Harness-backed Task runs in a fresh native Session; there is no cross-Task native Session restore or execution Pause/Resume.
+Use the `myrlet` CLI (built on `myrlet-client`). Do not build another HTTP client, scheduler, or Worker loop. Every command is one English word with a typed target; a bare target is a Task ID. Myrlet is CLI-first: as the Owner Agent, you hold the user's ongoing conversation and decisions, delegate scoped work to remote Workers, and inspect results over `myrlet` (the Web UI is a read-only Task monitor and Admin console). A newly claimed Harness-backed Task always starts a fresh native Session; there is no cross-Task native Session restore. A dispatched Task can still be paused and resumed within its own live Session.
 
 - Exact command syntax and exit behavior: [CLI reference](references/cli.md).
 - Online background (not required for offline operation): [Architecture](https://github.com/myrlet/myrlet/blob/main/docs/architecture/README.md), [Task workflow](https://github.com/myrlet/myrlet/blob/main/docs/guides/tasks.md), and [Owner Agent integration](https://github.com/myrlet/myrlet/blob/main/docs/guides/agent-integration.md).
@@ -83,12 +83,16 @@ myrlet --json update '<task-id>' --capability gpu --capability docker
 myrlet --json update '<task-id>' --clear-capabilities
 myrlet --json append '<task-id>' --message 'Skip e2e benchmarks; run unit tests only.'
 myrlet --json append '<task-id>' --message 'Stop editing tests and revert test changes.' --steer
+myrlet --json pause '<task-id>'
+myrlet --json resume '<task-id>' --message 'Continue with the storage tests.'
+myrlet --json control '<task-id>'
 myrlet --json cancel '<task-id>'
 myrlet --json finish '<task-id>'   # coordination-only Task that was never claimed
 myrlet --json retry '<task-id>'    # new Task linked by sourceTaskId
 ```
 
 - **Minor in-flight adjustment** (`dispatched` Harness Task): send one message with `append` (queued next-turn follow-up by default, or `--steer` where the Harness natively supports active-turn steering). Repeat an `uncertain` call with the same `--request-id`.
+- **Same-Task Pause/Resume** (`dispatched` Harness Task): `pause` interrupts the active turn and the Task waits up to 30 minutes for `resume`; `resume` continues the same live Session with a new turn and an optional message; `control` reports the live state. Codex may keep tool children running during Pause. Pause/Resume never restores or reuses another Task's Session, and a new Harness-backed Task always starts fresh.
 - **Major course change or multi-step continuation**: `cancel` the running Task if needed to free its Slot, read `show '<task-id>'` and `activity '<task-id>'` to preserve what was already discovered, align on the new plan with the user, and `submit --source-task-id '<task-id>'` a clean Task whose `--prompt` names the concrete findings, repository/branch coordinates, and next goal.
 
 Cancelling a prerequisite does **not** release dependents; they stay `held` until edited or cancelled. Slot choice and `requiredCapabilities` are hard constraints; `preferredWorkerId`, `preferredRole`, and `preferredExecutorKind` are soft and never block a claim. Ownership authority is owned by [Authorization — Task ownership](https://github.com/myrlet/myrlet/blob/main/docs/architecture/authorization.md#task-ownership).
