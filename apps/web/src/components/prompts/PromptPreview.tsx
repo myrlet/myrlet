@@ -104,12 +104,16 @@ export function PromptPreview(props: PromptPreviewProps) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // Reset any in-progress edit/confirm when the selected scope changes.
   useEffect(() => {
     setEditing(false);
     setConfirmDelete(false);
-    setDraft(record?.text ?? "");
-  }, [selection?.id, record?.text]);
+  }, [selection?.id]);
+
+  useEffect(() => {
+    if (!editing) {
+      setDraft(record?.text ?? "");
+    }
+  }, [record?.text, editing]);
 
   useEffect(() => {
     if (editing) {
