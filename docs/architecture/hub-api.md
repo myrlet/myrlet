@@ -358,7 +358,7 @@ In the table, `?` marks an optional field; readers treat absent and null optiona
 | --- | --- |
 | `lifecycle` | `scope` (`session`, `agent`, `turn`), `phase` (`start`, `end`, `settled`), `stopReason?`, `willRetry?`, `aborted?`. Boolean flags carry source observations. |
 | `message` | `role` (`assistant`, `user`, `system`), `status`, `text`, `isSynthetic?` (source-reported boolean). Tool results update the owning call. |
-| `reasoning` | `status`, `displaySummary?`, `durationMs?`, `estimatedTokens?`. The phase can be represented without text. |
+| `reasoning` | `status`, `text?`, `displaySummary?`, `durationMs?`, `estimatedTokens?`. `text` is non-redacted reasoning text the provider emitted, bounded by the Worker; `displaySummary` is a provider-designated summary. The fields are independent, and absent means the provider did not supply that form. A reasoning block can carry only metadata. |
 | `command` | Tool fields, `command` (original invocation), `stdout?`, `stderr?`, `output?` (combined output when separate streams are unavailable), `exitCode?`. |
 | `fileRead` | Tool fields, `path?`, `startLine?` (one-based), `lineLimit?` (requested maximum). |
 | `fileChange` | Tool fields, `files[]` in source order. Each entry has `path`, `action` (`create`, `modify`, `delete`, `rename`, `unknown`), `oldPath?`, `addedLines?` and `deletedLines?`. |

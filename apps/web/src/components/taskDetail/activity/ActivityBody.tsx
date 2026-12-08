@@ -25,6 +25,7 @@ import {
   lineRange,
   reasoningMeta,
   reasoningSummary,
+  reasoningText,
   safeHttpUrl,
   structuredInput,
 } from "../activityFacts";
@@ -110,17 +111,30 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
     case "reasoning": {
       const data = dataAs<ReasoningData>(item.data);
       const summary = reasoningSummary(data);
+      const text = reasoningText(data);
       return (
         <div className="activity-row-body">
           <MetaLine parts={[activeStatusLabel(item), ...reasoningMeta(data)]} />
-          {summary === null ? (
+          {summary !== null ? (
+            <div className="activity-reasoning-block">
+              <span className="activity-io-label">Provider display summary</span>
+              <p className="activity-reasoning-summary">{summary}</p>
+            </div>
+          ) : null}
+          {text !== null ? (
+            <div className="activity-reasoning-block">
+              <span className="activity-io-label">Emitted thinking</span>
+              <pre className="activity-reasoning-text" tabIndex={0}>
+                {text}
+              </pre>
+            </div>
+          ) : null}
+          {summary === null && text === null ? (
             <p className="activity-io-missing">
-              No provider display summary was supplied for this reasoning block. Raw thinking
-              remains in the raw log archive.
+              No reasoning text or provider display summary was supplied for this reasoning
+              block. Any raw Harness output remains in the raw log archive.
             </p>
-          ) : (
-            <p className="activity-reasoning-summary">{summary}</p>
-          )}
+          ) : null}
         </div>
       );
     }

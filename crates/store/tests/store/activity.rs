@@ -99,7 +99,7 @@ async fn activity_upserts_by_seq_and_merges_the_run_record() {
 }
 
 #[tokio::test]
-async fn a_reasoning_display_summary_round_trips_through_the_api_page() {
+async fn reasoning_text_and_display_summary_round_trip_and_upsert_by_seq() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let record = claimed(&store, definition("reasoning"), "reasoning").await;
@@ -109,6 +109,7 @@ async fn a_reasoning_display_summary_round_trips_through_the_api_page() {
         kind: ActivityKind::Reasoning,
         data: ActivityData::Reasoning(ReasoningData {
             status: ActivityStatus::Completed,
+            text: Some("Inspect the configuration before changing it".into()),
             display_summary: Some("Plan the change".into()),
             duration_ms: Some(1200),
             estimated_tokens: Some(40),
@@ -129,8 +130,29 @@ async fn a_reasoning_display_summary_round_trips_through_the_api_page() {
         .await
         .unwrap();
 
+    let page = store
+        .task_activity(record.id.clone(), None, 10)
+        .await
+        .unwrap();
+    assert_eq!(page.items, vec![stored.clone()]);
+
+    // A retry or later observation replaces the same reasoning row instead of appending a
+    // duplicate; the two content forms remain independently addressable.
+    let mut revised = stored;
+    if let ActivityData::Reasoning(data) = &mut revised.data {
+        data.text = Some("Revised reasoning text".into());
+    }
+    store
+        .record_activity(
+            worker(),
+            record.id.clone(),
+            activity(vec![revised.clone()]),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
     let page = store.task_activity(record.id, None, 10).await.unwrap();
-    assert_eq!(page.items, vec![stored]);
+    assert_eq!(page.items, vec![revised]);
 }
 
 #[tokio::test]

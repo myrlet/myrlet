@@ -683,13 +683,12 @@ fn codex_errors_and_unknown_item_types_are_projected_without_becoming_a_summary(
 }
 
 #[test]
-fn claude_reasoning_exposes_metadata_only_and_keeps_verbatim_text_in_the_archive() {
+fn claude_reasoning_keeps_emitted_text_and_the_display_summary_distinct() {
     let stream = [
         json!({"type":"assistant","message":{"content":[{
-            "type":"thinking","thinking":"secret raw reasoning","signature":"sig",
+            "type":"thinking","thinking":"Visible synthetic reasoning","signature":"opaque-signature-token",
             "durationMs":840,"summary":"Plan the change"
         }]},"uuid":"u1"}),
-        json!({"type":"system","subtype":"thinking_tokens","estimated_tokens":4}),
     ]
     .iter()
     .map(ToString::to_string)
@@ -704,15 +703,21 @@ fn claude_reasoning_exposes_metadata_only_and_keeps_verbatim_text_in_the_archive
         p::ActivityData::Reasoning(data) => {
             assert_eq!(data.status, p::ActivityStatus::Completed);
             assert_eq!(data.duration_ms, Some(840));
+            assert_eq!(data.text.as_deref(), Some("Visible synthetic reasoning"));
             assert_eq!(data.display_summary.as_deref(), Some("Plan the change"));
-            // A run-scoped estimate without block attribution stays off the item.
             assert_eq!(data.estimated_tokens, None);
         }
         _ => unreachable!(),
     }
     let serialized = serde_json::to_string(&reasoning.data).unwrap();
-    assert!(!serialized.contains("secret raw reasoning"), "{serialized}");
-    assert!(!serialized.contains("sig"), "{serialized}");
+    assert!(
+        serialized.contains("Visible synthetic reasoning"),
+        "{serialized}"
+    );
+    assert!(
+        !serialized.contains("opaque-signature-token"),
+        "{serialized}"
+    );
 }
 
 #[test]
@@ -735,6 +740,7 @@ fn codex_reasoning_has_unknown_duration_and_never_projects_lying_text() {
             // Codex exposes no reasoning duration for an item.
             assert_eq!(data.duration_ms, None);
             // Only the provider's summary text is projected, never verbatim reasoning.
+            assert_eq!(data.text, None);
             assert_eq!(data.display_summary.as_deref(), Some("Provider summary"));
         }
         _ => unreachable!(),
@@ -760,6 +766,7 @@ fn codex_reasoning_projects_the_app_server_string_summary_and_never_raw_content(
     match &reasoning.data {
         p::ActivityData::Reasoning(data) => {
             assert_eq!(data.status, p::ActivityStatus::Completed);
+            assert_eq!(data.text, None);
             assert_eq!(
                 data.display_summary.as_deref(),
                 Some("Plan the change\nThen verify it")
@@ -772,24 +779,28 @@ fn codex_reasoning_projects_the_app_server_string_summary_and_never_raw_content(
 }
 
 #[test]
-fn claude_thinking_without_a_designated_summary_states_no_text_and_archives_exact_bytes() {
-    // A real-shaped thinking block: a nonempty `thinking` field and an opaque signature,
-    // with no provider-designated display summary. The bytes include CRLF and a final line
-    // without a newline so the archive check covers byte fidelity, not a normalized rewrite.
+fn claude_projects_non_redacted_thinking_text_and_ignores_redacted_blocks() {
+    // A synthetic pair of native blocks: one non-redacted thinking body and one encrypted
+    // redacted block. The bytes include CRLF and a final line without a newline so the archive
+    // check covers byte fidelity, not a normalized rewrite.
     let raw = concat!(
         "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"thinking\",",
-        "\"thinking\":\"secret raw reasoning\",\"signature\":\"sig\"}]},\"uuid\":\"u1\"}\r\n",
+        "\"thinking\":\"Visible synthetic reasoning\",\"signature\":\"opaque-signature-token\"},",
+        "{\"type\":\"redacted_thinking\",\"data\":\"encrypted-payload-token\",",
+        "\"signature\":\"redacted-signature-token\"}]},\"uuid\":\"u1\"}\r\n",
         "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"DONE\"}"
     );
     let (projected, _) = parse(myrlet_worker::HarnessKind::Claude, raw);
-    let reasoning = events(projected)
+    let reasoning: Vec<_> = events(projected)
         .into_iter()
-        .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
-        .expect("a reasoning item");
+        .filter(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
+        .collect();
+    assert_eq!(reasoning.len(), 1, "the encrypted block is not Activity");
+    let reasoning = &reasoning[0];
     match &reasoning.data {
         p::ActivityData::Reasoning(data) => {
             assert_eq!(data.status, p::ActivityStatus::Completed);
-            // No provider summary means no Activity text; metadata is simply absent.
+            assert_eq!(data.text.as_deref(), Some("Visible synthetic reasoning"));
             assert_eq!(data.display_summary, None);
             assert_eq!(data.duration_ms, None);
             assert_eq!(data.estimated_tokens, None);
@@ -797,8 +808,18 @@ fn claude_thinking_without_a_designated_summary_states_no_text_and_archives_exac
         _ => unreachable!(),
     }
     let serialized = serde_json::to_string(&reasoning.data).unwrap();
-    assert!(!serialized.contains("secret raw reasoning"), "{serialized}");
-    assert!(!serialized.contains("sig"), "{serialized}");
+    assert!(
+        !serialized.contains("opaque-signature-token"),
+        "{serialized}"
+    );
+    assert!(
+        !serialized.contains("encrypted-payload-token"),
+        "{serialized}"
+    );
+    assert!(
+        !serialized.contains("redacted-signature-token"),
+        "{serialized}"
+    );
 
     // Raw capture is independent of projection: compression preserves the exact bytes.
     let dir = tempfile::tempdir().unwrap();
@@ -812,6 +833,55 @@ fn claude_thinking_without_a_designated_summary_states_no_text_and_archives_exac
         .read_to_end(&mut decompressed)
         .unwrap();
     assert_eq!(decompressed, raw.as_bytes());
+}
+
+#[test]
+fn claude_thinking_text_is_bounded_with_an_explicit_truncation_marker() {
+    const LIMIT: usize = 64 * 1024;
+    let oversized = format!("{}{}", "x".repeat(LIMIT), "overflow");
+    let stream = json!({"type":"assistant","message":{"content":[{
+        "type":"thinking","thinking":oversized
+    }]},"uuid":"u1"})
+    .to_string();
+    let (projected, _) = parse(myrlet_worker::HarnessKind::Claude, &stream);
+    let reasoning = events(projected)
+        .into_iter()
+        .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
+        .expect("a reasoning item");
+    match &reasoning.data {
+        p::ActivityData::Reasoning(data) => {
+            let text = data.text.as_deref().expect("bounded thinking text");
+            assert!(
+                text.starts_with(&"x".repeat(LIMIT)),
+                "keeps the bounded prefix"
+            );
+            assert!(text.ends_with("…[truncated 8 bytes]"), "{text:?}");
+        }
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn claude_summary_only_thinking_never_becomes_emitted_text() {
+    let stream = json!({"type":"assistant","message":{"content":[{
+        "type":"thinking","summary":"Provider-designated summary"
+    }]},"uuid":"u1"})
+    .to_string();
+    let (projected, _) = parse(myrlet_worker::HarnessKind::Claude, &stream);
+    let reasoning = events(projected)
+        .into_iter()
+        .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
+        .expect("a reasoning item");
+    match &reasoning.data {
+        p::ActivityData::Reasoning(data) => {
+            assert_eq!(data.text, None);
+            assert_eq!(
+                data.display_summary.as_deref(),
+                Some("Provider-designated summary")
+            );
+        }
+        _ => unreachable!(),
+    }
 }
 
 #[test]
@@ -834,7 +904,10 @@ fn pi_thinking_without_a_designated_summary_projects_no_display_text() {
     assert!(!reasoning.is_empty(), "the emitted block is visible");
     for event in &reasoning {
         match &event.data {
-            p::ActivityData::Reasoning(data) => assert_eq!(data.display_summary, None),
+            p::ActivityData::Reasoning(data) => {
+                assert_eq!(data.text, None);
+                assert_eq!(data.display_summary, None);
+            }
             _ => unreachable!(),
         }
         let serialized = serde_json::to_string(&event.data).unwrap();
