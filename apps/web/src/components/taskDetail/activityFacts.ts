@@ -185,10 +185,20 @@ export function formatDuration(durationMs: number | null | undefined): string | 
 /**
  * The provider-designated display summary of a reasoning block, or `null` when the Harness
  * supplied none. A blank value is not display text, so it is treated as absent rather than
- * rendered as an empty summary. Verbatim thinking never reaches Activity.
+ * rendered as an empty summary.
  */
 export function reasoningSummary(data: ReasoningData): string | null {
   const text = data.displaySummary;
+  if (text == null || text.trim() === "") return null;
+  return text;
+}
+
+/**
+ * Non-redacted reasoning text the provider emitted, or `null` when none was supplied. This is
+ * deliberately separate from the provider-designated `displaySummary`.
+ */
+export function reasoningText(data: ReasoningData): string | null {
+  const text = data.text;
   if (text == null || text.trim() === "") return null;
   return text;
 }
@@ -303,6 +313,8 @@ export function activityPreview(item: ActivityItem): string | null {
     case "reasoning": {
       const summary = firstLine(reasoningSummary(item.data));
       if (summary !== null) return summary;
+      const text = firstLine(reasoningText(item.data));
+      if (text !== null) return text;
       const meta = reasoningMeta(item.data);
       // Never let a metadata-only block read like supplied summary text.
       return meta.length > 0 ? `No summary supplied · ${meta.join(" · ")}` : "No summary supplied";
@@ -383,7 +395,7 @@ export function matchesSearch(item: ActivityItem, query: string): boolean {
         fields.push(item.data.text);
         break;
       case "reasoning":
-        fields.push(item.data.displaySummary);
+        fields.push(item.data.displaySummary, item.data.text);
         break;
       case "command":
         fields.push(item.data.command, commandOutput(item.data));

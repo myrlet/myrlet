@@ -137,6 +137,7 @@ impl PiParser {
             Some(key),
             p::ReasoningData {
                 status: ActivityStatus::Running,
+                text: None,
                 display_summary: None,
                 duration_ms: None,
                 estimated_tokens: None,
@@ -336,6 +337,7 @@ impl PiParser {
                     Some(key),
                     p::ReasoningData {
                         status,
+                        text: None,
                         display_summary: display,
                         duration_ms: duration,
                         estimated_tokens: None,

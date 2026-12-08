@@ -14,8 +14,9 @@
 //! Worker sent: the first is the startup prompt, which is excluded from Activity, while later
 //! ones are genuine input and each becomes one `user` message.
 //!
-//! Only top-level and previously unseen nested events are projected; verbatim thinking text,
-//! signatures, file contents and stream deltas stay in the raw archive.
+//! Only top-level and previously unseen nested events are projected. Non-redacted `thinking`
+//! text is bounded Activity data; signatures, redacted/encrypted blocks, file contents and
+//! stream deltas stay only in the raw archive.
 
 use std::collections::HashMap;
 
@@ -47,6 +48,10 @@ const IGNORED_SYSTEM: &[&str] = &[
     "status",
     "session_state_changed",
 ];
+
+/// Claude sometimes emits very large thinking blocks. Keep the live Activity projection
+/// bounded; the exact stdout remains in the raw archive.
+const THINKING_TEXT_LIMIT: usize = 64 * 1024;
 
 /// One started tool, retained so a completion or progress heartbeat renders the same kind.
 enum PendingTool {
@@ -229,6 +234,7 @@ impl ClaudeParser {
                             Some(format!("think:{block}")),
                             p::ReasoningData {
                                 status: ActivityStatus::Running,
+                                text: None,
                                 display_summary: None,
                                 duration_ms: None,
                                 estimated_tokens: Some(tokens),
@@ -274,8 +280,12 @@ impl ClaudeParser {
                     }
                 }
                 "thinking" => {
-                    // The verbatim `thinking` payload stays in the archive; only block metadata
-                    // and a provider-supplied display summary are projected.
+                    // A non-redacted `thinking` string is genuine emitted reasoning text. Keep it
+                    // distinct from the provider's optional display summary, and never read the
+                    // opaque signature.
+                    let text = string_field(block, "thinking")
+                        .filter(|text| !text.is_empty())
+                        .map(|text| bounded(text.to_owned(), THINKING_TEXT_LIMIT));
                     let display =
                         first_string(block, &["displaySummary", "display_summary", "summary"]);
                     let duration = first_u64(block, &["durationMs", "duration_ms"]);
@@ -284,6 +294,7 @@ impl ClaudeParser {
                         key,
                         p::ReasoningData {
                             status: ActivityStatus::Completed,
+                            text,
                             display_summary: display.map(|text| bounded(text, 4096)),
                             duration_ms: duration,
                             estimated_tokens: estimated,
@@ -293,6 +304,8 @@ impl ClaudeParser {
                     attach_parent(&mut event, parent);
                     out.push(Projected::Item(event));
                 }
+                // The encrypted block and its signature are hidden payloads, never Activity.
+                "redacted_thinking" => {}
                 "tool_use" => {
                     let (Some(id), Some(name)) =
                         (string_field(block, "id"), string_field(block, "name"))

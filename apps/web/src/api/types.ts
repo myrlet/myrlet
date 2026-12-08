@@ -197,6 +197,8 @@ export interface MessageData {
 
 export interface ReasoningData {
   status: ActivityStatus;
+  /** Non-redacted reasoning text the provider emitted, distinct from a display summary. */
+  text?: string | null;
   displaySummary?: string | null;
   durationMs?: number | null;
   estimatedTokens?: number | null;

@@ -23,23 +23,40 @@ import { useActivityUiCache } from "../../state/ActivityUiCacheContext";
 import type { TaskActivityState } from "../../state/useTaskActivity";
 import { ActivityRow } from "./ActivityRow";
 import { RunTelemetry } from "./RunTelemetry";
-import { ACTIVITY_FILTERS, matchesFilter, matchesSearch, reasoningSummary, reportedError } from "./activityFacts";
+import {
+  ACTIVITY_FILTERS,
+  matchesFilter,
+  matchesSearch,
+  reasoningSummary,
+  reasoningText,
+  reportedError,
+} from "./activityFacts";
 
 const formatSeq = (seq: number): string => `#${String(seq).padStart(3, "0")}`;
 
-/** How many blocks in a consecutive reasoning group carry a supplied provider summary. */
+/** How many blocks in a consecutive reasoning group carry each form of reasoning content. */
 function reasoningGroupSummary(items: readonly ActivityItem[]): string {
-  const supplied = items.filter(
+  const summaries = items.filter(
     (item) =>
       item.kind === "reasoning" &&
       !isOmitted(item.data) &&
       reasoningSummary(item.data) !== null,
   ).length;
-  if (supplied > 0) return `${supplied} with summary`;
+  const texts = items.filter(
+    (item) =>
+      item.kind === "reasoning" &&
+      !isOmitted(item.data) &&
+      reasoningText(item.data) !== null,
+  ).length;
+  if (summaries > 0 && texts > 0) {
+    return `${summaries} with summary · ${texts} with thinking text`;
+  }
+  if (summaries > 0) return `${summaries} with summary`;
+  if (texts > 0) return `${texts} with thinking text`;
   const omitted = items.some(
     (item) => item.kind === "reasoning" && isOmitted(item.data),
   );
-  return omitted ? "summary unavailable" : "no summaries";
+  return omitted ? "content unavailable" : "no text or summaries";
 }
 
 export interface ActivityTabViewProps {
