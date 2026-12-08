@@ -76,8 +76,9 @@ pub struct EligibilityDiagnostics {
 ///
 /// Owner and Admin views share this shape: `worker` carries operational status, the
 /// reported inventory with derived `unknownCapabilities`, the Hub-stored `name`, `roles`,
-/// and permission tier. The administration-only fields are the credential lifecycle
-/// timestamps and the claimable Task IDs, present only in the Admin view.
+/// and permission tier. `createdAtMs` and `rotatedAtMs` are administration-only and are
+/// omitted when unset. `claimableTaskIds` is always serialized: empty in the Owner view,
+/// and a bounded list of claimable Task IDs in the Admin view.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkerDetailView {
@@ -89,7 +90,8 @@ pub struct WorkerDetailView {
     /// Administration-only: when the credential was last rotated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotated_at_ms: Option<i64>,
-    /// Administration-only: claimable Task IDs, oldest first. Empty in the Owner view.
+    /// Claimable Task IDs, oldest first: always serialized, empty in the Owner view and a
+    /// bounded list in the Admin view.
     #[serde(default)]
     pub claimable_task_ids: Vec<TaskId>,
 }

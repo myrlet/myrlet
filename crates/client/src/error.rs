@@ -121,7 +121,6 @@ impl ClientError {
                     detail,
                 }
             }
-            None if status == 410 => Self::CursorExpired,
             None => Self::Http {
                 status,
                 code: status_code(status).to_string(),
@@ -150,7 +149,7 @@ fn status_code(status: u16) -> &'static str {
         404 => "NotFound",
         408 => "RequestTimeout",
         409 => "Conflict",
-        410 => "CursorExpired",
+        410 => "Gone",
         413 => "PayloadTooLarge",
         429 => "TooManyRequests",
         500 => "InternalError",
@@ -208,11 +207,21 @@ mod tests {
             ),
             ClientError::CursorExpired
         );
-        // A 410 without a decodable body keeps the historical cursor meaning.
-        assert_eq!(
-            ClientError::from_http_response(410, b"not json"),
-            ClientError::CursorExpired
-        );
+        // A 410 without a decodable body is an ordinary HTTP error: the cursor shortcut is
+        // reserved for the explicit `CursorExpired` code, so a future or unrelated 410 can
+        // never be misreported as cursor expiry.
+        let error = ClientError::from_http_response(410, b"not json");
+        let ClientError::Http {
+            status,
+            code: fallback,
+            ..
+        } = &error
+        else {
+            panic!("expected an ordinary HTTP error for a body-less 410: {error:?}");
+        };
+        assert_eq!(*status, 410);
+        assert_eq!(fallback, "Gone");
+        assert_ne!(error, ClientError::CursorExpired);
     }
 
     #[test]
