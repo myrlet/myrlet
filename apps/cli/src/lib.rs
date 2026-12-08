@@ -12,6 +12,9 @@ pub mod output;
 pub enum CliError {
     Usage(String),
     Runtime(String),
+    /// A targeted `watch` reached its whole-command deadline; its decision line is already
+    /// on `stdout`, so no additional error line is written.
+    Timeout,
 }
 
 impl CliError {
@@ -19,6 +22,7 @@ impl CliError {
         match self {
             CliError::Usage(_) => 2,
             CliError::Runtime(_) => 1,
+            CliError::Timeout => 8,
         }
     }
 }
@@ -41,12 +45,16 @@ pub async fn run_with_io<W: Write, E: Write, F: Fn(&str) -> Option<String>>(
 }
 
 /// Write one failure: a single JSON object under `--json`, the human line otherwise.
+///
+/// A targeted `watch` timeout already printed its decision on `stdout`; it exits `8`
+/// without a second error line.
 fn report<E: Write>(error: CliError, json: bool, stderr: &mut E) -> ExitCode {
     let exit_code = error.exit_code();
-    let message = match &error {
+    let message = match error {
         CliError::Usage(message) | CliError::Runtime(message) => message,
+        CliError::Timeout => return ExitCode::from(exit_code),
     };
-    let message = output::sanitize_terminal(message);
+    let message = output::sanitize_terminal(&message);
     if json {
         let code = if exit_code == 2 {
             "UsageError"
