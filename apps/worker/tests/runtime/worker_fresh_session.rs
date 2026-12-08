@@ -33,10 +33,17 @@ cat > stdin.log\n",
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
 }
 
+/// Wait for one more Hub report, naming the step so a stalled Worker fails where it happened.
+async fn next_report(hub: &mut support::StubHub, step: &str) -> Report {
+    tokio::time::timeout(Duration::from_secs(20), hub.next_report())
+        .await
+        .unwrap_or_else(|_| panic!("timed out waiting for {step}"))
+}
+
 /// Wait until the worker has finished handling `task` and released its Slot.
 async fn wait_finished(hub: &mut support::StubHub, home: &myrlet_protocol::MyrletHome, task: &str) {
     loop {
-        match hub.next_report().await {
+        match next_report(hub, &format!("the Finish report for {task}")).await {
             Report::Finish { task_id, .. } if task_id == task => break,
             _ => continue,
         }
@@ -115,13 +122,13 @@ async fn a_linked_task_still_starts_a_fresh_session_with_one_bootstrap() {
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("task_a"));
     assert!(
-        matches!(hub.next_report().await, Report::Claim { task_id, .. } if task_id == "task_a")
+        matches!(next_report(&mut hub, "the claim for task_a").await, Report::Claim { task_id, .. } if task_id == "task_a")
     );
     wait_finished(&mut hub, &home, "task_a").await;
 
     hub.send_frame(support::wakeup_frame("task_b"));
     loop {
-        match hub.next_report().await {
+        match next_report(&mut hub, "the claim for task_b").await {
             Report::Claim { task_id, .. } if task_id == "task_b" => break,
             _ => continue,
         }
