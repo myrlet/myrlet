@@ -13,6 +13,18 @@ use common::task::{claim, definition, submit};
 use common::worker::enrolled;
 use common::T0;
 
+/// `tempfile` directories are not uniformly private across platforms; the store's open
+/// path requires an owner-only parent.
+fn private_tempdir() -> tempfile::TempDir {
+    let directory = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    directory
+}
+
 async fn put_prompt(store: &HubStore, id: &str, text: &str) -> myrlet_protocol::Prompt {
     store
         .put_prompt(id.into(), PutPromptRequest { text: text.into() }, T0)
@@ -91,7 +103,7 @@ async fn prompt_list_is_metadata_only_while_reads_keep_the_body() {
 
 #[tokio::test]
 async fn a_fresh_file_seeds_the_editable_hub_default_once() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir();
     let path = dir.path().join("hub.sqlite");
 
     {
@@ -136,7 +148,7 @@ async fn a_fresh_file_seeds_the_editable_hub_default_once() {
 
 #[tokio::test]
 async fn a_fresh_default_is_captured_once_and_edits_do_not_rewrite_a_replay() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir();
     let store = HubStore::open(&dir.path().join("hub.sqlite")).unwrap();
     let (worker, _credential) = enrolled(&store).await;
     let task_id = submit(&store, "default-context", definition("default")).await;
