@@ -35,7 +35,7 @@
 
 Coding agents already know when to split a task, ask another model for a second opinion, or run a suite on a different OS. What they lack is a clean way to send work to another machine with the right tools and permissions, then get the result back.
 
-Myrlet gives them that layer: one self-hosted Hub in Rust, outbound WSS workers on the machines you already own, and a headless CLI (`myrlet`) built for agents and operators alike.
+Myrlet gives them that layer: one self-hosted Hub in Rust, outbound WSS workers on the machines you already own, a headless CLI (`myrlet`) built for your local coding agent to drive, and a built-in Web UI for fleet monitoring and administration.
 
 ```text
 Codex on your Mac ──▶ Myrlet Hub (SQLite + Web UI) ◀── Claude Code (read-only Linux container)
@@ -58,7 +58,7 @@ Submit a single task or import an atomic bundle of up to 100 tasks with dependen
 
 Most orchestration tools try to become a workflow engine, an LLM proxy, or a custom agent framework. Myrlet deliberately stays small:
 
-- **Your harnesses stay untouched.** Works natively with `claude` (Claude Code), `codex`, and `pi` (plus a plain `process` executor) through a three-method adapter (`submit`, `cancel`, and `control`) that adds native Pause, Resume, and Append. Zero forks, zero injected plugins or MCP servers, and zero LLM proxying. Every harness keeps its own config, credentials, skills, and sessions.
+- **Your harnesses stay untouched.** Works natively with `claude` (Claude Code), `codex`, and `pi` (plus a plain `process` executor) through a minimal three-method adapter (`submit`, `cancel`, and `control` for CLI in-flight `append`). Zero forks, zero injected plugins or MCP servers, and zero LLM proxying. Every harness keeps its own config, credentials, skills, and sessions.
 - **Observability from native output.** Workers parse each harness's own structured stdout into an ordered activity timeline, run record (model, session ID, duration, token usage), and summary, alongside optional JSON progress snapshots and Markdown results. No extra LLM calls required.
 - **Honest distributed state.** Five states only: `held`, `queued`, `dispatched`, `finished`, `cancelled`. Myrlet never fabricates success or failure verdicts, never silently retries a task, and never pretends a disconnected worker stopped running. Every handoff is recorded locally before launch so replays cannot double-submit.
 - **Three clear trust tiers.** Operators hold `admin` for worker approval, capability lists, and the built-in Web UI. Paired machines default to `worker` (scoped to tasks they claim) and can be promoted to `owner` (coordinate task trees they own and inspect worker state) without gaining admin access. See [Authorization](docs/architecture/authorization.md).

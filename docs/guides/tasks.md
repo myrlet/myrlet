@@ -1,6 +1,6 @@
 # Task Workflow
 
-This guide covers the practical Task lifecycle: submit, inspect, diagnose blockers, edit unclaimed work, cancel, finish a coordination-only parent, retry, pause or message a running Task, and read Progress, Result, and Activity. The normative Task model is owned by [Task model](../architecture/task-model.md); exact CLI syntax by the [CLI reference](../../skills/myrlet/references/cli.md).
+This guide covers the practical Task lifecycle: submit, inspect, diagnose blockers, edit unclaimed work, cancel, finish a coordination-only parent, retry, message a running Task, continue work across Tasks through explicit Deliverables, and read Progress, Result, and Activity. Myrlet is CLI-first: these commands are typically run by your own coding Harness acting as the Owner Agent while the Web UI serves as a read-only Task monitor. The normative Task model is owned by [Task model](../architecture/task-model.md); exact CLI syntax by the [CLI reference](../../skills/myrlet/references/cli.md).
 
 You need an owner-tier Worker credential or an Admin token for Task coordination. See [Owner Agent integration](agent-integration.md#authenticate).
 
@@ -25,6 +25,7 @@ Common submission options:
 | Need | Option |
 | --- | --- |
 | A child Task | `--parent-task-id <id>` (maximum 5 levels) |
+| Follow-up lineage | `--source-task-id <id>` (immutable link to an earlier Task) |
 | A sibling dependency | `--depends-on <id>` (repeatable) |
 | A logical grouping | `--space <id>` (default `general`) |
 | Required environment | `--capability <name>` (from the Hub capability list) |
@@ -37,18 +38,24 @@ Common submission options:
 
 Use a fresh idempotency key for a new request. Repeating the exact request with the same key replays the committed result; a different caller reusing that key performs its own operation.
 
-### Continue an earlier native Session
+### Continue work from an earlier Task
 
-A new Task normally starts a fresh native Harness Session. To ask it to continue an earlier Session, pass the Session ID:
+Every claimed Task starts a fresh native Harness Session in its own per-Task directory; Myrlet `0.1.0` does not restore native Sessions across Tasks. Ongoing conversation and multi-day planning live in your Owner Harness, while remote Tasks hand off durable outputs explicitly:
 
 ```bash
+# Inspect findings, Deliverable metadata, and Activity from the earlier Task
+myrlet --json show '<earlier-task-id>'
+myrlet --json activity '<earlier-task-id>' --limit 200
+
+# Submit a clean follow-up Task linked by sourceTaskId
 myrlet --json submit \
-  --title 'Continue the auth refactor' \
-  --prompt 'Continue from the earlier review.' \
-  --preferred-session-id 01a24ec8-5108-72c3-b127-dcf5aca3d2ee
+  --idempotency-key auth-refactor-apply-1 \
+  --source-task-id '<earlier-task-id>' \
+  --title 'Implement auth refactor option B' \
+  --prompt 'Apply option B from the earlier review on branch feat/auth-refresh (src/auth/token.rs). Run unit tests and attach the patch.'
 ```
 
-The preference is best-effort, never a scheduling constraint, and is only honored when it names a Session this Worker already ran and the new Task's owner is authorized to reuse it. The Hub returns the authorized source Task to the claiming Worker; the Worker then restores the Session locally when it can. If the Session is missing, unreadable, corrupted, still busy, or — for Pi, where a Session is bound to its original directory — cannot run in the new Task directory, the Task starts fresh or reports a local start diagnostic instead of silently switching Sessions. When reuse is authorized, the startup prompt also names the earlier Task's directory, and the Harness decides whether to inspect, copy, or recreate files there.
+Put reusable project conventions in the Space Prompt, and instruct Harnesses to record concrete file paths, branch/commit coordinates, and conclusions in `result.md` (plus any patches or generated files via `myrlet attach`) so follow-up Tasks can act directly without re-exploring from scratch, even across different Workers or Harness kinds.
 
 ## Submit a bundle
 
@@ -109,32 +116,25 @@ myrlet --json retry '<task-id>'
 - A claimed Parent ends through its Worker's finish report. Creating Subtasks never finishes a Parent; a coordination-only Parent is closed explicitly.
 - A retry creates a new Task and never cancels or replaces the source. See [Business retry](../architecture/task-model.md#business-retry).
 
-## Pause, resume, and message a running Task
+## Message a running Task (or cancel and pivot)
 
-A `dispatched` Task running on a `claude`, `codex`, or `pi` Executor accepts live control through its claiming Worker. A `process` Executor does not.
+A `dispatched` Task running on a `claude`, `codex`, or `pi` Executor accepts in-flight `append` messages over the CLI through its claiming Worker. A `process` Executor does not, and the Web UI exposes no live control surface (appended messages appear passively in the Activity timeline).
 
 ```bash
-# Interrupt the active turn; the Task keeps its claim, Session, and directory
-myrlet --json pause '<task-id>'
+# Queue a follow-up message for the next turn of the active execution
+myrlet --json append '<task-id>' --message 'Skip full e2e benchmarks; run unit tests only.'
 
-# Continue in the same live Session, optionally with new input
-myrlet --json resume '<task-id>' --message 'Use the staging database.'
-
-# Hand over a follow-up message, or steer the active turn
-myrlet --json append '<task-id>' --message 'Also update the changelog.'
-myrlet --json append '<task-id>' --message 'Stop editing tests.' --steer
-
-# Read the live condition: running, pausing, paused, or closing
-myrlet --json control '<task-id>'
+# Request active-turn steering where the Harness natively supports it (Pi and Codex)
+myrlet --json append '<task-id>' --message 'Stop editing integration tests and focus on storage unit tests.' --steer
 ```
 
-Each command prints an `outcome`, an optional `reason`, and the live `state` when the Worker observed it. A mutating command exits `1` unless the outcome is `accepted`:
+`append` prints an `outcome`, plus optional `delivery` and `reason`, and exits `1` unless the outcome is `accepted`:
 
-- `accepted` means the Harness or Worker took the request, not that the Harness consumed a message. `heldByWorker` marks a follow-up the Worker holds for a later turn, and it is lost if the Worker restarts.
-- `rejected`, `unsupported`, and `unavailable` mean nothing was sent to the Harness.
-- `uncertain` means the request may or may not have taken effect, and Myrlet never retries it. Read `myrlet control <task-id>` first. Repeat the request with the same `--request-id`; the Worker answers a repeated ID and never applies it twice.
+- `accepted` means the Harness or Worker took the message, not that the Harness has already consumed it. `heldByWorker` marks a follow-up held in Worker memory until the active turn ends; it is lost (never resubmitted) if the Worker restarts.
+- `rejected`, `unsupported`, and `unavailable` mean nothing was sent to the Harness (for example `--steer` on a Harness that does not support active-turn steering, a Task that is already closing, or an offline Worker).
+- `uncertain` means delivery could not be confirmed before timeout or disconnect, and Myrlet never retries automatically. Repeat the command with the same `--request-id` so the Worker returns any recorded answer without applying the message twice.
 
-A paused Task waits for a fixed time limit. After that, the Worker ends the execution and the Task finishes through the usual Finish report. A Worker restart ends every live Harness execution, because its control channel cannot be recovered. Pause, `state`, and wait are not Task states; nothing about them is stored by the Hub. Vocabulary and rules are owned by [Worker protocol — Live Harness Control](../architecture/worker-protocol.md#live-harness-control) and [Harness integration — Interactive execution](../architecture/harness-integration.md#interactive-execution).
+Myrlet does not expose Pause/Resume or park Worker Slots waiting for human input. Use `append` when the overall direction is sound and you only want to add a constraint or trim scope. When a long-running Task has taken the wrong direction or you need time to rethink, `cancel` it immediately to free the Slot, inspect the already-captured findings with `show` and `activity`, and submit a clean follow-up Task with `--source-task-id`. Vocabulary and rules are owned by [Worker protocol — Live Harness Control](../architecture/worker-protocol.md#live-harness-control) and [Harness integration — Interactive execution](../architecture/harness-integration.md#interactive-execution).
 
 ## Read Progress, Result, and Activity
 

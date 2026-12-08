@@ -82,7 +82,7 @@ A real-Harness result must be from the exact PR head being reviewed; evidence fr
 
 ### Real-Harness acceptance
 
-[`real_harness`](../../apps/hub/tests/e2e_resilience/real_harness/) drives the installed Harnesses through real `hub`, `worker`, and `myrlet` processes: native Pause, Resume, and Append (steer and follow-up), request-ID dedupe, Session reuse and its start failures, Worker and Hub restarts, a superseded connection, Cancel races, background children, and the Web login plus Live control routes. Every test is `#[ignore]` because it spends model tokens, and it runs only for the kinds named in `MYRLET_REAL_HARNESS`. A named kind whose executable is not on `PATH` fails as a verification blocker. Build the workspace and the Web UI first:
+[`real_harness`](../../apps/hub/tests/e2e_resilience/real_harness/) drives the installed Harnesses through real `hub`, `worker`, and `myrlet` processes: native bidirectional execution, CLI in-flight `append` (steer and follow-up), request-ID dedupe, Worker and Hub restarts, a superseded connection, Cancel races, background children, and Web login plus read-only Task observation. Every test is `#[ignore]` because it spends model tokens, and it runs only for the kinds named in `MYRLET_REAL_HARNESS`. A named kind whose executable is not on `PATH` fails as a verification blocker. Build the workspace and the Web UI first:
 
 ```bash
 cargo build --workspace --bins
@@ -90,9 +90,7 @@ MYRLET_REAL_HARNESS=pi,claude,codex cargo test -p myrlet-hub --test e2e_resilien
     real_harness -- --ignored --nocapture --test-threads=1
 ```
 
-The Worker inherits the caller's environment. Export disposable native stores before running so the suite never writes to your own Harness state, for example `CODEX_HOME` (a `0700` copy holding only the needed `config.toml`), `CLAUDE_CONFIG_DIR`, and `PI_CODING_AGENT_SESSION_DIR`. The suite removes variables that would attach a launched Harness to a parent Claude Code session. Evidence lines start with `[evidence]`. `MYRLET_REAL_KEEP=1` keeps each disposable directory. With `MYRLET_REAL_HOLD=1`, the Web scenario writes `web.json` (`0600`) with the Hub URL and token and waits for a `release` file, so a browser can check the Task detail's Live control section.
-
-The interactive wait limit (30 minutes) has no test override; its expiry is covered by the Worker runtime suite (`an_expired_wait_ends_the_execution_without_a_hub_cancel_answer`) and the native state-machine tests.
+The Worker inherits the caller's environment. Export disposable native stores before running so the suite never writes to your own Harness state, for example `CODEX_HOME` (a `0700` copy holding only the needed `config.toml`), `CLAUDE_CONFIG_DIR`, and `PI_CODING_AGENT_SESSION_DIR`. The suite removes variables that would attach a launched Harness to a parent Claude Code session. Evidence lines start with `[evidence]`. `MYRLET_REAL_KEEP=1` keeps each disposable directory. With `MYRLET_REAL_HOLD=1`, the Web scenario writes `web.json` (`0600`) with the Hub URL and token and waits for a `release` file, so a browser can inspect the read-only Task detail projection.
 
 ## Cross-process acceptance scenarios
 

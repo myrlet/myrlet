@@ -32,7 +32,7 @@ myrlet --json watch
 
 `stats` reports online/offline/pending Worker counts, Task counts per status, and the queued backlog (`count`, `oldestQueuedForMs`, `dependencyReady`). `dependencyReady` is only the dependency condition; it ignores connectivity, approval, Slots, and capabilities, so it is not a claimability verdict.
 
-SSE lines are invalidation hints, not authoritative state. Re-read the Snapshot or Task detail before acting. A `410 CursorExpired` means the requested event cursor fell outside retention; the CLI re-reads the Snapshot and continues from its `eventCursor`.
+SSE lines are invalidation hints, not authoritative state. Re-read the Snapshot or Task detail before acting. A `410 CursorExpired` means the requested event cursor fell outside retention; the CLI re-reads the Snapshot and continues from its `eventCursor`. The embedded Web UI renders the same read-only fleet and Task views for visual monitoring alongside Admin management; Task mutations and in-flight `append` stay on `myrlet`.
 
 ## Recover Admin access
 
@@ -81,6 +81,7 @@ Hub and Worker log to `stdout`/`stderr` for the supervisor (`systemd`, `launchd`
 | Worker fails to start | Another process holds `worker/worker.lock`, or `MYRLET_HOME`/`worker.yaml` failed a path, symlink, or permission check. Myrlet fails closed rather than changing operator files. |
 | `SECURITY ERROR: Co-located Hub detected` | The Worker's `MYRLET_HOME` also holds Hub state. Run the Worker on its own data root, or set `MYRLET_WORKER_EXECUTION_BOUNDARY=shared` to accept the shared-host risk; see [Security operations — Keep Hub and Workers on separate data roots](security.md#keep-hub-and-workers-on-separate-data-roots). |
 | `403 NotTaskOwner` | The Worker is not the effective owner of the Task or an ancestor. Take ownership or act as Admin; see [Task ownership](../architecture/authorization.md#task-ownership). |
+| `myrlet append` answers `unavailable` or `rejected` | Live `append` reaches only an active `dispatched` Harness execution whose claiming Worker still holds the native stdin pipe. After a Worker restart (`controlChannelLost`) or once handling begins closing (`closing`), `append` is refused; inspect `show` / `activity` and submit a follow-up Task if needed. |
 
 ## Keep Hub and Workers aligned
 
