@@ -783,3 +783,53 @@ fn restart_before_the_accepted_prefix_does_not_drop_a_later_completion() {
     );
     assert_eq!(status(&done.items[0]), Some(ActivityStatus::Completed));
 }
+
+#[test]
+fn a_final_turn_failure_survives_restart_replay() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = ActivityTailer::new(HarnessKind::Codex, ActivityCheckpoint::fresh());
+    append(
+        &events,
+        &json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
+    );
+    append(
+        &events,
+        &json!({"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"failed","items":[],"error":{"message":"exhausted"}}}}),
+    );
+    let ended = tailer.finish(&events);
+    assert!(ended.ended);
+    assert_eq!(
+        tailer.facts().end_outcome,
+        Some(protocol::RunEndOutcome::Failed)
+    );
+
+    // A restarted Worker replays the accepted prefix and derives the same observation.
+    let resumed = restart(HarnessKind::Codex, &tailer, &events);
+    assert_eq!(
+        resumed.facts().end_outcome,
+        Some(protocol::RunEndOutcome::Failed),
+        "the outcome is reconstructed from durable evidence, not guessed"
+    );
+}
+
+#[test]
+fn an_inconclusive_ending_after_restart_reports_no_outcome() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let tailer = ActivityTailer::new(HarnessKind::Codex, ActivityCheckpoint::fresh());
+    append(
+        &events,
+        &json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
+    );
+    append(
+        &events,
+        &json!({"method":"turn/started","params":{"threadId":"th","turn":{"id":"tu","status":"inProgress","items":[]}}}),
+    );
+    let checkpoint = tailer.checkpoint();
+    let mut resumed = ActivityTailer::new(HarnessKind::Codex, checkpoint);
+    resumed.absorb_accepted(&events);
+    // The process is gone: the open turn never completed, so there is no conclusive ending.
+    resumed.finish(&events);
+    assert_eq!(resumed.facts().end_outcome, None);
+}

@@ -65,7 +65,12 @@ fn reject_previous_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
     }
     if table_exists(conn, "tasks")? {
         let columns = columns(conn, "tasks")?;
-        for required in ["space_id", "terminal_at_ms", "archived_at_ms"] {
+        for required in [
+            "space_id",
+            "terminal_at_ms",
+            "archived_at_ms",
+            "run_end_outcome",
+        ] {
             if !columns.iter().any(|column| column == required) {
                 return Err(previous_schema(format!(
                     "existing tasks table lacks {required}"
@@ -177,6 +182,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     run_session_id         TEXT,
     run_started_at_ms      INTEGER,
     run_ended_at_ms        INTEGER,
+    run_end_outcome        TEXT,
     usage_input_tokens     INTEGER,
     usage_output_tokens    INTEGER,
     usage_cache_read_tokens INTEGER,
@@ -474,6 +480,31 @@ mod tests {
         assert!(error.to_string().contains("terminal_at_ms"), "{error}");
         // The whole initialization rolled back: no partial catalog or seed rows.
         assert!(!table_names(&conn).contains(&"spaces".to_string()));
+    }
+
+    /// A database created before the Run Record's `runEndOutcome` column would silently keep
+    /// its old table under `CREATE TABLE IF NOT EXISTS` and fail later on the first read, so it
+    /// must fail closed at startup with the established fresh-Hub instruction.
+    #[test]
+    fn a_tasks_table_without_the_run_end_outcome_column_is_rejected() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE tasks (
+                 id TEXT PRIMARY KEY,
+                 parent_task_id TEXT,
+                 root_task_id TEXT,
+                 space_id TEXT,
+                 status TEXT,
+                 created_at_ms INTEGER,
+                 updated_at_ms INTEGER,
+                 terminal_at_ms INTEGER,
+                 archived_at_ms INTEGER
+             );",
+        )
+        .unwrap();
+
+        let error = initialize(&conn, false).expect_err("the previous schema must fail closed");
+        assert!(error.to_string().contains("run_end_outcome"), "{error}");
     }
 
     #[test]

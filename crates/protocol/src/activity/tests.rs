@@ -357,6 +357,7 @@ fn run_record_and_usage_round_trip_with_nullable_tokens() {
         session_id: Some("thread_1".into()),
         started_at_ms: Some(1_764_070_000_000),
         ended_at_ms: Some(1_764_070_060_000),
+        end_outcome: Some(crate::RunEndOutcome::Failed),
         usage: Some(Usage {
             input_tokens: Some(1200),
             output_tokens: Some(340),
@@ -368,11 +369,20 @@ fn run_record_and_usage_round_trip_with_nullable_tokens() {
     let value = serde_json::to_value(run.clone()).unwrap();
     assert_eq!(value["executorKind"], "codex");
     assert!(value["model"].is_null());
+    assert_eq!(value["endOutcome"], "failed");
     assert_eq!(value["usage"]["inputTokens"], 1200);
     assert!(value["usage"]["cacheWriteTokens"].is_null());
     assert!(value["usage"]["reasoningTokens"].is_number());
     assert_eq!(serde_json::from_value::<RunRecord>(value).unwrap(), run);
     assert!(serde_json::from_str::<Usage>(r#"{"inputTokens":1,"costUsd":0.1}"#).is_err());
+
+    // An absent outcome is omitted on the wire and reads back as `None`, so a historical
+    // record without the field stays readable.
+    let mut absent = run.clone();
+    absent.end_outcome = None;
+    let value = serde_json::to_value(&absent).unwrap();
+    assert!(value.get("endOutcome").is_none(), "absent is omitted");
+    assert_eq!(serde_json::from_value::<RunRecord>(value).unwrap(), absent);
 }
 
 #[test]

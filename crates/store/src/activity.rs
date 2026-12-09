@@ -9,7 +9,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::{
     ActivityItem, ActivityKind, ActivityPage, ActivityUploadReceipt, ActivityUploadRequest,
-    ExecutorKind, HubEventEnvelope, RunRecord, TaskId, WorkerId,
+    ExecutorKind, HubEventEnvelope, RunEndOutcome, RunRecord, TaskId, WorkerId,
 };
 
 use crate::error::StoreError;
@@ -88,6 +88,12 @@ fn merge_run(
     if run.ended_at_ms.is_some() {
         next.ended_at_ms = run.ended_at_ms;
     }
+    // The outcome is an observation of the final native turn: the Worker reports it only at
+    // handling end, so a present value is conclusive and replaces the stored one. An absent
+    // value never clears an observed outcome.
+    if run.end_outcome.is_some() {
+        next.end_outcome = run.end_outcome;
+    }
     let (usage_in, usage_out, cache_read, cache_write, reasoning) = match &run.usage {
         Some(usage) => (
             usage.input_tokens,
@@ -108,6 +114,7 @@ fn merge_run(
         || next.session_id != row.run.session_id
         || next.started_at_ms != row.run.started_at_ms
         || next.ended_at_ms != row.run.ended_at_ms
+        || next.end_outcome != row.run.end_outcome
         || next.usage_input_tokens != row.run.usage_input_tokens
         || next.usage_output_tokens != row.run.usage_output_tokens
         || next.usage_cache_read_tokens != row.run.usage_cache_read_tokens
@@ -119,15 +126,16 @@ fn merge_run(
     let usage = |count: Option<u64>| count.map(|n| stored_i64(n, "usage count")).transpose();
     tx.execute(
         "UPDATE tasks SET run_executor_kind = ?1, run_model = ?2, run_session_id = ?3, \
-         run_started_at_ms = ?4, run_ended_at_ms = ?5, usage_input_tokens = ?6, \
-         usage_output_tokens = ?7, usage_cache_read_tokens = ?8, usage_cache_write_tokens = ?9, \
-         usage_reasoning_tokens = ?10 WHERE id = ?11",
+         run_started_at_ms = ?4, run_ended_at_ms = ?5, run_end_outcome = ?6, \
+         usage_input_tokens = ?7, usage_output_tokens = ?8, usage_cache_read_tokens = ?9, \
+         usage_cache_write_tokens = ?10, usage_reasoning_tokens = ?11 WHERE id = ?12",
         params![
             next.executor_kind.map(ExecutorKind::as_str),
             next.model,
             next.session_id,
             next.started_at_ms,
             next.ended_at_ms,
+            next.end_outcome.map(RunEndOutcome::as_str),
             usage(next.usage_input_tokens)?,
             usage(next.usage_output_tokens)?,
             usage(next.usage_cache_read_tokens)?,

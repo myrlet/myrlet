@@ -2034,6 +2034,20 @@
   font-size: var(--text-xs);
 }
 
+/* The final native turn's ending: a muted observation, never a success badge. */
+.run-telemetry-end-value {
+  color: var(--text-secondary);
+}
+
+.run-telemetry-end[data-tone="completed"] .run-telemetry-end-value {
+  color: var(--status-finished-fg);
+}
+
+.run-telemetry-end[data-tone="failed"] .run-telemetry-end-value,
+.run-telemetry-end[data-tone="interrupted"] .run-telemetry-end-value {
+  color: var(--status-cancelled-fg);
+}
+
 .run-telemetry-toggle {
   display: inline-flex;
   align-items: center;

@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
-pub use protocol::{ActivityStatus, Usage};
+pub use protocol::{ActivityStatus, RunEndOutcome, Usage};
 
 use crate::HarnessKind;
 
@@ -108,6 +108,12 @@ pub struct RunFacts {
     pub model: Option<String>,
     pub session_id: Option<String>,
     pub usage: Usage,
+    /// How the final native turn that ran ended; `None` until a turn's terminal record is
+    /// observed (and again when a later turn opens). Persisted so a restarted Worker replays
+    /// the same observation instead of guessing
+    /// (`harness-integration.md#run-record-and-execution-outcome`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_outcome: Option<RunEndOutcome>,
 }
 
 /// Incremental parser for one Harness stream. Feed it one line at a time; it returns the
@@ -159,13 +165,17 @@ impl ActivityParser {
     }
 
     /// Flush items only known once the stream has ended (for Harnesses whose Summary is their
-    /// last assistant text). Call after the last line.
+    /// last assistant text) and settle the final-turn outcome. Call after the last line.
+    ///
+    /// An outcome is conclusive only when the **last turn that ran** produced its terminal
+    /// record. A still-open final turn (cancel, kill, truncation) clears any earlier turn's
+    /// outcome: an earlier `completed` must not be inherited by an inconclusive later turn.
     pub fn finish(&mut self) -> Vec<Projected> {
         let mut out = Vec::new();
         match &mut self.inner {
-            Inner::Claude(parser) => parser.finish(&mut out),
-            Inner::Codex(parser) => parser.finish(&mut out),
-            Inner::Pi(parser) => parser.finish(&mut out),
+            Inner::Claude(parser) => parser.finish(&mut self.facts, &mut out),
+            Inner::Codex(parser) => parser.finish(&mut self.facts, &mut out),
+            Inner::Pi(parser) => parser.finish(&mut self.facts, &mut out),
         }
         out
     }

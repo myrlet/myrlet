@@ -27,7 +27,7 @@ use protocol as p;
 use super::{
     background_task_event, bool_field, bounded, error_event, first_string, first_u64,
     lifecycle_event, message_event, notification_event, reasoning_event, string_field, summary,
-    u64_field, ActivityEvent, ActivityStatus, Pending, Projected, RunFacts,
+    u64_field, ActivityEvent, ActivityStatus, Pending, Projected, RunEndOutcome, RunFacts,
 };
 
 mod tools;
@@ -154,9 +154,11 @@ impl ClaudeParser {
                     )));
                 }
                 // The bidirectional process opens a native turn per `init`; the Session stays
-                // open across all of them.
+                // open across all of them. Opening a turn voids the previous turn's outcome
+                // until this turn's own terminal record arrives.
                 if !self.turn_open {
                     self.turn_open = true;
+                    facts.end_outcome = None;
                     out.push(Projected::Item(with_parent(
                         lifecycle_event(p::LifecycleScope::Turn, p::LifecyclePhase::Start),
                         parent,
@@ -388,6 +390,7 @@ impl ClaudeParser {
         }
         let text = string_field(obj, "result").map(str::to_owned);
         let is_error = bool_field(obj, "is_error") == Some(true);
+        let terminal_reason = string_field(obj, "terminal_reason").map(str::to_owned);
         let stop_reason = first_string(obj, &["stop_reason", "terminal_reason", "subtype"]);
         // A `result` closes one native turn; the Session stays open for later follow-ups and
         // Resume, and its boundary is not reported per turn.
@@ -408,7 +411,11 @@ impl ClaudeParser {
             }
             out.push(Projected::Item(boundary));
         }
-
+        // This turn is now the last one that ran, so its terminal state is the run outcome.
+        // `terminal_reason` is authoritative; `subtype` is not (a provider failure still
+        // reports `subtype: "success"` on 2.1.3xx). An unrecognized reason is logged: an
+        // error flag still makes it a conclusive failure, otherwise it stays unknown.
+        facts.end_outcome = classify_result(is_error, terminal_reason.as_deref());
         if is_error {
             let detail = text
                 .filter(|text| !text.is_empty())
@@ -460,8 +467,36 @@ impl ClaudeParser {
         out.push(Projected::Item(event));
     }
 
-    /// Claude declares its Summary in the `result` event, so it has nothing to flush.
-    pub(crate) fn finish(&mut self, _out: &mut Vec<Projected>) {}
+    /// Claude declares its Summary in the `result` event, so it has nothing to flush. A turn
+    /// still open at handling end proves no terminal behavior for the final turn, so any
+    /// earlier turn's outcome must not stand.
+    pub(crate) fn finish(&mut self, facts: &mut RunFacts, _out: &mut Vec<Projected>) {
+        if self.turn_open {
+            facts.end_outcome = None;
+        }
+    }
+}
+
+/// The final-turn outcome from one `result` record.
+///
+/// `terminal_reason` distinguishes ordinary completion from a provider failure or an abort.
+/// `is_error` is authoritative when the two disagree (a provider failure in 2.1.3xx still
+/// reports `subtype: "success"`, and an error flag on a `completed` reason is contradictory).
+/// A reason this adapter does not know is logged; it becomes `failed` only when the native
+/// error flag is set, and is otherwise left unknown rather than guessed.
+fn classify_result(is_error: bool, terminal_reason: Option<&str>) -> Option<RunEndOutcome> {
+    match terminal_reason {
+        Some(reason) if reason.starts_with("aborted") => Some(RunEndOutcome::Interrupted),
+        Some("api_error") => Some(RunEndOutcome::Failed),
+        Some("completed") if is_error => Some(RunEndOutcome::Failed),
+        Some("completed") => Some(RunEndOutcome::Completed),
+        Some(reason) => {
+            tracing::warn!(reason, "unrecognized Claude result terminal_reason");
+            is_error.then_some(RunEndOutcome::Failed)
+        }
+        None if is_error => Some(RunEndOutcome::Failed),
+        None => Some(RunEndOutcome::Completed),
+    }
 }
 
 fn content_blocks(obj: &Map<String, Value>) -> Option<Vec<Value>> {

@@ -412,9 +412,19 @@ impl PiParser {
             }
         }
         if string_field(msg, "stopReason") == Some("error") {
-            let detail =
-                string_field(msg, "rawStopReason").unwrap_or("the Harness reported an error");
+            // `errorMessage` carries the native failure text; `rawStopReason` may be absent.
+            let detail = string_field(msg, "errorMessage")
+                .or_else(|| string_field(msg, "rawStopReason"))
+                .unwrap_or("the Harness reported an error");
             out.push(Projected::Item(error_event(detail)));
+        }
+        // The final assistant `stopReason` is this run's terminal evidence; only
+        // `agent_settled` settles the run, and an error there means a native failure rather
+        // than a completion.
+        if self.message.as_ref().map(|message| message.role) == Some(p::MessageRole::Assistant) {
+            let stop = string_field(msg, "stopReason");
+            self.last_stop_error = stop == Some("error");
+            self.last_stop_aborted = stop == Some("aborted");
         }
         if !suppressed {
             if let Some(blocks) = msg.get("content").and_then(Value::as_array) {

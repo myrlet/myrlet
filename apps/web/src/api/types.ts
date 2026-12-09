@@ -143,6 +143,9 @@ export interface TokenUsage {
   reasoningTokens: number | null;
 }
 
+/** How the final native Harness turn ended; never a Task success or quality verdict. */
+export type RunEndOutcome = "completed" | "failed" | "interrupted";
+
 /** One Harness process record; `sessionId` is observational only. */
 export interface RunRecord {
   executorKind: ExecutorKind;
@@ -150,6 +153,8 @@ export interface RunRecord {
   sessionId: string | null;
   startedAtMs: number | null;
   endedAtMs: number | null;
+  /** The final native turn's ending; absent (null) means no conclusive evidence. */
+  endOutcome?: RunEndOutcome | null;
   usage: TokenUsage | null;
 }
 

@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use protocol::{
-    CancelState, ExecutorKind, GlobalSnapshot, HubEventEnvelope, PermissionTier,
+    CancelState, ExecutorKind, GlobalSnapshot, HubEventEnvelope, PermissionTier, RunEndOutcome,
     SnapshotTaskSummary, TaskReadResponse, TaskRecord, TaskStatus, WorkerApprovalStatus,
     WorkerInventory, SNAPSHOT_SCHEMA_VERSION,
 };
@@ -56,6 +56,10 @@ fn task_record_fixture_matches_the_rust_wire_shape() {
     assert_eq!(record.status, TaskStatus::Finished);
     assert_eq!(record.executor_kind, Some(ExecutorKind::Claude));
     assert_eq!(record.cancel_state, None);
+    assert_eq!(
+        record.run.as_ref().and_then(|run| run.end_outcome),
+        Some(RunEndOutcome::Completed)
+    );
 }
 
 #[test]

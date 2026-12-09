@@ -69,7 +69,8 @@ Each concept has exactly one owning section. Change the rule there and link to i
 | Local control socket and Worker shutdown | [Worker protocol — Worker local state, control socket, and shutdown](worker-protocol.md#worker-local-state-control-socket-and-shutdown) |
 | Adapter contract, executors, launch mode, interactive append and settlement, startup prompt | [Harness integration](harness-integration.md) |
 | Progress file, Result file, `done`, end detection | [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files) |
-| Activity capture (timeline, run record, upload) and the raw Task archive | [Harness integration — Activity capture](harness-integration.md#activity-capture) |
+| Activity capture (timeline, upload) and the raw Task archive | [Harness integration — Activity capture](harness-integration.md#activity-capture) |
+| Run record and the final native execution outcome | [Harness integration — Run record and execution outcome](harness-integration.md#run-record-and-execution-outcome) |
 | Summary source mapping and passive capture | [Harness integration — Activity capture](harness-integration.md#activity-capture) |
 | Deliverable Task-detail projection and HTTP Artifact/Link routes, request/response DTOs, stable errors, invalidation event | [Hub API](hub-api.md) |
 | Artifact and Link read/write authorization | [Authorization — Task ownership](authorization.md#task-ownership) and [Authorization — Task read visibility](authorization.md#task-read-visibility) |
@@ -123,7 +124,7 @@ The full tier table, authentication rules, and per-tier authority live in [Autho
 - **Link** — an external HTTP(S) URL and optional title stored as Deliverable metadata.
 - **Activity** — the [Worker projection of Harness stdout](harness-integration.md#activity-capture) into an ordered per-Task timeline. The raw archive independently preserves the complete stdout.
 - **Task archive** — the exact, losslessly compressed Harness stdout bytes for one Task, verified by uncompressed length and SHA-256 within fixed compressed and uncompressed bounds and downloadable by any reader with full Task visibility; the Hub never deletes it through Task retention.
-- **Run record** — one per Task: `executorKind`, the `model` the Harness emitted (`null` when absent), an observational native `sessionId`, the logical handling `startedAtMs` / `endedAtMs` on the Worker clock, and normalized token `usage`.
+- **Run record** — one per Task: `executorKind`, the `model` the Harness emitted (`null` when absent), an observational native `sessionId`, the logical handling `startedAtMs` / `endedAtMs` on the Worker clock, the final native turn's optional `endOutcome` (`completed`, `failed`, or `interrupted`; absent = unknown), and normalized token `usage`.
 - **executionRef** — a Worker-local handle to one submitted Harness process, encoding the boot ID, process-group ID, and group-leader start time.
 
 ## Core Invariants

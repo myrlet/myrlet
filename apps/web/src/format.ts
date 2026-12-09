@@ -13,6 +13,7 @@ import type {
   CancelState,
   ExecutorKind,
   ProgressSummary,
+  RunEndOutcome,
   TaskStatus,
 } from "./api/types";
 
@@ -96,6 +97,13 @@ export const EXECUTOR_KIND_LABELS: Readonly<Record<ExecutorKind, string>> = {
   codex: "Codex",
   pi: "Pi",
   process: "Process",
+};
+
+/** The normalized final native turn outcome; never a Task success or quality verdict. */
+export const RUN_END_OUTCOME_LABELS: Readonly<Record<RunEndOutcome, string>> = {
+  completed: "Completed",
+  failed: "Failed",
+  interrupted: "Interrupted",
 };
 
 export const ACTIVITY_STATUS_LABELS: Readonly<Record<ActivityStatus, string>> = {

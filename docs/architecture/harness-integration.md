@@ -118,6 +118,7 @@ Task
 │   ├── model?                      // read from the Harness output only; null when not emitted
 │   ├── sessionId?                  // actual native session/thread id
 │   ├── startedAtMs / endedAtMs     // logical handling start and end, Worker clock
+│   ├── endOutcome?                 // completed | failed | interrupted; absent = unknown
 │   └── usage? { inputTokens?, outputTokens?, cacheReadTokens?, cacheWriteTokens?, reasoningTokens? }
 ├── activityCount
 ├── activity[] ordered by seq       // Worker-projected ActivityItem records
@@ -151,7 +152,48 @@ Separate measured duration, reported estimates and observed order. Run-level mod
 | Deliverable Summary | last `result.result` | last completed `agentMessage` | last assistant message |
 | model | `system/init.model` | `thread` result / `thread/started` `model` (absent → `null`) | `get_state` model or assistant `message.model` |
 | sessionId | `system/init.session_id` | `thread/start` `thread.id` / `thread/started` `thread.id` | `session.id` or `get_state.sessionId` |
+| endOutcome | the final `result`'s `terminal_reason` and `is_error` (`completed`, `api_error` → `failed`, `aborted*` → `interrupted`) | the final `turn/completed` `turn.status` (`completed`, `failed`, `interrupted`) | `agent_settled` (`aborted: true` or an `aborted` stop reason → `interrupted`; else a final assistant `stopReason` of `error` → `failed`; otherwise a settled run → `completed`) |
 | usage | sum of every `result.usage` (per-turn deltas) | sum of `thread/tokenUsage/updated.tokenUsage.last` (never `total`) | sum of assistant `message.usage` |
+
+### Run record and execution outcome
+
+The run record carries **one optional `endOutcome`**: the adapter's observation of how the
+final native Harness turn ended. It is a normalized native fact, not a Task verdict.
+
+- **`completed`** — the final turn reached its ordinary native terminal state. It says
+  nothing about correctness, tests, Deliverables, links, or Owner acceptance.
+- **`failed`** — the final turn conclusively failed natively, for example exhausted provider
+  retries or a terminal Harness error. The provider's own error text stays in the Activity
+  `error` item; the shared protocol does not carry a provider error taxonomy.
+- **`interrupted`** — the final turn ended through an explicit native interruption.
+- **Absent** — no conclusive native ending is available. Absence means unknown, never
+  success, and it is not a wire enum value.
+
+Only the **last turn that actually ran** decides the outcome. A new turn (an appended
+follow-up, another Claude `system/init`, a Codex `turn/started`, or a Pi `agent_start`)
+voids the earlier turn's outcome until the new turn produces its own terminal record. A turn
+that is still open or inconclusively ended when handling ends yields **absent**, and an
+earlier `completed` turn is never inherited by it. Therefore:
+
+- Intermediate failures — a provider retry that later succeeds, a nonzero tool-command exit,
+  a failed native tool, or a reconnect that completes — never become the outcome.
+- Multiple turns are reconciled by their terminal records; the last terminal turn wins.
+- A final native failure survives a later clean process exit; a zero process exit does
+  **not** prove a normal turn, and exit codes are never consulted.
+- The outcome is derived from the native terminal record and durable stdout only. A Worker
+  restart replays `events.jsonl`; a vanished process group or missing terminal record is
+  unknown, never a guessed failure.
+
+The Worker reports the outcome through the existing run-record upload **only after it has
+observed handling end** (the same point the final Activity flush precedes Finish); while the
+execution is live a later turn could still supersede it. A **confirmed Myrlet cancellation**
+(the Worker recorded a `confirmed` cancel answer before finalizing the run record) suppresses
+`completed` — the control plane ended the execution, so an ordinary ending is not reported —
+while a native `failed` or `interrupted` already observed stays conclusive. A cancellation the
+Worker could not confirm did not provably end the execution, so the native observation stands.
+A Harness that never started (startup failure) has no run outcome, and the plain Process
+executor produces none. The outcome is observational: it never changes Task status, Finish,
+cancellation, claim, Slot release, scheduling, retry, or Task-watch behavior.
 
 ### Token Normalization
 

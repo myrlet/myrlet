@@ -91,6 +91,7 @@
     "sessionId": "01a24ec8-5108-72c3-b127-dcf5aca3d2ee",
     "startedAtMs": 1764000005000,
     "endedAtMs": 1764000900000,
+    "endOutcome": "completed",
     "usage": {
       "inputTokens": 1000,
       "outputTokens": 500,

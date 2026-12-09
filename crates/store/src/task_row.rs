@@ -6,8 +6,8 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::{
-    CancelState, ExecutorKind, RunRecord, SlotId, SpaceId, TaskDefinition, TaskId, TaskStatus,
-    Usage, WorkerId,
+    CancelState, ExecutorKind, RunEndOutcome, RunRecord, SlotId, SpaceId, TaskDefinition, TaskId,
+    TaskStatus, Usage, WorkerId,
 };
 
 use crate::error::StoreError;
@@ -18,7 +18,7 @@ pub(crate) const TASK_COLUMNS: &str =
      claimed_at_ms, cancel_state, cancel_reason, deliverable_summary, \
      deliverable_result_markdown, deliverable_result_sha256, deliverable_result_observed_at_ms, \
      deliverable_result_recorded_at_ms, run_executor_kind, run_model, run_session_id, \
-     run_started_at_ms, run_ended_at_ms, usage_input_tokens, usage_output_tokens, \
+     run_started_at_ms, run_ended_at_ms, run_end_outcome, usage_input_tokens, usage_output_tokens, \
      usage_cache_read_tokens, usage_cache_write_tokens, usage_reasoning_tokens, created_at_ms, \
      updated_at_ms, finished_at_ms, terminal_at_ms, archived_at_ms";
 
@@ -30,6 +30,7 @@ pub struct RunRow {
     pub session_id: Option<String>,
     pub started_at_ms: Option<i64>,
     pub ended_at_ms: Option<i64>,
+    pub end_outcome: Option<RunEndOutcome>,
     pub usage_input_tokens: Option<u64>,
     pub usage_output_tokens: Option<u64>,
     pub usage_cache_read_tokens: Option<u64>,
@@ -63,6 +64,7 @@ impl RunRow {
             session_id: self.session_id.clone(),
             started_at_ms: self.started_at_ms,
             ended_at_ms: self.ended_at_ms,
+            end_outcome: self.end_outcome,
             usage,
         })
     }
@@ -175,6 +177,14 @@ pub(crate) fn task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
             session_id: row.get("run_session_id")?,
             started_at_ms: row.get("run_started_at_ms")?,
             ended_at_ms: row.get("run_ended_at_ms")?,
+            end_outcome: row
+                .get::<_, Option<String>>("run_end_outcome")?
+                .as_deref()
+                .map(|raw| {
+                    RunEndOutcome::parse(raw)
+                        .ok_or_else(|| corrupt("run_end_outcome", format!("unknown {raw}")))
+                })
+                .transpose()?,
             usage_input_tokens: usage_count("usage_input_tokens", row.get("usage_input_tokens")?)?,
             usage_output_tokens: usage_count(
                 "usage_output_tokens",

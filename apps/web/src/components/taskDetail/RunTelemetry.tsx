@@ -10,10 +10,11 @@
 import { useState } from "react";
 import { ChevronDown } from "lucide-react";
 
-import type { TaskRecord } from "../../api/types";
+import type { RunEndOutcome, TaskRecord } from "../../api/types";
 import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
 import {
   CANCEL_STATE_LABELS,
+  RUN_END_OUTCOME_LABELS,
   formatDuration,
   formatTimestamp,
 } from "../../format";
@@ -67,6 +68,14 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
     { label: "Slot", value: task.slotId ?? "—" },
   ];
 
+  // The final native turn's ending, observed by the Harness's adapter. Absent is unknown and
+  // stays unshown: it is never a success or failure verdict for the Task or its Deliverable.
+  const endOutcome = run?.endOutcome ?? null;
+  const endFact: { label: string; value: string; tone?: RunEndOutcome } | null =
+    endOutcome === null
+      ? null
+      : { label: "Outcome", value: RUN_END_OUTCOME_LABELS[endOutcome], tone: endOutcome };
+
   return (
     <section className="run-telemetry" aria-label="Run telemetry">
       <div className="run-telemetry-bar">
@@ -86,6 +95,16 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
             )}
           </span>
         </span>
+        {endFact === null ? null : (
+          <span
+            className="run-telemetry-fact run-telemetry-end"
+            data-tone={endFact.tone}
+            title="How the final native Harness turn ended; not a Task success verdict"
+          >
+            <span className="run-telemetry-label">{endFact.label}</span>
+            <span className="run-telemetry-value run-telemetry-end-value">{endFact.value}</span>
+          </span>
+        )}
         {facts.map((fact) => (
           <span className="run-telemetry-fact" key={fact.label}>
             <span className="run-telemetry-label">{fact.label}</span>

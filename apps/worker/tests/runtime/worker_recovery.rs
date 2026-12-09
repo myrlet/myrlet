@@ -307,6 +307,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
             model: Some("model-a".to_owned()),
             session_id: Some("session-a".to_owned()),
             usage: Default::default(),
+            end_outcome: None,
         },
     };
     TaskStore::open(home.worker_tasks_dir())
