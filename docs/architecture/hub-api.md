@@ -32,6 +32,8 @@ A `400 InvalidInput` names the offending `param` or `field` where the Hub can id
 
 Space catalog failures use `409 SpaceExists`, `409 SpaceProtected`, and `409 SpaceInUse`, or `400 InvalidInput` for invalid fields. A Task referencing an unknown `spaceId` is `400 InvalidInput`. A first claim whose Context snapshot exceeds the fixed budget leaves the Task `queued` and returns `409 ContextSnapshotTooLarge`, naming the measured size and limit in its message. Deliverable and Artifact validation, size, offset, and integrity errors are defined in [Deliverable Artifact and Link reporting](#deliverable-artifact-and-link-reporting).
 
+Capability management returns `409 CapabilityExists` when the name is already listed and `409 CapabilityInUse` when a non-terminal Task still requires it. An `Idempotency-Key` is scoped to the effective caller (the Admin principal, or the Worker's `workerId`) and the operation: repeating the same key with the same request body replays the stored response, while reusing it with a different body returns `409 IdempotencyConflict`. Transport and server failures use `413 PayloadTooLarge` for a body above the configured ingress bound, `408 RequestTimeout` when a request exceeds the configured timeout, `503 ServiceUnavailable` while the Hub is not accepting new commands, and `500 InternalError` with a `requestId` correlating the Hub log; no internal SQLite, I/O, or filesystem cause is echoed.
+
 ## Authorization on the Wire
 
 The Hub authenticates either the Admin principal or a Worker principal. A Worker principal has a server-controlled `permissionTier` of `worker` or `owner`; both tiers use the same Worker credential and `workerId`.
@@ -413,6 +415,8 @@ strictly after a sequence; `limit` is 1–1000 (default 200). Samples are ordere
 `nextAfterSeq` is `null` on the last page. Unknown, repeated, reversed, or out-of-range query
 parameters are `400 InvalidInput`. Worker Detail and the Global Snapshot expose only the
 latest sample and freshness; the full history is this route's response.
+
+For `0.1.0` this API is documented only in this architecture section and [Worker protocol — Worker resource metrics](worker-protocol.md#worker-resource-metrics): no Web view renders it yet, so the public guides do not cover it. Add guide coverage only when a client actually displays the metrics.
 
 ### Deliverable Artifact and Link reporting
 

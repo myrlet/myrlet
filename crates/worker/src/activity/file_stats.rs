@@ -152,6 +152,34 @@ pub(crate) fn deletion_counts(content: &str) -> Option<(u64, u64)> {
     Some((0, count_lines(content)))
 }
 
+/// Evidence-based added/deleted counts for one file change, or `None` when evidence is
+/// partial. Complete content yields creation or deletion counts; explicit replacements sum
+/// the per-edit replacement counts.
+pub(crate) fn change_counts(
+    action: FileAction,
+    edits: &[(String, String)],
+    content: Option<&str>,
+) -> Option<(u64, u64)> {
+    if let Some(content) = content {
+        return match action {
+            FileAction::Create => creation_counts(content),
+            FileAction::Delete => deletion_counts(content),
+            _ => None,
+        };
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    let mut added = 0;
+    let mut deleted = 0;
+    for (old, new) in edits {
+        let (more_added, more_deleted) = replacement_counts(old, new);
+        added += more_added;
+        deleted += more_deleted;
+    }
+    Some((added, deleted))
+}
+
 /// Build one `FileChange` from optional counts; failures and partial evidence stay unknown.
 pub(crate) fn file_change(
     path: impl Into<String>,

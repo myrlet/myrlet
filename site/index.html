@@ -237,17 +237,21 @@
       </div>
     </section>
 
-    <!-- LIFECYCLE: Honest 5-state machine -->
+    <!-- LIFECYCLE: Honest six-state Task lifecycle -->
     <section class="section" id="lifecycle">
       <div class="container">
         <div class="section-head">
-          <h2>Five honest states. Zero guessed verdicts.</h2>
+          <h2>Six honest states. Zero guessed verdicts.</h2>
           <p>Myrlet never marks a task as succeeded or failed, never silently retries, and never pretends a disconnected worker stopped running.</p>
         </div>
 
         <div class="lifecycle-shell">
           <div class="state-tabs" role="tablist" aria-label="Task lifecycle states">
-            <button type="button" class="state-tab is-active" data-state="held" role="tab" aria-selected="true">
+            <button type="button" class="state-tab is-active" data-state="draft" role="tab" aria-selected="true">
+              <span class="pill pill-draft"><span class="pill-glyph">✎</span>draft</span>
+              <span class="state-tab-sub">Definition only, not claimable</span>
+            </button>
+            <button type="button" class="state-tab" data-state="held" role="tab" aria-selected="false">
               <span class="pill pill-held"><span class="pill-glyph">◷</span>held</span>
               <span class="state-tab-sub">Waiting on prerequisites</span>
             </button>
@@ -271,8 +275,8 @@
 
           <div class="state-panel" aria-live="polite">
             <div class="state-panel-copy">
-              <h3 id="st-title">Held until prerequisites finish</h3>
-              <p id="st-desc">Submission authorizes execution immediately. If any declared dependency is not yet finished, the task stays held and exposes the exact blocking task IDs in <code>blockedBy</code>.</p>
+              <h3 id="st-title">Draft captures a reusable definition</h3>
+              <p id="st-desc">A draft authorizes no execution and is not claimable. An explicit manual trigger releases it under the same readiness rule and may atomically create one successor draft when <code>repeat</code> is set.</p>
             </div>
             <pre class="state-code"><code id="st-json">Enable JavaScript to inspect the example Task.</code></pre>
           </div>

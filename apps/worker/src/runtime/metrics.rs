@@ -20,7 +20,7 @@ use crate::reporting::ReportError;
 impl RuntimeCore {
     /// Run until shutdown: sample every cadence, flush pending samples on every flush tick.
     pub(super) async fn run_metrics(self: Arc<Self>) {
-        let path = self.home.worker_dir().join("metrics-spool.json");
+        let path = self.home.worker_metrics_spool();
         let mut spool = match MetricsSpool::open(&path) {
             Ok(spool) => spool,
             Err(error) => {

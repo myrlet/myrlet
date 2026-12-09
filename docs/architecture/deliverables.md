@@ -135,7 +135,7 @@ Updating or clearing one part never overwrites another. Deliverable updates neve
 
 ## Harness-facing CLI
 
-Harnesses use the local Myrlet CLI. They never receive Hub credentials and never connect to Hub HTTP or Worker WSS directly.
+Harnesses use the execution-local Myrlet CLI, which writes to the Worker's `control.sock` and takes no Hub credential; the Worker performs the Hub request. Harnesses never connect to Hub HTTP or Worker WSS directly. The credential boundary (Worker-held credentials, execution-local commands, and non-injection versus same-OS-identity file access) is owned by [Authorization — Non-Invasive Harness Boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox).
 
 The execution-local command surface is:
 

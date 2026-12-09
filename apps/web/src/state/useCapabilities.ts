@@ -8,7 +8,7 @@
  * invalidated (`capability.changed`), never trusted from an event payload.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback } from "react";
 
 import { HubApiError } from "../api/http";
 import type { HubClient } from "../api/client";
@@ -17,6 +17,7 @@ import type {
   CreateCapabilityRequest,
   RemoveCapabilityResponse,
 } from "../api/types";
+import { useCatalogResource } from "./useCatalogResource";
 
 export interface CapabilitiesState {
   /** The current list, or `null` before the first successful read. */
@@ -42,66 +43,28 @@ interface UseCapabilitiesOptions {
   readonly revision: number;
 }
 
+const loadCapabilities = (client: HubClient): Promise<Capability[]> =>
+  client.listCapabilities().then((response) => response.capabilities);
+
 export function useCapabilities({
   clientRef,
   viewGeneration,
   failSession,
   revision,
 }: UseCapabilitiesOptions): CapabilitiesState {
-  const [capabilities, setCapabilities] = useState<Capability[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const readTokenRef = useRef(0);
-
-  const reload = useCallback(async (): Promise<void> => {
-    const client = clientRef.current;
-    if (!client) {
-      return;
-    }
-    const token = ++readTokenRef.current;
-    setLoading(true);
-    try {
-      const response = await client.listCapabilities();
-      if (clientRef.current === client && readTokenRef.current === token) {
-        setCapabilities(response.capabilities);
-        setError(null);
-      }
-    } catch (readError) {
-      if (clientRef.current === client && readTokenRef.current === token) {
-        if (readError instanceof HubApiError && readError.status === 401) {
-          failSession(client);
-          return;
-        }
-        setError(
-          readError instanceof Error
-            ? readError.message
-            : "The capability list could not be loaded.",
-        );
-      }
-    } finally {
-      if (readTokenRef.current === token) {
-        setLoading(false);
-      }
-    }
-  }, [clientRef, failSession]);
-
-  // A cleared session starts with no list.
-  useEffect(() => {
-    readTokenRef.current += 1;
-    setCapabilities(null);
-    setLoading(false);
-    setError(null);
-  }, [viewGeneration]);
-
-  // A capability invalidation hint re-reads the list; the payload is not trusted.
-  const lastRevision = useRef(revision);
-  useEffect(() => {
-    if (lastRevision.current === revision) {
-      return;
-    }
-    lastRevision.current = revision;
-    void reload();
-  }, [reload, revision]);
+  const {
+    value: capabilities,
+    loading,
+    error,
+    reload,
+  } = useCatalogResource({
+    clientRef,
+    viewGeneration,
+    failSession,
+    revision,
+    load: loadCapabilities,
+    errorFallback: "The capability list could not be loaded.",
+  });
 
   const create = useCallback(
     async (request: CreateCapabilityRequest): Promise<Capability> => {

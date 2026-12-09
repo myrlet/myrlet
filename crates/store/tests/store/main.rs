@@ -12,4 +12,7 @@ mod graph;
 mod reports;
 mod result;
 mod submission;
+
+#[path = "../common/mod.rs"]
+mod common;
 mod support;

@@ -26,8 +26,6 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 | `webtoken` | The shared randomly generated Web Admin Token. |
 | `password` | The shared operator-chosen Web login passphrase. |
 
-The retired `web-token` target spelling remains accepted as a compatibility alias for `webtoken`; new commands and documentation use `webtoken`.
-
 - `list` takes a plural kind: `tasks`, `workers`, `spaces`, `prompts`, `capabilities`, or `devices`.
 - `--json` may appear anywhere a flag is accepted. Results write to `stdout`; diagnostics write to `stderr`. `--help` (or `-h`) prints the grouped command summary.
 - `--local` selects Hub Local Root for the commands marked **Local Root**. It connects only to `$MYRLET_HOME/hub/admin.sock`, ignores `MYRLET_HUB_URL` and `MYRLET_ADMIN_TOKEN`, and never falls back to HTTP; the Hub accepts it only from the OS administrator. `--local` on any other command is a usage error.

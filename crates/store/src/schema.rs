@@ -284,9 +284,10 @@ CREATE TABLE IF NOT EXISTS worker_metric_samples (
     PRIMARY KEY (worker_id, sample_seq)
 );
 
--- The latest projection and the sequence-ordered history page.
-CREATE INDEX IF NOT EXISTS idx_worker_metric_samples_latest
-    ON worker_metric_samples(worker_id, sample_seq DESC);
+-- The latest projection seeks the (worker_id, sample_seq) primary key in reverse order, so
+-- no separate latest index is needed. Drop the retired index so an existing database
+-- converges; this is metadata-only and never rewrites rows.
+DROP INDEX IF EXISTS idx_worker_metric_samples_latest;
 -- The time-range history read filters one Worker by its observation window.
 CREATE INDEX IF NOT EXISTS idx_worker_metric_samples_time
     ON worker_metric_samples(worker_id, sampled_at_ms);

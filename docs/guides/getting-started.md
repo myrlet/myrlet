@@ -53,7 +53,7 @@ The Hub starts with no Admin credential. `MYRLET_ADMIN_TOKEN` is not required (o
 
 ## 3. Bootstrap the first Admin (terminals 2 and 3)
 
-**Goal:** a revocable Admin CLI credential in the operator root and a Web Admin Token for browser access.
+**Goal:** a revocable Admin CLI credential in the operator root and a shared Web login credential (passphrase or Web Admin Token) for browser access.
 
 Open a second terminal (terminal 2) as the operator who will hold the Admin credential, a third terminal (terminal 3) for the Hub host administrator, and later a fourth terminal (terminal 4) for the Worker. `myrlet login` polls until its request is approved, so the approval has to run in a different terminal.
 

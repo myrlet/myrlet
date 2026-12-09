@@ -778,11 +778,6 @@ export interface RemovePromptResponse {
 /* Task commands                                                          */
 /* --------------------------------------------------------------------- */
 
-/** `POST /v1/tasks/{id}/cancel` request; `reason` is optional context. */
-export interface CancelTaskRequest {
-  reason?: string | null;
-}
-
 /** One declared prerequisite that keeps a Task `held`, with its current status. */
 export interface BlockingDependency {
   taskId: TaskId;
@@ -826,12 +821,6 @@ export interface ErrorResponse {
   /** Present only on a permission-tier denial. */
   requiredTier?: PermissionTier | "admin";
   currentTier?: PermissionTier | "admin";
-}
-
-/** Process liveness probe body: the Hub identity fields the CLI binds to. */
-export interface HealthResponse {
-  status: string;
-  hubId: string;
 }
 
 /** One pending Admin CLI Device Authorization request. */

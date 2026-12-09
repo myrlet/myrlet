@@ -4,7 +4,7 @@ use rusqlite::{params, Connection, Transaction};
 
 use protocol::{
     BlockingDependency, TaskDefinition, TaskId, TaskRecord, TaskStatus, TaskValidationError,
-    WorkerId,
+    WorkerId, MAX_TREE_DEPTH,
 };
 
 use crate::error::StoreError;
@@ -21,6 +21,47 @@ pub const EVENT_TASK_OWNER_CHANGED: &str = "task.owner_changed";
 
 pub fn generate_task_id() -> TaskId {
     TaskId::new(format!("task_{}", uuid::Uuid::new_v4().simple()))
+}
+
+/// Resolve a new Task's tree position and validate its dependency siblings.
+///
+/// A child requires authority on its parent and may not exceed the tree depth; a root
+/// requires an unrevoked owner-tier coordinator in this transaction. Every declared
+/// dependency must belong to the same parent.
+pub fn place_new_task(
+    tx: &Transaction<'_>,
+    def: &TaskDefinition,
+    id: &TaskId,
+    owner_worker_id: Option<&WorkerId>,
+) -> Result<(TaskId, u8), StoreError> {
+    let (root_task_id, depth) = match &def.parent_task_id {
+        Some(parent_id) => {
+            // Creating a child requires authority on the parent.
+            require_authority(tx, parent_id, owner_worker_id)?;
+            let parent = load_task(tx, parent_id)?;
+            if parent.depth >= MAX_TREE_DEPTH {
+                return Err(StoreError::invalid(format!(
+                    "task tree cannot exceed {MAX_TREE_DEPTH} levels"
+                )));
+            }
+            (parent.root_task_id, parent.depth + 1)
+        }
+        None => {
+            // A root Task is a coordination write: the Worker must still be an unrevoked
+            // owner-tier principal in this transaction.
+            crate::access::require_coordinator(tx, owner_worker_id)?;
+            (id.clone(), 1)
+        }
+    };
+    for dependency in &def.dependencies {
+        let dep = load_task(tx, dependency)?;
+        if dep.parent_task_id != def.parent_task_id {
+            return Err(StoreError::invalid(
+                "dependencies must share the same parent task",
+            ));
+        }
+    }
+    Ok((root_task_id, depth))
 }
 
 /// Where a new Task sits in the tree.

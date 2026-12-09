@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::hub_common::{SseOutcome, SseStream};
+use super::hub_common::{self, SseOutcome, SseStream};
 use crate::harness::{
     binaries, free_port, hub_url, spawn_daemon, terminate, wait_clean_exit, wait_healthy,
     write_hub_yaml_with, ADMIN_TOKEN,
@@ -47,20 +47,6 @@ async fn submit_task(base: &str) -> String {
     let body: serde_json::Value = response.json().await.expect("task body");
     assert_eq!(status, 201, "submit rejected: {body}");
     body["task"]["id"].as_str().expect("task id").to_owned()
-}
-
-/// Read until a frame names `task_id`, proving the stream is live rather than stalled.
-async fn wait_for_task(stream: &mut SseStream, task_id: &str) {
-    let deadline = tokio::time::Instant::now() + SHUTDOWN_BOUND;
-    loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        match stream.next(remaining).await {
-            Ok(Some(event)) if event["payload"]["taskId"] == task_id => return,
-            Ok(Some(_)) => continue,
-            Ok(None) => panic!("the stream ended before its first event"),
-            Err(outcome) => panic!("{outcome:?} before the stream delivered an event"),
-        }
-    }
 }
 
 /// Read until the stream ends, failing on a timeout or a transport error.
@@ -104,7 +90,7 @@ async fn shutdown_ends_an_open_sse_stream() {
 
     let mut stream = open_stream(&base).await;
     let task_id = submit_task(&base).await;
-    wait_for_task(&mut stream, &task_id).await;
+    hub_common::wait_for_task(&mut stream, &task_id, SHUTDOWN_BOUND).await;
 
     terminate(&hub.0);
     drain_until_end(&mut stream).await;

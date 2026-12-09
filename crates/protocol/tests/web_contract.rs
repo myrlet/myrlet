@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use protocol::{
-    CancelState, CancelTaskRequest, ExecutorKind, GlobalSnapshot, HubEventEnvelope, PermissionTier,
+    CancelState, ExecutorKind, GlobalSnapshot, HubEventEnvelope, PermissionTier,
     SnapshotTaskSummary, TaskReadResponse, TaskRecord, TaskStatus, WorkerApprovalStatus,
     WorkerInventory, SNAPSHOT_SCHEMA_VERSION,
 };
@@ -90,12 +90,7 @@ fn task_read_fixtures_match_the_untagged_union() {
 }
 
 #[test]
-fn cancel_request_and_inventory_fixtures_match_the_rust_wire_shape() {
-    let cancel: CancelTaskRequest = assert_round_trip("cancel-request.json");
-    assert_eq!(
-        cancel.reason.as_deref(),
-        Some("Operator cancelled after review.")
-    );
+fn inventory_fixture_matches_the_rust_wire_shape() {
     let inventory: WorkerInventory = assert_round_trip("worker-inventory.json");
     assert_eq!(inventory.slots, 2);
     assert_eq!(inventory.executor_kinds().count(), 2);

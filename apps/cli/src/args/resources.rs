@@ -82,7 +82,7 @@ fn parse_list_tasks(scanner: &mut Scanner) -> Result<ListCommand, CliError> {
 fn parse_status(raw: &str) -> Result<protocol::TaskStatus, CliError> {
     protocol::TaskStatus::parse(raw).ok_or_else(|| {
         usage(format!(
-            "--status must be held, queued, dispatched, finished, or cancelled, got {raw:?}"
+            "--status must be draft, held, queued, dispatched, finished, or cancelled, got {raw:?}"
         ))
     })
 }

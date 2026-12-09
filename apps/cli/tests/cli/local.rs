@@ -25,16 +25,6 @@ async fn execution_local_commands_require_a_worker_socket() {
     }
 }
 
-#[test]
-fn result_check_and_status_are_mutually_exclusive() {
-    // Parse-only: a conflict is a usage error before any socket is touched.
-    let args: Vec<String> = ["result", "task_01", "--check", "--status"]
-        .iter()
-        .map(|arg| arg.to_string())
-        .collect();
-    assert!(myrlet::args::parse_args(&args).is_err());
-}
-
 fn context_reply() -> TaskContext {
     let definition: TaskDefinition =
         serde_json::from_value(json!({ "title": "Review", "prompt": "TASK-PROMPT" })).unwrap();

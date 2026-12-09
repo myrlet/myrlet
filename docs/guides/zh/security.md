@@ -40,7 +40,7 @@ Admin 有三种凭据面，由[授权 — Admin 凭据生命周期](../../archit
 
 - **Hub Local Root** 是作用于 `$MYRLET_HOME/hub/admin.sock` 的操作系统能力，只接受操作系统管理员（UID 0）。它只用于 Hub 主机上的 `myrlet … --local` 命令（或 `docker exec --user 0`），绝不通过 HTTP 使用。
 - **Admin CLI 凭据**是每设备且可独立吊销的。在 `MYRLET_HOME` 指向可信操作者根的情况下运行 `myrlet login`，批准请求，CLI 会把凭据保存到 `$MYRLET_HOME/credentials.json`（`0600`）。绝不要在 Worker/Harness 身份下运行远程 `login`，也绝不要把 Admin 凭据放进共享的 Hub/Worker 运行时根。
-- **Web Admin Token** 是每个 Hub 一个共享 token，只保存在浏览器的 HttpOnly cookie 中。它从 Hub 主机创建和轮换。
+- **共享 Web 登录凭据**是每个 Hub 一个凭据：要么是随机生成的 Web Admin Token，要么是操作者选择的 passphrase。CLI 会为 passphrase 派生加盐、带代价的验证器；浏览器持有一个独立的 opaque 会话 cookie。它从 Hub 主机创建和轮换。
 
 三者的规则：
 
@@ -56,6 +56,7 @@ Worker 或 Owner Agent 使用位于 `$MYRLET_HOME/worker/credentials.json` 的 W
 ```bash
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet list devices --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet create password --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create webtoken --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 ```
@@ -88,11 +89,13 @@ Progress、Summary、Activity、工具输入输出和运行记录都是不可信
 
 ## 保护 Web UI
 
-Web UI 由 Hub 从同一来源提供，带有严格的 CSP，并使用共享 Web Admin Token 认证。token 通过原生登录表单提交一次，只保存在持久化的 HttpOnly `myrlet_admin` cookie 中（`SameSite=Strict`，HTTPS 上为 `Secure`）；它绝不进入 JavaScript、浏览器存储或 URL。该 cookie 在浏览器中最多持续 365 天且没有应用层过期，因此请像对待 token 本身一样对待它。
+Web UI 由 Hub 从同一来源提供，带有严格的 CSP，并使用共享 Web 登录凭据认证——随机生成的 Web Admin Token 或操作者选择的 passphrase。凭据通过原生登录表单提交一次；Hub 验证它（passphrase 对照其加盐、带代价的验证器），并在持久化的 HttpOnly `myrlet_admin` cookie（`SameSite=Strict`，HTTPS 上为 `Secure`）中签发一个独立的 opaque 浏览器会话。凭据和会话都不会进入 JavaScript、浏览器存储或 URL。会话在浏览器中最多持续 365 天且没有应用层过期。
 
-- 只要 Web Admin Token 可能泄露，就轮换它（`myrlet rotate webtoken` 或 `myrlet rotate webtoken --local`）；每个现有浏览器 cookie 都会立即被拒绝。
-- 注销只清除该浏览器的 cookie；它不会轮换共享 token。
-- 不要把 token 复制到截图、共享浏览器配置文件或工单系统中。V1 没有每浏览器身份：使用该 token 的每个浏览器都拥有完整 Admin 权限。
+- 使用 `myrlet rotate password --local` 把凭据替换为新的 passphrase，或使用 `myrlet rotate webtoken` / `myrlet rotate webtoken --local` 生成新的随机 token。任一方式都会立即删除所有浏览器会话，因此每个现有 cookie 都会被拒绝并需要重新登录。
+- `create password` 和 `create webtoken` 仅用于初次创建，会拒绝替换现有凭据；替换请使用 `rotate`。
+- 注销只结束该浏览器的会话；它不会轮换共享凭据。
+- 不要把凭据复制到截图、共享浏览器配置文件或工单系统中。V1 没有每浏览器身份：使用共享凭据登录的每个浏览器都拥有完整 Admin 权限。
+- passphrase 绝不以明文保存，也绝不作为命令参数接受。在终端提示中两次输入；不一致或缺少终端都不会改变任何东西。
 
 ## 检查信任门禁与 capability
 

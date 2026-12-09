@@ -14,7 +14,7 @@ import {
   filterTasks,
   matchesTaskFilters,
   nextSort,
-  sortTasks,
+  taskComparator,
   toggleStatus,
   type TaskFilterSelection,
 } from "./taskFilters";
@@ -68,7 +68,7 @@ describe("task filters", () => {
   });
 
   it("sorts by attention first, then progress and update time", () => {
-    const byStatus = sortTasks(TASKS, { key: "status", direction: "asc" });
+    const byStatus = [...TASKS].sort(taskComparator({ key: "status", direction: "asc" }));
     expect(ids(byStatus)).toEqual(["held-1", "running", "queued-1", "cancelled", "ended"]);
 
     const withProgress = [
@@ -82,19 +82,17 @@ describe("task filters", () => {
       }),
       makeSnapshot("none", { status: "dispatched" }),
     ];
-    expect(ids(sortTasks(withProgress, { key: "progress", direction: "desc" }))).toEqual([
-      "p2",
-      "p0",
-      "none",
-    ]);
+    expect(
+      ids([...withProgress].sort(taskComparator({ key: "progress", direction: "desc" }))),
+    ).toEqual(["p2", "p0", "none"]);
 
     const newest = makeSnapshot("fresh", {
       status: "dispatched",
       updatedAtMs: 1_800_000_000_000,
     });
-    expect(ids(sortTasks([...TASKS, newest], { key: "updated", direction: "desc" }))[0]).toBe(
-      "fresh",
-    );
+    expect(
+      ids([...TASKS, newest].sort(taskComparator({ key: "updated", direction: "desc" })))[0],
+    ).toBe("fresh");
   });
 
   it("flips direction on the same column and starts a new column fresh", () => {

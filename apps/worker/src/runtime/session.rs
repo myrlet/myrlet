@@ -206,7 +206,7 @@ impl RuntimeCore {
                 Step::Frame(boxed) => match *boxed {
                     Ok(Some(envelope)) => {
                         match self
-                            .handle_frame(&mut sink, envelope, &mut ticker, heartbeat, &control_tx)
+                            .handle_frame(&mut sink, envelope, &mut ticker, &control_tx)
                             .await
                         {
                             Ok(true) => deadline = Instant::now() + lease_ttl,
@@ -247,7 +247,6 @@ impl RuntimeCore {
         sink: &mut HubSink,
         envelope: WorkerWireEnvelope<Value>,
         ticker: &mut Interval,
-        heartbeat: Duration,
         control: &ControlReplies,
     ) -> Result<bool, RuntimeError> {
         if envelope.worker_id != self.creds.worker_id {
@@ -282,7 +281,7 @@ impl RuntimeCore {
             }
             WorkerWireKind::TaskCancel => {
                 let cancel: TaskCancelPayload = serde_json::from_value(payload)?;
-                self.handle_cancel(sink, cancel, heartbeat).await?;
+                self.handle_cancel(sink, cancel, ticker).await?;
             }
             // The closed matrix has exactly five remaining kinds. Four are Worker-direction
             // frames that a Hub must never send, and `hub.welcome` after the handshake is a

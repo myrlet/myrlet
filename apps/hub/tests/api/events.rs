@@ -266,20 +266,6 @@ async fn publish_task(hub: &common::Hub, key: &str) -> String {
     created.1["task"]["id"].as_str().unwrap().to_owned()
 }
 
-/// Read frames until one names `task_id`, failing on end or timeout.
-async fn wait_for_task(stream: &mut SseStream, task_id: &str, timeout: Duration) -> Value {
-    let deadline = tokio::time::Instant::now() + timeout;
-    loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        match stream.next(remaining).await {
-            Ok(Some(event)) if event["payload"]["taskId"] == task_id => return event,
-            Ok(Some(_)) => continue,
-            Ok(None) => panic!("stream ended before an event for {task_id}"),
-            Err(outcome) => panic!("{outcome:?} before an event for {task_id}"),
-        }
-    }
-}
-
 /// An owner-tier Worker with a live global stream proven by one delivered event.
 ///
 /// The stream resumes at the newest committed event so a later authorization change cannot

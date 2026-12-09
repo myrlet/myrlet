@@ -36,23 +36,24 @@ SSE 行是失效提示，不是权威状态。行动前重新读取 Snapshot 或
 
 ## 恢复 Admin 访问
 
-Admin 凭据是每设备且可吊销的。如果最后一个 Admin CLI 凭据丢失或 Web token 泄露，请在 Hub 主机上通过 `$MYRLET_HOME/hub/admin.sock` 使用 Hub Local Root 恢复（只接受操作系统管理员；受支持主机上的 UID 0）：
+Admin 凭据是每设备且可吊销的。如果最后一个 Admin CLI 凭据丢失，或共享 Web 登录凭据丢失或泄露，请在 Hub 主机上通过 `$MYRLET_HOME/hub/admin.sock` 使用 Hub Local Root 恢复（只接受操作系统管理员；受支持主机上的 UID 0）：
 
 ```bash
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet list devices --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate webtoken --local
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate password --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 ```
 
-`revoke --all --local` 会移除所有远程 Admin CLI 凭据、清除 Web Admin Token，并使待处理的 Device Authorization 请求失效；它不会触及 Worker 凭据。之后通过运行 `myrlet login` 并通过 Local Root 批准来重新配置远程 Admin 访问。在容器中，请在 Hub 容器内以 UID 0 运行相同命令，例如 `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet revoke --all --local`。在一体化镜像中，入口自己的 Admin 凭据保存在仅 root 可访问的 `MYRLET_ADMIN_HOME`（`/var/lib/myrlet-operator`）中，而不是共享数据根中。
+`revoke --all --local` 会移除所有远程 Admin CLI 凭据、清除共享 Web 登录凭据和所有浏览器会话，并使待处理的 Device Authorization 请求失效；它不会触及 Worker 凭据。`rotate password --local` 会在回显关闭的情况下读取两次新 passphrase，可替换 token 或 passphrase。之后通过运行 `myrlet login` 并通过 Local Root 批准来重新配置远程 Admin 访问。在容器中，请在 Hub 容器内以 UID 0 运行相同命令，例如 `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet revoke --all --local`。在一体化镜像中，入口自己的 Admin 凭据保存在仅 root 可访问的 `MYRLET_ADMIN_HOME`（`/var/lib/myrlet-operator`）中，而不是共享数据根中。
 
 ## 数据所在位置
 
 | 要检查 | 查看位置 |
 | --- | --- |
 | 任务、Activity、Progress、最新 Result | `MYRLET_HOME` 下 Hub 的 `hub/hub.sqlite` |
-| Admin CLI 凭据和 Web token 验证器 | Hub 的 `hub/hub.sqlite`（`admin_credentials`、`hub_settings`）；明文只存在于操作者文件/浏览器中 |
+| Admin CLI 凭据、共享 Web 登录凭据验证器和浏览器会话 | Hub 的 `hub/hub.sqlite`（`admin_credentials`、`hub_settings`、`web_admin_sessions`）；明文只存在于操作者文件/浏览器中 |
 | 原始 Harness stdout/stderr | 领取的 Worker，`worker/tasks/<taskId>/events.jsonl` 和 `stderr.log` |
 | Worker 身份和凭据 | 领取的 Worker，`worker/credentials.json`（`0600`） |
 | 配置 | `hub/hub.yaml`、`worker/worker.yaml` |

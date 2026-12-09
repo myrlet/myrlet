@@ -121,6 +121,8 @@ impl MyrletHome {
         worker_tasks_dir => "worker"."tasks";
         /// `worker/control.sock` (owner-only local CLI channel).
         worker_control_socket => "worker"."control.sock";
+        /// `worker/metrics-spool.json` (mode `0600`): persistent metric sequence and pending samples.
+        worker_metrics_spool => "worker"."metrics-spool.json";
     }
 
     /// `worker/tasks/<task_id>/` (`0700`); the Task ID must be one safe path segment.

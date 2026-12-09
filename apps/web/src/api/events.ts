@@ -52,7 +52,7 @@ export interface EventStreamOptions {
  * Frames carry `id:` (the event sequence) and `data:` (the JSON envelope).
  * Comment lines (`:`) and unknown fields (`event:`, `retry:`) are ignored.
  */
-export function parseEventFrame(frame: string): HubEventEnvelope | null {
+function parseEventFrame(frame: string): HubEventEnvelope | null {
   let frameId: number | null = null;
   const dataLines: string[] = [];
 

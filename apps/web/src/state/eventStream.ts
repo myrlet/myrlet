@@ -8,9 +8,7 @@
 
 import type { HubClient } from "../api/client";
 import type { HubEventEnvelope } from "../api/types";
-
-const RECONNECT_BASE_MS = 1_000;
-const RECONNECT_MAX_MS = 8_000;
+import { MAX_BACKOFF_ATTEMPT, backoffDelay } from "./backoff";
 
 /** Abortable delay used by the bounded reconnect backoff. */
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -111,11 +109,8 @@ export async function runEventLoop({
       }
     }
 
-    attempt = Math.min(attempt + 1, 4);
-    const delay = Math.min(
-      RECONNECT_BASE_MS * 2 ** (attempt - 1),
-      RECONNECT_MAX_MS,
-    );
+    attempt = Math.min(attempt + 1, MAX_BACKOFF_ATTEMPT);
+    const delay = backoffDelay(attempt);
     setConnection("reconnecting");
     await sleep(delay, signal);
   }

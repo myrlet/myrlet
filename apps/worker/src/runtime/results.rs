@@ -23,36 +23,16 @@ use crate::reporting::ReportError;
 impl RuntimeCore {
     /// Reconcile the Hub Result with the current local content.
     pub(super) async fn sync_result(&self, record: &LocalTaskRecord, connection_id: &str) {
-        let local = read_result(&record.result_path());
-        let wanted = match local.content() {
+        let wanted = match read_result(&record.result_path()).content() {
             Ok(text) => text.map(str::to_owned),
             Err(LocalResultError::Incomplete) => return,
         };
-        let wanted_sha = wanted.as_deref().map(result_sha256);
-        let request = match classify(
-            record.result_pending.clone(),
-            |pending| pending.matches(wanted_sha.as_deref()),
-            record.result_acked_sha256.as_deref() == wanted_sha.as_deref(),
-        ) {
-            // An outstanding intent replays under its persisted stamp and body.
-            PendingIntent::Replay(pending) => ResultReportRequest {
-                observed_at_ms: pending.observed_at_ms,
-                text: Some(pending.text),
-            },
-            // Nothing to send: the Hub already holds this content and no write is pending.
-            PendingIntent::Confirmed => return,
-            PendingIntent::New => {
-                let Some(observed_at_ms) = next_stamp(
-                    record.last_result_observed_ms,
-                    record.result_pending.as_ref().map(|p| p.observed_at_ms),
-                ) else {
-                    tracing::warn!(task = %record.task_id, "result stamp cannot advance; nothing sent");
-                    return;
-                };
-                ResultReportRequest {
-                    observed_at_ms,
-                    text: Some(wanted),
-                }
+        let request = match classify_result(record, wanted, false) {
+            Ok(Some(request)) => request,
+            Ok(None) => return,
+            Err(()) => {
+                tracing::warn!(task = %record.task_id, "result stamp cannot advance; nothing sent");
+                return;
             }
         };
         if let Err(error) = self
@@ -164,37 +144,54 @@ impl RuntimeCore {
         let Some(connection_id) = self.session.connection_id() else {
             return Err(ReportError::NoConnection);
         };
-        let local = read_result(&record.result_path());
-        let wanted = local
+        let wanted = read_result(&record.result_path())
             .content()
             .map_err(|error| ReportError::LocalRead(task_id.to_string(), error.to_string()))?
             .map(str::to_owned);
-        let wanted_sha = wanted.as_deref().map(result_sha256);
-        let request = match classify(
-            record.result_pending.clone(),
-            |pending| pending.matches(wanted_sha.as_deref()),
-            record.result_acked_sha256.as_deref() == wanted_sha.as_deref(),
-        ) {
-            PendingIntent::Replay(pending) => ResultReportRequest {
-                observed_at_ms: pending.observed_at_ms,
-                text: Some(pending.text),
-            },
-            // A manual `done` / `result sync` forces one reconciliation even when the Hub
-            // already holds the same content: a fresh intent still replays safely.
-            PendingIntent::Confirmed | PendingIntent::New => {
-                let observed_at_ms = next_stamp(
-                    record.last_result_observed_ms,
-                    record.result_pending.as_ref().map(|p| p.observed_at_ms),
-                )
-                .ok_or_else(|| ReportError::ResultStampExhausted(task_id.to_string()))?;
-                ResultReportRequest {
-                    observed_at_ms,
-                    text: Some(wanted),
-                }
-            }
-        };
+        let request = classify_result(&record, wanted, true)
+            .map_err(|()| ReportError::ResultStampExhausted(task_id.to_string()))?
+            .ok_or_else(|| ReportError::ResultStampExhausted(task_id.to_string()))?;
         let receipt = self.write_result(task_id, &connection_id, &request).await?;
         Ok(receipt.result_sha256)
+    }
+}
+
+/// Classify the current local content into the Result write to send.
+///
+/// `Ok(None)` means the Hub already holds this content and no fresh write is needed. A
+/// manual `done` / `result sync` passes `force_fresh` so that case still replays a fresh
+/// intent safely. `Err(())` means the monotonic stamp cannot advance.
+fn classify_result(
+    record: &LocalTaskRecord,
+    wanted: Option<String>,
+    force_fresh: bool,
+) -> Result<Option<ResultReportRequest>, ()> {
+    let wanted_sha = wanted.as_deref().map(result_sha256);
+    match classify(
+        record.result_pending.clone(),
+        |pending| pending.matches(wanted_sha.as_deref()),
+        record.result_acked_sha256.as_deref() == wanted_sha.as_deref(),
+    ) {
+        // An outstanding intent replays under its persisted stamp and body.
+        PendingIntent::Replay(pending) => Ok(Some(ResultReportRequest {
+            observed_at_ms: pending.observed_at_ms,
+            text: Some(pending.text),
+        })),
+        PendingIntent::Confirmed if !force_fresh => Ok(None),
+        PendingIntent::Confirmed | PendingIntent::New => {
+            let observed_at_ms = next_stamp(
+                record.last_result_observed_ms,
+                record
+                    .result_pending
+                    .as_ref()
+                    .map(|pending| pending.observed_at_ms),
+            )
+            .ok_or(())?;
+            Ok(Some(ResultReportRequest {
+                observed_at_ms,
+                text: Some(wanted),
+            }))
+        }
     }
 }
 

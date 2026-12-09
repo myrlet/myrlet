@@ -16,7 +16,6 @@ import type {
   CreateEnrollmentCodeRequest,
   CreateEnrollmentCodeResponse,
   GlobalSnapshot,
-  HealthResponse,
   PromptListResponse,
   PromptRecord,
   RemoveCapabilityResponse,
@@ -61,44 +60,6 @@ interface RequestOptions {
 }
 
 const NETWORK_ERROR_CODE = "NetworkError";
-
-/**
- * Public reachability probe. A successful HTTP response establishes reachability
- * even when the body carries no readable Hub ID.
- */
-export async function probeHubHealth(
-  baseUrl: string,
-): Promise<{ ok: boolean; hubId?: string }> {
-  let response: Response;
-  try {
-    response = await fetch(`${normalizeBaseUrl(baseUrl)}/health`, {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      cache: "no-store",
-    });
-  } catch {
-    return { ok: false };
-  }
-
-  if (!response.ok) {
-    return { ok: false };
-  }
-
-  try {
-    const body: unknown = await response.json();
-    if (typeof body === "object" && body !== null) {
-      const record = body as Partial<HealthResponse> & Record<string, unknown>;
-      return {
-        ok: true,
-        hubId: typeof record.hubId === "string" ? record.hubId : undefined,
-      };
-    }
-  } catch {
-    // A reachable process with an unreadable body is still reachable.
-  }
-
-  return { ok: true };
-}
 
 /** Read `HubClient` — construct one per authenticated session. */
 export class HubClient {

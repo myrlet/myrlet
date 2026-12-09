@@ -12,7 +12,7 @@ use client::{Client, ClientError, EventStream};
 use protocol::{HubEventEnvelope, TaskId, TaskListQuery, TaskReadResponse, TaskStatus};
 use tokio::time::Instant;
 
-use super::{runtime, INITIAL_RECONNECT_BACKOFF, MAX_RECONNECT_BACKOFF};
+use super::{runtime, Backoff};
 use crate::output::{self, WatchDecision, WatchTerminal};
 use crate::CliError;
 
@@ -67,7 +67,7 @@ async fn wait(
         return Ok(WatchDecision::terminal(terminal, remaining));
     }
 
-    let mut backoff = INITIAL_RECONNECT_BACKOFF;
+    let mut backoff = Backoff::new();
     let mut first_open = true;
     loop {
         match before(deadline, client.open_events(Some(cursor))).await {
@@ -98,7 +98,7 @@ async fn wait(
                     return Ok(decision);
                 }
                 if delivered {
-                    backoff = INITIAL_RECONNECT_BACKOFF;
+                    backoff.reset();
                 }
             }
             Ok(Err(ClientError::CursorExpired)) => {
@@ -111,14 +111,13 @@ async fn wait(
                 {
                     return Ok(WatchDecision::terminal(terminal, remaining));
                 }
-                backoff = INITIAL_RECONNECT_BACKOFF;
+                backoff.reset();
                 continue;
             }
             Ok(Err(error)) if error.is_retryable() => {}
             Ok(Err(error)) => return Err(runtime(error)),
         }
-        pause(deadline, backoff).await?;
-        backoff = (backoff * 2).min(MAX_RECONNECT_BACKOFF);
+        pause(deadline, backoff.take()).await?;
     }
 }
 
@@ -157,7 +156,7 @@ async fn follow(
 
 /// Read the current end of the event log without printing anything.
 async fn anchor(client: &Client, deadline: Option<Instant>) -> Result<u64, CliError> {
-    let mut backoff = INITIAL_RECONNECT_BACKOFF;
+    let mut backoff = Backoff::new();
     loop {
         let query = TaskListQuery {
             limit: Some(1),
@@ -167,8 +166,7 @@ async fn anchor(client: &Client, deadline: Option<Instant>) -> Result<u64, CliEr
             Err(error) => return Err(error),
             Ok(Ok(page)) => return Ok(page.event_cursor),
             Ok(Err(error)) if error.is_retryable() => {
-                pause(deadline, backoff).await?;
-                backoff = (backoff * 2).min(MAX_RECONNECT_BACKOFF);
+                pause(deadline, backoff.take()).await?;
             }
             Ok(Err(error)) => return Err(runtime(error)),
         }
@@ -189,7 +187,7 @@ async fn probe(
 ) -> Result<Wake, CliError> {
     let mut statuses: Vec<Option<TaskStatus>> = vec![None; targets.len()];
     let mut pending: Vec<usize> = (0..targets.len()).collect();
-    let mut backoff = INITIAL_RECONNECT_BACKOFF;
+    let mut backoff = Backoff::new();
     loop {
         let mut failed = Vec::new();
         for index in pending.drain(..) {
@@ -226,8 +224,7 @@ async fn probe(
         if failed.is_empty() {
             return Ok(Wake::Waiting);
         }
-        pause(deadline, backoff).await?;
-        backoff = (backoff * 2).min(MAX_RECONNECT_BACKOFF);
+        pause(deadline, backoff.take()).await?;
         pending = failed;
     }
 }

@@ -13,7 +13,7 @@ use rusqlite::Connection;
 
 use protocol::{
     HubEventEnvelope, TaskDefinition, TaskId, TaskRecord, TaskStatus, TriggerTaskRequest,
-    TriggerTaskResponse, MAX_TREE_DEPTH,
+    TriggerTaskResponse,
 };
 
 use super::{created_event, queue_event};
@@ -25,8 +25,8 @@ use crate::idempotency::{check_idempotency, digest_request, record_idempotency, 
 use crate::task_row::load_task;
 use crate::tasks::{
     are_dependencies_satisfied, build_record, generate_task_id, insert_task_with_status,
-    require_authority, transition_task, validate_definition, validate_draft_definition,
-    validate_source_task, NewTask, EVENT_TASK_UPDATED,
+    place_new_task, require_authority, transition_task, validate_definition,
+    validate_draft_definition, validate_source_task, NewTask, EVENT_TASK_UPDATED,
 };
 use crate::{TaskMutation, TriggerOutcome};
 
@@ -61,31 +61,7 @@ pub fn create_draft(
     validate_source_task(&tx, def)?;
     validate_capabilities(&tx, def)?;
     crate::space::require_space(&tx, def)?;
-    let (root_task_id, depth) = match &def.parent_task_id {
-        Some(parent_id) => {
-            // Creating a child requires authority on the parent.
-            require_authority(&tx, parent_id, owner_worker_id)?;
-            let parent = load_task(&tx, parent_id)?;
-            if parent.depth >= MAX_TREE_DEPTH {
-                return Err(StoreError::invalid(format!(
-                    "task tree cannot exceed {MAX_TREE_DEPTH} levels"
-                )));
-            }
-            (parent.root_task_id, parent.depth + 1)
-        }
-        None => {
-            crate::access::require_coordinator(&tx, owner_worker_id)?;
-            (id.clone(), 1)
-        }
-    };
-    for dependency in &def.dependencies {
-        let dep = load_task(&tx, dependency)?;
-        if dep.parent_task_id != def.parent_task_id {
-            return Err(StoreError::invalid(
-                "dependencies must share the same parent task",
-            ));
-        }
-    }
+    let (root_task_id, depth) = place_new_task(&tx, def, &id, owner_worker_id)?;
     insert_task_with_status(
         &tx,
         &NewTask {

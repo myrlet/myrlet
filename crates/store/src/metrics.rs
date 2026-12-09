@@ -249,8 +249,8 @@ pub fn record_samples(
 
 /// The statement shape for the single latest accepted sample of one Worker.
 ///
-/// `(worker_id, sample_seq DESC)` is indexed, so this is a bounded top-1 lookup per Worker
-/// rather than a GROUP BY over the whole retained history.
+/// The `(worker_id, sample_seq)` primary key is a reverse index seek, so this is a bounded
+/// top-1 lookup per Worker rather than a GROUP BY over the whole retained history.
 const LATEST_SAMPLE_WHERE: &str = "WHERE worker_id = ?1 ORDER BY sample_seq DESC LIMIT 1";
 
 /// The single latest accepted sample for one Worker, by highest `sample_seq`.
@@ -263,9 +263,9 @@ pub fn latest_sample(
 
 /// `EXPLAIN QUERY PLAN` for the per-Worker latest-sample lookup.
 ///
-/// Test-only performance guard: the Snapshot path must use
-/// `idx_worker_metric_samples_latest` to seek the highest sequence for one Worker instead
-/// of scanning the retained history.
+/// Test-only performance guard: the Snapshot path must seek the `(worker_id, sample_seq)`
+/// primary key to find the highest sequence for one Worker instead of scanning the retained
+/// history or sorting a temporary B-tree.
 #[cfg(any(test, feature = "test-support"))]
 pub fn explain_latest_sample(conn: &Connection) -> Result<Vec<String>, StoreError> {
     let sql = format!(

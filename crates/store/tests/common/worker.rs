@@ -12,6 +12,10 @@ pub fn worker() -> WorkerId {
     WorkerId::from(WORKER)
 }
 
+pub fn other() -> WorkerId {
+    WorkerId::from(OTHER)
+}
+
 pub fn inventory(capabilities: &[&str]) -> WorkerInventory {
     serde_json::from_value(serde_json::json!({
         "slots": 1,

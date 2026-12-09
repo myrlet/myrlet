@@ -37,6 +37,11 @@ def classify(paths, event):
     for path in paths:
         if path.startswith("apps/web/"):
             web = docker = True
+            # The shared protocol fixtures are asserted by the Rust
+            # `crates/protocol/tests/web_contract.rs`, so a Web-only change to them
+            # must still run the Rust checks. Other Web changes stay Web-only.
+            if path.startswith("apps/web/src/test/fixtures/protocol/"):
+                rust = True
         elif path.startswith(("docs/", "site/", "skills/", "assets/")) or path == ".github/workflows/pages.yml":
             continue
         elif path.endswith(".md"):
@@ -48,8 +53,13 @@ def classify(paths, event):
     return web, rust, docker
 
 
-event = os.environ["GITHUB_EVENT_NAME"]
-payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
-checks = classify(changed_paths(event, payload), event)
-for name, enabled in zip(("web", "rust", "docker"), checks):
-    print(f"{name}={str(enabled).lower()}")
+def main():
+    event = os.environ["GITHUB_EVENT_NAME"]
+    payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
+    checks = classify(changed_paths(event, payload), event)
+    for name, enabled in zip(("web", "rust", "docker"), checks):
+        print(f"{name}={str(enabled).lower()}")
+
+
+if __name__ == "__main__":
+    main()

@@ -176,9 +176,7 @@ fn event_stream(
                     return;
                 }
                 // The periodic backstop runs between frames and never queries the log.
-                if stream_auth.as_ref().is_some_and(StreamAuth::needs_revalidation)
-                    && Instant::now() >= deadline
-                {
+                if stream_auth.is_some() && Instant::now() >= deadline {
                     deadline = Instant::now() + interval;
                     tick.as_mut().reset(deadline);
                     if !reauthorized(&state, stream_auth.as_ref()).await {
@@ -203,7 +201,7 @@ fn event_stream(
                     }
                     notified = true;
                 }
-                () = &mut tick, if stream_auth.as_ref().is_some_and(StreamAuth::needs_revalidation) => {
+                () = &mut tick, if stream_auth.is_some() => {
                     deadline = Instant::now() + interval;
                     tick.as_mut().reset(deadline);
                     if !reauthorized(&state, stream_auth.as_ref()).await {
@@ -299,13 +297,6 @@ async fn reauthorized(state: &HubState, stream_auth: Option<&StreamAuth>) -> boo
 enum StreamAuth {
     Worker { worker_id: WorkerId, token: String },
     Admin(auth::AdminCredential),
-}
-
-impl StreamAuth {
-    /// Whether this stream must be checked against a shrinking credential.
-    fn needs_revalidation(&self) -> bool {
-        true
-    }
 }
 
 /// Whether one event changes a Worker's trust state or global-read authorization.

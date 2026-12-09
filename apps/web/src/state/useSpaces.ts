@@ -8,11 +8,11 @@
  * replaced client is ignored.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
-import { HubApiError } from "../api/http";
 import type { HubClient } from "../api/client";
 import type { Space } from "../api/types";
+import { useCatalogResource } from "./useCatalogResource";
 
 export interface SpacesState {
   /** The current catalog, or `null` before the first successful read. */
@@ -30,6 +30,9 @@ interface UseSpacesOptions {
   readonly connected: boolean;
 }
 
+const loadSpaces = (client: HubClient): Promise<Space[]> =>
+  client.listSpaces().then((response) => response.spaces);
+
 export function useSpaces({
   clientRef,
   viewGeneration,
@@ -37,42 +40,22 @@ export function useSpaces({
   revision,
   connected,
 }: UseSpacesOptions): SpacesState {
-  const [spaces, setSpaces] = useState<Space[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const readTokenRef = useRef(0);
+  const {
+    value: spaces,
+    error,
+    reload,
+  } = useCatalogResource({
+    clientRef,
+    viewGeneration,
+    failSession,
+    revision,
+    load: loadSpaces,
+    errorFallback: "The Space catalog could not be loaded.",
+  });
   const connectedRef = useRef(false);
 
-  const reload = useCallback(async (): Promise<void> => {
-    const client = clientRef.current;
-    if (!client) {
-      return;
-    }
-    const token = ++readTokenRef.current;
-    try {
-      const response = await client.listSpaces();
-      if (clientRef.current === client && readTokenRef.current === token) {
-        setSpaces(response.spaces);
-        setError(null);
-      }
-    } catch (readError) {
-      if (clientRef.current === client && readTokenRef.current === token) {
-        if (readError instanceof HubApiError && readError.status === 401) {
-          failSession(client);
-          return;
-        }
-        setError(
-          readError instanceof Error
-            ? readError.message
-            : "The Space catalog could not be loaded.",
-        );
-      }
-    }
-  }, [clientRef, failSession]);
-
+  // A cleared session also forgets that it had connected.
   useEffect(() => {
-    readTokenRef.current += 1;
-    setSpaces(null);
-    setError(null);
     connectedRef.current = false;
   }, [viewGeneration]);
 
@@ -88,15 +71,6 @@ export function useSpaces({
     connectedRef.current = true;
     void reload();
   }, [connected, reload]);
-
-  const lastRevision = useRef(revision);
-  useEffect(() => {
-    if (lastRevision.current === revision) {
-      return;
-    }
-    lastRevision.current = revision;
-    void reload();
-  }, [reload, revision]);
 
   return { spaces, error, reload };
 }

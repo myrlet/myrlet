@@ -17,6 +17,31 @@ type NativeClient = client::Client;
 pub(super) const INITIAL_RECONNECT_BACKOFF: Duration = Duration::from_millis(500);
 pub(super) const MAX_RECONNECT_BACKOFF: Duration = Duration::from_secs(10);
 
+/// The bounded exponential delay both watch loops use while the stream is idle or failing.
+pub(super) struct Backoff {
+    next: Duration,
+}
+
+impl Backoff {
+    pub(super) fn new() -> Self {
+        Self {
+            next: INITIAL_RECONNECT_BACKOFF,
+        }
+    }
+
+    /// Return the current delay and double it up to the cap for the next call.
+    pub(super) fn take(&mut self) -> Duration {
+        let delay = self.next;
+        self.next = (self.next * 2).min(MAX_RECONNECT_BACKOFF);
+        delay
+    }
+
+    /// Return to the initial delay after the stream made progress.
+    pub(super) fn reset(&mut self) {
+        self.next = INITIAL_RECONNECT_BACKOFF;
+    }
+}
+
 /// One parsed `watch`: either the global stream or a named-target wait.
 pub(super) struct Request {
     pub cursor: Option<u64>,
@@ -59,7 +84,7 @@ async fn stream<W: Write>(
     }
     let mut cursor = cursor.unwrap_or(snapshot.event_cursor);
     let mut emitted = 0usize;
-    let mut backoff = INITIAL_RECONNECT_BACKOFF;
+    let mut backoff = Backoff::new();
     loop {
         let mut stream = match client.open_events(Some(cursor)).await {
             Ok(stream) => stream,
@@ -67,12 +92,11 @@ async fn stream<W: Write>(
                 snapshot = client.snapshot().await.map_err(runtime)?;
                 cursor = snapshot.event_cursor;
                 render_result(output::snapshot_line(stdout, &snapshot, json))?;
-                backoff = INITIAL_RECONNECT_BACKOFF;
+                backoff.reset();
                 continue;
             }
             Err(error) if error.is_retryable() => {
-                tokio::time::sleep(backoff).await;
-                backoff = (backoff * 2).min(MAX_RECONNECT_BACKOFF);
+                tokio::time::sleep(backoff.take()).await;
                 continue;
             }
             Err(error) => return Err(runtime(error)),
@@ -96,9 +120,8 @@ async fn stream<W: Write>(
         }
         // A stream that delivered events made progress; repeated empty ends keep backing off.
         if delivered {
-            backoff = INITIAL_RECONNECT_BACKOFF;
+            backoff.reset();
         }
-        tokio::time::sleep(backoff).await;
-        backoff = (backoff * 2).min(MAX_RECONNECT_BACKOFF);
+        tokio::time::sleep(backoff.take()).await;
     }
 }

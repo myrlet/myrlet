@@ -16,6 +16,7 @@ cargo check --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
 cargo build --workspace --bins
 cargo test --workspace --all-targets
+python3 .github/scripts/test_classify_changes.py
 ```
 
 CI uses Clippy for type and borrow checking. Report only checks that actually ran on the commit being reviewed; never claim a skipped check passed. The Rust and Web workflow is [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml); for pushes to `main`, it skips changes confined to its ignored paths.
@@ -27,6 +28,7 @@ The `Rust` job remains present on every pull request to preserve the repository'
 | Changed paths | Checks |
 | --- | --- |
 | `apps/web/**` only | Web typecheck, Vitest, and Vite build; Rust workspace commands are skipped. |
+| `apps/web/src/test/fixtures/protocol/**` | Web checks plus the Rust workspace sequence: the shared fixtures are asserted by `crates/protocol/tests/web_contract.rs`. |
 | Rust source, Cargo/toolchain configuration, CI workflow, or any unclassified path | Web checks and the full Rust format, Clippy, build, and workspace test sequence. |
 | Documentation, site, Skills, brand assets, Markdown files, or the Pages workflow only | Rust and Web steps are skipped; the independent `Docs` job still builds and validates the documentation. |
 

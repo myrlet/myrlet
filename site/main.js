@@ -111,13 +111,18 @@
   });
 
   /* --------------------------------------------------------------------------
-     2. Honest 5-State Lifecycle Tabs
+     2. Honest 6-State Lifecycle Tabs
      -------------------------------------------------------------------------- */
   function taskExample(task, fields) {
     return { id: task.id, status: task.state, ...fields };
   }
 
   const stateData = {
+    draft: {
+      title: 'Draft captures a reusable definition',
+      desc: 'A draft authorizes no execution and is not claimable. An explicit manual trigger releases it under the same readiness rule and may atomically create one successor draft when repeat is set.',
+      json: { id: 'task_01J9X4M1', status: 'draft' },
+    },
     held: {
       title: 'Held until prerequisites finish',
       desc: 'Submission authorizes execution immediately. If any declared dependency is not yet finished, the task stays held and exposes the exact blocking task IDs in blockedBy.',
@@ -169,7 +174,7 @@
     });
   }
 
-  selectState('held');
+  selectState('draft');
   stateTabs.forEach((tab) => {
     tab.addEventListener('click', () => selectState(tab.dataset.state));
   });
@@ -185,7 +190,7 @@
     audit:
       'Read docs/architecture/README.md and docs/architecture/authorization.md in https://github.com/myrlet/myrlet. Summarize how Myrlet enforces worker isolation, idempotent handoffs, and permission tiers.',
     skill:
-      'Install skills/myrlet/SKILL.md from https://github.com/myrlet/myrlet into your agent skill directory, verify myrlet --json workers list works, and explain how you will delegate tasks across workers.',
+      'Install skills/myrlet/SKILL.md from https://github.com/myrlet/myrlet into your agent skill directory, verify myrlet --json list workers works, and explain how you will delegate tasks across workers.',
   };
 
   const presetBtns = document.querySelectorAll('.preset-btn');

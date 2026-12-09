@@ -124,17 +124,6 @@ impl ActivityKind {
             _ => return None,
         })
     }
-
-    /// Whether this kind is one of the four tool-shaped kinds with common tool fields.
-    pub fn is_tool(self) -> bool {
-        matches!(
-            self,
-            ActivityKind::Command
-                | ActivityKind::FileRead
-                | ActivityKind::FileChange
-                | ActivityKind::ToolCall
-        )
-    }
 }
 
 /// Lifecycle status of a logical item as observed from the Harness output.
@@ -163,26 +152,6 @@ pub enum ActivityData {
     Unknown(UnknownData),
     /// The bounded placeholder for an individually oversized item.
     Omitted(OmittedData),
-}
-
-impl ActivityData {
-    /// The kind this payload belongs to, or `None` for the oversized placeholder.
-    pub fn kind(&self) -> Option<ActivityKind> {
-        Some(match self {
-            ActivityData::Lifecycle(_) => ActivityKind::Lifecycle,
-            ActivityData::Message(_) => ActivityKind::Message,
-            ActivityData::Reasoning(_) => ActivityKind::Reasoning,
-            ActivityData::Command(_) => ActivityKind::Command,
-            ActivityData::FileRead(_) => ActivityKind::FileRead,
-            ActivityData::FileChange(_) => ActivityKind::FileChange,
-            ActivityData::ToolCall(_) => ActivityKind::ToolCall,
-            ActivityData::BackgroundTask(_) => ActivityKind::BackgroundTask,
-            ActivityData::Notification(_) => ActivityKind::Notification,
-            ActivityData::Error(_) => ActivityKind::Error,
-            ActivityData::Unknown(_) => ActivityKind::Unknown,
-            ActivityData::Omitted(_) => return None,
-        })
-    }
 }
 
 /// `lifecycle`: a session, agent, or turn boundary.
@@ -629,11 +598,6 @@ pub struct ActivityPage {
     pub next_seq: Option<u64>,
     /// `true` when more Activity items exist beyond this page.
     pub truncated: bool,
-}
-
-/// Serialize an item to the canonical wire JSON used as its stored projection.
-pub fn activity_item_to_json(item: &ActivityItem) -> Result<String, serde_json::Error> {
-    serde_json::to_string(item)
 }
 
 #[cfg(test)]

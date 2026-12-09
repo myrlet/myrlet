@@ -20,7 +20,7 @@ Explain `held` with the blocking dependency IDs and statuses, and `queued` with 
 
 - **Appearance**: exactly two visual themes — **light** and **dark** — selected by **System** (default, follows `prefers-color-scheme`), **Light**, or **Dark**. `useAppearance` writes the resolved value to `<html data-theme>` and persists the selected preference in `myrlet.theme`.
 - **Brand**: `BrandMark` (the ant collaboration silhouette) paints with `currentColor`; `public/favicon.svg` mirrors the same path and swaps ink to `prefers-color-scheme`.
-- **Fact wording**: Single formatting source for Task status (`Held`, `Queued`, `Dispatched`, `Finished`, `Cancelled`), Claim milestones, and Progress provenance.
+- **Fact wording**: Single formatting source for Task status (`Draft`, `Held`, `Queued`, `Dispatched`, `Finished`, `Cancelled`), Claim milestones, and Progress provenance.
 - **Spacing scale**: `4px`, `8px`, `12px`, `16px`, `24px`. Compact desktop controls `28–32px`; dense rows `28–38px`.
 - **Typography**: System sans for UI, monospace only for IDs, shortcuts, and aligned numbers.
 - **Motion**: `120ms` / `180ms` for state changes; respect `prefers-reduced-motion`. No ambient animation.
