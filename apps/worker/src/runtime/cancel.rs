@@ -52,7 +52,11 @@ impl RuntimeCore {
         // keeping the lease alive, so the answer is about the real execution.
         let launched = Arc::clone(&entry.admission).lock_owned();
         let _launched = self.heartbeat_while(ticker, sink, launched).await?;
-        let _guard = entry.reconcile.lock().await;
+        // The per-Task reconcile lock may be held by an in-flight HTTP report. Keep the
+        // session lease alive while waiting for it, exactly as for the admission lock.
+        let _guard = self
+            .heartbeat_while(ticker, sink, entry.reconcile.lock())
+            .await?;
         let Some(record) = self.store.get(&cancel.task_id) else {
             return self
                 .send_cancelled(sink, &cancel.task_id, CancelState::Uncertain, cancel.reason)

@@ -854,3 +854,74 @@ async fn an_invalid_file_is_logged_by_the_fallback_poll_without_its_content() {
 
     support::stop_worker(worker, shutdown).await;
 }
+
+/// A cancel that waits for the per-Task reconcile lock must keep the session lease alive.
+///
+/// A `progress sync` holds that lock while its HTTP acknowledgement is gated, so the cancel
+/// cannot take it immediately. Reusing the session heartbeat ticker while it waits is what
+/// keeps the lease from expiring mid-cancel.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_keeps_heartbeating_while_a_progress_sync_holds_the_reconcile_lock() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let mut hub = support::start_with_progress_gate(Arc::clone(&gate)).await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    // Heartbeat every 100 ms with a short lease: a paused heartbeat expires the lease.
+    hub.send_frame(support::welcome_frame_with(
+        support::CONNECTION_ID,
+        100,
+        1_000,
+    ));
+    hub.send_frame(support::wakeup_frame("task_one"));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !home.worker_tasks_dir().join("task_one/task.json").exists() {
+        assert!(Instant::now() < deadline, "Task was never registered");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // The sync holds the reconcile lock while the stub Hub gates its acknowledgement.
+    write_progress(
+        &home.worker_tasks_dir().join("task_one/progress.json"),
+        r#"{"progress":[{"index":1,"title":"blocked","status":"running","estimateMin":1}]}"#,
+    );
+    let sync_home = home.clone();
+    let pending = tokio::task::spawn_blocking(move || sync(&sync_home, "task_one"));
+    assert!(matches!(hub.next_report().await, Report::Progress { .. }));
+
+    // The cancel now waits for that lock; the heartbeat must continue meanwhile. The
+    // session loop is inside the cancel handler, so only the shared heartbeat helper can
+    // send. Require two heartbeats (at least one after any frame the outer loop had already
+    // queued) and reject an early answer while the lock is still held.
+    hub.send_frame(hub.cancel_frame("task_one"));
+    for _ in 0..2 {
+        let frame = hub.next_frame_within(Duration::from_secs(2)).await;
+        assert_eq!(
+            frame["kind"], "worker.heartbeat",
+            "the cancel must not answer while the reconcile lock is held: {frame}"
+        );
+    }
+
+    // Release the acknowledgement; the sync completes and the cancel answers.
+    gate.notify_one();
+    let _reply = pending.await.expect("join progress sync");
+    let answer = loop {
+        let frame = hub.next_frame_within(Duration::from_secs(10)).await;
+        match frame["kind"].as_str() {
+            Some("worker.heartbeat") => continue,
+            Some("task.cancelled") => break frame,
+            Some(_) => continue,
+            None => panic!("frame without a kind: {frame}"),
+        }
+    };
+    assert_eq!(answer["payload"]["taskId"], "task_one");
+
+    support::stop_worker(worker, shutdown).await;
+}
