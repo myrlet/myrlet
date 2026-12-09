@@ -486,6 +486,12 @@
   flex: none;
 }
 
+/* A non-ordinary native Harness ending stays a quiet observation, not a Task verdict. */
+.detail-header-outcome[data-tone="failed"],
+.detail-header-outcome[data-tone="interrupted"] {
+  color: var(--status-cancelled-fg);
+}
+
 .detail-header-worker-btn {
   padding: 0;
   border: 0;

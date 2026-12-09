@@ -160,4 +160,22 @@ describe("TaskDetailPanel unified task view", () => {
     fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
   });
+
+  it("surfaces a failed final Harness turn as an observation, not a Task verdict", () => {
+    renderPanel(makeTaskRecord("harness-failed", {
+      status: "finished",
+      run: {
+        executorKind: "codex",
+        model: null,
+        sessionId: null,
+        startedAtMs: 1_000,
+        endedAtMs: 2_000,
+        endOutcome: "failed",
+        usage: null,
+      },
+    }));
+
+    expect(screen.getByText("Harness failed")).toBeTruthy();
+    expect(screen.getByText("Finished")).toBeTruthy();
+  });
 });

@@ -229,6 +229,15 @@ export function LoadedDetailHeader({
   const duration = formatDuration(task.run?.startedAtMs, task.run?.endedAtMs);
   const startedAt = task.run?.startedAtMs;
   const updatedText = formatRelativeTime(task.updatedAtMs);
+  // Only a non-ordinary native ending gets a header fact: `completed` is not a success
+  // stamp, and absence is unknown. Neither changes the Task status.
+  const endOutcome = task.run?.endOutcome ?? null;
+  const endOutcomeFact =
+    endOutcome === "failed"
+      ? "Harness failed"
+      : endOutcome === "interrupted"
+        ? "Harness interrupted"
+        : null;
 
   const hasTopBar = returnTask !== null || ancestry.length > 1;
 
@@ -284,6 +293,15 @@ export function LoadedDetailHeader({
               <span>{harnessName(executorKind)}</span>
             </span>
           ) : null}
+          {endOutcomeFact === null ? null : (
+            <span
+              className="detail-header-fact detail-header-outcome"
+              data-tone={endOutcome}
+              title="How the Harness's final native turn ended; not a Task success verdict"
+            >
+              <span>{endOutcomeFact}</span>
+            </span>
+          )}
           {task.claimedWorkerId !== null ? (
             <span
               className="detail-header-fact"
