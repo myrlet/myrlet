@@ -121,9 +121,11 @@ USER myrlet
 
 # The Worker and every Harness it launches inherit this home and PATH. A
 # user-level install (`npm install -g --prefix "$HOME/.local"`) resolves without
-# a per-tool directory override or bind mount.
+# a per-tool directory override or bind mount. The home directory is appended so
+# a user-level file can never shadow `myrlet`, `worker`, `node`, or another
+# image-provided binary.
 ENV HOME=/var/lib/myrlet
-ENV PATH=/var/lib/myrlet/.local/bin:${PATH}
+ENV PATH=${PATH}:/var/lib/myrlet/.local/bin
 
 COPY --from=builder /usr/local/bin/worker /usr/local/bin/worker
 # Harnesses launched inside this container act on Myrlet Tasks through this CLI.
