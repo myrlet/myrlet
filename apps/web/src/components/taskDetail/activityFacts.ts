@@ -309,9 +309,12 @@ export function activityPreview(item: ActivityItem): string | null {
     case "message":
       return firstLine(item.data.text);
     case "reasoning": {
-      const summary = firstLine(reasoningSummary(item.data));
+      // The collapsed row and its tooltip share this preview, so it must be bounded even
+      // when the retained reasoning body is one long line. The expanded body keeps the
+      // complete stored text.
+      const summary = preview(firstLine(reasoningSummary(item.data)));
       if (summary !== null) return summary;
-      const text = firstLine(reasoningText(item.data));
+      const text = preview(firstLine(reasoningText(item.data)));
       if (text !== null) return text;
       const meta = reasoningMeta(item.data);
       // Never let a metadata-only block read like supplied summary text.

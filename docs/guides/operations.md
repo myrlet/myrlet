@@ -53,7 +53,9 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 | To inspect | Look on |
 | --- | --- |
 | Tasks, Activity, Progress, latest Result | Hub `hub/hub.sqlite` under `MYRLET_HOME` |
-| Admin CLI credentials, the shared Web login credential verifier, and browser sessions | Hub `hub/hub.sqlite` (`admin_credentials`, `hub_settings`, `web_admin_sessions`); plaintext exists only in operator files/browsers |
+| Admin CLI credentials | Hub `hub/hub.sqlite` (`admin_credentials`) stores only a SHA-256 verifier; the plaintext credential exists only in the operator's `$MYRLET_HOME/credentials.json` (`0600`), an explicit `MYRLET_ADMIN_TOKEN`, or the CLI's memory |
+| Shared Web login credential | Hub `hub/hub.sqlite` (`hub_settings.web_admin_token_hash`) stores only its verifier — SHA-256 for a random token, salted PBKDF2 for a chosen passphrase; Myrlet never persists or logs the plaintext |
+| Browser session credentials | Hub `hub/hub.sqlite` (`web_admin_sessions`) stores only a SHA-256 verifier of each opaque session; the session value itself exists only in the browser's HttpOnly `myrlet_admin` cookie |
 | Raw Harness stdout/stderr | Claiming Worker, `worker/tasks/<taskId>/events.jsonl` and `stderr.log` |
 | Worker identity and credential | Claiming Worker, `worker/credentials.json` (`0600`) |
 | Configuration | `hub/hub.yaml`, `worker/worker.yaml` |

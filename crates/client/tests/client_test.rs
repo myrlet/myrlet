@@ -859,3 +859,50 @@ async fn list_tasks_builds_a_filtered_cursor_query_and_reads_stats() {
     assert_eq!(overview.tasks.queued, 1);
     assert_eq!(overview.queued.dependency_ready, 1);
 }
+
+/// A sink that rejects every write, modelling a full or unwritable output file.
+struct FailingWriter;
+
+impl tokio::io::AsyncWrite for FailingWriter {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+        _buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::task::Poll::Ready(Err(std::io::Error::other("disk full")))
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+#[tokio::test]
+async fn a_download_writer_failure_is_local_not_transport() {
+    let app = Router::new().route(
+        "/v1/tasks/:task_id/deliverable/artifacts/:artifact_id",
+        get(|| async { b"payload".to_vec() }),
+    );
+    let client = Client::new(spawn(app).await, "admin-token").unwrap();
+
+    let error = client
+        .download_artifact(&TaskId::new("task_01"), "art_1", &mut FailingWriter)
+        .await
+        .expect_err("the sink rejects the bytes");
+
+    assert!(matches!(error, ClientError::Write(_)), "{error:?}");
+    assert!(
+        !error.is_retryable(),
+        "a local sink failure must not be retried as a transport blip"
+    );
+}

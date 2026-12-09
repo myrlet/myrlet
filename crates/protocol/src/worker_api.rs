@@ -52,19 +52,21 @@ pub struct TaskEligibility {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EligibilityDiagnostics {
-    /// Online, approved, unrevoked Workers whose reported inventory satisfies every
-    /// `requiredCapabilities` entry.
+    /// Online, approved, unrevoked Workers whose reported inventory has a positive
+    /// configured Slot count and satisfies every `requiredCapabilities` entry. This is the
+    /// configured eligibility predicate, not live free capacity.
     #[serde(default)]
     pub online_eligible_worker_count: u64,
-    /// `requiredCapabilities` names no online eligible Worker reports.
+    /// `requiredCapabilities` names that no online, approved, unrevoked Worker reports.
+    /// Coverage is judged across the whole online pool, not only fully eligible Workers.
     #[serde(default)]
     pub missing_capabilities: Vec<String>,
-    /// Whether an online eligible Worker matches the Task's soft `preferredRole`;
-    /// `null` when the Task sets no such preference.
+    /// Whether any online, approved, unrevoked Worker carries the Task's soft
+    /// `preferredRole`; `null` when the Task sets no such preference.
     #[serde(default)]
     pub worker_with_preferred_role_online: Option<bool>,
-    /// Whether an online eligible Worker reports the soft `preferredExecutorKind`;
-    /// `null` when the Task sets no such preference.
+    /// Whether any online, approved, unrevoked Worker reports the soft
+    /// `preferredExecutorKind`; `null` when the Task sets no such preference.
     #[serde(default)]
     pub worker_with_preferred_executor_kind_online: Option<bool>,
     /// How long the Task has been `queued`; `null` when it is not `queued`.

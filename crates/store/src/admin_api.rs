@@ -46,9 +46,11 @@ store_facade! {
     create_web_admin_session(expected_verifier: String, now_ms: i64) -> Option<String> {
         admin::create_web_admin_session(conn, &expected_verifier, now_ms)
     }
-    /// End one browser session server-side.
-    delete_web_admin_session(session: String) -> bool {
-        admin::delete_web_admin_session(conn, &session)
+    /// End one browser session server-side and emit its invalidation when it existed.
+    delete_web_admin_session(session: String, now_ms: i64)
+        -> (bool, Option<HubEventEnvelope>)
+    {
+        admin::delete_web_admin_session(conn, &session, now_ms)
     }
     /// Whether any remote Admin credential currently grants access.
     has_remote_admin() -> bool { admin::has_remote_admin(conn) }

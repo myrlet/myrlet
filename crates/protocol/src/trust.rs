@@ -37,7 +37,8 @@ pub enum PermissionTier {
     /// Execute claimed Tasks and read one-hop related-Task summaries.
     #[default]
     Worker,
-    /// Global Task coordination plus read-only Worker/Agent observability.
+    /// Global Task coordination plus read-only Worker operational and reported Task
+    /// runtime observability.
     Owner,
 }
 

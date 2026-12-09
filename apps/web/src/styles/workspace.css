@@ -21,6 +21,16 @@
   background: var(--bg-surface);
 }
 
+.workspace-logout-error {
+  flex: none;
+  margin: var(--space-2) var(--space-4);
+}
+
+.workspace-logout-error-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .workspace-nav {
   display: flex;
   align-items: center;

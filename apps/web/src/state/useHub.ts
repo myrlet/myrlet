@@ -62,6 +62,8 @@ export function useHub() {
   const baseUrl = defaultBaseUrl();
   const [session, setSession] = useState<HubSession | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** A failed server-side logout keeps the session and offers a retry. */
+  const [logoutError, setLogoutError] = useState<string | null>(null);
 
   const [snapshot, setSnapshot] = useState<GlobalSnapshot | null>(null);
   const [eventCursor, setEventCursor] = useState(0);
@@ -347,24 +349,37 @@ export function useHub() {
   const completeLogin = useCallback(async (): Promise<boolean> => restore(), [restore]);
 
   /** End this browser's session: clear the cookie, then drop all session state. */
+  /**
+   * End the server-side browser session, then clear local state.
+   *
+   * The local session is cleared only after the Hub confirms it deleted the session row.
+   * A non-2xx response or a network failure keeps the workspace mounted and exposes a
+   * retryable error, because a cleared cookie would otherwise hide a session that still
+   * authenticates on the server.
+   */
   const logout = useCallback(async () => {
-    clientRef.current = null;
-    streamRef.current?.abort();
-    streamRef.current = null;
-    if (refreshTimerRef.current !== null) {
-      window.clearTimeout(refreshTimerRef.current);
-      refreshTimerRef.current = null;
-    }
-    resetViewState();
-    setSession(null);
-    setConnection("disconnected");
-    setError(null);
+    setLogoutError(null);
     try {
-      await fetch("/v1/auth/web/logout", { method: "POST", credentials: "same-origin" });
+      const response = await fetch("/v1/auth/web/logout", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      if (!response.ok) {
+        setLogoutError(
+          `Sign-out failed (HTTP ${response.status}). This browser may still be signed in; retry to end the session.`,
+        );
+        return;
+      }
     } catch {
-      // The local state is already gone; a failed cookie clear is retried next load.
+      setLogoutError(
+        "Sign-out failed: the Hub could not be reached. This browser may still be signed in; retry to end the session.",
+      );
+      return;
     }
+    disconnect();
   }, [disconnect]);
+
+  const clearLogoutError = useCallback(() => setLogoutError(null), []);
 
   /**
    * Restore the cookie session on mount, and again after the native login form
@@ -484,6 +499,8 @@ export function useHub() {
     restore,
     completeLogin,
     logout,
+    logoutError,
+    clearLogoutError,
     disconnect,
 
     /** The live session client, read-only for callers that page their own data. */

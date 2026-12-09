@@ -414,6 +414,26 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         }}
       />
 
+      {hub.logoutError === null ? null : (
+        <div className="alert alert-error workspace-logout-error" role="alert">
+          <span className="workspace-logout-error-text">{hub.logoutError}</span>
+          <button
+            type="button"
+            className="button button-sm"
+            onClick={() => void hub.logout()}
+          >
+            Retry sign-out
+          </button>
+          <button
+            type="button"
+            className="button button-sm button-ghost"
+            onClick={hub.clearLogoutError}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       <WorkspaceViewStack
         hub={hub}
         model={model}

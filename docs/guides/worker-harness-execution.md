@@ -103,7 +103,7 @@ The full model and HTTP behavior are owned by [Deliverables](../architecture/del
 - The Harness receives no Hub credential; all reporting goes through the Worker control socket.
 - Myrlet does not sandbox execution. Work within the Worker's intended environment and the captured Prompts.
 - This website is supplementary. Do not treat it as Prompt storage or a runtime dependency.
-- Do not edit Myrlet source, Hub state, or another Task's directory.
+- Do not make incidental changes to Myrlet source or Hub state, and never edit another Task's directory. Source changes that the assigned Task explicitly requires are allowed; keep them scoped to that Task and its captured Prompts.
 
 ## Authoritative references
 
