@@ -391,15 +391,22 @@ pub(crate) fn input_value(value: Option<&Value>) -> Option<Value> {
 }
 
 /// One bounded string: truncate at a UTF-8 boundary and append an explicit marker.
+///
+/// The marker is included inside `limit`, so the stored value never exceeds the documented
+/// maximum even though the marker reports how many source bytes were dropped.
 pub(crate) fn bounded(text: String, limit: usize) -> String {
     if text.len() <= limit {
         return text;
     }
-    let mut end = limit;
+    // Reserve the widest marker this value could need; the actual omitted count is no
+    // larger, so the final marker never exceeds the reservation.
+    let marker_reserve = format!("…[truncated {} bytes]", text.len());
+    let mut end = limit.saturating_sub(marker_reserve.len()).min(text.len());
     while end > 0 && !text.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}…[truncated {} bytes]", &text[..end], text.len() - end)
+    let omitted = text.len() - end;
+    format!("{}…[truncated {omitted} bytes]", &text[..end])
 }
 
 /// Pending tool starts keyed by Harness id, so an end event without name/input still pairs.

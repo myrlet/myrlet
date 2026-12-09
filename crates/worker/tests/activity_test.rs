@@ -852,10 +852,20 @@ fn claude_thinking_text_is_bounded_with_an_explicit_truncation_marker() {
         p::ActivityData::Reasoning(data) => {
             let text = data.text.as_deref().expect("bounded thinking text");
             assert!(
-                text.starts_with(&"x".repeat(LIMIT)),
-                "keeps the bounded prefix"
+                text.len() <= LIMIT,
+                "the stored field respects the 64 KiB bound"
             );
-            assert!(text.ends_with("…[truncated 8 bytes]"), "{text:?}");
+            let marker_start = text.rfind("…[truncated ").expect("an explicit marker");
+            let kept = &text[..marker_start];
+            assert!(
+                kept.chars().all(|character| character == 'x'),
+                "keeps a prefix of the emitted text"
+            );
+            let omitted = oversized.len() - kept.len();
+            assert!(
+                text.ends_with(&format!("…[truncated {omitted} bytes]")),
+                "{text:?}"
+            );
         }
         _ => unreachable!(),
     }
