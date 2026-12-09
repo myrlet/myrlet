@@ -21,6 +21,7 @@ pub mod auth;
 pub mod capabilities;
 pub mod context;
 pub mod control;
+pub mod downloads;
 pub mod events;
 pub mod ids;
 pub mod query;
@@ -81,10 +82,10 @@ pub fn build_router(state: HubState) -> Router {
         .route("/v1/tasks/:id/control", post(control::task_control))
         .route("/v1/tasks/:id/eligibility", get(tasks::task_eligibility))
         .route("/v1/tasks/:id/activity", get(tasks::task_activity))
-        .route("/v1/tasks/:id/archive", get(tasks::task_archive))
+        .route("/v1/tasks/:id/archive", get(downloads::task_archive))
         .route(
             "/v1/tasks/:id/deliverable/artifacts/:artifact_id",
-            get(tasks::task_artifact),
+            get(downloads::task_artifact),
         )
         .route("/v1/task-bundles/import", post(tasks::import_bundle))
         .route(
