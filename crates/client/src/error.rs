@@ -57,6 +57,10 @@ pub enum ClientError {
     Transport(String),
     #[error("could not decode a Hub response: {0}")]
     Decode(String),
+    /// Writing or flushing the caller-provided output sink failed. The Hub response was
+    /// fine, so retrying the network request cannot fix it.
+    #[error("local output write failed: {0}")]
+    Write(String),
     #[error("SSE stream exceeded the bounded buffer")]
     StreamOverflow,
 }

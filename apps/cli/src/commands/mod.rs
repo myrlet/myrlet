@@ -292,6 +292,7 @@ fn error_may_have_committed(error: &ClientError) -> bool {
         | ClientError::InvalidArgument(_)
         | ClientError::CursorExpired
         | ClientError::Unauthorized(_)
+        | ClientError::Write(_)
         | ClientError::StreamOverflow => false,
     }
 }

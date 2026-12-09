@@ -212,6 +212,9 @@ impl Client {
             .http
             .get(&url)
             .bearer_auth(&self.bearer)
+            // No body-idle timeout: the Hub bounds concurrent downloads with a permit and
+            // releases it when the connection closes. Add a streaming idle timeout only if
+            // a stalled response is observed holding a permit; there is no evidence today.
             .send()
             .await
             .map_err(|error| ClientError::Transport(error.to_string()))?;
@@ -238,13 +241,13 @@ impl Client {
             writer
                 .write_all(&chunk)
                 .await
-                .map_err(|error| ClientError::Transport(error.to_string()))?;
+                .map_err(|error| ClientError::Write(error.to_string()))?;
             written += chunk.len() as u64;
         }
         writer
             .flush()
             .await
-            .map_err(|error| ClientError::Transport(error.to_string()))?;
+            .map_err(|error| ClientError::Write(error.to_string()))?;
         Ok(written)
     }
 
