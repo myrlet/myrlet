@@ -32,6 +32,9 @@ jobs:
           # The detector compares the PR base/head or push before/after SHAs.
           fetch-depth: 0
 
+      - name: Test change classifier
+        run: python3 .github/scripts/test_classify_changes.py
+
       - name: Detect changed areas
         id: changes
         run: python3 .github/scripts/classify-changes.py >> "$GITHUB_OUTPUT"

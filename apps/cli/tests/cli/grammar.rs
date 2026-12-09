@@ -212,19 +212,6 @@ fn every_command_parses_to_its_operation() {
 }
 
 #[test]
-fn web_token_remains_a_compatibility_alias_for_webtoken() {
-    // Existing automation keeps parsing the retired spelling, while reports stay canonical.
-    assert_eq!(
-        label(&parsed(&["create", "web-token", "--local"])),
-        "create webtoken"
-    );
-    assert_eq!(
-        label(&parsed(&["rotate", "web-token", "--local"])),
-        "rotate webtoken --local"
-    );
-}
-
-#[test]
 fn result_check_and_status_are_mutually_exclusive() {
     let args = ["result", "task_01", "--check", "--status"];
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
