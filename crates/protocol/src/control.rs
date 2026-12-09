@@ -171,7 +171,7 @@ impl TaskControlRequest {
             task_id,
             request_id: self.request_id,
             operation: self.operation,
-            message: Some(self.message),
+            message: self.message,
             delivery: self.delivery,
         }
     }
@@ -185,8 +185,8 @@ pub struct TaskControlPayload {
     pub task_id: TaskId,
     pub request_id: String,
     pub operation: ControlOperation,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
+    /// The append message. Required: a relayed append always carries one.
+    pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<AppendDelivery>,
 }
@@ -312,6 +312,36 @@ mod tests {
             serde_json::to_value(&reply).unwrap(),
             serde_json::json!({"taskId":"task_1","requestId":"req_1","operation":"append","outcome":"unavailable","reason":"workerOffline"})
         );
+    }
+
+    #[test]
+    fn payload_requires_a_message() {
+        let payload = request().into_payload(TaskId::new("task_1"));
+        assert_eq!(payload.message, "continue");
+        let value = serde_json::to_value(&payload).unwrap();
+        assert_eq!(value["message"], "continue");
+
+        // `None` is no longer representable: both a missing field and explicit null fail.
+        assert!(
+            serde_json::from_value::<TaskControlPayload>(serde_json::json!({
+                "taskId": "task_1",
+                "requestId": "req_1",
+                "operation": "append"
+            }))
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<TaskControlPayload>(serde_json::json!({
+                "taskId": "task_1",
+                "requestId": "req_1",
+                "operation": "append",
+                "message": null
+            }))
+            .is_err()
+        );
+
+        let decoded: TaskControlPayload = serde_json::from_value(value).unwrap();
+        assert_eq!(decoded, payload);
     }
 
     #[test]

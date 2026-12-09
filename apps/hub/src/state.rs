@@ -470,7 +470,7 @@ mod tests {
                     task_id: TaskId::new("task_1"),
                     request_id: "req_1".to_string(),
                     operation: ControlOperation::Append,
-                    message: Some("more".into()),
+                    message: "more".into(),
                     delivery: None,
                 },
                 "msg_control",

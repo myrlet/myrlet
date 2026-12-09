@@ -104,7 +104,7 @@ fn append(id: &str, message: &str, delivery: AppendDelivery) -> TaskControlPaylo
         task_id: TaskId::new("task_native"),
         request_id: id.to_owned(),
         operation: ControlOperation::Append,
-        message: Some(message.to_owned()),
+        message: message.to_owned(),
         delivery: Some(delivery),
     }
 }
