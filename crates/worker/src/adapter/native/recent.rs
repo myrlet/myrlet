@@ -12,7 +12,8 @@ pub const RECENT_REQUESTS: usize = 128;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fingerprint {
     pub operation: ControlOperation,
-    pub message: Option<String>,
+    /// The append message. Required for the only live operation.
+    pub message: String,
     pub delivery: Option<AppendDelivery>,
 }
 
@@ -86,7 +87,7 @@ mod tests {
     fn print(message: &str) -> Fingerprint {
         Fingerprint {
             operation: ControlOperation::Append,
-            message: Some(message.to_owned()),
+            message: message.to_owned(),
             delivery: None,
         }
     }
@@ -102,6 +103,21 @@ mod tests {
         assert_eq!(
             recent.register("a", print("x")),
             Registered::Answered(answer)
+        );
+    }
+
+    #[test]
+    fn a_changed_delivery_is_a_reused_id() {
+        let mut recent = Recent::default();
+        let mut steer = print("x");
+        steer.delivery = Some(AppendDelivery::Steer);
+        let mut follow = print("x");
+        follow.delivery = Some(AppendDelivery::FollowUp);
+        assert_eq!(recent.register("a", steer), Registered::Fresh);
+        assert_eq!(
+            recent.register("a", follow),
+            Registered::Reused,
+            "the same ID with another delivery is a different request"
         );
     }
 

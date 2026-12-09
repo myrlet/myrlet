@@ -103,7 +103,7 @@ Frames are capped at 512 KiB; inventory payloads are capped at 256 KiB with at m
 | `task.cancel` | Hub → Worker | Request cancellation of a Task (`taskId`). |
 | `task.cancelled` / `task.cancelled_ack` | Bidirectional | Report Harness cancellation response (`confirmed`, `failed`, `uncertain`, `unsupported`); idempotent ACK by `taskId`. |
 | `worker.bye` | Worker → Hub | Graceful disconnect notice. |
-| `task.control` | Hub → Worker | One live append request (`taskId`, `requestId`, `operation: append`, `message`, optional `delivery`) for the Worker's claimed Task. See [Live Harness Control](#live-harness-control). |
+| `task.control` | Hub → Worker | One live append request (`taskId`, `requestId`, `operation: append`, required `message`, optional `delivery`) for the Worker's claimed Task. See [Live Harness Control](#live-harness-control). |
 | `task.control_result` | Worker → Hub | The correlated answer (`taskId`, `requestId`, `operation`, `outcome`, optional `delivery`, optional `reason`). |
 
 ### Representative Frame Example

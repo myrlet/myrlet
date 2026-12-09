@@ -5,14 +5,11 @@ use protocol::{AppendDelivery, ControlOutcome, ControlReason};
 use super::{Call, Command, Machine, Purpose};
 
 impl Machine {
-    pub(super) fn on_append(
-        &mut self,
-        call: Call,
-        message: Option<String>,
-        delivery: Option<AppendDelivery>,
-    ) {
+    pub(super) fn on_append(&mut self, call: Call, text: String, delivery: Option<AppendDelivery>) {
         let steer = delivery == Some(AppendDelivery::Steer);
-        let Some(text) = message.filter(|text| !text.trim().is_empty()) else {
+        // The Hub rejects a blank message before relaying, so this is a contract guard for
+        // a malformed payload rather than an ordinary client path.
+        if text.trim().is_empty() {
             self.reply(
                 call,
                 ControlOutcome::Unsupported,
@@ -20,7 +17,7 @@ impl Machine {
                 Some(ControlReason::NotSupported),
             );
             return;
-        };
+        }
         if steer && !self.profile.steer {
             self.reply(
                 call,

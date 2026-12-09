@@ -28,7 +28,7 @@ fn append(id: &str, message: &str) -> TaskControlPayload {
         task_id: TaskId::new("task_smoke"),
         request_id: id.to_owned(),
         operation: ControlOperation::Append,
-        message: Some(message.to_owned()),
+        message: message.to_owned(),
         delivery: Some(AppendDelivery::FollowUp),
     }
 }

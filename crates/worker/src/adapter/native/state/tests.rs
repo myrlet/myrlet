@@ -8,22 +8,22 @@ use crate::adapter::harness::HarnessKind;
 
 const NOW: i64 = 1_000_000;
 
-fn append(id: &str, message: Option<&str>, delivery: Option<AppendDelivery>) -> TaskControlPayload {
+fn append(id: &str, message: &str, delivery: Option<AppendDelivery>) -> TaskControlPayload {
     TaskControlPayload {
         task_id: TaskId::new("task_1"),
         request_id: id.to_owned(),
         operation: ControlOperation::Append,
-        message: message.map(str::to_owned),
+        message: message.to_owned(),
         delivery,
     }
 }
 
 fn follow(id: &str, message: &str) -> TaskControlPayload {
-    append(id, Some(message), Some(AppendDelivery::FollowUp))
+    append(id, message, Some(AppendDelivery::FollowUp))
 }
 
 fn steer(id: &str, message: &str) -> TaskControlPayload {
-    append(id, Some(message), Some(AppendDelivery::Steer))
+    append(id, message, Some(AppendDelivery::Steer))
 }
 
 /// Evaluate `$actions` (which borrows the machine) and then deliver them.
@@ -122,7 +122,7 @@ fn claude_steers_are_unsupported_and_follow_ups_are_held_until_result() {
     let steer = machine.control(1, &steer("s", "x"), NOW);
     assert_eq!(reply(&steer, 1).outcome, ControlOutcome::Unsupported);
     assert_eq!(reply(&steer, 1).reason, Some(ControlReason::NotSupported));
-    let follow = machine.control(2, &append("f", Some("later"), None), NOW);
+    let follow = machine.control(2, &append("f", "later", None), NOW);
     let answer = reply(&follow, 2);
     assert_eq!(
         (answer.outcome, answer.delivery),
@@ -259,10 +259,7 @@ fn a_steer_waits_for_the_codex_turn_id() {
 #[test]
 fn an_empty_append_is_unsupported_and_never_reaches_the_harness() {
     let mut machine = started(HarnessKind::Pi);
-    let blank = machine.control(1, &append("b", Some("  "), None), NOW);
+    let blank = machine.control(1, &append("b", "  ", None), NOW);
     assert_eq!(reply(&blank, 1).outcome, ControlOutcome::Unsupported);
     assert!(commands(&blank).is_empty());
-    let missing = machine.control(2, &append("m", None, None), NOW);
-    assert_eq!(reply(&missing, 2).reason, Some(ControlReason::NotSupported));
-    assert!(commands(&missing).is_empty());
 }
