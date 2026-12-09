@@ -55,7 +55,7 @@ Hub owns every accepted historical sample and serves all metric reads locally. O
 refreshing, or polling a client never makes the Hub call a Worker, and collection continues
 with no browser or client connected.
 
-- **Cadence and freshness**: sample every 10 seconds (`METRIC_SAMPLE_CADENCE_MS`) and report
+- **Cadence and freshness**: sample every 10 seconds (`SAMPLE_INTERVAL` in `apps/worker/src/metrics`, the single source of the cadence) and report
   each sample promptly. Freshness is computed from the Hub's `acceptedAtMs` with a 30-second
   budget (`METRIC_FRESHNESS_MS`); it is `fresh`, `stale`, or `neverReported`, independent of
   online/offline connection state. `intervalMs` always records the actual elapsed measurement

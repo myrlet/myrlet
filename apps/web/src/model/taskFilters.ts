@@ -114,13 +114,6 @@ const progressKey = (task: TaskTreeSource): number => {
  * first, `progress` compares resolved ratio, and `updated` compares the last
  * Hub write. Ties fall back to `updatedAtMs`, then id, so the order is stable.
  */
-export function sortTasks(
-  tasks: readonly SnapshotTaskSummary[],
-  sort: TaskSort | null,
-): SnapshotTaskSummary[] {
-  return sort === null ? [...tasks] : [...tasks].sort(taskComparator(sort));
-}
-
 export function taskComparator(sort: TaskSort | null) {
   if (sort === null) return compareTasks;
   const direction = sort.direction === "asc" ? 1 : -1;

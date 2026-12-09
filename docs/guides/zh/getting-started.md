@@ -53,7 +53,7 @@ Hub 启动时没有 Admin 凭据。`MYRLET_ADMIN_TOKEN` 不是 Hub 必需（也�
 
 ## 3. 引导第一个 Admin（终端 2 和 3）
 
-**目标：** 在操作者根中得到可吊销的 Admin CLI 凭据，并创建用于浏览器访问的 Web Admin Token。
+**目标：** 在操作者根中得到可吊销的 Admin CLI 凭据，并创建用于浏览器访问的 Web 登录凭据（passphrase 或 Web Admin Token）。
 
 打开第二个终端（终端 2），以将持有 Admin 凭据的操作者身份登录；再打开第三个终端（终端 3）用于 Hub 主机管理员；稍后再打开第四个终端（终端 4）用于 Worker。`myrlet login` 会轮询直到其请求获批，因此批准操作必须在另一个终端中运行。
 
@@ -84,14 +84,18 @@ export HUB_HOME="$HOME/.local/share/myrlet"
 sudo env MYRLET_HOME="$HUB_HOME" \
   "$REPO/target/release/myrlet" approve device:<request-id> --local
 
-# 创建用于浏览器访问的 Web Admin Token（只显示一次）：
+# 创建用于浏览器访问的 Web 登录凭据。二选一：
+#  - 输入两次的 passphrase（回显关闭，不打印任何内容）：
+sudo env MYRLET_HOME="$HUB_HOME" \
+  "$REPO/target/release/myrlet" create password --local
+#  - 或随机生成的 token，只显示一次：
 sudo env MYRLET_HOME="$HUB_HOME" \
   "$REPO/target/release/myrlet" create webtoken --local
 ```
 
 终端 2 停止轮询，并把新凭据保存到 `$HOME/.local/share/myrlet-operator/credentials.json`（`0600`），该凭据绑定到 Hub 的 `hubId` 和来源。如果 `sudo` 无法执行仓库路径，请把三个二进制复制到 root 可读的目录并使用该路径。
 
-打开 `http://127.0.0.1:4140` 使用内置 Web UI，用该 Web Admin Token 登录。Web UI 是只读的任务监控器加操作者控制台（Worker、capability、作用域 Prompt、Security & Trust 和设备批准）；任务提交与协调仍保留在 `myrlet` 上。浏览器只把 token 存在持久化的 HttpOnly cookie 中。以后要给另一台机器授予 Admin 访问权限，请在那台机器上运行 `myrlet login`，并用 `myrlet approve device:<request-id>` 批准其请求。
+打开 `http://127.0.0.1:4140` 使用内置 Web UI，用该 passphrase 或 Web Admin Token 登录。Web UI 是只读的任务监控器加操作者控制台（Worker、capability、作用域 Prompt、Security & Trust 和设备批准）；任务提交与协调仍保留在 `myrlet` 上。Hub 验证凭据后只保留一个独立的 HttpOnly 浏览器会话 cookie；凭据本身绝不由浏览器保存。以后要给另一台机器授予 Admin 访问权限，请在那台机器上运行 `myrlet login`，并用 `myrlet approve device:<request-id>` 批准其请求。
 
 ## 4. 配对并启动 Worker（终端 2 和 4）
 

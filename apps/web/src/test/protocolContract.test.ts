@@ -20,7 +20,6 @@ import { describe, expect, it } from "vitest";
 import type {
   ActivityKind,
   CancelState,
-  CancelTaskRequest,
   ExecutorKind,
   GlobalSnapshot,
   HubEventEnvelope,
@@ -36,7 +35,6 @@ import type {
   WorkerInventory,
 } from "../api/types";
 
-import cancelRequestFixture from "./fixtures/protocol/cancel-request.json";
 import hubEventFixtures from "./fixtures/protocol/hub-event.json";
 import snapshotFixture from "./fixtures/protocol/snapshot.json";
 import snapshotTaskSummaryFixture from "./fixtures/protocol/snapshot-task-summary.json";
@@ -63,7 +61,6 @@ const taskRecord: WireShape<TaskRecord> = taskRecordFixture;
 const snapshotTaskSummary: WireShape<SnapshotTaskSummary> = snapshotTaskSummaryFixture;
 const snapshot: WireShape<GlobalSnapshot> = snapshotFixture;
 const hubEvents: readonly WireShape<HubEventEnvelope>[] = hubEventFixtures;
-const cancelRequest: WireShape<CancelTaskRequest> = cancelRequestFixture;
 const workerInventory: WireShape<WorkerInventory> = workerInventoryFixture;
 const taskReads: readonly WireShape<TaskReadResponse>[] = taskReadFixtures;
 
@@ -360,8 +357,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
     expect(keysOf(full.task)).toEqual(keysOf(taskRecord));
   });
 
-  it("CancelTaskRequest and WorkerInventory keep their camelCase keys", () => {
-    expect(keysOf(cancelRequest)).toEqual(["reason"]);
+  it("WorkerInventory keeps its camelCase keys", () => {
     expect(keysOf(workerInventory)).toEqual([
       "capabilities",
       "executors",

@@ -284,5 +284,5 @@ export function useSnapshotRefresh({
     [],
   );
 
-  return { reloadSnapshot, refreshAll, scheduleRefreshRetry, clearRetry };
+  return { reloadSnapshot, refreshAll, clearRetry };
 }

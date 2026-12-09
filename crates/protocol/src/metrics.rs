@@ -10,8 +10,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::id::WorkerId;
 
-/// Configured sampling cadence: one sample every 10 seconds.
-pub const METRIC_SAMPLE_CADENCE_MS: u64 = 10_000;
 /// Freshness budget measured from the Hub acceptance stamp.
 pub const METRIC_FRESHNESS_MS: i64 = 30_000;
 /// Full-resolution raw-history retention: 30 days.

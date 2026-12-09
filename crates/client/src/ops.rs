@@ -55,20 +55,6 @@ impl Client {
         })
     }
 
-    /// Build a client over an existing verifying transport, so a command that already
-    /// probed the Hub reuses the same TLS configuration.
-    pub fn from_transport(
-        base_url: impl Into<String>,
-        bearer: impl Into<String>,
-        http: reqwest::Client,
-    ) -> Result<Self, ClientError> {
-        Ok(Self {
-            base_url: normalize_base_url(&base_url.into())?,
-            bearer: bearer.into(),
-            http,
-        })
-    }
-
     /// Unauthenticated liveness probe (`GET /v1/health`).
     pub async fn health(&self) -> Result<HealthResponse, ClientError> {
         decode_direct(

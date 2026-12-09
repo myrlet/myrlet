@@ -20,10 +20,10 @@ myrlet context '<task-id>'
 
 The reply is the complete claim-captured input in one call:
 
-- `# Hub` — the Hub Prompt and Hub-wide facts.
-- `# Space` — the Space Prompt and the Task's Space.
-- `# Worker` — the Worker Prompt and Worker-owned execution facts such as paths.
-- `# Task` — the Task definition, its assignment, and the captured context.
+- `# Hub` — the Hub Prompt, or the one line naming the scope when it is unset.
+- `# Space` — the Space Prompt, or its absence line.
+- `# Worker` — the Worker Prompt, or its absence line.
+- `# Task` — the Task ID, title, Space, claiming Worker, relationships, tags, timeout, the original prompt and captured inputs, and a final `## Execution facts` block with the per-Task directory and the absolute Progress and Result paths.
 
 It reads the local snapshot, works while the Hub is unreachable, and never paginates. Do not substitute your own memory of the conversation or this website for the bootstrap. The exact reply bounds are owned by [Scoped Prompts and Context — Context](../architecture/context.md#context).
 

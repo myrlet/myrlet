@@ -101,8 +101,6 @@ export function matchesFilter(item: ActivityItem, filter: ActivityFilter): boole
   }
 }
 
-/** Longest single-line preview kept for a collapsed row. */
-export const ROW_PREVIEW_CHARS = 90;
 /** Longest inline message preview. */
 const PREVIEW_CHARS = 400;
 

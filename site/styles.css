@@ -659,6 +659,12 @@ pre code {
   border-color: var(--st-held-bd);
 }
 
+.pill-draft {
+  color: var(--st-held-fg);
+  background: var(--st-held-bg);
+  border-color: var(--st-held-bd);
+}
+
 .pill-queued {
   color: var(--st-queued-fg);
   background: var(--st-queued-bg);
