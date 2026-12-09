@@ -53,7 +53,9 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 | 要检查 | 查看位置 |
 | --- | --- |
 | 任务、Activity、Progress、最新 Result | `MYRLET_HOME` 下 Hub 的 `hub/hub.sqlite` |
-| Admin CLI 凭据、共享 Web 登录凭据验证器和浏览器会话 | Hub 的 `hub/hub.sqlite`（`admin_credentials`、`hub_settings`、`web_admin_sessions`）；明文只存在于操作者文件/浏览器中 |
+| Admin CLI 凭据 | Hub 的 `hub/hub.sqlite`（`admin_credentials`）只保存 SHA-256 验证器；明文凭据只存在于操作者的 `$MYRLET_HOME/credentials.json`（`0600`）、显式的 `MYRLET_ADMIN_TOKEN` 或 CLI 内存中 |
+| 共享 Web 登录凭据 | Hub 的 `hub/hub.sqlite`（`hub_settings.web_admin_token_hash`）只保存其验证器——随机 token 为 SHA-256，选定 passphrase 为加盐 PBKDF2；Myrlet 从不持久化或记录明文 |
+| 浏览器会话凭据 | Hub 的 `hub/hub.sqlite`（`web_admin_sessions`）只保存每个 opaque 会话的 SHA-256 验证器；会话值本身只存在于浏览器的 HttpOnly `myrlet_admin` cookie 中 |
 | 原始 Harness stdout/stderr | 领取的 Worker，`worker/tasks/<taskId>/events.jsonl` 和 `stderr.log` |
 | Worker 身份和凭据 | 领取的 Worker，`worker/credentials.json`（`0600`） |
 | 配置 | `hub/hub.yaml`、`worker/worker.yaml` |

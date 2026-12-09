@@ -73,8 +73,11 @@ pub async fn list_workers(
     Ok(Json(WorkerListResponse { workers }).into_response())
 }
 
-/// `GET /v1/workers/{id}`: one Worker's detail. Admin sees administration-only fields;
-/// an Owner sees the operational view with those fields absent.
+/// `GET /v1/workers/{id}`: one Worker's detail.
+///
+/// Admin additionally receives `createdAtMs` (always) and `rotatedAtMs` (omitted until a
+/// rotation exists) plus a bounded `claimableTaskIds` list; an Owner receives
+/// `claimableTaskIds` as an empty list and neither timestamp.
 pub async fn get_worker(
     State(state): State<HubState>,
     headers: HeaderMap,

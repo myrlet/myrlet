@@ -204,7 +204,7 @@ Worker 会验证两者并将其同步到 Hub。Hub 为每个任务保留最新 P
 
 输出由 Harness 在执行内部通过本地控制套接字注册；文件只有在 `attach` 后才成为 Artifact，URL 只有在 `link` 后才成为 Link。完整报告工作流、结果状态和验证规则由 [Worker Harness 执行（英文）— 注册 Artifact 与 Link](../worker-harness-execution.md#register-artifacts-and-links)介绍。Artifact 随任务持久保存，与原始日志归档的保留期无关。
 
-通过 `show` 读取元数据；用与其他私有任务内容相同的完整任务读取授权，从 `GET /v1/tasks/{id}/deliverable/artifacts/{artifactId}` 下载已确认的 Artifact。Hub 绝不抓取、代理或缓存 Link。
+通过 `show` 读取元数据；用 `myrlet download <task-id> <artifact-id> --output <path>` 下载已确认的 Artifact，它会在发布前校验确认的字节数和 SHA-256，且绝不覆盖现有文件。底层路由是 `GET /v1/tasks/{id}/deliverable/artifacts/{artifactId}`，与其他私有任务内容享有相同的完整任务读取授权。Hub 绝不抓取、代理或缓存 Link。
 
 ## 下载原始 Harness stdout 归档
 

@@ -235,7 +235,7 @@ These bounds are fixed and are not configurable.
 | Snapshot page | 500 Tasks | Maximum Task summaries in one Snapshot. |
 | Progress size | 64 KiB file / 16 KiB compact report | Worker bounds the raw `progress.json` and the compact UTF-8 encoding of its known fields (the ordered step array). The HTTP request body has its own bound above. |
 | Result text size | 64 KiB | Maximum `result.md` text. |
-| Reasoning text | 64 KiB | Maximum `reasoning.text` bytes per Activity item; the Worker truncates at a UTF-8 boundary with an explicit marker. The raw archive keeps the exact emitted bytes. |
+| Reasoning text | 64 KiB | Maximum `reasoning.text` bytes per Activity item, including its explicit truncation marker; the Worker truncates at a UTF-8 boundary. The raw archive keeps the exact emitted bytes. |
 | Artifacts per Task | 32 | Maximum confirmed or receiving Artifact entries. |
 | Links per Task | 32 | Maximum Links in one Deliverable. |
 | Artifact file size | 128 MiB | Maximum size of one Artifact. |
