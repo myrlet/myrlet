@@ -647,6 +647,49 @@ async fn web_token_rotation_closes_web_streams_and_spares_cli_streams() {
     );
 }
 
+#[tokio::test]
+async fn logging_out_one_web_session_closes_only_its_stream() {
+    let hub = start().await;
+    let token = create_web_token(&hub).await;
+    let first_cookie = login(&hub, &token).await;
+    let second_cookie = login(&hub, &token).await;
+    let cursor = hub.store().latest_seq().await.unwrap();
+    let mut first_stream = hub.open_events_cookie(&first_cookie, Some(cursor)).await;
+    let mut second_stream = hub.open_events_cookie(&second_cookie, Some(cursor)).await;
+
+    let response = reqwest::Client::new()
+        .post(format!("{}/v1/auth/web/logout", hub.base))
+        .header(ORIGIN, &hub.base)
+        .header(COOKIE, &first_cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 204);
+
+    // The surviving session receives a later event; the logged-out stream closes before it.
+    let marker = publish_task(&hub, "after-logout").await;
+    wait_for_task(&mut second_stream, &marker, Duration::from_secs(5)).await;
+    let frames = collect_until_end(&mut first_stream, Duration::from_secs(5)).await;
+    assert!(
+        !frames
+            .iter()
+            .any(|event| event["payload"]["taskId"] == marker),
+        "a logged-out browser session must not receive a later event"
+    );
+    assert_eq!(
+        hub.request_with_cookie("GET", "/v1/snapshot", &first_cookie)
+            .await
+            .0,
+        401
+    );
+    assert_eq!(
+        hub.request_with_cookie("GET", "/v1/snapshot", &second_cookie)
+            .await
+            .0,
+        200
+    );
+}
+
 /// Submit one Admin Task, producing a committed global event, and return its id.
 async fn publish_task(hub: &Hub, key: &str) -> String {
     let definition = json!({ "title": key, "prompt": "p" }).to_string();

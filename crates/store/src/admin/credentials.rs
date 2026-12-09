@@ -194,15 +194,35 @@ pub fn create_web_admin_session(
 }
 
 /// End one browser session server-side; used by logout after the Origin check.
-pub fn delete_web_admin_session(conn: &Connection, session: &str) -> Result<bool, StoreError> {
+///
+/// When a session actually existed, the same transaction commits
+/// `admin.web_token_changed` so Admin SSE streams revalidate promptly: the deleted
+/// session's streams close, while every other session revalidates successfully.
+pub fn delete_web_admin_session(
+    conn: &mut Connection,
+    session: &str,
+    now_ms: i64,
+) -> Result<(bool, Option<HubEventEnvelope>), StoreError> {
     if session.is_empty() {
-        return Ok(false);
+        return Ok((false, None));
     }
-    let deleted = conn.execute(
+    let tx = conn.transaction()?;
+    let deleted = tx.execute(
         "DELETE FROM web_admin_sessions WHERE session_sha256 = ?1",
         params![sha256_hex(session.as_bytes())],
     )?;
-    Ok(deleted > 0)
+    if deleted == 0 {
+        tx.commit()?;
+        return Ok((false, None));
+    }
+    let event = insert_event(
+        &tx,
+        EVENT_ADMIN_WEB_TOKEN_CHANGED,
+        &serde_json::json!({}),
+        now_ms,
+    )?;
+    tx.commit()?;
+    Ok((true, Some(event)))
 }
 
 /// Revoke every remote Admin CLI credential and clear the Web Admin Token.

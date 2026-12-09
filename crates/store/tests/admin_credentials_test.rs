@@ -652,3 +652,49 @@ async fn concurrent_redemption_mints_exactly_one_credential() {
     assert_eq!(consumed, 7);
     assert_eq!(store.list_admin_credentials().await.unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn logging_out_one_session_emits_an_invalidation_and_spares_the_others() {
+    let store = store().await;
+    store
+        .run_local_admin(LocalAdminCommand::WebTokenCreate, T0)
+        .await
+        .unwrap();
+    let verifier = store.web_credential_verifier().await.unwrap().unwrap();
+    let first = store
+        .create_web_admin_session(verifier.clone(), T0 + 1)
+        .await
+        .unwrap()
+        .expect("a first session");
+    let second = store
+        .create_web_admin_session(verifier, T0 + 2)
+        .await
+        .unwrap()
+        .expect("a second session");
+
+    let (deleted, event) = store
+        .delete_web_admin_session(first.clone(), T0 + 3)
+        .await
+        .unwrap();
+    assert!(deleted);
+    let event = event.expect("a deleted session emits its invalidation");
+    assert_eq!(event.kind, "admin.web_token_changed");
+    assert!(store
+        .authenticate_web_session(first)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store
+        .authenticate_web_session(second)
+        .await
+        .unwrap()
+        .is_some());
+
+    // A logout of an already-absent session changes nothing and emits no event.
+    let (again, event) = store
+        .delete_web_admin_session("not-a-session".into(), T0 + 4)
+        .await
+        .unwrap();
+    assert!(!again);
+    assert!(event.is_none());
+}

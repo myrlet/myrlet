@@ -160,6 +160,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 async function connect(result: { current: ReturnType<typeof useHub> }): Promise<void> {
@@ -730,5 +731,62 @@ describe("useHub Admin authority at connect", () => {
 
     expect(result.current.session).not.toBeNull();
     expect(result.current.adminAuthorization).toBe("unknown");
+  });
+});
+
+describe("useHub logout", () => {
+  it("keeps the session and reports a retryable failure on a non-2xx response", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(null, { status: 503 })),
+    );
+
+    await act(async () => {
+      await result.current.logout();
+    });
+
+    expect(result.current.session).not.toBeNull();
+    expect(result.current.logoutError).toContain("HTTP 503");
+    expect(result.current.logoutError).toContain("retry");
+  });
+
+  it("keeps the session and reports a retryable failure when the Hub is unreachable", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockRejectedValue(new TypeError("network down")),
+    );
+
+    await act(async () => {
+      await result.current.logout();
+    });
+
+    expect(result.current.session).not.toBeNull();
+    expect(result.current.logoutError).toContain("could not be reached");
+  });
+
+  it("clears the session only after the Hub confirms the logout, and can retry", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("network down"))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await act(async () => {
+      await result.current.logout();
+    });
+    expect(result.current.session).not.toBeNull();
+    expect(result.current.logoutError).not.toBeNull();
+
+    await act(async () => {
+      await result.current.logout();
+    });
+    expect(result.current.session).toBeNull();
+    expect(result.current.logoutError).toBeNull();
   });
 });
