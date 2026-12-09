@@ -1,8 +1,8 @@
 //! Retention: the event log keeps exactly the backfillable window, and expired
 //! bookkeeping rows are removed without disturbing live state.
 
-use myrlet_protocol::{PairWorkerRequest, WorkerId};
-use myrlet_store::HubStore;
+use protocol::{PairWorkerRequest, WorkerId};
+use store::HubStore;
 
 #[path = "common/mod.rs"]
 mod common;
@@ -51,7 +51,7 @@ async fn event_log_is_trimmed_to_the_retained_window() {
     );
     assert!(matches!(
         store.list_events_after(0, 100, 5).await,
-        Err(myrlet_store::StoreError::CursorExpired)
+        Err(store::StoreError::CursorExpired)
     ));
 
     // A second sweep at the same window deletes nothing more.

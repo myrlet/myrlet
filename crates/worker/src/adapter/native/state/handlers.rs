@@ -1,6 +1,6 @@
 //! Transition rules of [`Machine`] for native records, write results and timers.
 
-use myrlet_protocol::{AppendDelivery, ControlOutcome, ControlReason};
+use protocol::{AppendDelivery, ControlOutcome, ControlReason};
 
 use super::{
     Action, Command, InFlight, Machine, NativeReply, Op, Purpose, Timer, Written, RESPONSE_BOUND,

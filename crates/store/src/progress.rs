@@ -8,7 +8,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
-use myrlet_protocol::{
+use protocol::{
     FinishReceipt, FinishReportRequest, HubEventEnvelope, ProgressFileDocument, ProgressReceipt,
     ProgressReportRequest, ProgressSummary, TaskId, TaskStatus, WorkerId,
 };

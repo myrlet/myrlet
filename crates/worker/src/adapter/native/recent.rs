@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use myrlet_protocol::{AppendDelivery, ControlAnswer, ControlOperation};
+use protocol::{AppendDelivery, ControlAnswer, ControlOperation};
 
 /// Request IDs remembered per execution.
 pub const RECENT_REQUESTS: usize = 128;
@@ -79,7 +79,7 @@ impl Recent {
 
 #[cfg(test)]
 mod tests {
-    use myrlet_protocol::{ControlOutcome, ControlReason};
+    use protocol::{ControlOutcome, ControlReason};
 
     use super::*;
 

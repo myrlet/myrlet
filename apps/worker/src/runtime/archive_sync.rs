@@ -9,8 +9,8 @@
 
 use std::sync::Arc;
 
-use myrlet_protocol::{ArchiveFinalizeRequest, TaskId};
-use myrlet_worker::{chunk_at, compress_events, CompressedArchive, LocalTaskRecord};
+use execution::{chunk_at, compress_events, CompressedArchive, LocalTaskRecord};
+use protocol::{ArchiveFinalizeRequest, TaskId};
 
 use super::registry::TaskEntry;
 use super::{blocking, RuntimeCore};

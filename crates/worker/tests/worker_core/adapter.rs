@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use myrlet_worker::ExecutorAdapter as _;
-use myrlet_worker::{build_startup_prompt, ProcessAdapter};
+use execution::ExecutorAdapter as _;
+use execution::{build_startup_prompt, ProcessAdapter};
 use tokio::sync::mpsc;
 
 use super::common::{submit_request, submit_request_with};
@@ -73,7 +73,7 @@ async fn launched_harness_inherits_live_hub_connection_settings() {
     let mut request = submit_request(temp.path());
     request.hub_url = Some("https://hub.example.invalid:4140".to_owned());
     request.hub_ca_file = Some(ca.clone());
-    let (on_exit, mut exited) = mpsc::channel(myrlet_worker::EXIT_CHANNEL_CAPACITY);
+    let (on_exit, mut exited) = mpsc::channel(execution::EXIT_CHANNEL_CAPACITY);
     adapter.submit(request, on_exit).await.unwrap();
     tokio::time::timeout(Duration::from_secs(10), exited.recv())
         .await

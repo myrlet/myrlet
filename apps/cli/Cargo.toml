@@ -1,5 +1,5 @@
 [package]
-name = "myrlet-cli"
+name = "myrlet"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,8 +11,8 @@ path = "src/main.rs"
 
 [dependencies]
 libc.workspace = true
-myrlet-client.workspace = true
-myrlet-protocol.workspace = true
+client.workspace = true
+protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

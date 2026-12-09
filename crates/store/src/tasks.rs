@@ -2,7 +2,7 @@
 
 use rusqlite::{params, Connection, Transaction};
 
-use myrlet_protocol::{
+use protocol::{
     BlockingDependency, TaskDefinition, TaskId, TaskRecord, TaskStatus, TaskValidationError,
     WorkerId,
 };
@@ -120,7 +120,7 @@ fn write_task_state(
 /// sweeps keep the original stamp. Rows without a `terminal_at_ms` (legacy data) are never
 /// archived: inferring one from `updated_at_ms` would archive them prematurely.
 pub fn archive_terminal_tasks(conn: &Connection, now_ms: i64) -> Result<usize, StoreError> {
-    let cutoff = now_ms.saturating_sub(myrlet_protocol::TASK_ARCHIVE_AFTER_TERMINAL_MS);
+    let cutoff = now_ms.saturating_sub(protocol::TASK_ARCHIVE_AFTER_TERMINAL_MS);
     let archived = conn.execute(ARCHIVE_SWEEP_SQL, params![now_ms, cutoff])?;
     Ok(archived)
 }

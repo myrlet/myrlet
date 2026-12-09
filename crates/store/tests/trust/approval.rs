@@ -3,8 +3,8 @@
 
 use std::collections::HashSet;
 
-use myrlet_protocol::{SecurityTrustSettings, TaskStatus, WorkerApprovalStatus};
-use myrlet_store::{HubStore, StoreError};
+use protocol::{SecurityTrustSettings, TaskStatus, WorkerApprovalStatus};
+use store::{HubStore, StoreError};
 
 use super::helpers::{
     approve, claim, connect, definition, inventory, list_capability, pair, worker, T0,

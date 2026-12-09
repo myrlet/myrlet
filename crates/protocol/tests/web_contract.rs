@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use myrlet_protocol::{
+use protocol::{
     CancelState, CancelTaskRequest, ExecutorKind, GlobalSnapshot, HubEventEnvelope, PermissionTier,
     SnapshotTaskSummary, TaskReadResponse, TaskRecord, TaskStatus, WorkerApprovalStatus,
     WorkerInventory, SNAPSHOT_SCHEMA_VERSION,
@@ -109,7 +109,7 @@ fn hub_event_fixture_round_trips_and_is_unique() {
     let mut unique = kinds.clone();
     unique.dedup();
     assert_eq!(kinds, unique, "the shared event fixture repeats a kind");
-    // Canonical coverage against `myrlet_store::events::EMITTED_EVENT_KINDS` lives in
+    // Canonical coverage against `store::events::EMITTED_EVENT_KINDS` lives in
     // `crates/store/tests/event_kinds_test.rs`; this test proves the fixture bytes
     // deserialize into the envelope DTO and that the key kinds the Web handles are present.
     for kind in [

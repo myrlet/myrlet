@@ -2,12 +2,12 @@
 
 use std::path::Path;
 
-use myrlet_protocol::{ExecutorKind, SlotId, TaskId};
-use myrlet_worker::{LocalTaskRecord, TaskStore};
+use execution::{LocalTaskRecord, TaskStore};
+use protocol::{ExecutorKind, SlotId, TaskId};
 
 fn record(root: &Path, task: &str, slot: &str) -> LocalTaskRecord {
     let dir = root.join(task);
-    myrlet_protocol::ensure_private_dir(&dir).unwrap();
+    protocol::ensure_private_dir(&dir).unwrap();
     LocalTaskRecord::new(
         TaskId::new(task),
         SlotId::new(slot),
@@ -93,7 +93,7 @@ fn a_failed_disk_write_leaves_the_in_memory_record_unchanged() {
 
     // Restoring the path (private mode included) lets the same update succeed.
     std::fs::remove_dir(&record_path).unwrap();
-    myrlet_protocol::write_private_file_atomic(&record_path, &before).unwrap();
+    protocol::write_private_file_atomic(&record_path, &before).unwrap();
     store
         .update(&TaskId::new("task_01"), |record| {
             record.progress_acked_sha256 = Some("cafebabe".to_owned())

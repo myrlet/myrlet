@@ -3,7 +3,7 @@
 use rusqlite::{params, Connection, Transaction};
 use subtle::ConstantTimeEq;
 
-use myrlet_protocol::{
+use protocol::{
     sha256_hex, AdminDeviceRequestSummary, DeviceAuthorizationResponse, DeviceTokenResponse,
     DEVICE_CREATION_RATE_PER_MINUTE, DEVICE_POLL_INTERVAL_SECONDS, DEVICE_REQUEST_LIFETIME_MS,
 };
@@ -29,8 +29,8 @@ pub fn create_device_request(
         return Err(StoreError::RateLimited);
     }
     let device_code = random_hex(DEVICE_CODE_BYTES);
-    let user_code = myrlet_protocol::random_user_code();
-    let request_id = myrlet_protocol::random_request_id();
+    let user_code = protocol::random_user_code();
+    let request_id = protocol::random_request_id();
     let expires_at_ms = now_ms + DEVICE_REQUEST_LIFETIME_MS;
     conn.execute(
         "INSERT INTO admin_device_requests \
@@ -126,7 +126,7 @@ pub fn redeem_device_code(
             })
         }
     }
-    let credential_id = myrlet_protocol::random_credential_id();
+    let credential_id = protocol::random_credential_id();
     let credential = random_hex(CREDENTIAL_BYTES);
     tx.execute(
         "INSERT INTO admin_credentials (credential_id, token_sha256, created_at_ms) \

@@ -8,9 +8,9 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use myrlet_protocol::TaskId;
-use myrlet_worker::LocalTaskRecord;
-use myrlet_worker::Probe;
+use execution::LocalTaskRecord;
+use execution::Probe;
+use protocol::TaskId;
 use tokio::task::JoinHandle;
 use tokio::time::Interval;
 
@@ -415,4 +415,4 @@ enum WriteErrorDisposition {
 }
 
 /// Conservative per-request Activity budget, below the shared Hub request-body bound.
-const MAX_ACTIVITY_REQUEST_BYTES: usize = myrlet_protocol::MAX_REQUEST_BODY_BYTES - 16 * 1024;
+const MAX_ACTIVITY_REQUEST_BYTES: usize = protocol::MAX_REQUEST_BODY_BYTES - 16 * 1024;

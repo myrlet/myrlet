@@ -1,6 +1,6 @@
 //! The flat command model: one variant per one-word command and its validated options.
 
-use myrlet_protocol::{LocalAdminCommand, LocalCommand, PermissionTier};
+use protocol::{LocalAdminCommand, LocalCommand, PermissionTier};
 
 use super::TaskRoutingUpdate;
 
@@ -80,11 +80,11 @@ impl Command {
 pub enum ListCommand {
     Tasks {
         limit: Option<usize>,
-        status: Option<myrlet_protocol::TaskStatus>,
-        parent_task_id: Option<myrlet_protocol::TaskId>,
-        space_id: Option<myrlet_protocol::SpaceId>,
-        claimed_worker_id: Option<myrlet_protocol::WorkerId>,
-        owner_worker_id: Option<myrlet_protocol::WorkerId>,
+        status: Option<protocol::TaskStatus>,
+        parent_task_id: Option<protocol::TaskId>,
+        space_id: Option<protocol::SpaceId>,
+        claimed_worker_id: Option<protocol::WorkerId>,
+        owner_worker_id: Option<protocol::WorkerId>,
         cursor: Option<String>,
     },
     Workers,
@@ -119,7 +119,7 @@ pub enum CreateCommand {
         idempotency_key: Option<String>,
         title: String,
         prompt: Option<String>,
-        space_id: Option<myrlet_protocol::SpaceId>,
+        space_id: Option<protocol::SpaceId>,
         repeat: bool,
     },
     Space {
@@ -143,7 +143,7 @@ pub enum UpdateCommand {
         id: String,
         idempotency_key: Option<String>,
         dependencies: Option<Vec<String>>,
-        space_id: Option<myrlet_protocol::SpaceId>,
+        space_id: Option<protocol::SpaceId>,
         title: Option<String>,
         prompt: Option<String>,
         routing: TaskRoutingUpdate,
@@ -179,7 +179,7 @@ pub enum DeleteCommand {
 pub enum TasksCommand {
     Tree {
         id: String,
-        direction: myrlet_protocol::TaskTreeDirection,
+        direction: protocol::TaskTreeDirection,
         max_depth: Option<u8>,
         limit: Option<usize>,
     },
@@ -194,7 +194,7 @@ pub enum TasksCommand {
     Submit {
         file: Option<String>,
         idempotency_key: Option<String>,
-        definition: Option<Box<myrlet_protocol::TaskDefinition>>,
+        definition: Option<Box<protocol::TaskDefinition>>,
     },
     /// Manually release an existing draft Task.
     Trigger {
@@ -225,7 +225,7 @@ pub enum TasksCommand {
     /// Live append of one message to a dispatched Task.
     Append {
         id: String,
-        request: myrlet_protocol::TaskControlRequest,
+        request: protocol::TaskControlRequest,
     },
 }
 

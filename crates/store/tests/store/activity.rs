@@ -1,6 +1,6 @@
 //! Worker Activity uploads, pages, and validation.
 
-use myrlet_protocol::ReasoningData;
+use protocol::ReasoningData;
 
 use crate::support::*;
 
@@ -31,7 +31,7 @@ async fn activity_upserts_by_seq_and_merges_the_run_record() {
         data.output = Some("hello".into());
     }
     let run = RunRecord {
-        executor_kind: myrlet_protocol::ExecutorKind::Claude,
+        executor_kind: protocol::ExecutorKind::Claude,
         model: Some("claude-test".into()),
         session_id: None,
         started_at_ms: Some(T0),
@@ -217,7 +217,7 @@ async fn activity_rejects_out_of_range_sequence_and_usage_without_partial_writes
 
     // The same holds when the item is valid but a usage counter in the run record is not.
     let run = RunRecord {
-        executor_kind: myrlet_protocol::ExecutorKind::Claude,
+        executor_kind: protocol::ExecutorKind::Claude,
         model: None,
         session_id: None,
         started_at_ms: None,

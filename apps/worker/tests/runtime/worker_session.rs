@@ -7,12 +7,12 @@ use crate::support;
 
 use std::time::Duration;
 
-use myrlet_protocol::{LocalCommand, TaskId};
-use myrlet_worker_daemon::credentials::save_credentials;
-use myrlet_worker_daemon::runtime::WorkerRuntime;
-use myrlet_worker_daemon::WorkerConfig;
+use protocol::{LocalCommand, TaskId};
 use support::{eventually, temp_home, write_config, Report};
 use tokio::sync::watch;
+use worker::credentials::save_credentials;
+use worker::runtime::WorkerRuntime;
+use worker::WorkerConfig;
 
 /// Poll `probe` until it is true or `limit` elapses; returns the final value.
 #[tokio::test(flavor = "multi_thread")]
@@ -320,28 +320,28 @@ async fn activity_items_start_at_seq_zero_and_arrive_before_finish() {
     let first = items.iter().find(|item| item.seq == 0).expect("seq 0");
     assert_eq!(
         first.kind,
-        myrlet_protocol::ActivityKind::Lifecycle,
+        protocol::ActivityKind::Lifecycle,
         "the session boundary is the first observed item; there is no synthetic prompt row"
     );
     let messages: Vec<_> = items
         .iter()
-        .filter(|item| item.kind == myrlet_protocol::ActivityKind::Message)
+        .filter(|item| item.kind == protocol::ActivityKind::Message)
         .collect();
     assert!(
         messages.iter().any(|item| matches!(
             &item.data,
-            myrlet_protocol::ActivityData::Message(data) if data.text == "working"
+            protocol::ActivityData::Message(data) if data.text == "working"
         )),
         "the assistant message is captured: {items:?}"
     );
     let tool: Vec<_> = items
         .iter()
-        .filter(|item| item.kind == myrlet_protocol::ActivityKind::FileRead)
+        .filter(|item| item.kind == protocol::ActivityKind::FileRead)
         .collect();
     assert!(tool.iter().any(|item| matches!(
         &item.data,
-        myrlet_protocol::ActivityData::FileRead(data)
-            if data.status == myrlet_protocol::ActivityStatus::Completed
+        protocol::ActivityData::FileRead(data)
+            if data.status == protocol::ActivityStatus::Completed
     )));
     assert!(
         items.iter().any(|item| item.seq > 0),
@@ -354,7 +354,7 @@ async fn activity_items_start_at_seq_zero_and_arrive_before_finish() {
     });
     assert_eq!(
         run.map(|run| run.executor_kind),
-        Some(myrlet_protocol::ExecutorKind::Claude),
+        Some(protocol::ExecutorKind::Claude),
     );
 
     support::stop_worker(worker, shutdown).await;
@@ -411,7 +411,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     tokio::time::sleep(Duration::from_millis(400)).await;
 
     // A command for a Task this Worker never registered is rejected locally.
-    let unknown = myrlet_protocol::send(
+    let unknown = protocol::send(
         &socket_path,
         &LocalCommand::Done {
             task_id: TaskId::new("task_missing"),
@@ -421,7 +421,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     assert!(!unknown.local_receipt);
     assert!(unknown.outcome.contains("no locally recorded Task"));
 
-    let done = myrlet_protocol::send(
+    let done = protocol::send(
         &socket_path,
         &LocalCommand::Done {
             task_id: TaskId::new("task_one"),
@@ -432,7 +432,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     assert_eq!(done.hub_confirmed, Some(true));
     assert!(matches!(hub.next_report().await, Report::Result { .. }));
 
-    let check = myrlet_protocol::send(
+    let check = protocol::send(
         &socket_path,
         &LocalCommand::ResultCheck {
             task_id: TaskId::new("task_one"),
@@ -442,7 +442,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     assert!(check.local_receipt);
     assert!(check.local_sha256.is_none(), "no result file yet");
 
-    let status = myrlet_protocol::send(
+    let status = protocol::send(
         &socket_path,
         &LocalCommand::ResultStatus {
             task_id: TaskId::new("task_one"),
@@ -485,7 +485,7 @@ async fn a_welcome_from_the_wrong_hub_stops_the_worker() {
         .expect("worker task");
     assert!(matches!(
         result,
-        Err(myrlet_worker_daemon::RuntimeError::HubMismatch { .. })
+        Err(worker::RuntimeError::HubMismatch { .. })
     ));
 }
 
@@ -508,7 +508,7 @@ async fn a_committed_claim_replays_until_local_registration_succeeds() {
     // The Hub will commit the claim, but the canonical Task entry is currently a regular file,
     // so preparing the private Task directory fails after the successful Hub response.
     let blocked = home.worker_tasks_dir().join("task_admission_retry");
-    myrlet_protocol::write_private_file_atomic(&blocked, b"blocked").expect("blocker");
+    protocol::write_private_file_atomic(&blocked, b"blocked").expect("blocker");
     hub.send_frame(support::wakeup_frame("task_admission_retry"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     // Local admission drops the live token; the Worker reconnects while preserving the claim.
@@ -572,19 +572,18 @@ async fn a_reconnect_flush_keeps_heartbeating_during_a_slow_upload() {
 
     // Seed one durable Task whose Result is already owed, so the session prelude must upload
     // it before entering the normal frame loop.
-    myrlet_protocol::ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
+    protocol::ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
     let task_dir = home.worker_tasks_dir().join("task_slow");
-    myrlet_protocol::ensure_private_dir(&task_dir).expect("task dir");
-    myrlet_protocol::write_private_file_atomic(&task_dir.join("result.md"), b"A")
-        .expect("result file");
-    let mut record = myrlet_worker::LocalTaskRecord::new(
+    protocol::ensure_private_dir(&task_dir).expect("task dir");
+    protocol::write_private_file_atomic(&task_dir.join("result.md"), b"A").expect("result file");
+    let mut record = execution::LocalTaskRecord::new(
         TaskId::new("task_slow"),
-        myrlet_protocol::SlotId::new("slot-1"),
-        myrlet_protocol::ExecutorKind::Process,
+        protocol::SlotId::new("slot-1"),
+        protocol::ExecutorKind::Process,
         task_dir,
     );
-    record.result_pending = Some(myrlet_worker::PendingResult::new(1, Some("A".to_owned())));
-    myrlet_worker::TaskStore::open(home.worker_tasks_dir())
+    record.result_pending = Some(execution::PendingResult::new(1, Some("A".to_owned())));
+    execution::TaskStore::open(home.worker_tasks_dir())
         .expect("store")
         .register_if_absent(record)
         .expect("seed pending Result");
@@ -730,7 +729,7 @@ async fn an_oversized_control_request_is_bounded_and_rejected() {
         .read_line(&mut reply)
         .await
         .expect("the bounded reader answers instead of waiting forever");
-    let reply: myrlet_protocol::LocalReply =
+    let reply: protocol::LocalReply =
         serde_json::from_str(reply.trim()).expect("the reply is a LocalReply");
     assert!(
         !reply.local_receipt,

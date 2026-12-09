@@ -3,7 +3,7 @@
 use rusqlite::{Connection, OptionalExtension};
 use subtle::ConstantTimeEq;
 
-use myrlet_protocol::WorkerId;
+use protocol::WorkerId;
 
 use crate::error::StoreError;
 use crate::task_row::TaskRow;
@@ -71,7 +71,7 @@ impl CoordinationCredential {
     pub fn new(worker_id: WorkerId, bearer: &str) -> Self {
         Self {
             worker_id,
-            digest: myrlet_protocol::sha256_hex(bearer.as_bytes()),
+            digest: protocol::sha256_hex(bearer.as_bytes()),
         }
     }
 }

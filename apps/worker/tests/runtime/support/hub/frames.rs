@@ -2,7 +2,7 @@
 
 use serde_json::{json, Value};
 
-use myrlet_protocol::WORKER_PROTOCOL_VERSION;
+use protocol::WORKER_PROTOCOL_VERSION;
 
 use crate::support::{CONNECTION_ID, WORKER_ID};
 

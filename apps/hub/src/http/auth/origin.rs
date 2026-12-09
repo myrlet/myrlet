@@ -37,7 +37,7 @@ pub(super) fn origin_matches(origin: &str, headers: &HeaderMap) -> bool {
     } else {
         "http"
     };
-    myrlet_protocol::canonical_origin(origin)
+    protocol::canonical_origin(origin)
         .is_some_and(|origin| origin == format!("{scheme}://{host}").to_lowercase())
 }
 

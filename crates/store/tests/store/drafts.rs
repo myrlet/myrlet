@@ -26,12 +26,12 @@ async fn trigger(
     store: &HubStore,
     key: &str,
     task_id: &TaskId,
-) -> Result<myrlet_protocol::TriggerTaskResponse, StoreError> {
+) -> Result<protocol::TriggerTaskResponse, StoreError> {
     store
         .trigger_task(
             key.into(),
             task_id.clone(),
-            myrlet_protocol::TriggerTaskRequest {},
+            protocol::TriggerTaskRequest {},
             None,
             T0,
         )
@@ -181,7 +181,7 @@ async fn a_repeat_trigger_creates_exactly_one_clean_successor_draft() {
         .trigger_task(
             "release".into(),
             created.id.clone(),
-            myrlet_protocol::TriggerTaskRequest {},
+            protocol::TriggerTaskRequest {},
             owner,
             T0,
         )
@@ -535,7 +535,7 @@ async fn draft_authority_is_the_ordinary_task_ownership_boundary() {
             .trigger_task(
                 "trigger-other".into(),
                 created.id.clone(),
-                myrlet_protocol::TriggerTaskRequest {},
+                protocol::TriggerTaskRequest {},
                 Some(stranger),
                 T0
             )
@@ -558,7 +558,7 @@ async fn draft_authority_is_the_ordinary_task_ownership_boundary() {
         .trigger_task(
             "trigger-owner".into(),
             created.id,
-            myrlet_protocol::TriggerTaskRequest {},
+            protocol::TriggerTaskRequest {},
             Some(owner),
             T0,
         )

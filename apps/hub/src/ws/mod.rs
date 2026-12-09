@@ -10,7 +10,7 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
-use myrlet_protocol::{
+use protocol::{
     HubWelcomePayload, WorkerHelloPayload, WorkerId, WorkerWireEnvelope, WorkerWireKind,
     MAX_WS_FRAME_BYTES, WORKER_PROTOCOL_VERSION,
 };
@@ -23,7 +23,7 @@ use crate::config::HEARTBEAT_INTERVAL_MS;
 use crate::error::ApiError;
 use crate::state::{now_ms, HubState, LiveWorker, Outbound, CONNECTION_QUEUE};
 use crate::wakeup::spawn_wakeup;
-use myrlet_protocol::LEASE_TTL_MS;
+use protocol::LEASE_TTL_MS;
 use replay::{close_after_replay_failure, replay_cancels, ReplayOutcome};
 
 mod frames;
@@ -377,9 +377,9 @@ mod tests {
     #[test]
     fn a_maximum_length_cancel_reason_fits_one_wss_frame() {
         let worker_id = WorkerId::new(WORKER);
-        let payload = myrlet_protocol::TaskCancelPayload {
-            task_id: myrlet_protocol::TaskId::new("task_1"),
-            reason: Some("x".repeat(myrlet_protocol::MAX_CANCEL_REASON_BYTES)),
+        let payload = protocol::TaskCancelPayload {
+            task_id: protocol::TaskId::new("task_1"),
+            reason: Some("x".repeat(protocol::MAX_CANCEL_REASON_BYTES)),
         };
         let frame = build_hub_frame(WorkerWireKind::TaskCancel, &worker_id, 0, payload)
             .expect("a maximum-length cancel frame encodes");
@@ -441,7 +441,7 @@ mod tests {
                         "capabilities": [],
                         "executors": [{
                             "kind": "claude",
-                            "models": (0..=myrlet_protocol::MAX_MODELS_PER_EXECUTOR)
+                            "models": (0..=protocol::MAX_MODELS_PER_EXECUTOR)
                                 .map(|index| format!("model-{index}"))
                                 .collect::<Vec<_>>(),
                         }],
@@ -459,7 +459,7 @@ mod tests {
                         "capabilities": [],
                         "executors": [{
                             "kind": "claude",
-                            "models": ["m".repeat(myrlet_protocol::MAX_MODEL_NAME_BYTES + 1)],
+                            "models": ["m".repeat(protocol::MAX_MODEL_NAME_BYTES + 1)],
                         }],
                     }),
                 ),

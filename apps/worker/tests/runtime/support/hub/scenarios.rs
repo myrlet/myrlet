@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 
-use myrlet_protocol::{sha256_hex, ExecutorKind};
+use protocol::{sha256_hex, ExecutorKind};
 
 use super::archive::ConfirmedArchive;
 use super::claim::ClaimFixture;

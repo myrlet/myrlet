@@ -1,7 +1,7 @@
 //! Task and claim fixtures: canonical definitions and timestamped submissions.
 
-use myrlet_protocol::{ClaimTaskRequest, TaskDefinition, TaskId};
-use myrlet_store::HubStore;
+use protocol::{ClaimTaskRequest, TaskDefinition, TaskId};
+use store::HubStore;
 
 use super::T0;
 

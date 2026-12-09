@@ -15,11 +15,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use base64::Engine;
-use myrlet_protocol::{
+use execution::{LocalTaskRecord, PendingArtifact, PendingLink};
+use protocol::{
     ArtifactChunkRequest, ArtifactRegistrationRequest, DeliverableOutcome, LinkRegistrationRequest,
     TaskId, MAX_ARTIFACT_CHUNK_BYTES,
 };
-use myrlet_worker::{LocalTaskRecord, PendingArtifact, PendingLink};
 
 use super::{blocking, RuntimeCore};
 use crate::reporting::ReportError;

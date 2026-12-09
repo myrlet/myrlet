@@ -46,7 +46,7 @@ async fn finalize(
 ) -> (u16, Value) {
     let body = json!({
         "rawLength": raw.len(),
-        "rawSha256": myrlet_protocol::sha256_hex(raw),
+        "rawSha256": protocol::sha256_hex(raw),
     })
     .to_string();
     hub.post_worker(
@@ -268,8 +268,8 @@ async fn an_oversized_declared_archive_is_rejected_without_confirmation() {
     assert_eq!(uploaded.0, 200, "{}", uploaded.1);
 
     let body = json!({
-        "rawLength": myrlet_protocol::MAX_ARCHIVE_UNCOMPRESSED_BYTES + 1,
-        "rawSha256": myrlet_protocol::sha256_hex(b"small"),
+        "rawLength": protocol::MAX_ARCHIVE_UNCOMPRESSED_BYTES + 1,
+        "rawSha256": protocol::sha256_hex(b"small"),
     })
     .to_string();
     let rejected = hub
@@ -294,7 +294,7 @@ async fn an_oversized_chunk_is_rejected_before_storage() {
     let task_id = hub
         .claim_one(&mut socket, &credential, &connection, "oversized-chunk")
         .await;
-    let bytes = vec![b'z'; myrlet_protocol::MAX_ARCHIVE_CHUNK_BYTES + 1];
+    let bytes = vec![b'z'; protocol::MAX_ARCHIVE_CHUNK_BYTES + 1];
     let rejected = upload_chunk(&hub, &credential, &connection, &task_id, 0, &bytes).await;
     assert_eq!(rejected.0, 400, "{}", rejected.1);
     assert_eq!(rejected.1["error"], "InvalidInput");

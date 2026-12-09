@@ -12,7 +12,7 @@ use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 
-use myrlet_protocol::{
+use protocol::{
     encode_local_admin_reply, parse_local_admin_request, LocalAdminCommand, LocalAdminReply,
     MAX_LOCAL_ADMIN_REPLY_BYTES,
 };
@@ -189,16 +189,16 @@ async fn run_command(
 }
 
 /// Map a store failure to the fixed safe text Local Root can show an operator.
-fn safe_message(error: &myrlet_store::StoreError) -> String {
+fn safe_message(error: &store::StoreError) -> String {
     match error {
-        myrlet_store::StoreError::NotFound => "no such pending request or credential".into(),
-        myrlet_store::StoreError::WebAdminTokenNotProvisioned => {
+        store::StoreError::NotFound => "no such pending request or credential".into(),
+        store::StoreError::WebAdminTokenNotProvisioned => {
             "no Web login credential exists yet; create one first".into()
         }
-        myrlet_store::StoreError::WebAdminCredentialExists => {
+        store::StoreError::WebAdminCredentialExists => {
             "a Web login credential already exists; rotate it instead".into()
         }
-        myrlet_store::StoreError::RateLimited => "rate limited; retry later".into(),
+        store::StoreError::RateLimited => "rate limited; retry later".into(),
         _ => "the operation could not be completed".into(),
     }
 }
@@ -214,7 +214,7 @@ fn write_reply(
 }
 
 /// Remove the socket on clean shutdown; a failure is logged, never fatal.
-pub fn remove_socket(home: &myrlet_protocol::MyrletHome) {
+pub fn remove_socket(home: &protocol::MyrletHome) {
     let path: PathBuf = home.hub_admin_socket();
     match std::fs::remove_file(&path) {
         Ok(()) => {}
@@ -228,7 +228,7 @@ pub fn remove_socket(home: &myrlet_protocol::MyrletHome) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myrlet_protocol::MyrletHome;
+    use protocol::MyrletHome;
 
     /// A Local Root socket rejects an unprivileged peer without reading a request.
     ///
@@ -242,7 +242,7 @@ mod tests {
             return;
         }
         let home = tempfile::tempdir().unwrap();
-        myrlet_protocol::ensure_private_dir(&home.path().join("hub")).unwrap();
+        protocol::ensure_private_dir(&home.path().join("hub")).unwrap();
         let config = crate::config::HubConfig {
             bind_addr: "127.0.0.1:0".parse().unwrap(),
             home: MyrletHome::resolve(Some(home.path())).unwrap(),
@@ -251,7 +251,7 @@ mod tests {
         };
         let state = crate::state::HubState::new(
             config,
-            std::sync::Arc::new(myrlet_store::HubStore::open_in_memory().unwrap()),
+            std::sync::Arc::new(store::HubStore::open_in_memory().unwrap()),
             "hub_test".to_string(),
         );
         let socket = home.path().join("hub/admin.sock");
@@ -269,11 +269,11 @@ mod tests {
         // an unprivileged peer through.
         let mut accepted = None;
         for _ in 0..200 {
-            match myrlet_protocol::send_local_admin(
+            match protocol::send_local_admin(
                 &socket,
-                &myrlet_protocol::LocalAdminCommand::DeviceRequestsList,
+                &protocol::LocalAdminCommand::DeviceRequestsList,
             ) {
-                Err(myrlet_protocol::LocalAdminChannelError::Connect { .. }) => {
+                Err(protocol::LocalAdminChannelError::Connect { .. }) => {
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
                 Err(_) => break,

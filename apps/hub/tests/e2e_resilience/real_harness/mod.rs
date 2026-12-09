@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! cargo build --workspace --bins
-//! MYRLET_REAL_HARNESS=pi,claude,codex cargo test -p myrlet-hub --test e2e_resilience \
+//! MYRLET_REAL_HARNESS=pi,claude,codex cargo test -p hub --test e2e_resilience \
 //!     real_harness -- --ignored --nocapture --test-threads=1
 //! ```
 //!

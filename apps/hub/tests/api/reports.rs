@@ -170,7 +170,7 @@ async fn a_duplicate_cancellation_report_is_acknowledged_without_a_second_event(
     assert_eq!(read_frame(&mut socket).await["kind"], "task.cancel");
 
     let answer = json!({
-        "v": myrlet_protocol::WORKER_PROTOCOL_VERSION,
+        "v": protocol::WORKER_PROTOCOL_VERSION,
         "kind": "task.cancelled",
         "messageId": "msg_cancelled",
         "workerId": worker_id,
@@ -229,7 +229,7 @@ async fn cancellation_fences_the_worker_and_survives_a_late_finish() {
     assert_eq!(command["payload"]["taskId"], task_id);
     // The Worker answers keyed by `taskId`; the Hub acknowledges idempotently.
     let answer = json!({
-        "v": myrlet_protocol::WORKER_PROTOCOL_VERSION,
+        "v": protocol::WORKER_PROTOCOL_VERSION,
         "kind": "task.cancelled",
         "messageId": "msg_cancelled",
         "workerId": worker_id,
@@ -261,7 +261,7 @@ async fn an_oversized_cancel_reason_is_invalid_input_and_leaves_the_task_unchang
     let path = format!("/v1/tasks/{task_id}/cancel");
 
     let oversized = json!({
-        "reason": "x".repeat(myrlet_protocol::MAX_CANCEL_REASON_BYTES + 1),
+        "reason": "x".repeat(protocol::MAX_CANCEL_REASON_BYTES + 1),
     });
     let rejected = hub
         .post_admin(
@@ -280,7 +280,7 @@ async fn an_oversized_cancel_reason_is_invalid_input_and_leaves_the_task_unchang
 
     // The exact byte bound is accepted, so only the documented limit rejects.
     let at_bound = json!({
-        "reason": "x".repeat(myrlet_protocol::MAX_CANCEL_REASON_BYTES),
+        "reason": "x".repeat(protocol::MAX_CANCEL_REASON_BYTES),
     });
     let accepted = hub
         .post_admin(

@@ -84,7 +84,7 @@ async fn a_duplicate_cancellation_report_is_recorded_without_a_second_event() {
         .unwrap();
     let report = TaskCancelledPayload {
         task_id: record.id.clone(),
-        state: myrlet_protocol::CancelState::Confirmed,
+        state: protocol::CancelState::Confirmed,
         reason: Some("operator".into()),
     };
 
@@ -120,10 +120,7 @@ async fn a_duplicate_cancellation_report_is_recorded_without_a_second_event() {
         .iter()
         .find(|task| task.id == record.id)
         .expect("the cancelled Task is in the Snapshot");
-    assert_eq!(
-        summary.cancel_state,
-        Some(myrlet_protocol::CancelState::Confirmed)
-    );
+    assert_eq!(summary.cancel_state, Some(protocol::CancelState::Confirmed));
 }
 
 #[tokio::test]
@@ -138,7 +135,7 @@ async fn a_cancellation_report_for_a_non_cancelled_task_is_not_recorded() {
     .await;
     let report = TaskCancelledPayload {
         task_id: record.id.clone(),
-        state: myrlet_protocol::CancelState::Uncertain,
+        state: protocol::CancelState::Uncertain,
         reason: None,
     };
 
@@ -229,7 +226,7 @@ async fn an_oversized_cancel_reason_is_rejected_before_any_write() {
     let record = submit(&store, "bounded", definition("bounded")).await;
 
     let oversized = CancelTaskRequest {
-        reason: Some("x".repeat(myrlet_protocol::MAX_CANCEL_REASON_BYTES + 1)),
+        reason: Some("x".repeat(protocol::MAX_CANCEL_REASON_BYTES + 1)),
     };
     let rejected = store
         .cancel_task(
@@ -250,7 +247,7 @@ async fn an_oversized_cancel_reason_is_rejected_before_any_write() {
     assert_eq!(unchanged.cancel_reason, None);
 
     // The exact byte bound is accepted and stored.
-    let at_bound = "x".repeat(myrlet_protocol::MAX_CANCEL_REASON_BYTES);
+    let at_bound = "x".repeat(protocol::MAX_CANCEL_REASON_BYTES);
     let (cancelled, _, _, replay) = store
         .cancel_task(
             "cancel-boundary".into(),

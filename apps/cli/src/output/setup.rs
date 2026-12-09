@@ -3,7 +3,7 @@
 
 use std::io::{self, Write};
 
-use myrlet_protocol::{
+use protocol::{
     CapabilityListResponse, CreateCapabilityResponse, DeleteSpaceResponse,
     RemoveCapabilityResponse, SecurityTrustSettings, Space, SpaceListResponse, StatsResponse,
 };

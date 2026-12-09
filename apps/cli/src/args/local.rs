@@ -4,7 +4,7 @@
 //! These never reach the Hub: each writes one request to the Worker control socket, so
 //! their grammar is kept apart from Hub reads and administration.
 
-use myrlet_protocol::{LocalCommand, TaskId};
+use protocol::{LocalCommand, TaskId};
 
 use super::{flagsets, take_target, task_target, usage, RawArgs, Scanner};
 use crate::CliError;

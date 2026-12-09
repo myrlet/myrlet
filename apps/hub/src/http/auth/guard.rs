@@ -2,7 +2,7 @@
 
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
-use myrlet_protocol::WEB_ADMIN_COOKIE;
+use protocol::WEB_ADMIN_COOKIE;
 
 use crate::error::ApiError;
 use crate::state::HubState;
@@ -74,14 +74,14 @@ mod tests {
         let state = crate::state::HubState::new(
             crate::config::HubConfig {
                 bind_addr: "127.0.0.1:0".parse().unwrap(),
-                home: myrlet_protocol::MyrletHome::resolve(Some(
+                home: protocol::MyrletHome::resolve(Some(
                     &tempfile::tempdir().unwrap().path().join("home"),
                 ))
                 .unwrap(),
                 shutdown_timeout_ms: 1_000,
                 ui_enabled: false,
             },
-            std::sync::Arc::new(myrlet_store::HubStore::open_in_memory().unwrap()),
+            std::sync::Arc::new(store::HubStore::open_in_memory().unwrap()),
             "hub_test".to_string(),
         );
         Router::new()

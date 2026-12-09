@@ -14,7 +14,7 @@ use std::path::Path;
 use base64::Engine;
 use flate2::write::GzEncoder;
 use flate2::Compression;
-use myrlet_protocol::{
+use protocol::{
     hex_lower, ArchiveChunkRequest, MAX_ARCHIVE_CHUNK_BYTES, MAX_ARCHIVE_COMPRESSED_BYTES,
     MAX_ARCHIVE_UNCOMPRESSED_BYTES,
 };
@@ -118,7 +118,7 @@ mod tests {
         std::fs::write(&path, raw).unwrap();
         let archive = compress_events(&path).unwrap();
         assert_eq!(archive.raw_length, raw.len() as u64);
-        assert_eq!(archive.raw_sha256, myrlet_protocol::sha256_hex(raw));
+        assert_eq!(archive.raw_sha256, protocol::sha256_hex(raw));
         assert_eq!(decompress(&archive.compressed), raw);
     }
 
@@ -129,7 +129,7 @@ mod tests {
         let first = compress_events(&path).unwrap();
         let second = compress_events(&path).unwrap();
         assert_eq!(first.raw_length, 0);
-        assert_eq!(first.raw_sha256, myrlet_protocol::sha256_hex(b""));
+        assert_eq!(first.raw_sha256, protocol::sha256_hex(b""));
         assert_eq!(first.compressed, second.compressed, "gzip is deterministic");
         assert!(decompress(&first.compressed).is_empty());
     }
@@ -215,7 +215,7 @@ mod tests {
             assert_eq!(archive.raw_length, raw.len() as u64, "{name} length");
             assert_eq!(
                 archive.raw_sha256,
-                myrlet_protocol::sha256_hex(raw.as_bytes()),
+                protocol::sha256_hex(raw.as_bytes()),
                 "{name} digest"
             );
             assert_eq!(

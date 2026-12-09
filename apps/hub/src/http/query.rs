@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use myrlet_protocol::{
+use protocol::{
     TaskCursor, TaskListQuery, TaskStatus, TaskTreeDirection, DEFAULT_METRIC_HISTORY_LIMIT,
     DEFAULT_METRIC_HISTORY_RANGE_MS, MAX_METRIC_HISTORY_LIMIT, MAX_METRIC_HISTORY_RANGE_MS,
     MAX_TREE_DEPTH,

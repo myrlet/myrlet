@@ -1,6 +1,6 @@
 //! Async `HubStore` facade for the scoped Prompts.
 
-use myrlet_protocol::{
+use protocol::{
     DeletePromptResponse, Prompt, PromptListResponse, PutPromptRequest, TaskDefinition, WorkerId,
 };
 

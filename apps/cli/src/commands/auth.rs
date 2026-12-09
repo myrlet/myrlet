@@ -5,8 +5,8 @@
 
 use std::io::Write;
 
-use myrlet_client::{poll_device_token, probe_hub_identity, start_device_authorization};
-use myrlet_protocol::{
+use client::{poll_device_token, probe_hub_identity, start_device_authorization};
+use protocol::{
     canonical_origin, clear_admin_credentials, load_admin_credentials, save_admin_credentials,
     send_local_admin, AdminCredentials, DeviceTokenResponse, LocalAdminCommand, MyrletHome,
 };
@@ -174,7 +174,7 @@ pub(super) fn run_web_password<W: Write>(
     // Resolve the Hub data root first, so a missing MYRLET_HOME fails before prompting.
     let home = local_admin_home(env)?;
     let passphrase = super::password::read_confirmed_password().map_err(CliError::Runtime)?;
-    let verifier = myrlet_protocol::hash_password(&passphrase)
+    let verifier = protocol::hash_password(&passphrase)
         .map_err(|error| CliError::Runtime(format!("{error}; the credential was not changed")))?;
     let command = if create_only {
         LocalAdminCommand::WebPasswordCreate { verifier }
@@ -250,7 +250,7 @@ fn render_status<W: Write>(
 }
 
 /// Newtype so the borrowed local reply can be serialized without cloning the token field.
-struct LocalReplyView<'a>(&'a myrlet_protocol::LocalAdminReply);
+struct LocalReplyView<'a>(&'a protocol::LocalAdminReply);
 
 impl serde::Serialize for LocalReplyView<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {

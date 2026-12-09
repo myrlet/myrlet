@@ -8,14 +8,14 @@ use crate::support;
 
 use std::time::Duration;
 
-use myrlet_protocol::ExecutorKind;
-use myrlet_protocol::TaskId;
-use myrlet_worker::TaskStore;
-use myrlet_worker_daemon::credentials::save_credentials;
-use myrlet_worker_daemon::runtime::WorkerRuntime;
-use myrlet_worker_daemon::WorkerConfig;
+use execution::TaskStore;
+use protocol::ExecutorKind;
+use protocol::TaskId;
 use support::{eventually, temp_home, write_config, Report};
 use tokio::sync::watch;
+use worker::credentials::save_credentials;
+use worker::runtime::WorkerRuntime;
+use worker::WorkerConfig;
 
 /// Read frames until one of `kind` arrives, skipping heartbeats.
 async fn next_frame_of(hub: &mut support::StubHub, kind: &str) -> serde_json::Value {

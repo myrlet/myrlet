@@ -16,7 +16,7 @@ async fn a_claim_commits_once_and_racing_claims_yield_one_winner() {
     assert_eq!(first.task.slot_id.as_ref().unwrap().as_str(), SLOT);
     assert_eq!(
         first.task.executor_kind,
-        Some(myrlet_protocol::ExecutorKind::Claude)
+        Some(protocol::ExecutorKind::Claude)
     );
     assert_eq!(first.task.claimed_at_ms, Some(T0));
     assert_eq!(event.unwrap().kind, "task.dispatched");
@@ -218,7 +218,7 @@ async fn claim_requires_slot_range_and_a_configured_executor_kind() {
     let absent = ClaimTaskRequest {
         task_id: record.id.clone(),
         slot_id: SLOT.into(),
-        executor_kind: Some(myrlet_protocol::ExecutorKind::Codex),
+        executor_kind: Some(protocol::ExecutorKind::Codex),
     };
     let refused = store.claim_task(worker(), absent, T0).await;
     assert!(matches!(refused, Err(StoreError::InvalidTransition)));
@@ -291,7 +291,7 @@ async fn eligibility_diagnostics_explain_why_a_queued_task_is_unclaimed() {
     // A soft preference reports whether an eligible Worker matches it.
     let mut preferred = definition("preferred");
     preferred.routing.preferred_role = Some("builder".into());
-    preferred.routing.preferred_executor_kind = Some(myrlet_protocol::ExecutorKind::Claude);
+    preferred.routing.preferred_executor_kind = Some(protocol::ExecutorKind::Claude);
     let with_pref = store
         .create_task("pref".into(), preferred, None, T0)
         .await
@@ -343,7 +343,7 @@ async fn eligibility_counts_configured_slots_even_with_an_active_claim() {
 async fn eligibility_diagnostics_cover_split_capabilities_without_a_full_match() {
     let store = HubStore::open_in_memory().unwrap();
     for name in ["rust", "docker"] {
-        let request: myrlet_protocol::CreateCapabilityRequest = serde_json::from_value(
+        let request: protocol::CreateCapabilityRequest = serde_json::from_value(
             serde_json::json!({ "name": name, "description": "test capability" }),
         )
         .unwrap();
@@ -356,12 +356,11 @@ async fn eligibility_diagnostics_cover_split_capabilities_without_a_full_match()
             .create_enrollment_code(Some(600), None, T0)
             .await
             .unwrap();
-        let request: myrlet_protocol::PairWorkerRequest =
-            serde_json::from_value(serde_json::json!({
-                "enrollmentCode": issued.enrollment_code,
-                "workerId": id,
-            }))
-            .unwrap();
+        let request: protocol::PairWorkerRequest = serde_json::from_value(serde_json::json!({
+            "enrollmentCode": issued.enrollment_code,
+            "workerId": id,
+        }))
+        .unwrap();
         store
             .redeem_pairing_code("hub_1".into(), request, T0)
             .await

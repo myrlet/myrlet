@@ -108,8 +108,8 @@ async fn worker_commands_fail_closed_without_any_credential() {
     assert_eq!(code, ExitCode::from(2u8));
     assert!(err.contains("MYRLET_HOME"), "{err}");
     let home = private_tempdir();
-    myrlet_protocol::ensure_private_dir(home.path()).unwrap();
-    myrlet_protocol::ensure_private_dir(&home.path().join("worker")).unwrap();
+    protocol::ensure_private_dir(home.path()).unwrap();
+    protocol::ensure_private_dir(&home.path().join("worker")).unwrap();
     let (code, _, err) = run_with_home(&["list", "tasks"], &url, None, home.path()).await;
     assert_eq!(code, ExitCode::from(1u8));
     assert!(err.contains("credential"), "{err}");

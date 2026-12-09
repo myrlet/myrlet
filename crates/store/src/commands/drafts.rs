@@ -11,7 +11,7 @@
 
 use rusqlite::Connection;
 
-use myrlet_protocol::{
+use protocol::{
     HubEventEnvelope, TaskDefinition, TaskId, TaskRecord, TaskStatus, TriggerTaskRequest,
     TriggerTaskResponse, MAX_TREE_DEPTH,
 };

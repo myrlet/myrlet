@@ -27,7 +27,7 @@ pub(super) fn bearer_ok(headers: &HeaderMap) -> bool {
 
 pub(super) fn connection_of(headers: &HeaderMap) -> Option<String> {
     headers
-        .get(myrlet_protocol::CONNECTION_ID_HEADER)
+        .get(protocol::CONNECTION_ID_HEADER)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned)
 }

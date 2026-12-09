@@ -1,6 +1,6 @@
 //! Async `HubStore` facade for Admin credentials and Hub-local Root operations.
 
-use myrlet_protocol::{
+use protocol::{
     DeviceAuthorizationResponse, DeviceTokenResponse, HubEventEnvelope, LocalAdminCommand,
     LocalAdminReply,
 };
@@ -23,11 +23,11 @@ store_facade! {
         admin::redeem_device_code(conn, &hub_id, &device_code, now_ms)
     }
     /// Pending, unexpired Device Authorization requests.
-    list_pending_device_requests(now_ms: i64) -> Vec<myrlet_protocol::AdminDeviceRequestSummary> {
+    list_pending_device_requests(now_ms: i64) -> Vec<protocol::AdminDeviceRequestSummary> {
         admin::list_pending_device_requests(conn, now_ms)
     }
     /// Issued Admin CLI credentials.
-    list_admin_credentials() -> Vec<myrlet_protocol::AdminCredentialSummary> {
+    list_admin_credentials() -> Vec<protocol::AdminCredentialSummary> {
         admin::list_admin_credentials(conn)
     }
     /// Authenticate an Admin CLI bearer credential.
@@ -146,7 +146,7 @@ impl crate::HubStore {
                      (credential_id, token_sha256, created_at_ms) VALUES (?1, ?2, ?3)",
                     rusqlite::params![
                         credential_id,
-                        myrlet_protocol::sha256_hex(token.as_bytes()),
+                        protocol::sha256_hex(token.as_bytes()),
                         now_ms
                     ],
                 )?;

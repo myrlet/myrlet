@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{params, Connection};
 
-use myrlet_protocol::{verify_private_dir, PathError, TaskId};
+use protocol::{verify_private_dir, PathError, TaskId};
 
 use super::storage::{
     artifact_dir, final_path, io_error, receiving_path, stored_artifact, verifies,

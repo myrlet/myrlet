@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use myrlet_protocol::{
+use protocol::{
     ActivityPage, CancelTaskRequest, FinishTaskRequest, GlobalSnapshot, HealthResponse,
     PendingTaskUpdate, StatsResponse, TakeOwnershipRequest, TaskBundleImportRequest,
     TaskBundleImportResponse, TaskDefinition, TaskEligibility, TaskId, TaskListQuery,
@@ -139,7 +139,7 @@ impl Client {
         let body = self
             .post("/v1/tasks", Some(idempotency_key), encode_json(def))
             .await?;
-        let response: myrlet_protocol::SubmitTaskResponse = decode_direct(&body)?;
+        let response: protocol::SubmitTaskResponse = decode_direct(&body)?;
         Ok(response.task)
     }
 
@@ -215,7 +215,7 @@ impl Client {
     where
         W: tokio::io::AsyncWrite + Unpin,
     {
-        if !id.is_valid_segment() || !myrlet_protocol::is_deliverable_id(artifact_id) {
+        if !id.is_valid_segment() || !protocol::is_deliverable_id(artifact_id) {
             return Err(invalid_segment());
         }
         let url = format!(
@@ -244,7 +244,7 @@ impl Client {
             .await
             .map_err(|error| ClientError::Transport(error.to_string()))?
         {
-            if written + chunk.len() as u64 > myrlet_protocol::MAX_ARTIFACT_BYTES {
+            if written + chunk.len() as u64 > protocol::MAX_ARTIFACT_BYTES {
                 return Err(ClientError::Decode(
                     "Artifact download exceeds the maximum Artifact size".to_string(),
                 ));

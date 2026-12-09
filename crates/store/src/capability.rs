@@ -6,7 +6,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-use myrlet_protocol::{
+use protocol::{
     Capability, CapabilityChangedPayload, CapabilityListResponse, CreateCapabilityRequest,
     CreateCapabilityResponse, HubEventEnvelope, RemoveCapabilityResponse,
 };
@@ -131,7 +131,7 @@ fn changed_event(
 /// Reject `requiredCapabilities` entries that are absent from the Hub list.
 pub fn validate_required_capabilities(
     conn: &Connection,
-    def: &myrlet_protocol::TaskDefinition,
+    def: &protocol::TaskDefinition,
 ) -> Result<(), StoreError> {
     for required in &def.routing.required_capabilities {
         let listed: Option<i64> = conn

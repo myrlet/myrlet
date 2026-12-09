@@ -6,7 +6,7 @@
 use std::fs;
 use std::io::{self, Write};
 
-use myrlet_client::{Client, ClientError};
+use client::{Client, ClientError};
 
 use crate::args::{
     AuthCommand, Command, CreateCommand, DeleteCommand, ListCommand, ShowCommand, UpdateCommand,
@@ -102,7 +102,7 @@ async fn run_hub<W: Write>(
         }) => {
             tasks::list(
                 client,
-                myrlet_protocol::TaskListQuery {
+                protocol::TaskListQuery {
                     status,
                     parent_task_id,
                     space_id,
@@ -212,14 +212,14 @@ async fn authorize(env: &Env<'_>, requires_admin: bool) -> Result<Client, CliErr
 }
 
 /// Build an Admin-authenticated `HubAdmin`, verifying Hub binding first.
-pub(super) async fn authorize_admin(env: &Env<'_>) -> Result<myrlet_client::HubAdmin, CliError> {
+pub(super) async fn authorize_admin(env: &Env<'_>) -> Result<client::HubAdmin, CliError> {
     let credential = credential::select(&env.source(), true).await?;
     let SelectedCredential::Admin { token, origin, .. } = credential else {
         return Err(CliError::Usage(
             "this command requires an Admin credential".to_string(),
         ));
     };
-    myrlet_client::HubAdmin::new(&origin, token, env.hub_ca_file.map(std::path::Path::new))
+    client::HubAdmin::new(&origin, token, env.hub_ca_file.map(std::path::Path::new))
         .map_err(runtime)
 }
 
@@ -372,7 +372,7 @@ mod tests {
             status: 400,
             code: "InvalidInput".to_string(),
             message: "the reason is too long".to_string(),
-            detail: Some(Box::new(myrlet_client::HttpDetail {
+            detail: Some(Box::new(client::HttpDetail {
                 hint: Some("keep it under 2000 characters".into()),
                 field: Some("reason".into()),
                 param: Some("reason".into()),

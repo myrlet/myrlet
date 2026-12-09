@@ -51,10 +51,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
-use myrlet_protocol::{ensure_private_dir, MyrletHome, PathError};
-use myrlet_protocol::{ExecutorKind, WorkerInventory};
-use myrlet_protocol::{InstanceLock, WorkerId};
-use myrlet_worker::{ExecutorAdapter, HandlingEnded, StoreError, TaskStore};
+use execution::{ExecutorAdapter, HandlingEnded, StoreError, TaskStore};
+use protocol::{ensure_private_dir, MyrletHome, PathError};
+use protocol::{ExecutorKind, WorkerInventory};
+use protocol::{InstanceLock, WorkerId};
 use tokio::sync::{mpsc, watch, Notify};
 
 use crate::config::WorkerConfig;
@@ -142,7 +142,7 @@ impl WorkerRuntime {
             tls::build_http_client(ca_file.as_deref())?,
         );
         let tls_config = tls::build_tls_config(ca_file.as_deref())?;
-        let (on_exit, on_exit_rx) = mpsc::channel(myrlet_worker::EXIT_CHANNEL_CAPACITY);
+        let (on_exit, on_exit_rx) = mpsc::channel(execution::EXIT_CHANNEL_CAPACITY);
         Ok(Self {
             core: Arc::new(RuntimeCore {
                 home,
@@ -395,7 +395,7 @@ pub enum RuntimeError {
     #[error(transparent)]
     Path(#[from] PathError),
     #[error(transparent)]
-    Lock(#[from] myrlet_protocol::LockError),
+    Lock(#[from] protocol::LockError),
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error(transparent)]

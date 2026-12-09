@@ -7,7 +7,7 @@ use axum::Json;
 use base64::Engine;
 use serde_json::{json, Value};
 
-use myrlet_protocol::{
+use protocol::{
     ArtifactChunkRequest, ArtifactRegistrationRequest, ArtifactUploadReceipt,
     LinkRegistrationReceipt, LinkRegistrationRequest, TaskId,
 };

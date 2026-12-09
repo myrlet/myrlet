@@ -4,7 +4,7 @@
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use myrlet_protocol::ensure_private_dir;
+use protocol::ensure_private_dir;
 
 use super::entrypoint::{enroll_extra_worker, submit_shell_task, wait_worker_approved, Fixture};
 use crate::harness::{
@@ -182,7 +182,7 @@ async fn a_separately_enrolled_worker_connects_but_stays_pending() {
         "hub: '{}'\nslots: 1\ncapabilities: [shell]\nexecutors:\n  - {{kind: process, path: /bin/sh, args: ['-c', 'true']}}\n",
         entry.hub_url
     );
-    myrlet_protocol::write_private_file_atomic(
+    protocol::write_private_file_atomic(
         &other_home.join("worker/worker.yaml"),
         worker_yaml.as_bytes(),
     )

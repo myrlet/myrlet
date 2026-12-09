@@ -123,7 +123,7 @@ async fn an_unmet_listed_capability_keeps_the_task_queued() {
         "routing": { "requiredCapabilities": ["shell", "gpu"] },
     }))
     .unwrap();
-    let request: myrlet_protocol::CreateCapabilityRequest = serde_json::from_value(
+    let request: protocol::CreateCapabilityRequest = serde_json::from_value(
         serde_json::json!({ "name": "gpu", "description": "test capability" }),
     )
     .unwrap();
@@ -266,7 +266,7 @@ async fn task_list_total_stays_constant_across_pages() {
     let mut totals = Vec::new();
     loop {
         let page = store
-            .list_tasks(myrlet_protocol::TaskListQuery {
+            .list_tasks(protocol::TaskListQuery {
                 limit: Some(3),
                 cursor: cursor.clone(),
                 ..Default::default()

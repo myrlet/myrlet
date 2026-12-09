@@ -1,4 +1,4 @@
-use myrlet_protocol::{
+use protocol::{
     AppendDelivery, ControlAnswer, ControlOperation, ControlOutcome, ControlReason,
     TaskControlPayload, TaskId,
 };

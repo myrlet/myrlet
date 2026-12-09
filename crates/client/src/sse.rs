@@ -1,6 +1,6 @@
 //! Bounded incremental Server-Sent Events parsing for the Hub event stream.
 
-use myrlet_protocol::HubEventEnvelope;
+use protocol::HubEventEnvelope;
 
 use crate::error::ClientError;
 

@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::Router;
 use futures::StreamExt;
-use myrlet_protocol::{WorkerId, CONNECTION_ID_HEADER};
+use protocol::{WorkerId, CONNECTION_ID_HEADER};
 use serde::de::DeserializeOwned;
 
 use crate::config::REQUEST_TIMEOUT_MS;
@@ -200,7 +200,7 @@ pub fn build_router(state: HubState) -> Router {
 pub(crate) async fn authorize_command(
     state: &HubState,
     headers: &HeaderMap,
-) -> Result<(String, Option<myrlet_store::access::CoordinationCredential>), ApiError> {
+) -> Result<(String, Option<store::access::CoordinationCredential>), ApiError> {
     let credential = coordination_credential(state, headers).await?;
     Ok((idempotency_key(headers)?, credential))
 }
@@ -210,13 +210,13 @@ pub(crate) async fn authorize_command(
 pub(crate) async fn coordination_credential(
     state: &HubState,
     headers: &HeaderMap,
-) -> Result<Option<myrlet_store::access::CoordinationCredential>, ApiError> {
+) -> Result<Option<store::access::CoordinationCredential>, ApiError> {
     let caller = crate::auth::require_global_reader(state, headers).await?;
     caller
         .worker_id()
         .map(|worker_id| {
             let bearer = crate::auth::extract_bearer(headers).ok_or_else(ApiError::unauthorized)?;
-            Ok::<_, ApiError>(myrlet_store::access::CoordinationCredential::new(
+            Ok::<_, ApiError>(store::access::CoordinationCredential::new(
                 worker_id.clone(),
                 bearer,
             ))

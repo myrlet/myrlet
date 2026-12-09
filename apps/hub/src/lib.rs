@@ -14,7 +14,7 @@ pub mod ws;
 use std::sync::Arc;
 use std::time::Duration;
 
-use myrlet_store::HubStore;
+use store::HubStore;
 use tokio::net::TcpListener;
 
 pub use config::HubConfig;
@@ -29,9 +29,9 @@ pub enum HubError {
     #[error(transparent)]
     Config(#[from] ConfigError),
     #[error(transparent)]
-    Lock(#[from] myrlet_protocol::LockError),
+    Lock(#[from] protocol::LockError),
     #[error(transparent)]
-    Store(#[from] myrlet_store::StoreError),
+    Store(#[from] store::StoreError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error("background task {task} stopped unexpectedly: {reason}")]
@@ -41,7 +41,7 @@ pub enum HubError {
 /// Take the single-instance lock, then open the Hub store and serve until
 /// `SIGTERM` / `SIGINT` completes a bounded drain.
 pub async fn serve(config: HubConfig) -> Result<(), HubError> {
-    let _lock = myrlet_protocol::InstanceLock::acquire(&config.home.hub_lock())?;
+    let _lock = protocol::InstanceLock::acquire(&config.home.hub_lock())?;
     let store = HubStore::open(&config.home.hub_database())?;
     // Reconcile interrupted Artifact uploads/finalization before any read can observe a
     // confirmed row with a missing or unverified file.

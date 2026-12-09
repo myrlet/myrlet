@@ -6,9 +6,9 @@
 
 use std::time::Duration;
 
-use myrlet_protocol::{ExecutionRef, TaskId};
-use myrlet_worker::ProcessIdentity;
-use myrlet_worker::{HandlingEnded, ProcessRunner, SpawnSpec, StdinMode};
+use execution::ProcessIdentity;
+use execution::{HandlingEnded, ProcessRunner, SpawnSpec, StdinMode};
+use protocol::{ExecutionRef, TaskId};
 use tokio::sync::mpsc;
 
 mod support;
@@ -80,7 +80,7 @@ async fn a_surviving_same_group_child_keeps_handling_open_after_the_leader_exits
         "no end of handling may be reported while a same-group descendant is alive"
     );
     assert!(
-        myrlet_worker::group_alive(Some(pgid as u32)),
+        execution::group_alive(Some(pgid as u32)),
         "the original process group is still alive"
     );
 

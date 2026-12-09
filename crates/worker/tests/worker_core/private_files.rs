@@ -1,7 +1,7 @@
 //! Bounded, private reading of the Harness-written Progress and Result files.
 
-use myrlet_protocol::{MAX_PROGRESS_FILE_BYTES, MAX_RESULT_BYTES};
-use myrlet_worker::{read_local_progress, read_result, LocalProgress, LocalResult};
+use execution::{read_local_progress, read_result, LocalProgress, LocalResult};
+use protocol::{MAX_PROGRESS_FILE_BYTES, MAX_RESULT_BYTES};
 
 #[test]
 fn progress_watch_validates_normalizes_and_never_creates_the_file() {
@@ -9,7 +9,7 @@ fn progress_watch_validates_normalizes_and_never_creates_the_file() {
     use std::os::unix::fs::OpenOptionsExt;
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("tasks");
-    myrlet_protocol::ensure_private_dir(&dir).unwrap();
+    protocol::ensure_private_dir(&dir).unwrap();
     let path = dir.join("progress.json");
     // A Harness writes its own private file; the test does the same rather than widening it.
     let write = |bytes: &[u8]| {
@@ -45,7 +45,7 @@ fn progress_watch_validates_normalizes_and_never_creates_the_file() {
         other => panic!("a valid report reads: {other:?}"),
     };
     assert_eq!(first.sha256.len(), 64);
-    assert_eq!(first.sha256, myrlet_protocol::sha256_hex(&first.canonical));
+    assert_eq!(first.sha256, protocol::sha256_hex(&first.canonical));
     assert_eq!(first.document.progress[0].estimate_min, 5);
 
     // Formatting, member order, and unknown fields never change the digest.
@@ -80,7 +80,7 @@ fn progress_watch_refuses_symlinks_and_wide_modes() {
     use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("tasks");
-    myrlet_protocol::ensure_private_dir(&dir).unwrap();
+    protocol::ensure_private_dir(&dir).unwrap();
     let path = dir.join("progress.json");
     std::fs::write(&path, br#"{"progress":[]}"#).unwrap();
 
@@ -91,7 +91,7 @@ fn progress_watch_refuses_symlinks_and_wide_modes() {
     );
 
     let replacement = dir.join("replacement.json");
-    myrlet_protocol::write_private_file_atomic(&replacement, br#"{"progress":[]}"#).unwrap();
+    protocol::write_private_file_atomic(&replacement, br#"{"progress":[]}"#).unwrap();
     std::fs::rename(&replacement, &path).unwrap();
     assert!(matches!(
         read_local_progress(&path),
@@ -118,7 +118,7 @@ fn progress_watch_refuses_symlinks_and_wide_modes() {
 fn result_read_is_bounded_utf8_and_never_creates_the_file() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("tasks");
-    myrlet_protocol::ensure_private_dir(&dir).unwrap();
+    protocol::ensure_private_dir(&dir).unwrap();
     let path = dir.join("result.md");
 
     assert_eq!(
@@ -131,14 +131,14 @@ fn result_read_is_bounded_utf8_and_never_creates_the_file() {
         "the Worker must never create the result file"
     );
 
-    myrlet_protocol::write_private_file_atomic(&path, b"   \n").unwrap();
+    protocol::write_private_file_atomic(&path, b"   \n").unwrap();
     assert_eq!(
         read_result(&path),
         LocalResult::Empty,
         "blank output is no result"
     );
 
-    myrlet_protocol::write_private_file_atomic(&path, b"# Findings\n\n- one\n").unwrap();
+    protocol::write_private_file_atomic(&path, b"# Findings\n\n- one\n").unwrap();
     assert_eq!(
         read_result(&path),
         LocalResult::Content("# Findings\n\n- one\n".to_string())
@@ -162,7 +162,7 @@ fn result_read_is_bounded_utf8_and_never_creates_the_file() {
         );
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
-    myrlet_protocol::write_private_file_atomic(&path, &[0xff, 0xfe]).unwrap();
+    protocol::write_private_file_atomic(&path, &[0xff, 0xfe]).unwrap();
     assert_eq!(
         read_result(&path),
         LocalResult::Unreadable,
@@ -170,7 +170,7 @@ fn result_read_is_bounded_utf8_and_never_creates_the_file() {
     );
 
     let oversized = vec![b'x'; MAX_RESULT_BYTES + 1];
-    myrlet_protocol::write_private_file_atomic(&path, &oversized).unwrap();
+    protocol::write_private_file_atomic(&path, &oversized).unwrap();
     assert_eq!(
         read_result(&path),
         LocalResult::Unreadable,
@@ -210,11 +210,11 @@ fn result_read_refuses_a_file_still_being_written() {
 
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("results");
-    myrlet_protocol::ensure_private_dir(&dir).unwrap();
+    protocol::ensure_private_dir(&dir).unwrap();
     let path = dir.join("delivery_01.md");
 
     // A settled file is relayed immediately and in full.
-    myrlet_protocol::write_private_file_atomic(&path, b"# Findings\n\n- one\n").unwrap();
+    protocol::write_private_file_atomic(&path, b"# Findings\n\n- one\n").unwrap();
     assert_eq!(
         read_result(&path),
         LocalResult::Content("# Findings\n\n- one\n".to_string()),
@@ -228,7 +228,7 @@ fn result_read_refuses_a_file_still_being_written() {
     // below the 64 KiB Result cap so the file is still growing while the reads run and the
     // settled file is a legitimate Result rather than an oversized `Unreadable` (which
     // would make the final assertion vacuous).
-    let cap = myrlet_protocol::MAX_RESULT_BYTES / 2;
+    let cap = protocol::MAX_RESULT_BYTES / 2;
     let stop = Arc::new(AtomicBool::new(false));
     let writer = {
         let path = path.clone();

@@ -107,7 +107,7 @@ async fn web_detail_observation(kind: &'static str) {
         .and_then(|conn| {
             conn.execute(
                 "UPDATE hub_settings SET web_admin_token_hash = ?1 WHERE singleton = 1",
-                [myrlet_protocol::sha256_hex(b"seeded-web-token")],
+                [protocol::sha256_hex(b"seeded-web-token")],
             )
         })
         .expect("seed the Web Admin Token verifier");

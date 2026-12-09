@@ -22,7 +22,7 @@ Build the Web UI before the Hub so the binary embeds it. Run from the repository
 ```bash
 npm --prefix apps/web ci
 npm --prefix apps/web run build
-cargo build --release -p myrlet-hub -p myrlet-worker-daemon -p myrlet-cli
+cargo build --release -p hub -p worker -p myrlet
 ```
 
 The binaries land under `target/release/`.

@@ -5,7 +5,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use myrlet_protocol::{
+use protocol::{
     ClaimTaskRequest, CreateEnrollmentCodeRequest, HealthResponse, PairWorkerRequest,
     WorkerDetailView, WorkerListResponse, WorkerMetricsReportRequest, WorkerUpdateRequest,
 };
@@ -18,7 +18,7 @@ use crate::http::query;
 use crate::http::{read_bounded_json, reports::worker_write, run_bounded};
 use crate::state::{now_ms, HubState};
 use crate::wakeup::spawn_wakeup;
-use myrlet_store::StoreError;
+use store::StoreError;
 
 /// Claimable Tasks considered per Worker detail read.
 const CLAIMABLE_LIMIT: usize = 50;

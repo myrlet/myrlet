@@ -8,14 +8,14 @@ use crate::support;
 
 use std::time::Duration;
 
-use myrlet_protocol::ExecutorKind;
-use myrlet_protocol::{ensure_private_dir, MyrletHome};
-use myrlet_protocol::{SlotId, TaskId};
-use myrlet_worker::{LocalTaskRecord, TaskStore};
-use myrlet_worker_daemon::runtime::WorkerRuntime;
-use myrlet_worker_daemon::WorkerConfig;
+use execution::{LocalTaskRecord, TaskStore};
+use protocol::ExecutorKind;
+use protocol::{ensure_private_dir, MyrletHome};
+use protocol::{SlotId, TaskId};
 use support::{eventually, temp_home, write_config, Report};
 use tokio::sync::watch;
+use worker::runtime::WorkerRuntime;
+use worker::WorkerConfig;
 
 async fn wait_for_task(home: &MyrletHome, task_id: &str) {
     let record = home.worker_tasks_dir().join(task_id).join("task.json");
@@ -367,7 +367,7 @@ async fn seed_record(
         ExecutorKind::Process,
         dir.clone(),
     );
-    record.execution_ref = Some(myrlet_protocol::ExecutionRef::new(execution_ref));
+    record.execution_ref = Some(protocol::ExecutionRef::new(execution_ref));
     if finish {
         record.mark_finish_pending();
     }
@@ -407,7 +407,7 @@ async fn an_unprovable_then_gone_group_frees_its_slot_and_finishes() {
         .spawn()
         .expect("spawn a process that outlives recovery");
     let pgid = child.id();
-    let mut identity = myrlet_worker::ProcessIdentity::capture(pgid).expect("capture identity");
+    let mut identity = execution::ProcessIdentity::capture(pgid).expect("capture identity");
     identity.leader_start = "mismatched-start-time".to_owned();
     seed_record(&home, "task_probe", "slot-1", &identity.encode(), false).await;
 

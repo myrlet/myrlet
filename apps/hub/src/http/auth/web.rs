@@ -14,7 +14,7 @@ use axum::http::{
 };
 use axum::response::{IntoResponse, Response};
 use futures::StreamExt;
-use myrlet_protocol::{WEB_ADMIN_COOKIE, WEB_ADMIN_COOKIE_MAX_AGE_SECONDS};
+use protocol::{WEB_ADMIN_COOKIE, WEB_ADMIN_COOKIE_MAX_AGE_SECONDS};
 
 use crate::auth::web_cookie_token;
 use crate::config::REQUEST_TIMEOUT_MS;
@@ -81,7 +81,7 @@ pub async fn web_login(
         timeout,
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            myrlet_protocol::verify_web_credential(&expected, &submitted)
+            protocol::verify_web_credential(&expected, &submitted)
         }),
     )
     .await

@@ -30,7 +30,7 @@ Hub 在编译时嵌入浏览器应用，下面每条命令都运行 release 二�
 ```bash
 npm --prefix apps/web ci
 npm --prefix apps/web run build
-cargo build --release -p myrlet-hub -p myrlet-worker-daemon -p myrlet-cli
+cargo build --release -p hub -p worker -p myrlet
 
 export REPO="$PWD"        # 仓库绝对路径；每个新终端都要重新导出
 ```

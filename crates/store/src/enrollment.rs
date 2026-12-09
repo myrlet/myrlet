@@ -4,7 +4,7 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use subtle::ConstantTimeEq;
 
-use myrlet_protocol::{
+use protocol::{
     sha256_hex, CreateEnrollmentCodeResponse, HubEventEnvelope, PairWorkerRequest, PermissionTier,
     WorkerApprovalStatus, WorkerCredentials, WorkerId,
 };

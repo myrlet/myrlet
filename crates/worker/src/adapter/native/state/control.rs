@@ -1,6 +1,6 @@
 //! Transition rules of [`Machine`] for Append requests.
 
-use myrlet_protocol::{AppendDelivery, ControlOutcome, ControlReason};
+use protocol::{AppendDelivery, ControlOutcome, ControlReason};
 
 use super::{Call, Command, Machine, Purpose};
 

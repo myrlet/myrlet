@@ -2,7 +2,7 @@
 
 use std::io::{self, Write};
 
-use myrlet_protocol::TaskStatus;
+use protocol::TaskStatus;
 use serde::Serialize;
 
 use super::{sanitize_terminal, to_json};

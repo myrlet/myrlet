@@ -13,7 +13,7 @@
 
 use rusqlite::Transaction;
 
-use myrlet_protocol::{HubEventEnvelope, TaskId, TaskStatus};
+use protocol::{HubEventEnvelope, TaskId, TaskStatus};
 
 use crate::error::StoreError;
 use crate::events::insert_event;
@@ -45,7 +45,7 @@ pub(crate) fn created_event(
             "taskId": row.id.as_str(),
             "parentTaskId": row.parent_task_id.as_ref().map(TaskId::as_str),
             "rootTaskId": row.root_task_id.as_str(),
-            "ownerWorkerId": row.owner_worker_id.as_ref().map(myrlet_protocol::WorkerId::as_str),
+            "ownerWorkerId": row.owner_worker_id.as_ref().map(protocol::WorkerId::as_str),
             "status": row.status.as_str(),
         }),
         now_ms,

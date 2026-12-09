@@ -10,11 +10,11 @@ use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use myrlet_protocol::{
+use protocol::{
     ControlAnswer, ControlOutcome, ControlReason, ControlRequestError, ExecutorKind,
     TaskControlPayload, TaskControlReply, TaskControlRequest, TaskStatus, WorkerId, WorkerWireKind,
 };
-use myrlet_store::commands::ControlTarget;
+use store::commands::ControlTarget;
 
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;

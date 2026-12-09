@@ -1,8 +1,6 @@
 //! Parser for the live `append` command.
 
-use myrlet_protocol::{
-    valid_control_request_id, AppendDelivery, ControlOperation, TaskControlRequest,
-};
+use protocol::{valid_control_request_id, AppendDelivery, ControlOperation, TaskControlRequest};
 
 use crate::CliError;
 

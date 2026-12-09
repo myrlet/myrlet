@@ -25,10 +25,10 @@ async fn start_device(hub: &Hub) -> Value {
 async fn approve_locally(hub: &Hub, request_id: &str) {
     hub.store()
         .run_local_admin(
-            myrlet_protocol::LocalAdminCommand::DeviceRequestApprove {
+            protocol::LocalAdminCommand::DeviceRequestApprove {
                 request_id: request_id.to_string(),
             },
-            myrlet_hub::state::now_ms(),
+            hub::state::now_ms(),
         )
         .await
         .unwrap();
@@ -96,10 +96,10 @@ async fn device_authorization_terminal_responses_are_stable() {
     let denied = start_device(&hub).await;
     hub.store()
         .run_local_admin(
-            myrlet_protocol::LocalAdminCommand::DeviceRequestDeny {
+            protocol::LocalAdminCommand::DeviceRequestDeny {
                 request_id: denied["requestId"].as_str().unwrap().to_string(),
             },
-            myrlet_hub::state::now_ms(),
+            hub::state::now_ms(),
         )
         .await
         .unwrap();
@@ -115,7 +115,7 @@ async fn device_authorization_terminal_responses_are_stable() {
 #[tokio::test]
 async fn device_creation_is_rate_limited() {
     let hub = start().await;
-    for _ in 0..myrlet_protocol::DEVICE_CREATION_RATE_PER_MINUTE {
+    for _ in 0..protocol::DEVICE_CREATION_RATE_PER_MINUTE {
         start_device(&hub).await;
     }
     let (status, body) = hub
@@ -333,16 +333,16 @@ async fn cancelling_a_login_does_not_release_its_kdf_slot_before_the_derivation_
     // running long enough to observe cancellation without racing a normal 600k derivation.
     let expensive = format!(
         "pbkdf2-sha256$1000000${}${}",
-        "00".repeat(myrlet_protocol::PASSWORD_SALT_BYTES),
-        "00".repeat(myrlet_protocol::PASSWORD_KEY_BYTES)
+        "00".repeat(protocol::PASSWORD_SALT_BYTES),
+        "00".repeat(protocol::PASSWORD_KEY_BYTES)
     );
     let (reply, events) = hub
         .store()
         .run_local_admin(
-            myrlet_protocol::LocalAdminCommand::WebPasswordCreate {
+            protocol::LocalAdminCommand::WebPasswordCreate {
                 verifier: expensive,
             },
-            myrlet_hub::state::now_ms(),
+            hub::state::now_ms(),
         )
         .await
         .unwrap();
@@ -445,17 +445,17 @@ async fn web_login_with_a_chosen_passphrase_issues_a_distinct_session_and_rotati
         .unwrap()
         .expect("the passphrase verifier");
     assert!(!stored.contains(passphrase));
-    assert!(myrlet_protocol::is_password_verifier(&stored));
+    assert!(protocol::is_password_verifier(&stored));
 
     // Replace the passphrase through Local Root: the old session and old passphrase die.
-    let replacement = myrlet_protocol::hash_password("a-different-long-passphrase").unwrap();
+    let replacement = protocol::hash_password("a-different-long-passphrase").unwrap();
     let (reply, events) = hub
         .store()
         .run_local_admin(
-            myrlet_protocol::LocalAdminCommand::WebPasswordRotate {
+            protocol::LocalAdminCommand::WebPasswordRotate {
                 verifier: replacement,
             },
-            myrlet_hub::state::now_ms(),
+            hub::state::now_ms(),
         )
         .await
         .unwrap();
@@ -676,10 +676,10 @@ async fn create_web_password(hub: &Hub, passphrase: &str) {
     let (reply, events) = hub
         .store()
         .run_local_admin(
-            myrlet_protocol::LocalAdminCommand::WebPasswordCreate {
-                verifier: myrlet_protocol::hash_password(passphrase).unwrap(),
+            protocol::LocalAdminCommand::WebPasswordCreate {
+                verifier: protocol::hash_password(passphrase).unwrap(),
             },
-            myrlet_hub::state::now_ms(),
+            hub::state::now_ms(),
         )
         .await
         .unwrap();
@@ -692,8 +692,8 @@ async fn create_web_token(hub: &Hub) -> String {
     let (reply, events) = hub
         .store()
         .run_local_admin(
-            myrlet_protocol::LocalAdminCommand::WebTokenCreate,
-            myrlet_hub::state::now_ms(),
+            protocol::LocalAdminCommand::WebTokenCreate,
+            hub::state::now_ms(),
         )
         .await
         .unwrap();
@@ -855,8 +855,8 @@ async fn disabling_the_ui_rejects_web_login_and_an_existing_cookie() {
     let (reply, _) = hub
         .store()
         .run_local_admin(
-            myrlet_protocol::LocalAdminCommand::DevicesList,
-            myrlet_hub::state::now_ms(),
+            protocol::LocalAdminCommand::DevicesList,
+            hub::state::now_ms(),
         )
         .await
         .unwrap();

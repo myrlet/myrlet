@@ -6,15 +6,15 @@ use crate::support;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use myrlet_protocol::{
+use execution::{LocalTaskRecord, PendingArtifact, PendingLink, TaskStore};
+use protocol::{
     ensure_private_dir, write_private_file_atomic, DeliverableOutcome, ExecutorKind, LocalCommand,
     LocalReply, MyrletHome, SlotId, TaskId,
 };
-use myrlet_worker::{LocalTaskRecord, PendingArtifact, PendingLink, TaskStore};
-use myrlet_worker_daemon::runtime::WorkerRuntime;
-use myrlet_worker_daemon::WorkerConfig;
 use support::DeliverableMode;
 use tokio::sync::watch;
+use worker::runtime::WorkerRuntime;
+use worker::WorkerConfig;
 
 fn task_dir(home: &MyrletHome, task_id: &str) -> PathBuf {
     ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
@@ -63,7 +63,7 @@ fn confirmed_artifact(dir: &Path, artifact_id: &str) -> PendingArtifact {
         name: "existing.txt".into(),
         media_type: None,
         size_bytes: 1,
-        sha256: myrlet_protocol::sha256_hex(b"x"),
+        sha256: protocol::sha256_hex(b"x"),
         staged_path: dir.join("artifacts").join(artifact_id),
         confirmed: true,
         remove_pending: false,
@@ -85,7 +85,7 @@ async fn start_worker(
     home: &MyrletHome,
     complete_handshake: bool,
 ) -> (
-    tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+    tokio::task::JoinHandle<Result<(), worker::RuntimeError>>,
     watch::Sender<bool>,
 ) {
     support::write_config(home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
@@ -109,7 +109,7 @@ async fn start_worker(
 }
 
 fn command(socket: &Path, command: &LocalCommand) -> LocalReply {
-    myrlet_protocol::send(socket, command).expect("control socket reachable")
+    protocol::send(socket, command).expect("control socket reachable")
 }
 
 fn artifact_add(task_id: &str, path: &Path) -> LocalCommand {

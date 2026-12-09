@@ -3,11 +3,11 @@
 
 use std::collections::HashSet;
 
-use myrlet_protocol::{
+use protocol::{
     CpuMetrics, DiskMetrics, MemoryMetrics, MetricScope, MetricsFreshness, WorkerId,
     WorkerMetricSample, WorkerMetricsReportRequest,
 };
-use myrlet_store::HubStore;
+use store::HubStore;
 
 #[path = "common/mod.rs"]
 mod common;
@@ -308,7 +308,7 @@ async fn freshness_is_fresh_stale_or_never_reported_by_acceptance_time() {
         .record_metric_samples(
             worker.clone(),
             request(vec![sample(2, T0 + 10)]),
-            myrlet_protocol::now_ms(),
+            protocol::now_ms(),
         )
         .await
         .unwrap();
@@ -347,7 +347,7 @@ async fn retention_removes_only_samples_older_than_thirty_days() {
             0,
             std::path::PathBuf::from("/tmp"),
             0,
-            T0 + myrlet_protocol::METRIC_RAW_RETENTION_MS - 1,
+            T0 + protocol::METRIC_RAW_RETENTION_MS - 1,
         )
         .await
         .unwrap();
@@ -366,7 +366,7 @@ async fn retention_removes_only_samples_older_than_thirty_days() {
             0,
             std::path::PathBuf::from("/tmp"),
             0,
-            T0 + myrlet_protocol::METRIC_RAW_RETENTION_MS + 1,
+            T0 + protocol::METRIC_RAW_RETENTION_MS + 1,
         )
         .await
         .unwrap();

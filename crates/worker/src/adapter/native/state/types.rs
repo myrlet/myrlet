@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use myrlet_protocol::ControlAnswer;
+use protocol::ControlAnswer;
 
 /// A native operation issued by the machine.
 pub type Op = u64;

@@ -14,11 +14,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use myrlet_protocol::{
+use execution::{ExecutorAdapter, LocalTaskRecord};
+use protocol::{
     ControlAnswer, ControlOutcome, ControlReason, TaskControlPayload, TaskControlReply,
     NATIVE_CONTROL_BOUND_MS,
 };
-use myrlet_worker::{ExecutorAdapter, LocalTaskRecord};
 use tokio::sync::mpsc;
 
 use super::RuntimeCore;
@@ -93,7 +93,7 @@ impl RuntimeCore {
 /// One adapter control call within the native bound plus the runtime's margin.
 async fn bounded_control(
     adapter: &dyn ExecutorAdapter,
-    execution_ref: &myrlet_protocol::ExecutionRef,
+    execution_ref: &protocol::ExecutionRef,
     request: &TaskControlPayload,
 ) -> ControlAnswer {
     let bound = Duration::from_millis(NATIVE_CONTROL_BOUND_MS) + CONTROL_MARGIN;

@@ -57,7 +57,7 @@ async fn an_unreadable_result_file_never_clears_the_hub_copy() {
     let (hub_bin, worker_bin, cli_bin) = binaries();
     let directory = tempfile::tempdir().expect("temp dir");
     let home = directory.path().join("home");
-    myrlet_protocol::ensure_private_dir(&home).expect("create home");
+    protocol::ensure_private_dir(&home).expect("create home");
     let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
     let client = cli(&cli_bin, &home, &hub_url);
     let env_home = home.as_path().to_str().expect("utf-8 home");
@@ -69,7 +69,7 @@ async fn an_unreadable_result_file_never_clears_the_hub_copy() {
 
     enroll_and_pair(&client, &worker_bin, &home, &hub_url);
     let yaml = boundary_yaml(&hub_url, &script);
-    myrlet_protocol::write_private_file_atomic(&home.join("worker/worker.yaml"), yaml.as_bytes())
+    protocol::write_private_file_atomic(&home.join("worker/worker.yaml"), yaml.as_bytes())
         .expect("write worker.yaml");
     run_worker(&worker_bin, &home, &["check-config"]);
     let cli_path = cli_bin.to_str().expect("cli path").to_owned();

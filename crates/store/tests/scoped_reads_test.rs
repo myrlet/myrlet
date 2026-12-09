@@ -1,8 +1,8 @@
 //! Worker-scoped Task reads: the one-hop authorization boundary, deterministic bounded
 //! related summaries, and the indexes that keep the lookup cheap.
 
-use myrlet_protocol::{PermissionTier, TaskId, TaskReadResponse, WorkerId};
-use myrlet_store::HubStore;
+use protocol::{PermissionTier, TaskId, TaskReadResponse, WorkerId};
+use store::HubStore;
 
 #[path = "common/mod.rs"]
 mod common;
@@ -17,7 +17,7 @@ async fn owner(store: &HubStore) -> (WorkerId, String) {
     store
         .update_worker_attributes(
             worker_id.clone(),
-            myrlet_protocol::WorkerUpdateRequest {
+            protocol::WorkerUpdateRequest {
                 permission_tier: Some(PermissionTier::Owner),
                 ..Default::default()
             },
@@ -167,7 +167,7 @@ async fn a_declared_dependency_is_visible_in_both_directions() {
     assert_eq!(summary.id, assigned);
 
     // A finished claim still authorizes reads.
-    let finish: myrlet_protocol::FinishReportRequest =
+    let finish: protocol::FinishReportRequest =
         serde_json::from_value(serde_json::json!({})).unwrap();
     store
         .record_finish(worker_id.clone(), dependency.clone(), finish, T0)
@@ -181,7 +181,7 @@ async fn a_declared_dependency_is_visible_in_both_directions() {
     let TaskReadResponse::Full { task, .. } = after_finish else {
         panic!("a finished claim still reads in full");
     };
-    assert_eq!(task.status, myrlet_protocol::TaskStatus::Finished);
+    assert_eq!(task.status, protocol::TaskStatus::Finished);
 }
 
 #[tokio::test]
@@ -193,7 +193,7 @@ async fn related_summaries_are_bounded_and_ordered_deterministically() {
     claim_as(&store, worker_id.clone(), &assigned).await;
 
     // More children than the bounded page allows.
-    let limit = myrlet_store::scoped::MAX_RELATED_SUMMARIES;
+    let limit = store::scoped::MAX_RELATED_SUMMARIES;
     let overflow = limit + 5;
     for index in 0..overflow {
         // Each child is created a millisecond later than the last, so the bounded page is
@@ -299,7 +299,7 @@ async fn a_large_claim_history_keeps_the_authorization_boundary_intact() {
     let (worker_id, _credential) = enrolled(&store).await;
 
     // Many historical claims, each already finished.
-    let finish: myrlet_protocol::FinishReportRequest =
+    let finish: protocol::FinishReportRequest =
         serde_json::from_value(serde_json::json!({})).unwrap();
     for index in 0..200 {
         let task = submit(
@@ -349,7 +349,7 @@ async fn global_reads_are_unchanged_by_the_worker_boundary() {
     let tree = store
         .get_task_tree(
             graph.root.clone(),
-            myrlet_protocol::TaskTreeDirection::Descendants,
+            protocol::TaskTreeDirection::Descendants,
             5,
             200,
         )
@@ -367,7 +367,7 @@ async fn an_owner_submitted_task_is_owned_by_it_and_authorizes_its_worker() {
         .create_task(
             "owned".into(),
             definition("Owned"),
-            Some(myrlet_store::access::CoordinationCredential::new(
+            Some(store::access::CoordinationCredential::new(
                 worker_id.clone(),
                 &credential,
             )),
@@ -390,7 +390,7 @@ async fn a_worker_read_of_a_finished_task_stays_visible() {
     let (worker_id, _credential) = enrolled(&store).await;
     let task = submit(&store, "done", definition("Done")).await;
     claim_as(&store, worker_id.clone(), &task).await;
-    let finish: myrlet_protocol::FinishReportRequest =
+    let finish: protocol::FinishReportRequest =
         serde_json::from_value(serde_json::json!({})).unwrap();
     store
         .record_finish(worker_id.clone(), task.clone(), finish, T0)

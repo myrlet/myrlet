@@ -1,6 +1,6 @@
 //! Activity tailing resumes from the persisted checkpoint instead of replaying old items.
 
-use myrlet_worker::{ActivityCheckpoint, ActivityTailer, HarnessKind};
+use execution::{ActivityCheckpoint, ActivityTailer, HarnessKind};
 
 #[test]
 fn activity_tailer_resumes_from_a_persisted_offset() {

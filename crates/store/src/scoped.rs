@@ -11,7 +11,7 @@ use std::collections::HashSet;
 
 use rusqlite::{params, Connection};
 
-use myrlet_protocol::{
+use protocol::{
     RelatedTaskSummary, TaskEligibility, TaskId, TaskReadResponse, TaskTreeResponse, WorkerId,
 };
 
@@ -201,7 +201,7 @@ pub fn activity_for_worker(
     task_id: &TaskId,
     after: Option<u64>,
     limit: usize,
-) -> Result<Option<myrlet_protocol::ActivityPage>, StoreError> {
+) -> Result<Option<protocol::ActivityPage>, StoreError> {
     if !worker_claimed(conn, worker_id, task_id)? {
         return Ok(None);
     }

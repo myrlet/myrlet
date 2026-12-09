@@ -7,10 +7,10 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use myrlet_protocol::CancelState;
-use myrlet_protocol::ExecutionRef;
-use myrlet_worker::ProcessRunner;
-use myrlet_worker::{probe_identity, Probe, ProcessIdentity};
+use execution::ProcessRunner;
+use execution::{probe_identity, Probe, ProcessIdentity};
+use protocol::CancelState;
+use protocol::ExecutionRef;
 
 mod support;
 

@@ -4,8 +4,8 @@
 //! from the shared [`crate::common`] fixtures; only trust-specific policy and report
 //! helpers live here.
 
-use myrlet_protocol::{TaskDefinition, WorkerInventory};
-use myrlet_store::HubStore;
+use protocol::{TaskDefinition, WorkerInventory};
+use store::HubStore;
 
 pub(super) use crate::common::task::claim;
 pub(super) use crate::common::worker::{inventory, list_capability, pair, worker};
@@ -21,7 +21,7 @@ pub(super) fn definition(capability: &str) -> TaskDefinition {
 pub(super) async fn set_policy(store: &HubStore, approval: bool) {
     store
         .update_settings(
-            myrlet_protocol::UpdateSecurityTrustRequest {
+            protocol::UpdateSecurityTrustRequest {
                 require_worker_approval: Some(approval),
             },
             T0,

@@ -4,7 +4,7 @@
 
 use rusqlite::{params, Connection};
 
-use myrlet_protocol::{HubEventEnvelope, TaskCancelledPayload, TaskStatus, WorkerId};
+use protocol::{HubEventEnvelope, TaskCancelledPayload, TaskStatus, WorkerId};
 
 use crate::error::StoreError;
 use crate::events::insert_event;
@@ -77,8 +77,8 @@ pub fn record_cancellation_report(
 pub fn unacknowledged_cancels(
     conn: &Connection,
     worker_id: &WorkerId,
-    retained_task_ids: &[myrlet_protocol::TaskId],
-) -> Result<Vec<(myrlet_protocol::TaskId, Option<String>)>, StoreError> {
+    retained_task_ids: &[protocol::TaskId],
+) -> Result<Vec<(protocol::TaskId, Option<String>)>, StoreError> {
     let mut stmt = conn.prepare(
         "SELECT id, cancel_reason FROM tasks \
          WHERE claimed_worker_id = ?1 AND status = 'cancelled' AND cancel_state IS NULL \
@@ -90,7 +90,7 @@ pub fn unacknowledged_cancels(
     let mut cancels = Vec::new();
     for row in rows {
         let (id, reason) = row?;
-        let task_id = myrlet_protocol::TaskId::new(id);
+        let task_id = protocol::TaskId::new(id);
         if retained_task_ids
             .iter()
             .any(|retained| retained == &task_id)
@@ -105,7 +105,7 @@ pub fn unacknowledged_cancels(
 mod tests {
     use super::*;
     use crate::schema;
-    use myrlet_protocol::CancelState;
+    use protocol::CancelState;
 
     fn connection_with_worker() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
@@ -123,7 +123,7 @@ mod tests {
         WorkerId::new("wkr_000000000000")
     }
 
-    fn insert_task(conn: &Connection, task_id: &myrlet_protocol::TaskId, status: &str) {
+    fn insert_task(conn: &Connection, task_id: &protocol::TaskId, status: &str) {
         conn.execute(
             "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
              status, created_at_ms, updated_at_ms) VALUES (?1, ?1, 1, 'general', 't', '{}', ?2, 1, 1)",
@@ -132,7 +132,7 @@ mod tests {
         .unwrap();
     }
 
-    fn report(task_id: myrlet_protocol::TaskId) -> TaskCancelledPayload {
+    fn report(task_id: protocol::TaskId) -> TaskCancelledPayload {
         TaskCancelledPayload {
             task_id,
             state: CancelState::Confirmed,
@@ -143,7 +143,7 @@ mod tests {
     #[test]
     fn a_missing_task_is_not_recorded() {
         let mut conn = connection_with_worker();
-        let payload = report(myrlet_protocol::TaskId::new("task_missing"));
+        let payload = report(protocol::TaskId::new("task_missing"));
         assert_eq!(
             record_cancellation_report(&mut conn, &worker_id(), &payload, 1).unwrap(),
             (false, None)
@@ -153,7 +153,7 @@ mod tests {
     #[test]
     fn a_corrupt_task_row_surfaces_instead_of_reading_as_absent() {
         let mut conn = connection_with_worker();
-        let task_id = myrlet_protocol::TaskId::new("task_corrupt");
+        let task_id = protocol::TaskId::new("task_corrupt");
         insert_task(&conn, &task_id, "not-a-status");
         let error = record_cancellation_report(&mut conn, &worker_id(), &report(task_id), 1)
             .expect_err("a corrupt stored status must propagate");

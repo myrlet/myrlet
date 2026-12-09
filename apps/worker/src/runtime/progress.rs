@@ -6,8 +6,8 @@
 
 use std::sync::Arc;
 
-use myrlet_protocol::TaskId;
-use myrlet_worker::{read_local_progress, LocalProgress, PendingProgress};
+use execution::{read_local_progress, LocalProgress, PendingProgress};
+use protocol::TaskId;
 
 use super::blocking;
 use super::intent::{classify, next_stamp, PendingIntent};
@@ -200,9 +200,9 @@ impl RuntimeCore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myrlet_protocol::ExecutorKind;
-    use myrlet_protocol::SlotId;
-    use myrlet_worker::LocalTaskRecord;
+    use execution::LocalTaskRecord;
+    use protocol::ExecutorKind;
+    use protocol::SlotId;
     use std::path::PathBuf;
 
     /// Run `body` under a private capturing subscriber and return everything it logged.

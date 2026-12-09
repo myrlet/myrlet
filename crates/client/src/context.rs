@@ -3,9 +3,7 @@
 //! A Prompt ID is `hub`, `space:<spaceId>`, or `worker:<workerId>`; the client validates it
 //! with the protocol rule before it is interpolated into a path segment.
 
-use myrlet_protocol::{
-    DeletePromptResponse, Prompt, PromptListResponse, PromptScope, PutPromptRequest,
-};
+use protocol::{DeletePromptResponse, Prompt, PromptListResponse, PromptScope, PutPromptRequest};
 
 use crate::error::ClientError;
 use crate::ops::{decode_direct, Client};

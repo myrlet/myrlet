@@ -1,11 +1,11 @@
 //! Unit tests for the record shape and the store's write-through concurrency.
 
 use super::*;
-use myrlet_protocol::ensure_private_dir;
-use myrlet_protocol::CancelState;
-use myrlet_protocol::ExecutorKind;
-use myrlet_protocol::ProgressFileDocument;
-use myrlet_protocol::{SlotId, TaskId};
+use protocol::ensure_private_dir;
+use protocol::CancelState;
+use protocol::ExecutorKind;
+use protocol::ProgressFileDocument;
+use protocol::{SlotId, TaskId};
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::sync::Arc;
@@ -242,7 +242,7 @@ fn cleanup_needs_the_hub_archive_stamp_and_the_exact_72_hour_boundary() {
     );
 
     task.archived_at_ms = Some(1_000);
-    let boundary = 1_000 + myrlet_protocol::TASK_LOCAL_CLEANUP_AFTER_ARCHIVE_MS;
+    let boundary = 1_000 + protocol::TASK_LOCAL_CLEANUP_AFTER_ARCHIVE_MS;
     assert!(!task.cleanup_due(boundary - 1), "one millisecond early");
     assert!(task.cleanup_due(boundary), "the exact boundary is due");
     assert!(task.cleanup_due(boundary + 1));

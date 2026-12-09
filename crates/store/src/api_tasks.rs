@@ -3,8 +3,8 @@
 use std::collections::HashSet;
 
 #[cfg(any(test, feature = "test-support"))]
-use myrlet_protocol::EligibilityDiagnostics;
-use myrlet_protocol::{
+use protocol::EligibilityDiagnostics;
+use protocol::{
     ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, ArchiveChunkReceipt,
     ArchiveChunkRequest, ArchiveFinalizeReceipt, ArchiveFinalizeRequest, ArtifactChunkRequest,
     ArtifactRegistrationRequest, ArtifactUploadReceipt, CancelTaskRequest, CapabilityListResponse,
@@ -234,13 +234,13 @@ store_facade! {
 
     // Capability catalog.
     list_capabilities() -> CapabilityListResponse { capability::list_capabilities(conn) }
-    add_capability(request: myrlet_protocol::CreateCapabilityRequest, now_ms: i64)
-        -> (myrlet_protocol::CreateCapabilityResponse, HubEventEnvelope)
+    add_capability(request: protocol::CreateCapabilityRequest, now_ms: i64)
+        -> (protocol::CreateCapabilityResponse, HubEventEnvelope)
     {
         capability::add_capability(conn, &request, now_ms)
     }
     remove_capability(name: String, now_ms: i64)
-        -> (myrlet_protocol::RemoveCapabilityResponse, HubEventEnvelope)
+        -> (protocol::RemoveCapabilityResponse, HubEventEnvelope)
     {
         capability::remove_capability(conn, &name, now_ms)
     }
@@ -326,11 +326,8 @@ impl HubStore {
                     idempotency_retention_ms,
                 )?;
                 let archived_tasks = crate::tasks::archive_terminal_tasks(conn, now_ms)?;
-                let metric_samples = crate::metrics::prune_samples(
-                    conn,
-                    now_ms,
-                    myrlet_protocol::METRIC_RAW_RETENTION_MS,
-                )?;
+                let metric_samples =
+                    crate::metrics::prune_samples(conn, now_ms, protocol::METRIC_RAW_RETENTION_MS)?;
                 let artifacts = deliverable::prune_artifacts(
                     conn,
                     &artifacts_root,
@@ -340,7 +337,7 @@ impl HubStore {
                 crate::admin::prune_device_requests(
                     conn,
                     now_ms,
-                    myrlet_protocol::DEVICE_TERMINAL_RETENTION_MS,
+                    protocol::DEVICE_TERMINAL_RETENTION_MS,
                 )?;
                 Ok(RetentionSweep {
                     events,

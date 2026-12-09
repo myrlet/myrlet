@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use rusqlite::params;
 
-use myrlet_protocol::{
+use protocol::{
     HubEventEnvelope, SnapshotWorker, WorkerDetailView, WorkerId, WorkerInventory,
     WorkerMetricSampleRecord, WorkerMetricsSummary, WorkerUpdateRequest, WorkerUpdateResponse,
     WorkerUpdatedPayload,
@@ -289,7 +289,7 @@ pub fn list_workers(
             latest_metrics.insert(row.worker_id.clone(), sample);
         }
     }
-    let now_ms = myrlet_protocol::now_ms();
+    let now_ms = protocol::now_ms();
     let mut workers = Vec::new();
     for row in rows {
         workers.push(into_snapshot_projected(
@@ -311,7 +311,7 @@ pub fn get_worker(
     online_map: &HashSet<WorkerId>,
 ) -> Result<SnapshotWorker, StoreError> {
     let row = load_worker(conn, worker_id)?;
-    into_snapshot(conn, row, online_map, myrlet_protocol::now_ms())
+    into_snapshot(conn, row, online_map, protocol::now_ms())
 }
 
 /// One Worker's detail. The Owner view carries status, inventory, `name`/`roles`, and
@@ -333,7 +333,7 @@ pub fn worker_detail_view(
     } else {
         Vec::new()
     };
-    let worker = into_snapshot(conn, row.clone(), online_map, myrlet_protocol::now_ms())?;
+    let worker = into_snapshot(conn, row.clone(), online_map, protocol::now_ms())?;
     Ok(WorkerDetailView {
         worker,
         created_at_ms: admin.then_some(row.created_at_ms),

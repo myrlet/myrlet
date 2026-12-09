@@ -5,14 +5,14 @@
 
 use std::io::{self, Write};
 
-use myrlet_protocol::{LocalAdminReply, RotateWebAdminTokenResponse};
+use protocol::{LocalAdminReply, RotateWebAdminTokenResponse};
 
 /// Both device-side reads `list devices` shows: pending requests and issued credentials.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DevicesListView {
-    pub(crate) requests: Vec<myrlet_protocol::AdminDeviceRequestSummary>,
-    pub(crate) credentials: Vec<myrlet_protocol::AdminCredentialSummary>,
+    pub(crate) requests: Vec<protocol::AdminDeviceRequestSummary>,
+    pub(crate) credentials: Vec<protocol::AdminCredentialSummary>,
 }
 
 /// `login` start: the operator approves `requestId`/`userCode` elsewhere.
@@ -79,7 +79,7 @@ pub fn logout<W: Write>(out: &mut W, removed: bool, _json: bool) -> io::Result<(
 /// `list devices`: pending Device Authorization requests.
 pub fn device_request_list<W: Write>(
     out: &mut W,
-    requests: &[myrlet_protocol::AdminDeviceRequestSummary],
+    requests: &[protocol::AdminDeviceRequestSummary],
 ) -> io::Result<()> {
     if requests.is_empty() {
         return writeln!(out, "No pending device authorization requests.");
@@ -106,7 +106,7 @@ pub(crate) fn devices_list<W: Write>(out: &mut W, view: &DevicesListView) -> io:
 /// revoke. Used by the Hub-local list, which pairs both reads in one operation.
 pub fn credential_list<W: Write>(
     out: &mut W,
-    credentials: &[myrlet_protocol::AdminCredentialSummary],
+    credentials: &[protocol::AdminCredentialSummary],
 ) -> io::Result<()> {
     if credentials.is_empty() {
         return writeln!(out, "No Admin CLI credentials are issued.");

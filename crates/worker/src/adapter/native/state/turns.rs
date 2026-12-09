@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use myrlet_protocol::{AppendDelivery, ControlOutcome, ControlReason};
+use protocol::{AppendDelivery, ControlOutcome, ControlReason};
 
 use super::{
     Action, Call, Command, Machine, Purpose, Timer, CLOSE_GRACE, MAX_HELD_MESSAGES, SETTLE_RECHECK,

@@ -3,7 +3,7 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use myrlet_protocol::{ErrorResponse, PathError};
+use protocol::{ErrorResponse, PathError};
 use uuid::Uuid;
 
 mod store;

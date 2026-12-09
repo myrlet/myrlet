@@ -11,7 +11,7 @@ use std::collections::HashSet;
 
 use rusqlite::{params, Connection};
 
-use myrlet_protocol::{
+use protocol::{
     BlockingDependency, EligibilityDiagnostics, GlobalSnapshot, TaskCursor, TaskEligibility,
     TaskId, TaskListQuery, TaskListResponse, TaskRecord, TaskStatus, TaskTreeDirection,
     TaskTreeResponse, WorkerId, SNAPSHOT_SCHEMA_VERSION,
@@ -242,7 +242,7 @@ const QUEUED_KEYSET_SQL: &str =
 /// a silently skipped Task.
 pub fn claimable_for_worker(
     conn: &Connection,
-    inventory: Option<&myrlet_protocol::WorkerInventory>,
+    inventory: Option<&protocol::WorkerInventory>,
     limit: usize,
 ) -> Result<Vec<TaskId>, StoreError> {
     let Some(inventory) = inventory else {
@@ -274,8 +274,7 @@ pub fn claimable_for_worker(
             .collect::<Result<Vec<_>, _>>()?;
         let exhausted = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
         for (id, created_at_ms, definition_json) in rows {
-            let definition: myrlet_protocol::TaskDefinition =
-                serde_json::from_str(&definition_json)?;
+            let definition: protocol::TaskDefinition = serde_json::from_str(&definition_json)?;
             let task_id = TaskId::new(id);
             if definition.routing.is_supported_by(inventory) {
                 claimable.push(task_id.clone());
@@ -324,7 +323,7 @@ pub fn list_queued_tasks(
             ))
         },
     )?;
-    let mut page: Vec<(TaskCursor, myrlet_protocol::TaskDefinition)> = Vec::new();
+    let mut page: Vec<(TaskCursor, protocol::TaskDefinition)> = Vec::new();
     for row in rows {
         let (id, created_at_ms, definition_json) = row?;
         page.push((
@@ -332,7 +331,7 @@ pub fn list_queued_tasks(
                 created_at_ms,
                 id: TaskId::new(id),
             },
-            serde_json::from_str::<myrlet_protocol::TaskDefinition>(&definition_json)?,
+            serde_json::from_str::<protocol::TaskDefinition>(&definition_json)?,
         ));
     }
     let more = page.len() > limit;
@@ -353,7 +352,7 @@ pub fn list_queued_tasks(
 /// One bounded page of the wakeup scan: the Tasks and where a following scan resumes.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct QueuedPage {
-    pub tasks: Vec<(TaskId, myrlet_protocol::TaskDefinition)>,
+    pub tasks: Vec<(TaskId, protocol::TaskDefinition)>,
     /// The cursor for the next page; `None` when the queue is exhausted.
     pub next: Option<TaskCursor>,
 }

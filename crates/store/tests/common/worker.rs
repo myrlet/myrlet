@@ -1,7 +1,7 @@
 //! Worker fixtures: pairing, inventory reports, and approval.
 
-use myrlet_protocol::{CreateCapabilityRequest, PairWorkerRequest, WorkerId, WorkerInventory};
-use myrlet_store::{HubStore, StoreError};
+use protocol::{CreateCapabilityRequest, PairWorkerRequest, WorkerId, WorkerInventory};
+use store::{HubStore, StoreError};
 
 use super::T0;
 

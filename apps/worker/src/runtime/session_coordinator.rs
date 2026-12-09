@@ -21,9 +21,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use myrlet_protocol::ClaimTaskRequest;
-use myrlet_protocol::ExecutorKind;
-use myrlet_worker::ExecutorAdapter;
+use execution::ExecutorAdapter;
+use protocol::ClaimTaskRequest;
+use protocol::ExecutorKind;
 
 /// The advertised Executor adapters of the configuration that selected a claim.
 ///
@@ -259,8 +259,8 @@ impl SessionCoordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myrlet_protocol::{SlotId, TaskId};
-    use myrlet_worker::ProcessAdapter;
+    use execution::ProcessAdapter;
+    use protocol::{SlotId, TaskId};
 
     fn claim(task: &str) -> PendingClaim {
         let adapters: HashMap<ExecutorKind, Arc<dyn ExecutorAdapter>> = HashMap::from([(

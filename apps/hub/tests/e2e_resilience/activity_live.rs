@@ -47,7 +47,7 @@ async fn live_claude_thinking_reaches_activity_before_finish_and_archive() {
     let (hub_bin, worker_bin, cli_bin) = binaries();
     let directory = tempfile::tempdir().expect("temp dir");
     let home = directory.path().join("home");
-    myrlet_protocol::ensure_private_dir(&home).expect("create home");
+    protocol::ensure_private_dir(&home).expect("create home");
     let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
     let cli = cli(&cli_bin, &home, &hub_url);
     register_capability(&cli, "shell");
@@ -58,11 +58,8 @@ async fn live_claude_thinking_reaches_activity_before_finish_and_archive() {
         "hub: '{hub_url}'\nslots: 1\ncapabilities: [shell]\nexecutors:\n  - kind: claude\n    path: '{}'\n",
         harness.display()
     );
-    myrlet_protocol::write_private_file_atomic(
-        &home.join("worker/worker.yaml"),
-        worker_yaml.as_bytes(),
-    )
-    .expect("write worker.yaml");
+    protocol::write_private_file_atomic(&home.join("worker/worker.yaml"), worker_yaml.as_bytes())
+        .expect("write worker.yaml");
     run_worker(&worker_bin, &home, &["check-config"]);
 
     let mut worker_guard = spawn_daemon(

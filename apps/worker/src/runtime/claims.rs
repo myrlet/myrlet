@@ -14,8 +14,8 @@ use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use myrlet_protocol::{ClaimTaskRequest, ClaimTaskResponse, HubWakeupPayload, SlotId, TaskId};
-use myrlet_worker::LocalTaskRecord;
+use execution::LocalTaskRecord;
+use protocol::{ClaimTaskRequest, ClaimTaskResponse, HubWakeupPayload, SlotId, TaskId};
 
 use super::admission::Launch;
 use super::blocking;

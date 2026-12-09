@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use myrlet_protocol as p;
+use protocol as p;
 
 use super::super::file_stats;
 use super::super::{

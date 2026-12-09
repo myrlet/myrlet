@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use myrlet_protocol::{
+use protocol::{
     ControlAnswer, ControlOutcome, ControlReason, ExecutionRef, TaskControlPayload, TaskId,
     NATIVE_CONTROL_BOUND_MS,
 };
@@ -28,7 +28,7 @@ mod recent;
 pub mod state;
 
 /// Ended executions remembered to answer `noLiveExecution` rather than `controlChannelLost`.
-const ENDED_REMEMBERED: usize = 2 * myrlet_protocol::MAX_SLOTS as usize;
+const ENDED_REMEMBERED: usize = 2 * protocol::MAX_SLOTS as usize;
 /// The adapter-side bound on one control answer, above every machine bound and below the
 /// Hub's reply timeout.
 const ANSWER_BOUND: Duration = Duration::from_millis(NATIVE_CONTROL_BOUND_MS);

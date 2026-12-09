@@ -1,6 +1,6 @@
 //! Worker enrollment and fleet administration directly over the native client.
 
-use myrlet_protocol::{
+use protocol::{
     CreateEnrollmentCodeRequest, CreateEnrollmentCodeResponse, SecurityTrustSettings,
     UpdateSecurityTrustRequest, WorkerCredentials, WorkerDetailView, WorkerId, WorkerListResponse,
     WorkerUpdateRequest, WorkerUpdateResponse,

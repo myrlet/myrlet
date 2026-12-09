@@ -10,8 +10,8 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use myrlet_protocol::CancelState;
-use myrlet_protocol::{ExecutionRef, TaskId};
+use protocol::CancelState;
+use protocol::{ExecutionRef, TaskId};
 use tokio::process::{ChildStdin, Command};
 use tokio::sync::mpsc::Sender;
 use tokio::sync::{oneshot, watch};
@@ -365,7 +365,7 @@ fn open_append(path: &std::path::Path) -> std::io::Result<File> {
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let file = options.open(path)?;
-    myrlet_protocol::verify_private_file_handle(path, &file).map_err(std::io::Error::other)?;
+    protocol::verify_private_file_handle(path, &file).map_err(std::io::Error::other)?;
     Ok(file)
 }
 
@@ -382,7 +382,7 @@ mod tests {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
 
-    use myrlet_protocol::TaskId;
+    use protocol::TaskId;
 
     use super::{deliver_startup_prompt, open_append};
 

@@ -80,7 +80,7 @@ pub enum StoreError {
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error(transparent)]
-    Path(#[from] myrlet_protocol::PathError),
+    Path(#[from] protocol::PathError),
 }
 
 impl StoreError {

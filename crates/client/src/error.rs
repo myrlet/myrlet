@@ -1,6 +1,6 @@
 //! Client-side error surface: stable codes, retry hints, and HTTP body mapping.
 
-use myrlet_protocol::ErrorResponse;
+use protocol::ErrorResponse;
 use thiserror::Error;
 
 /// The Hub's structured corrective fields for a rejected request.

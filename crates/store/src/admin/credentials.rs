@@ -3,7 +3,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
-use myrlet_protocol::{sha256_hex, AdminCredentialSummary, HubEventEnvelope};
+use protocol::{sha256_hex, AdminCredentialSummary, HubEventEnvelope};
 
 use crate::error::StoreError;
 use crate::events::insert_event;
@@ -116,7 +116,7 @@ pub fn rotate_web_admin_token(
     if current_web_verifier(conn)?.is_none() {
         return Err(StoreError::WebAdminTokenNotProvisioned);
     }
-    let token = random_hex(myrlet_protocol::WEB_ADMIN_TOKEN_BYTES);
+    let token = random_hex(protocol::WEB_ADMIN_TOKEN_BYTES);
     let tx = conn.transaction()?;
     let event = write_web_credential(&tx, Some(&sha256_hex(token.as_bytes())), now_ms)?;
     tx.commit()?;
@@ -131,7 +131,7 @@ pub fn set_web_admin_token(
 ) -> Result<(String, HubEventEnvelope), StoreError> {
     let existing = current_web_verifier(conn)?;
     guard_credential_write(create_only, existing.is_some())?;
-    let token = random_hex(myrlet_protocol::WEB_ADMIN_TOKEN_BYTES);
+    let token = random_hex(protocol::WEB_ADMIN_TOKEN_BYTES);
     let tx = conn.transaction()?;
     let event = write_web_credential(&tx, Some(&sha256_hex(token.as_bytes())), now_ms)?;
     tx.commit()?;
@@ -147,7 +147,7 @@ pub fn set_web_admin_password(
     create_only: bool,
     now_ms: i64,
 ) -> Result<HubEventEnvelope, StoreError> {
-    if !myrlet_protocol::is_password_verifier(verifier) {
+    if !protocol::is_password_verifier(verifier) {
         return Err(StoreError::invalid(
             "the Web login password verifier is malformed",
         ));
@@ -183,7 +183,7 @@ pub fn create_web_admin_session(
     if current_web_verifier(conn)?.as_deref() != Some(expected_verifier) {
         return Ok(None);
     }
-    let session = random_hex(myrlet_protocol::WEB_ADMIN_TOKEN_BYTES);
+    let session = random_hex(protocol::WEB_ADMIN_TOKEN_BYTES);
     let tx = conn.transaction()?;
     tx.execute(
         "INSERT INTO web_admin_sessions (session_sha256, created_at_ms) VALUES (?1, ?2)",

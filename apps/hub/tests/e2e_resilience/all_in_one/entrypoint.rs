@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-use myrlet_protocol::ensure_private_dir;
+use protocol::ensure_private_dir;
 
 /// The entrypoint shipped in the image, located relative to this crate.
 fn entrypoint() -> PathBuf {
@@ -126,7 +126,7 @@ impl Entrypoint {
         // Seed the Hub database with the SAME writer the Hub uses, so the schema, the
         // stable hubId, and the credential row are created together before first start.
         let admin_home = home.join("operator-home");
-        myrlet_protocol::ensure_private_dir(&admin_home).expect("admin home");
+        protocol::ensure_private_dir(&admin_home).expect("admin home");
         // A deliberately hostile layout (a symlinked managed directory) is refused before any
         // credential is needed; seeding it would only trip the same path safety the entrypoint
         // is being tested for.
@@ -289,7 +289,7 @@ impl Entrypoint {
         let target = operator_home.join("credentials.json");
         if !target.exists() {
             let bytes = std::fs::read(&source).ok()?;
-            myrlet_protocol::ensure_private_dir(&operator_home).expect("operator home");
+            protocol::ensure_private_dir(&operator_home).expect("operator home");
             std::fs::write(&target, bytes).expect("write operator credential");
             #[cfg(unix)]
             {

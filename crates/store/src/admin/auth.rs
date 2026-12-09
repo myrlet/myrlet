@@ -3,7 +3,7 @@
 use rusqlite::{Connection, OptionalExtension};
 use subtle::ConstantTimeEq;
 
-use myrlet_protocol::sha256_hex;
+use protocol::sha256_hex;
 
 use crate::error::StoreError;
 

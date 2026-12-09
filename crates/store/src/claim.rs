@@ -6,7 +6,7 @@
 
 use rusqlite::{params, Connection};
 
-use myrlet_protocol::{
+use protocol::{
     ClaimTaskRequest, ClaimTaskResponse, ExecutorKind, HubEventEnvelope, SlotId, TaskDefinition,
     TaskRouting, TaskStatus, WorkerId, WorkerInventory,
 };

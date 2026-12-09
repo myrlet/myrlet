@@ -21,10 +21,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use myrlet_protocol::{CancelState, ExecutionRef};
+use protocol::{CancelState, ExecutionRef};
 
-use myrlet_worker::{probe_identity, Probe, ProcessIdentity};
-use myrlet_worker::{ActivityTailer, HarnessKind, LocalTaskRecord};
+use execution::{probe_identity, Probe, ProcessIdentity};
+use execution::{ActivityTailer, HarnessKind, LocalTaskRecord};
 
 use super::activity::ActivityTracker;
 use super::blocking;
@@ -152,7 +152,7 @@ impl RuntimeCore {
     }
 
     /// Record local end of handling and wake the exit handler.
-    pub(super) async fn mark_ended(&self, task_id: &myrlet_protocol::TaskId) {
+    pub(super) async fn mark_ended(&self, task_id: &protocol::TaskId) {
         match blocking::update_record(Arc::clone(&self.store), task_id.clone(), |record| {
             record.mark_finish_pending_at(crate::now_ms())
         })
@@ -177,7 +177,7 @@ impl RuntimeCore {
         // even if this wake is delayed by a lagging consumer.
         if self
             .on_exit
-            .send(myrlet_worker::HandlingEnded {
+            .send(execution::HandlingEnded {
                 task_id: task_id.clone(),
                 execution_ref,
             })
@@ -216,13 +216,13 @@ pub(super) fn probe(execution_ref: &str) -> Probe {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myrlet_worker::CancelReport;
+    use execution::CancelReport;
 
     fn record() -> LocalTaskRecord {
         LocalTaskRecord::new(
-            myrlet_protocol::TaskId::new("task_cancelled"),
-            myrlet_protocol::SlotId::new("slot-1"),
-            myrlet_protocol::ExecutorKind::Process,
+            protocol::TaskId::new("task_cancelled"),
+            protocol::SlotId::new("slot-1"),
+            protocol::ExecutorKind::Process,
             std::path::PathBuf::from("/tmp/task_cancelled"),
         )
     }

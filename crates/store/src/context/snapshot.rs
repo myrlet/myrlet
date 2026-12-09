@@ -2,7 +2,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-use myrlet_protocol::{
+use protocol::{
     ClaimContextSnapshot, PromptScope, SpaceId, TaskDefinition, TaskId, WorkerId, MAX_CONTEXT_BYTES,
 };
 

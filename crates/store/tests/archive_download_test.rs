@@ -7,10 +7,8 @@ use std::sync::Arc;
 use base64::Engine;
 use flate2::write::GzEncoder;
 use flate2::Compression;
-use myrlet_protocol::{
-    sha256_hex, ArchiveChunkRequest, ArchiveFinalizeRequest, MAX_ARCHIVE_CHUNK_BYTES,
-};
-use myrlet_store::HubStore;
+use protocol::{sha256_hex, ArchiveChunkRequest, ArchiveFinalizeRequest, MAX_ARCHIVE_CHUNK_BYTES};
+use store::HubStore;
 
 #[path = "common/mod.rs"]
 mod common;

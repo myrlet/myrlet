@@ -1,7 +1,7 @@
 //! Ignored performance benchmarks for the Task List index and the archive append path.
 //!
 //! Run with:
-//! `cargo test -p myrlet-store --test perf_test -- --ignored --nocapture`
+//! `cargo test -p store --test perf_test -- --ignored --nocapture`
 //!
 //! Both benchmarks print their numbers instead of asserting timing bounds, so they are
 //! reproducible evidence for the audit report rather than flaky CI gates.
@@ -13,13 +13,13 @@ use std::time::Instant;
 use base64::Engine;
 use flate2::write::GzEncoder;
 use flate2::Compression;
-use myrlet_protocol::{
+use protocol::{
     ArchiveChunkRequest, ArchiveFinalizeRequest, TaskId, TaskListQuery, WorkerId,
     MAX_ARCHIVE_CHUNK_BYTES, MAX_ARCHIVE_COMPRESSED_BYTES,
 };
-use myrlet_store::test_support::{in_memory_connection, open_test_database};
-use myrlet_store::{access, archive, task_row};
 use rusqlite::OptionalExtension;
+use store::test_support::{in_memory_connection, open_test_database};
+use store::{access, archive, task_row};
 
 const T0: i64 = 1_764_070_000_000;
 const PERF_WORKER: &str = "wkr_perf00000000";
@@ -66,26 +66,26 @@ fn global_task_list_at_100k_rows() {
         limit: Some(500),
         ..Default::default()
     };
-    let plan_with = myrlet_store::reads::explain_global_task_list(&conn)
+    let plan_with = store::reads::explain_global_task_list(&conn)
         .unwrap()
         .join("\n");
     let with_index_ms = average_ms(SAMPLES, || {
-        let (rows, _) = myrlet_store::reads::list_filtered_task_rows(&conn, &query).unwrap();
+        let (rows, _) = store::reads::list_filtered_task_rows(&conn, &query).unwrap();
         assert_eq!(rows.len(), 500);
     });
 
     conn.execute_batch("DROP INDEX idx_tasks_created").unwrap();
-    let plan_without = myrlet_store::reads::explain_global_task_list(&conn)
+    let plan_without = store::reads::explain_global_task_list(&conn)
         .unwrap()
         .join("\n");
     let without_index_ms = average_ms(SAMPLES, || {
-        let (rows, _) = myrlet_store::reads::list_filtered_task_rows(&conn, &query).unwrap();
+        let (rows, _) = store::reads::list_filtered_task_rows(&conn, &query).unwrap();
         assert_eq!(rows.len(), 500);
     });
     conn.execute_batch("CREATE INDEX idx_tasks_created ON tasks(created_at_ms, id)")
         .unwrap();
 
-    let (rows, truncated) = myrlet_store::reads::list_filtered_task_rows(&conn, &query).unwrap();
+    let (rows, truncated) = store::reads::list_filtered_task_rows(&conn, &query).unwrap();
     println!(
         "global Task List: {ROWS} tasks, page {}, {SAMPLES} samples",
         rows.len()
@@ -216,16 +216,13 @@ fn legacy_finalize(conn: &mut rusqlite::Connection, task_id: &TaskId, raw: &[u8]
     let mut decoder = flate2::read::GzDecoder::new(data.as_slice());
     let mut decoded = Vec::with_capacity(raw.len());
     decoder.read_to_end(&mut decoded).unwrap();
-    assert_eq!(
-        myrlet_protocol::sha256_hex(&decoded),
-        myrlet_protocol::sha256_hex(raw)
-    );
+    assert_eq!(protocol::sha256_hex(&decoded), protocol::sha256_hex(raw));
     tx.execute(
         "UPDATE task_archives SET raw_length = ?1, raw_sha256 = ?2, confirmed_at_ms = ?3, \
          updated_at_ms = ?3 WHERE task_id = ?4",
         rusqlite::params![
             raw.len() as i64,
-            myrlet_protocol::sha256_hex(raw),
+            protocol::sha256_hex(raw),
             now_ms,
             task_id.as_str()
         ],
@@ -267,7 +264,7 @@ fn private_tempdir() -> tempfile::TempDir {
 fn archive_append_32mib_new_vs_legacy() {
     let (raw, compressed) = build_archive();
     let requests = chunks(&compressed);
-    let raw_sha256 = myrlet_protocol::sha256_hex(&raw);
+    let raw_sha256 = protocol::sha256_hex(&raw);
     let finalize = ArchiveFinalizeRequest {
         raw_length: raw.len() as u64,
         raw_sha256: raw_sha256.clone(),

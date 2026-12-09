@@ -56,7 +56,7 @@ impl RealEnv {
             .tempdir()
             .expect("temp dir");
         let home = dir.path().join("home");
-        myrlet_protocol::ensure_private_dir(&home).expect("create home");
+        protocol::ensure_private_dir(&home).expect("create home");
         let (hub, port) = start_hub_retrying(&hub_bin, &home).await;
         let hub_url = crate::harness::hub_url(port);
         let mut env = Self {
@@ -90,11 +90,8 @@ impl RealEnv {
             "hub: '{}'\nslots: {}\nexecutors:\n  - kind: {}\n",
             self.hub_url, self.slots, self.kind
         );
-        myrlet_protocol::write_private_file_atomic(
-            &self.home.join("worker/worker.yaml"),
-            yaml.as_bytes(),
-        )
-        .expect("write worker.yaml");
+        protocol::write_private_file_atomic(&self.home.join("worker/worker.yaml"), yaml.as_bytes())
+            .expect("write worker.yaml");
     }
 
     pub(crate) fn paths(&self) -> (&Path, &Path) {

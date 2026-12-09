@@ -3,8 +3,8 @@
 
 use std::collections::HashSet;
 
-use myrlet_protocol::{PermissionTier, WorkerApprovalStatus, WorkerUpdateRequest};
-use myrlet_store::{HubStore, StoreError};
+use protocol::{PermissionTier, WorkerApprovalStatus, WorkerUpdateRequest};
+use store::{HubStore, StoreError};
 
 use super::helpers::{pair, T0};
 
@@ -101,7 +101,7 @@ async fn invalid_attributes_are_rejected() {
         .update_worker_attributes(worker_id.clone(), request(None, Some("  "), None), T0)
         .await;
     assert!(matches!(blank_name, Err(StoreError::InvalidInput(_))));
-    let long_role = "r".repeat(myrlet_protocol::MAX_ROLE_CHARS + 1);
+    let long_role = "r".repeat(protocol::MAX_ROLE_CHARS + 1);
     let bad_role = store
         .update_worker_attributes(
             worker_id,

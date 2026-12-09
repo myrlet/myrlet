@@ -2,8 +2,8 @@
 //! summary derivation, flat wire envelope, step estimates, and the local `progress`
 //! command.
 
-use myrlet_protocol::{LocalCommand, ProgressStep, TaskId};
-use myrlet_protocol::{
+use protocol::{LocalCommand, ProgressStep, TaskId};
+use protocol::{
     ProgressFileDocument, ProgressReportRequest, ProgressSummary, ProgressValidationError,
     StepStatus, MAX_PROGRESS_FILE_BYTES, MAX_PROGRESS_REPORT_BYTES,
 };
@@ -412,7 +412,7 @@ fn normalized_limit_counts_the_required_step_estimate_text() {
 
 #[test]
 fn local_progress_command_is_task_scoped() {
-    let command = myrlet_protocol::parse_request(r#"{"operation":"progress","taskId":"task_01"}"#)
+    let command = protocol::parse_request(r#"{"operation":"progress","taskId":"task_01"}"#)
         .expect("progress request");
     assert_eq!(command.task_id(), &TaskId::new("task_01"));
     assert_eq!(command.kind(), "progress");

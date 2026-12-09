@@ -5,7 +5,7 @@
 //! and the unauthenticated probes deliberately never attach it, so a stored Admin token is
 //! never sent to a Hub it was not issued by.
 
-use myrlet_protocol::{
+use protocol::{
     AdminCredentialListResponse, AdminDeviceRequestListResponse, DeviceAuthorizationResponse,
     DeviceTokenResponse, HealthResponse, RotateWebAdminTokenResponse,
 };

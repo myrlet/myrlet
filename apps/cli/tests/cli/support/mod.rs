@@ -22,5 +22,5 @@ pub(crate) use axum::http::StatusCode;
 pub(crate) use axum::response::{IntoResponse, Response};
 pub(crate) use axum::routing::{delete, get, post};
 pub(crate) use axum::{Json, Router};
-pub(crate) use myrlet_protocol::{ExecutorKind, TaskDefinition, WorkerCredentials, WorkerId};
+pub(crate) use protocol::{ExecutorKind, TaskDefinition, WorkerCredentials, WorkerId};
 pub(crate) use serde_json::{json, Value};

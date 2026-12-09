@@ -2,7 +2,7 @@
 //! model tokens). Run one with, for example:
 //!
 //! ```text
-//! cargo test -p myrlet-worker --test native_smoke_test -- --ignored --nocapture pi
+//! cargo test -p execution --test native_smoke_test -- --ignored --nocapture pi
 //! ```
 //!
 //! Each launches the installed Harness from `PATH` in a temporary Task directory, delivers a
@@ -14,12 +14,8 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use myrlet_protocol::{
-    AppendDelivery, ControlOperation, TaskControlPayload, TaskDefinition, TaskId,
-};
-use myrlet_worker::{
-    ExecutorAdapter, HandlingEnded, HarnessCliAdapter, HarnessKind, SubmitRequest,
-};
+use execution::{ExecutorAdapter, HandlingEnded, HarnessCliAdapter, HarnessKind, SubmitRequest};
+use protocol::{AppendDelivery, ControlOperation, TaskControlPayload, TaskDefinition, TaskId};
 use tokio::sync::mpsc;
 
 mod support;
@@ -44,7 +40,7 @@ fn events_len(dir: &Path) -> u64 {
 async fn smoke(kind: HarnessKind) {
     let temp = tempfile::tempdir().unwrap();
     let task_dir = support::tasks_dir(temp.path()).join("task_smoke");
-    myrlet_protocol::ensure_private_dir(&task_dir).unwrap();
+    protocol::ensure_private_dir(&task_dir).unwrap();
     let model = std::env::var("MYRLET_SMOKE_MODEL").ok();
     let task: TaskDefinition = serde_json::from_value(serde_json::json!({
         "title": "Smoke",

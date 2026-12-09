@@ -1,9 +1,9 @@
 //! Space catalog and Task reference tests over an in-memory Hub.
 
-use myrlet_protocol::{
+use protocol::{
     CreateSpaceRequest, PendingTaskUpdate, SpaceId, TaskBundleImportRequest, UpdateSpaceRequest,
 };
-use myrlet_store::{HubStore, StoreError};
+use store::{HubStore, StoreError};
 
 #[path = "common/mod.rs"]
 mod common;
@@ -19,7 +19,7 @@ fn space_request(id: &str, name: &str) -> CreateSpaceRequest {
     }
 }
 
-fn cancel_request() -> myrlet_protocol::CancelTaskRequest {
+fn cancel_request() -> protocol::CancelTaskRequest {
     serde_json::from_value(serde_json::json!({})).unwrap()
 }
 

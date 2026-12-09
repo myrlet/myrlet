@@ -1,6 +1,6 @@
 //! Admin credential selection, Hub binding, and local credential lifecycle.
 
-use myrlet_protocol::{save_admin_credentials, AdminCredentials};
+use protocol::{save_admin_credentials, AdminCredentials};
 
 use crate::support::*;
 

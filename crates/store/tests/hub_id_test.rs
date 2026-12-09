@@ -1,6 +1,6 @@
 //! The Hub installation ID lives in the singleton `hub_settings` row and never moves.
 
-use myrlet_store::HubStore;
+use store::HubStore;
 
 fn temp_db() -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();

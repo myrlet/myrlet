@@ -5,7 +5,7 @@
 
 use rusqlite::{Connection, OptionalExtension};
 
-use myrlet_protocol::DEFAULT_HUB_PROMPT;
+use protocol::DEFAULT_HUB_PROMPT;
 
 /// Apply the durability pragmas and create the V1 schema.
 ///

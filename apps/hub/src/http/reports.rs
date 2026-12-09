@@ -15,13 +15,13 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use myrlet_protocol::{
+use protocol::{
     ArtifactChunkRequest, ArtifactFinalizeRequest, ArtifactRegistrationRequest, HubEventEnvelope,
     LinkRegistrationRequest, WorkerId,
 };
-use myrlet_store::HubStore;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use store::HubStore;
 
 use crate::auth;
 use crate::config::MAX_BODY_BYTES;

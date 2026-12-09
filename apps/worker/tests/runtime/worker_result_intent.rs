@@ -8,13 +8,13 @@ use crate::support;
 
 use std::time::{Duration, Instant};
 
-use myrlet_protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
-use myrlet_protocol::{result_sha256, SlotId, TaskId};
-use myrlet_worker::{LocalTaskRecord, PendingResult, TaskStore};
-use myrlet_worker_daemon::runtime::WorkerRuntime;
-use myrlet_worker_daemon::WorkerConfig;
+use execution::{LocalTaskRecord, PendingResult, TaskStore};
+use protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use protocol::{result_sha256, SlotId, TaskId};
 use support::{eventually, temp_home, write_config, Report};
 use tokio::sync::watch;
+use worker::runtime::WorkerRuntime;
+use worker::WorkerConfig;
 
 const STAMP: i64 = 5_000;
 
@@ -43,7 +43,7 @@ fn seed_task(
     let mut record = LocalTaskRecord::new(
         TaskId::new(task_id),
         SlotId::new("slot-1"),
-        myrlet_protocol::ExecutorKind::Process,
+        protocol::ExecutorKind::Process,
         dir,
     );
     record.result_pending = pending;
@@ -66,7 +66,7 @@ async fn start_worker(
     hub: &mut support::StubHub,
     home: &MyrletHome,
 ) -> (
-    tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+    tokio::task::JoinHandle<Result<(), worker::RuntimeError>>,
     watch::Sender<bool>,
 ) {
     write_config(home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
@@ -325,9 +325,9 @@ async fn result_sync_names_an_exhausted_observation_stamp() {
     let socket = home.worker_control_socket();
     let deadline = Instant::now() + Duration::from_secs(5);
     let reply = loop {
-        let reply = match myrlet_protocol::send(
+        let reply = match protocol::send(
             &socket,
-            &myrlet_protocol::LocalCommand::ResultSync {
+            &protocol::LocalCommand::ResultSync {
                 task_id: TaskId::new("task_exhausted"),
             },
         ) {

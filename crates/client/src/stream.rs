@@ -1,6 +1,6 @@
 //! Native SSE stream: a bounded channel of decoded Hub events fed by `reqwest` chunks.
 
-use myrlet_protocol::HubEventEnvelope;
+use protocol::HubEventEnvelope;
 use tokio::sync::mpsc;
 
 use crate::error::ClientError;

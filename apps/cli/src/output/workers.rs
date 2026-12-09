@@ -2,7 +2,7 @@
 
 use std::io::{self, Write};
 
-use myrlet_protocol::{
+use protocol::{
     WorkerApprovalStatus, WorkerDetailView, WorkerInventory, WorkerListResponse,
     WorkerUpdateResponse,
 };
@@ -126,7 +126,7 @@ pub fn worker_updated<W: Write>(out: &mut W, response: &WorkerUpdateResponse) ->
 /// Print a newly issued enrollment code (operator bootstrap).
 pub fn enrollment<W: Write>(
     out: &mut W,
-    response: &myrlet_protocol::CreateEnrollmentCodeResponse,
+    response: &protocol::CreateEnrollmentCodeResponse,
 ) -> io::Result<()> {
     writeln!(out, "EnrollmentCode: {}", response.enrollment_code)?;
     writeln!(out, "ExpiresAtMs: {}", response.expires_at_ms)?;
@@ -138,10 +138,7 @@ pub fn enrollment<W: Write>(
 }
 
 /// Print a rotated Worker credential.
-pub fn rotate<W: Write>(
-    out: &mut W,
-    response: &myrlet_protocol::WorkerCredentials,
-) -> io::Result<()> {
+pub fn rotate<W: Write>(out: &mut W, response: &protocol::WorkerCredentials) -> io::Result<()> {
     writeln!(out, "Worker: {}", response.worker_id)?;
     writeln!(out, "Hub: {}", response.hub_id)?;
     writeln!(out, "Credential: {}", response.credential)
@@ -150,7 +147,7 @@ pub fn rotate<W: Write>(
 /// Print a revocation acknowledgement.
 pub fn revoked<W: Write>(
     out: &mut W,
-    worker_id: &myrlet_protocol::WorkerId,
+    worker_id: &protocol::WorkerId,
     as_json: bool,
 ) -> io::Result<()> {
     if as_json {
@@ -163,7 +160,7 @@ pub fn revoked<W: Write>(
 /// Print an approval acknowledgement.
 pub fn approved<W: Write>(
     out: &mut W,
-    worker_id: &myrlet_protocol::WorkerId,
+    worker_id: &protocol::WorkerId,
     as_json: bool,
 ) -> io::Result<()> {
     if as_json {

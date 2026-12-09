@@ -3,11 +3,11 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
-use myrlet_protocol::MyrletHome;
-use myrlet_protocol::{InstanceLock, WorkerId};
-use myrlet_worker_daemon::credentials::{self, WorkerCredentials};
-use myrlet_worker_daemon::{wait_for_shutdown_signal, WorkerConfig, WorkerRuntime};
+use protocol::MyrletHome;
+use protocol::{InstanceLock, WorkerId};
 use tokio::sync::watch;
+use worker::credentials::{self, WorkerCredentials};
+use worker::{wait_for_shutdown_signal, WorkerConfig, WorkerRuntime};
 
 const USAGE: &str = "usage: worker [run|check-config|pair|credential-import] [options]\npair: read enrollment code from stdin";
 
@@ -55,9 +55,9 @@ fn run(options: &[String]) -> Result<(), String> {
     // unless the operator explicitly accepted it. A standalone Worker needs no setting, and
     // a `shared` value on one is inert. The runtime repeats this check before it uses any
     // Hub session, which covers a Hub created under this root while the Worker connected.
-    let boundary = owned(myrlet_worker_daemon::boundary::resolve(&home))?;
-    if boundary == myrlet_worker_daemon::boundary::Boundary::Shared {
-        myrlet_worker_daemon::boundary::warn_shared();
+    let boundary = owned(worker::boundary::resolve(&home))?;
+    if boundary == worker::boundary::Boundary::Shared {
+        worker::boundary::warn_shared();
     }
     let config = owned(WorkerConfig::load(&home.worker_config()))?;
     let timeout =

@@ -12,8 +12,8 @@
 
 use std::sync::Arc;
 
-use myrlet_protocol::{result_sha256, ResultReceipt, ResultReportRequest, TaskId};
-use myrlet_worker::{read_result, LocalResultError, LocalTaskRecord, PendingResult};
+use execution::{read_result, LocalResultError, LocalTaskRecord, PendingResult};
+use protocol::{result_sha256, ResultReceipt, ResultReportRequest, TaskId};
 
 use super::blocking::{self, BlockingError};
 use super::intent::{classify, next_stamp, PendingIntent};

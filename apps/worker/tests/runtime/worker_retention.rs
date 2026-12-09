@@ -6,13 +6,13 @@ use crate::support;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use myrlet_protocol::{
+use execution::{LocalTaskRecord, PendingProgress, TaskStore};
+use protocol::{
     ensure_private_dir, write_private_file_atomic, MyrletHome, TASK_LOCAL_CLEANUP_AFTER_ARCHIVE_MS,
 };
-use myrlet_protocol::{SlotId, TaskId};
-use myrlet_worker::{LocalTaskRecord, PendingProgress, TaskStore};
-use myrlet_worker_daemon::runtime::WorkerRuntime;
-use myrlet_worker_daemon::WorkerConfig;
+use protocol::{SlotId, TaskId};
+use worker::runtime::WorkerRuntime;
+use worker::WorkerConfig;
 
 use support::{eventually, temp_home, Report};
 
@@ -36,7 +36,7 @@ fn record(home: &MyrletHome, task_id: &str) -> LocalTaskRecord {
     LocalTaskRecord::new(
         TaskId::new(task_id),
         SlotId::new("slot-1"),
-        myrlet_protocol::ExecutorKind::Process,
+        protocol::ExecutorKind::Process,
         dir,
     )
 }
@@ -170,7 +170,7 @@ async fn a_harness_archive_is_retained_until_confirmed_then_pruned() {
         let mut task = LocalTaskRecord::new(
             TaskId::new("task_unconfirmed"),
             SlotId::new("slot-1"),
-            myrlet_protocol::ExecutorKind::Claude,
+            protocol::ExecutorKind::Claude,
             dir,
         );
         task.mark_finish_acked();
@@ -204,7 +204,7 @@ async fn a_harness_archive_is_retained_until_confirmed_then_pruned() {
         let mut task = LocalTaskRecord::new(
             TaskId::new("task_confirmed"),
             SlotId::new("slot-1"),
-            myrlet_protocol::ExecutorKind::Claude,
+            protocol::ExecutorKind::Claude,
             dir,
         );
         task.mark_finish_acked();
@@ -255,7 +255,7 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
     let task_id = TaskId::new("task_completed");
     let finish_acked = eventually(
         || {
-            myrlet_worker::TaskStore::open(tasks_dir(&home))
+            execution::TaskStore::open(tasks_dir(&home))
                 .ok()
                 .and_then(|store| store.get(&task_id))
                 .is_some_and(|record| record.finish_acked())
@@ -277,7 +277,7 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
     // it. That is exactly the state `prune_settled` requires once the retention window has
     // elapsed; before the fix, `started_at` was never released in-process, so the cycle could
     // never be broken and `fully_settled` never became true.
-    let stored = myrlet_worker::TaskStore::open(tasks_dir(&home))
+    let stored = execution::TaskStore::open(tasks_dir(&home))
         .expect("store")
         .get(&task_id)
         .expect("completed record");
@@ -302,7 +302,7 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
 fn spawn_runtime(
     home: &MyrletHome,
 ) -> (
-    tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+    tokio::task::JoinHandle<Result<(), worker::RuntimeError>>,
     tokio::sync::watch::Sender<bool>,
 ) {
     let config = WorkerConfig::load(&home.worker_config()).expect("config");

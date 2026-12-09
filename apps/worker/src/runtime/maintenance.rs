@@ -19,8 +19,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use myrlet_protocol::TaskId;
-use myrlet_worker::LocalTaskRecord;
+use execution::LocalTaskRecord;
+use protocol::TaskId;
 
 use super::blocking;
 use super::RuntimeCore;

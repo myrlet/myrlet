@@ -1,7 +1,7 @@
 //! Shared authenticated HTTP and resumable SSE client for Myrlet Hub.
 //!
 //! One [`Client`] serves the CLI and other native callers over `reqwest`, using
-//! canonical `myrlet-protocol` wire DTOs only. There is no browser transport and
+//! canonical `protocol` wire DTOs only. There is no browser transport and
 //! `wasm32-unknown-unknown` is not a supported target.
 
 mod admin;

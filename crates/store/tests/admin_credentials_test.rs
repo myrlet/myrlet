@@ -4,11 +4,11 @@
 //! Every operation runs through the same single-writer facade the Hub uses, so these tests
 //! exercise the real serialization and verifier handling rather than a parallel model.
 
-use myrlet_protocol::{
+use protocol::{
     DeviceTokenResponse, LocalAdminCommand, DEVICE_CREATION_RATE_PER_MINUTE,
     DEVICE_REQUEST_LIFETIME_MS, DEVICE_TERMINAL_RETENTION_MS,
 };
-use myrlet_store::{HubStore, StoreError};
+use store::{HubStore, StoreError};
 
 const T0: i64 = 1_764_070_000_000;
 const URL: &str = "http://127.0.0.1:4140/";
@@ -321,7 +321,7 @@ async fn the_web_token_exists_only_once_and_rotation_invalidates_the_old_one() {
         .await
         .unwrap()
         .expect("the token verifier");
-    assert!(myrlet_protocol::verify_web_credential(&stored, &original));
+    assert!(protocol::verify_web_credential(&stored, &original));
     assert_eq!(events.len(), 1);
 
     // Creation is initial only; a second create is refused.
@@ -340,8 +340,8 @@ async fn the_web_token_exists_only_once_and_rotation_invalidates_the_old_one() {
     let rotated = reply.web_admin_token.clone().expect("the rotated token");
     assert_ne!(rotated, original);
     let stored = store.web_credential_verifier().await.unwrap().unwrap();
-    assert!(!myrlet_protocol::verify_web_credential(&stored, &original));
-    assert!(myrlet_protocol::verify_web_credential(&stored, &rotated));
+    assert!(!protocol::verify_web_credential(&stored, &original));
+    assert!(protocol::verify_web_credential(&stored, &rotated));
 }
 
 #[tokio::test]
@@ -360,14 +360,14 @@ async fn the_cli_rotation_route_requires_a_provisioned_credential() {
     assert_eq!(event.kind, "admin.web_token_changed");
     // The CLI rotation returns the new token but never persists it in the reply machinery.
     let stored = store.web_credential_verifier().await.unwrap().unwrap();
-    assert!(myrlet_protocol::verify_web_credential(&stored, &token));
+    assert!(protocol::verify_web_credential(&stored, &token));
 }
 
 #[tokio::test]
 async fn a_chosen_passphrase_is_stored_only_as_a_salted_verifier_and_issues_a_session() {
     let store = store().await;
     let passphrase = "correct horse battery staple";
-    let verifier = myrlet_protocol::hash_password(passphrase).unwrap();
+    let verifier = protocol::hash_password(passphrase).unwrap();
     let (reply, events) = store
         .run_local_admin(
             LocalAdminCommand::WebPasswordCreate {
@@ -384,9 +384,9 @@ async fn a_chosen_passphrase_is_stored_only_as_a_salted_verifier_and_issues_a_se
 
     let stored = store.web_credential_verifier().await.unwrap().unwrap();
     assert_ne!(stored, passphrase, "the passphrase is never stored");
-    assert!(myrlet_protocol::is_password_verifier(&stored));
-    assert!(myrlet_protocol::verify_web_credential(&stored, passphrase));
-    assert!(!myrlet_protocol::verify_web_credential(
+    assert!(protocol::is_password_verifier(&stored));
+    assert!(protocol::verify_web_credential(&stored, passphrase));
+    assert!(!protocol::verify_web_credential(
         &stored,
         "wrong passphrase"
     ));
@@ -424,7 +424,7 @@ async fn a_chosen_passphrase_is_stored_only_as_a_salted_verifier_and_issues_a_se
         "{again:?}"
     );
 
-    let replacement = myrlet_protocol::hash_password("a different long passphrase").unwrap();
+    let replacement = protocol::hash_password("a different long passphrase").unwrap();
     store
         .run_local_admin(
             LocalAdminCommand::WebPasswordRotate {
@@ -435,8 +435,8 @@ async fn a_chosen_passphrase_is_stored_only_as_a_salted_verifier_and_issues_a_se
         .await
         .unwrap();
     let stored = store.web_credential_verifier().await.unwrap().unwrap();
-    assert!(!myrlet_protocol::verify_web_credential(&stored, passphrase));
-    assert!(myrlet_protocol::verify_web_credential(
+    assert!(!protocol::verify_web_credential(&stored, passphrase));
+    assert!(protocol::verify_web_credential(
         &stored,
         "a different long passphrase"
     ));
@@ -488,7 +488,7 @@ async fn a_rotation_may_switch_between_passphrase_and_token_modes() {
     store
         .run_local_admin(
             LocalAdminCommand::WebPasswordCreate {
-                verifier: myrlet_protocol::hash_password(passphrase).unwrap(),
+                verifier: protocol::hash_password(passphrase).unwrap(),
             },
             T0,
         )
@@ -513,8 +513,8 @@ async fn a_rotation_may_switch_between_passphrase_and_token_modes() {
     );
     let (token, _) = store.rotate_web_admin_token(T0 + 3).await.unwrap();
     let stored = store.web_credential_verifier().await.unwrap().unwrap();
-    assert!(myrlet_protocol::verify_web_credential(&stored, &token));
-    assert!(!myrlet_protocol::verify_web_credential(&stored, passphrase));
+    assert!(protocol::verify_web_credential(&stored, &token));
+    assert!(!protocol::verify_web_credential(&stored, passphrase));
     assert!(store
         .authenticate_web_session(session)
         .await
@@ -528,7 +528,7 @@ async fn a_passphrase_rotation_without_a_credential_is_refused() {
     let missing = store
         .run_local_admin(
             LocalAdminCommand::WebPasswordRotate {
-                verifier: myrlet_protocol::hash_password("a long enough passphrase").unwrap(),
+                verifier: protocol::hash_password("a long enough passphrase").unwrap(),
             },
             T0,
         )

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use myrlet_protocol::{WorkerCredentials, WorkerId};
+use protocol::{WorkerCredentials, WorkerId};
 use serde_json::Value;
 
 /// Run one command against a fixed home directory, so a Worker credential is available.
@@ -24,8 +24,7 @@ pub(crate) async fn run_with_home(
     env.extend(admin_token.map(|t| ("MYRLET_ADMIN_TOKEN".to_string(), t.to_string())));
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-    let code =
-        myrlet_cli::run_with_io(&args, |k| env.get(k).cloned(), &mut stdout, &mut stderr).await;
+    let code = myrlet::run_with_io(&args, |k| env.get(k).cloned(), &mut stdout, &mut stderr).await;
     (
         code,
         String::from_utf8(stdout).unwrap(),
@@ -68,7 +67,7 @@ pub(crate) fn serve_one_local_admin_request(
     use std::os::unix::net::UnixListener;
 
     let hub = home.join("hub");
-    myrlet_protocol::ensure_private_dir(&hub).unwrap();
+    protocol::ensure_private_dir(&hub).unwrap();
     let listener = UnixListener::bind(hub.join("admin.sock")).unwrap();
     std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
@@ -102,8 +101,8 @@ pub(crate) fn private_tempdir() -> tempfile::TempDir {
 pub(crate) fn short_worker_home(credential: &str) -> tempfile::TempDir {
     let home = private_tempdir();
     let worker_dir = home.path().join("worker");
-    myrlet_protocol::ensure_private_dir(home.path()).unwrap();
-    myrlet_protocol::ensure_private_dir(&worker_dir).unwrap();
+    protocol::ensure_private_dir(home.path()).unwrap();
+    protocol::ensure_private_dir(&worker_dir).unwrap();
     save_credentials(&worker_dir.join("credentials.json"), credential);
     home
 }
@@ -116,5 +115,5 @@ pub(crate) fn save_credentials(path: &Path, credential: &str) {
         credential: credential.into(),
     };
     let bytes = serde_json::to_vec(&credentials).unwrap();
-    myrlet_protocol::write_private_file_atomic(path, &bytes).unwrap();
+    protocol::write_private_file_atomic(path, &bytes).unwrap();
 }

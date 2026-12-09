@@ -2,7 +2,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-use myrlet_protocol::{
+use protocol::{
     is_deliverable_id, HubEventEnvelope, LinkRegistrationReceipt, LinkRegistrationRequest, TaskId,
     WorkerId, MAX_LINKS_PER_TASK,
 };

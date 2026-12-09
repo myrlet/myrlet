@@ -86,7 +86,7 @@ async fn shutdown_ends_an_open_sse_stream() {
     let (hub_bin, _, _) = binaries();
     let directory = tempfile::tempdir().expect("temporary home");
     let home = directory.path().join("home");
-    myrlet_protocol::ensure_private_dir(&home).expect("create home");
+    protocol::ensure_private_dir(&home).expect("create home");
     let port = free_port();
     write_hub_yaml_with(
         &home,

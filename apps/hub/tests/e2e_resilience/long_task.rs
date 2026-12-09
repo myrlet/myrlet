@@ -22,7 +22,7 @@ async fn a_silent_long_task_without_progress_finishes_with_its_own_result() {
     let (hub_bin, worker_bin, cli_bin) = binaries();
     let directory = tempfile::tempdir().expect("temp dir");
     let home = directory.path().join("home");
-    myrlet_protocol::ensure_private_dir(&home).expect("create home");
+    protocol::ensure_private_dir(&home).expect("create home");
     let launches = directory.path().join("launches.txt");
     let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
     let cli = cli(&cli_bin, &home, &hub_url);
@@ -30,7 +30,7 @@ async fn a_silent_long_task_without_progress_finishes_with_its_own_result() {
     register_capability(&cli, "shell");
 
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
-    myrlet_protocol::write_private_file_atomic(
+    protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
         silent_long_yaml(&hub_url, &launches, &cli_bin, &home).as_bytes(),
     )
@@ -87,7 +87,7 @@ async fn a_task_configured_for_more_than_two_hours_is_not_timed_out_early() {
     let (hub_bin, worker_bin, cli_bin) = binaries();
     let directory = tempfile::tempdir().expect("temp dir");
     let home = directory.path().join("home");
-    myrlet_protocol::ensure_private_dir(&home).expect("create home");
+    protocol::ensure_private_dir(&home).expect("create home");
     let launches = directory.path().join("launches.txt");
     let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
     let cli = cli(&cli_bin, &home, &hub_url);
@@ -95,7 +95,7 @@ async fn a_task_configured_for_more_than_two_hours_is_not_timed_out_early() {
     register_capability(&cli, "shell");
 
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
-    myrlet_protocol::write_private_file_atomic(
+    protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
         silent_long_yaml(&hub_url, &launches, &cli_bin, &home).as_bytes(),
     )
@@ -139,7 +139,7 @@ async fn a_task_configured_for_more_than_two_hours_is_not_timed_out_early() {
 /// Opt-in real-duration exercise of the same path. Ignored by default; run explicitly:
 ///
 /// ```text
-/// MYRLET_LONG_TASK_SECONDS=7500 cargo test -p myrlet-hub \
+/// MYRLET_LONG_TASK_SECONDS=7500 cargo test -p hub \
 ///     --test e2e_resilience_test a_real_duration_long_task -- --ignored --nocapture
 /// ```
 ///
@@ -156,7 +156,7 @@ async fn a_real_duration_long_task_runs_and_finishes_once() {
     let (hub_bin, worker_bin, cli_bin) = binaries();
     let directory = tempfile::tempdir().expect("temp dir");
     let home = directory.path().join("home");
-    myrlet_protocol::ensure_private_dir(&home).expect("create home");
+    protocol::ensure_private_dir(&home).expect("create home");
     let launches = directory.path().join("launches.txt");
     let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
     let cli = cli(&cli_bin, &home, &hub_url);
@@ -167,7 +167,7 @@ async fn a_real_duration_long_task_runs_and_finishes_once() {
     // The YAML sleep is the real duration; the Task timeout stays comfortably above it.
     let yaml = silent_long_yaml(&hub_url, &launches, &cli_bin, &home)
         .replace("sleep 2", &format!("sleep {seconds}"));
-    myrlet_protocol::write_private_file_atomic(&home.join("worker/worker.yaml"), yaml.as_bytes())
+    protocol::write_private_file_atomic(&home.join("worker/worker.yaml"), yaml.as_bytes())
         .expect("write worker.yaml");
     let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
     poll("worker online", Duration::from_secs(10), || online(&cli));
@@ -204,7 +204,7 @@ async fn transport_disconnect_across_process_exit_replays_result_and_finish_once
     let (hub_bin, worker_bin, cli_bin) = binaries();
     let directory = tempfile::tempdir().expect("temp dir");
     let home = directory.path().join("home");
-    myrlet_protocol::ensure_private_dir(&home).expect("create home");
+    protocol::ensure_private_dir(&home).expect("create home");
     let launches = directory.path().join("launches.txt");
     let (mut hub_guard, port) = start_hub_retrying(&hub_bin, &home).await;
     let hub_url = hub_url(port);
@@ -213,7 +213,7 @@ async fn transport_disconnect_across_process_exit_replays_result_and_finish_once
     register_capability(&cli, "shell");
 
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
-    myrlet_protocol::write_private_file_atomic(
+    protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
         silent_long_yaml(&hub_url, &launches, &cli_bin, &home).as_bytes(),
     )

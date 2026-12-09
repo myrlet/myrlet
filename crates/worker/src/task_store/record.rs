@@ -3,15 +3,15 @@
 use crate::activity::tail::ActivityCheckpoint;
 use crate::progress_watch::ProgressSnapshot;
 use crate::task_store::TaskPaths;
-use myrlet_protocol::CancelState;
-use myrlet_protocol::ClaimContextSnapshot;
-use myrlet_protocol::ExecutorKind;
-use myrlet_protocol::TaskDefinition;
-use myrlet_protocol::{
+use protocol::CancelState;
+use protocol::ClaimContextSnapshot;
+use protocol::ExecutorKind;
+use protocol::TaskDefinition;
+use protocol::{
     ExecutionRef, SlotId, TaskId, TASK_ARCHIVE_AFTER_TERMINAL_MS,
     TASK_LOCAL_CLEANUP_AFTER_ARCHIVE_MS,
 };
-use myrlet_protocol::{ProgressFileDocument, ProgressReportRequest};
+use protocol::{ProgressFileDocument, ProgressReportRequest};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -72,7 +72,7 @@ impl PendingResult {
     pub fn new(observed_at_ms: i64, text: Option<String>) -> Self {
         Self {
             observed_at_ms,
-            sha256: text.as_deref().map(myrlet_protocol::result_sha256),
+            sha256: text.as_deref().map(protocol::result_sha256),
             text,
         }
     }

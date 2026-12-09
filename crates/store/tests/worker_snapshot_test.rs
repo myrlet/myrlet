@@ -3,8 +3,8 @@
 
 use std::collections::HashSet;
 
-use myrlet_protocol::WorkerId;
-use myrlet_store::HubStore;
+use protocol::WorkerId;
+use store::HubStore;
 
 #[path = "common/mod.rs"]
 mod common;

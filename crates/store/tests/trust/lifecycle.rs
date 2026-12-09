@@ -3,8 +3,8 @@
 
 use std::collections::HashSet;
 
-use myrlet_protocol::{ProgressReportRequest, ResultReportRequest};
-use myrlet_store::HubStore;
+use protocol::{ProgressReportRequest, ResultReportRequest};
+use store::HubStore;
 
 use super::helpers::{
     approve, claim, connect, definition, inventory, list_capability, pair, worker, T0,
@@ -73,7 +73,7 @@ async fn an_in_flight_claim_survives_a_later_inventory_change() {
 async fn executor_model_lists_round_trip_through_worker_reads() {
     let store = HubStore::open_in_memory().unwrap();
     pair(&store).await;
-    let reported: myrlet_protocol::WorkerInventory = serde_json::from_value(serde_json::json!({
+    let reported: protocol::WorkerInventory = serde_json::from_value(serde_json::json!({
         "slots": 2,
         "capabilities": [],
         "executors": [
@@ -112,7 +112,7 @@ async fn unknown_reported_capabilities_are_derived_and_never_stored() {
     list_capability(&store, "shell").await;
     pair(&store).await;
     // The Worker reports one listed and one unlisted name; the Hub accepts the report.
-    let reported: myrlet_protocol::WorkerInventory = serde_json::from_value(serde_json::json!({
+    let reported: protocol::WorkerInventory = serde_json::from_value(serde_json::json!({
         "slots": 1,
         "capabilities": ["shell", "gone"],
         "executors": [{"kind": "claude", "models": []}],

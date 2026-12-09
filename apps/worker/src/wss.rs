@@ -8,7 +8,7 @@ use std::task::{Context, Poll};
 
 use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, StreamExt};
-use myrlet_protocol::{WorkerWireEnvelope, MAX_WS_FRAME_BYTES, WORKER_PROTOCOL_VERSION};
+use protocol::{WorkerWireEnvelope, MAX_WS_FRAME_BYTES, WORKER_PROTOCOL_VERSION};
 use rustls_pki_types::ServerName;
 use serde::Serialize;
 use serde_json::Value;
@@ -237,7 +237,7 @@ pub enum WssError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myrlet_protocol::WorkerWireKind;
+    use protocol::WorkerWireKind;
     use serde_json::json;
 
     fn envelope_text() -> String {

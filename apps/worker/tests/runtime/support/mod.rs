@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use myrlet_protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 
 pub mod interactive;
 
@@ -27,7 +27,7 @@ pub const CONNECTION_ID: &str = "conn_stub";
 
 /// The Hub's shared request-body bound echoed by the stub, so an oversized Activity upload
 /// is rejected with `413` exactly as the real Hub would reject it.
-pub const MAX_BODY_BYTES: usize = myrlet_protocol::MAX_REQUEST_BODY_BYTES;
+pub const MAX_BODY_BYTES: usize = protocol::MAX_REQUEST_BODY_BYTES;
 
 /// A temporary `MYRLET_HOME` with its private `worker/` directory already created.
 pub fn temp_home() -> (tempfile::TempDir, MyrletHome) {

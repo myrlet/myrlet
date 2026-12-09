@@ -6,7 +6,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use myrlet_protocol::{
+use protocol::{
     CancelTaskRequest, FinishTaskRequest, PendingTaskUpdate, SubmitTaskResponse,
     TakeOwnershipRequest, TaskBundleImportRequest, TaskCancelPayload, TaskDefinition,
     TaskEligibility, TaskId, TaskReadResponse, TaskStatus, TriggerTaskRequest, WorkerId,

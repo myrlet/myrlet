@@ -3,8 +3,8 @@
 
 use std::io::Write;
 
-use myrlet_client::Client;
-use myrlet_protocol::PutPromptRequest;
+use client::Client;
+use protocol::PutPromptRequest;
 
 use super::{render, runtime};
 use crate::args::UpdateCommand;

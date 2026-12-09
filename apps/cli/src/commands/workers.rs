@@ -2,8 +2,8 @@
 
 use std::io::Write;
 
-use myrlet_client::Client;
-use myrlet_protocol::{WorkerId, WorkerUpdateRequest};
+use client::Client;
+use protocol::{WorkerId, WorkerUpdateRequest};
 
 use super::{render, runtime};
 use crate::args::UpdateCommand;
@@ -73,7 +73,7 @@ pub(super) async fn enroll<W: Write>(
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
-    let request = myrlet_protocol::CreateEnrollmentCodeRequest {
+    let request = protocol::CreateEnrollmentCodeRequest {
         ttl_seconds,
         suggested_worker_id: suggested_worker_id.map(WorkerId::new),
     };

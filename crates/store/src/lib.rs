@@ -4,7 +4,7 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
-use myrlet_protocol::{ensure_private_dir, verify_sqlite_sidecars, PathError, TaskRecord};
+use protocol::{ensure_private_dir, verify_sqlite_sidecars, PathError, TaskRecord};
 
 /// Generate the pure-forwarding half of the [`HubStore`] async facade.
 ///
@@ -90,28 +90,28 @@ use blocking::BlockingSqlite;
 ///
 /// The Hub publishes exactly this list after the transaction commits, so a live SSE
 /// subscriber observes the same committed event set as replay from the same cursor.
-pub type TaskMutation = (TaskRecord, Vec<myrlet_protocol::HubEventEnvelope>, bool);
+pub type TaskMutation = (TaskRecord, Vec<protocol::HubEventEnvelope>, bool);
 
 /// Bundle response, its per-Task events, and the idempotent-replay flag.
 pub type BundleOutcome = (
-    myrlet_protocol::TaskBundleImportResponse,
-    Vec<myrlet_protocol::HubEventEnvelope>,
+    protocol::TaskBundleImportResponse,
+    Vec<protocol::HubEventEnvelope>,
     bool,
 );
 
 /// Cancelled Task, the Worker that must receive `task.cancel`, the event, and the replay flag.
 pub type CancellationOutcome = (
     TaskRecord,
-    Option<myrlet_protocol::WorkerId>,
-    Option<myrlet_protocol::HubEventEnvelope>,
+    Option<protocol::WorkerId>,
+    Option<protocol::HubEventEnvelope>,
     bool,
 );
 
 /// Manual-trigger response, the events the transaction wrote in durable order, and whether
 /// this was an idempotent replay.
 pub type TriggerOutcome = (
-    myrlet_protocol::TriggerTaskResponse,
-    Vec<myrlet_protocol::HubEventEnvelope>,
+    protocol::TriggerTaskResponse,
+    Vec<protocol::HubEventEnvelope>,
     bool,
 );
 

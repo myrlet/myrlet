@@ -4,14 +4,14 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use myrlet_protocol::{
+use protocol::{
     ControlAnswer, ControlOutcome, ControlReason, TaskControlPayload, WorkerId,
     CONTROL_REPLY_TIMEOUT_MS,
 };
-use myrlet_store::HubStore;
+use store::HubStore;
 use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Notify, Semaphore};
 
-use myrlet_protocol::HubEventEnvelope;
+use protocol::HubEventEnvelope;
 
 use crate::config::{HubConfig, MAX_CONCURRENT_REQUESTS, MAX_CONCURRENT_WEB_LOGINS};
 use crate::control_relay::{ControlGuard, ControlRelay, ControlWaiter};
@@ -371,12 +371,12 @@ impl HubState {
 }
 
 /// Current Unix time in milliseconds, shared with the Worker binary.
-pub use myrlet_protocol::now_ms;
+pub use protocol::now_ms;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myrlet_protocol::{ControlOperation, MyrletHome, TaskId};
+    use protocol::{ControlOperation, MyrletHome, TaskId};
     use std::panic::{catch_unwind, AssertUnwindSafe};
 
     fn state() -> (tempfile::TempDir, HubState) {

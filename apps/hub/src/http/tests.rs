@@ -3,7 +3,7 @@
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use myrlet_protocol::{MyrletHome, WorkerId};
+use protocol::{MyrletHome, WorkerId};
 use tokio::sync::{mpsc, oneshot};
 
 use super::*;
@@ -20,7 +20,7 @@ fn state() -> HubState {
     };
     HubState::new(
         config,
-        Arc::new(myrlet_store::HubStore::open_in_memory().unwrap()),
+        Arc::new(store::HubStore::open_in_memory().unwrap()),
         "hub_test".into(),
     )
 }

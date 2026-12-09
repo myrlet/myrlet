@@ -9,9 +9,9 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use futures::{Stream, StreamExt};
-use myrlet_protocol::{HubEventEnvelope, WorkerId};
-use myrlet_store::admin::{EVENT_ADMIN_CREDENTIAL_REVOKED, EVENT_ADMIN_WEB_TOKEN_CHANGED};
-use myrlet_store::workers::{
+use protocol::{HubEventEnvelope, WorkerId};
+use store::admin::{EVENT_ADMIN_CREDENTIAL_REVOKED, EVENT_ADMIN_WEB_TOKEN_CHANGED};
+use store::workers::{
     EVENT_WORKER_APPROVED, EVENT_WORKER_PAIRED, EVENT_WORKER_REVOKED, EVENT_WORKER_ROTATED,
     EVENT_WORKER_UPDATED,
 };

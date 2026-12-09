@@ -9,13 +9,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use myrlet_protocol::ExecutorKind;
-use myrlet_protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
-use myrlet_protocol::{LocalCommand, LocalReply, TaskId, MAX_LOCAL_REPLY_BYTES};
-use myrlet_worker_daemon::runtime::WorkerRuntime;
-use myrlet_worker_daemon::WorkerConfig;
+use protocol::ExecutorKind;
+use protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use protocol::{LocalCommand, LocalReply, TaskId, MAX_LOCAL_REPLY_BYTES};
 use serde_json::json;
 use tokio::sync::watch;
+use worker::runtime::WorkerRuntime;
+use worker::WorkerConfig;
 
 use support::{ClaimFixture, Report};
 
@@ -49,7 +49,7 @@ fn spawn_worker(
     home: &MyrletHome,
     hub: &support::StubHub,
 ) -> (
-    tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+    tokio::task::JoinHandle<Result<(), worker::RuntimeError>>,
     watch::Sender<bool>,
 ) {
     spawn_worker_at(home, &hub.url)
@@ -60,7 +60,7 @@ fn spawn_worker_at(
     home: &MyrletHome,
     hub_url: &str,
 ) -> (
-    tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+    tokio::task::JoinHandle<Result<(), worker::RuntimeError>>,
     watch::Sender<bool>,
 ) {
     let yaml = format!("hub: {hub_url}\nslots: 1\nexecutors:\n  - kind: process\n    path: true\n");
@@ -75,7 +75,7 @@ fn spawn_worker_at(
 
 /// Send one `context` command over the Worker's control socket.
 fn context(home: &MyrletHome, task_id: &str) -> LocalReply {
-    myrlet_protocol::send(
+    protocol::send(
         &home.worker_control_socket(),
         &LocalCommand::Context {
             task_id: TaskId::new(task_id),
@@ -87,7 +87,7 @@ fn context(home: &MyrletHome, task_id: &str) -> LocalReply {
 /// Wait until the Worker's control socket accepts a connection and answers a probe.
 async fn wait_for_socket(home: &MyrletHome) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while myrlet_protocol::send(
+    while protocol::send(
         &home.worker_control_socket(),
         &LocalCommand::ResultCheck {
             task_id: TaskId::new("task_probe"),
@@ -224,7 +224,7 @@ async fn context_is_identical_offline_and_after_a_worker_restart() {
     let socket = home.worker_control_socket();
     support::stop_worker(worker, shutdown).await;
     assert!(
-        myrlet_protocol::send(
+        protocol::send(
             &socket,
             &LocalCommand::Context {
                 task_id: TaskId::new(TASK_ID),
@@ -288,7 +288,7 @@ async fn an_unknown_task_id_is_rejected_locally() {
 async fn an_oversized_context_is_rejected_explicitly_and_never_started() {
     // Every scoped Prompt and the Task prompt sit at their individual limits; together they
     // push the serialized Context past the 256 KiB local reply bound.
-    let prompt = "x".repeat(myrlet_protocol::MAX_PROMPT_TEXT_BYTES);
+    let prompt = "x".repeat(protocol::MAX_PROMPT_TEXT_BYTES);
     let mut hub = support::start_with_claim_fixture(
         ExecutorKind::Process,
         ClaimFixture {
@@ -296,7 +296,7 @@ async fn an_oversized_context_is_rejected_explicitly_and_never_started() {
             hub_prompt: Some(prompt.clone()),
             space_prompt: Some(prompt.clone()),
             worker_prompt: Some(prompt),
-            task_prompt: "t".repeat(myrlet_protocol::MAX_PROMPT_BYTES),
+            task_prompt: "t".repeat(protocol::MAX_PROMPT_BYTES),
             ..ClaimFixture::default()
         },
     )

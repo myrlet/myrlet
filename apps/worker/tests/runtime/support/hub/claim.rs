@@ -7,9 +7,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use serde_json::{json, Value};
 
-use myrlet_protocol::{
-    ClaimContextSnapshot, ClaimTaskRequest, ClaimTaskResponse, TaskRecord, WorkerId,
-};
+use protocol::{ClaimContextSnapshot, ClaimTaskRequest, ClaimTaskResponse, TaskRecord, WorkerId};
 
 use super::auth::{bearer_ok, connection_of, connection_ok, stale_write, unauthorized};
 use super::handlers::stub_task;
@@ -66,13 +64,13 @@ impl ClaimFixture {
             .source_task_id
             .as_ref()
             .filter(|source| source.as_str() != task.id.as_str())
-            .map(|id| myrlet_protocol::TaskId::new(id.clone()));
+            .map(|id| protocol::TaskId::new(id.clone()));
     }
 }
 
 fn empty_context() -> ClaimContextSnapshot {
     ClaimContextSnapshot {
-        space_id: myrlet_protocol::SpaceId::new("general"),
+        space_id: protocol::SpaceId::new("general"),
         worker_id: WorkerId::new(WORKER_ID),
         hub_prompt: None,
         space_prompt: None,
@@ -131,7 +129,7 @@ pub(super) async fn claim(
         let committed = stub_task(&body.task_id, &body.slot_id, state.executor_kind);
         *state.committed.lock().await = Some(committed);
         let mismatched = stub_task(
-            &myrlet_protocol::TaskId::new("task_mismatched_reply"),
+            &protocol::TaskId::new("task_mismatched_reply"),
             &body.slot_id,
             state.executor_kind,
         );

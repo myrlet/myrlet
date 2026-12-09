@@ -9,9 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
-use myrlet_protocol::{WorkerId, WorkerWireEnvelope, WorkerWireKind, WORKER_PROTOCOL_VERSION};
-use myrlet_worker_daemon::tls::TlsError;
-use myrlet_worker_daemon::wss::{self, WssError};
+use protocol::{WorkerId, WorkerWireEnvelope, WorkerWireKind, WORKER_PROTOCOL_VERSION};
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use serde_json::{json, Value};
@@ -25,6 +23,8 @@ use tokio_tungstenite::tungstenite::handshake::server::{
 use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
+use worker::tls::TlsError;
+use worker::wss::{self, WssError};
 
 const CREDENTIAL: &str = "tls-test-cred";
 const CONNECT_PATH: &str = "/v1/workers/connect";
@@ -48,7 +48,7 @@ async fn verify_wss_tls() {
     let (hub_url, mut observed, _hub) = spawn_hub("127.0.0.1:0", &trusted).await;
 
     // The default Mozilla-roots client must reject the unknown chain.
-    let default_tls = myrlet_worker_daemon::build_tls_config(None).expect("default TLS config");
+    let default_tls = worker::build_tls_config(None).expect("default TLS config");
     match wss::connect(&hub_url, CREDENTIAL, &default_tls).await {
         Err(WssError::Connect { .. }) => {}
         Err(error) => panic!("expected certificate verification to fail, got {error}"),
@@ -56,12 +56,12 @@ async fn verify_wss_tls() {
     }
 
     // The same certificate is trusted once supplied as a CA bundle.
-    let custom_tls = myrlet_worker_daemon::build_tls_config(Some(trusted.cert.as_path()))
-        .expect("trust the test certificate");
+    let custom_tls =
+        worker::build_tls_config(Some(trusted.cert.as_path())).expect("trust the test certificate");
     let socket = wss::connect(&hub_url, CREDENTIAL, &custom_tls)
         .await
         .expect("a CA added through hubCaFile must be trusted");
-    let limit = Some(myrlet_protocol::MAX_WS_FRAME_BYTES);
+    let limit = Some(protocol::MAX_WS_FRAME_BYTES);
     assert_eq!(socket.get_config().max_message_size, limit);
     assert_eq!(socket.get_config().max_frame_size, limit);
     let (mut sink, mut source) = socket.split();
@@ -73,7 +73,7 @@ async fn verify_wss_tls() {
     let reply = reply.expect("the Hub replies before closing");
     assert_eq!(reply.kind, WorkerWireKind::HubWelcome);
     assert_eq!(
-        serde_json::from_value::<myrlet_protocol::HubWelcomePayload>(reply.payload)
+        serde_json::from_value::<protocol::HubWelcomePayload>(reply.payload)
             .unwrap()
             .connection_id,
         "conn_tls_test"
@@ -86,7 +86,7 @@ async fn verify_wss_tls() {
 
     // A bundle-trusted certificate issued for another name still fails.
     let wrong = issue_cert(dir.path(), "mismatched", "DNS:hub.invalid");
-    let wrong_tls = myrlet_worker_daemon::build_tls_config(Some(wrong.cert.as_path()))
+    let wrong_tls = worker::build_tls_config(Some(wrong.cert.as_path()))
         .expect("trust the mismatched certificate");
     let (wrong_url, _observed, _wrong_hub) = spawn_hub("127.0.0.1:0", &wrong).await;
     match wss::connect(&wrong_url, CREDENTIAL, &wrong_tls).await {
@@ -98,7 +98,7 @@ async fn verify_wss_tls() {
     // An unusable CA bundle fails closed before any network activity.
     let empty = dir.path().join("empty-ca.pem");
     std::fs::write(&empty, b"").expect("write the empty CA bundle");
-    match myrlet_worker_daemon::build_tls_config(Some(empty.as_path())) {
+    match worker::build_tls_config(Some(empty.as_path())) {
         Err(TlsError::CaBundle { .. }) => {}
         Err(error) => panic!("expected an unusable CA bundle, got {error}"),
         Ok(_) => panic!("an empty CA bundle must not be trusted"),
@@ -122,8 +122,8 @@ async fn verify_ipv6_wss() {
     let dir = tempfile::tempdir().expect("create the temporary PKI directory");
     let pki = issue_cert(dir.path(), "ipv6", "IP:::1");
     let (hub_url, mut observed, _hub) = spawn_hub("[::1]:0", &pki).await;
-    let tls = myrlet_worker_daemon::build_tls_config(Some(pki.cert.as_path()))
-        .expect("trust the IPv6 certificate");
+    let tls =
+        worker::build_tls_config(Some(pki.cert.as_path())).expect("trust the IPv6 certificate");
     let socket = wss::connect(&hub_url, CREDENTIAL, &tls)
         .await
         .expect("an IPv6 literal Hub must accept the verified connection");
@@ -317,7 +317,7 @@ async fn http_client_shares_the_wss_ca_and_refuses_redirects() {
         let pki = issue_cert(dir.path(), "http", "DNS:localhost,IP:127.0.0.1");
         let https_url = spawn_https(&pki).await;
 
-        let client = myrlet_worker_daemon::build_http_client(Some(pki.cert.as_path()))
+        let client = worker::build_http_client(Some(pki.cert.as_path()))
             .expect("the Hub HTTP client trusts the shared CA bundle");
         let response = client
             .get(format!("{https_url}/v1/ping"))
@@ -332,7 +332,7 @@ async fn http_client_shares_the_wss_ca_and_refuses_redirects() {
         );
 
         let redirect_url = spawn_redirect().await;
-        let client = myrlet_worker_daemon::build_http_client(None).expect("default HTTP client");
+        let client = worker::build_http_client(None).expect("default HTTP client");
         let response = client
             .get(format!("{redirect_url}/v1/redirect"))
             .send()

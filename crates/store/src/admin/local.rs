@@ -2,7 +2,7 @@
 
 use rusqlite::Connection;
 
-use myrlet_protocol::{HubEventEnvelope, LocalAdminCommand, LocalAdminReply};
+use protocol::{HubEventEnvelope, LocalAdminCommand, LocalAdminReply};
 
 use crate::error::StoreError;
 

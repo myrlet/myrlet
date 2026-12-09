@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use myrlet_protocol::{CpuMetrics, DiskMetrics, MemoryMetrics, MetricScope, WorkerMetricSample};
+use protocol::{CpuMetrics, DiskMetrics, MemoryMetrics, MetricScope, WorkerMetricSample};
 
 /// One collector bound to a filesystem root (`/` in production, a fixture in tests).
 pub struct MetricsCollector {

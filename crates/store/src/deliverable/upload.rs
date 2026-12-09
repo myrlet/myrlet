@@ -7,7 +7,7 @@ use std::path::Path;
 use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
 
-use myrlet_protocol::{
+use protocol::{
     hex_lower, is_deliverable_id, ArtifactChunkRequest, ArtifactRegistrationRequest,
     ArtifactUploadReceipt, ArtifactValidationError, HubEventEnvelope, TaskId, WorkerId,
     MAX_ARTIFACTS_PER_TASK, MAX_ARTIFACT_BYTES, MAX_ARTIFACT_TOTAL_BYTES,
@@ -160,7 +160,7 @@ pub fn record_artifact_chunk(
 
     let temp = receiving_path(root, task_id, artifact_id)?;
     ensure_task_dir(root, task_id)?;
-    myrlet_protocol::verify_private_file(&temp)?;
+    protocol::verify_private_file(&temp)?;
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
@@ -276,7 +276,7 @@ pub fn finalize_artifact(
 
     let dir = ensure_task_dir(root, task_id)?;
     let published = final_path(root, task_id, artifact_id)?;
-    myrlet_protocol::verify_private_file(&published)?;
+    protocol::verify_private_file(&published)?;
     fs::rename(&temp, &published).map_err(|source| io_error(&published, source))?;
     sync_dir(&dir)?;
     tx.execute(
@@ -369,7 +369,7 @@ pub fn read_artifact_file(
     metadata: ArtifactMetadata,
 ) -> Result<Option<ArtifactDownload>, StoreError> {
     let path = final_path(root, task_id, artifact_id)?;
-    let mut file = match myrlet_protocol::open_private_read(&path) {
+    let mut file = match protocol::open_private_read(&path) {
         Ok(file) => file,
         Err(_) => return Ok(None),
     };

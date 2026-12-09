@@ -4,11 +4,11 @@
 //! user-input requests are deliberately absent.
 
 use async_trait::async_trait;
-use myrlet_protocol::ExecutorKind;
-use myrlet_protocol::{
+use protocol::ExecutorKind;
+use protocol::{
     CancelState, ControlAnswer, ControlOutcome, ControlReason, TaskControlPayload, TaskDefinition,
 };
-use myrlet_protocol::{ExecutionRef, TaskId};
+use protocol::{ExecutionRef, TaskId};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use thiserror::Error;
@@ -27,7 +27,7 @@ pub mod runner;
 /// ceiling (a non-terminal Task occupies a Slot). Two events per execution leaves headroom
 /// for the exit handler briefly lagging a burst of simultaneous exits, so nothing is dropped
 /// and producers never block on a consumer that is merely a tick behind.
-pub const EXIT_CHANNEL_CAPACITY: usize = 2 * myrlet_protocol::MAX_SLOTS as usize;
+pub const EXIT_CHANNEL_CAPACITY: usize = 2 * protocol::MAX_SLOTS as usize;
 
 /// One claimed Task handed to an Adapter, with its private per-Task directory and the exact
 /// startup prompt the adapter passes to the Harness.

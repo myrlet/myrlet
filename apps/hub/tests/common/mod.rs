@@ -8,11 +8,11 @@ use std::sync::Arc;
 pub use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
-use myrlet_hub::{build_router, HubConfig, HubState};
-use myrlet_protocol::MyrletHome;
-pub use myrlet_protocol::{WorkerId, SNAPSHOT_SCHEMA_VERSION, WORKER_PROTOCOL_VERSION};
-use myrlet_store::HubStore;
+use hub::{build_router, HubConfig, HubState};
+use protocol::MyrletHome;
+pub use protocol::{WorkerId, SNAPSHOT_SCHEMA_VERSION, WORKER_PROTOCOL_VERSION};
 pub use serde_json::{json, Value};
+use store::HubStore;
 pub use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 pub use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
@@ -75,7 +75,7 @@ pub async fn start_with_config(adjust: impl FnOnce(&mut HubConfig)) -> Hub {
         .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let _wakeup = myrlet_hub::wakeup::spawn_wakeup_loop(&state);
+    let _wakeup = hub::wakeup::spawn_wakeup_loop(&state);
     let served = state.clone();
     tokio::spawn(async move { axum::serve(listener, build_router(served)).await.unwrap() });
     Hub {

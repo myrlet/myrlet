@@ -27,7 +27,7 @@ pub(crate) fn binaries() -> (PathBuf, PathBuf, PathBuf) {
         "build the workspace binaries first"
     );
 
-    // Cargo does not guarantee the link order of these bins, and `cargo test -p myrlet-hub`
+    // Cargo does not guarantee the link order of these bins, and `cargo test -p hub`
     // may relink only `hub` while leaving an already-current Worker/CLI alone. Allow that
     // same-build skew, but reject binaries left over from an earlier session. A stale
     // Worker/CLI silently invalidates every cross-process scenario.
@@ -325,9 +325,9 @@ pub(crate) fn prepare_seeded_home(home: &Path, hub_url: &str) {
 /// Root round trips are covered by the store, API, and CLI suites. The row is inserted with
 /// plain SQL so this synchronous helper never has to drive the store's async facade.
 fn seed_admin_credential(home: &Path) {
-    use myrlet_protocol::MyrletHome;
+    use protocol::MyrletHome;
     let resolved = MyrletHome::resolve(Some(home)).expect("resolve home");
-    myrlet_store::HubStore::seed_admin_credential_on_disk(
+    store::HubStore::seed_admin_credential_on_disk(
         &resolved.hub_database(),
         "adm_e2e_seed",
         ADMIN_TOKEN,
@@ -337,7 +337,7 @@ fn seed_admin_credential(home: &Path) {
 
 /// Read the seeded Hub's stable `hubId` without starting it.
 fn seeded_hub_id(home: &Path) -> String {
-    use myrlet_protocol::MyrletHome;
+    use protocol::MyrletHome;
     let resolved = MyrletHome::resolve(Some(home)).expect("resolve home");
     let conn = rusqlite::Connection::open(resolved.hub_database()).expect("open hub database");
     conn.query_row(

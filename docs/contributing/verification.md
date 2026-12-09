@@ -65,7 +65,7 @@ Start with the suite that crosses the boundary you changed. The [local build ste
 The cross-process suite uses disposable data roots and loopback ports. To run it after building the workspace binaries:
 
 ```bash
-cargo test -p myrlet-hub --test e2e_resilience
+cargo test -p hub --test e2e_resilience
 ```
 
 The Process fixture exercises dispatch and reporting without an LLM. The default `cargo test --workspace --all-targets` run includes the cross-process E2E suite.
@@ -74,7 +74,7 @@ Real-Harness acceptance against installed Claude Code, Codex, and Pi is intentio
 
 ```bash
 cargo build --workspace --bins
-MYRLET_REAL_HARNESS=pi,claude,codex cargo test -p myrlet-hub --test e2e_resilience \
+MYRLET_REAL_HARNESS=pi,claude,codex cargo test -p hub --test e2e_resilience \
   real_harness -- --ignored --nocapture --test-threads=1
 ```
 
@@ -86,7 +86,7 @@ A real-Harness result must be from the exact PR head being reviewed; evidence fr
 
 ```bash
 cargo build --workspace --bins
-MYRLET_REAL_HARNESS=pi,claude,codex cargo test -p myrlet-hub --test e2e_resilience \
+MYRLET_REAL_HARNESS=pi,claude,codex cargo test -p hub --test e2e_resilience \
     real_harness -- --ignored --nocapture --test-threads=1
 ```
 

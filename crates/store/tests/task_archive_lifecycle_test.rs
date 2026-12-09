@@ -1,10 +1,8 @@
 //! Task archive lifecycle: a terminal Task keeps a stable Hub `terminal_at_ms`, is marked
 //! Archived exactly 24 hours later, and is never physically deleted by Hub retention.
 
-use myrlet_protocol::{
-    CancelTaskRequest, FinishReportRequest, TaskId, TASK_ARCHIVE_AFTER_TERMINAL_MS,
-};
-use myrlet_store::HubStore;
+use protocol::{CancelTaskRequest, FinishReportRequest, TaskId, TASK_ARCHIVE_AFTER_TERMINAL_MS};
+use store::HubStore;
 
 #[path = "common/mod.rs"]
 mod common;
@@ -17,7 +15,7 @@ fn artifacts_root() -> std::path::PathBuf {
     std::path::PathBuf::from("/nonexistent-myrlet-artifacts")
 }
 
-async fn finished_task(store: &HubStore, worker: &myrlet_protocol::WorkerId, key: &str) -> TaskId {
+async fn finished_task(store: &HubStore, worker: &protocol::WorkerId, key: &str) -> TaskId {
     let task_id = submit(store, key, definition(key)).await;
     store
         .claim_task(worker.clone(), claim(&task_id), T0)
@@ -36,7 +34,7 @@ async fn finished_task(store: &HubStore, worker: &myrlet_protocol::WorkerId, key
     task_id
 }
 
-async fn cancelled_task(store: &HubStore, worker: &myrlet_protocol::WorkerId, key: &str) -> TaskId {
+async fn cancelled_task(store: &HubStore, worker: &protocol::WorkerId, key: &str) -> TaskId {
     let task_id = submit(store, key, definition(key)).await;
     store
         .claim_task(worker.clone(), claim(&task_id), T0)
@@ -64,13 +62,13 @@ async fn finished_and_cancelled_tasks_store_their_own_terminal_stamp() {
     let cancelled = cancelled_task(&store, &worker, "cancelled").await;
 
     let finished = store.get_task(finished).await.unwrap();
-    assert_eq!(finished.status, myrlet_protocol::TaskStatus::Finished);
+    assert_eq!(finished.status, protocol::TaskStatus::Finished);
     assert_eq!(finished.terminal_at_ms, Some(T0 + 100));
     assert_eq!(finished.finished_at_ms, Some(T0 + 100));
     assert_eq!(finished.archived_at_ms, None);
 
     let cancelled = store.get_task(cancelled).await.unwrap();
-    assert_eq!(cancelled.status, myrlet_protocol::TaskStatus::Cancelled);
+    assert_eq!(cancelled.status, protocol::TaskStatus::Cancelled);
     assert_eq!(cancelled.terminal_at_ms, Some(T0 + 200));
     assert_eq!(
         cancelled.finished_at_ms, None,

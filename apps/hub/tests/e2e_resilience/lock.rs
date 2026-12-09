@@ -89,7 +89,7 @@ async fn a_second_hub_fails_fast_and_a_new_one_starts_after_sigkill() {
     let (hub_bin, _, _) = binaries();
     let directory = tempfile::tempdir().expect("temp dir");
     let home = directory.path().join("home");
-    myrlet_protocol::ensure_private_dir(&home).expect("create home");
+    protocol::ensure_private_dir(&home).expect("create home");
     let home_env = home.to_str().expect("utf-8 home");
     let first_port = free_port();
     let mut first = start_hub_on_port(&hub_bin, &home, first_port).await;
@@ -121,14 +121,14 @@ async fn a_second_worker_and_worker_pair_fail_closed_while_a_worker_runs() {
     let (hub_bin, worker_bin, cli_bin) = binaries();
     let directory = tempfile::tempdir().expect("temp dir");
     let home = directory.path().join("home");
-    myrlet_protocol::ensure_private_dir(&home).expect("create home");
+    protocol::ensure_private_dir(&home).expect("create home");
     let home_env = home.to_str().expect("utf-8 home");
     let port = free_port();
     let url = hub_url(port);
     let mut hub = start_hub_on_port(&hub_bin, &home, port).await;
     let admin = cli(&cli_bin, &home, &url);
     enroll_and_pair(&admin, &worker_bin, &home, &url);
-    myrlet_protocol::write_private_file_atomic(
+    protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
         worker_yaml(&url).as_bytes(),
     )

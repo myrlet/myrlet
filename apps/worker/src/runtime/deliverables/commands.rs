@@ -3,13 +3,11 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use myrlet_protocol::{
+use execution::{stage_artifact, LocalTaskRecord, PendingArtifact, PendingLink, StagedArtifact};
+use protocol::{
     generate_artifact_id, generate_link_id, DeliverableOutcome, LinkRegistrationRequest,
     LocalCommand, LocalReply, TaskId, MAX_ARTIFACTS_PER_TASK, MAX_ARTIFACT_TOTAL_BYTES,
     MAX_LINKS_PER_TASK,
-};
-use myrlet_worker::{
-    stage_artifact, LocalTaskRecord, PendingArtifact, PendingLink, StagedArtifact,
 };
 
 use super::super::{blocking, RuntimeCore};

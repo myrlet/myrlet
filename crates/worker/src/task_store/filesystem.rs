@@ -2,8 +2,8 @@
 
 use super::store::StoreError;
 use super::LocalTaskRecord;
-use myrlet_protocol::TaskId;
-use myrlet_protocol::{verify_private_dir, verify_private_file, MyrletHome};
+use protocol::TaskId;
+use protocol::{verify_private_dir, verify_private_file, MyrletHome};
 use std::path::{Path, PathBuf};
 
 /// Name of the Worker-private record inside each Task directory.

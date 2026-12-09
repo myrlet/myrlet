@@ -3,7 +3,7 @@
 
 use std::io::Write;
 
-use myrlet_protocol::LocalCommand;
+use protocol::LocalCommand;
 
 use super::{render, Env};
 use crate::output;
@@ -26,8 +26,8 @@ pub(super) fn execute<W: Write>(
         )
     })?;
     let socket = super::credential::resolve_home(home)?.worker_control_socket();
-    let reply = myrlet_protocol::send(&socket, &command)
-        .map_err(|error| CliError::Runtime(error.to_string()))?;
+    let reply =
+        protocol::send(&socket, &command).map_err(|error| CliError::Runtime(error.to_string()))?;
     if is_context {
         return render_context(reply, json, stdout);
     }
@@ -39,7 +39,7 @@ pub(super) fn execute<W: Write>(
 /// A rejected reply or an accepted reply that lacks the Context prints nothing on `stdout`
 /// and exits with the Worker's outcome as a runtime error.
 fn render_context<W: Write>(
-    reply: myrlet_protocol::LocalReply,
+    reply: protocol::LocalReply,
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {

@@ -35,7 +35,7 @@ fn entries(directory: &Path) -> Vec<String> {
 #[tokio::test]
 async fn download_verifies_and_writes_the_confirmed_bytes() {
     let bytes = b"binary\0payload\xff\n".to_vec();
-    let sha256 = myrlet_protocol::sha256_hex(&bytes);
+    let sha256 = protocol::sha256_hex(&bytes);
     let hub = Hub::with_artifact(stub(bytes.clone(), bytes.len() as u64, &sha256, false));
     let url = start(hub.clone()).await;
     let directory = tempfile::tempdir().unwrap();
@@ -76,7 +76,7 @@ async fn download_verifies_and_writes_the_confirmed_bytes() {
 
 #[tokio::test]
 async fn download_prints_a_human_receipt_and_supports_zero_bytes() {
-    let sha256 = myrlet_protocol::sha256_hex(b"");
+    let sha256 = protocol::sha256_hex(b"");
     let hub = Hub::with_artifact(stub(Vec::new(), 0, &sha256, false));
     let url = start(hub).await;
     let directory = tempfile::tempdir().unwrap();
@@ -108,7 +108,7 @@ async fn download_rejects_mismatched_content_without_publishing() {
     let hub = Hub::with_artifact(stub(
         served.to_vec(),
         served.len() as u64,
-        &myrlet_protocol::sha256_hex(expected),
+        &protocol::sha256_hex(expected),
         false,
     ));
     let url = start(hub).await;
@@ -142,7 +142,7 @@ async fn download_rejects_a_wrong_byte_count_without_publishing() {
     let hub = Hub::with_artifact(stub(
         bytes.to_vec(),
         bytes.len() as u64 + 5,
-        &myrlet_protocol::sha256_hex(bytes),
+        &protocol::sha256_hex(bytes),
         false,
     ));
     let url = start(hub).await;
@@ -169,7 +169,7 @@ async fn download_rejects_a_wrong_byte_count_without_publishing() {
 #[tokio::test]
 async fn download_cleans_up_an_interrupted_response() {
     let bytes = b"interrupted payload".to_vec();
-    let sha256 = myrlet_protocol::sha256_hex(&bytes);
+    let sha256 = protocol::sha256_hex(&bytes);
     let hub = Hub::with_artifact(stub(bytes.clone(), bytes.len() as u64, &sha256, true));
     let url = start(hub).await;
     let directory = tempfile::tempdir().unwrap();
@@ -202,7 +202,7 @@ async fn download_cleans_up_an_interrupted_response() {
 #[tokio::test]
 async fn download_never_overwrites_an_existing_destination() {
     let bytes = b"new bytes".to_vec();
-    let sha256 = myrlet_protocol::sha256_hex(&bytes);
+    let sha256 = protocol::sha256_hex(&bytes);
     let hub = Hub::with_artifact(stub(bytes.clone(), bytes.len() as u64, &sha256, false));
     let url = start(hub.clone()).await;
     let directory = tempfile::tempdir().unwrap();
@@ -236,7 +236,7 @@ async fn download_never_overwrites_an_existing_destination() {
 #[tokio::test]
 async fn download_reports_missing_and_wrong_identifiers() {
     let bytes = b"payload".to_vec();
-    let sha256 = myrlet_protocol::sha256_hex(&bytes);
+    let sha256 = protocol::sha256_hex(&bytes);
     let hub = Hub::with_artifact(stub(bytes.clone(), bytes.len() as u64, &sha256, false));
     let url = start(hub.clone()).await;
     let directory = tempfile::tempdir().unwrap();
@@ -282,7 +282,7 @@ async fn download_reports_missing_and_wrong_identifiers() {
 #[tokio::test]
 async fn download_reports_a_denied_task_read() {
     let bytes = b"payload".to_vec();
-    let sha256 = myrlet_protocol::sha256_hex(&bytes);
+    let sha256 = protocol::sha256_hex(&bytes);
     let hub = Hub::with_artifact(stub(bytes.clone(), bytes.len() as u64, &sha256, false));
     hub.forbidden_tasks.lock().unwrap().insert(TASK.to_string());
     let url = start(hub).await;

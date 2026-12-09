@@ -3,13 +3,13 @@
 
 use std::collections::HashSet;
 
-use myrlet_protocol::PermissionTier;
-use myrlet_store::{HubStore, StoreError};
+use protocol::PermissionTier;
+use store::{HubStore, StoreError};
 
 use super::helpers::{pair, T0};
 
-fn update(tier: PermissionTier) -> myrlet_protocol::WorkerUpdateRequest {
-    myrlet_protocol::WorkerUpdateRequest {
+fn update(tier: PermissionTier) -> protocol::WorkerUpdateRequest {
+    protocol::WorkerUpdateRequest {
         permission_tier: Some(tier),
         ..Default::default()
     }

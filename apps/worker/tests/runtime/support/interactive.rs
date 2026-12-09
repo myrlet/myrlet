@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use myrlet_protocol::{CancelState, ControlAnswer, ExecutionRef, TaskControlPayload};
-use myrlet_worker::{AdapterError, ExecutorAdapter, HandlingEnded, ProcessAdapter, SubmitRequest};
+use execution::{AdapterError, ExecutorAdapter, HandlingEnded, ProcessAdapter, SubmitRequest};
+use protocol::{CancelState, ControlAnswer, ExecutionRef, TaskControlPayload};
 use tokio::sync::mpsc::Sender;
 
 /// How the fake answers one control request: after a delay, with an answer.
