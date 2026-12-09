@@ -1,6 +1,6 @@
 # Storage, Configuration, and Runtime State
 
-Myrlet's canonical on-disk state lives under one `MYRLET_HOME` data root. Hub and Worker processes are configured by YAML files in that root; the CLI's Admin credential is also stored at the root. Harness binaries, Harness configs, Provider Credentials, Sessions, and Workspaces stay outside `MYRLET_HOME`.
+Myrlet's canonical on-disk state lives under one `MYRLET_HOME` data root. Hub and Worker processes are configured by YAML files in that root; the CLI's Admin credential is also stored at the root. Harness binaries, Harness configs, Provider Credentials, Sessions, and Workspaces are never part of the Myrlet-owned layout (`hub/` and `worker/`). A container deployment may set the Worker's OS home to the same directory as `MYRLET_HOME` so they persist in the same volume; Myrlet never reads, manages, or reports them.
 
 This document owns the data-root layout, locks, SQLite tables, `hub.yaml`, `worker.yaml`, environment variables, and every fixed numeric bound. Other documents reference these values by link instead of restating them.
 
@@ -34,7 +34,7 @@ MYRLET_HOME/
 
 Hub Artifact directories and Worker staging directories are created with mode `0700`; confirmed Hub files and staged Worker files use mode `0600`. The Hub stores only confirmed Artifact bytes at `hub/artifacts/<taskId>/<artifactId>`. Receiving bytes use a temporary file in the same Task directory and are atomically renamed to the final Artifact ID only after length and SHA-256 verification; temporary files are never exposed for download.
 
-- Harness binaries, Harness configs, Provider Credentials, Sessions, and Workspaces live **outside** `MYRLET_HOME` and are owned by the Harness/operator. The Myrlet Worker identity remains in `worker/credentials.json`.
+- Harness binaries, Harness configs, Provider Credentials, Sessions, and Workspaces are owned by the Harness/operator and are never part of the Myrlet layout. A container deployment may place the OS home at the same path as `MYRLET_HOME`, so they sit beside `worker/` in one persistent volume; Myrlet ignores them. The Myrlet Worker identity remains in `worker/credentials.json`.
 - Default logs write to `stdout`/`stderr` for external supervisors (`systemd`, `launchd`, Docker).
 - Hub configuration is YAML at `hub/hub.yaml` and accepts only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs`; every other bound is a fixed constant. Configuration lives only in YAML; environment variables never override it. See [`hub.yaml`](#hubyaml).
 - The Hub installation ID `hubId` lives in the SQLite `hub_settings` row, not in a separate file.

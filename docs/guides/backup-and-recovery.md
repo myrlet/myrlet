@@ -11,6 +11,7 @@ By the end of this guide you will be able to back up a Hub and its Workers, rest
 | Hub and Worker YAML | Reproducible configuration | `hub/hub.yaml`, `worker/worker.yaml`. |
 | Worker `worker/credentials.json` | Preserves Worker identity | Mode `0600`; back up separately. |
 | Worker `worker/tasks/` | Local Task records, pending reports, Progress/Result content | Needed to reconcile after a restore. |
+| Worker home, minus `worker/` | Operator-installed tools, native Harness configuration, Sessions, CLI authentication | Optional; can contain provider credentials and tokens. |
 
 The Hub database contains token verifiers, so protect backups with the same care as the live data root.
 
@@ -32,6 +33,8 @@ install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-c
 ```
 
 Copy `worker/tasks/` or snapshot the Worker data volume. Reuse the same data directory on restart so Task records and pending reports survive.
+
+The Worker home is also the Worker's OS home in the container layout. Installing tools or signing in stores data under that volume: `~/.local/bin` and `~/.local/lib`, `~/.pi/agent/`, `~/.claude*`, `~/.codex/`, and `~/.config/gh/`. Only `worker/` is required to restore Myrlet identity and Task records; the rest is operator state. A whole-home backup can contain provider credentials and CLI tokens, so encrypt it or exclude those paths. See [Deployment — What persists in the Worker home](deployment.md#what-persists-in-the-worker-home).
 
 ## Restore
 

@@ -36,6 +36,28 @@ Replace the placeholder Hub URL with the Worker's real Hub. The example then mat
 
 Each kind appears at most once. The `process` kind is for tests, demos, and custom bridges; it captures no Activity and has no session.
 
+## Install a Harness as the Worker user
+
+The published Worker image includes Node.js 22 with `npm` and puts `~/.local/bin` from the Worker home on `PATH`; it does not include a Harness. Install an npm-distributed Harness as UID `10001`, the image's user, into the persistent home so it survives container recreation. With a stopped Worker, run a one-off container over the same home:
+
+```bash
+docker run --rm --entrypoint sh \
+  -v /var/lib/myrlet-worker:/var/lib/myrlet \
+  ghcr.io/myrlet/worker:edge \
+  -c 'npm install -g --prefix "$HOME/.local" --ignore-scripts @earendil-works/pi-coding-agent@1.4.0'
+```
+
+With a running Compose Worker, run the same command inside it:
+
+```bash
+docker compose exec worker sh -c \
+  'npm install -g --prefix "$HOME/.local" --ignore-scripts @earendil-works/pi-coding-agent@1.4.0'
+```
+
+The command writes `~/.local/bin/pi` and the package under `~/.local/lib/node_modules/`. Because the image already has `~/.local/bin` on `PATH`, the Executor needs only `- kind: pi` under `executors`; an absolute `path: /var/lib/myrlet/.local/bin/pi` also works. Pi keeps its configuration, authentication, and Sessions in `~/.pi/agent/` by its own default; do not set `PI_CODING_AGENT_DIR` in the default deployment. Configure the model provider and authenticate as the operator. The installation, configuration, and Sessions persist in the home volume; repeat the install command to upgrade.
+
+Install as the Worker user, never as root, so the files stay owned by the same identity that launches the Harness. Claude Code and Codex can be installed the same way when you use their npm distributions. Other tools can be placed in `~/.local/bin` by an operator-managed method; their configuration then persists under the same home without a tool-specific mount.
+
 ## What a Harness does inside a Task
 
 Once the Worker launches the Harness, it talks to Myrlet only through the execution-local `myrlet` CLI on the Worker's control socket. It never receives Hub credentials and never contacts the Hub directly.

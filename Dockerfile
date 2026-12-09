@@ -18,7 +18,9 @@
 # `myrlet` is the last stage, so a plain `docker build .` produces the local
 # all-in-one image. Runtime images hold only the release binaries,
 # `ca-certificates`, and a private `MYRLET_HOME`: no Python, no toolchain, no dev
-# tools, and no demo fixtures.
+# tools, and no demo fixtures. The Worker image additionally carries a Node.js
+# runtime so the operator can install npm-distributed Harnesses as the Worker
+# user; it bundles no Harness itself.
 
 # --- Stage 1: web-builder ---------------------------------------------------
 # The Hub embeds `apps/web/dist`, so the SPA is built first with Node and the
@@ -100,7 +102,28 @@ ENTRYPOINT ["/usr/local/bin/hub"]
 # --- Target: Worker (outbound WSS daemon) -----------------------------------
 # Published as `ghcr.io/myrlet/worker`. `MYRLET_HOME/worker/worker.yaml` and the
 # paired `worker/credentials.json` are mounted or imported by the operator.
+#
+# The image supplies the system runtime for operator-installed, user-level
+# Harnesses: Node.js with npm/npx, taken from the same pinned Node 22 image that
+# builds the Web UI. The Harnesses themselves are never baked in. The Worker's
+# OS home is a persistent volume, so an operator installs a Harness into
+# `~/.local/bin` once and its configuration, Sessions, and authentication stay
+# under the same home across container recreation.
 FROM runtime-base AS worker
+
+# Runtime files stay root-owned; only the operator's home is writable by UID 10001.
+USER root
+COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
+COPY --from=node:22-bookworm-slim /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+USER myrlet
+
+# The Worker and every Harness it launches inherit this home and PATH. A
+# user-level install (`npm install -g --prefix "$HOME/.local"`) resolves without
+# a per-tool directory override or bind mount.
+ENV HOME=/var/lib/myrlet
+ENV PATH=/var/lib/myrlet/.local/bin:${PATH}
 
 COPY --from=builder /usr/local/bin/worker /usr/local/bin/worker
 # Harnesses launched inside this container act on Myrlet Tasks through this CLI.

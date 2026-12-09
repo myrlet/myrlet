@@ -141,7 +141,7 @@ docker pull ghcr.io/myrlet/myrlet:edge
 
 如果拉取被拒绝，说明该环境中的包不可公开读取：请用 `docker login ghcr.io` 认证，或在本地构建同一目标（`docker build --target hub|worker|myrlet -t myrlet/<target>:0.1.0 .`）。让 Hub 与 Worker 保持在同一标签或摘要上。
 
-镜像是无界面的：`debian:bookworm-slim` 上的 release 二进制加 `ca-certificates`，没有 Python、工具链、开发工具或演示夹具。Hub 与 Worker 镜像以非特权 UID/GID `10001` 运行，数据根为私有的 `0700` 目录 `MYRLET_HOME=/var/lib/myrlet`；一体化入口先以 root 完成两个引导步骤，然后降为同一身份（参见[一体化镜像的信任边界](#一体化镜像的信任边界)）。
+镜像是无界面的：`debian:bookworm-slim` 上的 release 二进制加 `ca-certificates`，没有 Python、工具链、开发工具或演示夹具。Worker 镜像还带有 Node.js 22 运行时（`node`、`npm`、`npx`），以便以 Worker 用户安装通过 npm 分发的 Harness；镜像本身不捆绑任何 Harness。Hub 与 Worker 镜像以非特权 UID/GID `10001` 运行，数据根为私有的 `0700` 目录 `MYRLET_HOME=/var/lib/myrlet`；Worker 的操作系统家目录就是这个目录（`HOME=/var/lib/myrlet`），并且 `~/.local/bin` 已在其 `PATH` 中。一体化入口先以 root 完成两个引导步骤，然后降为同一身份（参见[一体化镜像的信任边界](#一体化镜像的信任边界)）。
 
 示例把 4140 端口绑定到主机回环。仅 Hub 镜像和一体化镜像都以 UID/GID `10001` 运行，因此在启动任一示例前，请用该所有者准备主机绑定挂载目录：
 
@@ -179,14 +179,130 @@ docker run --rm \
 
 不要用一体化镜像执行不可信的 Agent 或 Harness。生产环境中，请分别运行 Hub 和每个 Worker，并按 [Harness 环境边界](#harness-环境边界)和[安全运维](security.md)所述，把每个 Worker 隔离在各自的 VM 或容器中。
 
-### 第二台主机上的独立 Worker
+### Compose：独立的 Hub 与 Worker
 
-Worker 向 Hub 发起出站连接。在本地磁盘上创建私有目录，并以 UID/GID `10001` 运行：
+[`docker/compose.yaml`](../../../docker/compose.yaml) 是默认的分离部署。每个服务使用独立挂载，因此 Worker 家目录绝不会包含 Hub 状态：
+
+| 服务 | 主机目录（默认） | 容器路径 | 内容 |
+| --- | --- | --- | --- |
+| Hub | `/var/lib/myrlet-hub` | `/var/lib/myrlet` | `hub/hub.yaml`、`hub/hub.sqlite`、`hub/artifacts/` |
+| Worker | `/var/lib/myrlet-worker` | `/var/lib/myrlet` | `worker/`（身份、`worker.yaml`、任务记录）以及操作者安装的工具和原生 Harness 状态 |
+
+两个容器都以 UID/GID `10001` 运行，因此在启动前用该所有者、模式 `0700` 创建主机目录，并以 `10001`、模式 `0600` 写入两个配置文件：
 
 ```bash
-worker_data=/var/lib/myrlet-worker
-sudo install -d -m 0700 -o 10001 -g 10001 "$worker_data" "$worker_data/worker"
-sudo install -m 0600 -o 10001 -g 10001 /dev/stdin "$worker_data/worker/worker.yaml" <<'YAML'
+sudo install -d -m 0700 -o 10001 -g 10001 \
+  /var/lib/myrlet-hub /var/lib/myrlet-hub/hub \
+  /var/lib/myrlet-worker /var/lib/myrlet-worker/worker
+sudo install -m 0600 -o 10001 -g 10001 /dev/stdin /var/lib/myrlet-hub/hub/hub.yaml <<'YAML'
+bindAddr: 0.0.0.0:4140
+YAML
+sudo install -m 0600 -o 10001 -g 10001 /dev/stdin /var/lib/myrlet-worker/worker/worker.yaml <<'YAML'
+hub: http://hub:4140
+slots: 2
+executors:
+  - kind: pi
+YAML
+```
+
+在环境中设置 `MYRLET_HUB_HOME` 或 `MYRLET_WORKER_HOME` 可以移动任一主机目录；示例会用上述默认值替换这两个变量。让两个目录都位于任何 Git 检出之外，绝不要让 Worker 挂载指向 Hub 目录。如果 Worker 在自己的根下发现 Hub 状态，除非操作者接受共享边界，否则它会拒绝启动（参见[安全运维](security.md#让-hub-与-worker-使用独立的数据根)）。
+
+启动 Hub 并按照[引导第一个 Admin](#1a-引导第一个-admin)引导首个 Admin，使用 `docker compose exec --user 0 hub myrlet ... --local`。然后通过 Compose 网络登记并配对 Worker：
+
+```bash
+docker compose -f docker/compose.yaml up -d hub
+
+# 在指向 http://127.0.0.1:4140 的 Admin shell 中：
+code="$(myrlet --json enroll | jq -er '.enrollmentCode')"
+printf '%s\n' "$code" | docker compose -f docker/compose.yaml run --rm -T --no-deps \
+  worker pair --hub-url http://hub:4140
+unset code
+
+# 启动 Worker 使其连接并上报 inventory，然后批准它：
+docker compose -f docker/compose.yaml up -d worker
+myrlet --json list workers
+myrlet --json approve worker:<worker-id>
+```
+
+`pair` 会把 `worker/credentials.json` 写入 Worker 家目录。复用该挂载正是保留 Worker 身份和任务记录的方式；之后的启动无需重新登记，只有新配对或被吊销的 Worker 才需要再次批准。
+
+#### 首次启动：以 Worker 用户安装 Harness
+
+Worker 镜像提供 Node.js 和全新的家目录，但不安装 Harness。以 UID `10001`（镜像的默认用户）通过受支持的 npm 路径安装 Pi，让安装落在持久化家目录中：
+
+```bash
+docker compose -f docker/compose.yaml run --rm --no-deps --entrypoint sh worker -c \
+  'npm install -g --prefix "$HOME/.local" --ignore-scripts @earendil-works/pi-coding-agent@1.4.0'
+```
+
+该命令写入 `~/.local/bin/pi`，包本身位于 `~/.local/lib/node_modules/`。镜像已经把 `~/.local/bin` 放在 `PATH` 中，因此 `worker.yaml` 只需按 kind 声明 Executor（`- kind: pi`）；绝对路径 `path: /var/lib/myrlet/.local/bin/pi` 同样可用。Pi 按其自身默认值把配置和 Session 保存在 `~/.pi/agent/`，不需要 `PI_CODING_AGENT_DIR` 覆盖。以操作者身份配置模型提供商并完成认证。正在运行的 Worker 会在下一个 Task 启动时解析已安装的二进制；如果尚未运行，请用 `docker compose -f docker/compose.yaml up -d worker` 启动。[Harness 设置](harness-setup.md#以-worker-用户安装-harness)介绍升级和其他工具。
+
+#### Worker 家目录中持久化的内容
+
+| `/var/lib/myrlet` 下的路径 | 内容 | 所有者 / 模式 |
+| --- | --- | --- |
+| `worker/worker.yaml` | Worker 的 Hub URL、Slot、capability、Executor | `10001`，`0600` |
+| `worker/credentials.json` | Worker 身份；重建容器不会重新登记 | `10001`，`0600` |
+| `worker/tasks/<taskId>/` | Myrlet 任务记录、本地 Progress/Result、stdout 捕获 | `10001`，`0700` |
+| `worker/metrics-spool.json` | 持久化的指标序列与待发送样本 | `10001`，`0600` |
+| `.local/bin`、`.local/lib` | 操作者安装的用户级工具 | `10001` |
+| `.pi/agent/` | Pi 配置、认证与 Session | `10001`，私有文件 |
+| `.claude/`、`.claude.json`、`.codex/` | Claude Code 与 Codex 配置和 Session | `10001`，私有文件 |
+| `.config/gh/hosts.yml` | GitHub CLI 认证 | `10001`，`0600` |
+
+只要重启或重建时挂载同一个家目录，上述每一行都会保留。Hub 挂载是独立的，因此 Worker 无法读取 `hub.sqlite` 或 `hub/admin.sock`。保留原生 Session 历史不会改变执行方式：Worker 仍会为每个 Task 在任务目录中启动全新的原生 Session，绝不恢复之前的 Session（参见 [Harness 集成 — 启动与隔离](../../architecture/harness-integration.md#launch-and-isolation)）。
+
+#### 持久化家目录中的凭据
+
+Worker 凭据必须持久化；重建后保留同一 `workerId` 正是依靠它。Admin 凭据绝不能持久化到这里：请放在 Worker 家目录之外的可信操作者根中，绝不要以 Worker 用户身份运行 `myrlet login`。
+
+原生工具的认证默认会持久化，因为它位于同一个家目录。与容器本地文件系统相比，`~/.config/gh/hosts.yml`、`~/.pi/agent/auth.json` 以及任何 Claude Code 或 Codex 登录现在会在重建后保留，并进入卷备份。这些文件仅所有者可读，但以 UID `10001` 运行的每个进程（包括每个 Harness）都能读取；Myrlet 既不检查也不脱敏。
+
+若要保留某一工具认证的临时性，请在其配置目录上挂载 tmpfs，并在每次启动后重新登录，或通过服务环境注入短期 token。例如：
+
+```yaml
+services:
+  worker:
+    environment:
+      GH_CONFIG_DIR: /run/gh
+    tmpfs:
+      - /run/gh:mode=0700,uid=10001,gid=10001
+```
+
+只有在接受卷中可能包含 Provider 凭据和 CLI token 时才备份整个 Worker 家目录；否则只备份 `worker/`，事后重新安装工具并重新登录。包含整个家目录的备份必须加密。磁盘布局由[存储、配置与运行时状态](../../architecture/storage.md#data-root-myrlet_home)定义。
+
+#### 采用现有的 Worker 家目录
+
+如果现有部署已经把持久化目录挂载到 `/var/lib/myrlet`，并在其中保留 `worker/`，它已经符合目标布局：升级镜像、保留挂载，并在同一个家目录中安装或重新指向工具。此前添加过工具专用挂载（例如 Pi 运行时目录或独立的 `gh` 配置目录）的部署也属于这种情况；请把这些工具移入家目录并移除额外挂载。
+
+如果挂载直接指向旧的 `worker/` 目录，文件就高了一层。请停止 Worker，把它们移入 `worker/`，并把工具目录保留在家目录根下：
+
+```bash
+sudo install -d -m 0700 -o 10001 -g 10001 /var/lib/myrlet-worker/worker
+# 旧目录中存在 metrics-spool.json 时一并移动：它保留持久化的指标序列，
+# 复用较低的序列会被 Hub 作为冲突拒绝。
+sudo mv /path/to/old/worker.yaml /path/to/old/credentials.json \
+  /path/to/old/tasks /path/to/old/metrics-spool.json \
+  /var/lib/myrlet-worker/worker/
+sudo chown -R 10001:10001 /var/lib/myrlet-worker
+sudo find /var/lib/myrlet-worker/worker -type d -exec chmod 0700 {} +
+sudo chmod 0600 /var/lib/myrlet-worker/worker/worker.yaml \
+  /var/lib/myrlet-worker/worker/credentials.json \
+  /var/lib/myrlet-worker/worker/metrics-spool.json
+```
+
+把任何指向已移除工具挂载的 Executor `path` 更新为 `~/.local/bin` 下的新位置，或去掉 `path` 让 kind 从 `PATH` 解析。
+
+在删除旧布局前进行验证：`worker check-config` 成功，`myrlet --json list workers` 显示同一个 `workerId` 在线，旧的 `worker/tasks/` 记录仍在，并且一个新 Task 达到 `finished`。Pi 之前的 Session 仍保留在 `~/.pi/agent/sessions/` 下。回滚时，停止新 Worker 并恢复之前的挂载和镜像。Myrlet 不会移动或重写数据；文件仍位于旧位置的 Worker 会一直无法通过配置校验，直到它们被移动。
+
+### 第二台主机上的独立 Worker
+
+Worker 向 Hub 发起出站连接。在本地磁盘上创建 Worker 的持久化家目录，归 UID/GID `10001` 所有、模式 `0700`；它同时是 Worker 的操作系统家目录，Myrlet 状态位于 `worker/` 下：
+
+```bash
+worker_home=/var/lib/myrlet-worker
+sudo install -d -m 0700 -o 10001 -g 10001 "$worker_home" "$worker_home/worker"
+sudo install -m 0600 -o 10001 -g 10001 /dev/stdin "$worker_home/worker/worker.yaml" <<'YAML'
 hub: https://hub.example.invalid
 slots: 1
 executors:
@@ -201,19 +317,19 @@ YAML
 read -rs -p 'Enrollment code: ' code
 printf '\n'
 printf '%s\n' "$code" | docker run --rm -i \
-  -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge pair
+  -v "$worker_home:/var/lib/myrlet" ghcr.io/myrlet/worker:edge pair
 unset code
 ```
 
-配对会把 `worker/credentials.json` 写到 `worker.yaml` 旁边。每次启动都复用该挂载，以保留 Worker 身份和任务记录。对于已配对的 Worker，跳过配对：
+配对会把 `worker/credentials.json` 写到 `worker.yaml` 旁边。每次启动都复用该挂载，以保留 Worker 身份、任务记录、操作者安装的工具以及原生 Harness 配置和 Session；该挂载既是 Worker 家目录，也是其数据根。对于已配对的 Worker，跳过配对：
 
 ```bash
-docker run --rm -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge check-config
+docker run --rm -v "$worker_home:/var/lib/myrlet" ghcr.io/myrlet/worker:edge check-config
 docker run -d --name myrlet-worker --restart unless-stopped \
-  -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge
+  -v "$worker_home:/var/lib/myrlet" ghcr.io/myrlet/worker:edge
 ```
 
-批准 `pair` 打印的 ID，并确认 `myrlet --json list workers` 显示它在线。对于真实 Harness，请按 [Harness 设置](harness-setup.md)所述，使可执行文件及其凭据在容器内可用，并准备其任务所需的任何仓库检出。
+批准 `pair` 打印的 ID，并确认 `myrlet --json list workers` 显示它在线。对于真实 Harness，请按 [Harness 设置](harness-setup.md#以-worker-用户安装-harness)以 Worker 用户身份安装到 `~/.local/bin`，在同一家目录下提供其凭据，并准备其任务所需的任何仓库检出。[Compose 示例](#compose独立的-hub-与-worker)展示了使用相同布局的两个服务。
 
 ### 就绪与健康
 

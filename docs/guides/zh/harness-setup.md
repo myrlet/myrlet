@@ -36,6 +36,28 @@ executors:
 
 每种 kind 最多出现一次。`process` kind 用于测试、演示和自定义桥接；它不捕获 Activity，也没有 session。
 
+## 以 Worker 用户安装 Harness
+
+已发布的 Worker 镜像包含 Node.js 22 和 `npm`，并把 Worker 家目录中的 `~/.local/bin` 放入 `PATH`；镜像不包含 Harness。以 UID `10001`（镜像的用户）把通过 npm 分发的 Harness 安装到持久化家目录，使其在容器重建后仍然存在。Worker 已停止时，在同一个家目录上运行一次性容器：
+
+```bash
+docker run --rm --entrypoint sh \
+  -v /var/lib/myrlet-worker:/var/lib/myrlet \
+  ghcr.io/myrlet/worker:edge \
+  -c 'npm install -g --prefix "$HOME/.local" --ignore-scripts @earendil-works/pi-coding-agent@1.4.0'
+```
+
+Worker 正在 Compose 中运行时，在容器内执行同一命令：
+
+```bash
+docker compose exec worker sh -c \
+  'npm install -g --prefix "$HOME/.local" --ignore-scripts @earendil-works/pi-coding-agent@1.4.0'
+```
+
+该命令写入 `~/.local/bin/pi`，包本身位于 `~/.local/lib/node_modules/`。由于镜像已经把 `~/.local/bin` 放在 `PATH` 中，Executor 只需在 `executors` 下写 `- kind: pi`；绝对路径 `path: /var/lib/myrlet/.local/bin/pi` 同样可用。Pi 按其自身默认值把配置、认证和 Session 保存在 `~/.pi/agent/`；默认部署中不要设置 `PI_CODING_AGENT_DIR`。以操作者身份配置模型提供商并完成认证。安装、配置和 Session 都持久化在家目录卷中；重复安装命令即可升级。
+
+请以 Worker 用户而不是 root 安装，使文件归启动 Harness 的同一身份所有。使用 npm 分发时，Claude Code 和 Codex 也可以用相同方式安装。其他工具可以由操作者自行放入 `~/.local/bin`；其配置随后会持久化在同一家目录中，无需工具专用挂载。
+
 ## Harness 在 Task 内做什么
 
 Worker 启动 Harness 后，Harness 只通过 Worker 控制套接字上的执行本地 `myrlet` CLI 与 Myrlet 通信。它从不接收 Hub 凭据，也从不直接与 Hub 通信。

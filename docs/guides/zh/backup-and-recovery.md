@@ -11,6 +11,7 @@
 | Hub 与 Worker 的 YAML | 可复现的配置 | `hub/hub.yaml`、`worker/worker.yaml`。 |
 | Worker 的 `worker/credentials.json` | 保留 Worker 身份 | 模式 `0600`；单独备份。 |
 | Worker 的 `worker/tasks/` | 本地任务记录、待处理报告、Progress/Result 内容 | 恢复后同步所需。 |
+| Worker 家目录中 `worker/` 之外的部分 | 操作者安装的工具、原生 Harness 配置、Session、CLI 认证 | 可选；可能包含 Provider 凭据和 token。 |
 
 Hub 数据库包含 token 验证器，因此请以与在线数据根相同的谨慎程度保护备份。
 
@@ -32,6 +33,8 @@ install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-c
 ```
 
 复制 `worker/tasks/` 或对 Worker 数据卷做快照。重启时复用同一数据目录，以便任务记录和待处理报告得以保留。
+
+在容器布局中，Worker 家目录同时是 Worker 的操作系统家目录。安装工具或登录会把数据写入该卷：`~/.local/bin` 与 `~/.local/lib`、`~/.pi/agent/`、`~/.claude*`、`~/.codex/` 和 `~/.config/gh/`。只有 `worker/` 是恢复 Myrlet 身份和任务记录所必需的；其余属于操作者状态。整个家目录的备份可能包含 Provider 凭据和 CLI token，请加密备份或排除这些路径。参见[部署 — Worker 家目录中持久化的内容](deployment.md#worker-家目录中持久化的内容)。
 
 ## 恢复
 

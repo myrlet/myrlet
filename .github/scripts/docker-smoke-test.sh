@@ -73,6 +73,19 @@ case "$target" in
     ;;
 
   worker)
+    # The Worker image ships the Node.js runtime and resolves user-level
+    # installs from the persistent home, so no deployment-specific PATH or
+    # tool directory override is needed.
+    docker run --rm --entrypoint sh "$image" -c '
+      test "$HOME" = /var/lib/myrlet
+      test "$MYRLET_HOME" = /var/lib/myrlet
+      command -v node >/dev/null
+      command -v npm >/dev/null
+      case ":$PATH:" in *:/var/lib/myrlet/.local/bin:*) ;; *) exit 1 ;; esac
+      node --version
+      npm --version
+    ' >/dev/null
+
     mkdir -p "$home/worker"
     cat > "$home/worker/worker.yaml" <<'YAML'
 hub: http://127.0.0.1:4140

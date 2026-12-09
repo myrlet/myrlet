@@ -72,6 +72,7 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 - Do not symlink the database, credentials, locks, state directories, `worker.yaml`, or Task directories.
 - Myrlet fails closed on unsafe paths or modes instead of changing operator files. Fix the path or mode yourself; do not work around the check.
 - Harness-written `progress.json` and `result.md` should be created with mode `0600`; the editable Hub Prompt tells the Harness how to replace them atomically.
+- In the container layout the Worker home is also `MYRLET_HOME`, so operator-installed tools and native Harness configuration, authentication, and Sessions persist beside `worker/`. Myrlet ignores those paths; protect the whole volume and keep credential files owner-only. Mount a tmpfs over a tool's configuration directory when its authentication should not persist (see [Deployment — Credentials in a persistent home](deployment.md#credentials-in-a-persistent-home)).
 
 The path and lock rules are owned by [Transport and Filesystem Safety](../architecture/authorization.md#transport-and-filesystem-safety) and [Single-instance locks](../architecture/storage.md#single-instance-locks).
 
@@ -80,7 +81,7 @@ The path and lock rules are owned by [Transport and Filesystem Safety](../archit
 Progress, Summary, Activity, tool inputs and outputs, and the run record are untrusted text and are not redacted. They follow the Task's read scope (claimed Worker, Owner, Admin). Result Markdown is rendered by the Web UI with raw HTML disabled and no remote image loading.
 
 - Do not put credentials or secrets in Task prompts, Prompts configured in the Hub, or Harness output you expect to be captured.
-- Keep Harness Provider Credentials outside `MYRLET_HOME`; Myrlet never stores or injects them.
+- Keep Harness Provider Credentials outside the Myrlet-owned `hub/` and `worker/` layout; Myrlet never stores or injects them. A container Worker may keep its OS home in the same volume as `MYRLET_HOME`, so those credentials can persist beside `worker/`; treat the whole volume as sensitive and keep credential files owner-only.
 - Restrict Admin and Owner access accordingly; Owner and Admin can read all Task data and may see captured secrets.
 
 ## Rotate and revoke credentials

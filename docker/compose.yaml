@@ -1,0 +1,65 @@
+# Default split deployment: one Hub and one independent Worker.
+#
+# Each service owns a separate data root, so neither mount exposes the other's
+# state. The Worker mount is also the Worker's OS home: operator-installed
+# tools under ~/.local/bin, native Harness configuration and Sessions under
+# ~/.pi/agent, ~/.claude, or ~/.codex, and CLI authentication such as
+# ~/.config/gh all persist across a container restart or recreation.
+#
+# Preparation (Linux host; the images run as UID/GID 10001):
+#   sudo install -d -m 0700 -o 10001 -g 10001 \
+#     /var/lib/myrlet-hub /var/lib/myrlet-hub/hub \
+#     /var/lib/myrlet-worker /var/lib/myrlet-worker/worker
+#   # /var/lib/myrlet-hub/hub/hub.yaml        -> bindAddr: 0.0.0.0:4140 (mode 0600)
+#   # /var/lib/myrlet-worker/worker/worker.yaml -> the Worker shape (mode 0600)
+#
+# The deployment guide owns the full first-boot, enrollment, and adoption
+# procedure: docs/guides/deployment.md.
+name: myrlet
+
+services:
+  hub:
+    image: ghcr.io/myrlet/hub:edge
+    restart: unless-stopped
+    environment:
+      MYRLET_HOME: /var/lib/myrlet
+    volumes:
+      # Hub-owned state only: hub.yaml, hub.lock, hub.sqlite, artifacts.
+      - ${MYRLET_HUB_HOME:-/var/lib/myrlet-hub}:/var/lib/myrlet
+    ports:
+      - "127.0.0.1:4140:4140"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          bash -c "exec 3<>/dev/tcp/127.0.0.1/4140 &&
+          printf 'GET /health HTTP/1.0\r\n\r\n' >&3 &&
+          head -c 12 <&3 | grep -q 200"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    security_opt: ["no-new-privileges:true"]
+
+  worker:
+    image: ghcr.io/myrlet/worker:edge
+    restart: unless-stopped
+    init: true
+    depends_on:
+      hub:
+        condition: service_healthy
+    environment:
+      HOME: /var/lib/myrlet
+      MYRLET_HOME: /var/lib/myrlet
+    volumes:
+      # Worker root: worker/ holds worker.yaml, the Worker identity, and Task
+      # records. Operator tools and native Harness state persist beside it.
+      - ${MYRLET_WORKER_HOME:-/var/lib/myrlet-worker}:/var/lib/myrlet
+    healthcheck:
+      test: ["CMD-SHELL", "test -S /var/lib/myrlet/worker/control.sock && worker check-config"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 60s

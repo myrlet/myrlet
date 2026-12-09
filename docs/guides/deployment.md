@@ -141,7 +141,7 @@ docker pull ghcr.io/myrlet/myrlet:edge
 
 If a pull is denied, the package is not publicly readable in that environment: either authenticate with `docker login ghcr.io` or build the same target locally (`docker build --target hub|worker|myrlet -t myrlet/<target>:0.1.0 .`). Keep Hub and Workers on the same tag or digest.
 
-Images are headless: release binaries plus `ca-certificates` on `debian:bookworm-slim`, with no Python, toolchain, dev tools, or demo fixtures. The Hub and Worker images run as unprivileged UID/GID `10001` with a private `0700` data root at `MYRLET_HOME=/var/lib/myrlet`; the all-in-one entrypoint starts as root for its two bootstrap steps before dropping to the same identity (see [All-in-one trust boundary](#all-in-one-trust-boundary)).
+Images are headless: release binaries plus `ca-certificates` on `debian:bookworm-slim`, with no Python, toolchain, dev tools, or demo fixtures. The Worker image also carries the Node.js 22 runtime (`node`, `npm`, `npx`) so npm-distributed Harnesses can be installed as the Worker user; no Harness is bundled. The Hub and Worker images run as unprivileged UID/GID `10001` with a private `0700` data root at `MYRLET_HOME=/var/lib/myrlet`; the Worker's OS home is that same directory (`HOME=/var/lib/myrlet`), and `~/.local/bin` is on its `PATH`. The all-in-one entrypoint starts as root for its two bootstrap steps before dropping to the same identity (see [All-in-one trust boundary](#all-in-one-trust-boundary)).
 
 The examples bind port 4140 to host loopback. Both the Hub-only and all-in-one images run as UID/GID `10001`, so prepare the host bind-mount directory with that owner before starting either example:
 
@@ -179,14 +179,130 @@ Treat `ghcr.io/myrlet/myrlet` as a trusted local or demo deployment, not as an i
 
 Do not use the all-in-one image to execute untrusted Agents or Harnesses. For production, run the Hub and each Worker separately and isolate every Worker in its own VM or container, as described in [Harness environment boundary](#harness-environment-boundary) and [Security operations](security.md).
 
-### Standalone Worker on a second host
+### Compose: independent Hub and Worker
 
-The Worker connects outbound to the Hub. Create a private directory on local disk and run as UID/GID `10001`:
+[`docker/compose.yaml`](../../docker/compose.yaml) is the default split deployment. Each service has its own mount, so the Worker home never contains Hub state:
+
+| Service | Host directory (default) | Container path | Holds |
+| --- | --- | --- | --- |
+| Hub | `/var/lib/myrlet-hub` | `/var/lib/myrlet` | `hub/hub.yaml`, `hub/hub.sqlite`, `hub/artifacts/` |
+| Worker | `/var/lib/myrlet-worker` | `/var/lib/myrlet` | `worker/` (identity, `worker.yaml`, Task records) plus operator-installed tools and native Harness state |
+
+Both containers run as UID/GID `10001`, so create the host directories with that owner and mode `0700` before starting the stack, and write the two configuration files as `10001` with mode `0600`:
 
 ```bash
-worker_data=/var/lib/myrlet-worker
-sudo install -d -m 0700 -o 10001 -g 10001 "$worker_data" "$worker_data/worker"
-sudo install -m 0600 -o 10001 -g 10001 /dev/stdin "$worker_data/worker/worker.yaml" <<'YAML'
+sudo install -d -m 0700 -o 10001 -g 10001 \
+  /var/lib/myrlet-hub /var/lib/myrlet-hub/hub \
+  /var/lib/myrlet-worker /var/lib/myrlet-worker/worker
+sudo install -m 0600 -o 10001 -g 10001 /dev/stdin /var/lib/myrlet-hub/hub/hub.yaml <<'YAML'
+bindAddr: 0.0.0.0:4140
+YAML
+sudo install -m 0600 -o 10001 -g 10001 /dev/stdin /var/lib/myrlet-worker/worker/worker.yaml <<'YAML'
+hub: http://hub:4140
+slots: 2
+executors:
+  - kind: pi
+YAML
+```
+
+Set `MYRLET_HUB_HOME` or `MYRLET_WORKER_HOME` in the environment to move either host directory; the example substitutes those variables with the defaults above. Keep both directories outside any Git checkout, and never point the Worker mount at the Hub directory. A Worker that finds Hub state under its own root refuses to start unless the operator accepts the shared boundary ([Security operations](security.md#keep-hub-and-workers-on-separate-data-roots)).
+
+Start the Hub and bootstrap the first Admin as in [Bootstrap the first Admin](#1a-bootstrap-the-first-admin), using `docker compose exec --user 0 hub myrlet ... --local`. Then enroll and pair the Worker over the Compose network:
+
+```bash
+docker compose -f docker/compose.yaml up -d hub
+
+# In an Admin shell pointed at http://127.0.0.1:4140:
+code="$(myrlet --json enroll | jq -er '.enrollmentCode')"
+printf '%s\n' "$code" | docker compose -f docker/compose.yaml run --rm -T --no-deps \
+  worker pair --hub-url http://hub:4140
+unset code
+
+# Start the Worker so it connects and reports its inventory, then approve it:
+docker compose -f docker/compose.yaml up -d worker
+myrlet --json list workers
+myrlet --json approve worker:<worker-id>
+```
+
+`pair` writes `worker/credentials.json` into the Worker home. Reusing that mount is what preserves the Worker identity and Task records; later starts skip enrollment, and approval is needed only for a new pairing or a revoked Worker.
+
+#### First boot: install a Harness as the Worker user
+
+The Worker image provides Node.js and a fresh home; it does not install a Harness. Install Pi through its supported npm path as UID `10001` (the image's default user), so the installation lands in the persistent home:
+
+```bash
+docker compose -f docker/compose.yaml run --rm --no-deps --entrypoint sh worker -c \
+  'npm install -g --prefix "$HOME/.local" --ignore-scripts @earendil-works/pi-coding-agent@1.4.0'
+```
+
+This writes `~/.local/bin/pi` and the package under `~/.local/lib/node_modules/`. The image already has `~/.local/bin` on `PATH`, so `worker.yaml` can name the Executor by kind alone (`- kind: pi`); an absolute `path: /var/lib/myrlet/.local/bin/pi` also works. Pi keeps its configuration and Sessions in `~/.pi/agent/` by its own default, with no `PI_CODING_AGENT_DIR` override. Configure the model provider and authenticate as the operator. A running Worker resolves the installed binary on the next Task; start it with `docker compose -f docker/compose.yaml up -d worker` if it is not running yet. [Harness setup](harness-setup.md#install-a-harness-as-the-worker-user) covers upgrades and non-Node tools.
+
+#### What persists in the Worker home
+
+| Path under `/var/lib/myrlet` | Content | Owner / mode |
+| --- | --- | --- |
+| `worker/worker.yaml` | Worker Hub URL, Slots, capabilities, Executors | `10001`, `0600` |
+| `worker/credentials.json` | Worker identity; recreation does not re-enroll | `10001`, `0600` |
+| `worker/tasks/<taskId>/` | Myrlet Task records, local Progress/Result, stdout capture | `10001`, `0700` |
+| `worker/metrics-spool.json` | Persistent metric sequence and pending samples | `10001`, `0600` |
+| `.local/bin`, `.local/lib` | Operator-installed user-level tools | `10001` |
+| `.pi/agent/` | Pi configuration, authentication, and Sessions | `10001`, private files |
+| `.claude/`, `.claude.json`, `.codex/` | Claude Code and Codex configuration and Sessions | `10001`, private files |
+| `.config/gh/hosts.yml` | GitHub CLI authentication | `10001`, `0600` |
+
+A restart or recreation that mounts the same home keeps every row. The Hub mount is separate, so the Worker cannot read `hub.sqlite` or `hub/admin.sock`. Keeping native Session history does not change execution: the Worker still launches each Task as a fresh native Session in the Task directory and never resumes an earlier one (see [Harness integration — Launch and isolation](../architecture/harness-integration.md#launch-and-isolation)).
+
+#### Credentials in a persistent home
+
+The Worker credential must persist; that is how recreation keeps the same `workerId`. Admin credentials must not: keep them in a trusted operator root outside the Worker home, and never run `myrlet login` as the Worker user.
+
+Authentication for native tools persists by default because it lives under the same home. Compared with a container-local filesystem, `~/.config/gh/hosts.yml`, `~/.pi/agent/auth.json`, and any Claude Code or Codex login now survive recreation and are included in a volume backup. The files are owner-only, but every process running as UID `10001`, including each Harness, can read them; Myrlet neither inspects nor redacts them.
+
+To keep a tool's authentication ephemeral, mount a tmpfs over its configuration directory and sign in again after each start, or inject a short-lived token through the service environment. For example:
+
+```yaml
+services:
+  worker:
+    environment:
+      GH_CONFIG_DIR: /run/gh
+    tmpfs:
+      - /run/gh:mode=0700,uid=10001,gid=10001
+```
+
+Back up the Worker home only if you accept that it can contain provider credentials and CLI tokens; otherwise back up `worker/` alone and reinstall the tools and logins. Encrypt any backup that includes the whole home. The on-disk layout is owned by [Storage, configuration, and runtime state](../architecture/storage.md#data-root-myrlet_home).
+
+#### Adopt an existing Worker home
+
+A deployment that already mounts a persistent directory at `/var/lib/myrlet` with `worker/` inside it is already in the target layout: upgrade the image, keep the mount, and install or re-point tools under the same home. That includes a deployment that previously added tool-specific mounts, such as a Pi runtime directory or a separate `gh` configuration directory; move those tools into the home and remove the extra mounts.
+
+A deployment whose mount points directly at the old `worker/` directory has its files one level too high. Stop the Worker, move them under `worker/`, and keep the tool directories at the home root:
+
+```bash
+sudo install -d -m 0700 -o 10001 -g 10001 /var/lib/myrlet-worker/worker
+# Include metrics-spool.json when the old directory has one: it preserves the
+# persistent metric sequence, and a reused lower sequence is rejected as a conflict.
+sudo mv /path/to/old/worker.yaml /path/to/old/credentials.json \
+  /path/to/old/tasks /path/to/old/metrics-spool.json \
+  /var/lib/myrlet-worker/worker/
+sudo chown -R 10001:10001 /var/lib/myrlet-worker
+sudo find /var/lib/myrlet-worker/worker -type d -exec chmod 0700 {} +
+sudo chmod 0600 /var/lib/myrlet-worker/worker/worker.yaml \
+  /var/lib/myrlet-worker/worker/credentials.json \
+  /var/lib/myrlet-worker/worker/metrics-spool.json
+```
+
+Update any Executor `path` that pointed into a removed tool mount to the tool's new location under `~/.local/bin`, or drop `path` so the kind resolves from `PATH`.
+
+Validate before deleting the old layout: `worker check-config` succeeds, `myrlet --json list workers` shows the same `workerId` online, the old `worker/tasks/` records are present, and a new Task reaches `finished`. Pi's earlier Sessions remain under `~/.pi/agent/sessions/`. To roll back, stop the new Worker and restore the previous mount and image. Myrlet does not move or rewrite data; a Worker whose files are still in the old location fails configuration validation until they are moved.
+
+### Standalone Worker on a second host
+
+The Worker connects outbound to the Hub. Create the Worker's persistent home on local disk, owned by UID/GID `10001` with mode `0700`; it doubles as the Worker's OS home, and Myrlet state lives under `worker/`:
+
+```bash
+worker_home=/var/lib/myrlet-worker
+sudo install -d -m 0700 -o 10001 -g 10001 "$worker_home" "$worker_home/worker"
+sudo install -m 0600 -o 10001 -g 10001 /dev/stdin "$worker_home/worker/worker.yaml" <<'YAML'
 hub: https://hub.example.invalid
 slots: 1
 executors:
@@ -201,19 +317,19 @@ Replace the URL with the reachable HTTPS address of the Hub. Add `hubCaFile` to 
 read -rs -p 'Enrollment code: ' code
 printf '\n'
 printf '%s\n' "$code" | docker run --rm -i \
-  -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge pair
+  -v "$worker_home:/var/lib/myrlet" ghcr.io/myrlet/worker:edge pair
 unset code
 ```
 
-Pairing writes `worker/credentials.json` alongside `worker.yaml`. Reuse the mount on every start to preserve the Worker identity and Task records. For an already paired Worker, skip pairing:
+Pairing writes `worker/credentials.json` alongside `worker.yaml`. Reuse the mount on every start to preserve the Worker identity, Task records, operator-installed tools, and native Harness configuration and Sessions; the mount is the Worker's home as well as its data root. For an already paired Worker, skip pairing:
 
 ```bash
-docker run --rm -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge check-config
+docker run --rm -v "$worker_home:/var/lib/myrlet" ghcr.io/myrlet/worker:edge check-config
 docker run -d --name myrlet-worker --restart unless-stopped \
-  -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge
+  -v "$worker_home:/var/lib/myrlet" ghcr.io/myrlet/worker:edge
 ```
 
-Approve the ID printed by `pair` and verify `myrlet --json list workers` shows it online. For a real Harness, make the executable and its credentials available inside the container as described in [Harness setup](harness-setup.md), and provision any repository checkout its Tasks need.
+Approve the ID printed by `pair` and verify `myrlet --json list workers` shows it online. For a real Harness, install it as the Worker user into `~/.local/bin` as described in [Harness setup](harness-setup.md#install-a-harness-as-the-worker-user), make its credentials available under the same home, and provision any repository checkout its Tasks need. The [Compose example](#compose-independent-hub-and-worker) shows the same layout with both services.
 
 ### Readiness and health
 
