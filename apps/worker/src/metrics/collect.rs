@@ -759,6 +759,9 @@ mod tests {
         assert_eq!(parse_io_stat(""), None);
     }
 
+    /// `clock_ticks_per_second` is Linux-only, so this conversion cannot be exercised
+    /// on another platform.
+    #[cfg(target_os = "linux")]
     #[test]
     fn proc_stat_busy_time_parses_without_a_cgroup() {
         let directory = fixture(&[("proc/stat", "cpu  10 0 10 80 0 0 0 0 0 0\n")]);

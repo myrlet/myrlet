@@ -4,6 +4,11 @@
 //!
 //! The fixed 10-second cadence makes this scenario deliberately slower than the Task
 //! scenarios; every wait is bounded and observes a real process or persisted spool file.
+//!
+//! Resource sampling reads Linux `/proc` and cgroup counters, so this scenario runs on
+//! Linux only; non-Linux platforms report no CPU usage by design.
+
+#![cfg(target_os = "linux")]
 
 use std::process::{Command, Stdio};
 use std::time::Duration;

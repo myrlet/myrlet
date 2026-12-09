@@ -25,28 +25,12 @@ pub(crate) fn list_limit(limit: usize) -> protocol::TaskListQuery {
     }
 }
 
-pub(crate) const T0: i64 = 1_764_070_000_000;
-pub(crate) const WORKER: &str = "wkr_000000000000";
-pub(crate) const OTHER: &str = "wkr_111111111111";
 pub(crate) const SLOT: &str = "slot-1";
 
-pub(crate) fn worker() -> WorkerId {
-    WorkerId::from(WORKER)
-}
-
-pub(crate) fn other() -> WorkerId {
-    WorkerId::from(OTHER)
-}
-
-pub(crate) fn definition(title: &str) -> TaskDefinition {
-    serde_json::from_value(serde_json::json!({ "title": title, "prompt": "do the thing" })).unwrap()
-}
-
-pub(crate) fn child(title: &str, parent: &TaskId) -> TaskDefinition {
-    let mut definition = definition(title);
-    definition.parent_task_id = Some(parent.clone());
-    definition
-}
+// Canonical Task/Worker fixtures are shared with the standalone store test binaries.
+pub(crate) use crate::common::task::{child, definition};
+pub(crate) use crate::common::worker::{other, worker, OTHER, WORKER};
+pub(crate) use crate::common::T0;
 
 pub(crate) fn cancel_request() -> CancelTaskRequest {
     serde_json::from_value(serde_json::json!({})).unwrap()

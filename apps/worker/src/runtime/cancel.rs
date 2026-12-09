@@ -27,6 +27,7 @@ use super::blocking;
 use super::shutdown::ShutdownBudget;
 use super::{RuntimeCore, RuntimeError};
 use crate::wss::HubSink;
+use tokio::time::Interval;
 
 /// How often the drain wait re-reads the store for still-running executions.
 const DRAIN_POLL: Duration = Duration::from_millis(100);
@@ -44,13 +45,13 @@ impl RuntimeCore {
         &self,
         sink: &mut HubSink,
         cancel: TaskCancelPayload,
-        heartbeat: Duration,
+        ticker: &mut Interval,
     ) -> Result<(), RuntimeError> {
         let entry = self.registry.entry(&cancel.task_id);
         // A Task still being launched has no execution to cancel yet: wait for its launch,
         // keeping the lease alive, so the answer is about the real execution.
         let launched = Arc::clone(&entry.admission).lock_owned();
-        let _launched = self.heartbeat_until(sink, launched, heartbeat).await?;
+        let _launched = self.heartbeat_while(ticker, sink, launched).await?;
         let _guard = entry.reconcile.lock().await;
         let Some(record) = self.store.get(&cancel.task_id) else {
             return self
@@ -64,7 +65,7 @@ impl RuntimeCore {
                 self.adapter_for_record(&record),
             ) {
                 (Some(execution_ref), Some(adapter)) => {
-                    self.cancel_while_heartbeating(sink, adapter.as_ref(), execution_ref, heartbeat)
+                    self.cancel_while_heartbeating(sink, adapter.as_ref(), execution_ref, ticker)
                         .await?
                 }
                 _ => CancelState::Uncertain,
@@ -97,26 +98,10 @@ impl RuntimeCore {
         sink: &mut HubSink,
         adapter: &dyn ExecutorAdapter,
         execution_ref: &ExecutionRef,
-        heartbeat: Duration,
+        ticker: &mut Interval,
     ) -> Result<CancelState, RuntimeError> {
-        self.heartbeat_until(sink, adapter.cancel(execution_ref), heartbeat)
+        self.heartbeat_while(ticker, sink, adapter.cancel(execution_ref))
             .await
-    }
-
-    /// Drive `future` to completion, sending a heartbeat every `heartbeat` meanwhile.
-    async fn heartbeat_until<T>(
-        &self,
-        sink: &mut HubSink,
-        future: impl std::future::Future<Output = T>,
-        heartbeat: Duration,
-    ) -> Result<T, RuntimeError> {
-        tokio::pin!(future);
-        loop {
-            tokio::select! {
-                value = &mut future => return Ok(value),
-                () = tokio::time::sleep(heartbeat) => self.send_heartbeat(sink).await?,
-            }
-        }
     }
 
     pub(super) async fn send_cancelled(

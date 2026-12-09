@@ -183,26 +183,7 @@ impl RuntimeCore {
         let Some(record) = self.store.get(task_id) else {
             return;
         };
-        // Ordering guarantee: Finish reports that local handling ended; it is not a barrier
-        // for the independent Result sync (`harness-integration.md`: Result sync is
-        // independent of Progress and Finish). The cases are deliberate:
-        // - an explicit `done` only requests Result reconciliation and never authorizes Finish;
-        // - an observed exit posts Finish here, and the final Result attempt below may land
-        //   after it, with its durable intent replaying on a later poll or after a restart;
-        // - a missing/empty Result clears the Hub copy and an unreadable file is retried,
-        //   and neither blocks Finish;
-        // - a transient Result upload failure keeps its intent, so Finish still proceeds.
-        // Making Result delivery a prerequisite for Finish would be a contract change.
-        // Progress runs last on this finish path so a slow Progress write can never delay the
-        // Finish (or Result); the Hub still accepts Progress after `finished`/`cancelled`, and
-        // an unacknowledged snapshot keeps replaying from its durable intent on later polls.
-        let activity_ready = self.upload_activity(&entry, &record, &connection_id).await;
-        if record.finish_pending() && !record.finish_acked() && activity_ready {
-            self.post_finish_if_pending(task_id, &connection_id).await;
-        }
-        self.sync_result(&record, &connection_id).await;
-        self.sync_deliverables(&record, &connection_id).await;
-        self.sync_archive(&entry, &record, &connection_id).await;
+        self.reconcile_record(&entry, &record, &connection_id).await;
         let outcome = self.reconcile_progress_locked(task_id).await;
         outcome.log(task_id);
         self.release_start_if_settled(&entry, task_id);
@@ -221,14 +202,39 @@ impl RuntimeCore {
         let Some(record) = self.store.get(task_id) else {
             return;
         };
-        let activity_ready = self.upload_activity(&entry, &record, &connection_id).await;
-        if record.finish_pending() && !record.finish_acked() && activity_ready {
-            self.post_finish_if_pending(task_id, &connection_id).await;
-        }
-        self.sync_result(&record, &connection_id).await;
-        self.sync_deliverables(&record, &connection_id).await;
-        self.sync_archive(&entry, &record, &connection_id).await;
+        self.reconcile_record(&entry, &record, &connection_id).await;
         self.release_start_if_settled(&entry, task_id);
+    }
+
+    /// The ordered report sequence shared by both reconciliation paths, with the Task lock
+    /// already held.
+    async fn reconcile_record(
+        &self,
+        entry: &Arc<TaskEntry>,
+        record: &LocalTaskRecord,
+        connection_id: &str,
+    ) {
+        // Ordering guarantee: Finish reports that local handling ended; it is not a barrier
+        // for the independent Result sync (`harness-integration.md`: Result sync is
+        // independent of Progress and Finish). The cases are deliberate:
+        // - an explicit `done` only requests Result reconciliation and never authorizes Finish;
+        // - an observed exit posts Finish here, and the final Result attempt below may land
+        //   after it, with its durable intent replaying on a later poll or after a restart;
+        // - a missing/empty Result clears the Hub copy and an unreadable file is retried,
+        //   and neither blocks Finish;
+        // - a transient Result upload failure keeps its intent, so Finish still proceeds.
+        // Making Result delivery a prerequisite for Finish would be a contract change.
+        // Progress runs last on the finish path so a slow Progress write can never delay the
+        // Finish (or Result); the Hub still accepts Progress after `finished`/`cancelled`, and
+        // an unacknowledged snapshot keeps replaying from its durable intent on later polls.
+        let activity_ready = self.upload_activity(entry, record, connection_id).await;
+        if record.finish_pending() && !record.finish_acked() && activity_ready {
+            self.post_finish_if_pending(&record.task_id, connection_id)
+                .await;
+        }
+        self.sync_result(record, connection_id).await;
+        self.sync_deliverables(record, connection_id).await;
+        self.sync_archive(entry, record, connection_id).await;
     }
 
     /// Release the Harness start stamp once the final Activity/run-record upload has converged

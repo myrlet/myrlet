@@ -29,39 +29,14 @@ import type { MutableRefObject, RefObject } from "react";
 import type { HubClient } from "../api/client";
 import { HubApiError } from "../api/http";
 import type { GlobalSnapshot } from "../api/types";
+import { MAX_BACKOFF_ATTEMPT, backoffDelay } from "./backoff";
+import {
+  NEUTRAL_INTENT,
+  mergeIntent,
+  type RefreshOptions,
+} from "./refreshIntent";
 
-const RECONNECT_BASE_MS = 1_000;
-const RECONNECT_MAX_MS = 8_000;
-
-/** How much of the selected Task an invalidation can change. */
-export type SelectedRefresh = "none" | "detail" | "full";
-
-export interface RefreshOptions {
-  /** Selected Task read scope; defaults to `full` (record plus root tree). */
-  readonly selected?: SelectedRefresh;
-  /** Re-read the Security & Trust policy (manual refresh, command, reconnect). */
-  readonly settings?: boolean;
-  /**
-   * Re-read the Global Snapshot. A `full` selected read always implies this; a
-   * detail-only or settings-only invalidation does not. The flag survives merging,
-   * so a Worker/space/capability hint that arrives in the same debounce window as
-   * an Activity hint is not swallowed by the narrower selected read.
-   */
-  readonly snapshot?: boolean;
-}
-
-const SELECTED_RANK: Readonly<Record<SelectedRefresh, number>> = {
-  none: 0,
-  detail: 1,
-  full: 2,
-};
-
-/** The neutral intent when no request is pending: change nothing. */
-const NEUTRAL_INTENT: Required<RefreshOptions> = {
-  selected: "none",
-  settings: false,
-  snapshot: false,
-};
+export type { RefreshOptions, SelectedRefresh } from "./refreshIntent";
 
 /** Default an actual refresh request; a missing scope means "full". */
 function normalizeOptions(options: RefreshOptions): Required<RefreshOptions> {
@@ -80,15 +55,7 @@ function mergeOptions(
   // A missing pending intent is neutral, not a full refresh. Normalizing
   // `null` through `{}` would silently escalate every merge to `full`.
   const left = current === null ? NEUTRAL_INTENT : normalizeOptions(current);
-  const right = normalizeOptions(next);
-  return {
-    selected:
-      SELECTED_RANK[right.selected] > SELECTED_RANK[left.selected]
-        ? right.selected
-        : left.selected,
-    settings: left.settings || right.settings,
-    snapshot: left.snapshot || right.snapshot,
-  };
+  return mergeIntent(left, normalizeOptions(next));
 }
 
 /** Outcome of one Snapshot read. `stale` means a newer read already committed. */
@@ -186,11 +153,11 @@ export function useSnapshotRefresh({
         return;
       }
       setConnection("reconnecting");
-      refreshAttemptRef.current = Math.min(refreshAttemptRef.current + 1, 4);
-      const delay = Math.min(
-        RECONNECT_BASE_MS * 2 ** (refreshAttemptRef.current - 1),
-        RECONNECT_MAX_MS,
+      refreshAttemptRef.current = Math.min(
+        refreshAttemptRef.current + 1,
+        MAX_BACKOFF_ATTEMPT,
       );
+      const delay = backoffDelay(refreshAttemptRef.current);
       if (retryTimerRef.current !== null) {
         window.clearTimeout(retryTimerRef.current);
       }

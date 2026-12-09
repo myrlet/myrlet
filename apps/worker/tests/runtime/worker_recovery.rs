@@ -78,11 +78,10 @@ async fn a_lost_claim_acknowledgement_is_recovered_without_a_second_submission()
         "the lost claim is replayed on the new connection: {replay:?}"
     );
     let registered = home.worker_tasks_dir().join("task_lost/task.json");
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !registered.exists() && std::time::Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert!(registered.exists(), "the recovered Task is registered");
+    assert!(
+        support::eventually(|| registered.exists(), Duration::from_secs(5)).await,
+        "the recovered Task is registered"
+    );
 
     tokio::time::sleep(Duration::from_millis(500)).await;
     let runs = std::fs::read_to_string(&counter).unwrap_or_default();

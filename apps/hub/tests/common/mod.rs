@@ -558,6 +558,20 @@ fn find_double_newline(buffer: &[u8]) -> Option<usize> {
     buffer.windows(2).position(|pair| pair == b"\n\n")
 }
 
+/// Read frames until one names `task_id`, failing on end or timeout.
+pub async fn wait_for_task(stream: &mut SseStream, task_id: &str, timeout: Duration) -> Value {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match stream.next(remaining).await {
+            Ok(Some(event)) if event["payload"]["taskId"] == task_id => return event,
+            Ok(Some(_)) => continue,
+            Ok(None) => panic!("stream ended before an event for {task_id}"),
+            Err(outcome) => panic!("{outcome:?} before an event for {task_id}"),
+        }
+    }
+}
+
 /// Open the global SSE stream as `token` and assert it was authorized.
 pub async fn open_events(hub: &Hub, token: &str, cursor: Option<u64>) -> SseStream {
     open_events_to(hub, &hub.base, token, cursor).await

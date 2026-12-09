@@ -10,14 +10,33 @@
  */
 
 import type { HubEventEnvelope } from "../api/types";
-import type { RefreshOptions, SelectedRefresh } from "./useSnapshotRefresh";
 
-/** A hint that changes nothing the Web currently displays. */
-export const NO_REFRESH: Required<RefreshOptions> = {
+/** How much of the selected Task an invalidation can change. */
+export type SelectedRefresh = "none" | "detail" | "full";
+
+export interface RefreshOptions {
+  /** Selected Task read scope; defaults to `full` (record plus root tree). */
+  readonly selected?: SelectedRefresh;
+  /** Re-read the Security & Trust policy (manual refresh, command, reconnect). */
+  readonly settings?: boolean;
+  /**
+   * Re-read the Global Snapshot. A `full` selected read always implies this; a
+   * detail-only or settings-only invalidation does not. The flag survives merging,
+   * so a Worker/space/capability hint that arrives in the same debounce window as
+   * an Activity hint is not swallowed by the narrower selected read.
+   */
+  readonly snapshot?: boolean;
+}
+
+/** The neutral intent when no request is pending: change nothing. */
+export const NEUTRAL_INTENT: Required<RefreshOptions> = {
   selected: "none",
   settings: false,
   snapshot: false,
 };
+
+/** A hint that changes nothing the Web currently displays. */
+export const NO_REFRESH: Required<RefreshOptions> = NEUTRAL_INTENT;
 
 /** A hint that can only change Global Snapshot facts (workers, capabilities, spaces). */
 export const SNAPSHOT_ONLY: Required<RefreshOptions> = {

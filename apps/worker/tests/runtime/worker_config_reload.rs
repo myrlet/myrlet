@@ -224,11 +224,10 @@ async fn a_committed_task_keeps_its_adapter_across_a_config_reload() {
     hub.send_frame(support::wakeup_frame("task_lifecycle"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     let registered = home.worker_tasks_dir().join("task_lifecycle/task.json");
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !registered.exists() && std::time::Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert!(registered.exists(), "the Task is registered on disk");
+    assert!(
+        support::eventually(|| registered.exists(), Duration::from_secs(5)).await,
+        "the Task is registered on disk"
+    );
 
     // Reload to a configuration whose Executor `path` differs; the running Task's adapter
     // is pinned, so cancellation still reaches the original process group.
@@ -287,11 +286,10 @@ async fn a_claim_response_across_a_reload_uses_the_claimed_adapter() {
     tokio::time::sleep(Duration::from_millis(1300)).await;
     hub.release_claim();
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !old_runs.exists() && std::time::Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert!(old_runs.exists(), "the claimed adapter must start the Task");
+    assert!(
+        support::eventually(|| old_runs.exists(), Duration::from_secs(5)).await,
+        "the claimed adapter must start the Task"
+    );
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(
         !new_runs.exists(),

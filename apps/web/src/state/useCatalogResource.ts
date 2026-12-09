@@ -1,0 +1,100 @@
+/**
+ * Shared load lifecycle for a Hub catalog read.
+ *
+ * The capability list and the Space catalog both load after the session is
+ * available, ignore a response from a replaced client, drop their data when the
+ * session view is cleared, and re-read on a revision bump. Only the loaded shape
+ * and the fallback error text differ.
+ */
+
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import type { HubClient } from "../api/client";
+import { HubApiError } from "../api/http";
+
+export interface CatalogResource<T> {
+  /** The current value, or `null` before the first successful read. */
+  readonly value: T | null;
+  /** True while a read is in flight. */
+  readonly loading: boolean;
+  readonly error: string | null;
+  /** Re-read the resource; failures leave the last value in place. */
+  readonly reload: () => Promise<void>;
+}
+
+interface UseCatalogResourceOptions<T> {
+  /** The live session client, or `null` while no Hub session exists. */
+  readonly clientRef: { readonly current: HubClient | null };
+  /** Bumped whenever session view data is cleared; drops the value. */
+  readonly viewGeneration: number;
+  /** Clear the session when a read proves its credential was rejected. */
+  readonly failSession: (client: HubClient) => void;
+  /** Bumped to request a background re-read. */
+  readonly revision: number;
+  readonly load: (client: HubClient) => Promise<T>;
+  readonly errorFallback: string;
+}
+
+export function useCatalogResource<T>({
+  clientRef,
+  viewGeneration,
+  failSession,
+  revision,
+  load,
+  errorFallback,
+}: UseCatalogResourceOptions<T>): CatalogResource<T> {
+  const [value, setValue] = useState<T | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const readTokenRef = useRef(0);
+
+  const reload = useCallback(async (): Promise<void> => {
+    const client = clientRef.current;
+    if (!client) {
+      return;
+    }
+    const token = ++readTokenRef.current;
+    setLoading(true);
+    try {
+      const next = await load(client);
+      if (clientRef.current === client && readTokenRef.current === token) {
+        setValue(next);
+        setError(null);
+      }
+    } catch (readError) {
+      if (clientRef.current === client && readTokenRef.current === token) {
+        if (readError instanceof HubApiError && readError.status === 401) {
+          failSession(client);
+          return;
+        }
+        setError(
+          readError instanceof Error ? readError.message : errorFallback,
+        );
+      }
+    } finally {
+      if (readTokenRef.current === token) {
+        setLoading(false);
+      }
+    }
+  }, [clientRef, errorFallback, failSession, load]);
+
+  // A cleared session starts with no value.
+  useEffect(() => {
+    readTokenRef.current += 1;
+    setValue(null);
+    setLoading(false);
+    setError(null);
+  }, [viewGeneration]);
+
+  // A revision bump re-reads the resource; the event payload is never trusted.
+  const lastRevision = useRef(revision);
+  useEffect(() => {
+    if (lastRevision.current === revision) {
+      return;
+    }
+    lastRevision.current = revision;
+    void reload();
+  }, [reload, revision]);
+
+  return { value, loading, error, reload };
+}

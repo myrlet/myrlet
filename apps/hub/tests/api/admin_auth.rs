@@ -657,20 +657,6 @@ async fn publish_task(hub: &Hub, key: &str) -> String {
     created.1["task"]["id"].as_str().unwrap().to_string()
 }
 
-/// Read until a frame names `task_id`.
-async fn wait_for_task(stream: &mut common::SseStream, task_id: &str, timeout: Duration) {
-    let deadline = tokio::time::Instant::now() + timeout;
-    loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        match stream.next(remaining).await {
-            Ok(Some(event)) if event["payload"]["taskId"] == task_id => return,
-            Ok(Some(_)) => continue,
-            Ok(None) => panic!("the stream ended before its event"),
-            Err(outcome) => panic!("the stream ended before its event: {outcome:?}"),
-        }
-    }
-}
-
 /// Provision the shared Web login credential as an operator-chosen passphrase.
 async fn create_web_password(hub: &Hub, passphrase: &str) {
     let (reply, events) = hub

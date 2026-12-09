@@ -2,7 +2,7 @@ use serde_json::{Map, Value};
 
 use protocol as p;
 
-use super::super::file_stats::{self, replacement_counts};
+use super::super::file_stats;
 use super::super::{
     bool_field, bounded, command_event, file_change_event, file_read_event, first_string,
     first_u64, input_value, string_field, text_content, tool_call_event, u64_field, value_field,
@@ -199,7 +199,7 @@ impl ClaudeParser {
                 let counts = if is_error == Some(true) {
                     None
                 } else {
-                    file_counts(action, &edits, content.as_deref())
+                    file_stats::change_counts(action, &edits, content.as_deref())
                 };
                 let mut event = file_change_event(
                     key,
@@ -357,32 +357,6 @@ fn classify_file_tool(
         // Notebook cell edits do not expose a complete before/after text.
         _ => (p::FileAction::Modify, Vec::new(), None),
     }
-}
-
-/// Evidence-based counts for a successful file change, or `None` when evidence is partial.
-fn file_counts(
-    action: p::FileAction,
-    edits: &[(String, String)],
-    content: Option<&str>,
-) -> Option<(u64, u64)> {
-    if let Some(content) = content {
-        return match action {
-            p::FileAction::Create => file_stats::creation_counts(content),
-            p::FileAction::Delete => file_stats::deletion_counts(content),
-            _ => None,
-        };
-    }
-    if edits.is_empty() {
-        return None;
-    }
-    let mut added = 0;
-    let mut deleted = 0;
-    for (old, new) in edits {
-        let (more_added, more_deleted) = replacement_counts(old, new);
-        added += more_added;
-        deleted += more_deleted;
-    }
-    Some((added, deleted))
 }
 
 fn set_progress(event: &mut ActivityEvent, progress: String) {
