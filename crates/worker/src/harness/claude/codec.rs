@@ -4,13 +4,13 @@
 
 use serde_json::{json, Value};
 
-use super::codec::{line, text, Decoded};
-use super::state::{Command, Native, Op};
+use crate::harness::codec::{line, text, Decoded};
+use crate::harness::state::{Command, Native, Op};
 
 #[derive(Debug, Default)]
-pub struct ClaudeCodec;
+pub struct Codec;
 
-impl ClaudeCodec {
+impl Codec {
     /// Claude has no native steering or queue withdrawal; the machine never asks for them.
     pub fn encode(&mut self, _op: Op, command: &Command) -> Option<Vec<u8>> {
         match command {
@@ -51,13 +51,13 @@ impl ClaudeCodec {
 mod tests {
     use super::*;
 
-    fn decode(codec: &mut ClaudeCodec, raw: &str) -> Decoded {
+    fn decode(codec: &mut Codec, raw: &str) -> Decoded {
         codec.decode(&serde_json::from_str(raw).unwrap())
     }
 
     #[test]
     fn user_messages_are_framed_and_unsupported_commands_are_declined() {
-        let mut codec = ClaudeCodec;
+        let mut codec = Codec;
         let user: Value =
             serde_json::from_slice(&codec.encode(1, &Command::Prompt("go".into())).unwrap())
                 .unwrap();
@@ -69,7 +69,7 @@ mod tests {
 
     #[test]
     fn result_settles_and_control_traffic_is_correlated_or_declined() {
-        let mut codec = ClaudeCodec;
+        let mut codec = Codec;
         assert_eq!(
             decode(&mut codec, r#"{"type":"result","subtype":"success"}"#).events,
             vec![Native::Settled]

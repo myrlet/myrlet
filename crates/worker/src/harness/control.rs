@@ -1,6 +1,6 @@
-//! Native bidirectional Harness sessions: one driver task per execution owns the child's
-//! stdin, follows `events.jsonl` for native records, and serializes control, settlement and
-//! closing through the pure [`state::Machine`].
+//! One live driver per execution: it owns the child's stdin, follows `events.jsonl` for
+//! native records, and serializes control, settlement and closing through the pure
+//! [`state::Machine`]. The [`Harness`] value supplies every Harness-specific detail.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -14,18 +14,9 @@ use protocol::{
 use tokio::process::ChildStdin;
 use tokio::sync::{mpsc, oneshot, watch};
 
-use super::harness::HarnessKind;
-use super::runner::{ExecutionPhase, ProcessRunner};
-
-mod claude;
-mod codec;
-mod codex;
-mod driver;
-mod follow;
-mod open;
-mod pi;
-mod recent;
-pub mod state;
+use super::driver;
+use super::Harness;
+use crate::adapter::runner::{ExecutionPhase, ProcessRunner};
 
 /// Ended executions remembered to answer `noLiveExecution` rather than `controlChannelLost`.
 const ENDED_REMEMBERED: usize = 2 * protocol::MAX_SLOTS as usize;
@@ -36,7 +27,7 @@ const ANSWER_BOUND: Duration = Duration::from_millis(NATIVE_CONTROL_BOUND_MS);
 /// Everything one driver needs.
 #[derive(Debug)]
 pub struct NativeLaunch {
-    pub kind: HarnessKind,
+    pub harness: Harness,
     pub task_id: TaskId,
     pub execution_ref: ExecutionRef,
     pub stdin: ChildStdin,
@@ -64,9 +55,9 @@ pub enum Opened {
     },
 }
 
-struct ControlMsg {
-    request: TaskControlPayload,
-    reply: oneshot::Sender<ControlAnswer>,
+pub(crate) struct ControlMsg {
+    pub(crate) request: TaskControlPayload,
+    pub(crate) reply: oneshot::Sender<ControlAnswer>,
 }
 
 /// The live drivers of one adapter.
@@ -175,7 +166,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Worker-clock milliseconds.
-fn now_ms() -> i64 {
+pub(super) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| {

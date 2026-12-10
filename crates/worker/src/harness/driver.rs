@@ -11,13 +11,13 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use super::codec::Codec;
-use super::pi::PiCodec;
 use super::state::{Action, Call, Machine, Timer, Written, RESPONSE_BOUND};
-use super::{follow, now_ms, open, ControlMsg, NativeLaunch, Opened};
-use crate::adapter::harness::HarnessKind;
+use super::{follow, open};
 use crate::adapter::runner::{ExecutionPhase, ProcessRunner};
+use crate::harness::control::{now_ms, ControlMsg, NativeLaunch, Opened};
+use crate::harness::Harness;
 
-pub(super) struct Driver {
+pub(crate) struct Driver {
     pub(super) task_id: TaskId,
     pub(super) execution_ref: ExecutionRef,
     pub(super) codec: Codec,
@@ -37,13 +37,13 @@ pub(super) struct Driver {
     write_bound: Duration,
 }
 
-pub(super) async fn run(
+pub(crate) async fn run(
     launch: NativeLaunch,
     mut commands: mpsc::Receiver<ControlMsg>,
     opened: oneshot::Sender<Opened>,
 ) {
     let NativeLaunch {
-        kind,
+        harness,
         task_id,
         execution_ref,
         stdin,
@@ -55,11 +55,7 @@ pub(super) async fn run(
         task_dir,
         runner,
     } = launch;
-    let codec = match kind {
-        HarnessKind::Pi => Codec::Pi(Default::default()),
-        HarnessKind::Claude => Codec::Claude(Default::default()),
-        HarnessKind::Codex => Codec::Codex(Default::default()),
-    };
+    let codec = (harness.events.codec)();
     let mut driver = Driver {
         task_id,
         execution_ref,
@@ -68,7 +64,7 @@ pub(super) async fn run(
         lines: follow::follow(events_path, start_offset),
         phase,
         runner,
-        machine: Machine::new(kind.profile()),
+        machine: Machine::new(harness.profile),
         replies: HashMap::new(),
         timers: Vec::new(),
         next_call: 0,
@@ -78,7 +74,7 @@ pub(super) async fn run(
     };
     if let Err(failure) = open_session(
         &mut driver,
-        kind,
+        harness,
         &task_dir,
         model.as_deref(),
         startup_prompt,
@@ -100,18 +96,23 @@ pub(super) async fn run(
 /// Open the native Session and hand over the startup prompt.
 async fn open_session(
     driver: &mut Driver,
-    kind: HarnessKind,
+    harness: Harness,
     task_dir: &std::path::Path,
     model: Option<&str>,
     startup_prompt: String,
 ) -> Result<(), open::OpenFailure> {
-    match kind {
-        HarnessKind::Codex => open::codex(driver, task_dir, model).await?,
-        // The run record's Session ID and model come from Pi's `get_state` reply.
-        HarnessKind::Pi if !driver.write(&PiCodec::get_state()).await => {
-            return Err(open::OpenFailure::Undelivered)
-        }
-        _ => {}
+    match harness.launch.handshake {
+        // Codex opens its thread through the App Server handshake.
+        crate::harness::Handshake::AppServer => open::codex(driver, task_dir, model).await?,
+        crate::harness::Handshake::None => {}
+    }
+    // The run record's Session ID and model come from Pi's `get_state` reply.
+    if harness.launch.query_state
+        && !driver
+            .write(&crate::harness::pi::codec::Codec::get_state())
+            .await
+    {
+        return Err(open::OpenFailure::Undelivered);
     }
     let actions = driver.machine.start(startup_prompt);
     driver.perform(actions).await;
@@ -264,10 +265,10 @@ mod tests {
     use protocol::{ExecutionRef, TaskId};
     use tokio::sync::mpsc;
 
-    use super::super::{NativeLaunch, Opened, Registry};
-    use crate::adapter::harness::HarnessKind;
     use crate::adapter::runner::ProcessRunner;
     use crate::adapter::{SpawnSpec, StdinMode};
+    use crate::harness::control::{NativeLaunch, Opened, Registry};
+    use crate::harness::HarnessKind;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_stopped_stdout_follower_ends_the_execution() {
@@ -294,7 +295,7 @@ mod tests {
         let registry = Arc::new(Registry::default());
         // The follower cannot open its file, so no native record will ever arrive.
         let opened = registry.start(NativeLaunch {
-            kind: HarnessKind::Claude,
+            harness: HarnessKind::Claude.harness(),
             task_id,
             execution_ref: execution_ref.clone(),
             stdin: spawned.control_stdin.unwrap(),

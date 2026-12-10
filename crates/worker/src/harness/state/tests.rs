@@ -4,7 +4,7 @@ use protocol::{
 };
 
 use super::*;
-use crate::adapter::harness::HarnessKind;
+use crate::harness::HarnessKind;
 
 const NOW: i64 = 1_000_000;
 
@@ -83,11 +83,11 @@ fn ok(op: Op) -> Native {
 
 /// A started machine whose startup prompt was written (and acknowledged where native).
 fn started(kind: HarnessKind) -> Machine {
-    let mut machine = Machine::new(kind.profile());
+    let mut machine = Machine::new(kind.harness().profile);
     let actions = drive!(machine, machine.start("startup".into()));
     let (op, command) = commands(&actions)[0].clone();
     assert_eq!(command, Command::Prompt("startup".into()));
-    if kind.profile().acks_prompt {
+    if kind.harness().profile.acks_prompt {
         assert!(machine.native(ok(op), NOW).is_empty());
     }
     if kind == HarnessKind::Codex {
@@ -241,7 +241,7 @@ fn request_ids_are_fingerprinted_before_any_native_write() {
 
 #[test]
 fn a_steer_waits_for_the_codex_turn_id() {
-    let mut machine = Machine::new(HarnessKind::Codex.profile());
+    let mut machine = Machine::new(HarnessKind::Codex.harness().profile);
     let actions = drive!(machine, machine.start("startup".into()));
     let (op, _) = commands(&actions)[0].clone();
     let rejected = machine.control(1, &steer("s", "x"), NOW);

@@ -15,7 +15,6 @@ use thiserror::Error;
 use tokio::sync::mpsc::Sender;
 
 pub mod harness;
-pub mod native;
 pub mod process;
 pub mod runner;
 

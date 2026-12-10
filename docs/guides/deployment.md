@@ -213,7 +213,7 @@ docker run -d --name myrlet-worker --restart unless-stopped \
   -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge
 ```
 
-Approve the ID printed by `pair` and verify `myrlet --json list workers` shows it online. For a real Harness, make the executable and its credentials available inside the container as described in [Harness setup](harness-setup.md), and provision any repository checkout its Tasks need.
+Approve the ID printed by `pair` and verify `myrlet --json list workers` shows it online. For a real Harness, make the executable and its credentials available inside the container as described in [Harness setup](harness-setup.md), and provision any repository checkout its Tasks need. To let the Worker observe the Harness's native Session, also mount that Session root (read-only when the Harness writes it independently) and set the Executor's `sessionDir`; see [Point the Worker at native Session storage](harness-setup.md#point-the-worker-at-native-session-storage-optional).
 
 ### Readiness and health
 
