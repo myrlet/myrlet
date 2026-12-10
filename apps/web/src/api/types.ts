@@ -571,6 +571,23 @@ export interface WorkerMetricsSummary {
   freshness: MetricsFreshness;
 }
 
+/** Query bounds for `GET /v1/workers/{id}/metrics/history`. */
+export interface WorkerMetricsHistoryQuery {
+  fromMs?: number;
+  toMs?: number;
+  afterSeq?: number;
+  limit?: number;
+}
+
+/** One bounded, `sampleSeq`-ordered history page from `GET /v1/workers/{id}/metrics/history`. */
+export interface WorkerMetricsHistoryResponse {
+  workerId: WorkerId;
+  fromMs: number;
+  toMs: number;
+  samples: WorkerMetricSampleRecord[];
+  nextAfterSeq: number | null;
+}
+
 /**
  * One enrolled Worker: connectivity, approval, server-controlled tier, Hub-stored
  * display attributes, and the latest reported scheduling inventory.

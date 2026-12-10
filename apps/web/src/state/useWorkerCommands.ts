@@ -15,6 +15,8 @@ import type {
   CreateEnrollmentCodeResponse,
   RotateWorkerResponse,
   WorkerDetail,
+  WorkerMetricsHistoryQuery,
+  WorkerMetricsHistoryResponse,
   WorkerUpdateRequest,
   WorkerUpdateResponse,
 } from "../api/types";
@@ -34,6 +36,12 @@ export interface WorkerCommands {
   ) => Promise<WorkerUpdateResponse>;
   /** One Worker's detail: its stored attributes, inventory, and claimable Tasks. */
   readonly fetchWorkerDetail: (workerId: string) => Promise<WorkerDetail>;
+  /** Bounded raw resource-metric history for one Worker. */
+  readonly fetchWorkerMetricsHistory: (
+    workerId: string,
+    query?: WorkerMetricsHistoryQuery,
+    signal?: AbortSignal,
+  ) => Promise<WorkerMetricsHistoryResponse>;
   /** The current one-time enrollment code, or `null` once it is spent or expired. */
   readonly enrollmentCode: CreateEnrollmentCodeResponse | null;
   readonly issuingCode: boolean;
@@ -151,6 +159,26 @@ export function useWorkerCommands({
     [failSession, getClient],
   );
 
+  /** Read one Worker's bounded resource-metric history. */
+  const fetchWorkerMetricsHistory = useCallback(
+    async (
+      workerId: string,
+      query?: WorkerMetricsHistoryQuery,
+      signal?: AbortSignal,
+    ): Promise<WorkerMetricsHistoryResponse> => {
+      const client = getClient();
+      try {
+        return await client.getWorkerMetricsHistory(workerId, query, signal);
+      } catch (loadError) {
+        if (loadError instanceof HubApiError && loadError.status === 401) {
+          failSession(client);
+        }
+        throw loadError;
+      }
+    },
+    [failSession, getClient],
+  );
+
   return {
     createEnrollmentCode,
     rotateWorker,
@@ -158,6 +186,7 @@ export function useWorkerCommands({
     approveWorker,
     updateWorker,
     fetchWorkerDetail,
+    fetchWorkerMetricsHistory,
     enrollmentCode,
     issuingCode,
   };

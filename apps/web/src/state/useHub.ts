@@ -440,6 +440,7 @@ export function useHub() {
     approveWorker,
     updateWorker,
     fetchWorkerDetail,
+    fetchWorkerMetricsHistory,
     enrollmentCode,
     issuingCode,
   } = useWorkerCommands({
@@ -546,6 +547,7 @@ export function useHub() {
     approveWorker,
     updateWorker,
     fetchWorkerDetail,
+    fetchWorkerMetricsHistory,
     capabilities,
     spaces: spaceState.spaces,
     spacesError: spaceState.error,
