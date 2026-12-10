@@ -38,6 +38,13 @@ pub(super) async fn pump(socket: WebSocket, state: HubState) {
                 if sink.send(Message::Text(text)).await.is_err() {
                     break;
                 }
+                // Announce a delivered cancel so a test can synchronize on the frame having
+                // left the Hub, not on a guessed delay.
+                if value["kind"] == "task.cancel" {
+                    if let Some(task_id) = value["payload"]["taskId"].as_str() {
+                        let _ = state.cancel_sent.send(task_id.to_owned());
+                    }
+                }
             }
         }
     }

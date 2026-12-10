@@ -789,4 +789,118 @@ describe("useHub logout", () => {
     expect(result.current.session).toBeNull();
     expect(result.current.logoutError).toBeNull();
   });
+
+  it("issues exactly one request for overlapping sign-out calls", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    let resolveLogout: (response: Response) => void = () => undefined;
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveLogout = resolve;
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    let first: Promise<void> = Promise.resolve();
+    let second: Promise<void> = Promise.resolve();
+    await act(async () => {
+      first = result.current.logout();
+      second = result.current.logout();
+      await Promise.resolve();
+    });
+    // Both calls share one in-flight request.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveLogout(new Response(null, { status: 204 }));
+      await Promise.all([first, second]);
+    });
+    // A late, already-settled extra call is still a no-op until the guard releases.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.current.session).toBeNull();
+  });
+
+  it("exposes a pending state only while the request is outstanding", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    let resolveLogout: (response: Response) => void = () => undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveLogout = resolve;
+          }),
+      ),
+    );
+
+    let pending: Promise<void> = Promise.resolve();
+    await act(async () => {
+      pending = result.current.logout();
+      await Promise.resolve();
+    });
+    expect(result.current.logoutPending).toBe(true);
+
+    await act(async () => {
+      resolveLogout(new Response(null, { status: 503 }));
+      await pending;
+    });
+    // The failure keeps the workspace mounted and the action re-enabled for a retry.
+    expect(result.current.logoutPending).toBe(false);
+    expect(result.current.session).not.toBeNull();
+    expect(result.current.logoutError).toContain("HTTP 503");
+  });
+
+  it("leaves no stale error after a failed attempt followed by a successful retry", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    let resolveFirst: (response: Response) => void = () => undefined;
+    let resolveSecond: (response: Response) => void = () => undefined;
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    let first: Promise<void> = Promise.resolve();
+    await act(async () => {
+      first = result.current.logout();
+      await Promise.resolve();
+    });
+    // The first attempt fails and publishes a retryable error. Only the request that actually
+    // ran can set the outcome, because the in-flight guard serializes the two attempts.
+    await act(async () => {
+      resolveFirst(new Response(null, { status: 500 }));
+      await first;
+    });
+    expect(result.current.logoutError).toContain("HTTP 500");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    let second: Promise<void> = Promise.resolve();
+    await act(async () => {
+      second = result.current.logout();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      resolveSecond(new Response(null, { status: 204 }));
+      await second;
+    });
+
+    // The successful retry clears both the session and the earlier error.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current.session).toBeNull();
+    expect(result.current.logoutError).toBeNull();
+    expect(result.current.logoutPending).toBe(false);
+  });
 });

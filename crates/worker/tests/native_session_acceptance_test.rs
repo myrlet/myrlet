@@ -48,12 +48,19 @@ fn session_root(kind: HarnessKind) -> PathBuf {
     PathBuf::from(value).join(child)
 }
 
+/// One entry in a point-in-time metadata snapshot. Symlinks are recorded but never followed.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum TreeEntry {
-    File(PathBuf, u64, Option<SystemTime>),
     Dir(PathBuf),
+    Symlink(PathBuf),
+    File(PathBuf, u64, Option<SystemTime>),
 }
 
-/// A read-only snapshot of one directory tree, to prove resolution changed nothing.
+/// A sorted metadata snapshot of one directory tree, to show that resolution changed nothing.
+///
+/// This compares the tree shape and each file's length and modification time. It is a
+/// metadata comparison, not a byte-for-byte proof; the Harness owns the files and Myrlet
+/// never writes them.
 fn snapshot(root: &Path) -> Vec<TreeEntry> {
     fn walk(dir: &Path, out: &mut Vec<TreeEntry>) {
         let Ok(read_dir) = std::fs::read_dir(dir) else {
@@ -61,13 +68,19 @@ fn snapshot(root: &Path) -> Vec<TreeEntry> {
         };
         for entry in read_dir.flatten() {
             let path = entry.path();
-            let Ok(metadata) = entry.metadata() else {
+            // `file_type` never follows a symlink, so a linked directory is not descended.
+            let Ok(file_type) = entry.file_type() else {
                 continue;
             };
-            if metadata.is_dir() {
+            if file_type.is_symlink() {
+                out.push(TreeEntry::Symlink(path));
+            } else if file_type.is_dir() {
                 out.push(TreeEntry::Dir(path.clone()));
                 walk(&path, out);
             } else {
+                let Ok(metadata) = entry.metadata() else {
+                    continue;
+                };
                 out.push(TreeEntry::File(
                     path,
                     metadata.len(),
@@ -78,17 +91,8 @@ fn snapshot(root: &Path) -> Vec<TreeEntry> {
     }
     let mut out = Vec::new();
     walk(root, &mut out);
+    out.sort();
     out
-}
-
-fn same_tree(before: &[TreeEntry], after: &[TreeEntry]) -> bool {
-    fn key(entry: &TreeEntry) -> (&Path, u64, Option<SystemTime>) {
-        match entry {
-            TreeEntry::File(path, len, modified) => (path, *len, *modified),
-            TreeEntry::Dir(path) => (path, u64::MAX, None),
-        }
-    }
-    before.len() == after.len() && before.iter().zip(after).all(|(l, r)| key(l) == key(r))
 }
 
 /// The native Session ID the Activity parser observed in the Harness stdout.
@@ -155,22 +159,22 @@ async fn accept(kind: HarnessKind, name: &str) {
     });
     eprintln!(
         "[{name}] resolved {} (openable for reading)",
-        resolved.path.display()
+        resolved.display()
     );
-    assert_eq!(resolved.session_id, session_id);
-    assert!(
-        resolved.path.is_file(),
-        "[{name}] the resolved path is a file"
-    );
-    assert!(
-        same_tree(&before, &after),
-        "[{name}] resolution must not modify any native file"
+    assert!(resolved.is_file(), "[{name}] the resolved path is a file");
+    assert_eq!(
+        before, after,
+        "[{name}] resolution must not change the Session tree metadata"
     );
 
     // Resolving again is idempotent and still read-only.
     let again = native_session::resolve(kind, &root, Some(&session_id), &task_dir).unwrap();
-    assert_eq!(again.path, resolved.path);
-    assert!(same_tree(&before, &snapshot(&root)));
+    assert_eq!(again, resolved);
+    assert_eq!(
+        before,
+        snapshot(&root),
+        "[{name}] a second resolution must not change the tree metadata"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -189,4 +193,38 @@ async fn claude() {
 #[ignore = "spends model tokens; requires an isolated native store in the environment"]
 async fn codex() {
     accept(HarnessKind::Codex, "codex").await;
+}
+
+/// Resolve a pre-existing Session through the mounted root, without launching a Harness.
+///
+/// Used for the Docker container-recreation check: the same operator-provided directory is
+/// mounted into a fresh Worker container, and this resolves the same Session ID. It reads no
+/// record and modifies nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "container acceptance only; requires MYRLET_SESSION_* variables"]
+async fn resolve_existing() {
+    // This test is container-only; skip it in a plain `--ignored` run that does not name it.
+    let Ok(kind_name) = std::env::var("MYRLET_SESSION_KIND") else {
+        return;
+    };
+    let kind = match kind_name.as_str() {
+        "pi" => HarnessKind::Pi,
+        "claude" => HarnessKind::Claude,
+        "codex" => HarnessKind::Codex,
+        other => panic!("MYRLET_SESSION_KIND must be pi, claude or codex: {other:?}"),
+    };
+    let root = PathBuf::from(std::env::var("MYRLET_SESSION_ROOT").expect("root"));
+    let task_dir = PathBuf::from(std::env::var("MYRLET_SESSION_TASK_DIR").expect("task dir"));
+    let session_id = std::env::var("MYRLET_SESSION_ID").expect("session id");
+
+    let resolved = native_session::resolve(kind, &root, Some(&session_id), &task_dir)
+        .unwrap_or_else(|error| panic!("resolve {kind:?}: {error:?}"));
+    assert!(
+        resolved.is_file(),
+        "the resolved Session is a readable file"
+    );
+    eprintln!(
+        "[evidence] container resolve {kind:?}: {}",
+        resolved.display()
+    );
 }

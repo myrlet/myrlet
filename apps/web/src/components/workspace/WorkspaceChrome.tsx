@@ -30,6 +30,8 @@ export interface WorkspaceChromeProps {
   readonly theme: Theme;
   readonly onChangeTheme: (theme: Theme) => void;
   readonly onDisconnect: () => void;
+  /** A logout request is outstanding; the sign-out action stays disabled. */
+  readonly disconnectPending?: boolean;
   readonly onOpenShortcuts: () => void;
   readonly onOpenCapabilities: () => void;
   readonly onOpenAdminAccess: () => void;
@@ -78,6 +80,7 @@ export function WorkspaceChrome({
   theme,
   onChangeTheme,
   onDisconnect,
+  disconnectPending,
   onOpenShortcuts,
   onOpenCapabilities,
   onOpenAdminAccess,
@@ -162,6 +165,7 @@ export function WorkspaceChrome({
           theme={theme}
           onChangeTheme={onChangeTheme}
           onDisconnect={onDisconnect}
+          disconnectPending={disconnectPending}
           onOpenShortcuts={onOpenShortcuts}
           onOpenCapabilities={onOpenCapabilities}
           onOpenAdminAccess={onOpenAdminAccess}

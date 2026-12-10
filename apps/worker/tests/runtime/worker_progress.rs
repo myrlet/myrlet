@@ -863,7 +863,7 @@ async fn an_invalid_file_is_logged_by_the_fallback_poll_without_its_content() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cancel_keeps_heartbeating_while_a_progress_sync_holds_the_reconcile_lock() {
     let gate = Arc::new(tokio::sync::Notify::new());
-    let mut hub = support::start_with_progress_gate(Arc::clone(&gate)).await;
+    let mut hub = support::start_with_progress_gate_once(Arc::clone(&gate)).await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
@@ -873,11 +873,12 @@ async fn a_cancel_keeps_heartbeating_while_a_progress_sync_holds_the_reconcile_l
 
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    // Heartbeat every 100 ms with a short lease: a paused heartbeat expires the lease.
+    // Heartbeat every 100 ms with a 1 s lease: a paused heartbeat would expire the lease.
+    let lease = Duration::from_millis(1_000);
     hub.send_frame(support::welcome_frame_with(
         support::CONNECTION_ID,
         100,
-        1_000,
+        u64::try_from(lease.as_millis()).expect("lease ms"),
     ));
     hub.send_frame(support::wakeup_frame("task_one"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
@@ -896,18 +897,48 @@ async fn a_cancel_keeps_heartbeating_while_a_progress_sync_holds_the_reconcile_l
     let pending = tokio::task::spawn_blocking(move || sync(&sync_home, "task_one"));
     assert!(matches!(hub.next_report().await, Report::Progress { .. }));
 
-    // The cancel now waits for that lock; the heartbeat must continue meanwhile. The
-    // session loop is inside the cancel handler, so only the shared heartbeat helper can
-    // send. Require two heartbeats (at least one after any frame the outer loop had already
-    // queued) and reject an early answer while the lock is still held.
+    // Wait for the cancel frame to leave the Hub, then hold the lock beyond the lease while
+    // observing heartbeats. This does not prove the Worker entered the cancel handler; it
+    // proves that, after the cancel was in flight and no answer arrived, the Worker kept
+    // stamping fresh heartbeats across the whole lease. Frames stamped before delivery are
+    // ignored below, so queued pre-cancel frames cannot satisfy the assertion.
     hub.send_frame(hub.cancel_frame("task_one"));
-    for _ in 0..2 {
-        let frame = hub.next_frame_within(Duration::from_secs(2)).await;
+    hub.await_cancel_sent("task_one").await;
+    // A heartbeat stamped after this instant was produced after the cancel frame left the Hub.
+    // It is fresh relative to the cancel, not a frame that was already queued before it.
+    let cancel_delivered_ms = protocol::now_ms();
+    let held_since = Instant::now();
+    let held = Duration::from_millis(1_300);
+    // Count only heartbeats stamped *after* delivery. Frames stamped earlier may have been
+    // queued by the outer loop; they do not prove the cancel path is alive. Requiring fresh
+    // heartbeats to span the full lease proves the cancel path keeps the session alive, not
+    // merely that one frame happened to arrive.
+    let mut fresh = 0usize;
+    let mut fresh_span_ms = 0i64;
+    while held_since.elapsed() < held {
+        // Each heartbeat must arrive well within the lease; a stall fails the read.
+        let frame = hub.next_frame_within(Duration::from_secs(1)).await;
         assert_eq!(
             frame["kind"], "worker.heartbeat",
             "the cancel must not answer while the reconcile lock is held: {frame}"
         );
+        if let Some(ms) = frame["sentAtMs"]
+            .as_i64()
+            .filter(|ms| *ms >= cancel_delivered_ms)
+        {
+            fresh += 1;
+            fresh_span_ms = fresh_span_ms.max(ms - cancel_delivered_ms);
+        }
     }
+    assert!(
+        fresh >= 5,
+        "the lease must outlive its TTL while the lock is held, saw only {fresh} fresh heartbeats"
+    );
+    assert!(
+        fresh_span_ms >= i64::try_from(lease.as_millis()).expect("lease ms"),
+        "fresh heartbeats must keep arriving across the whole {lease:?} lease after the \
+         cancel was delivered; last fresh heartbeat was {fresh_span_ms} ms after delivery"
+    );
 
     // Release the acknowledgement; the sync completes and the cancel answers.
     gate.notify_one();

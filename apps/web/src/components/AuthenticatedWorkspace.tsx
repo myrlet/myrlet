@@ -395,6 +395,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         theme={theme}
         onChangeTheme={onChangeTheme}
         onDisconnect={() => void hub.logout()}
+        disconnectPending={hub.logoutPending}
         onOpenShortcuts={openShortcuts}
         onOpenCapabilities={() => setCapabilitiesOpen(true)}
         onOpenAdminAccess={() => setAdminAccessOpen(true)}
@@ -435,6 +436,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             type="button"
             className="button button-sm"
             onClick={() => void hub.logout()}
+            disabled={hub.logoutPending}
           >
             Retry sign-out
           </button>

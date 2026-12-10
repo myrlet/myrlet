@@ -1,0 +1,293 @@
+//! Pi `--mode rpc` parser coverage: the retained capture, message roles, reasoning blocks,
+//! protocol records, and tool completion-only observations. The final-turn outcome lives in
+//! `pi_outcome`.
+
+use protocol as p;
+use serde_json::json;
+
+use super::support::{events, parse, summaries, usage, PI};
+
+#[test]
+fn pi_stream_reconciles_tool_representations_and_counts_completed_edits() {
+    let (projected, facts) = parse(execution::HarnessKind::Pi, PI);
+    let events = events(projected.clone());
+
+    // Session, agent and turn boundaries.
+    for scope in [
+        p::LifecycleScope::Session,
+        p::LifecycleScope::Agent,
+        p::LifecycleScope::Turn,
+    ] {
+        assert!(events.iter().any(|event| matches!(
+            event.data,
+            p::ActivityData::Lifecycle(ref data) if data.scope == scope
+        )));
+    }
+
+    // Bash runs in both turns; the assistant tool block, `tool_execution_*` and the
+    // `toolResult` message all collapse onto one row per call.
+    for command in ["echo hi", "echo bye"] {
+        let runs: Vec<_> = events
+            .iter()
+            .filter(|event| {
+                matches!(&event.data, p::ActivityData::Command(data) if data.command == command)
+            })
+            .collect();
+        assert!(!runs.is_empty(), "{command}");
+        let key = runs[0].key.clone();
+        assert!(runs.iter().all(|event| event.key == key), "{command}");
+        assert!(runs.iter().any(|event| matches!(
+            &event.data,
+            p::ActivityData::Command(data)
+                if data.status == p::ActivityStatus::Completed
+                    && data.is_error == Some(false)
+                    && data.duration_ms.is_some()
+        )));
+    }
+
+    // The native text delta stream coalesces into one completed assistant message per turn.
+    let completed_assistant: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match &event.data {
+            p::ActivityData::Message(data)
+                if data.role == p::MessageRole::Assistant
+                    && data.status == p::ActivityStatus::Completed =>
+            {
+                Some(data.text.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        completed_assistant.contains(&"DONE"),
+        "{completed_assistant:?}"
+    );
+    assert!(
+        completed_assistant.contains(&"BYE"),
+        "{completed_assistant:?}"
+    );
+
+    // The echoed startup prompt is excluded; later user input is projected once.
+    let user_text: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match &event.data {
+            p::ActivityData::Message(data) if data.role == p::MessageRole::User => {
+                Some(data.text.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        user_text,
+        vec!["Now run `echo bye` with bash and reply BYE."],
+        "startup prompt excluded, later input kept"
+    );
+
+    // A `toolResult` message is a tool completion, never a user message or an unknown.
+    assert!(!events.iter().any(|event| matches!(
+        &event.data,
+        p::ActivityData::Unknown(_) if event.source_type.as_deref() == Some("message")
+    )));
+    assert!(
+        !events.iter().any(|event| matches!(
+            &event.data,
+            p::ActivityData::Unknown(_) if matches!(
+                event.source_type.as_deref(),
+                Some("response") | Some("queue_update") | Some("extension_ui_request")
+            )
+        )),
+        "protocol records are not Activity"
+    );
+
+    // The Summary is the latest assistant message, across turns.
+    assert_eq!(summaries(&projected), vec!["BYE"]);
+    assert_eq!(facts.model.as_deref(), Some("group/deepseek"));
+    // The session id comes from the `get_state` reply.
+    assert_eq!(
+        facts.session_id.as_deref(),
+        Some("01a24fcf-8abe-735a-99b6-64a53747ad2e")
+    );
+    // Sum of per-message usage across both turns (cacheRead 1536 + 1536 + 1536).
+    assert_eq!(
+        facts.usage,
+        usage(Some(1744), Some(82), Some(4608), Some(0), None)
+    );
+}
+
+#[test]
+fn pi_message_roles_follow_the_native_role_and_the_startup_prompt_is_excluded() {
+    // Synthetic Pi-shaped JSONL: the echoed startup prompt (excluded), a streamed assistant
+    // reply with text deltas, a later genuine user turn, a system snapshot, and end-only
+    // messages that supply the Summary.
+    let stream = [
+        json!({"type": "session", "version": 3, "id": "s-role", "cwd": "/work"}),
+        json!({"type": "agent_start"}),
+        json!({"type": "turn_start"}),
+        json!({"type": "message_start", "message": {"role": "user"}}),
+        json!({"type": "message_update", "message": {"role": "user", "content": [{"type": "text", "text": "Please update notes.txt."}]}}),
+        json!({"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "Please update notes.txt."}]}}),
+        json!({"type": "message_start", "message": {"role": "assistant"}}),
+        json!({"type": "message_update", "message": {"role": "assistant"}, "assistantMessageEvent": {"type": "text_start", "contentIndex": 0}}),
+        json!({"type": "message_update", "message": {"role": "assistant"}, "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "Drafting "}}),
+        json!({"type": "message_update", "message": {"role": "assistant"}, "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "the change."}}),
+        json!({"type": "message_update", "message": {"role": "assistant"}, "assistantMessageEvent": {"type": "text_end", "contentIndex": 0, "content": "Drafting the change."}}),
+        json!({"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "Drafting the change."}], "model": "pi-synthetic-model", "usage": {"input": 10, "output": 4, "cacheRead": 0, "cacheWrite": 0}}}),
+        json!({"type": "turn_end"}),
+        json!({"type": "turn_start"}),
+        json!({"type": "message_start", "message": {"role": "user"}}),
+        json!({"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "Follow-up question."}]}}),
+        json!({"type": "message_end", "message": {"role": "system", "content": [{"type": "text", "text": "Context loaded."}]}}),
+        json!({"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "All done."}], "model": "pi-synthetic-model"}}),
+        json!({"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "Thanks."}]}}),
+        json!({"type": "turn_end"}),
+        json!({"type": "agent_end", "messages": []}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (projected, _) = parse(execution::HarnessKind::Pi, &stream);
+    let events = events(projected.clone());
+
+    let roles = |text: &str| {
+        events
+            .iter()
+            .filter_map(|event| match &event.data {
+                p::ActivityData::Message(data) if data.text == text => Some(data.role),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // The first user message (the startup prompt) is not an Activity item at all.
+    assert!(
+        !events.iter().any(|event| matches!(
+            &event.data,
+            p::ActivityData::Message(data) if data.text.contains("Please update")
+        )),
+        "the echoed startup prompt is excluded"
+    );
+
+    // Native text deltas and the final snapshot reuse one key; the running delta and the
+    // completed snapshot both carry the assistant role. The tailer keeps one row per key.
+    assert_eq!(
+        roles("Drafting "),
+        vec![p::MessageRole::Assistant],
+        "a streamed assistant delta"
+    );
+    let final_message_text: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            matches!(&event.data, p::ActivityData::Message(data) if data.text == "Drafting the change.")
+        })
+        .collect();
+    assert!(!final_message_text.is_empty());
+    assert_eq!(
+        final_message_text.last().unwrap().status,
+        Some(p::ActivityStatus::Completed),
+        "the final snapshot supersedes the delta on the same item"
+    );
+    assert!(
+        final_message_text
+            .iter()
+            .all(|event| event.key == final_message_text[0].key),
+        "every observation of one block shares a key"
+    );
+
+    // Later genuine user input and the system role keep their native role.
+    assert_eq!(roles("Context loaded."), vec![p::MessageRole::System]);
+    assert_eq!(roles("Follow-up question."), vec![p::MessageRole::User]);
+    assert_eq!(roles("All done."), vec![p::MessageRole::Assistant]);
+    assert_eq!(roles("Thanks."), vec![p::MessageRole::User]);
+
+    // Only the latest assistant text is eligible as the Deliverable Summary.
+    assert_eq!(summaries(&projected), vec!["All done."]);
+}
+
+#[test]
+fn pi_thinking_without_a_designated_summary_projects_no_display_text() {
+    let stream = [
+        json!({"type":"message_start","message":{"role":"assistant","content":[]}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","contentIndex":0,"delta":"secret raw reasoning"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"thinking_end","contentIndex":0,"content":"secret raw reasoning"}}),
+        json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"secret raw reasoning"}],"stopReason":"stop"}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (projected, _) = parse(execution::HarnessKind::Pi, &stream);
+    let reasoning: Vec<_> = events(projected)
+        .into_iter()
+        .filter(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
+        .collect();
+    assert!(!reasoning.is_empty(), "the emitted block is visible");
+    for event in &reasoning {
+        match &event.data {
+            p::ActivityData::Reasoning(data) => {
+                assert_eq!(data.text, None);
+                assert_eq!(data.display_summary, None);
+            }
+            _ => unreachable!(),
+        }
+        let serialized = serde_json::to_string(&event.data).unwrap();
+        assert!(!serialized.contains("secret raw reasoning"), "{serialized}");
+    }
+}
+
+#[test]
+fn pi_completion_only_observation_is_still_visible_with_its_specialized_kind() {
+    let stream = [
+        json!({"type":"tool_execution_end","toolCallId":"b1","toolName":"bash",
+               "args":{"command":"echo hi"},
+               "result":{"content":[{"type":"text","text":"hi"}]},
+               "isError":false,"durationMs":15}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (projected, _) = parse(execution::HarnessKind::Pi, &stream);
+    let events = events(projected);
+    let command = events
+        .iter()
+        .find(|event| matches!(event.data, p::ActivityData::Command(_)))
+        .expect("a completion-only bash call is visible");
+    assert!(matches!(
+        &command.data,
+        p::ActivityData::Command(data)
+            if data.status == p::ActivityStatus::Completed
+                && data.command == "echo hi"
+                && data.output.as_deref() == Some("hi")
+                && data.duration_ms == Some(15)
+    ));
+}
+
+#[test]
+fn pi_protocol_records_supply_facts_but_never_become_activity() {
+    let stream = [
+        json!({"type": "response", "id": "p1", "command": "prompt", "success": true,
+               "data": {"disposition": "started"}}),
+        json!({"type": "queue_update", "steering": [], "followUp": ["more"]}),
+        json!({"type": "extension_ui_request", "id": "u1", "method": "select"}),
+        json!({"type": "response", "id": "p2", "command": "get_state", "success": true,
+               "data": {"model": {"id": "group/deepseek"}, "sessionId": "session-42"}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (projected, facts) = parse(execution::HarnessKind::Pi, &stream);
+    let events = events(projected);
+    super::shared::assert_no_control_activity(&events);
+    assert_eq!(
+        facts.session_id.as_deref(),
+        Some("session-42"),
+        "a get_state reply supplies the session id"
+    );
+    assert_eq!(facts.model.as_deref(), Some("group/deepseek"));
+    // Opening the session is a lifecycle item, not a fabricated tool/message.
+    assert!(events
+        .iter()
+        .all(|event| matches!(event.data, p::ActivityData::Lifecycle(_))));
+}
