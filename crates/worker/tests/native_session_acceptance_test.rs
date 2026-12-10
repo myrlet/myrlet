@@ -159,13 +159,9 @@ async fn accept(kind: HarnessKind, name: &str) {
     });
     eprintln!(
         "[{name}] resolved {} (openable for reading)",
-        resolved.path.display()
+        resolved.display()
     );
-    assert_eq!(resolved.session_id, session_id);
-    assert!(
-        resolved.path.is_file(),
-        "[{name}] the resolved path is a file"
-    );
+    assert!(resolved.is_file(), "[{name}] the resolved path is a file");
     assert_eq!(
         before, after,
         "[{name}] resolution must not change the Session tree metadata"
@@ -173,7 +169,7 @@ async fn accept(kind: HarnessKind, name: &str) {
 
     // Resolving again is idempotent and still read-only.
     let again = native_session::resolve(kind, &root, Some(&session_id), &task_dir).unwrap();
-    assert_eq!(again.path, resolved.path);
+    assert_eq!(again, resolved);
     assert_eq!(
         before,
         snapshot(&root),
@@ -223,13 +219,12 @@ async fn resolve_existing() {
 
     let resolved = native_session::resolve(kind, &root, Some(&session_id), &task_dir)
         .unwrap_or_else(|error| panic!("resolve {kind:?}: {error:?}"));
-    assert_eq!(resolved.session_id, session_id);
     assert!(
-        resolved.path.is_file(),
+        resolved.is_file(),
         "the resolved Session is a readable file"
     );
     eprintln!(
         "[evidence] container resolve {kind:?}: {}",
-        resolved.path.display()
+        resolved.display()
     );
 }
