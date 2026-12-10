@@ -261,9 +261,10 @@ describe("protocol fixtures match the Web wire interfaces", () => {
     expect(Object.keys(ACTIVITY_KINDS)).toHaveLength(11);
   });
 
-  it("SnapshotTaskSummary has no lifecycle stamp the Snapshot does not carry", () => {
+  it("SnapshotTaskSummary exposes the archive stamp but not the detail-only terminal stamp", () => {
     expect(keysOf(snapshotTaskSummary)).toEqual([
       "activityCount",
+      "archivedAtMs",
       "blockedBy",
       "cancelState",
       "claimedWorkerId",
@@ -284,8 +285,12 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "title",
       "updatedAtMs",
     ]);
+    expect(snapshotTaskSummary).toHaveProperty("archivedAtMs");
+    expect(
+      snapshotTaskSummary.archivedAtMs === null ||
+        typeof snapshotTaskSummary.archivedAtMs === "number",
+    ).toBe(true);
     expect(snapshotTaskSummary).not.toHaveProperty("terminalAtMs");
-    expect(snapshotTaskSummary).not.toHaveProperty("archivedAtMs");
   });
 
   it("GlobalSnapshot carries the worker and bounded Task read models", () => {

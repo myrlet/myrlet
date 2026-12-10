@@ -12,6 +12,7 @@
   "createdAtMs": 1764000000000,
   "updatedAtMs": 1764000300000,
   "finishedAtMs": null,
+  "archivedAtMs": null,
   "claimedWorkerId": "wkr_A1B2C3D4E5F6",
   "slotId": "slot-1",
   "executorKind": "claude",

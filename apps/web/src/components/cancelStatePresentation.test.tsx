@@ -39,6 +39,7 @@ function summary(
     createdAtMs: CREATED_MS,
     updatedAtMs: CREATED_MS,
     finishedAtMs: null,
+    archivedAtMs: null,
     claimedWorkerId: null,
     slotId: null,
     executorKind: null,

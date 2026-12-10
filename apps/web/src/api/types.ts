@@ -432,6 +432,8 @@ export interface SnapshotTaskSummary {
   createdAtMs: number;
   updatedAtMs: number;
   finishedAtMs: number | null;
+  /** The Hub's once-written archival stamp; `null` before the maintenance sweep archives it. */
+  archivedAtMs: number | null;
   /** Claim summary; absent until a Worker claims the Task. */
   claimedWorkerId: WorkerId | null;
   slotId: SlotId | null;

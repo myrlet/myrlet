@@ -2,7 +2,7 @@
 
 use rusqlite::Connection;
 
-use protocol::{TaskCursor, TaskListQuery};
+use protocol::{TaskArchiveFilter, TaskCursor, TaskListQuery};
 
 use crate::error::StoreError;
 use crate::task_row::{task_row, TaskRow, TASK_COLUMNS};
@@ -14,6 +14,7 @@ use crate::task_row::{task_row, TaskRow, TASK_COLUMNS};
 /// query applies the cursor.
 struct TaskFilter {
     predicates: Vec<(&'static str, rusqlite::types::Value)>,
+    archived: TaskArchiveFilter,
     cursor: Option<TaskCursor>,
 }
 
@@ -52,16 +53,29 @@ impl TaskFilter {
         }
         Self {
             predicates,
+            archived: query.archived,
             cursor: query.cursor.as_deref().and_then(TaskCursor::decode),
+        }
+    }
+
+    /// The archive predicate; the default `include` adds none.
+    fn archive_clause(&self) -> Option<&'static str> {
+        match self.archived {
+            TaskArchiveFilter::Include => None,
+            TaskArchiveFilter::Exclude => Some("t.archived_at_ms IS NULL"),
+            TaskArchiveFilter::Only => Some("t.archived_at_ms IS NOT NULL"),
         }
     }
 
     /// The user-filter `WHERE` clause; `""` when nothing filters.
     fn filter_clause(&self) -> String {
-        if self.predicates.is_empty() {
+        let mut clauses: Vec<&str> = self.predicates.iter().map(|(clause, _)| *clause).collect();
+        if let Some(clause) = self.archive_clause() {
+            clauses.push(clause);
+        }
+        if clauses.is_empty() {
             String::new()
         } else {
-            let clauses: Vec<&str> = self.predicates.iter().map(|(clause, _)| *clause).collect();
             format!(" WHERE {}", clauses.join(" AND "))
         }
     }
@@ -73,6 +87,9 @@ impl TaskFilter {
     /// The list-query `WHERE` clause: the user filters **and** the cursor continuation.
     fn page_clause(&self) -> String {
         let mut clauses: Vec<&str> = self.predicates.iter().map(|(clause, _)| *clause).collect();
+        if let Some(clause) = self.archive_clause() {
+            clauses.push(clause);
+        }
         if self.cursor.is_some() {
             clauses.push(Self::CURSOR_CLAUSE);
         }

@@ -56,6 +56,7 @@ export function makeSnapshot(
     createdAtMs: 1,
     updatedAtMs: 1,
     finishedAtMs: null,
+    archivedAtMs: null,
     claimedWorkerId: null,
     slotId: null,
     executorKind: null,

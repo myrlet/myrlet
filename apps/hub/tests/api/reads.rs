@@ -159,6 +159,100 @@ async fn task_list_filters_paginates_and_validates_input() {
     );
 }
 
+#[tokio::test]
+async fn task_list_archive_filter_selects_rows_and_agrees_with_total_tasks() {
+    let hub = start().await;
+    let (worker_id, _credential) = hub.pair().await;
+    let worker = WorkerId::new(&worker_id);
+    let inventory: protocol::WorkerInventory = serde_json::from_value(json!({
+        "slots": 1,
+        "capabilities": [],
+        "executors": [{ "kind": "claude", "models": [] }],
+    }))
+    .unwrap();
+    hub.store()
+        .record_inventory(worker.clone(), inventory, 1)
+        .await
+        .unwrap();
+    hub.store().approve_worker(worker.clone(), 1).await.unwrap();
+
+    let active_body = json!({ "title": "active", "prompt": "p" }).to_string();
+    let active = hub
+        .post_admin("/v1/tasks", Some("active"), Some(&active_body))
+        .await;
+    assert_eq!(active.0, 201, "{}", active.1);
+    let active_id = active.1["task"]["id"].as_str().unwrap().to_string();
+    let terminal_body = json!({ "title": "terminal", "prompt": "p" }).to_string();
+    let terminal = hub
+        .post_admin("/v1/tasks", Some("terminal"), Some(&terminal_body))
+        .await;
+    assert_eq!(terminal.0, 201, "{}", terminal.1);
+    let terminal_id = terminal.1["task"]["id"].as_str().unwrap().to_string();
+
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let claim: protocol::ClaimTaskRequest = serde_json::from_value(json!({
+        "taskId": terminal_id,
+        "slotId": "slot-1",
+    }))
+    .unwrap();
+    hub.store()
+        .claim_task(worker.clone(), claim, now_ms)
+        .await
+        .unwrap();
+    hub.store()
+        .record_finish(
+            worker,
+            protocol::TaskId::new(&terminal_id),
+            protocol::FinishReportRequest {},
+            now_ms,
+        )
+        .await
+        .unwrap();
+    let archived_at_ms = now_ms + protocol::TASK_ARCHIVE_AFTER_TERMINAL_MS;
+    let sweep = hub
+        .store()
+        .prune_retained(
+            1_000,
+            0,
+            0,
+            std::path::PathBuf::from("/nonexistent-myrlet-artifacts"),
+            0,
+            archived_at_ms,
+        )
+        .await
+        .unwrap();
+    assert_eq!(sweep.archived_tasks, 1);
+
+    let only = hub.get_admin("/v1/tasks?archived=only").await;
+    assert_eq!(only.0, 200, "{}", only.1);
+    assert_eq!(only.1["totalTasks"], 1);
+    assert_eq!(only.1["tasks"][0]["id"], terminal_id);
+    assert_eq!(only.1["tasks"][0]["archivedAtMs"], json!(archived_at_ms));
+
+    let exclude = hub.get_admin("/v1/tasks?archived=exclude").await;
+    assert_eq!(exclude.0, 200, "{}", exclude.1);
+    assert_eq!(exclude.1["totalTasks"], 1);
+    assert_eq!(exclude.1["tasks"][0]["id"], active_id);
+    assert!(exclude.1["tasks"][0]["archivedAtMs"].is_null());
+
+    let include = hub.get_admin("/v1/tasks?archived=include").await;
+    assert_eq!(include.0, 200, "{}", include.1);
+    assert_eq!(include.1["totalTasks"], 2);
+
+    for path in [
+        "/v1/tasks?archived=bogus",
+        "/v1/tasks?archived=only&archived=include",
+    ] {
+        let bad = hub.get_admin(path).await;
+        assert_eq!(bad.0, 400, "{path}: {}", bad.1);
+        assert_eq!(bad.1["error"], "InvalidInput", "{path}: {}", bad.1);
+        assert_eq!(bad.1["param"], "archived", "{path}: {}", bad.1);
+    }
+}
+
 /// Percent-encode a cursor for use in a query string.
 fn url_escape(raw: &str) -> String {
     raw.bytes()
