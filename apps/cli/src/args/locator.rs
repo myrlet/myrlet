@@ -84,6 +84,20 @@ pub(super) fn take_target(scanner: &mut Scanner, missing: &str) -> Result<String
     scanner.take_token().ok_or_else(|| usage(missing))
 }
 
+/// A typed command/target pair that does not exist.
+pub(super) fn unsupported(command: &str, target: &str, accepted: &str) -> CliError {
+    usage(format!(
+        "`{command}` does not accept a {target} target; expected {accepted}"
+    ))
+}
+
+/// Build the error for a Hub-local Root operation that omitted `--local`.
+pub(super) fn require_local(command: &str) -> CliError {
+    usage(format!(
+        "{command} is a Hub-local Root operation and requires --local; run it on the Hub host as the OS administrator"
+    ))
+}
+
 /// Validate a canonical Worker ID (``wkr_`` + 12 Crockford Base32 characters).
 pub(super) fn worker_id(raw: &str) -> Result<String, CliError> {
     let id = protocol::WorkerId::new(raw);

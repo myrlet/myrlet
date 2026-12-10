@@ -3,6 +3,29 @@
 #[cfg(not(unix))]
 compile_error!("Myrlet V1 is Unix-only");
 
+/// Generates the two associated token methods from one variant-to-literal list, so a closed
+/// enum names each token exactly once.
+macro_rules! wire_tokens {
+    ($name:ident { $($variant:ident => $token:literal,)* }) => {
+        impl $name {
+            /// Canonical wire token.
+            pub fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $token,)*
+                }
+            }
+
+            /// Parse the canonical wire token; anything else is refused.
+            pub fn parse(raw: &str) -> Option<Self> {
+                match raw {
+                    $($token => Some(Self::$variant),)*
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
 mod activity;
 mod admin;
 mod api;

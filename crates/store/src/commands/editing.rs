@@ -6,17 +6,15 @@ use protocol::{
     PendingTaskUpdate, SubmitTaskResponse, TaskDefinition, TaskId, TaskRecord, TaskStatus,
 };
 
-use super::{created_event, queue_event};
+use super::{created_event, insert_new_task, queue_event, task_status_events};
 use crate::access::{authenticated_coordinator, CoordinationCredential};
 use crate::capability::validate_required_capabilities as validate_capabilities;
 use crate::error::StoreError;
-use crate::events::insert_event;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
 use crate::tasks::{
-    build_record, generate_task_id, insert_task, place_new_task, recompute_readiness,
-    require_authority, validate_definition, validate_draft_definition, validate_source_task,
-    NewTask, EVENT_TASK_UPDATED,
+    build_record, recompute_readiness, require_authority, validate_definition,
+    validate_draft_definition,
 };
 use crate::TaskMutation;
 
@@ -46,29 +44,14 @@ pub fn create_task(
         let response: SubmitTaskResponse = serde_json::from_str(&hit.response_json)?;
         return Ok((response.task, Vec::new(), true));
     }
-    let id = generate_task_id();
-    validate_source_task(&tx, def)?;
-    validate_capabilities(&tx, def)?;
-    crate::space::require_space(&tx, def)?;
-    let (root_task_id, depth) = place_new_task(&tx, def, &id, owner_worker_id)?;
-    insert_task(
-        &tx,
-        &NewTask {
-            id: &id,
-            root_task_id: &root_task_id,
-            depth,
-            owner_worker_id,
-        },
-        def,
-        now_ms,
-    )?;
+    let row = insert_new_task(&tx, def, owner_worker_id, TaskStatus::Held, now_ms)?;
     // Submission itself authorizes execution: the new rows decide `held` vs `queued`.
-    let row = recompute_readiness(&tx, &load_task(&tx, &id)?, now_ms)?;
+    let row = recompute_readiness(&tx, &row, now_ms)?;
     let mut events = vec![created_event(&tx, &row, now_ms)?];
     if row.status == TaskStatus::Queued {
-        events.push(queue_event(&tx, &id, now_ms)?);
+        events.push(queue_event(&tx, &row.id, now_ms)?);
     }
-    let record = build_record(&tx, &load_task(&tx, &id)?)?;
+    let record = build_record(&tx, &row)?;
     let response = SubmitTaskResponse {
         task: record,
         eligible: row.status == TaskStatus::Queued,
@@ -140,18 +123,7 @@ pub fn update_task(
         ],
     )?;
     let row = recompute_readiness(&tx, &load_task(&tx, task_id)?, now_ms)?;
-    let mut events = vec![insert_event(
-        &tx,
-        EVENT_TASK_UPDATED,
-        &serde_json::json!({
-            "taskId": task_id.as_str(),
-            "status": row.status.as_str(),
-        }),
-        now_ms,
-    )?];
-    if row.status == TaskStatus::Queued {
-        events.push(queue_event(&tx, task_id, now_ms)?);
-    }
+    let events = task_status_events(&tx, task_id, row.status, now_ms)?;
     let record = build_record(&tx, &row)?;
     record_idempotency(
         &tx,

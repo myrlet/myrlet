@@ -82,7 +82,7 @@ async fn dispatch<W: Write, F: Fn(&str) -> Option<String>>(
     stdout: &mut W,
 ) -> Result<(), CliError> {
     if let args::Command::Help(command) = &parsed.command {
-        let text = command.and_then(help::for_command).unwrap_or(help::SUMMARY);
+        let text = command.and_then(args::help_for).unwrap_or(help::SUMMARY);
         return stdout
             .write_all(text.as_bytes())
             .map_err(|error| CliError::Runtime(error.to_string()));

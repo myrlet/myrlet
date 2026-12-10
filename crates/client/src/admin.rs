@@ -70,7 +70,7 @@ pub async fn poll_device_token(
     let url = format!("{}/v1/auth/device-token", normalize_origin(base_url)?);
     let authorization = format!("Device {device_code}");
     let (status, body) =
-        transport::send_with_authorization(&http, "POST", &url, &authorization, None).await?;
+        transport::send_with_authorization(&http, "POST", &url, &authorization).await?;
     // `202` and `200` are both meaningful bodies; the tagged enum distinguishes them.
     if status != 200 && status != 202 {
         return Err(ClientError::from_http_response(status, &body));

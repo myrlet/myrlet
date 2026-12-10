@@ -158,20 +158,6 @@ export interface RunRecord {
   usage: TokenUsage | null;
 }
 
-/** The eleven closed Activity kinds; each selects exactly one typed `data` payload. */
-export type ActivityKind =
-  | "lifecycle"
-  | "message"
-  | "reasoning"
-  | "command"
-  | "fileRead"
-  | "fileChange"
-  | "toolCall"
-  | "backgroundTask"
-  | "notification"
-  | "error"
-  | "unknown";
-
 /** Lifecycle status of one logical item; `incomplete` means the observation ended early. */
 export type ActivityStatus = "running" | "completed" | "incomplete";
 
@@ -315,6 +301,9 @@ export type ActivityItem = ActivityEnvelope &
     | { kind: "error"; data: ErrorData | OmittedData }
     | { kind: "unknown"; data: UnknownData | OmittedData }
   );
+
+/** Each Activity kind selects one of the wire payloads above. */
+export type ActivityKind = ActivityItem["kind"];
 
 /** `true` when `data` is the oversized-item placeholder rather than an ordinary payload. */
 export function isOmitted(data: unknown): data is OmittedData {

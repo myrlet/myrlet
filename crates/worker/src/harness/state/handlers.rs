@@ -14,7 +14,7 @@ impl Machine {
         let purpose = flight.purpose.clone();
         if result == Written::Ok {
             match purpose {
-                Purpose::Startup | Purpose::Next if !self.profile.acks_prompt => {
+                Purpose::Prompt if !self.profile.acks_prompt => {
                     // Claude acknowledges no user message: the handover is the acceptance.
                     self.on_response(op, Ok(NativeReply::default()));
                 }
@@ -50,7 +50,7 @@ impl Machine {
             return;
         };
         match purpose {
-            Purpose::Startup | Purpose::Next => match result {
+            Purpose::Prompt => match result {
                 Ok(reply) if !reply.handled => {}
                 Ok(_) => self.on_settled(),
                 Err(error) => {
@@ -85,7 +85,7 @@ impl Machine {
                 Ok(_) => {}
                 // The Harness refused to queue it: the Worker holds it for the next turn.
                 Err(_) if timed_out => {
-                    self.push_held_back(text);
+                    self.held.push_back(text);
                 }
                 Err(_) => self.hold(call, text),
             },
@@ -106,7 +106,7 @@ impl Machine {
         self.turn_active = false;
         self.turn_ready = false;
         self.inflight
-            .retain(|_, flight| !matches!(flight.purpose, Purpose::Startup | Purpose::Next));
+            .retain(|_, flight| !matches!(flight.purpose, Purpose::Prompt));
         self.advance();
     }
 
@@ -152,7 +152,7 @@ impl Machine {
                 self.inflight.remove(&op);
                 self.start_closing();
             }
-            Purpose::Startup | Purpose::Next => {}
+            Purpose::Prompt => {}
         }
         self.advance();
     }
@@ -160,7 +160,7 @@ impl Machine {
     /// Natively queued texts withdrawn by `clear_queue` run before anything held later.
     fn restore_cleared(&mut self, cleared: Vec<String>) {
         for text in cleared.into_iter().rev() {
-            self.push_held_front(text);
+            self.held.push_front(text);
         }
         self.native_queued = 0;
     }

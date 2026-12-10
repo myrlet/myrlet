@@ -14,7 +14,7 @@ use super::codec::Codec;
 use super::state::{Action, Call, Machine, Timer, Written, RESPONSE_BOUND};
 use super::{follow, open};
 use crate::adapter::runner::{ExecutionPhase, ProcessRunner};
-use crate::harness::control::{now_ms, ControlMsg, NativeLaunch, Opened};
+use crate::harness::control::{ControlMsg, NativeLaunch, Opened};
 use crate::harness::Harness;
 
 pub(crate) struct Driver {
@@ -130,7 +130,7 @@ impl Driver {
             tokio::select! {
                 biased;
                 _ = stopped(&mut self.phase) => {
-                    let actions = self.machine.exited(now_ms());
+                    let actions = self.machine.exited();
                     self.perform(actions).await;
                     return;
                 }
@@ -148,7 +148,7 @@ impl Driver {
                     self.next_call += 1;
                     let call = self.next_call;
                     self.replies.insert(call, message.reply);
-                    let actions = self.machine.control(call, &message.request, now_ms());
+                    let actions = self.machine.control(call, &message.request);
                     self.perform(actions).await;
                 }
                 () = sleep_until(next_timer), if next_timer.is_some() => self.fire_timers().await,
@@ -163,7 +163,7 @@ impl Driver {
             let _ = self.write(&reply).await;
         }
         for event in decoded.events {
-            let actions = self.machine.native(event, now_ms());
+            let actions = self.machine.native(event);
             self.perform(actions).await;
         }
     }
@@ -173,7 +173,7 @@ impl Driver {
         let (due, later): (Vec<_>, Vec<_>) = self.timers.drain(..).partition(|(at, _)| *at <= now);
         self.timers = later;
         for (_, timer) in due {
-            let actions = self.machine.timer(timer, now_ms());
+            let actions = self.machine.timer(timer);
             self.perform(actions).await;
         }
     }
@@ -189,7 +189,7 @@ impl Driver {
                         Some(bytes) if self.write(&bytes).await => Written::Ok,
                         Some(_) => Written::Failed,
                     };
-                    queue.extend(self.machine.written(op, result, now_ms()));
+                    queue.extend(self.machine.written(op, result));
                 }
                 Action::CloseStdin => {
                     // Dropping the pipe is EOF: the Harness's orderly shutdown request.

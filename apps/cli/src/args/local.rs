@@ -6,81 +6,81 @@
 
 use protocol::{LocalCommand, TaskId};
 
-use super::{flagsets, take_target, task_target, usage, RawArgs, Scanner};
+use super::{flagsets, take_target, task_target, usage, Command, RawArgs, Scanner};
 use crate::CliError;
 
-/// Parse one execution-local command word plus its target and flags.
-pub(super) fn parse(word: &str, scanner: &mut Scanner) -> Result<LocalCommand, CliError> {
-    match word {
-        "context" => {
-            let task_id = task_positional(scanner, "context <task-id>")?;
-            RawArgs::parse(scanner, "context", &[])?.finish("context")?;
-            Ok(LocalCommand::Context { task_id })
-        }
-        "progress" => {
-            let task_id = task_positional(scanner, "progress <task-id>")?;
-            RawArgs::parse(scanner, "progress", &[])?.finish("progress")?;
-            Ok(LocalCommand::Progress { task_id })
-        }
-        "result" => parse_result(scanner),
-        "done" => {
-            let task_id = task_positional(scanner, "done <task-id>")?;
-            RawArgs::parse(scanner, "done", &[])?.finish("done")?;
-            Ok(LocalCommand::Done { task_id })
-        }
-        "attach" => {
-            let task_id = task_positional(scanner, "attach <task-id> <path>")?;
-            let mut raw = RawArgs::parse(scanner, "attach", &[])?;
-            let path = raw.positional("attach <task-id> <path>")?;
-            raw.finish("attach")?;
-            Ok(LocalCommand::Attach { task_id, path })
-        }
-        "detach" => {
-            let task_id = task_positional(scanner, "detach <task-id> <artifact-id>")?;
-            let mut raw = RawArgs::parse(scanner, "detach", &[])?;
-            let artifact_id = raw.positional("detach <task-id> <artifact-id>")?;
-            raw.finish("detach")?;
-            Ok(LocalCommand::Detach {
-                task_id,
-                artifact_id,
-            })
-        }
-        "link" => {
-            let task_id = task_positional(scanner, "link <task-id> <url>")?;
-            let mut raw = RawArgs::parse(scanner, "link", flagsets::LINK)?;
-            let url = raw.positional("link <task-id> <url>")?;
-            let title = raw.single("--title")?;
-            raw.finish("link")?;
-            Ok(LocalCommand::Link {
-                task_id,
-                url,
-                title,
-            })
-        }
-        "unlink" => {
-            let task_id = task_positional(scanner, "unlink <task-id> <link-id>")?;
-            let mut raw = RawArgs::parse(scanner, "unlink", &[])?;
-            let link_id = raw.positional("unlink <task-id> <link-id>")?;
-            raw.finish("unlink")?;
-            Ok(LocalCommand::Unlink { task_id, link_id })
-        }
-        other => Err(usage(format!("unknown execution command {other:?}"))),
-    }
+pub(super) fn parse_context(scanner: &mut Scanner) -> Result<Command, CliError> {
+    let task_id = task_positional(scanner, "context <task-id>")?;
+    RawArgs::parse(scanner, "context", &[])?.finish("context")?;
+    Ok(Command::Local(LocalCommand::Context { task_id }))
+}
+
+pub(super) fn parse_progress(scanner: &mut Scanner) -> Result<Command, CliError> {
+    let task_id = task_positional(scanner, "progress <task-id>")?;
+    RawArgs::parse(scanner, "progress", &[])?.finish("progress")?;
+    Ok(Command::Local(LocalCommand::Progress { task_id }))
 }
 
 /// `result <task-id>` (sync) with mutually exclusive `--check` / `--status`.
-fn parse_result(scanner: &mut Scanner) -> Result<LocalCommand, CliError> {
+pub(super) fn parse_result(scanner: &mut Scanner) -> Result<Command, CliError> {
     let task_id = task_positional(scanner, "result <task-id>")?;
     let mut raw = RawArgs::parse(scanner, "result", flagsets::RESULT)?;
     let check = raw.flag("--check");
     let status = raw.flag("--status");
     raw.finish("result")?;
-    match (check, status) {
-        (true, true) => Err(usage("--check and --status cannot be combined")),
-        (true, false) => Ok(LocalCommand::ResultCheck { task_id }),
-        (false, true) => Ok(LocalCommand::ResultStatus { task_id }),
-        (false, false) => Ok(LocalCommand::ResultSync { task_id }),
-    }
+    let command = match (check, status) {
+        (true, true) => return Err(usage("--check and --status cannot be combined")),
+        (true, false) => LocalCommand::ResultCheck { task_id },
+        (false, true) => LocalCommand::ResultStatus { task_id },
+        (false, false) => LocalCommand::ResultSync { task_id },
+    };
+    Ok(Command::Local(command))
+}
+
+pub(super) fn parse_attach(scanner: &mut Scanner) -> Result<Command, CliError> {
+    let task_id = task_positional(scanner, "attach <task-id> <path>")?;
+    let mut raw = RawArgs::parse(scanner, "attach", &[])?;
+    let path = raw.positional("attach <task-id> <path>")?;
+    raw.finish("attach")?;
+    Ok(Command::Local(LocalCommand::Attach { task_id, path }))
+}
+
+pub(super) fn parse_detach(scanner: &mut Scanner) -> Result<Command, CliError> {
+    let task_id = task_positional(scanner, "detach <task-id> <artifact-id>")?;
+    let mut raw = RawArgs::parse(scanner, "detach", &[])?;
+    let artifact_id = raw.positional("detach <task-id> <artifact-id>")?;
+    raw.finish("detach")?;
+    Ok(Command::Local(LocalCommand::Detach {
+        task_id,
+        artifact_id,
+    }))
+}
+
+pub(super) fn parse_link(scanner: &mut Scanner) -> Result<Command, CliError> {
+    let task_id = task_positional(scanner, "link <task-id> <url>")?;
+    let mut raw = RawArgs::parse(scanner, "link", flagsets::LINK)?;
+    let url = raw.positional("link <task-id> <url>")?;
+    let title = raw.single("--title")?;
+    raw.finish("link")?;
+    Ok(Command::Local(LocalCommand::Link {
+        task_id,
+        url,
+        title,
+    }))
+}
+
+pub(super) fn parse_unlink(scanner: &mut Scanner) -> Result<Command, CliError> {
+    let task_id = task_positional(scanner, "unlink <task-id> <link-id>")?;
+    let mut raw = RawArgs::parse(scanner, "unlink", &[])?;
+    let link_id = raw.positional("unlink <task-id> <link-id>")?;
+    raw.finish("unlink")?;
+    Ok(Command::Local(LocalCommand::Unlink { task_id, link_id }))
+}
+
+pub(super) fn parse_done(scanner: &mut Scanner) -> Result<Command, CliError> {
+    let task_id = task_positional(scanner, "done <task-id>")?;
+    RawArgs::parse(scanner, "done", &[])?.finish("done")?;
+    Ok(Command::Local(LocalCommand::Done { task_id }))
 }
 
 fn task_positional(scanner: &mut Scanner, missing: &str) -> Result<TaskId, CliError> {

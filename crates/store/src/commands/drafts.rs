@@ -16,17 +16,15 @@ use protocol::{
     TriggerTaskResponse,
 };
 
-use super::{created_event, queue_event};
+use super::{created_event, insert_new_task, task_status_events};
 use crate::access::{authenticated_coordinator, CoordinationCredential};
 use crate::capability::validate_required_capabilities as validate_capabilities;
 use crate::error::StoreError;
-use crate::events::insert_event;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
 use crate::tasks::{
     are_dependencies_satisfied, build_record, generate_task_id, insert_task_with_status,
-    place_new_task, require_authority, transition_task, validate_definition,
-    validate_draft_definition, validate_source_task, NewTask, EVENT_TASK_UPDATED,
+    require_authority, transition_task, validate_definition, validate_draft_definition, NewTask,
 };
 use crate::{TaskMutation, TriggerOutcome};
 
@@ -57,24 +55,7 @@ pub fn create_draft(
         let record: TaskRecord = serde_json::from_str(&hit.response_json)?;
         return Ok((record, Vec::new(), true));
     }
-    let id = generate_task_id();
-    validate_source_task(&tx, def)?;
-    validate_capabilities(&tx, def)?;
-    crate::space::require_space(&tx, def)?;
-    let (root_task_id, depth) = place_new_task(&tx, def, &id, owner_worker_id)?;
-    insert_task_with_status(
-        &tx,
-        &NewTask {
-            id: &id,
-            root_task_id: &root_task_id,
-            depth,
-            owner_worker_id,
-        },
-        def,
-        TaskStatus::Draft,
-        now_ms,
-    )?;
-    let row = load_task(&tx, &id)?;
+    let row = insert_new_task(&tx, def, owner_worker_id, TaskStatus::Draft, now_ms)?;
     let events = vec![created_event(&tx, &row, now_ms)?];
     let record = build_record(&tx, &row)?;
     record_idempotency(
@@ -137,18 +118,7 @@ pub fn trigger_task(
     };
     transition_task(&tx, &row, status, now_ms)?;
 
-    let mut events: Vec<HubEventEnvelope> = vec![insert_event(
-        &tx,
-        EVENT_TASK_UPDATED,
-        &serde_json::json!({
-            "taskId": task_id.as_str(),
-            "status": status.as_str(),
-        }),
-        now_ms,
-    )?];
-    if status == TaskStatus::Queued {
-        events.push(queue_event(&tx, task_id, now_ms)?);
-    }
+    let mut events = task_status_events(&tx, task_id, status, now_ms)?;
 
     let next_draft_id = if definition.repeat {
         Some(create_successor_draft(

@@ -9,8 +9,8 @@ use protocol::{
 use crate::CliError;
 
 use super::{
-    flagsets, parse_executor_kind, take_target, task_target, usage, RawArgs, Scanner, TasksCommand,
-    UpdateCommand,
+    flagsets, parse_executor_kind, take_target, task_target, usage, Command, RawArgs, Scanner,
+    TasksCommand, UpdateCommand,
 };
 
 /// A partial edit to one `TaskRouting`, distinguishing "leave unchanged" from "clear".
@@ -60,9 +60,14 @@ impl TaskRoutingUpdate {
     }
 }
 
-pub(super) fn parse_tree(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
-    let target = take_target(scanner, "tree requires a bare <task-id>")?;
-    let id = task_target(&target)?;
+/// Consume the bare `<task-id>` target every task-coordination command shares.
+fn task_id(scanner: &mut Scanner, command: &str) -> Result<String, CliError> {
+    let target = take_target(scanner, &format!("{command} requires a bare <task-id>"))?;
+    task_target(&target)
+}
+
+pub(super) fn parse_tree(scanner: &mut Scanner) -> Result<Command, CliError> {
+    let id = task_id(scanner, "tree")?;
     let mut raw = RawArgs::parse(scanner, "tree", flagsets::TREE)?;
     let direction = match raw.single("--direction")?.as_deref() {
         None | Some("descendants") => TaskTreeDirection::Descendants,
@@ -72,33 +77,31 @@ pub(super) fn parse_tree(scanner: &mut Scanner) -> Result<TasksCommand, CliError
     let max_depth = raw.number::<u8>("--max-depth")?;
     let limit = raw.number::<usize>("--limit")?;
     raw.finish("tree")?;
-    Ok(TasksCommand::Tree {
+    Ok(Command::Tasks(TasksCommand::Tree {
         id,
         direction,
         max_depth,
         limit,
-    })
+    }))
 }
 
-pub(super) fn parse_activity(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
-    let target = take_target(scanner, "activity requires a bare <task-id>")?;
-    let id = task_target(&target)?;
+pub(super) fn parse_activity(scanner: &mut Scanner) -> Result<Command, CliError> {
+    let id = task_id(scanner, "activity")?;
     let mut raw = RawArgs::parse(scanner, "activity", flagsets::ACTIVITY)?;
     let after = raw.number::<u64>("--after")?;
     let limit = raw.number::<usize>("--limit")?;
     raw.finish("activity")?;
-    Ok(TasksCommand::Activity { id, after, limit })
+    Ok(Command::Tasks(TasksCommand::Activity { id, after, limit }))
 }
 
-pub(super) fn parse_eligibility(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
-    let target = take_target(scanner, "eligibility requires a bare <task-id>")?;
-    let id = task_target(&target)?;
+pub(super) fn parse_eligibility(scanner: &mut Scanner) -> Result<Command, CliError> {
+    let id = task_id(scanner, "eligibility")?;
     RawArgs::parse(scanner, "eligibility", &[])?.finish("eligibility")?;
-    Ok(TasksCommand::Eligibility { id })
+    Ok(Command::Tasks(TasksCommand::Eligibility { id }))
 }
 
 /// `submit --file <def.json>` or inline `--title/--prompt` flags.
-pub(super) fn parse_submit(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
+pub(super) fn parse_submit(scanner: &mut Scanner) -> Result<Command, CliError> {
     let mut raw = RawArgs::parse(scanner, "submit", flagsets::SUBMIT)?;
     let idempotency_key = raw.single("--idempotency-key")?;
     let file = raw.single("--file")?;
@@ -159,22 +162,22 @@ pub(super) fn parse_submit(scanner: &mut Scanner) -> Result<TasksCommand, CliErr
         _ => return Err(usage("submit requires both --title and --prompt")),
     };
     raw.finish("submit")?;
-    Ok(TasksCommand::Submit {
+    Ok(Command::Tasks(TasksCommand::Submit {
         file,
         idempotency_key,
         definition,
-    })
+    }))
 }
 
-pub(super) fn parse_import(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
+pub(super) fn parse_import(scanner: &mut Scanner) -> Result<Command, CliError> {
     let mut raw = RawArgs::parse(scanner, "import", flagsets::IMPORT)?;
     let file = raw.required("--file")?;
     let idempotency_key = raw.single("--idempotency-key")?;
     raw.finish("import")?;
-    Ok(TasksCommand::Import {
+    Ok(Command::Tasks(TasksCommand::Import {
         file,
         idempotency_key,
-    })
+    }))
 }
 
 /// `update <task-id> [options]`; the target has already been consumed by the caller.
@@ -218,8 +221,10 @@ pub(super) fn parse_update(scanner: &mut Scanner, id: String) -> Result<UpdateCo
 
 /// Parse every routing flag for `update <task-id>`, resolving "replace" vs "clear" conflicts.
 fn parse_routing_update(raw: &mut RawArgs) -> Result<TaskRoutingUpdate, CliError> {
-    let clear_capabilities = raw.flag("--clear-capabilities");
-    let required_capabilities = match (raw.present("--capability"), clear_capabilities) {
+    let required_capabilities = match (
+        raw.present("--capability"),
+        raw.flag("--clear-capabilities"),
+    ) {
         (true, true) => {
             return Err(usage(
                 "--capability and --clear-capabilities cannot be combined",
@@ -229,48 +234,42 @@ fn parse_routing_update(raw: &mut RawArgs) -> Result<TaskRoutingUpdate, CliError
         (false, true) => Some(Vec::new()),
         (false, false) => None,
     };
-    let preferred_worker_id =
-        match parse_clearable(raw, "--preferred-worker-id", "--clear-preferred-worker")? {
-            Some(Some(value)) => Some(Some(parse_worker_id(&value)?)),
-            Some(None) => Some(None),
-            None => None,
-        };
-    let preferred_role = match parse_clearable(raw, "--preferred-role", "--clear-preferred-role")? {
-        Some(Some(value)) => Some(Some(parse_role_value(&value)?)),
-        Some(None) => Some(None),
-        None => None,
-    };
-    let preferred_executor_kind = match parse_clearable(
-        raw,
-        "--preferred-executor-kind",
-        "--clear-preferred-executor-kind",
-    )? {
-        Some(Some(value)) => Some(Some(parse_executor_kind(&value)?)),
-        Some(None) => Some(None),
-        None => None,
-    };
     Ok(TaskRoutingUpdate {
         required_capabilities,
-        preferred_worker_id,
-        preferred_role,
-        preferred_executor_kind,
+        preferred_worker_id: parse_clearable(
+            raw,
+            "--preferred-worker-id",
+            "--clear-preferred-worker",
+            parse_worker_id,
+        )?,
+        preferred_role: parse_clearable(
+            raw,
+            "--preferred-role",
+            "--clear-preferred-role",
+            parse_role_value,
+        )?,
+        preferred_executor_kind: parse_clearable(
+            raw,
+            "--preferred-executor-kind",
+            "--clear-preferred-executor-kind",
+            parse_executor_kind,
+        )?,
     })
 }
 
 /// Read one `<value flag>` / `<clear flag>` pair: `None` leaves it unchanged, `Some(None)`
 /// clears it.
-fn parse_clearable(
+fn parse_clearable<T>(
     raw: &mut RawArgs,
     value_flag: &str,
     clear_flag: &str,
-) -> Result<Option<Option<String>>, CliError> {
-    let value = raw.single(value_flag)?;
-    let clear = raw.flag(clear_flag);
-    match (value, clear) {
+    parse: impl FnOnce(&str) -> Result<T, CliError>,
+) -> Result<Option<Option<T>>, CliError> {
+    match (raw.single(value_flag)?, raw.flag(clear_flag)) {
         (Some(_), true) => Err(usage(format!(
             "{value_flag} and {clear_flag} cannot be combined"
         ))),
-        (Some(value), false) => Ok(Some(Some(value))),
+        (Some(value), false) => Ok(Some(Some(parse(&value)?))),
         (None, true) => Ok(Some(None)),
         (None, false) => Ok(None),
     }
@@ -284,13 +283,11 @@ fn parse_capabilities(values: Vec<String>) -> Result<Vec<String>, CliError> {
             values.len()
         )));
     }
-    for name in &values {
-        if !is_capability_name(name) {
-            return Err(usage(format!(
-                "--capability must name a capability matching [a-z0-9][a-z0-9-]* (at most 32 \
-                 characters), got {name:?}"
-            )));
-        }
+    if let Some(name) = values.iter().find(|name| !is_capability_name(name)) {
+        return Err(usage(format!(
+            "--capability must name a capability matching [a-z0-9][a-z0-9-]* (at most 32 \
+             characters), got {name:?}"
+        )));
     }
     Ok(values)
 }
@@ -329,64 +326,40 @@ fn parse_json_value(
     }
 }
 
-pub(super) fn parse_retry(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
-    let target = take_target(scanner, "retry requires a bare <task-id>")?;
-    let id = task_target(&target)?;
-    let mut raw = RawArgs::parse(scanner, "retry", flagsets::RETRY)?;
-    let idempotency_key = raw.single("--idempotency-key")?;
-    raw.finish("retry")?;
-    Ok(TasksCommand::Retry {
-        id,
-        idempotency_key,
-    })
+/// Define a Task command that takes a bare `<task-id>` and only `--idempotency-key`.
+macro_rules! idempotent_task_command {
+    ($( $parse:ident: $word:literal => $variant:ident ),* $(,)?) => {
+        $(
+            pub(super) fn $parse(scanner: &mut Scanner) -> Result<Command, CliError> {
+                let id = task_id(scanner, $word)?;
+                let mut raw = RawArgs::parse(scanner, $word, flagsets::IDEMPOTENCY_KEY)?;
+                let idempotency_key = raw.single("--idempotency-key")?;
+                raw.finish($word)?;
+                Ok(Command::Tasks(TasksCommand::$variant {
+                    id,
+                    idempotency_key,
+                }))
+            }
+        )*
+    };
 }
 
-pub(super) fn parse_trigger(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
-    let target = take_target(scanner, "trigger requires a bare <task-id>")?;
-    let id = task_target(&target)?;
-    let mut raw = RawArgs::parse(scanner, "trigger", flagsets::TRIGGER)?;
-    let idempotency_key = raw.single("--idempotency-key")?;
-    raw.finish("trigger")?;
-    Ok(TasksCommand::Trigger {
-        id,
-        idempotency_key,
-    })
+idempotent_task_command! {
+    parse_retry: "retry" => Retry,
+    parse_trigger: "trigger" => Trigger,
+    parse_finish: "finish" => Finish,
+    parse_take: "take" => Take,
 }
 
-pub(super) fn parse_cancel(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
-    let target = take_target(scanner, "cancel requires a bare <task-id>")?;
-    let id = task_target(&target)?;
+pub(super) fn parse_cancel(scanner: &mut Scanner) -> Result<Command, CliError> {
+    let id = task_id(scanner, "cancel")?;
     let mut raw = RawArgs::parse(scanner, "cancel", flagsets::CANCEL)?;
     let idempotency_key = raw.single("--idempotency-key")?;
     let reason = raw.single("--reason")?;
     raw.finish("cancel")?;
-    Ok(TasksCommand::Cancel {
+    Ok(Command::Tasks(TasksCommand::Cancel {
         id,
         idempotency_key,
         reason,
-    })
-}
-
-pub(super) fn parse_finish(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
-    let target = take_target(scanner, "finish requires a bare <task-id>")?;
-    let id = task_target(&target)?;
-    let mut raw = RawArgs::parse(scanner, "finish", flagsets::FINISH)?;
-    let idempotency_key = raw.single("--idempotency-key")?;
-    raw.finish("finish")?;
-    Ok(TasksCommand::Finish {
-        id,
-        idempotency_key,
-    })
-}
-
-pub(super) fn parse_take(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
-    let target = take_target(scanner, "take requires a bare <task-id>")?;
-    let id = task_target(&target)?;
-    let mut raw = RawArgs::parse(scanner, "take", flagsets::TAKE)?;
-    let idempotency_key = raw.single("--idempotency-key")?;
-    raw.finish("take")?;
-    Ok(TasksCommand::Take {
-        id,
-        idempotency_key,
-    })
+    }))
 }
