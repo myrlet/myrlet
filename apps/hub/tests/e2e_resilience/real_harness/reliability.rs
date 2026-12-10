@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use super::env::{group_alive, group_of, line_count, RealEnv};
-use super::evidence::settled_task_evidence;
+use super::evidence::{settled_task_evidence, turn_starts, user_message_items};
 use super::interaction::{outcome, pgrep, LONG, TICKS, TIMEOUT};
 use super::per_harness;
 
@@ -33,30 +33,56 @@ async fn worker_killed_running(kind: &'static str) {
          Activity items; Harness group {pgid} alive 3 s later: {alive_after_kill}; ticks {}",
         line_count(&env.task_dir(&id).join("ticks.txt"))
     );
-    let started = Instant::now();
-    env.spawn_worker();
     // The re-adopted execution is ended at once; no native control channel survives a restart.
-    let append = env.control(&["append", &id, "--message", "continue"]);
+    env.spawn_worker();
+    // The restart's recovery legitimately ends the execution, so wait for the Task to converge
+    // first. This is the authoritative state the refused append must not change.
     let task = env.wait_finished(&id, LONG);
+    let settled_items = env.activity(&id);
+    let turns_at_restart = turn_starts(&settled_items);
+    let users_at_restart = user_message_items(&settled_items).len();
+    let started = Instant::now();
+    let append = env.control(&["append", &id, "--message", "continue"]);
+    let (append_outcome, append_reason) = outcome(&append);
     eprintln!(
-        "[evidence] {kind}: after restart: append {:?}; finished {:?} after restart; group \
+        "[evidence] {kind}: after restart: append {:?}; finished {:?} before the append; group \
          alive {}; finishedAtMs {}",
         outcome(&append),
         started.elapsed(),
         group_alive(pgid),
         task["finishedAtMs"]
     );
-    assert_eq!(
-        outcome(&append).0,
-        "unavailable",
-        "no control channel after a Worker restart"
+    // Recovery ends the execution at once, so the Task is already finished when the append
+    // arrives. Two answers are authoritative, and both prove nothing was sent natively: a live
+    // control channel is gone (`unavailable`), or the Task is no longer `dispatched`
+    // (`rejected/taskNotDispatched`). Only an accepted append would be wrong here.
+    let refused = matches!(
+        (append_outcome, append_reason),
+        ("unavailable", "noLiveExecution" | "controlChannelLost")
+            | ("rejected", "taskNotDispatched")
+    );
+    assert!(
+        refused,
+        "no append is accepted after a Worker restart: {append}"
     );
     assert!(!group_alive(pgid), "the recovered group is gone");
     assert!(
         env.events(&id).len() >= bytes_at_kill,
         "events.jsonl kept its bytes"
     );
-    settled_task_evidence(&env, &id).await;
+    let items = settled_task_evidence(&env, &id).await;
+    // The append was neither accepted nor delivered: no new turn and no new user message. A
+    // rejected/unavailable reply never reaches the Harness, so neither count may grow.
+    assert_eq!(
+        turn_starts(&items),
+        turns_at_restart,
+        "the refused append opened no new turn"
+    );
+    assert_eq!(
+        user_message_items(&items).len(),
+        users_at_restart,
+        "the refused append added no user message"
+    );
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(
         env.task(&id)["finishedAtMs"],

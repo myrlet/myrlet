@@ -64,6 +64,8 @@ export function useHub() {
   const [error, setError] = useState<string | null>(null);
   /** A failed server-side logout keeps the session and offers a retry. */
   const [logoutError, setLogoutError] = useState<string | null>(null);
+  /** True while the current logout request is outstanding; disables the actions. */
+  const [logoutPending, setLogoutPending] = useState(false);
 
   const [snapshot, setSnapshot] = useState<GlobalSnapshot | null>(null);
   const [eventCursor, setEventCursor] = useState(0);
@@ -83,6 +85,8 @@ export function useHub() {
   const clearSettingsRef = useRef<() => void>(() => undefined);
   /** Set by `useActivityHints`; session cleanup drops the pending hint. */
   const resetActivityHintsRef = useRef<() => void>(() => undefined);
+  /** The outstanding logout request, so overlapping calls issue exactly one request. */
+  const logoutInFlightRef = useRef<Promise<void> | null>(null);
   const cursorRef = useRef(0);
   /** Accumulated invalidation scope for the debounced Snapshot refresh. */
   const refreshIntentRef = useRef<Required<RefreshOptions>>(NO_REFRESH);
@@ -348,7 +352,6 @@ export function useHub() {
    */
   const completeLogin = useCallback(async (): Promise<boolean> => restore(), [restore]);
 
-  /** End this browser's session: clear the cookie, then drop all session state. */
   /**
    * End the server-side browser session, then clear local state.
    *
@@ -356,27 +359,45 @@ export function useHub() {
    * A non-2xx response or a network failure keeps the workspace mounted and exposes a
    * retryable error, because a cleared cookie would otherwise hide a session that still
    * authenticates on the server.
+   *
+   * A repeated click while a request is outstanding joins that request instead of issuing a
+   * second one, so a late failure can never apply after a later success and only one outcome
+   * is ever published.
    */
   const logout = useCallback(async () => {
+    if (logoutInFlightRef.current) {
+      return logoutInFlightRef.current;
+    }
     setLogoutError(null);
-    try {
-      const response = await fetch("/v1/auth/web/logout", {
-        method: "POST",
-        credentials: "same-origin",
-      });
-      if (!response.ok) {
-        setLogoutError(
-          `Sign-out failed (HTTP ${response.status}). This browser may still be signed in; retry to end the session.`,
-        );
+    setLogoutPending(true);
+    const request = (async () => {
+      let failure: string | null = null;
+      try {
+        const response = await fetch("/v1/auth/web/logout", {
+          method: "POST",
+          credentials: "same-origin",
+        });
+        if (!response.ok) {
+          failure = `Sign-out failed (HTTP ${response.status}). This browser may still be signed in; retry to end the session.`;
+        }
+      } catch {
+        failure = "Sign-out failed: the Hub could not be reached. This browser may still be signed in; retry to end the session.";
+      }
+      if (failure !== null) {
+        setLogoutError(failure);
         return;
       }
-    } catch {
-      setLogoutError(
-        "Sign-out failed: the Hub could not be reached. This browser may still be signed in; retry to end the session.",
-      );
-      return;
+      disconnect();
+    })();
+    logoutInFlightRef.current = request;
+    try {
+      await request;
+    } finally {
+      if (logoutInFlightRef.current === request) {
+        logoutInFlightRef.current = null;
+        setLogoutPending(false);
+      }
     }
-    disconnect();
   }, [disconnect]);
 
   const clearLogoutError = useCallback(() => setLogoutError(null), []);
@@ -500,6 +521,7 @@ export function useHub() {
     completeLogin,
     logout,
     logoutError,
+    logoutPending,
     clearLogoutError,
     disconnect,
 

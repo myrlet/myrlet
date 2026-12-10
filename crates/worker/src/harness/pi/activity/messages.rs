@@ -2,7 +2,7 @@ use serde_json::{Map, Value};
 
 use protocol as p;
 
-use super::{absorb_usage, BlockState, MessageState, PiParser};
+use super::{absorb_usage, BlockState, FinalStop, MessageState, PiParser};
 use crate::activity::{
     bounded, error_event, first_string, first_u64, message_event, reasoning_event, string_field,
     ActivityEvent, ActivityStatus, Projected, RunFacts,
@@ -418,13 +418,10 @@ impl PiParser {
                 .unwrap_or("the Harness reported an error");
             out.push(Projected::Item(error_event(detail)));
         }
-        // The final assistant `stopReason` is this run's terminal evidence; only
-        // `agent_settled` settles the run, and an error there means a native failure rather
-        // than a completion.
+        // The final assistant `stopReason` is this turn's terminal evidence; only a recognized
+        // terminal value is conclusive, and only `agent_settled` settles the run.
         if self.message.as_ref().map(|message| message.role) == Some(p::MessageRole::Assistant) {
-            let stop = string_field(msg, "stopReason");
-            self.last_stop_error = stop == Some("error");
-            self.last_stop_aborted = stop == Some("aborted");
+            self.final_stop = string_field(msg, "stopReason").and_then(FinalStop::classify);
         }
         if !suppressed {
             if let Some(blocks) = msg.get("content").and_then(Value::as_array) {

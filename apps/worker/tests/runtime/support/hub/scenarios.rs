@@ -170,6 +170,18 @@ pub async fn start_with_progress_gate(gate: Arc<tokio::sync::Notify>) -> StubHub
     .await
 }
 
+/// Like [`start_with_progress_gate`], but only the first Progress response is held. The
+/// explicit `progress sync` under test is that first request; a later fallback poll then
+/// answers normally instead of stealing the gate meant for the manual sync.
+pub async fn start_with_progress_gate_once(gate: Arc<tokio::sync::Notify>) -> StubHub {
+    launch(Options {
+        progress_gate: Some(gate),
+        progress_gate_once: true,
+        ..Options::default()
+    })
+    .await
+}
+
 /// Fail the `attempt`-th (1-based) Activity request with `status`. A `413` is rejected before
 /// storage; every other status is observed/accepted first, modelling a lost acknowledgement.
 pub async fn start_with_activity_failure(attempt: usize, status: StatusCode) -> StubHub {

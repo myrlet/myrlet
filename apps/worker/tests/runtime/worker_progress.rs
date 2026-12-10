@@ -863,7 +863,7 @@ async fn an_invalid_file_is_logged_by_the_fallback_poll_without_its_content() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cancel_keeps_heartbeating_while_a_progress_sync_holds_the_reconcile_lock() {
     let gate = Arc::new(tokio::sync::Notify::new());
-    let mut hub = support::start_with_progress_gate(Arc::clone(&gate)).await;
+    let mut hub = support::start_with_progress_gate_once(Arc::clone(&gate)).await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
@@ -873,7 +873,7 @@ async fn a_cancel_keeps_heartbeating_while_a_progress_sync_holds_the_reconcile_l
 
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    // Heartbeat every 100 ms with a short lease: a paused heartbeat expires the lease.
+    // Heartbeat every 100 ms with a 1 s lease: a paused heartbeat would expire the lease.
     hub.send_frame(support::welcome_frame_with(
         support::CONNECTION_ID,
         100,
@@ -896,18 +896,42 @@ async fn a_cancel_keeps_heartbeating_while_a_progress_sync_holds_the_reconcile_l
     let pending = tokio::task::spawn_blocking(move || sync(&sync_home, "task_one"));
     assert!(matches!(hub.next_report().await, Report::Progress { .. }));
 
-    // The cancel now waits for that lock; the heartbeat must continue meanwhile. The
-    // session loop is inside the cancel handler, so only the shared heartbeat helper can
-    // send. Require two heartbeats (at least one after any frame the outer loop had already
-    // queued) and reject an early answer while the lock is still held.
+    // Synchronize on the cancel frame actually reaching the Worker, then hold the lock (beyond
+    // the 1 s lease) while observing the heartbeats it forces. Because the cancel frame was
+    // already delivered before this window opens, a heartbeat observed now was sent by the
+    // shared heartbeat helper inside the waiting cancel handler, not a frame the outer loop
+    // had already queued. Keeping the lock past the lease TTL proves liveness, not mere queuing
+    // of two arbitrary frames.
     hub.send_frame(hub.cancel_frame("task_one"));
-    for _ in 0..2 {
-        let frame = hub.next_frame_within(Duration::from_secs(2)).await;
+    hub.await_cancel_sent("task_one").await;
+    // Anything the Worker frames from here on was produced while the cancel handler runs; the
+    // elapsed-time guard proves the lock is held past the 1 s lease. A heartbeat stamped after
+    // this instant is fresh liveness, not a frame the outer loop had already queued.
+    let cancel_delivered_ms = protocol::now_ms();
+    let held_since = Instant::now();
+    let held = Duration::from_millis(1_300);
+    let mut heartbeats = 0;
+    let mut fresh_heartbeat = false;
+    while held_since.elapsed() < held {
+        // Each heartbeat must arrive well within the 1 s lease; a stall fails the read.
+        let frame = hub.next_frame_within(Duration::from_secs(1)).await;
         assert_eq!(
             frame["kind"], "worker.heartbeat",
             "the cancel must not answer while the reconcile lock is held: {frame}"
         );
+        heartbeats += 1;
+        fresh_heartbeat |= frame["sentAtMs"]
+            .as_i64()
+            .is_some_and(|ms| ms >= cancel_delivered_ms);
     }
+    assert!(
+        heartbeats >= 5,
+        "the lease must outlive the 1 s TTL while the lock is held, saw only {heartbeats} heartbeats"
+    );
+    assert!(
+        fresh_heartbeat,
+        "at least one heartbeat must be stamped after the cancel frame was delivered"
+    );
 
     // Release the acknowledgement; the sync completes and the cancel answers.
     gate.notify_one();

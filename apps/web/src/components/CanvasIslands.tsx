@@ -190,6 +190,8 @@ export interface RightIslandProps {
   readonly theme: Theme;
   readonly onChangeTheme: (theme: Theme) => void;
   readonly onDisconnect: () => void;
+  /** A logout request is outstanding; the disconnect action stays disabled. */
+  readonly disconnectPending?: boolean;
   readonly onOpenShortcuts: () => void;
   readonly onOpenCapabilities: () => void;
   readonly onOpenAdminAccess: () => void;
@@ -204,6 +206,7 @@ export function RightIsland(props: RightIslandProps) {
     theme,
     onChangeTheme,
     onDisconnect,
+    disconnectPending,
     onOpenShortcuts,
     onOpenCapabilities,
     onOpenAdminAccess,
@@ -347,6 +350,7 @@ export function RightIsland(props: RightIslandProps) {
               type="button"
               className="settings-menu-item settings-menu-item-danger"
               role="menuitem"
+              disabled={disconnectPending}
               onClick={() => {
                 setMenuOpen(false);
                 onDisconnect();

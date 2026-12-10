@@ -42,8 +42,16 @@ pub(super) async fn progress(
         connection_id: connection_of(&headers),
         report: body.report,
     });
+    // Observe before gating, so the test sees the attempt the gate holds.
     if let Some(gate) = &state.progress_gate {
-        gate.notified().await;
+        let gated = if state.progress_gate_once {
+            !state.progress_gate_used.swap(true, Ordering::SeqCst)
+        } else {
+            true
+        };
+        if gated {
+            gate.notified().await;
+        }
     }
     // Observe before failing, so the test sees the attempt and a replay can recover it.
     if state

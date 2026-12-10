@@ -1,0 +1,292 @@
+//! Codex app-server parser coverage: the retained capture, errors and unknown items,
+//! reasoning summaries, protocol frames, and thread-scoped run facts.
+
+use protocol as p;
+use serde_json::json;
+
+use super::support::{events, parse, summaries, usage, CODEX};
+
+#[test]
+fn codex_stream_projects_turns_items_and_command_exit() {
+    let (projected, facts) = parse(execution::HarnessKind::Codex, CODEX);
+    let events = events(projected.clone());
+
+    // Two turns: started and completed each.
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                event.data,
+                p::ActivityData::Lifecycle(ref data)
+                    if data.scope == p::LifecycleScope::Turn && data.phase == p::LifecyclePhase::End
+            ))
+            .count(),
+        2
+    );
+
+    let ls = events
+        .iter()
+        .filter(|event| {
+            matches!(&event.data, p::ActivityData::Command(data) if data.command.contains("echo hi"))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(ls.len(), 2);
+    assert!(matches!(
+        &ls[1].data,
+        p::ActivityData::Command(data)
+            if data.exit_code == Some(0) && data.is_error == Some(false)
+                && data.output.as_deref() == Some("hi\n")
+    ));
+    assert_eq!(ls[0].key, ls[1].key);
+
+    // The second turn's command.
+    assert!(events.iter().any(|event| matches!(
+        &event.data,
+        p::ActivityData::Command(data) if data.command.contains("echo bye")
+    )));
+
+    // A `fileChange` keeps its path, nested kind, and hunk-body line counts.
+    let change = events
+        .iter()
+        .find(|event| {
+            matches!(&event.data, p::ActivityData::FileChange(data)
+                if data.status == p::ActivityStatus::Completed)
+        })
+        .expect("completed file change");
+    match &change.data {
+        p::ActivityData::FileChange(data) => {
+            assert_eq!(data.files[0].path, "/work/notes.txt");
+            assert_eq!(data.files[0].action, p::FileAction::Modify);
+            assert_eq!(data.files[0].added_lines, Some(1));
+            assert_eq!(data.files[0].deleted_lines, Some(1));
+        }
+        _ => unreachable!(),
+    }
+
+    // The echoed startup prompt is excluded; the second user turn is projected once.
+    let user_text: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match &event.data {
+            p::ActivityData::Message(data) if data.role == p::MessageRole::User => {
+                Some(data.text.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        user_text,
+        vec!["Now run `echo bye` with bash and reply BYE."],
+        "startup prompt excluded, later user input kept"
+    );
+
+    // The latest completed agent message is the Summary.
+    assert_eq!(summaries(&projected), vec!["BYE"]);
+    assert_eq!(facts.model.as_deref(), Some("group/deepseek"));
+    assert_eq!(
+        facts.session_id.as_deref(),
+        Some("01a24fca-dc77-78f1-b9c6-6591bcce9dea")
+    );
+    // Sum of every `tokenUsage.last` (four model calls across two turns), never the
+    // successive `total`s: non-cached input is (14856-6144) + (24877-6144) + (24897-24832)
+    // + (25001-24832).
+    assert_eq!(
+        facts.usage,
+        usage(Some(27679), Some(116), Some(61952), Some(0), Some(0))
+    );
+}
+
+#[test]
+fn codex_errors_and_unknown_item_types_are_projected_without_becoming_a_summary() {
+    let stream = [
+        json!({"method":"thread/started","params":{"thread":{"id":"th","model":"gpt-1"}}}),
+        json!({"method":"item/completed","params":{"item":{"id":"e1","type":"error","message":"bad tool"},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/completed","params":{"item":{"id":"u1","type":"mystery","payload":1},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"failed","items":[],"error":{"message":"turn broke"}}}}),
+        json!({"method":"thread/tokenUsage/updated","params":{"threadId":"th","turnId":"tu","tokenUsage":{"total":{"totalTokens":100,"inputTokens":100,"cachedInputTokens":40,"cacheWriteInputTokens":0,"outputTokens":2,"reasoningOutputTokens":1},"last":{"totalTokens":6,"inputTokens":10,"cachedInputTokens":4,"cacheWriteInputTokens":0,"outputTokens":2,"reasoningOutputTokens":1}}}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (projected, facts) = parse(execution::HarnessKind::Codex, &stream);
+    let events = events(projected);
+
+    assert!(events.iter().any(|event| matches!(
+        &event.data,
+        p::ActivityData::Error(data) if data.text == "bad tool"
+    )));
+    assert!(events.iter().any(|event| matches!(
+        &event.data,
+        p::ActivityData::Error(data) if data.text == "turn broke"
+    )));
+    assert!(events.iter().any(|event| matches!(
+        &event.data,
+        p::ActivityData::Unknown(data) if data.count == 1
+            && event.source_type.as_deref() == Some("mystery")
+    )));
+    assert_eq!(facts.session_id.as_deref(), Some("th"));
+    assert_eq!(facts.model.as_deref(), Some("gpt-1"));
+    // Only `last` is counted: non-cached input is 10 - 4.
+    assert_eq!(
+        facts.usage,
+        usage(Some(6), Some(2), Some(4), Some(0), Some(1))
+    );
+}
+
+#[test]
+fn codex_reasoning_has_unknown_duration_and_never_projects_lying_text() {
+    let stream = [
+        json!({"method":"item/completed","params":{"item":{"id":"r1","type":"reasoning","summary":[{"type":"summary_text","text":"Provider summary"}]},"threadId":"th","turnId":"tu"}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (projected, _) = parse(execution::HarnessKind::Codex, &stream);
+    let reasoning = events(projected)
+        .into_iter()
+        .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
+        .expect("a reasoning item");
+    match &reasoning.data {
+        p::ActivityData::Reasoning(data) => {
+            assert_eq!(data.status, p::ActivityStatus::Completed);
+            // Codex exposes no reasoning duration for an item.
+            assert_eq!(data.duration_ms, None);
+            // Only the provider's summary text is projected, never verbatim reasoning.
+            assert_eq!(data.text, None);
+            assert_eq!(data.display_summary.as_deref(), Some("Provider summary"));
+        }
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn codex_reasoning_projects_the_app_server_string_summary_and_never_raw_content() {
+    // The app-server `ThreadItem` carries `summary: Array<string>`; `content` is verbatim
+    // reasoning. Only the provider's summary is Activity data.
+    let stream = [
+        json!({"method":"item/completed","params":{"item":{"id":"r2","type":"reasoning","summary":["Plan the change","Then verify it"],"content":["secret raw reasoning"]},"threadId":"th","turnId":"tu"}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (projected, _) = parse(execution::HarnessKind::Codex, &stream);
+    let reasoning = events(projected)
+        .into_iter()
+        .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
+        .expect("a reasoning item");
+    match &reasoning.data {
+        p::ActivityData::Reasoning(data) => {
+            assert_eq!(data.status, p::ActivityStatus::Completed);
+            assert_eq!(data.text, None);
+            assert_eq!(
+                data.display_summary.as_deref(),
+                Some("Plan the change\nThen verify it")
+            );
+        }
+        _ => unreachable!(),
+    }
+    let serialized = serde_json::to_string(&reasoning.data).unwrap();
+    assert!(!serialized.contains("secret raw reasoning"), "{serialized}");
+}
+
+#[test]
+fn codex_responses_and_server_requests_never_become_activity() {
+    let stream = [
+        json!({"id": 1, "result": {"userAgent": "codex-cli/0.172.0"}}),
+        json!({"id": 2, "result": {"thread": {"id": "th", "model": "gpt-1"}, "model": "gpt-1"}}),
+        json!({"id": 3, "result": {"turn": {"id": "tu", "status": "inProgress"}}}),
+        // A server-to-client request has an id and a method but no result.
+        json!({"id": 4, "method": "item/tool/requestUserInput", "params": {"threadId": "th"}}),
+        json!({"method": "thread/status/changed", "params": {"threadId": "th", "status": {"type": "idle"}}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (projected, facts) = parse(execution::HarnessKind::Codex, &stream);
+    let events = events(projected);
+    super::shared::assert_no_control_activity(&events);
+    assert!(events.is_empty(), "no Activity from protocol records");
+    assert_eq!(facts.session_id.as_deref(), Some("th"));
+    assert_eq!(facts.model.as_deref(), Some("gpt-1"));
+}
+
+/// `thread/resume` re-announces the resumed thread's latest usage under the earlier Task's
+/// turn before this Task starts its own; only this Task's turns count (real Codex 0.172.0
+/// capture, Issue #197 acceptance).
+#[test]
+fn codex_resume_replay_of_an_earlier_turn_usage_is_not_this_tasks_usage() {
+    let usage_record = |turn: &str, input: u64, cached: u64, output: u64| {
+        json!({"method":"thread/tokenUsage/updated","params":{"threadId":"th","turnId":turn,"tokenUsage":{
+            "total":{"totalTokens":0,"inputTokens":0,"cachedInputTokens":0,"cacheWriteInputTokens":0,"outputTokens":0,"reasoningOutputTokens":0},
+            "last":{"totalTokens":input + output,"inputTokens":input,"cachedInputTokens":cached,"cacheWriteInputTokens":0,"outputTokens":output,"reasoningOutputTokens":0}}}})
+    };
+    let stream = [
+        json!({"id":2,"result":{"thread":{"id":"th","model":"m"}}}),
+        // Replayed by `thread/resume`: the earlier Task's last turn.
+        usage_record("earlier", 15093, 0, 290),
+        json!({"id":3,"result":{"turn":{"id":"mine","status":"inProgress","items":[]}}}),
+        json!({"method":"turn/started","params":{"threadId":"th","turn":{"id":"mine","status":"inProgress","items":[]}}}),
+        usage_record("mine", 16701, 14976, 96),
+        json!({"method":"turn/completed","params":{"threadId":"th","turn":{"id":"mine","status":"completed","items":[]}}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (_, facts) = parse(execution::HarnessKind::Codex, &stream);
+    assert_eq!(
+        facts.usage,
+        usage(Some(16701 - 14976), Some(96), Some(14976), Some(0), Some(0))
+    );
+}
+
+#[test]
+fn codex_run_facts_follow_only_the_opened_thread() {
+    let lines = [
+        json!({"id": 2, "result": {"thread": {"id": "th_main", "model": "m-main"}}}),
+        json!({"method": "thread/started", "params": {"thread": {"id": "th_main"}}}),
+        json!({"method": "turn/started", "params": {"threadId": "th_main", "turn": {"id": "tu1"}}}),
+        // A nested agent opens its own thread inside the turn.
+        json!({"method": "thread/started", "params": {"thread": {"id": "th_sub", "model": "m-sub"}}}),
+        json!({"method": "turn/started", "params": {"threadId": "th_sub", "turn": {"id": "tu9"}}}),
+        json!({"method": "item/completed", "params": {"threadId": "th_sub", "turnId": "tu9",
+            "item": {"type": "agentMessage", "id": "sub_msg", "text": "nested"}}}),
+        json!({"method": "thread/tokenUsage/updated", "params": {"threadId": "th_sub",
+            "tokenUsage": {"last": {"inputTokens": 500, "outputTokens": 50}}}}),
+        json!({"method": "thread/tokenUsage/updated", "params": {"threadId": "th_main",
+            "tokenUsage": {"last": {"inputTokens": 10, "outputTokens": 2}}}}),
+        json!({"method": "item/completed", "params": {"threadId": "th_main", "turnId": "tu1",
+            "item": {"type": "agentMessage", "id": "main_msg", "text": "DONE"}}}),
+    ]
+    .map(|line| line.to_string())
+    .join("\n");
+    let (projected, facts) = parse(execution::HarnessKind::Codex, &lines);
+    assert_eq!(facts.session_id.as_deref(), Some("th_main"));
+    assert_eq!(facts.model.as_deref(), Some("m-main"));
+    assert_eq!(
+        facts.usage.input_tokens,
+        Some(10),
+        "only this thread's usage"
+    );
+    assert_eq!(facts.usage.output_tokens, Some(2));
+    let events = events(projected);
+    let turn_starts = events
+        .iter()
+        .filter(|event| {
+            matches!(&event.data, p::ActivityData::Lifecycle(data)
+                if data.scope == p::LifecycleScope::Turn && data.phase == p::LifecyclePhase::Start)
+        })
+        .count();
+    assert_eq!(turn_starts, 1, "the nested turn is not this run's");
+    let texts: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.data {
+            p::ActivityData::Message(data) => Some(data.text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, vec!["DONE".to_owned()]);
+}

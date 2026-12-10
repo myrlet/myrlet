@@ -206,6 +206,24 @@ pub(crate) fn user_messages(items: &[Value]) -> Vec<String> {
         .collect()
 }
 
+/// Whether any Activity item is a `user` message (a request the Worker sent, not the Harness).
+pub(crate) fn user_message_items(items: &[Value]) -> Vec<&Value> {
+    items.iter().filter(|item| is_user(item)).collect()
+}
+
+/// The number of native turns in an Activity timeline, counted as the turn-start boundaries
+/// the parsers project for every Harness.
+pub(crate) fn turn_starts(items: &[Value]) -> usize {
+    items
+        .iter()
+        .filter(|item| {
+            item["kind"] == "lifecycle"
+                && item["data"]["scope"] == "turn"
+                && item["data"]["phase"] == "start"
+        })
+        .count()
+}
+
 /// Whether any Harness-authored item of the timeline contains `needle`.
 pub(crate) fn timeline_mentions(items: &[Value], needle: &str) -> bool {
     items
