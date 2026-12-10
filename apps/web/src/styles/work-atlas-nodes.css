@@ -812,3 +812,172 @@
 .atlas-node[data-archived="true"]:not(:hover):not([data-selected="true"]) {
   background: color-mix(in srgb, var(--bg-surface) 80%, var(--bg-canvas));
 }
+
+/* ===================================================================== */
+/* Semantic Zoom: 3-tier Level of Detail (macro / standard / micro)      */
+/* Card bounding boxes stay strictly fixed across all LOD tiers.         */
+/* ===================================================================== */
+
+.atlas-micro-row,
+.atlas-micro-detail,
+.atlas-micro-id {
+  display: none;
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+.atlas-archive-meta,
+.atlas-node-footer,
+.atlas-node-time,
+.atlas-node-context,
+.atlas-node-descendants {
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+/* ---- L1: Macro (25%–48%) — Topology & Fleet Health ---- */
+.atlas-stage[data-lod="macro"] .atlas-node[data-status="dispatched"] {
+  box-shadow: inset 4px 0 0 var(--status-dispatched-fg), var(--atlas-running-blue-glow);
+}
+
+.atlas-stage[data-lod="macro"] .atlas-node[data-status="queued"] {
+  box-shadow: inset 4px 0 0 var(--status-queued-fg), var(--atlas-card-shadow);
+}
+
+.atlas-stage[data-lod="macro"] .atlas-node[data-status="held"] {
+  box-shadow: inset 4px 0 0 var(--status-held-fg), var(--atlas-card-shadow);
+}
+
+.atlas-stage[data-lod="macro"] .atlas-node[data-status="draft"] {
+  box-shadow: inset 4px 0 0 var(--status-draft-fg), var(--atlas-card-shadow);
+}
+
+.atlas-stage[data-lod="macro"] .atlas-node[data-status="finished"] {
+  box-shadow: inset 4px 0 0 var(--status-finished-fg);
+}
+
+.atlas-stage[data-lod="macro"] .atlas-node[data-status="cancelled"] {
+  box-shadow: inset 4px 0 0 var(--status-cancelled-fg);
+}
+
+.atlas-stage[data-lod="macro"] .atlas-archive-icon {
+  transform: scale(1.18);
+  transform-origin: center;
+}
+
+.atlas-stage[data-lod="macro"] .atlas-node-title {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+  -webkit-line-clamp: 1;
+}
+
+.atlas-stage[data-lod="macro"] .atlas-archive-meta:not([data-exception="true"]),
+.atlas-stage[data-lod="macro"] .atlas-node-time,
+.atlas-stage[data-lod="macro"] .atlas-node-footer,
+.atlas-stage[data-lod="macro"] .atlas-node-context,
+.atlas-stage[data-lod="macro"] .atlas-node-descendants,
+.atlas-stage[data-lod="macro"] .atlas-node-retry {
+  display: none;
+  opacity: 0;
+}
+
+.atlas-stage[data-lod="macro"] .atlas-archive-meta[data-exception="true"] {
+  color: var(--status-cancelled-fg);
+  font-weight: 600;
+}
+
+/* ---- L3: Micro (>= 125%) — Inline Close-Up Peek ---- */
+.atlas-stage[data-lod="micro"] .atlas-node[data-compact-card="true"] {
+  padding-block: 6px;
+}
+
+.atlas-stage[data-lod="micro"] .atlas-node[data-compact-card="true"] .atlas-archive-body {
+  gap: 1px;
+}
+
+.atlas-stage[data-lod="micro"] .atlas-node[data-compact-card="true"] .atlas-node-title {
+  font-size: 12px;
+  line-height: 1.25;
+  -webkit-line-clamp: 1;
+}
+
+.atlas-stage[data-lod="micro"] .atlas-micro-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 1px;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.2;
+  opacity: 1;
+}
+
+.atlas-micro-meter {
+  flex: none;
+  width: 28px;
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+
+.atlas-micro-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--status-online-fg);
+}
+
+.atlas-micro-harness {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.atlas-micro-harness .worker-brand-mark,
+.atlas-micro-harness .worker-harness-mark,
+.atlas-micro-harness img,
+.atlas-micro-harness svg {
+  width: 11px;
+  height: 11px;
+}
+
+.atlas-micro-updated {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.atlas-stage[data-lod="micro"] .atlas-micro-id {
+  display: inline-block;
+  margin-inline-start: auto;
+  color: var(--text-muted);
+  font-size: 10px;
+  opacity: 1;
+}
+
+.atlas-stage[data-lod="micro"] .atlas-micro-detail {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atlas-micro-row,
+  .atlas-micro-detail,
+  .atlas-micro-id,
+  .atlas-archive-meta,
+  .atlas-node-footer,
+  .atlas-node-time,
+  .atlas-node-context,
+  .atlas-node-descendants {
+    transition: none !important;
+  }
+}

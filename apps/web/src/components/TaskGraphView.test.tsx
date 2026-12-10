@@ -292,4 +292,44 @@ describe("TaskGraphView standalone columns", () => {
     // A pure resize within the same scope must not reshuffle the board.
     expect(nodeXs(view.container).join(",")).toBe(beforeResize);
   });
+
+  it("propagates data-lod across macro, standard, and micro zoom tiers without changing card geometry", async () => {
+    const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
+    const view = renderGraph(TASKS, controlsRef, {
+      selectedTaskId: null,
+      inspectorOpen: false,
+    });
+    const stage = view.container.querySelector<HTMLElement>(".atlas-stage") as HTMLElement;
+    stageSize(stage);
+    await settle(30);
+
+    const node = view.container.querySelector<HTMLElement>(".atlas-node")!;
+    const initialSize = `${node.style.width}x${node.style.height}`;
+    expect(stage.getAttribute("data-lod")).toBe("standard");
+
+    // Zoom in past 1.25 -> micro
+    act(() => {
+      controlsRef.current?.zoomIn();
+      controlsRef.current?.zoomIn();
+      controlsRef.current?.zoomIn();
+    });
+    await settle(30);
+    expect(stage.getAttribute("data-lod")).toBe("micro");
+    expect(`${node.style.width}x${node.style.height}`).toBe(initialSize);
+
+    // Reset to 1.0 -> standard
+    act(() => controlsRef.current?.resetZoom());
+    await settle(30);
+    expect(stage.getAttribute("data-lod")).toBe("standard");
+
+    // Zoom out past 0.48 -> macro
+    act(() => {
+      for (let i = 0; i < 6; i += 1) {
+        controlsRef.current?.zoomOut();
+      }
+    });
+    await settle(30);
+    expect(stage.getAttribute("data-lod")).toBe("macro");
+    expect(`${node.style.width}x${node.style.height}`).toBe(initialSize);
+  });
 });

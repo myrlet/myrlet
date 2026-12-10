@@ -65,6 +65,39 @@ export interface AtlasViewportSize {
 
 export type AtlasDensity = "compact" | "regular";
 
+/** Discrete Semantic Zoom Level of Detail tier for Atlas Task cards. */
+export type AtlasLod = "macro" | "standard" | "micro";
+
+export const LOD_MACRO_ENTER = 0.48;
+export const LOD_MACRO_EXIT = 0.54;
+export const LOD_MICRO_ENTER = 1.25;
+export const LOD_MICRO_EXIT = 1.15;
+
+/**
+ * Resolve the discrete 3-tier LOD from viewport scale with hysteresis deadbands
+ * so zooming near a boundary never flickers:
+ * - `macro` ↔ `standard`: enter `< 0.48`, exit `> 0.54`
+ * - `standard` ↔ `micro`: enter `> 1.25`, exit `< 1.15`
+ */
+export function resolveAtlasLod(
+  scale: number,
+  prevLod: AtlasLod = "standard",
+): AtlasLod {
+  if (scale < LOD_MACRO_ENTER) {
+    return "macro";
+  }
+  if (scale > LOD_MICRO_ENTER) {
+    return "micro";
+  }
+  if (prevLod === "macro") {
+    return scale > LOD_MACRO_EXIT ? "standard" : "macro";
+  }
+  if (prevLod === "micro") {
+    return scale < LOD_MICRO_EXIT ? "standard" : "micro";
+  }
+  return "standard";
+}
+
 const clampScale = (scale: number): number => Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
 
 export const snapToStep = (value: number): number =>

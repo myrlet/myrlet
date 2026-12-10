@@ -236,4 +236,38 @@ describe("Atlas Task card information allocation", () => {
     );
     expect(textOf(withRecord.container, ".atlas-node-signal-text")).toContain("5m 5s");
   });
+
+  it("exposes truthful Micro-tier Snapshot facts without fabricating missing progress bars", () => {
+    const withSteps = makeSnapshot("task-micro-steps", {
+      title: "Micro with steps",
+      status: "finished",
+      executorKind: "codex",
+      progressSummary: { resolvedSteps: 4, totalSteps: 5, percentage: 80 },
+    });
+    const view1 = renderCard(withSteps);
+    expect(view1.container.querySelector(".atlas-micro-meter")).not.toBeNull();
+    expect(view1.container.querySelector(".atlas-micro-id")?.textContent).toBeTruthy();
+    expect(view1.container.querySelector(".atlas-micro-harness")).not.toBeNull();
+    view1.unmount();
+
+    const withoutSteps = makeSnapshot("task-micro-no-steps", {
+      title: "Micro without steps",
+      status: "finished",
+      executorKind: null,
+      progressSummary: null,
+    });
+    const view2 = renderCard(withoutSteps);
+    expect(view2.container.querySelector(".atlas-micro-meter")).toBeNull();
+    expect(view2.container.querySelector(".atlas-micro-harness")).toBeNull();
+    expect(view2.container.querySelector(".atlas-micro-id")?.textContent).toBeTruthy();
+    view2.unmount();
+
+    const heldBlocked = makeSnapshot("task-micro-held", {
+      title: "Held waiting on dep",
+      status: "held",
+      blockedBy: [{ taskId: "dep-alpha-001", status: "dispatched" }],
+    });
+    const view3 = renderCard(heldBlocked);
+    expect(view3.container.querySelector(".atlas-micro-detail")?.textContent).toContain("Blocked:");
+  });
 });

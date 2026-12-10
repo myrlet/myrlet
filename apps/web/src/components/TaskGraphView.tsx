@@ -22,9 +22,11 @@ import {
   ZOOM_FACTOR,
   centerOnWorldPoint,
   densityFor,
+  resolveAtlasLod,
   standaloneColumnsFor,
   visibleWorldRect,
 } from "./atlas/atlasViewport";
+import type { AtlasLod } from "./atlas/atlasViewport";
 import { useAtlasFocus } from "./atlas/useAtlasFocus";
 import { revealTaskInView } from "./atlas/atlasViewport";
 import { useAtlasOffsets } from "./atlas/useAtlasOffsets";
@@ -447,13 +449,20 @@ export function TaskGraphView(props: TaskGraphViewProps) {
 
   const viewWorld = visibleWorldRect(view, viewport);
   const density = densityFor(view.scale);
+  const [lod, setLod] = useState<AtlasLod>(() => resolveAtlasLod(view.scale, "standard"));
+  useEffect(() => {
+    setLod((current) => {
+      const next = resolveAtlasLod(view.scale, current);
+      return next === current ? current : next;
+    });
+  }, [view.scale]);
   const empty = layoutTasks.length === 0;
 
   return (
     <div className="atlas-board">
       <AtlasCanvas
         stageRef={stageRef}
-        frame={{ view, panning: pointer.panning, animating }}
+        frame={{ view, panning: pointer.panning, animating, lod }}
         model={{
           layout: {
             nodes: spatial.nodes,

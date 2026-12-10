@@ -11,7 +11,7 @@ import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode, RefOb
 
 import { AtlasCardLayer } from "./AtlasCardLayer";
 import { AtlasEdgeLayer } from "./AtlasEdges";
-import type { AtlasDensity } from "./atlasViewport";
+import type { AtlasDensity, AtlasLod } from "./atlasViewport";
 import type { AtlasEdge, AtlasLayout, AtlasPosition, AtlasSubgraph, AtlasView } from "../workAtlasLayout";
 import type { WorkerRecord } from "../../api/types";
 import type { TaskWorkContext } from "../../model/taskContext";
@@ -21,6 +21,7 @@ interface AtlasFrame {
   readonly view: AtlasView;
   readonly panning: boolean;
   readonly animating?: boolean;
+  readonly lod?: AtlasLod;
 }
 
 /** Everything computed from Tasks, Workers, and persisted offsets. */
@@ -74,11 +75,11 @@ export function AtlasCanvas({
   overlays,
   children,
 }: AtlasCanvasProps) {
-  const { view, panning, animating = false } = frame;
+  const { view, panning, animating = false, lod = "standard" } = frame;
   const { layout, positions, edges, workerById, taskContextById, density, filteredOutIds } = model;
   return (
     <section
-      ref={stageRef} className="atlas-stage" aria-label="Task graph canvas" data-panning={panning}
+      ref={stageRef} className="atlas-stage" aria-label="Task graph canvas" data-panning={panning} data-lod={lod}
       onPointerDown={interaction.onPointerDown} onPointerMove={interaction.onPointerMove}
       onPointerUp={(event) => interaction.onPointerUp(event, true)}
       onPointerCancel={(event) => interaction.onPointerUp(event, false)}
