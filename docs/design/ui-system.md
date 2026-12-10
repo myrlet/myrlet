@@ -1,10 +1,10 @@
 # Myrlet UI Design System
 
-Visual and interaction principles for the Myrlet Web UI (`apps/web/`, React/TypeScript/Vite served same-origin by `hub`, with an optional Tauri 2 desktop shell in a later iteration). Product semantics remain owned by [the canonical architecture](../architecture/README.md).
+Visual and interaction principles for the Myrlet Web UI (`apps/web/`, React/TypeScript/Vite served same-origin by `hub`, with an optional Tauri 2 desktop shell in a later iteration). This document applies the cross-surface [Myrlet Design Principles](../../DESIGN.md) to the Web UI. Product semantics remain owned by [the canonical architecture](../architecture/README.md).
 
 ## 1. Design Intent — Quiet Precision
 
-Myrlet is operational infrastructure, not a chatbot or decorative SaaS dashboard.
+Apply [Quiet Precision](../../DESIGN.md) through the following Web-specific constraints.
 
 - **Calm & precise**: restrained solid surfaces, clear labels, aligned identifiers, explicit state.
 - **Truthful**: never invent percentages, step counts, running verdicts, or success/failure from `finished`, `cancelled`, or offline Workers.
