@@ -24,7 +24,7 @@ use serde_json::{Map, Value};
 
 use protocol as p;
 
-use super::{
+use crate::activity::{
     background_task_event, bool_field, bounded, error_event, first_string, first_u64,
     lifecycle_event, message_event, notification_event, reasoning_event, string_field, summary,
     u64_field, ActivityEvent, ActivityStatus, Pending, Projected, RunEndOutcome, RunFacts,
@@ -76,7 +76,7 @@ enum PendingTool {
 }
 
 #[derive(Default)]
-pub(crate) struct ClaudeParser {
+pub struct ClaudeParser {
     tools: Pending<PendingTool>,
     unknown: HashMap<String, u64>,
     /// Replayed user inputs seen: the first is the echoed startup prompt, which is excluded.
@@ -500,7 +500,7 @@ fn classify_result(is_error: bool, terminal_reason: Option<&str>) -> Option<RunE
 }
 
 fn content_blocks(obj: &Map<String, Value>) -> Option<Vec<Value>> {
-    super::content_blocks(obj)
+    crate::activity::content_blocks(obj)
 }
 
 /// The parent tool ID of a nested/subagent event, when the source reports one.

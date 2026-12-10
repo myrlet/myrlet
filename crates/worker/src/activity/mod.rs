@@ -1,6 +1,7 @@
-//! Normalized Harness activity: turn one Harness's stdout JSONL into the shared typed
-//! Activity events, a Summary, and run facts. Pure functions over lines, no I/O and no
-//! runtime wiring.
+//! The shared Activity contract: typed events, the tailer's sequencing and checkpoint state,
+//! and the helpers a Harness parser builds items with. Harness-specific parsing lives under
+//! `crate::harness::<kind>::activity`; this module owns only what is common and never
+//! dispatches on a Harness kind itself.
 //!
 //! Each parser emits [`ActivityEvent`]s. An event with a correlation `key` updates one
 //! logical item: the first observation of a key assigns its `seq`, and later observations
@@ -15,11 +16,7 @@ pub use protocol::{ActivityStatus, RunEndOutcome, Usage};
 
 use crate::HarnessKind;
 
-mod claude;
-mod codex;
-mod file_stats;
-mod pi;
-pub mod tail;
+pub(crate) mod tail;
 
 /// One normalized observation from a Harness stream, before `seq` assignment.
 ///
@@ -116,17 +113,20 @@ pub struct RunFacts {
     pub end_outcome: Option<RunEndOutcome>,
 }
 
+/// The per-Harness parser that consumes one native stdout stream.
+pub enum Inner {
+    Claude(crate::harness::claude::activity::ClaudeParser),
+    Codex(crate::harness::codex::activity::CodexParser),
+    Pi(crate::harness::pi::activity::PiParser),
+}
+
 /// Incremental parser for one Harness stream. Feed it one line at a time; it returns the
 /// events that line produced and accumulates run facts as they become known.
+///
+/// `Inner` construction is the only kind-aware step, and it lives in `crate::harness`.
 pub struct ActivityParser {
     facts: RunFacts,
     inner: Inner,
-}
-
-enum Inner {
-    Claude(claude::ClaudeParser),
-    Codex(codex::CodexParser),
-    Pi(pi::PiParser),
 }
 
 impl ActivityParser {
@@ -141,12 +141,7 @@ impl ActivityParser {
     /// replay of the accepted prefix starts from a fresh parser instead (see
     /// [`tail::ActivityTailer::absorb_accepted`]), which recomputes the same total once.
     pub fn with_facts(kind: HarnessKind, facts: RunFacts) -> Self {
-        let usage = facts.usage;
-        let inner = match kind {
-            HarnessKind::Claude => Inner::Claude(claude::ClaudeParser::new(usage)),
-            HarnessKind::Codex => Inner::Codex(codex::CodexParser::new(usage)),
-            HarnessKind::Pi => Inner::Pi(pi::PiParser::new(usage)),
-        };
+        let inner = (kind.harness().events.parser)(facts.usage);
         Self { facts, inner }
     }
 
@@ -197,18 +192,18 @@ fn parse_line(line: &str) -> Option<Value> {
 }
 
 /// String field of a JSON object.
-fn string_field<'a>(obj: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+pub(crate) fn string_field<'a>(obj: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     obj.get(key).and_then(Value::as_str)
 }
 
 /// String field of a JSON value; non-objects yield `None`.
-fn value_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+pub(crate) fn value_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
 /// Content blocks of a `user`/`assistant` record whose `message.content` is either an array of
 /// typed blocks or a bare string (a replayed user message).
-fn content_blocks(obj: &Map<String, Value>) -> Option<Vec<Value>> {
+pub(crate) fn content_blocks(obj: &Map<String, Value>) -> Option<Vec<Value>> {
     let content = obj.get("message")?.as_object()?.get("content")?;
     match content {
         Value::Array(blocks) => Some(blocks.clone()),
@@ -218,17 +213,17 @@ fn content_blocks(obj: &Map<String, Value>) -> Option<Vec<Value>> {
 }
 
 /// Unsigned integer field of a JSON object.
-fn u64_field(obj: &Map<String, Value>, key: &str) -> Option<u64> {
+pub(crate) fn u64_field(obj: &Map<String, Value>, key: &str) -> Option<u64> {
     obj.get(key).and_then(Value::as_u64)
 }
 
 /// Boolean field of a JSON object.
-fn bool_field(obj: &Map<String, Value>, key: &str) -> Option<bool> {
+pub(crate) fn bool_field(obj: &Map<String, Value>, key: &str) -> Option<bool> {
     obj.get(key).and_then(Value::as_bool)
 }
 
 /// Flatten a tool result that is either a string or an array of `{ "type": "text", "text" }`.
-fn text_content(value: &Value) -> Option<String> {
+pub(crate) fn text_content(value: &Value) -> Option<String> {
     match value {
         Value::String(text) => Some(text.clone()),
         Value::Array(blocks) => {
@@ -243,13 +238,13 @@ fn text_content(value: &Value) -> Option<String> {
 }
 
 /// First present string among several aliases.
-fn first_string(obj: &Map<String, Value>, keys: &[&str]) -> Option<String> {
+pub(crate) fn first_string(obj: &Map<String, Value>, keys: &[&str]) -> Option<String> {
     keys.iter()
         .find_map(|key| string_field(obj, key).map(str::to_owned))
 }
 
 /// First present integer among several aliases.
-fn first_u64(obj: &Map<String, Value>, keys: &[&str]) -> Option<u64> {
+pub(crate) fn first_u64(obj: &Map<String, Value>, keys: &[&str]) -> Option<u64> {
     keys.iter().find_map(|key| u64_field(obj, key))
 }
 

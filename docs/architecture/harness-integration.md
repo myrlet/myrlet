@@ -7,7 +7,7 @@ Myrlet integrates with Harnesses without modifying, forking, hooking, or sandbox
 Adapters are thin, non-invasive bridges over existing Harness interfaces (preference order: native SDK/API → native event callbacks → CLI / structured output → external process bridge). Initial targets are **Claude Code**, **Codex**, **Pi**, and plain **Process**.
 
 - **Minimal Adapter contract**: retain `submit(request)` and `cancel(execution_ref)`, plus one `control(execution_ref, request)` for the live `append` operation of [Interactive execution](#interactive-execution). Every claimed Harness-backed Task launches a fresh native Session in its private per-Task directory. Keep provider protocol details inside adapters. Do not add cross-Task Session discovery or restore, speculative capability discovery, generic reconciliation, reattachment APIs, or pause/resume state machines. Unsupported operations remain explicit.
-- **Zero intrusion**: Never patch/fork a Harness, inject hooks/extensions/MCP servers, rewrite repo files (`AGENTS.md`, `CLAUDE.md`, `.mcp.json`), or read, scan, restore, or manage Harness Sessions, Workspaces, or Provider Credentials.
+- **Zero intrusion**: Never patch/fork a Harness, inject hooks/extensions/MCP servers, rewrite repo files (`AGENTS.md`, `CLAUDE.md`, `.mcp.json`), or restore, resume, migrate, or manage Harness Sessions, Workspaces, or Provider Credentials. The one exception is operator-configured, read-only location of the Session file associated with a claimed Task ([Native Session location](#native-session-location)); Myrlet never reads its records.
 - **End detection & cancellation**: Worker observes the end of local handling and posts HTTP `/finish` without judging success or failure. `cancel(execution_ref)` signals the process group / native interrupt and relays what the backend answered without claiming physical termination of external side effects.
 
 ## Interactive execution
@@ -240,6 +240,38 @@ The plain `process` Executor is kept for tests, demos (including the all-in-one 
 
 - **Cross-Task native Session resume is not supported in `0.1.0`**: `run.sessionId` is captured passively as an observational fact and is never reused by Myrlet to continue or restore a Session across Tasks. Multi-step work continues explicitly through Deliverables, `sourceTaskId`, and scoped Prompts.
 - Native `append` delivery (`steer` versus queued follow-up) depends on the installed Harness and its headless interface. A missing native capability is not emulated through TUI, injected extensions, hooks, or extra LLM calls.
+
+## Native Session location
+
+**Persistence belongs to the operator; location belongs to Myrlet.** The operator installs, configures, authenticates, upgrades, and stores the Harness however they choose. When the operator names a Session root in `worker.yaml`, the Worker can resolve the one native Session file the Harness wrote for a claimed Task and confirm it is readable. This release stops there: Myrlet never reads Session records, never reports their content, and never adds them to Activity.
+
+- **Optional configuration**: an Executor may declare an absolute local `sessionDir` ([`worker.yaml`](storage.md#workeryaml)). It stays local to the Worker and is never reported in the inventory, a Task, or an API. It is rejected for the plain `process` Executor and for an empty, relative, or `..`-containing path. A missing or unreadable directory is not a configuration error and never affects execution. Omitting it disables resolution. A `sessionDir` change is a local-only reload, like Executor `path`/`args`.
+- **Attribution by the native ID, never by time**: the Worker already observes `run.sessionId` from the Harness's own stdout. Resolution matches only a file name that carries that ID under the Harness's verified layout. It never guesses from modification time, never selects an unrelated or manually created Session, and never crosses Tasks. Concurrent Tasks sharing one root resolve their own files.
+- **Bounded and read-only**: the search is capped by a fixed directory-entry budget and never follows a symlinked directory; a resolved file is opened with `O_NOFOLLOW` only to confirm read access, and its contents are never read. Resolution never writes, renames, or deletes a native file.
+- **Explicit outcomes**: no observed ID, an unsafe ID, an unavailable root, no match, more than one match, and a resolved-but-unreadable file are distinct outcomes. Each is a path-free diagnostic; none is a Task verdict and none delays Finish, cancellation, shutdown, or Slot release.
+- **Verified layouts**: the layout below was verified against real files. A future Harness version that changes it yields "not found" rather than a wrong read.
+
+| Harness | Session root (`sessionDir`) | File layout | Native ID mapping |
+| --- | --- | --- | --- |
+| Pi `1.6.0` | `<agent>/sessions` | `--<cwd with / → ->--/<timestamp>_<sessionId>.jsonl` | `get_state.sessionId` |
+| Claude Code `2.1.340` | `<config>/projects` | `<cwd with /, . and space → ->/<sessionId>.jsonl` | `system/init.session_id` |
+| Codex `0.174.0` | `<codex home>/sessions` | `YYYY/MM/DD/rollout-<timestamp>-<threadId>.jsonl` | `thread/start` `thread.id` |
+
+- **Scope limits**: only the three supported Harness kinds, only the current Task's own Session, and location plus read-access verification only. No record content, transcript collection, Activity item, resume, import, backup, migration, cross-Task discovery, or write to the operator's Session store. The operator remains responsible for persistence, retention, and backups.
+
+## Internal Harness abstraction
+
+Harness-specific behavior lives under `crates/worker/src/harness/`; shared execution machinery stays in `adapter/` (process lifecycle, submission, cancellation) and `activity/` (sequencing, checkpointing, reporting). The dependency direction is:
+
+```text
+Worker Runtime -> ExecutorAdapter -> HarnessCliAdapter -> Harness (one value per kind)
+                                                           |- claude
+                                                           |- codex
+                                                           `- pi
+```
+
+A `Harness` value carries everything that differs between Harnesses: launch arguments and where a requested model goes, the native append profile, the native codec constructor, the Activity parser constructor, and the Session-file layout. `HarnessKind` resolves to it in one place; other Worker components never match on a kind to select behavior. Adding a Harness adds one module that constructs a `Harness`, plus its codec and Activity parser. Codec and parser field mapping remain validated against real captures.
+
 - A Harness inherits the operator's global agent instructions and may spawn nested Harnesses. Projection uses only observations emitted in the captured stdout of the claimed execution.
 - Harnesses persist their own session files in the user's home.
 - Harness output still needs human review.

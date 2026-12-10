@@ -2,13 +2,13 @@ use serde_json::{Map, Value};
 
 use protocol as p;
 
-use super::super::file_stats;
-use super::super::{
+use super::{PiParser, ToolState};
+use crate::activity::{
     bounded, command_event, file_change_event, file_read_event, first_string, first_u64,
     input_value, string_field, text_content, tool_call_event, ActivityEvent, ActivityStatus,
     Projected,
 };
-use super::{PiParser, ToolState};
+use crate::harness::file_stats;
 
 impl PiParser {
     /// A native `toolResult` message carries the same completion as `tool_execution_end`;

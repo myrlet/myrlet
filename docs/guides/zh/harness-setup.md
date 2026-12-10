@@ -42,6 +42,46 @@ Worker 启动 Harness 后，Harness 只通过 Worker 控制套接字上的执行
 
 开始时运行一次 `myrlet context <task-id>`，之后所有报告都使用同一个任务 ID。强制的引导流程、三个作用域 Prompt、Progress 与 Result 报告、Deliverable 以及连续性规则由 [Worker Harness 执行（英文）](../worker-harness-execution.md)介绍；具体契约由 [Harness 集成](../../architecture/harness-integration.md)定义。
 
+## 指向原生 Session 存储（可选）
+
+默认情况下，Myrlet 为每个 Task 启动全新的原生 Session，并且只根据 Harness 的 stdout 描述工作，不读取 Harness 的 Session 文件。你可以选择让 Worker **定位**它为每个已领取 Task 启动的那个 Session，并确认自己能够读取它：在 `worker.yaml` 中给出该 Harness 的 Session 根目录即可：
+
+```yaml
+hub: https://hub.example.invalid
+slots: 1
+executors:
+  - kind: pi
+    sessionDir: /srv/pi/agent/sessions
+  - kind: codex
+    sessionDir: /srv/codex-home/sessions
+  - kind: claude
+    sessionDir: /srv/claude-config/projects
+```
+
+该目录必须是绝对路径、对 Worker 运行用户可读，并指向你已安装 Harness 实际写入的根目录。Myrlet 实测版本（Pi `1.6.0`、Claude Code `2.1.340`、Codex CLI `0.174.0`）的根目录如下：
+
+| Harness | `sessionDir` 根目录 | Worker 定位的文件 |
+| --- | --- | --- |
+| Pi | `<PI_CODING_AGENT_DIR>/sessions`（默认 `~/.pi/agent/sessions`） | `<cwd>/<timestamp>_<sessionId>.jsonl` |
+| Claude Code | `<CLAUDE_CONFIG_DIR>/projects`（默认 `~/.claude/projects`） | `<cwd>/<sessionId>.jsonl` |
+| Codex | `<CODEX_HOME>/sessions`（默认 `~/.codex/sessions`） | `YYYY/MM/DD/rollout-<timestamp>-<threadId>.jsonl` |
+
+`sessionDir` 只是**读取定位器，不是存储覆盖**：Myrlet 从不设置 `HOME`、`PI_CODING_AGENT_DIR`、`CLAUDE_CONFIG_DIR`、`CODEX_HOME` 或任何 Harness 参数，也从不写入、重命名、移动或删除 Session 文件。请按各 Harness 自己的受支持方式安装和配置，然后告诉 Worker 该 Harness 已经将会话保存在哪里。
+
+**本版本只定位 Session 并确认可读。** Worker 使用它已经从 Harness stdout 观察到的原生 Session ID，在配置的根目录下匹配已验证的文件名，并打开该文件一次以确认读取权限，但不读取任何记录。它只记录成功，或记录一条不含路径的失败原因（未观察到 ID、根目录缺失、未匹配、匹配不唯一或不可读）。它从不读取、解析、报告或上传会话内容，不会向 Activity 添加 Session 条目，也不改变 Task 状态。省略 `sessionDir` 时行为完全不变；目录缺失或不可读也从不会影响执行。
+
+对容器化 Worker，把 Harness 写入的同一个目录挂载进去即可。当 Harness 独立写入时，只读挂载就足够：
+
+```yaml
+# docker compose，Worker 服务
+volumes:
+  - /srv/pi/agent:/srv/pi/agent:ro
+```
+
+挂载必须对 Worker 的 UID 可读；如果二者共用同一个目录，该 UID 也必须与运行 Harness 的身份一致。暴露 Harness 的整个配置目录同时也把它的凭据暴露给 Worker 用户；在 Harness 允许时尽量只挂载 Session 根目录，共享 UID 的边界见[安全运维](security.md)。Session 的持久化、保留与备份由操作者负责。
+
+限制：仅支持这三种 Harness，且仅限当前 Task 自己的 Session；只做定位和读取权限验证，使用固定的目录条目预算并且不跟随符号链接。
+
 ## 在 Worker 环境中运行
 
 Harness 必须在运行 Worker 的同一操作系统账户以及同一容器或 VM 下安装并认证。Myrlet 以一种不受限的模式启动它，因此 Worker 本身必须在外部隔离；参见[安全运维](security.md)和[授权 — 非侵入式 Harness 边界](../../architecture/authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox)。
