@@ -230,4 +230,13 @@ describe("TaskDetailPanel unified task view", () => {
     expect(activityTab.getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(activityTab.id);
   });
+
+  it("shows an Archived badge and honest retention note when archivedAtMs is set", () => {
+    renderPanel(makeTaskRecord("archived-task", {
+      status: "finished",
+      archivedAtMs: Date.now() - 3_600_000,
+    }));
+    expect(screen.getByText("Archived")).toBeTruthy();
+    expect(screen.getByText(/Hub retains full record; Worker local directory cleans up 72h after archival/)).toBeTruthy();
+  });
 });

@@ -2204,3 +2204,18 @@
   color: var(--text-secondary);
   font-size: var(--text-sm);
 }
+
+.detail-archived-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border: 1px dashed var(--border-default);
+  border-radius: var(--radius-pill);
+  background: var(--bg-well);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+}

@@ -45,6 +45,19 @@ export interface TaskFilterSelection {
   readonly perspective: TaskPerspective;
   /** Narrowing within the perspective; empty means all states. */
   readonly statuses: ReadonlySet<TaskStatus>;
+  /**
+   * Whether terminal Tasks stamped with `archivedAtMs` are included.
+   * Defaults to `true` when omitted so callers that do not pass it keep
+   * existing behavior.
+   */
+  readonly showArchived?: boolean;
+}
+
+/** Whether the Hub has stamped this Task Archived (`archivedAtMs` present). */
+export function isTaskArchived(
+  task: Pick<SnapshotTaskSummary, "archivedAtMs">,
+): boolean {
+  return task.archivedAtMs != null && Number.isFinite(task.archivedAtMs);
 }
 
 export const EMPTY_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>();
@@ -84,6 +97,9 @@ export function matchesTaskFilters(
   task: SnapshotTaskSummary,
   selection: TaskFilterSelection,
 ): boolean {
+  if (selection.showArchived === false && isTaskArchived(task)) {
+    return false;
+  }
   if (!perspectiveIncludes(selection.perspective, task.status)) {
     return false;
   }

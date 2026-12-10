@@ -44,6 +44,9 @@ export interface WorkspaceChromeProps {
   readonly statusCounts: Readonly<Record<TaskStatus, number>>;
   readonly onToggleStatus: (status: TaskStatus) => void;
   readonly onClearStatuses: () => void;
+  readonly showArchived?: boolean;
+  readonly archivedCount?: number;
+  readonly onToggleShowArchived?: () => void;
   readonly workerToken: string | null;
   readonly onClearWorker: () => void;
   readonly isolated: boolean;
@@ -89,6 +92,9 @@ export function WorkspaceChrome({
   statusCounts,
   onToggleStatus,
   onClearStatuses,
+  showArchived = false,
+  archivedCount = 0,
+  onToggleShowArchived,
   workerToken,
   onClearWorker,
   isolated,
@@ -171,6 +177,9 @@ export function WorkspaceChrome({
           statusCounts={statusCounts}
           onToggleStatus={onToggleStatus}
           onClearStatuses={onClearStatuses}
+          showArchived={showArchived}
+          archivedCount={archivedCount}
+          onToggleShowArchived={onToggleShowArchived}
           workerToken={workerToken}
           onClearWorker={onClearWorker}
           isolated={isolated}

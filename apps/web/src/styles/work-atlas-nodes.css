@@ -804,3 +804,11 @@
     display: none;
   }
 }
+
+.atlas-node[data-archived="true"] {
+  border-style: dashed;
+}
+
+.atlas-node[data-archived="true"]:not(:hover):not([data-selected="true"]) {
+  background: color-mix(in srgb, var(--bg-surface) 80%, var(--bg-canvas));
+}

@@ -3,7 +3,7 @@ import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
 import type { HubClient } from "../../api/client";
 import type { ArtifactMetadata, ProgressSummary, TaskRecord, TaskTreeResponse, WorkerRecord } from "../../api/types";
-import { EXECUTOR_KIND_LABELS, TASK_STATUS_META } from "../../format";
+import { EXECUTOR_KIND_LABELS, formatRelativeTime, TASK_STATUS_META } from "../../format";
 import { shortId } from "../../model/shortId";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
 import type { ActivityHint } from "../../state/useTaskActivity";
@@ -76,7 +76,9 @@ function StatusContextNote({
           .join(", ")}${task.blockedBy.length > 3 ? ` +${task.blockedBy.length - 3} more` : ""}`
       : null;
 
-  if (note === null && !(task.status === "cancelled" && task.cancelReason)) {
+  const isArchived = task.archivedAtMs != null && Number.isFinite(task.archivedAtMs);
+
+  if (note === null && !(task.status === "cancelled" && task.cancelReason) && !isArchived) {
     return null;
   }
 
@@ -95,6 +97,14 @@ function StatusContextNote({
       ) : null}
       {task.status === "cancelled" && task.cancelReason ? (
         <p className="exec-summary-note">Reason: {task.cancelReason}</p>
+      ) : null}
+      {isArchived ? (
+        <p
+          className="exec-summary-note"
+          title={`Archived ${new Date(task.archivedAtMs!).toLocaleString()}`}
+        >
+          Archived {formatRelativeTime(task.archivedAtMs!)} · Hub retains full record; Worker local directory cleans up 72h after archival.
+        </p>
       ) : null}
     </div>
   );

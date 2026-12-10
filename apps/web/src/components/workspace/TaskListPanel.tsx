@@ -251,6 +251,8 @@ export function TaskListPanel({
                   ? shortId(row.task.claimedWorkerId)
                   : "";
               const indent = trimmed !== "" ? 0 : Math.min(row.depth, 5) * 14;
+              const isArchived =
+                row.task.archivedAtMs != null && Number.isFinite(row.task.archivedAtMs);
               const focusRow = (): void => {
                 setFocusedTaskId(row.id);
                 onSelectTask(row.id);
@@ -266,6 +268,7 @@ export function TaskListPanel({
                     data-task-id={row.id}
                     data-selected={selected ? "true" : undefined}
                     data-muted={filterActive && !row.matchesFilter ? "true" : undefined}
+                    data-archived={isArchived ? "true" : undefined}
                     className="list-panel-row"
                     style={{ paddingInlineStart: `${10 + indent}px` }}
                     tabIndex={isTabStop ? 0 : -1}
@@ -310,6 +313,14 @@ export function TaskListPanel({
                     <span className="list-panel-row-title" title={`${row.title} (${shortId(row.id)})`}>
                       {row.title}
                     </span>
+                    {isArchived ? (
+                      <span
+                        className="list-panel-archived-tag"
+                        title={`Archived ${new Date(row.task.archivedAtMs!).toLocaleString()}`}
+                      >
+                        Archived
+                      </span>
+                    ) : null}
 
                     <span className="list-panel-row-meta tabular">
                       <span className="list-panel-slot-worker truncate" title={workerName || undefined}>

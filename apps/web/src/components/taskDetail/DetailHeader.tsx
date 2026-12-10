@@ -9,7 +9,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Braces, Check, Clock3, Copy, Server, X } from "lucide-react";
+import { Archive, Braces, Check, Clock3, Copy, Server, X } from "lucide-react";
 
 import type { TaskRecord, TaskTreeResponse, TaskStatus, WorkerRecord } from "../../api/types";
 import { formatDuration, formatRelativeTime } from "../../format";
@@ -291,6 +291,15 @@ export function LoadedDetailHeader({
         )}
         <div className="detail-subtitle">
           <TaskStatusBadge status={status} />
+          {task.archivedAtMs != null ? (
+            <span
+              className="detail-archived-badge"
+              title={`Archived ${new Date(task.archivedAtMs).toLocaleString()} · Hub retains full record; Worker local directory cleans up 72h after archival`}
+            >
+              <Archive size={11} strokeWidth={1.75} aria-hidden="true" />
+              <span>Archived</span>
+            </span>
+          ) : null}
           {task.task.spaceId ? (
             <span className="detail-header-space" title="Space">
               {task.task.spaceId}

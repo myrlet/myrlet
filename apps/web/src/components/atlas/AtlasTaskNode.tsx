@@ -381,13 +381,15 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   if (compactArchive) {
     const isFinished = task.status === "finished";
     const statusWord = isFinished ? "Finished" : "Cancelled";
+    const isArchived = task.archivedAtMs != null && Number.isFinite(task.archivedAtMs);
     const subtitleParts = [
       workerName ? `${statusWord} · ${workerName}` : statusWord,
+      isArchived ? "Archived" : null,
       signal.text,
     ].filter(Boolean);
 
     return (
-      <div {...commonProps}>
+      <div {...commonProps} data-archived={isArchived ? "true" : undefined}>
         <span
           className="atlas-archive-icon"
           data-status={task.status}

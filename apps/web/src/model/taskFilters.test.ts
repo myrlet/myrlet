@@ -111,4 +111,19 @@ describe("task filters", () => {
     expect(matchesTaskFilters(TASKS[3], ACTIVE)).toBe(false);
     expect(matchesTaskFilters(TASKS[3], ALL)).toBe(true);
   });
+
+  it("hides archived tasks only when showArchived is explicitly false", () => {
+    const archived = makeSnapshot("arch-1", {
+      status: "finished",
+      archivedAtMs: 1_764_087_300_000,
+    });
+    const recentFinished = makeSnapshot("fin-1", {
+      status: "finished",
+      archivedAtMs: null,
+    });
+    expect(matchesTaskFilters(archived, { perspective: "all", statuses: EMPTY_STATUSES, showArchived: false })).toBe(false);
+    expect(matchesTaskFilters(recentFinished, { perspective: "all", statuses: EMPTY_STATUSES, showArchived: false })).toBe(true);
+    expect(matchesTaskFilters(archived, { perspective: "all", statuses: EMPTY_STATUSES, showArchived: true })).toBe(true);
+    expect(matchesTaskFilters(archived, ALL)).toBe(true);
+  });
 });

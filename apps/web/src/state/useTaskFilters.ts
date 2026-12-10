@@ -17,6 +17,7 @@ import {
   ACTIVE_STATUSES,
   EMPTY_STATUSES,
   filterTasks,
+  isTaskArchived,
   matchesTaskFilters,
   nextSort,
   toggleStatus,
@@ -29,11 +30,12 @@ import {
 export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
   const [perspective, setPerspectiveState] = useState<TaskPerspective>("all");
   const [statuses, setStatusesState] = useState<ReadonlySet<TaskStatus>>(EMPTY_STATUSES);
+  const [showArchived, setShowArchived] = useState(false);
   const [sort, setSort] = useState<TaskSort>({ key: "status", direction: "asc" });
 
   const selection = useMemo<TaskFilterSelection>(
-    () => ({ perspective, statuses }),
-    [perspective, statuses],
+    () => ({ perspective, statuses, showArchived }),
+    [perspective, statuses, showArchived],
   );
 
   /** Switching perspective drops statuses it excludes; the gate is honest. */
@@ -55,6 +57,7 @@ export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
   }, []);
 
   const clearStatuses = useCallback(() => setStatusesState(EMPTY_STATUSES), []);
+  const toggleShowArchived = useCallback(() => setShowArchived((current) => !current), []);
 
   const visibleTasks = useMemo(() => filterTasks(tasks, selection), [tasks, selection]);
 
@@ -64,8 +67,8 @@ export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
    * them and moving everything else.
    */
   const perspectiveTasks = useMemo(
-    () => filterTasks(tasks, { perspective, statuses: EMPTY_STATUSES }),
-    [tasks, perspective],
+    () => filterTasks(tasks, { perspective, statuses: EMPTY_STATUSES, showArchived }),
+    [tasks, perspective, showArchived],
   );
 
   /** Counts inside the perspective, before the status narrowing. */
@@ -91,6 +94,11 @@ export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
     [tasks],
   );
 
+  const archivedCount = useMemo(
+    () => tasks.filter((task) => isTaskArchived(task)).length,
+    [tasks],
+  );
+
   const sortByColumn = useCallback((key: TaskSortKey) => {
     setSort((current) => nextSort(current, key));
   }, []);
@@ -102,6 +110,10 @@ export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
     setStatuses: setStatusesState,
     toggleStatus: toggle,
     clearStatuses,
+    showArchived,
+    setShowArchived,
+    toggleShowArchived,
+    archivedCount,
     sort,
     sortByColumn,
     selection,
