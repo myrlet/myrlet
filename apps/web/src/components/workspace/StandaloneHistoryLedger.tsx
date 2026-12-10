@@ -19,6 +19,9 @@ export interface StandaloneHistoryLedgerProps {
   readonly cancelled: readonly SnapshotTaskSummary[];
   readonly selectedTaskId: string | null;
   readonly onSelectTask: (taskId: string) => void;
+  /** Optional controlled open state so the quiet canvas button can expand it. */
+  readonly open?: boolean;
+  readonly onToggleOpen?: (next: boolean) => void;
 }
 
 function durationText(task: SnapshotTaskSummary): string | null {
@@ -37,9 +40,21 @@ export function StandaloneHistoryLedger({
   cancelled,
   selectedTaskId,
   onSelectTask,
+  open: controlledOpen,
+  onToggleOpen,
 }: StandaloneHistoryLedgerProps) {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
   const [cancelledOpen, setCancelledOpen] = useState(false);
+
+  const open = controlledOpen ?? internalOpen;
+  const toggleOpen = (): void => {
+    const next = !open;
+    if (onToggleOpen) {
+      onToggleOpen(next);
+    } else {
+      setInternalOpen(next);
+    }
+  };
 
   const totalCount = finished.length + cancelled.length;
   if (totalCount === 0) {
@@ -56,7 +71,7 @@ export function StandaloneHistoryLedger({
         type="button"
         className="history-ledger-toggle"
         aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
+        onClick={toggleOpen}
       >
         <ChevronRight
           size={13}

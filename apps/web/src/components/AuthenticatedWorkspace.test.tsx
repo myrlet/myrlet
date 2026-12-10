@@ -152,8 +152,11 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
       within(perspective).getByRole("button", { name: "All" }).getAttribute("aria-pressed"),
     ).toBe("true");
     expect(
-      screen.getByRole("button", { name: /Standalone History/i }).textContent,
-    ).toContain("1 finished");
+      screen.getByText(/All quiet — no active tasks or dependency graphs/i),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /Open Standalone History \(1\)/i }),
+    ).toBeTruthy();
   });
 
   it("has no global search or palette entry and ignores the palette hotkey", () => {

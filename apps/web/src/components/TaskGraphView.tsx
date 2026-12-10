@@ -100,6 +100,9 @@ export interface TaskGraphViewProps {
   readonly controlsRef: MutableRefObject<TaskGraphControls | null>;
   readonly storageKey?: string;
   readonly taskContextById?: ReadonlyMap<string, TaskWorkContext>;
+  /** Standalone history count tucked below the canvas (for quiet-canvas empty state). */
+  readonly standaloneHistoryCount?: number;
+  readonly onOpenHistory?: () => void;
 }
 
 export function TaskGraphView(props: TaskGraphViewProps) {
@@ -126,6 +129,8 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     onIsolationChange,
     controlsRef,
     taskContextById = new Map(),
+    standaloneHistoryCount = 0,
+    onOpenHistory,
   } = props;
   const storageKey = props.storageKey ?? DEFAULT_ATLAS_STORAGE_KEY;
 
@@ -515,6 +520,8 @@ export function TaskGraphView(props: TaskGraphViewProps) {
               filterActive={filterActive}
               onClearFilter={onClearFilter}
               onShowAll={onShowAll}
+              standaloneHistoryCount={standaloneHistoryCount}
+              onOpenHistory={onOpenHistory}
             />
           ) : null
         }
