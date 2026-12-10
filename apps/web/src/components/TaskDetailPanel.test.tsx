@@ -239,4 +239,23 @@ describe("TaskDetailPanel unified task view", () => {
     expect(screen.getByText("Archived")).toBeTruthy();
     expect(screen.getByText(/Hub retains full record; Worker local directory cleans up 72h after archival/)).toBeTruthy();
   });
+
+  it("never fabricates 0/0 or an empty progress bar when a dispatched Task has no reported plan", () => {
+    renderPanel(makeTaskRecord("running-no-plan", {
+      status: "dispatched",
+      progress: null,
+    }));
+    expect(screen.getByText("Not reported")).toBeTruthy();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.queryByText(/0\/0/)).toBeNull();
+
+    cleanup();
+    renderPanel(makeTaskRecord("running-empty-plan", {
+      status: "dispatched",
+      progress: [],
+    }));
+    expect(screen.getByText("Empty plan")).toBeTruthy();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.queryByText(/0\/0/)).toBeNull();
+  });
 });

@@ -30,11 +30,11 @@ export const MINIMAP_HEIGHT = 112;
 const FIT_PAD_X = 48;
 /* The dock row already clears the canvas; leave room for a calm top inset. */
 const FIT_PAD_TOP = 28;
-/* The overview map (left) and the zoom cluster (right) are 112px tall plus a
-   14px inset, so a framed board must end above them instead of under them. */
-const FIT_PAD_BOTTOM = 170;
+/* The overview map + zoom cluster (left) and bottom status bar sit along the
+   bottom edge, so a framed board clears both instead of sitting under them. */
+const FIT_PAD_BOTTOM = 228;
 /* Besides the normal pad, the open overview map's own width plus its inset. */
-const FIT_PAD_LEFT = MINIMAP_WIDTH + 16;
+const FIT_PAD_LEFT = MINIMAP_WIDTH + 36;
 /** Fit never magnifies past natural size; `0`/`+` remain the way to zoom in. */
 const FIT_MAX_SCALE = 1;
 /** Lowest scale auto-fit / Fit may use before card titles stop being readable. */
@@ -99,7 +99,7 @@ export function fitWholeAtlas(
   bounds: AtlasFramingBounds,
 ): AtlasView {
   const options: AtlasFramingOptions =
-    width <= 720 ? { ...FIT_OPTIONS, padLeft: 16, padX: 16, padBottom: 96 } : FIT_OPTIONS;
+    width <= 720 ? { ...FIT_OPTIONS, padLeft: 16, padX: 16, padBottom: 124 } : FIT_OPTIONS;
   return fitAtlasFrame(width, height, bounds, options).view;
 }
 

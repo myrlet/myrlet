@@ -37,7 +37,7 @@ function summaryText(counts: Readonly<Record<TaskStatus, number>>): string {
   if (counts.queued > 0) parts.push(`${counts.queued} queued`);
   if (counts.held > 0) parts.push(`${counts.held} held`);
   if (counts.draft > 0) parts.push(`${counts.draft} draft`);
-  if (counts.finished > 0) parts.push(`${counts.finished} ended`);
+  if (counts.finished > 0) parts.push(`${counts.finished} finished`);
   if (counts.cancelled > 0) parts.push(`${counts.cancelled} cancelled`);
   return parts.join(" · ") || "No Tasks";
 }
@@ -109,9 +109,7 @@ export function AtlasGroupFrames({
                   data-tone={segment.status}
                   data-status={segment.status}
                   style={{ flexGrow: segment.count }}
-                  title={`${segment.count} ${
-                    segment.status === "finished" ? "ended" : segment.status
-                  }`}
+                  title={`${segment.count} ${segment.status}`}
                 />
               ))}
             </div>

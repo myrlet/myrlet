@@ -91,6 +91,36 @@ export function TaskListPanel({
     null;
   const activeDescendantId = activeTaskId ? `${treeId}-row-${activeTaskId}` : undefined;
 
+  const moveActive = (delta: 1 | -1, focusRowElement: boolean): void => {
+    if (visibleRows.length === 0) return;
+    const current = visibleRows.findIndex((row) => row.id === activeTaskId);
+    const nextIndex =
+      current < 0
+        ? delta === 1
+          ? 0
+          : visibleRows.length - 1
+        : Math.min(visibleRows.length - 1, Math.max(0, current + delta));
+    const nextRow = visibleRows[nextIndex];
+    if (!nextRow) return;
+    setFocusedTaskId(nextRow.id);
+    const rowEl = document.querySelector<HTMLElement>(
+      `.list-panel-row[data-task-id="${nextRow.id}"]`,
+    );
+    rowEl?.scrollIntoView({ block: "nearest" });
+    if (focusRowElement) {
+      rowEl?.focus();
+    }
+  };
+
+  const activateTask = (taskId: string | null, openDetail: boolean): void => {
+    if (!taskId) return;
+    if (openDetail && onOpenDetail) {
+      onOpenDetail(taskId);
+    } else {
+      onSelectTask(taskId);
+    }
+  };
+
   useEscapeLayer(true, onClose);
 
   return (
@@ -174,32 +204,11 @@ export function TaskListPanel({
               if (visibleRows.length === 0) return;
               if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 event.preventDefault();
-                const current = visibleRows.findIndex(
-                  (row) => row.id === (focusedTaskId ?? selectedTaskId),
-                );
-                const delta = event.key === "ArrowDown" ? 1 : -1;
-                const nextIndex =
-                  current < 0
-                    ? delta === 1
-                      ? 0
-                      : visibleRows.length - 1
-                    : Math.min(visibleRows.length - 1, Math.max(0, current + delta));
-                const nextRow = visibleRows[nextIndex];
-                if (nextRow) {
-                  setFocusedTaskId(nextRow.id);
-                  document
-                    .querySelector<HTMLElement>(`.list-panel-row[data-task-id="${nextRow.id}"]`)
-                    ?.scrollIntoView({ block: "nearest" });
-                }
+                moveActive(event.key === "ArrowDown" ? 1 : -1, false);
               } else if (event.key === "Enter") {
-                const targetId = focusedTaskId ?? visibleRows[0]?.id;
-                if (targetId) {
+                if (activeTaskId) {
                   event.preventDefault();
-                  if (event.shiftKey && onOpenDetail) {
-                    onOpenDetail(targetId);
-                  } else {
-                    onSelectTask(targetId);
-                  }
+                  activateTask(activeTaskId, event.shiftKey);
                 }
               }
             }}
@@ -275,14 +284,27 @@ export function TaskListPanel({
                     onClick={focusRow}
                     onKeyDown={(event) => {
                       if (event.target !== event.currentTarget) return;
-                      if (event.key === "Enter" || event.key === " ") {
+                      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                         event.preventDefault();
-                        if (event.shiftKey && onOpenDetail) {
-                          setFocusedTaskId(row.id);
-                          onOpenDetail(row.id);
-                        } else {
-                          focusRow();
+                        moveActive(event.key === "ArrowDown" ? 1 : -1, true);
+                      } else if (event.key === "Home" || event.key === "End") {
+                        event.preventDefault();
+                        const edge =
+                          event.key === "Home"
+                            ? visibleRows[0]
+                            : visibleRows[visibleRows.length - 1];
+                        if (edge) {
+                          setFocusedTaskId(edge.id);
+                          const edgeEl = document.querySelector<HTMLElement>(
+                            `.list-panel-row[data-task-id="${edge.id}"]`,
+                          );
+                          edgeEl?.scrollIntoView({ block: "nearest" });
+                          edgeEl?.focus();
                         }
+                      } else if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        setFocusedTaskId(row.id);
+                        activateTask(row.id, event.shiftKey);
                       }
                     }}
                   >

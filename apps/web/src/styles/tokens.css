@@ -184,6 +184,7 @@
     --atlas-queued-amber: #f59e0b; --atlas-queued-amber-soft: rgba(245, 158, 11, 0.09);
     --atlas-queued-amber-border: rgba(245, 158, 11, 0.42);
     --atlas-hatch-stripe: rgba(255, 255, 255, 0.08); --atlas-held-border: #64748b;
+    --atlas-edge-dependency: #a8b3c4;
 
     --status-draft-fg: #b7a9f0; --status-draft-bg: #1a1730; --status-draft-border: #383060;
     --status-held-fg: #aeb8c6; --status-held-bg: #171b23; --status-held-border: #2b3342;
@@ -228,6 +229,7 @@
   --atlas-running-blue-border: color-mix(in srgb, var(--status-dispatched-fg) 45%, transparent);
   --atlas-running-blue-glow: 0 0 0 1px color-mix(in srgb, var(--status-dispatched-fg) 14%, transparent), 0 10px 28px -10px color-mix(in srgb, var(--status-dispatched-fg) 34%, transparent);
   --atlas-queued-amber: #f59e0b; --atlas-queued-amber-soft: rgba(245, 158, 11, 0.09);
+  --atlas-edge-dependency: #a8b3c4;
   --atlas-queued-amber-border: rgba(245, 158, 11, 0.42);
   --atlas-hatch-stripe: rgba(255, 255, 255, 0.08); --atlas-held-border: #64748b;
 

@@ -82,7 +82,9 @@ export function WorkspaceStatusBar({
           ? `${Math.max(0, atlasMeta.onCanvas - atlasMeta.context)} matching${
               atlasMeta.context ? ` · ${atlasMeta.context} retained context` : ""
             }${bounded ? ` · ${loadedCount} / ${totalTasks} loaded` : ""}`
-          : `${matchedCount} matching · ${loadedLabel}`}
+          : !bounded && matchedCount === loadedCount
+            ? `${matchedCount} matching`
+            : `${matchedCount} matching · ${loadedLabel}`}
       </div>
     </footer>
   );
