@@ -28,8 +28,8 @@ use serde_json::{Map, Value};
 use protocol as p;
 
 use super::{
-    error_event, lifecycle_event, string_field, u64_field, ActivityEvent, Projected, RunFacts,
-    Usage,
+    error_event, lifecycle_event, string_field, u64_field, ActivityEvent, Projected, RunEndOutcome,
+    RunFacts, Usage,
 };
 
 mod items;
@@ -51,6 +51,9 @@ pub(crate) struct CodexParser {
     last_message: Option<String>,
     /// Turn ids started (`turn/start` reply, `turn/started`) or completed in this stream.
     turns: HashSet<String>,
+    /// A turn is open (started and not yet completed); an open final turn leaves the run
+    /// outcome unknown instead of inheriting an earlier turn's.
+    turn_open: bool,
 }
 
 impl CodexParser {
@@ -67,6 +70,7 @@ impl CodexParser {
             usage,
             last_message: None,
             turns: HashSet::new(),
+            turn_open: false,
         }
     }
 
@@ -97,8 +101,19 @@ impl CodexParser {
         let Some(result) = obj.get("result").and_then(Value::as_object) else {
             return;
         };
-        // A `turn/start` reply names the turn this execution started.
+        // A `turn/start` reply names the turn this execution started. Treat the acceptance as
+        // an open turn immediately: a stream cut between this reply and `turn/started` must
+        // not inherit the previous turn's outcome.
+        let started_turn = result
+            .get("turn")
+            .and_then(Value::as_object)
+            .and_then(|turn| string_field(turn, "id"))
+            .is_some();
         self.note_turn(result);
+        if started_turn {
+            self.turn_open = true;
+            facts.end_outcome = None;
+        }
         let Some(thread) = result.get("thread").and_then(Value::as_object) else {
             return;
         };
@@ -158,6 +173,9 @@ impl CodexParser {
                 if let Some(params) = params {
                     self.note_turn(params);
                 }
+                // A new turn voids the previous turn's outcome until its own completion.
+                self.turn_open = true;
+                facts.end_outcome = None;
                 out.push(Projected::Item(lifecycle_event(
                     p::LifecycleScope::Turn,
                     p::LifecyclePhase::Start,
@@ -167,11 +185,13 @@ impl CodexParser {
                 if let Some(params) = params {
                     self.note_turn(params);
                 }
+                self.turn_open = false;
                 if let Some(turn) = params
                     .and_then(|params| params.get("turn"))
                     .and_then(Value::as_object)
                 {
                     self.push_turn_outcome(turn, out);
+                    facts.end_outcome = classify_turn(turn);
                 }
                 out.push(Projected::Item(lifecycle_event(
                     p::LifecycleScope::Turn,
@@ -308,11 +328,33 @@ impl CodexParser {
         out.push(Projected::Item(event));
     }
 
-    /// Emit the Summary (the last completed agent message) once the stream ends.
-    pub(crate) fn finish(&mut self, out: &mut Vec<Projected>) {
+    /// Emit the Summary (the last completed agent message) once the stream ends. A turn still
+    /// open at handling end proves no terminal behavior for the final turn, so any earlier
+    /// turn's outcome must not stand.
+    pub(crate) fn finish(&mut self, facts: &mut RunFacts, out: &mut Vec<Projected>) {
+        if self.turn_open {
+            facts.end_outcome = None;
+        }
         if let Some(text) = self.last_message.take() {
             out.push(super::summary(text));
         }
+    }
+}
+
+/// The final-turn outcome from one `turn/completed` record.
+///
+/// `turn.status` is the authoritative turn state; a failed or interrupted turn carries its
+/// reason in `turn.error`, which stays in the Activity error item.
+fn classify_turn(turn: &Map<String, Value>) -> Option<RunEndOutcome> {
+    match string_field(turn, "status") {
+        Some("completed") => Some(RunEndOutcome::Completed),
+        Some("failed") => Some(RunEndOutcome::Failed),
+        Some("interrupted") => Some(RunEndOutcome::Interrupted),
+        Some(reason) => {
+            tracing::warn!(reason, "unrecognized Codex turn.completed status");
+            None
+        }
+        None => None,
     }
 }
 

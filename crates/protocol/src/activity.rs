@@ -518,8 +518,45 @@ fn decode_data(kind: ActivityKind, value: serde_json::Value) -> Result<ActivityD
     })
 }
 
-/// One per-Task run record: the Executor kind, observed model and session, timings, and
-/// normalized token usage.
+/// How the final native Harness turn that ran ended
+/// (`harness-integration.md#run-record-and-execution-outcome`).
+///
+/// It is an observation of the Harness's own terminal record only: `completed` never means
+/// the work succeeded, a Deliverable exists, or the Owner accepted it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RunEndOutcome {
+    /// The final turn reached its ordinary native terminal state.
+    Completed,
+    /// The final turn conclusively failed natively (for example exhausted provider retries).
+    Failed,
+    /// The final turn ended through an explicit native interruption.
+    Interrupted,
+}
+
+impl RunEndOutcome {
+    /// The canonical stored form.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Interrupted => "interrupted",
+        }
+    }
+
+    /// Parse a stored value; unknown text is a corrupt row, never a default.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "completed" => Some(Self::Completed),
+            "failed" => Some(Self::Failed),
+            "interrupted" => Some(Self::Interrupted),
+            _ => None,
+        }
+    }
+}
+
+/// One per-Task run record: the Executor kind, observed model and session, timings, the
+/// final native turn outcome, and normalized token usage.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RunRecord {
@@ -532,6 +569,10 @@ pub struct RunRecord {
     pub started_at_ms: Option<i64>,
     /// Harness process exit time on the Worker clock.
     pub ended_at_ms: Option<i64>,
+    /// How the final native turn ended; `null` means no conclusive native ending was
+    /// observed. Absent is not success. Historical records carry no value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_outcome: Option<RunEndOutcome>,
     pub usage: Option<Usage>,
 }
 

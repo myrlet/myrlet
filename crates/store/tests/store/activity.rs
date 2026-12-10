@@ -36,6 +36,7 @@ async fn activity_upserts_by_seq_and_merges_the_run_record() {
         session_id: None,
         started_at_ms: Some(T0),
         ended_at_ms: None,
+        end_outcome: Some(protocol::RunEndOutcome::Failed),
         usage: Some(Usage {
             input_tokens: Some(12),
             output_tokens: None,
@@ -222,6 +223,7 @@ async fn activity_rejects_out_of_range_sequence_and_usage_without_partial_writes
         session_id: None,
         started_at_ms: None,
         ended_at_ms: None,
+        end_outcome: None,
         usage: Some(Usage {
             input_tokens: Some(u64::MAX),
             output_tokens: None,
@@ -257,6 +259,82 @@ async fn activity_rejects_out_of_range_sequence_and_usage_without_partial_writes
     assert_eq!(store.get_task(record.id).await.unwrap().activity_count, 0);
     let events = store.list_events_after(0, 100, 10_000).await.unwrap();
     assert!(events.iter().all(|event| event.kind != "task.activity"));
+}
+
+#[tokio::test]
+async fn run_end_outcome_persists_merges_and_never_clears_on_absence() {
+    use protocol::RunEndOutcome;
+
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("outcome"), "outcome").await;
+
+    let run = |outcome: Option<RunEndOutcome>, ended: Option<i64>| RunRecord {
+        executor_kind: protocol::ExecutorKind::Codex,
+        model: None,
+        session_id: None,
+        started_at_ms: Some(T0),
+        ended_at_ms: ended,
+        end_outcome: outcome,
+        usage: None,
+    };
+    let upload = |run: RunRecord| ActivityUploadRequest {
+        run: Some(run),
+        items: Vec::new(),
+        summary: None,
+    };
+
+    // An ended Task reports its conclusive failure; history without the field reads `None`.
+    let never = store.get_task(record.id.clone()).await.unwrap();
+    assert!(never.run.is_none(), "no run record before the first upload");
+
+    store
+        .record_activity(
+            worker(),
+            record.id.clone(),
+            upload(run(Some(RunEndOutcome::Failed), Some(T0 + 5))),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    let stored = store.get_task(record.id.clone()).await.unwrap();
+    assert_eq!(
+        stored.run.as_ref().and_then(|run| run.end_outcome),
+        Some(RunEndOutcome::Failed)
+    );
+
+    // A later upload without the outcome never clears the observed one (the Worker only omits
+    // it, it does not retract it), and an absent field stays absent on the read path.
+    store
+        .record_activity(worker(), record.id.clone(), upload(run(None, None)), T0 + 2)
+        .await
+        .unwrap();
+    let kept = store.get_task(record.id.clone()).await.unwrap();
+    assert_eq!(
+        kept.run.as_ref().and_then(|run| run.end_outcome),
+        Some(RunEndOutcome::Failed),
+        "an absent outcome never clears the stored observation"
+    );
+
+    // A conclusive new observation replaces the previous one.
+    store
+        .record_activity(
+            worker(),
+            record.id.clone(),
+            upload(run(Some(RunEndOutcome::Interrupted), None)),
+            T0 + 3,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .get_task(record.id)
+            .await
+            .unwrap()
+            .run
+            .and_then(|run| run.end_outcome),
+        Some(RunEndOutcome::Interrupted)
+    );
 }
 
 #[tokio::test]

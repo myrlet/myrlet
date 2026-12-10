@@ -8,7 +8,7 @@ use crate::support;
 
 use std::time::Duration;
 
-use execution::{ActivityCheckpoint, LocalTaskRecord, TaskStore};
+use execution::{ActivityCheckpoint, CancelReport, LocalTaskRecord, TaskStore};
 use protocol::TaskId;
 use protocol::{ensure_private_dir, MyrletHome};
 use protocol::{ActivityItem, ActivityKind, RunRecord};
@@ -44,6 +44,20 @@ fn result_line(summary: &str) -> String {
     .to_string()
 }
 
+/// The final `result` of a turn that failed natively (provider retries exhausted).
+fn result_line_with_error(summary: &str) -> String {
+    json!({
+        "type": "result",
+        "subtype": "success",
+        "is_error": true,
+        "terminal_reason": "api_error",
+        "api_error_status": 429,
+        "result": summary,
+        "session_id": "session-a"
+    })
+    .to_string()
+}
+
 /// Seed one Harness Task whose handling has already ended and whose `events.jsonl` holds the
 /// given lines. Recovery tails it exactly as after a Worker crash, and the report loop drains
 /// the timeline and posts Finish without any real process.
@@ -52,6 +66,16 @@ fn seed_finished_claude_task(
     task_id: &str,
     _startup_prompt: &str,
     events: &[String],
+) {
+    seed_finished_claude_task_with(home, task_id, events, |_| {});
+}
+
+/// The same seed with one local-record mutation applied before the Task is registered.
+fn seed_finished_claude_task_with(
+    home: &MyrletHome,
+    task_id: &str,
+    events: &[String],
+    mutate: impl FnOnce(&mut LocalTaskRecord),
 ) {
     ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
     let dir = home.worker_tasks_dir().join(task_id);
@@ -69,6 +93,7 @@ fn seed_finished_claude_task(
     record.mark_finish_pending_at(OBSERVED_END_MS);
     record.group_observed_gone = true;
     record.activity = ActivityCheckpoint::fresh();
+    mutate(&mut record);
     TaskStore::open(home.worker_tasks_dir())
         .expect("store")
         .register_if_absent(record)
@@ -372,10 +397,101 @@ async fn a_final_summary_and_run_record_are_uploaded_before_finish() {
     assert!(
         final_upload
             .1
-            .is_some_and(|run: RunRecord| run.ended_at_ms.is_some()),
-        "the finalized run record reaches the Hub"
+            .is_some_and(|run: RunRecord| run.ended_at_ms.is_some()
+                && run.end_outcome == Some(protocol::RunEndOutcome::Completed)),
+        "the finalized run record reaches the Hub with the observed native ending"
     );
     support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_final_native_failure_is_reported_before_finish() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    // The process exited cleanly after a final turn that failed natively (provider retries
+    // exhausted). The exit status is irrelevant; the terminal result is the evidence.
+    seed_finished_claude_task(
+        &home,
+        "task_failed",
+        "prompt",
+        &[result_line_with_error("rate limited")],
+    );
+    let (worker, shutdown) = start_worker(&mut hub, &home).await;
+    let reports = collect_until_finish(&mut hub).await;
+    support::stop_worker(worker, shutdown).await;
+
+    let run = reports
+        .iter()
+        .rev()
+        .find_map(|report| match report {
+            Report::Activity { run: Some(run), .. } => Some(run.clone()),
+            _ => None,
+        })
+        .expect("a finalized run record");
+    assert_eq!(run.end_outcome, Some(protocol::RunEndOutcome::Failed));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_incomplete_final_turn_reports_no_outcome() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    // A turn opened but never wrote its result before handling ended.
+    seed_finished_claude_task(
+        &home,
+        "task_open",
+        "prompt",
+        &[
+            json!({"type":"system","subtype":"init","model":"m","session_id":"s"}).to_string(),
+            message_line("working"),
+        ],
+    );
+    let (worker, shutdown) = start_worker(&mut hub, &home).await;
+    let reports = collect_until_finish(&mut hub).await;
+    support::stop_worker(worker, shutdown).await;
+
+    let run = reports
+        .iter()
+        .rev()
+        .find_map(|report| match report {
+            Report::Activity { run: Some(run), .. } => Some(run.clone()),
+            _ => None,
+        })
+        .expect("a finalized run record");
+    assert_eq!(run.end_outcome, None, "an open final turn is unknown");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_confirmed_cancellation_suppresses_a_completed_outcome() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    seed_finished_claude_task_with(
+        &home,
+        "task_cancelled",
+        &[result_line("finished before the cancel")],
+        |record| {
+            record.cancel = Some(CancelReport {
+                state: protocol::CancelState::Confirmed,
+                reason: Some("operator".into()),
+                acked: false,
+            });
+        },
+    );
+    let (worker, shutdown) = start_worker(&mut hub, &home).await;
+    let reports = collect_until_finish(&mut hub).await;
+    support::stop_worker(worker, shutdown).await;
+
+    let run = reports
+        .iter()
+        .rev()
+        .find_map(|report| match report {
+            Report::Activity { run: Some(run), .. } => Some(run.clone()),
+            _ => None,
+        })
+        .expect("a finalized run record");
+    assert_eq!(
+        run.end_outcome, None,
+        "an ordinary ending is not reported for a confirmed Myrlet cancellation"
+    );
 }
 
 /// After a restart the run record must carry the timestamps the Worker observed locally

@@ -20,6 +20,7 @@ use std::path::PathBuf;
 use execution::ActivityCheckpoint;
 use execution::ActivityTailer;
 use execution::LocalTaskRecord;
+use execution::RunEndOutcome;
 use execution::RunFacts;
 use protocol::{ActivityItem, ActivityUploadRequest, RunRecord};
 
@@ -131,14 +132,36 @@ impl ActivityTracker {
     /// `task.json`: `startedAtMs` is the recorded spawn stamp and `endedAtMs` the moment the
     /// Worker observed handling end — never the time an upload attempt happens to run, so a
     /// retried or post-restart upload still reports the real run window.
+    ///
+    /// The normalized end outcome is the adapter parser's observation of the final native
+    /// turn. It is reported only once local handling has ended (`finish_pending`): while the
+    /// execution is live a later append turn may still supersede it, so a provisional value
+    /// would be wrong. A **confirmed** Myrlet cancellation suppresses `completed` — the
+    /// control plane ended the execution, so an ordinary ending is not a truthful
+    /// observation — while a native `failed` or `interrupted` already observed stays
+    /// conclusive. A cancellation the Worker could not confirm did not provably end the
+    /// execution, so it leaves the native observation intact.
     pub(crate) fn run_record(&self, record: &LocalTaskRecord) -> RunRecord {
         let facts = self.facts();
+        let cancelled = record
+            .cancel
+            .as_ref()
+            .is_some_and(|cancel| cancel.state == protocol::CancelState::Confirmed);
+        let end_outcome = if record.finish_pending() {
+            match facts.end_outcome {
+                Some(RunEndOutcome::Completed) if cancelled => None,
+                outcome => outcome,
+            }
+        } else {
+            None
+        };
         RunRecord {
             executor_kind: record.executor_kind,
             model: facts.model.clone(),
             session_id: facts.session_id.clone(),
             started_at_ms: record.started_at_ms,
             ended_at_ms: record.ended_at_ms,
+            end_outcome,
             usage: Some(facts.usage),
         }
     }
@@ -428,5 +451,105 @@ mod tests {
             .expect("the Summary is still owed");
         assert!(upload.request.items.is_empty());
         assert!(upload.checkpoint.is_some());
+    }
+}
+
+#[cfg(test)]
+mod outcome_tests {
+    use super::*;
+    use execution::HarnessKind;
+    use protocol::{CancelState, TaskId};
+
+    fn tracker_with(kind: HarnessKind, events: &str) -> ActivityTracker {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.keep().join("events.jsonl");
+        std::fs::write(&path, events).expect("events");
+        let mut tailer = ActivityTailer::new(kind, ActivityCheckpoint::fresh());
+        tailer.finish(&path);
+        ActivityTracker::new(tailer, path)
+    }
+
+    fn record(finish_pending: bool) -> LocalTaskRecord {
+        let mut record = LocalTaskRecord::new(
+            TaskId::new("task_outcome"),
+            protocol::SlotId::new("slot-1"),
+            protocol::ExecutorKind::Codex,
+            std::path::PathBuf::from("/tmp/task_outcome"),
+        );
+        record.started_at_ms = Some(1);
+        if finish_pending {
+            record.mark_finish_pending_at(2);
+        }
+        record
+    }
+
+    const CODEX_FAILED: &str = concat!(
+        r#"{"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}"#,
+        "\n",
+        r#"{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"failed","items":[],"error":{"message":"exhausted"}}}}"#,
+        "\n",
+    );
+
+    #[test]
+    fn no_outcome_is_reported_while_handling_is_still_live() {
+        let tracker = tracker_with(HarnessKind::Codex, CODEX_FAILED);
+        assert_eq!(tracker.facts().end_outcome, Some(RunEndOutcome::Failed));
+        // Before local handling ends a later append turn could supersede the observation, so
+        // it is withheld from the run record.
+        assert!(tracker.run_record(&record(false)).end_outcome.is_none());
+        assert_eq!(
+            tracker.run_record(&record(true)).end_outcome,
+            Some(RunEndOutcome::Failed)
+        );
+    }
+
+    #[test]
+    fn a_confirmed_cancellation_suppresses_a_completed_outcome_but_keeps_a_failure() {
+        let completed = concat!(
+            r#"{"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}"#,
+            "\n",
+            r#"{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"completed","items":[],"error":null}}}"#,
+            "\n",
+        );
+        let cancelled = |tracker: &ActivityTracker| {
+            let mut record = record(true);
+            record.cancel = Some(execution::CancelReport {
+                state: CancelState::Confirmed,
+                reason: Some("operator".into()),
+                acked: false,
+            });
+            tracker.run_record(&record).end_outcome
+        };
+        assert_eq!(
+            tracker_with(HarnessKind::Codex, completed)
+                .run_record(&record(true))
+                .end_outcome,
+            Some(RunEndOutcome::Completed)
+        );
+        assert_eq!(
+            cancelled(&tracker_with(HarnessKind::Codex, completed)),
+            None,
+            "a confirmed Myrlet cancellation makes an ordinary ending untruthful to report"
+        );
+        assert_eq!(
+            cancelled(&tracker_with(HarnessKind::Codex, CODEX_FAILED)),
+            Some(RunEndOutcome::Failed),
+            "conclusive native failure evidence is preserved"
+        );
+
+        // An unconfirmed cancellation did not provably end the execution, so the native
+        // observation stands.
+        let mut uncertain_record = record(true);
+        uncertain_record.cancel = Some(execution::CancelReport {
+            state: CancelState::Uncertain,
+            reason: None,
+            acked: false,
+        });
+        assert_eq!(
+            tracker_with(HarnessKind::Codex, completed)
+                .run_record(&uncertain_record)
+                .end_outcome,
+            Some(RunEndOutcome::Completed)
+        );
     }
 }

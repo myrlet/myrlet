@@ -1231,3 +1231,307 @@ fn codex_run_facts_follow_only_the_opened_thread() {
         .collect();
     assert_eq!(texts, vec!["DONE".to_owned()]);
 }
+
+/// One JSON record per line, as the Harness writes them.
+fn stream(records: &[serde_json::Value]) -> String {
+    records
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The final-turn outcome of one streamed kind.
+fn outcome(
+    kind: execution::HarnessKind,
+    records: &[serde_json::Value],
+) -> Option<p::RunEndOutcome> {
+    parse(kind, &stream(records)).1.end_outcome
+}
+
+#[test]
+fn claude_ordinary_completion_reports_completed() {
+    let records = [
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+        json!({"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]},"uuid":"u1"}),
+        json!({"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn",
+               "terminal_reason":"completed","result":"hi","session_id":"s"}),
+    ];
+    assert_eq!(
+        outcome(execution::HarnessKind::Claude, &records),
+        Some(p::RunEndOutcome::Completed)
+    );
+}
+
+#[test]
+fn claude_provider_failure_after_retries_is_failed_even_when_subtype_says_success() {
+    // 2.1.336 reports a provider failure with `subtype: "success"`; only `is_error` and
+    // `terminal_reason` are authoritative.
+    let records = [
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+        json!({"type":"system","subtype":"api_retry","attempt":9,"max_retries":9,"error_status":429,"error":"rate_limit"}),
+        json!({"type":"result","subtype":"success","is_error":true,"terminal_reason":"api_error",
+               "api_error_status":429,"api_error_type":"rate_limit_error","result":"API Error","session_id":"s"}),
+    ];
+    assert_eq!(
+        outcome(execution::HarnessKind::Claude, &records),
+        Some(p::RunEndOutcome::Failed)
+    );
+}
+
+#[test]
+fn claude_explicit_interruption_is_interrupted() {
+    let records = [
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+        json!({"type":"assistant","message":{"content":[{"type":"text","text":"working"}]},"uuid":"u1"}),
+        json!({"type":"result","subtype":"error_during_execution","is_error":true,
+               "terminal_reason":"aborted_streaming","result":null,"session_id":"s"}),
+    ];
+    assert_eq!(
+        outcome(execution::HarnessKind::Claude, &records),
+        Some(p::RunEndOutcome::Interrupted)
+    );
+}
+
+#[test]
+fn claude_intermediate_provider_error_then_success_is_completed() {
+    let records = [
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+        json!({"type":"system","subtype":"api_retry","attempt":1,"max_retries":9,"error_status":429,"error":"rate_limit"}),
+        json!({"type":"assistant","message":{"content":[{"type":"text","text":"recovered"}]},"uuid":"u1"}),
+        json!({"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed",
+               "result":"recovered","session_id":"s"}),
+    ];
+    assert_eq!(
+        outcome(execution::HarnessKind::Claude, &records),
+        Some(p::RunEndOutcome::Completed)
+    );
+}
+
+#[test]
+fn claude_failed_tool_followed_by_a_normal_result_is_completed() {
+    let records = [
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+        json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"false"}}]},"uuid":"u1"}),
+        json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"Exit code 7"}]},"uuid":"u2"}),
+        json!({"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed",
+               "result":"done","session_id":"s"}),
+    ];
+    assert_eq!(
+        outcome(execution::HarnessKind::Claude, &records),
+        Some(p::RunEndOutcome::Completed)
+    );
+}
+
+#[test]
+fn claude_a_later_failed_turn_supersedes_an_earlier_completed_one() {
+    let records = [
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+        json!({"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed","result":"one","session_id":"s"}),
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+        json!({"type":"result","subtype":"success","is_error":true,"terminal_reason":"api_error","api_error_status":400,"result":"two","session_id":"s"}),
+    ];
+    assert_eq!(
+        outcome(execution::HarnessKind::Claude, &records),
+        Some(p::RunEndOutcome::Failed)
+    );
+}
+
+#[test]
+fn claude_an_open_final_turn_clears_an_earlier_completed_outcome() {
+    // The second turn started (its init arrived) but wrote no `result` before handling ended.
+    let records = [
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+        json!({"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed","result":"one","session_id":"s"}),
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+    ];
+    assert_eq!(outcome(execution::HarnessKind::Claude, &records), None);
+}
+
+#[test]
+fn claude_unrecognized_terminal_reason_with_an_error_falls_back_to_failed() {
+    let records = [
+        json!({"type":"result","subtype":"success","is_error":true,"terminal_reason":"mystery_reason","session_id":"s"}),
+    ];
+    assert_eq!(
+        outcome(execution::HarnessKind::Claude, &records),
+        Some(p::RunEndOutcome::Failed)
+    );
+}
+
+#[test]
+fn claude_unrecognized_terminal_reason_without_an_error_is_unknown() {
+    let records = [
+        json!({"type":"result","subtype":"success","is_error":false,"terminal_reason":"mystery_reason","session_id":"s"}),
+    ];
+    assert_eq!(outcome(execution::HarnessKind::Claude, &records), None);
+}
+
+#[test]
+fn codex_turn_statuses_map_to_completed_failed_and_interrupted() {
+    let turn = |status: &str| json!({"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":status,"items":[],"error":null}}});
+    for (status, expected) in [
+        ("completed", Some(p::RunEndOutcome::Completed)),
+        ("failed", Some(p::RunEndOutcome::Failed)),
+        ("interrupted", Some(p::RunEndOutcome::Interrupted)),
+    ] {
+        let records = [
+            json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
+            turn(status),
+        ];
+        assert_eq!(
+            outcome(execution::HarnessKind::Codex, &records),
+            expected,
+            "{status}"
+        );
+    }
+}
+
+#[test]
+fn codex_reconnecting_errors_then_a_completed_turn_is_completed() {
+    let records = [
+        json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
+        json!({"method":"turn/started","params":{"threadId":"th","turn":{"id":"tu","status":"inProgress","items":[]}}}),
+        json!({"method":"error","params":{"error":{"message":"Reconnecting... 1/5"},"willRetry":true,"threadId":"th","turnId":"tu"}}),
+        json!({"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"completed","items":[],"error":null}}}),
+    ];
+    assert_eq!(
+        outcome(execution::HarnessKind::Codex, &records),
+        Some(p::RunEndOutcome::Completed)
+    );
+}
+
+#[test]
+fn codex_final_failed_turn_after_a_completed_one_is_failed() {
+    let completed = json!({"method":"turn/completed","params":{"threadId":"th","turn":{"id":"t1","status":"completed","items":[],"error":null}}});
+    let failed = json!({"method":"turn/completed","params":{"threadId":"th","turn":{"id":"t2","status":"failed","items":[],"error":{"message":"rate limited"}}}});
+    let records = [
+        json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
+        completed,
+        json!({"method":"turn/started","params":{"threadId":"th","turn":{"id":"t2","status":"inProgress","items":[]}}}),
+        failed,
+    ];
+    assert_eq!(
+        outcome(execution::HarnessKind::Codex, &records),
+        Some(p::RunEndOutcome::Failed)
+    );
+}
+
+#[test]
+fn codex_an_open_final_turn_clears_an_earlier_completed_outcome() {
+    let records = [
+        json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
+        json!({"method":"turn/completed","params":{"threadId":"th","turn":{"id":"t1","status":"completed","items":[],"error":null}}}),
+        json!({"method":"turn/started","params":{"threadId":"th","turn":{"id":"t2","status":"inProgress","items":[]}}}),
+    ];
+    assert_eq!(outcome(execution::HarnessKind::Codex, &records), None);
+}
+
+/// A minimal Pi assistant `message_end` with `stopReason` and native failure text.
+fn pi_message(stop: &str, error: Option<&str>) -> serde_json::Value {
+    let mut message = json!({"role":"assistant","content":[{"type":"text","text":"x"}],"stopReason":stop,"usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0}});
+    if let Some(error) = error {
+        message["errorMessage"] = json!(error);
+    }
+    json!({"type":"message_end","message":message})
+}
+
+#[test]
+fn pi_settlement_outcome_distinguishes_completion_failure_and_abort() {
+    // A settled failed run (`aborted: false`, last `stopReason: "error"`) is a failure, never a
+    // completion.
+    let completed = [
+        json!({"type":"agent_start"}),
+        pi_message("stop", None),
+        json!({"type":"agent_settled","aborted":false}),
+    ];
+    assert_eq!(
+        outcome(execution::HarnessKind::Pi, &completed),
+        Some(p::RunEndOutcome::Completed)
+    );
+
+    let failed = [
+        json!({"type":"agent_start"}),
+        pi_message("error", Some("mock rate limit: retries exhausted")),
+        json!({"type":"auto_retry_end","success":false,"attempt":3,"finalError":"mock rate limit"}),
+        json!({"type":"agent_settled","aborted":false}),
+    ];
+    assert_eq!(
+        outcome(execution::HarnessKind::Pi, &failed),
+        Some(p::RunEndOutcome::Failed)
+    );
+
+    let aborted = [
+        json!({"type":"agent_start"}),
+        pi_message("aborted", Some("Request aborted")),
+        json!({"type":"agent_settled","aborted":true}),
+    ];
+    assert_eq!(
+        outcome(execution::HarnessKind::Pi, &aborted),
+        Some(p::RunEndOutcome::Interrupted)
+    );
+}
+
+#[test]
+fn pi_a_recovered_retry_is_completed() {
+    let records = [
+        json!({"type":"agent_start"}),
+        pi_message("error", Some("mock transient rate limit")),
+        json!({"type":"auto_retry_start","attempt":1,"maxAttempts":3,"errorMessage":"mock transient rate limit"}),
+        json!({"type":"agent_start"}),
+        pi_message("stop", None),
+        json!({"type":"auto_retry_end","success":true,"attempt":1}),
+        json!({"type":"agent_settled","aborted":false}),
+    ];
+    assert_eq!(
+        outcome(execution::HarnessKind::Pi, &records),
+        Some(p::RunEndOutcome::Completed)
+    );
+}
+
+#[test]
+fn pi_an_open_run_at_handling_end_clears_an_earlier_outcome() {
+    // A second agent run started but never settled before the stream ended.
+    let records = [
+        json!({"type":"agent_start"}),
+        pi_message("stop", None),
+        json!({"type":"agent_settled","aborted":false}),
+        json!({"type":"agent_start"}),
+        json!({"type":"message_start","message":{"role":"assistant","content":[],"stopReason":"pending"}}),
+    ];
+    assert_eq!(outcome(execution::HarnessKind::Pi, &records), None);
+}
+
+#[test]
+fn claude_an_error_flag_wins_over_a_contradictory_completed_reason() {
+    let records = [
+        json!({"type":"result","subtype":"success","is_error":true,"terminal_reason":"completed","session_id":"s"}),
+    ];
+    assert_eq!(
+        outcome(execution::HarnessKind::Claude, &records),
+        Some(p::RunEndOutcome::Failed)
+    );
+}
+
+#[test]
+fn codex_an_accepted_turn_without_a_completion_is_unknown() {
+    // The `turn/start` reply accepted a turn; the stream then ended before `turn/completed`.
+    let records = [
+        json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
+        json!({"id":9,"result":{"turn":{"id":"tu","status":"inProgress","items":[]}}}),
+    ];
+    assert_eq!(outcome(execution::HarnessKind::Codex, &records), None);
+}
+
+#[test]
+fn pi_an_aborted_stop_reason_is_interrupted_even_without_the_settled_flag() {
+    let records = [
+        json!({"type":"agent_start"}),
+        pi_message("aborted", Some("Request aborted")),
+        json!({"type":"agent_settled","aborted":false}),
+    ];
+    assert_eq!(
+        outcome(execution::HarnessKind::Pi, &records),
+        Some(p::RunEndOutcome::Interrupted)
+    );
+}

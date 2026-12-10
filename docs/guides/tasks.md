@@ -119,7 +119,7 @@ myrlet --json eligibility '<task-id>'
 myrlet --json activity '<task-id>' --limit 200
 ```
 
-- `show` returns the full Task when you may read it in full, including status, claim, `blockedBy`, latest Progress steps, the one `deliverable` object (Summary, Result Markdown, Artifact metadata, and Links), the run record, and `activityCount`.
+- `show` returns the full Task when you may read it in full, including status, claim, `blockedBy`, latest Progress steps, the one `deliverable` object (Summary, Result Markdown, Artifact metadata, and Links), the run record, and `activityCount`. The run record's optional `endOutcome` reports how the Harness's final native turn ended (`completed`, `failed`, or `interrupted`); absent means no conclusive native ending and is not a success verdict.
 - `tree` returns a bounded hierarchy; `eligibility` explains whether a Task is claimable now and what is missing.
 - `activity` reads the ordered Activity timeline projected from the Harness's own stdout: assistant messages, reasoning, commands, file reads and changes, tool calls, and lifecycle or error records, starting at `seq 0`. Empty stdout yields no items; the Task prompt is not an Activity item.
 

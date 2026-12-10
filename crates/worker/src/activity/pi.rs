@@ -24,7 +24,10 @@ use serde_json::{Map, Value};
 
 use protocol as p;
 
-use super::{lifecycle_event, string_field, u64_field, ActivityEvent, Projected, RunFacts, Usage};
+use super::{
+    lifecycle_event, string_field, u64_field, ActivityEvent, Projected, RunEndOutcome, RunFacts,
+    Usage,
+};
 
 mod messages;
 mod tools;
@@ -46,6 +49,13 @@ pub(crate) struct PiParser {
     usage: Usage,
     counted_messages: HashSet<String>,
     last_text: Option<String>,
+    /// The last assistant message's `stopReason` was `error` (a terminal provider failure);
+    /// `agent_settled` alone does not prove success.
+    last_stop_error: bool,
+    /// The last assistant message's `stopReason` was `aborted` (explicit native interruption).
+    last_stop_aborted: bool,
+    /// A low-level agent run is open (`agent_start` seen, `agent_settled` not yet).
+    agent_open: bool,
 }
 
 impl PiParser {
@@ -62,6 +72,9 @@ impl PiParser {
             usage,
             counted_messages: HashSet::new(),
             last_text: None,
+            last_stop_error: false,
+            last_stop_aborted: false,
+            agent_open: false,
         }
     }
 }
@@ -129,10 +142,18 @@ impl PiParser {
             Some("response") => {
                 self.control_response(obj, facts, out);
             }
-            Some("agent_start") => out.push(Projected::Item(lifecycle_event(
-                p::LifecycleScope::Agent,
-                p::LifecyclePhase::Start,
-            ))),
+            Some("agent_start") => {
+                // A new run voids the previous run's outcome and terminal evidence; only its
+                // own settlement (or final message) makes the outcome conclusive again.
+                self.agent_open = true;
+                self.last_stop_error = false;
+                self.last_stop_aborted = false;
+                facts.end_outcome = None;
+                out.push(Projected::Item(lifecycle_event(
+                    p::LifecycleScope::Agent,
+                    p::LifecyclePhase::Start,
+                )))
+            }
             Some("agent_end") => {
                 self.reconcile_snapshot(obj, out);
                 out.push(Projected::Item(lifecycle_event(
@@ -141,16 +162,29 @@ impl PiParser {
                 )));
             }
             Some("agent_settled") => {
+                self.agent_open = false;
+                let aborted = obj.get("aborted").and_then(Value::as_bool);
+                // `aborted` is explicit; a settled failed run (`aborted: false`, last assistant
+                // `stopReason: "error"`) is still a failure, never a completion.
+                facts.end_outcome = Some(if aborted == Some(true) || self.last_stop_aborted {
+                    RunEndOutcome::Interrupted
+                } else if self.last_stop_error {
+                    RunEndOutcome::Failed
+                } else {
+                    RunEndOutcome::Completed
+                });
                 let mut event =
                     lifecycle_event(p::LifecycleScope::Agent, p::LifecyclePhase::Settled);
                 if let p::ActivityData::Lifecycle(data) = &mut event.data {
-                    data.aborted = obj.get("aborted").and_then(Value::as_bool);
+                    data.aborted = aborted;
                 }
                 out.push(Projected::Item(event));
             }
             Some("turn_start") => {
                 self.turn_index += 1;
                 self.message = None;
+                // A new turn supersedes any earlier outcome until the run settles again.
+                facts.end_outcome = None;
                 out.push(Projected::Item(lifecycle_event(
                     p::LifecycleScope::Turn,
                     p::LifecyclePhase::Start,
@@ -228,8 +262,13 @@ impl PiParser {
         out.push(Projected::Item(event));
     }
 
-    /// Emit the Summary (the last assistant text) once the stream ends.
-    pub(crate) fn finish(&mut self, out: &mut Vec<Projected>) {
+    /// Emit the Summary (the last assistant text) once the stream ends. A low-level agent run
+    /// still open at handling end proves no terminal behavior, so any earlier outcome must not
+    /// stand.
+    pub(crate) fn finish(&mut self, facts: &mut RunFacts, out: &mut Vec<Projected>) {
+        if self.agent_open {
+            facts.end_outcome = None;
+        }
         if let Some(text) = self.last_text.take() {
             out.push(super::summary(text));
         }

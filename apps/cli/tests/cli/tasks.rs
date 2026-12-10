@@ -159,6 +159,10 @@ async fn submit_show_and_update() {
     assert!(human.contains("  Worker: wkr_000000000000"), "{human}");
     assert!(human.contains("  Slot: slot-1"), "{human}");
     assert!(human.contains("  ExecutorKind: claude"), "{human}");
+    assert!(
+        human.contains("  EndOutcome: completed"),
+        "the final native turn's observed ending is shown: {human}"
+    );
     assert!(human.contains("Result:"), "{human}");
     assert!(human.contains("  # Findings"), "{human}");
     assert!(human.contains("HarnessSummary: wrapped up"), "{human}");

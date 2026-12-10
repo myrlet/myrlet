@@ -51,7 +51,7 @@ pub(crate) fn task(status: &str, claim: Value) -> Value {
         "activityCount":3,
         "run":{
             "executorKind":"claude","model":"claude-sonnet","sessionId":"sess_1",
-            "startedAtMs":100,"endedAtMs":200,
+            "startedAtMs":100,"endedAtMs":200,"endOutcome":"completed",
             "usage":{"inputTokens":1200,"outputTokens":340,"cacheReadTokens":0,
                      "cacheWriteTokens":null,"reasoningTokens":null}
         },

@@ -3,8 +3,9 @@
 use std::io::{self, Write};
 
 use protocol::{
-    ActivityItem, ActivityPage, RelatedTaskSummary, TaskBundleImportResponse, TaskEligibility,
-    TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeResponse, TriggerTaskResponse,
+    ActivityItem, ActivityPage, RelatedTaskSummary, RunEndOutcome, TaskBundleImportResponse,
+    TaskEligibility, TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeResponse,
+    TriggerTaskResponse,
 };
 
 use super::{label, list, optional, progress_summary, sanitize_terminal, truncate};
@@ -138,6 +139,15 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()>
             optional(run.started_at_ms.as_ref())
         )?;
         writeln!(out, "  EndedAtMs: {}", optional(run.ended_at_ms.as_ref()))?;
+        // The final native turn's outcome; absent is unknown, never a success verdict.
+        if let Some(outcome) = run.end_outcome {
+            let label = match outcome {
+                RunEndOutcome::Completed => "completed",
+                RunEndOutcome::Failed => "failed",
+                RunEndOutcome::Interrupted => "interrupted",
+            };
+            writeln!(out, "  EndOutcome: {label}")?;
+        }
         if let Some(usage) = &run.usage {
             writeln!(
                 out,
