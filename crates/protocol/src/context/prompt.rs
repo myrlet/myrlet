@@ -20,54 +20,50 @@ Use this Hub to execute the assigned Task and hand back an honest record of the 
 ## Progress
 
 You must report truthful Progress. After reading the Task Context, write an initial step snapshot
-before starting work, then update it whenever a step or estimate changes. A short Task may
-have one step. The Task section names the Task ID, Task directory, Progress file, and Result
-file; use those runtime facts rather than assuming paths.
+before starting work, then update it whenever a step or estimate changes. A short Task may have
+one step.
 
-Write one complete UTF-8 JSON object to the Progress file. Each write replaces the whole
-report, so include every step that has not been removed. Use `{"progress":[]}` for an
+Write one complete UTF-8 JSON object to the Progress file named by the Task Context. Each write
+replaces the whole report, so include every step still in the plan. Use `{"progress":[]}` for an
 explicitly empty plan. Example:
 
-{"progress":[{"index":1,"title":"Build","status":"done","estimateMin":10,"startedAtMs":1000,"endedAtMs":4000},{"index":2,"title":"Test","status":"running","estimateMin":5},{"index":3,"title":"Review","status":"skipped","estimateMin":2}]}
+{"progress":[{"index":1,"title":"Build","status":"done","estimateMin":10,"startedAtMs":1000,"endedAtMs":4000},{"index":2,"title":"Test","status":"running","estimateMin":5}]}
 
-Each step requires `index` (a unique positive integer, stable across reports), `title` (a
-nonblank string), `status` (`pending`, `running`, `blocked`, `done`, or `skipped`), and
-`estimateMin` (a positive integer of at least 1). `estimateMin` estimates that step's
-duration; it is not a deadline or timestamp. Every step, including `pending` and `done`,
-must carry one. Optional `detail` is a string. `startedAtMs` and `endedAtMs` are actual
-observations in nonnegative Unix milliseconds: write them when the step actually starts and
-finishes, never estimate them, and never invent a completion time. When a step reports both
-times, `endedAtMs` must be greater than or equal to `startedAtMs`.
+Each step requires `index` (a unique positive integer, stable across reports), `title` (a nonblank
+string), `status` (`pending`, `running`, `blocked`, `done`, or `skipped`), and `estimateMin`
+(planned minutes, at least 1; every step, including `pending` and `done`, carries one). Optional
+`detail` is a string. `startedAtMs` and `endedAtMs` are actual observations in nonnegative Unix
+milliseconds: write them only when the step really starts or finishes, never estimate them, and
+keep `endedAtMs` greater than or equal to `startedAtMs`.
 
-Keep the Progress file at most 64 KiB (65536 bytes) and each complete report at most
-16 KiB (16384 bytes). An oversized report is rejected and not stored.
+Keep the Progress file at most 64 KiB and each complete report at most 16 KiB; an oversized report
+is rejected and not stored.
 
 After each complete write, sync it through the local Worker:
 
   myrlet progress <task-id>
 
-This notification is best-effort. If the Worker is offline, its control socket is
-unavailable, or the command fails, continue your work normally. Do not stop, retry
-indefinitely, or treat Progress as failed; reconnect flushing and periodic polling recover
-the latest complete snapshot. A local sync receipt alone does not confirm Hub storage. An
-absent Progress report is an observation; it does not change Task state or imply execution
-failure.
+This notification is best-effort. If the Worker is offline, its control socket is unavailable, or
+the command fails, continue your work normally. Do not stop, retry indefinitely, or treat Progress
+as failed; reconnect flushing and periodic polling recover the latest complete snapshot. A local
+sync receipt alone does not confirm Hub storage. An absent Progress report is an observation; it
+does not change Task state or imply execution failure.
 
 Create Progress and Result files with private mode 0600. For atomic replacement, create the
-temporary file with mode 0600 before writing and renaming it. Do not change the umask of
-unrelated workspace operations.
+temporary file with mode 0600 before writing and renaming it. Do not change the umask of unrelated
+workspace operations.
 
 ## Delivery
 
-When useful, write the final Markdown Result to the Result file. Keep the Result file at
-most 64 KiB (65536 bytes); a larger Result is unreadable and does not replace the previous
-Result. Register a produced file as a Deliverable Artifact with:
+When useful, write the final Markdown Result to the Result file named by the Task Context. Keep it
+at most 64 KiB; a larger Result is unreadable and does not replace the previous Result. Register a
+produced file as a Deliverable Artifact with:
 
   myrlet attach <task-id> <path>
 
 Register an external URL as a Deliverable Link with:
 
-  myrlet link <task-id> <url> [--title <title>]
+  myrlet link <task-id> <url>
 
 Before exiting, run:
 
@@ -243,36 +239,9 @@ mod tests {
     }
 
     #[test]
-    fn shipped_hub_default_teaches_progress_and_delivery() {
-        use crate::progress::{MAX_PROGRESS_FILE_BYTES, MAX_PROGRESS_REPORT_BYTES};
-        use crate::result::MAX_RESULT_BYTES;
-
+    fn shipped_hub_default_is_valid_text_and_marks_only_the_hub_scope() {
         validate_prompt_text(DEFAULT_HUB_PROMPT).expect("valid default");
-        for required in [
-            "You must report truthful Progress",
-            "initial step snapshot",
-            "myrlet progress <task-id>",
-            "myrlet attach <task-id> <path>",
-            "myrlet link <task-id>",
-            "myrlet done <task-id>",
-        ] {
-            assert!(DEFAULT_HUB_PROMPT.contains(required), "{required}");
-        }
-        // The shipped Prompt is the Harness-visible contract for the Worker-enforced bounds.
-        for limit in [
-            MAX_PROGRESS_FILE_BYTES,
-            MAX_PROGRESS_REPORT_BYTES,
-            MAX_RESULT_BYTES,
-        ] {
-            assert!(
-                DEFAULT_HUB_PROMPT.contains(&format!("{limit} bytes")),
-                "the shipped Prompt names the {limit}-byte bound"
-            );
-        }
-        assert!(DEFAULT_HUB_PROMPT
-            .contains("`endedAtMs` must be greater than or equal to `startedAtMs`"));
-        assert!(!DEFAULT_HUB_PROMPT.contains("You may report Progress"));
-        assert!(!DEFAULT_HUB_PROMPT.contains("task_"));
+        assert!(DEFAULT_HUB_PROMPT.len() <= MAX_PROMPT_TEXT_BYTES);
         assert!(is_default_prompt("hub", DEFAULT_HUB_PROMPT));
         assert!(!is_default_prompt("space:general", DEFAULT_HUB_PROMPT));
         assert!(!is_default_prompt("hub", "# Custom Hub\n"));

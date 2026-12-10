@@ -69,11 +69,7 @@ Run and report only checks that actually executed on the PR head SHA (never clai
 
 ## Documentation Rules
 
-- **One home per durable fact**: The ownership map and governance rules live in [docs/README.md](docs/README.md). Define invariants, APIs, and lifecycle rules once in `docs/architecture/` and link to them—never copy-paste across docs.
-- Each concept has one owning section listed in [docs/architecture/README.md](docs/architecture/README.md#concept-ownership-index); change the rule only there and link to it elsewhere.
-- **Guides vs internal constraints**: `docs/guides/` is the only public documentation source published to the website. It contains task-oriented user procedures. Architecture, design, reference, and contributing documents are internal constraints and are never published.
-- **Do not duplicate**: Guides must not restate normative schemas, permission matrices, DTOs, or complete configuration tables; internal documents must not repeat user installation procedures. Link to the owning document instead.
-- **Update affected docs**: Every PR that changes product behavior or an architectural constraint evaluates the affected Guides and internal documents. A PR that changes neither does not need a documentation edit.
-- **Accepted decisions only**: Record accepted behavior and constraints, not historical discussion or unresolved alternatives. Delete documents that no longer have an owner or duplicate another document.
-- Keep dynamic project status (Issue/PR state, CI results, milestones) in GitHub, not in Markdown docs.
-- Run the documentation checks in [Development verification](docs/contributing/verification.md#documentation-checks) when a change touches documentation, the site builder, or links.
+Documentation ownership, the publication boundary (only `docs/guides/` is published), and the
+maintenance rules live in [docs/README.md](docs/README.md). Change a rule in its owning document
+and link to it elsewhere; run the documentation checks in
+[Development verification](docs/contributing/verification.md#documentation-checks).

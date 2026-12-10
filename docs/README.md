@@ -30,17 +30,7 @@ Authority follows the owning domain: this governance file owns documentation rul
 
 | Document | Owns |
 | --- | --- |
-| [Architecture contract](architecture/README.md) | Core boundary, identities, invariants, non-goals, and the concept ownership index for every technical rule. |
-| [Task model](architecture/task-model.md) | Task fields, lifecycle, dependencies, submission and readiness, edits, bundles, retry, coordination-only parents. |
-| [Deliverables](architecture/deliverables.md) | One Task-owned Deliverable: Summary, Result, Hub-managed Artifacts, external Links, upload protocol, authorization, and retention. |
-| [Spaces](architecture/spaces.md) | Logical Space catalog and Task `spaceId` reference. |
-| [Scoped Prompts and Context](architecture/context.md) | The Hub/Space/Worker Markdown Prompts, the first-claim snapshot and budget, and the one-call local Context read. |
-| [Authorization, Worker trust, and security](architecture/authorization.md) | Principals and tiers, Admin Local Root and remote credential lifecycle, Device Authorization, Web authentication, Task ownership and read visibility, Worker trust, capabilities, transport/filesystem safety, and the explicit no-sandbox boundary. |
-| [Worker protocol](architecture/worker-protocol.md) | Worker enrollment, WSS frames, current connection, wakeup and claim, handoff, restart recovery, control socket, shutdown. |
-| [Harness integration](architecture/harness-integration.md) | Adapter contract, launch mode, startup prompt, Progress/Result files, Activity capture, convergence. |
-| [Hub API](architecture/hub-api.md) | HTTP/SSE routes, DTOs, errors, SSE mechanics, Snapshot, ingress bounds. |
-| [Storage, configuration, and runtime state](architecture/storage.md) | `MYRLET_HOME` layout, locks, SQLite tables, Worker Task records, YAML configuration, environment variables, and all fixed bounds. |
-| [Platform](architecture/platform.md) | Cargo crates, binaries and images, client surfaces, embedded Web UI, execution-local command surface. |
+| [Architecture contract](architecture/README.md) | The normative technical contract: core boundary, identities, invariants, non-goals, and the concept ownership index. Its Canonical Documents table names the owning document for each architecture area. |
 | [CLI reference](../skills/myrlet/references/cli.md) | Exact `myrlet` command syntax, flags, credentials, output and exit behavior. |
 | [Design](../DESIGN.md) | Cross-surface design principles, design practice, review criteria, and concrete Web UI visual, interaction, accessibility, responsive, motion, token, and layout rules. |
 | [Development verification](contributing/verification.md) | Local check sequence, test-suite map, and cross-process acceptance scenarios. |
@@ -58,20 +48,7 @@ An Agent Skill intended for standalone installation keeps every operational refe
 
 Guides are organized around user journeys, not architecture chapters. Operator and Owner guides are complete in English and Simplified Chinese; the English source at `docs/guides/<name>.md` remains the default page, and `docs/guides/zh/<name>.md` is its language-switch counterpart. The agent-facing Worker Harness Execution guide is English-only: Chinese navigation links to the English original and marks it `英文`, and the page has no language switch.
 
-| Area | Journey | Guide |
-| --- | --- | --- |
-| User & Operator | Understand Myrlet and run a first local Task | [Getting started](guides/getting-started.md) |
-| User & Operator | Deploy Hub and Workers, including containers and TLS | [Deployment](guides/deployment.md) |
-| User & Operator | Manage Workers, tiers, capabilities, Spaces, and Prompts | [Hub and Worker management](guides/hub-worker-management.md) |
-| User & Operator | Make a Harness executable available to a Worker | [Harness setup](guides/harness-setup.md) |
-| User & Operator | Submit, inspect, edit, cancel, and retry Tasks | [Task workflow](guides/tasks.md) |
-| User & Operator | Monitor, troubleshoot, drain, and shut down | [Operations](guides/operations.md) |
-| User & Operator | Back up, restore, upgrade, and roll back | [Backup and recovery](guides/backup-and-recovery.md) |
-| User & Operator | Apply operational security controls | [Security operations](guides/security.md) |
-| Agent | Submit, observe, steer, and coordinate Tasks as an external Owner Agent | [Owner Agent guide](guides/agent-integration.md) |
-| Agent | Execute one claimed Task as the Worker Harness (English only) | [Worker Harness execution](guides/worker-harness-execution.md) |
-
-The website navigation groups these journeys as **User & Operator Guides** and **Agent Guides**, and adds a **Technical Reference** group of links to the authoritative architecture, CLI, API, protocol, and data-model sources. Technical Reference is navigation only: those internal documents are not published as site pages, and the Doc Site never becomes Prompt storage or a runtime dependency.
+The published guide set and its navigation groups are declared in `site/docs-config.json`, and the documentation build rejects a guide missing from navigation, an incomplete locale pair, or a broken guide link or anchor. The website navigation adds a **Technical Reference** group of links to the authoritative architecture, CLI, API, protocol, and data-model sources. Technical Reference is navigation only: those internal documents are not published as site pages, and the Doc Site never becomes Prompt storage or a runtime dependency.
 
 A guide contains only what a user needs for its task: purpose, prerequisites, practical instructions, executable examples, expected outcomes, verification, relevant troubleshooting, and links to related guides or internal constraints. A guide may state an operational consequence, but normative schemas, permission matrices, DTOs, and complete configuration tables stay in their owning internal document.
 

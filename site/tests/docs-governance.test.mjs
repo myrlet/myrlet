@@ -534,3 +534,36 @@ test('every repository Markdown link resolves to an existing file and anchor', a
   }
   assert.deepEqual(errors, []);
 });
+
+/// Documents in `docs` that the index Markdown does not link, resolved relative to `baseDir`.
+export function unlinkedDocuments(baseDir, indexMarkdown, docs) {
+  const linked = new Set(
+    markdownLinks(indexMarkdown)
+      .filter((href) => !/^(https?:|mailto:|#)/.test(href))
+      .map((href) => path.resolve(baseDir, href.split('#')[0]))
+  );
+  return docs.filter((file) => !linked.has(path.resolve(file)));
+}
+
+test('every architecture document is reachable from the contract index', async () => {
+  const dir = path.join(repoRoot, 'docs/architecture');
+  const index = await readFile(path.join(dir, 'README.md'), 'utf8');
+  const docs = (await readdir(dir))
+    .filter((name) => name.endsWith('.md') && name !== 'README.md')
+    .map((name) => path.join(dir, name));
+  assert.ok(docs.length > 0, 'docs/architecture must contain documents');
+  assert.deepEqual(
+    unlinkedDocuments(dir, index, docs).map((file) => path.relative(repoRoot, file)),
+    []
+  );
+});
+
+test('the architecture index check rejects an orphan document', () => {
+  const dir = path.join('/repo', 'docs/architecture');
+  const missing = unlinkedDocuments(
+    dir,
+    '[Task model](task-model.md)',
+    [path.join(dir, 'task-model.md'), path.join(dir, 'orphan.md')]
+  );
+  assert.deepEqual(missing, [path.join(dir, 'orphan.md')]);
+});
