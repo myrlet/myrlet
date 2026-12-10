@@ -26,7 +26,7 @@ The governed set is every Markdown document under `docs/`, those root files, and
 
 ## Authority and ownership
 
-The authority order is: this governance file for documentation rules; `docs/architecture/` for the normative architecture contract; wire DTOs; source code and tests; then historical Issues, PRs, and Git history as context only.
+Authority follows the owning domain: this governance file owns documentation rules; `docs/architecture/` owns the normative architecture contract, followed by wire DTOs, source code and tests, then historical Issues, PRs, and Git history as context only. [DESIGN.md](../DESIGN.md) owns design principles and applicable UI specifications, subject to the architecture contract; implementation and historical context do not override accepted design rules.
 
 | Document | Owns |
 | --- | --- |
