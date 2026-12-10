@@ -152,7 +152,7 @@ Separate measured duration, reported estimates and observed order. Run-level mod
 | Deliverable Summary | last `result.result` | last completed `agentMessage` | last assistant message |
 | model | `system/init.model` | `thread` result / `thread/started` `model` (absent → `null`) | `get_state` model or assistant `message.model` |
 | sessionId | `system/init.session_id` | `thread/start` `thread.id` / `thread/started` `thread.id` | `session.id` or `get_state.sessionId` |
-| endOutcome | the final `result`'s `terminal_reason` and `is_error` (`completed`, `api_error` → `failed`, `aborted*` → `interrupted`) | the final `turn/completed` `turn.status` (`completed`, `failed`, `interrupted`) | `agent_settled` (`aborted: true` or an `aborted` stop reason → `interrupted`; else a final assistant `stopReason` of `error` → `failed`; otherwise a settled run → `completed`) |
+| endOutcome | the final `result`'s `terminal_reason` and `is_error` (`completed`, `api_error` → `failed`, `aborted*` → `interrupted`) | the final `turn/completed` `turn.status` (`completed`, `failed`, `interrupted`) | `agent_settled` together with the final assistant `stopReason` of the same turn (`aborted: true` or `stopReason: "aborted"` → `interrupted`; `"error"` → `failed`; `"stop"` → `completed`; any other or absent `stopReason` → absent) |
 | usage | sum of every `result.usage` (per-turn deltas) | sum of `thread/tokenUsage/updated.tokenUsage.last` (never `total`) | sum of assistant `message.usage` |
 
 ### Run record and execution outcome
