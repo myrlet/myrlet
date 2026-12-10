@@ -43,11 +43,9 @@ After each complete write, sync it through the local Worker:
 
   myrlet progress <task-id>
 
-This notification is best-effort. If the Worker is offline, its control socket is unavailable, or
-the command fails, continue your work normally. Do not stop, retry indefinitely, or treat Progress
-as failed; reconnect flushing and periodic polling recover the latest complete snapshot. A local
-sync receipt alone does not confirm Hub storage. An absent Progress report is an observation; it
-does not change Task state or imply execution failure.
+This is best-effort: if it fails, continue working and do not retry indefinitely. Delivery is
+retried automatically. A local receipt does not confirm Hub storage. An absent Progress report is
+an observation; it does not change Task state or imply execution failure.
 
 Create Progress and Result files with private mode 0600. For atomic replacement, create the
 temporary file with mode 0600 before writing and renaming it. Do not change the umask of unrelated
@@ -245,5 +243,42 @@ mod tests {
         assert!(is_default_prompt("hub", DEFAULT_HUB_PROMPT));
         assert!(!is_default_prompt("space:general", DEFAULT_HUB_PROMPT));
         assert!(!is_default_prompt("hub", "# Custom Hub\n"));
+    }
+
+    #[test]
+    fn shipped_hub_default_names_the_protocol_bounds() {
+        use crate::progress::{MAX_PROGRESS_FILE_BYTES, MAX_PROGRESS_REPORT_BYTES};
+        use crate::result::MAX_RESULT_BYTES;
+
+        let tokens: Vec<&str> = DEFAULT_HUB_PROMPT.split_whitespace().collect();
+        let named: std::collections::BTreeSet<usize> = tokens
+            .windows(2)
+            .filter(|pair| {
+                pair[1].trim_end_matches(|ch: char| !ch.is_ascii_alphanumeric()) == "KiB"
+            })
+            .filter_map(|pair| pair[0].parse::<usize>().ok().map(|kib| kib * 1024))
+            .collect();
+        assert_eq!(
+            named,
+            std::collections::BTreeSet::from([
+                MAX_PROGRESS_FILE_BYTES,
+                MAX_PROGRESS_REPORT_BYTES,
+                MAX_RESULT_BYTES,
+            ]),
+            "the shipped Prompt must name the actual protocol bounds"
+        );
+    }
+
+    #[test]
+    fn shipped_hub_default_example_passes_progress_validation() {
+        use crate::progress::ProgressFileDocument;
+
+        let example = DEFAULT_HUB_PROMPT
+            .lines()
+            .map(str::trim)
+            .find(|line| line.starts_with(r#"{"progress":[{"index""#))
+            .expect("the shipped Prompt includes a Progress JSON example");
+        ProgressFileDocument::parse_bounded(example.as_bytes())
+            .expect("the shipped example must pass the real validator");
     }
 }

@@ -21,7 +21,6 @@ crates/protocol (protocol: canonical Task, IDs, enums, HTTP/WSS DTOs & path safe
 
 - No library crate depends on an app crate. `apps/cli` and `crates/client` MUST NOT depend on any GUI framework.
 - `protocol` also hosts native-only protocol helpers (filesystem and path-safety checks) that are not usable on a browser target. Because `0.1.0` is native-only, that does not constrain the shipped crates; a browser target would be a future contract change.
-- Keep modules cohesive and cleanly decoupled (target **<= 300–400 LOC** per production `.rs` file; split distinct domain responsibilities instead of building monolithic files).
 - Production builds MUST NOT bundle test fixtures, demo datasets, or developer component galleries.
 
 ## Binaries and Images
@@ -36,7 +35,7 @@ Binary names (`hub`, `worker`, `myrlet`) map 1:1 to the [`Dockerfile`](../../Doc
 
 ## Embedded Web UI
 
-`apps/web` (React/TypeScript/Vite) builds to `apps/web/dist`, which the `hub` build script embeds into the `hub` binary at compile time (no runtime filesystem dependency). The same-origin Web UI is **enabled by default**; disable it with `uiEnabled: false` in `hub/hub.yaml` (see [Storage — `hub.yaml`](storage.md#hubyaml)). A build without `apps/web/dist` still compiles and serves API-only (UI paths return the JSON `404 NotFound`). The visual and interaction system is owned by [UI Design System](../../DESIGN.md#web-ui-design-system).
+`apps/web` (React/TypeScript/Vite) builds to `apps/web/dist`, which the `hub` build script embeds into the `hub` binary at compile time (no runtime filesystem dependency). UI serving, the `uiEnabled` toggle, and the API-only fallback are owned by [Hub API — Embedded Web UI](hub-api.md#embedded-web-ui-admin-only). The visual and interaction system is owned by [UI Design System](../../DESIGN.md#web-ui-design-system).
 
 ## Client Surfaces
 

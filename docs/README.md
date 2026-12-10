@@ -30,7 +30,7 @@ Authority follows the owning domain: this governance file owns documentation rul
 
 | Document | Owns |
 | --- | --- |
-| [Architecture contract](architecture/README.md) | The normative technical contract: core boundary, identities, invariants, non-goals, and the concept ownership index. Its Canonical Documents table names the owning document for each architecture area. |
+| [Architecture contract](architecture/README.md) | The normative technical contract: core boundary, identities, invariants, non-goals, and the concept ownership index that names the owning section for every technical rule. |
 | [CLI reference](../skills/myrlet/references/cli.md) | Exact `myrlet` command syntax, flags, credentials, output and exit behavior. |
 | [Design](../DESIGN.md) | Cross-surface design principles, design practice, review criteria, and concrete Web UI visual, interaction, accessibility, responsive, motion, token, and layout rules. |
 | [Development verification](contributing/verification.md) | Local check sequence, test-suite map, and cross-process acceptance scenarios. |

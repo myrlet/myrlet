@@ -64,9 +64,10 @@ Keep Task, Claim, Execution, and Session distinct. Explain `held` with blocking 
 - **Appearance**: exactly two visual themes — **light** and **dark** — selected by **System** (default, follows `prefers-color-scheme`), **Light**, or **Dark**. `useAppearance` writes the resolved value to `<html data-theme>` and persists the selected preference in `myrlet.theme`.
 - **Brand**: `BrandMark` (the ant collaboration silhouette) paints with `currentColor`; `public/favicon.svg` mirrors the same path and swaps ink to `prefers-color-scheme`.
 - **Fact wording**: Single formatting source for Task status (`Draft`, `Held`, `Queued`, `Dispatched`, `Finished`, `Cancelled`), Claim milestones, and Progress provenance.
-- **Spacing scale**: `4px`, `8px`, `12px`, `16px`, `24px`. Compact desktop controls `28–32px`; dense rows `28–38px`.
+- **Spacing and controls**: Use the shared `--space-*` scale and the `--control-compact` /
+  `--control-default` sizes in `tokens.css`; dense rows stay within `28–38px`.
 - **Typography**: System sans and monospace, with usage defined under Typography and visual craft.
-- **Motion**: `120ms` / `180ms` for ordinary state changes; see Motion below.
+- **Motion**: Use `--duration-fast` / `--duration-base`; see Motion below.
 - **Storage**: only non-sensitive view state is persisted — the appearance preference (`myrlet.theme`) and Board layout offsets (`myrlet.atlas.positions`). Neither the Web login credential nor its browser session is in JavaScript or web storage: the Hub keeps the credential server-side and sets only an opaque session in the HttpOnly `myrlet_admin` cookie. **Never** store bearer tokens in `localStorage`, `sessionStorage`, URLs, or packaged assets.
 - **Controls**: no native `<select>` anywhere. Segmented controls (`.mode-switch`, `.theme-segment`), pills, and buttons carry every choice.
 
@@ -206,7 +207,8 @@ Messages use role-aware text presentation. Adjacent reasoning blocks start colla
 ### 6. Verification
 
 Before shipping a UI change:
-1. Run the frontend typecheck, unit tests, and production build (`apps/web`), plus the Rust workspace checks (`hub` embeds `apps/web/dist`).
+1. Run the checks in [Development verification](docs/contributing/verification.md#local-checks); the
+   Web build is required because `hub` embeds `apps/web/dist`.
 2. Inspect the running Web UI in both resolved appearances (light and dark, including System following the OS) at desktop and constrained/narrow widths, checking keyboard focus, truncation, overflow, clipped controls, accessible actions, and reduced motion.
 3. Exercise the relevant state transitions, rapid repeated interactions, and live updates while reading or manipulating the view. Check typography, optical alignment, numerical stability, focus retention, and unintended layout shifts in the affected surfaces.
 4. Report automated tests and visual checks honestly as separate evidence.

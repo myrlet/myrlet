@@ -18,24 +18,11 @@ Myrlet is a self-hosted, single-Hub, cross-host Task Broker connecting Humans, O
 
 Pre-release formats carry **no backward-compatibility obligation**. Change canonical formats in place and delete obsolete paths rather than adding shims, dual-read paths, or migrations.
 
-## Canonical Documents
-
-| Document | Owns |
-| --- | --- |
-| [Task model](task-model.md) | 6-state Task lifecycle, 5-level Task Tree, sibling dependencies, minimal `TaskDefinition`, submission & readiness, draft capture, manual trigger, repeat successor, pending edits, Task Bundle import, copy/retry |
-| [Deliverables](deliverables.md) | One Deliverable per Task: the four parts, their meaning, independent updates, the Harness-facing command surface, and explicit non-goals |
-| [Spaces](spaces.md) | Logical Space catalog, Task `spaceId` reference, catalog CRUD and authorization |
-| [Scoped Prompts and Context](context.md) | The Hub/Space/Worker scoped Markdown Prompts, the first-claim snapshot, and the one-call local Context read |
-| [Authorization, Worker trust, and security](authorization.md) | Principals and three permission tiers, Admin Local Root and remote credential lifecycle, Device Authorization, Web authentication, Task ownership and per-Task authority, Task read visibility, Worker/Agent observability, Worker pairing and approval, the capability list, transport/filesystem safety, untrusted input, and the explicit no-sandbox Harness boundary |
-| [Worker protocol](worker-protocol.md) | Worker topology and enrollment, WSS transport, current connection, the closed WSS frame matrix, live Harness append control, wakeup and claim, Task handoff and idempotency, restart recovery, scheduling-change reload, local control socket, Deliverable staging/retry, and shutdown |
-| [Harness integration](harness-integration.md) | Non-invasive adapter principles, the 3-method adapter contract, headless bidirectional execution and in-flight append, executors, the single unrestricted launch mode, startup prompt, Progress and Result files, `done`, Activity capture, run record, raw Task archive, reporting convergence |
-| [Hub API](hub-api.md) | HTTP/SSE wire contract: conventions, route tables, request/response DTO shapes, Deliverable Artifact/Link routes and errors, SSE mechanics and invalidation events, Global Snapshot shape, ingress bounds and shutdown behavior |
-| [Storage, configuration, and runtime state](storage.md) | `MYRLET_HOME` layout, single-instance locks, Hub SQLite concurrency model and tables, Hub Artifact files, Worker per-Task directory and `task.json`, `hub.yaml`, `worker.yaml`, environment variables, fixed constants, and overridable defaults |
-| [Platform](platform.md) | Cargo workspace crates and boundaries, the three binaries, and client surfaces (CLI, Web, Desktop) |
-
 ## Concept Ownership Index
 
 Each concept has exactly one owning section. Change the rule there and link to it everywhere else.
+The documents in this directory are listed under their owning concept; there is no separate
+document catalog.
 
 | Concept | Owning section |
 | --- | --- |
@@ -100,9 +87,7 @@ Never collapse these identities into one another or let one grant the authority 
 
 ### Authorization Identities
 
-Myrlet has two principal kinds: the **Worker principal** (its Hub-issued credential binds `workerId`; the Hub assigns the `worker` or `owner` permission tier, and a new pairing defaults to `worker`) and the **Admin principal** (authenticated remotely by a per-device Admin CLI credential or the Hub's single shared Web login credential, exchanged at login for a browser session). Hub Local Root is a local operating-system capability, not a third principal or an HTTP credential. The `owner` tier is a permission tier on the Worker principal, not a separate identity, and grants no write authority over a Task the Worker does not own directly or through an ancestor.
-
-The full tier table, authentication rules, and per-tier authority live in [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers). Harness Session, Thread, and Workspace identifiers are **Harness-private** and are not Myrlet identities.
+Myrlet has two principal kinds — a Worker principal with a server-controlled `worker` or `owner` tier, and a separate Admin principal — plus Hub Local Root as an operating-system capability. Their tier table, authentication rules, and per-tier authority are owned by [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers). Harness Session, Thread, and Workspace identifiers are **Harness-private** and are not Myrlet identities.
 
 ## Glossary
 

@@ -4,14 +4,19 @@ Myrlet is a self-hosted, single-Hub Task Broker. `docs/architecture/` is the nor
 contract for `0.1.0`: never implement an Explicit Non-Goal, and never change an accepted
 contract without an approved Architecture Change Issue.
 
-## Read what your change touches
+## Loading requirements
 
-1. This file.
-2. The owning section in the [concept ownership index](docs/architecture/README.md#concept-ownership-index)
-   for the behavior you change, then the one document it links. Do not preload the tree.
-3. [CONTRIBUTING.md](CONTRIBUTING.md) for engineering conventions and review policy.
-4. [DESIGN.md](DESIGN.md) only for graphical-interface work.
-5. [docs/README.md](docs/README.md) only when changing documentation or the site.
+`AGENTS.md` is the only unconditional repository instruction. Load the rest only when the task
+needs it:
+
+- Read the owning section in the [concept ownership index](docs/architecture/README.md#concept-ownership-index)
+  for the behavior you change, then that one section or document. Do not load the whole
+  architecture tree, and do not read a complete document when one section is sufficient.
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) for engineering conventions, review, or delivery.
+- Read the applicable [DESIGN.md](DESIGN.md) sections for graphical-interface work.
+- Read [docs/README.md](docs/README.md) only for documentation governance or site changes.
+- Read [docs/contributing/verification.md](docs/contributing/verification.md) for the checks
+  your change requires.
 
 `docs/guides/` is public user documentation, not a constraint on implementation.
 

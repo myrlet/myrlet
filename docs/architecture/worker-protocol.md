@@ -27,7 +27,8 @@ Pairing, credential, and trust-gate rules live in [Authorization — Pairing and
 
 The Worker watches its local `worker.yaml` and validates a replacement before activating it. An invalid edit keeps the last valid runtime configuration and reports a local diagnostic. For a valid scheduling change (Slots, capabilities, Executor kinds, or an Executor's `models` list) the Worker reconnects its WSS session; the new `worker.hello` carries the new inventory, which the Hub stores as the latest report before sending `hub.welcome`, and it takes effect immediately. In-flight work is unaffected. An edit that changes no reported fact requires no reconnect: an updated `shutdownTimeoutMs` applies to the next Worker shutdown, and updated Executor `path` / `args` apply to newly started Tasks. `hub` and `hubCaFile` take effect only after the Worker restarts. A reload never writes `worker.yaml`, installs a Harness, or restarts one, and never strands a running execution.
 
-Configuration changes arrive only by reconnect. There is no separate inventory frame or exchange, no pause-until-ack, and no revision number. The approval gate itself is owned by [Authorization](authorization.md#worker-trust-and-approval).
+Configuration changes arrive only by reconnect. The approval gate itself is owned by
+[Authorization](authorization.md#worker-trust-and-approval).
 
 ## Wakeup and Claim
 
@@ -55,11 +56,11 @@ Hub owns every accepted historical sample and serves all metric reads locally. O
 refreshing, or polling a client never makes the Hub call a Worker, and collection continues
 with no browser or client connected.
 
-- **Cadence and freshness**: sample every 10 seconds (`SAMPLE_INTERVAL` in `apps/worker/src/metrics`, the single source of the cadence) and report
-  each sample promptly. Freshness is computed from the Hub's `acceptedAtMs` with a 30-second
-  budget (`METRIC_FRESHNESS_MS`); it is `fresh`, `stale`, or `neverReported`, independent of
-  online/offline connection state. `intervalMs` always records the actual elapsed measurement
-  window, not merely the configured timer.
+- **Cadence and freshness**: sample at the fixed [metric cadence](storage.md#fixed-constants) and
+  report each sample promptly. Freshness is computed from the Hub's `acceptedAtMs` against the fixed
+  freshness budget; it is `fresh`, `stale`, or `neverReported`, independent of online/offline
+  connection state. `intervalMs` always records the actual elapsed measurement window, not merely the
+  configured timer.
 - **Boundary and units**: `scope` is `container`, `vm`, or `host` and identifies the boundary
   the measurements represent; host-wide values are never presented as process-only usage.
   CPU is reported in cores (`cpu.usageCores` over the measured interval and
@@ -77,10 +78,10 @@ with no browser or client connected.
 - **Durable bounded spool**: the Worker keeps unacknowledged samples in
   `worker/metrics-spool.json` (`0600`, atomic replacement) together with the next sequence,
   and retries them in sequence after reconnect using the current connection token while
-  preserving each original sequence and payload. At most 360 unacknowledged samples (one
-  hour at the cadence) are kept. When the spool is full, the newly collected sample is
-  dropped, a persisted `droppedSamples` count is incremented, and a warning is logged; an
-  already-spooled sample is never discarded or coalesced to make room. A sample the Hub
+  preserving each original sequence and payload. At most the fixed spool bound
+  ([Fixed constants](storage.md#fixed-constants)) is kept. When the spool is full, the newly
+  collected sample is dropped, a persisted `droppedSamples` count is incremented, and a warning is
+  logged; an already-spooled sample is never discarded or coalesced to make room. A sample the Hub
   permanently rejects is removed and counted as `rejectedSamples`, never retried forever.
 - **Isolation**: sampling and reporting run in their own task. A slow, failed, or unavailable
   sampler or reporting channel never blocks heartbeats, claims, cancellation, Finish, or the
@@ -92,7 +93,10 @@ with no browser or client connected.
 
 Every WSS frame uses a closed `camelCase` JSON envelope (`deny_unknown_fields`):
 `{ v, kind, messageId, workerId, slotId?, sentAtMs, replyTo?, payload }`.
-Frames are capped at 512 KiB; inventory payloads are capped at 256 KiB with at most 256 Slots, and each Executor may advertise at most 32 models of 128 UTF-8 bytes each (see [Storage and configuration](storage.md#fixed-constants)). The matrix is closed to these eleven kinds: the nine base kinds plus the one [live control](#live-harness-control) request/reply pair. No other frame kind is accepted.
+Frames, inventory payloads, Slots, and advertised models are bounded by the fixed constants in
+[Storage and configuration](storage.md#fixed-constants). The matrix is closed to these eleven kinds:
+the nine base kinds plus the one [live control](#live-harness-control) request/reply pair. No other
+frame kind is accepted.
 
 | Kind | Direction | Purpose |
 | --- | --- | --- |
@@ -175,8 +179,12 @@ A Worker that restarts after a crash (or a normal restart) runs recovery **befor
 
 ## Worker Local State, Control Socket, and Shutdown
 
-- Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` (atomic per-Task JSON, loaded into an in-memory index) for task correlation, the claimed `TaskDefinition` and the first-claim Context snapshot (`claimContextSnapshot`), pending Progress/Finish/cancel/Result/Deliverable intent, staged Artifact references, and the last content hashes, the activity `events.jsonl` read offset, and the last uploaded Activity `seq` reconciled with the Hub. There is no separate state, progress, results, or inventory directory. See [Storage — Worker per-Task directory](storage.md#worker-per-task-directory-and-taskjson).
-- **Local control socket** (`worker/control.sock`, mode `0600`): execution-local CLI commands write one JSON request line here and read one `LocalReply`. Every operation names its actual Task ID; the Worker resolves its own recorded Task and rejects an ID it never registered. `myrlet context <task-id>` returns the complete Hub, Space, Worker, and Task Context from the first-claim snapshot and the claimed definition; it never rereads mutable Hub state, never paginates, and rejects a reply over the 256 KiB local bound. The snapshot survives Worker restart and remains readable while the Hub is unreachable. Deliverable CLI operations use this same socket and LocalReply boundary; their command surface is owned by [Deliverables](deliverables.md). A late or duplicate command for an old Task therefore cannot affect a newer Task on the same Slot. The reply format and budget rules are owned by [Scoped Prompts and Context](context.md#context).
+- Worker uses **one lightweight local store** under `worker/tasks/<taskId>/task.json` for task
+  correlation, the claimed `TaskDefinition` and first-claim Context snapshot, pending
+  Progress/Finish/cancel/Result/Deliverable intent, and the outstanding hashes and offsets. There is
+  no separate state, progress, results, or inventory directory. The exact fields, layout, and
+  retention gate are owned by [Storage — Worker per-Task directory](storage.md#worker-per-task-directory-and-taskjson).
+- **Local control socket** (`worker/control.sock`, mode `0600`): execution-local CLI commands write one JSON request line here and read one `LocalReply`. Every operation names its actual Task ID; the Worker resolves its own recorded Task and rejects an ID it never registered. `myrlet context <task-id>` returns the complete Hub, Space, Worker, and Task Context from the first-claim snapshot and the claimed definition; it never rereads mutable Hub state, never paginates, and rejects a reply over the fixed [local reply bound](storage.md#fixed-constants). The snapshot survives Worker restart and remains readable while the Hub is unreachable. Deliverable CLI operations use this same socket and LocalReply boundary; their command surface is owned by [Deliverables](deliverables.md). A late or duplicate command for an old Task therefore cannot affect a newer Task on the same Slot. The reply format and budget rules are owned by [Scoped Prompts and Context](context.md#context).
 - On `SIGTERM` / `SIGINT`, Worker closes WSS, stops admitting claims, drains active work up to `shutdownTimeoutMs` in `worker.yaml` (default 30 s per [Overridable defaults](storage.md#overridable-defaults)), reaps owned Unix process groups where applicable, and exits without fabricating `finished` reports.
 
 ### Drain mode
@@ -191,7 +199,7 @@ Drain is in-memory and process-lifetime only: it is never persisted, never repor
 
 ### Progress sync
 
-`myrlet progress <task-id>` sends one JSON line, for example `{"operation":"progress_sync","taskId":"task_01"}`, through the local control socket. The CLI supplies neither a file path nor a report body. The Worker reads its recorded Progress path, applies the [Progress validation and normalization rules](harness-integration.md#progress-steps), compares the normalized value, and sends a changed snapshot through the existing [Worker HTTP endpoint](hub-api.md#worker-progress-result-finish-activity-deliverable-and-archive-reporting-http). The command, fallback poll, reconnect flush, and restart recovery all enter the same serialized per-Task reconciliation. A low-frequency fallback poll covers missed commands and unavailable sockets.
+`myrlet progress <task-id>` sends one JSON line, for example `{"operation":"progress","taskId":"task_01"}`, through the local control socket. The CLI supplies neither a file path nor a report body. The Worker reads its recorded Progress path, applies the [Progress validation and normalization rules](harness-integration.md#progress-steps), compares the normalized value, and sends a changed snapshot through the existing [Worker HTTP endpoint](hub-api.md#worker-progress-result-finish-activity-deliverable-and-archive-reporting-http). The command, fallback poll, reconnect flush, and restart recovery all enter the same serialized per-Task reconciliation. A low-frequency fallback poll covers missed commands and unavailable sockets.
 
 The existing `LocalReply` separates three observations. `localReceipt` records local handling of the request; `outcome` states whether the file was missing or invalid, unchanged and confirmed, or valid with delivery pending or confirmed. `hubConfirmed` is true only for the current normalized value with a known Hub acknowledgement (including an unchanged, previously confirmed value). A valid report awaiting delivery is pending and unconfirmed. On invalid input the outcome identifies the validation failure and the Worker makes no Hub write. If the socket is unavailable there is no local receipt; the Harness can retry the command after the write. Sync never requests Finish.
 

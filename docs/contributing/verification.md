@@ -29,8 +29,9 @@ The `Rust` job remains present on every pull request to preserve the repository'
 | --- | --- |
 | `apps/web/**` only | Web typecheck, Vitest, and Vite build; Rust workspace commands are skipped. |
 | `apps/web/src/test/fixtures/protocol/**` | Web checks plus the Rust workspace sequence: the shared fixtures are asserted by `crates/protocol/tests/web_contract.rs`. |
+| `skills/myrlet/references/cli.md` or `docs/architecture/storage.md` | Docs job plus the focused Rust documentation-contract tests (`cargo test -p myrlet --test cli` and the storage/Progress/Result bounds test); no Web build or Docker run. |
 | Rust source, Cargo/toolchain configuration, CI workflow, or any unclassified path | Web checks and the full Rust format, Clippy, build, and workspace test sequence. |
-| Documentation, site, Skills, brand assets, Markdown files, or the Pages workflow only | Rust and Web steps are skipped; the independent `Docs` job still builds and validates the documentation. |
+| Documentation, site, other Skills, brand assets, Markdown files, or the Pages workflow only | Rust and Web steps are skipped; the independent `Docs` job still builds and validates the documentation. |
 
 The Hub embeds `apps/web/dist` at compile time, so Rust-affecting changes still build the Web UI before Cargo runs.
 

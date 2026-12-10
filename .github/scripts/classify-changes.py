@@ -31,8 +31,8 @@ def changed_paths(event, payload):
 def classify(paths, event):
     if not paths:
         print("No usable diff. Running full checks.", file=sys.stderr)
-        return True, True, True
-    web = rust = False
+        return True, True, True, True
+    web = rust = doc_contract = False
     docker = event != "pull_request"
     for path in paths:
         if path.startswith("apps/web/"):
@@ -42,6 +42,11 @@ def classify(paths, event):
             # must still run the Rust checks. Other Web changes stay Web-only.
             if path.startswith("apps/web/src/test/fixtures/protocol/"):
                 rust = True
+        elif path in ("skills/myrlet/references/cli.md", "docs/architecture/storage.md"):
+            # Rust contract tests read these documents: the CLI reference is compared
+            # with the real `--help` output, and the storage table is checked against
+            # the Progress and Result protocol constants.
+            doc_contract = True
         elif path.startswith(("docs/", "site/", "skills/", "assets/")) or path == ".github/workflows/pages.yml":
             continue
         elif path.endswith(".md"):
@@ -50,14 +55,14 @@ def classify(paths, event):
         else:
             web = rust = True  # Hub embeds the Web build.
             docker |= path != ".github/workflows/ci.yml"
-    return web, rust, docker
+    return web, rust, docker, doc_contract
 
 
 def main():
     event = os.environ["GITHUB_EVENT_NAME"]
     payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
     checks = classify(changed_paths(event, payload), event)
-    for name, enabled in zip(("web", "rust", "docker"), checks):
+    for name, enabled in zip(("web", "rust", "docker", "doc_contract"), checks):
         print(f"{name}={str(enabled).lower()}")
 
 

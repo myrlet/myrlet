@@ -82,14 +82,26 @@ The Harness writes one complete report to `progress.json` whenever a step or tha
 }
 ```
 
-The Worker owns full Progress validation before sync:
+The Worker owns full Progress validation before sync: it parses the bounded document, requires a
+`progress` array, and validates each step with the canonical `protocol::ProgressFileDocument` rules —
+a unique positive `index`, a nonblank `title`, one of `pending`, `running`, `blocked`, `done`, or `skipped`, and a positive `estimateMin`
+for every step; `detail` and actual timestamps are optional. Apply the
+[file and normalized report limits](storage.md#fixed-constants).
 
-- Parse bounded JSON with a required `progress` array. Each step requires a unique positive integer `index`, a nonblank string `title`, a `status` of `pending`, `running`, `blocked`, `done`, or `skipped`, and `estimateMin`. Optional `detail` is a string. Apply the [file and normalized report limits](storage.md#fixed-constants).
-- `estimateMin` is a positive integer number of minutes, minimum 1. It estimates that step's duration; it is not a deadline, a Unix timestamp, or a whole-Task countdown. Zero, `null`, and omission are invalid. Every step, including `pending` and `done`, must carry one. A later complete report may revise a step's estimate.
-- `startedAtMs` and `endedAtMs` are optional actual observations in nonnegative Unix milliseconds. The Harness supplies them when a step actually starts and finishes; the Worker validates and preserves them without synthesizing or rewriting either value. They are never derived from `estimateMin`, a target time, or the Task's finish time. When both exist, the end must be at least the start; a missing end stays absent.
-- Reject a partial, missing, malformed, or oversized report without replacing the latest accepted snapshot. A complete report with `"progress": []` is valid, even after a non-empty report. A missing file or `null` array cannot clear progress.
+`estimateMin` is a planned duration in minutes, never a deadline, Unix timestamp, or whole-Task
+countdown; a later complete report may revise it. `startedAtMs` and `endedAtMs` are actual
+observations in nonnegative Unix milliseconds that the Harness supplies; the Worker validates and
+preserves them without synthesizing or deriving either value, and `endedAtMs` must not precede
+`startedAtMs`. A missing end stays absent.
 
-The Harness is the sole writer of `progress.json`. It keeps an index stable across writes and owns each step's status, estimate, and actual timestamps. It preserves the original actual start across updates, records the actual end when the step finishes, and may revise a step's estimate. Several steps may run concurrently. Readers order steps by index. Validation checks each snapshot independently, with no sequential transition rules or inferred step times. The Worker only reads, validates and forwards the complete snapshot.
+Reject a partial, missing, malformed, or oversized report without replacing the latest accepted
+snapshot. A complete report with `"progress": []` is valid, even after a non-empty report; a missing
+file or `null` array never clears Progress. Validation checks each snapshot independently, with no
+sequential transition rules.
+
+The Harness is the sole writer and keeps `index` stable across writes; several steps may run
+concurrently. Readers order steps by index. The Worker only reads, validates, and forwards the
+complete snapshot.
 
 For change detection the Worker compares all known step fields in index order, including `estimateMin` and the Harness-supplied actual timestamps. Formatting, JSON member order, unknown fields and input array order have no effect. A report changing only a step's estimate is forwarded. The explicit [local sync request](worker-protocol.md#progress-sync) triggers reconciliation; periodic polling provides a fallback. A missed notification can be recovered from the latest valid file.
 
