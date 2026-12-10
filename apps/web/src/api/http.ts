@@ -116,13 +116,9 @@ export function parseJson(text: string): unknown {
   }
 }
 
-export interface ErrorFields {
+export interface ErrorFields extends HubApiErrorDetails {
   code?: string;
   message?: string;
-  hint?: string;
-  field?: string;
-  param?: string;
-  requestId?: string;
 }
 
 export function readErrorFields(value: unknown): ErrorFields {
@@ -147,12 +143,7 @@ export function errorFromBody(status: number, value: unknown): HubApiError {
     status,
     fields.code ?? defaultErrorCode(status),
     fields.message ?? `The Hub returned status ${status}.`,
-    {
-      hint: fields.hint,
-      field: fields.field,
-      param: fields.param,
-      requestId: fields.requestId,
-    },
+    fields,
   );
 }
 
