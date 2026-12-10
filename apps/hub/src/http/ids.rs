@@ -8,20 +8,20 @@ use protocol::{is_deliverable_id, is_space_id, TaskId, WorkerId};
 
 use crate::error::ApiError;
 
-/// Bound one path segment to a Task identifier before it reaches the store.
+/// Bound one path segment to a canonical Task identifier before it reaches the store.
 pub fn task_id(raw: String) -> Result<TaskId, ApiError> {
     let id = TaskId::new(raw);
-    if id.is_valid_segment() {
+    if id.is_canonical() {
         return Ok(id);
     }
     Err(ApiError::invalid_param(
         "taskId",
-        "taskId is not a valid identifier",
-        "task ids are 1-128 chars of A-Z a-z 0-9 . _ - and are not \".\" or \"..\"",
+        "taskId is not a canonical task identifier",
+        "task ids are 16 uppercase Crockford Base32 characters",
     ))
 }
 
-/// Bound one path segment to a canonical `wkr_` + 12 Crockford Base32 Worker identifier.
+/// Bound one path segment to a canonical Worker identifier.
 pub fn worker_id(raw: String) -> Result<WorkerId, ApiError> {
     let id = WorkerId::new(raw);
     if id.is_canonical() {
@@ -30,7 +30,7 @@ pub fn worker_id(raw: String) -> Result<WorkerId, ApiError> {
     Err(ApiError::invalid_param(
         "workerId",
         "workerId is not a canonical worker identifier",
-        "worker ids are \"wkr_\" followed by 12 Crockford Base32 characters",
+        "worker ids are 16 uppercase Crockford Base32 characters",
     ))
 }
 

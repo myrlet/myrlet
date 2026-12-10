@@ -16,8 +16,8 @@ fn assert_neutralized(text: &str) {
 
 fn task_record() -> TaskRecord {
     serde_json::from_value(json!({
-        "id": "task_01",
-        "rootTaskId": "task_01",
+        "id": "R1DX502S605EFK24",
+        "rootTaskId": "R1DX502S605EFK24",
         "depth": 1,
         "status": "queued",
         "ownerWorkerId": null,
@@ -97,7 +97,7 @@ fn human_task_output_neutralizes_untrusted_controls_but_keeps_layout() {
 #[test]
 fn human_activity_output_neutralizes_untrusted_controls() {
     let page: ActivityPage = serde_json::from_value(json!({
-        "taskId": "task_01",
+        "taskId": "R1DX502S605EFK24",
         "items": [
             { "seq": 0, "kind": "message",
               "data": { "role": "assistant", "status": "completed", "text": "hello\u{1b}[31m\u{7f}" } },
@@ -132,7 +132,7 @@ fn local_reply_prints_the_deliverable_outcome_and_never_implies_confirmation() {
     use protocol::{DeliverableOutcome, LocalCommand, LocalReply, TaskId};
 
     let command = LocalCommand::Detach {
-        task_id: TaskId::new("task_1"),
+        task_id: TaskId::new("BXEGG8W34WTZTRM8"),
         artifact_id: "art_1".into(),
     };
     let mut reply = LocalReply::accepted(&command, "the Hub permanently rejected the removal");

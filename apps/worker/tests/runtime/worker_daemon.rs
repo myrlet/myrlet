@@ -222,7 +222,7 @@ async fn reporter_sends_the_connection_token_and_dedupes_finish() {
     let mut hub = support::start().await;
     let http = build_http_client(None).expect("http client");
     let reporter = HubReporter::new(hub.url.clone(), CREDENTIAL, http.clone());
-    let task_id = TaskId::new("task_report");
+    let task_id = TaskId::new("Q8DVKZVVB8V065P9");
     let progress = support::progress_report(10, 1, "step one", 8);
 
     let receipt = reporter
@@ -233,7 +233,7 @@ async fn reporter_sends_the_connection_token_and_dedupes_finish() {
     assert_eq!(
         hub.next_report().await,
         Report::Progress {
-            task_id: "task_report".to_owned(),
+            task_id: "Q8DVKZVVB8V065P9".to_owned(),
             connection_id: Some(CONNECTION_ID.to_owned()),
             report: progress.report.clone(),
         }
@@ -267,7 +267,7 @@ async fn reporter_sends_the_connection_token_and_dedupes_finish() {
     assert_eq!(
         hub.next_report().await,
         Report::Finish {
-            task_id: "task_report".to_owned(),
+            task_id: "Q8DVKZVVB8V065P9".to_owned(),
             connection_id: Some(CONNECTION_ID.to_owned()),
         }
     );
@@ -284,7 +284,7 @@ async fn an_undecodable_success_reply_is_not_a_retryable_transport_failure() {
     };
 
     let error = reporter
-        .post_result(CONNECTION_ID, &TaskId::new("task_report"), &request)
+        .post_result(CONNECTION_ID, &TaskId::new("Q8DVKZVVB8V065P9"), &request)
         .await
         .expect_err("the reply body is not a Result receipt");
     assert!(matches!(error, ReportError::Decode(_)), "{error}");

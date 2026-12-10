@@ -207,7 +207,7 @@ async fn history_reads_are_bounded_paginated_and_served_while_the_worker_is_offl
     assert_eq!(worker_read.0, 403, "{}", worker_read.1);
 
     let unknown = hub
-        .get_admin("/v1/workers/wkr_999999999999/metrics/history")
+        .get_admin("/v1/workers/9999999999990000/metrics/history")
         .await;
     assert_eq!(unknown.0, 404, "{}", unknown.1);
 }

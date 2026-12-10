@@ -6,7 +6,7 @@ use protocol::{
 };
 
 use crate::error::ClientError;
-use crate::ops::{decode_direct, invalid_segment, Client};
+use crate::ops::{decode_direct, invalid_id, Client};
 use crate::wire::encode_json;
 
 impl Client {
@@ -32,7 +32,7 @@ impl Client {
         name: &str,
     ) -> Result<RemoveCapabilityResponse, ClientError> {
         if !is_capability_name(name) {
-            return Err(invalid_segment());
+            return Err(invalid_id());
         }
         let body = self
             .exchange(

@@ -390,9 +390,9 @@ mod tests {
     /// The exact preferred Worker wins over role and executor-kind preferences.
     #[test]
     fn preferred_worker_id_wins_first() {
-        let mut a = worker("wkr_00000000000A");
+        let mut a = worker("00000000000A0000");
         a.roles = vec!["builder".into()];
-        let mut b = worker("wkr_00000000000B");
+        let mut b = worker("00000000000B0000");
         b.inventory = Some(WorkerInventory {
             slots: 1,
             capabilities: Vec::new(),
@@ -400,7 +400,7 @@ mod tests {
         });
         let eligible = [&a, &b];
         let mut def = definition();
-        def.routing.preferred_worker_id = Some(WorkerId::new("wkr_00000000000B"));
+        def.routing.preferred_worker_id = Some(WorkerId::new("00000000000B0000"));
         def.routing.preferred_role = Some("builder".into());
         def.routing.preferred_executor_kind = Some(ExecutorKind::Claude);
         assert_eq!(first_choice(&eligible, &def), 1);
@@ -409,10 +409,10 @@ mod tests {
     /// With no Worker preference, the first Worker whose stored roles include the role wins.
     #[test]
     fn preferred_role_matches_stored_roles_before_executor_kind() {
-        let a = worker("wkr_00000000000A");
-        let mut b = worker("wkr_00000000000B");
+        let a = worker("00000000000A0000");
+        let mut b = worker("00000000000B0000");
         b.roles = vec!["builder".into()];
-        let mut c = worker("wkr_00000000000C");
+        let mut c = worker("00000000000C0000");
         c.inventory = Some(WorkerInventory {
             slots: 1,
             capabilities: Vec::new(),
@@ -428,8 +428,8 @@ mod tests {
     /// An executor-kind preference applies only when no role preference matched.
     #[test]
     fn preferred_executor_kind_matches_reported_inventory() {
-        let a = worker("wkr_00000000000A");
-        let mut b = worker("wkr_00000000000B");
+        let a = worker("00000000000A0000");
+        let mut b = worker("00000000000B0000");
         b.inventory = Some(WorkerInventory {
             slots: 1,
             capabilities: Vec::new(),
@@ -445,25 +445,25 @@ mod tests {
     /// Every unmatched preference degrades to the first eligible Worker in ID order.
     #[test]
     fn unmatched_preferences_fall_back_to_id_order() {
-        let a = worker("wkr_00000000000A");
-        let b = worker("wkr_00000000000B");
+        let a = worker("00000000000A0000");
+        let b = worker("00000000000B0000");
         let eligible = [&a, &b];
         assert_eq!(first_choice(&eligible, &definition()), 0);
         let mut def = definition();
-        def.routing.preferred_worker_id = Some(WorkerId::new("wkr_111111111111"));
+        def.routing.preferred_worker_id = Some(WorkerId::new("1111111111110000"));
         assert_eq!(first_choice(&eligible, &def), 0);
     }
 
     /// Later hints continue in ID order and wrap, so a silent preference never blocks work.
     #[test]
     fn later_hints_rotate_in_id_order_and_wrap() {
-        let a = worker("wkr_00000000000A");
-        let b = worker("wkr_00000000000B");
-        let c = worker("wkr_00000000000C");
+        let a = worker("00000000000A0000");
+        let b = worker("00000000000B0000");
+        let c = worker("00000000000C0000");
         let eligible = [&a, &b, &c];
         assert_eq!(
             ids(&eligible),
-            ["wkr_00000000000A", "wkr_00000000000B", "wkr_00000000000C"]
+            ["00000000000A0000", "00000000000B0000", "00000000000C0000"]
         );
         assert_eq!(next_in_rotation(&eligible, &a.worker_id), Some(1));
         assert_eq!(next_in_rotation(&eligible, &b.worker_id), Some(2));

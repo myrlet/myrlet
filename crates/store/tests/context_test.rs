@@ -202,7 +202,7 @@ async fn scoped_prompts_require_an_existing_target_and_a_canonical_id() {
     let store = HubStore::open_in_memory().unwrap();
     let (worker, _credential) = enrolled(&store).await;
 
-    for id in ["space:missing", "worker:wkr_111111111111"] {
+    for id in ["space:missing", "worker:1111111111110000"] {
         assert!(
             matches!(
                 store

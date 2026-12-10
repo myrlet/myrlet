@@ -36,7 +36,7 @@ pub enum ReportError {
     StaleWrite(String),
     #[error("Hub rejected the Worker credential")]
     Unauthorized,
-    #[error("task id {0:?} is not a safe path segment")]
+    #[error("task id {0:?} is not a canonical task identifier")]
     InvalidTaskId(String),
     /// No live Hub session; nothing was sent and the local intent stays pending.
     #[error("no live Hub connection")]
@@ -96,8 +96,8 @@ mod tests {
     #[test]
     fn claim_conflicts_keep_the_oversized_context_code_and_message() {
         let body = br#"{"error":"ContextSnapshotTooLarge","message":"the resolved context snapshot is 200000 bytes, exceeding the 196608 byte limit"}"#;
-        let error =
-            claim_conflict("task_1", body).expect_err("an oversized Context is not a lost race");
+        let error = claim_conflict("BXEGG8W34WTZTRM8", body)
+            .expect_err("an oversized Context is not a lost race");
         assert!(error.is_context_too_large());
         assert!(!error.is_retryable());
         let text = error.to_string();
@@ -106,14 +106,20 @@ mod tests {
         for code in ["AlreadyClaimed", "InvalidTransition"] {
             let body = format!(r#"{{"error":"{code}","message":"m"}}"#);
             assert!(
-                matches!(claim_conflict("task_1", body.as_bytes()), Ok(None)),
+                matches!(
+                    claim_conflict("BXEGG8W34WTZTRM8", body.as_bytes()),
+                    Ok(None)
+                ),
                 "{code} stays an ordinary claim conflict"
             );
         }
-        assert!(matches!(claim_conflict("task_1", b"not json"), Ok(None)));
         assert!(matches!(
-            claim_conflict("task_1", br#"{"error":"StaleWrite","message":"m"}"#),
-            Err(ReportError::StaleWrite(task)) if task == "task_1"
+            claim_conflict("BXEGG8W34WTZTRM8", b"not json"),
+            Ok(None)
+        ));
+        assert!(matches!(
+            claim_conflict("BXEGG8W34WTZTRM8", br#"{"error":"StaleWrite","message":"m"}"#),
+            Err(ReportError::StaleWrite(task)) if task == "BXEGG8W34WTZTRM8"
         ));
     }
 
@@ -122,16 +128,16 @@ mod tests {
         let cases = [
             (ReportError::NoConnection, "no live Hub connection"),
             (
-                ReportError::NoLocalTask("task_1".into()),
-                "task task_1 has no local Task record",
+                ReportError::NoLocalTask("BXEGG8W34WTZTRM8".into()),
+                "task BXEGG8W34WTZTRM8 has no local Task record",
             ),
             (
-                ReportError::ResultStampExhausted("task_1".into()),
-                "task task_1 Result observation stamp is exhausted",
+                ReportError::ResultStampExhausted("BXEGG8W34WTZTRM8".into()),
+                "task BXEGG8W34WTZTRM8 Result observation stamp is exhausted",
             ),
             (
-                ReportError::LocalRead("task_1".into(), "file is incomplete".into()),
-                "local Result for task task_1 could not be read: file is incomplete",
+                ReportError::LocalRead("BXEGG8W34WTZTRM8".into(), "file is incomplete".into()),
+                "local Result for task BXEGG8W34WTZTRM8 could not be read: file is incomplete",
             ),
             (
                 ReportError::Local("disk full".into()),
@@ -180,7 +186,7 @@ mod tests {
         .is_retryable());
         assert!(!ReportError::Decode("bad body".into()).is_retryable());
         assert!(!ReportError::Unauthorized.is_retryable());
-        assert!(!ReportError::StaleWrite("task_1".into()).is_retryable());
+        assert!(!ReportError::StaleWrite("BXEGG8W34WTZTRM8".into()).is_retryable());
         assert!(!ReportError::InvalidTaskId("../task_1".into()).is_retryable());
     }
 }

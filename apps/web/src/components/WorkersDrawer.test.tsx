@@ -20,7 +20,7 @@ import { WorkersDrawer } from "./WorkersDrawer";
 import type { WorkersDrawerProps } from "./WorkersDrawer";
 
 function worker(overrides: Partial<WorkerRecord> = {}): WorkerRecord {
-  return makeWorker("wkr_00000000000a", {
+  return makeWorker("4834S1C6DSYZ6BDA", {
     name: "Alpha",
     roles: [],
     inventory: { slots: 2, capabilities: ["docker"], executors: [{ kind: "claude", models: [] }] },

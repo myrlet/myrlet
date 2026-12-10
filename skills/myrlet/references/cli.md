@@ -15,8 +15,8 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 
 | Locator | Resource |
 | --- | --- |
-| `<task-id>` | A Task (`task_…`). |
-| `worker:<worker-id>` | A Worker (`wkr_…`). |
+| `<task-id>` | A Task (`16-character ID`). |
+| `worker:<worker-id>` | A Worker (`16-character ID`). |
 | `space:<space-id>` | A [Space](https://github.com/myrlet/myrlet/blob/main/docs/architecture/spaces.md). |
 | `prompt:hub`, `prompt:space:<space-id>`, `prompt:worker:<worker-id>` | The one optional [scoped Prompt](https://github.com/myrlet/myrlet/blob/main/docs/architecture/context.md#scoped-prompts) of a scope; the part after `prompt:` is the Prompt ID. |
 | `capability:<name>` | One entry of the Hub capability list. |
@@ -35,7 +35,7 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 
 | Command | Credential | Purpose |
 | --- | --- | --- |
-| `myrlet list tasks [--status <s>] [--parent-task-id <id>] [--space <id>] [--claimed-worker-id <wkr_…>] [--owner-worker-id <wkr_…>] [--limit <n>] [--cursor <c>]` | Owner or Admin | Global Task summaries, newest-first; filters combine with `AND`, `--cursor` continues from a prior page's `nextCursor` |
+| `myrlet list tasks [--status <s>] [--parent-task-id <id>] [--space <id>] [--claimed-worker-id <worker-id>] [--owner-worker-id <worker-id>] [--limit <n>] [--cursor <c>]` | Owner or Admin | Global Task summaries, newest-first; filters combine with `AND`, `--cursor` continues from a prior page's `nextCursor` |
 | `myrlet list workers` | Owner or Admin | Enrolled Workers, tier, approval, and scheduling inventory |
 | `myrlet list spaces` | Owner or Admin | The Space catalog, id-ordered |
 | `myrlet list prompts` | Owner or Admin | Configured scoped Prompts: `id`, `name`, byte length, `isDefault`, timestamps. A fresh Hub starts with an editable default Hub Prompt; new Spaces and Workers are empty |
@@ -52,7 +52,7 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 | `myrlet create task --title <t> [--prompt <p>] [--space <id>] [--repeat] [--idempotency-key <key>]` | Owner or Admin | Save a `draft` Task without authorizing execution. A title suffices and `prompt` may be omitted; `--space` defaults to `general`; `--repeat` opts into one successor draft on manual trigger. Prints the created `TaskRecord` |
 | `myrlet create webtoken --local` | Local Root | Create the initial Web Admin Token; prints it once |
 | `myrlet create password --local` | Local Root | Create the initial Web login passphrase; prompts twice with echo disabled and prints no secret |
-| `myrlet update <task-id> [--title <t>] [--prompt <p>] [--space <id>] [--depends-on <id>…] [--capability <name>…] [--clear-capabilities] [--preferred-worker-id <wkr_…>] [--clear-preferred-worker] [--preferred-role <r>] [--clear-preferred-role] [--preferred-executor-kind claude\|codex\|pi\|process] [--clear-preferred-executor-kind] [--file <update.json>] [--idempotency-key <key>]` | Owner or Admin | Edit an unclaimed Task. Every omitted field stays unchanged; `--space` must reference an existing Space; `--capability` replaces `requiredCapabilities` and `--clear-capabilities` empties it; the `--preferred-*` flags set a soft preference and their `--clear-preferred-*` counterparts clear it (`null`). A value flag and its `--clear-…` flag conflict, and at least one option is required. `--file` takes a JSON object of fields to change and may supply the base routing. Never editable: `parentTaskId`, `sourceTaskId`, `clientRef` |
+| `myrlet update <task-id> [--title <t>] [--prompt <p>] [--space <id>] [--depends-on <id>…] [--capability <name>…] [--clear-capabilities] [--preferred-worker-id <worker-id>] [--clear-preferred-worker] [--preferred-role <r>] [--clear-preferred-role] [--preferred-executor-kind claude\|codex\|pi\|process] [--clear-preferred-executor-kind] [--file <update.json>] [--idempotency-key <key>]` | Owner or Admin | Edit an unclaimed Task. Every omitted field stays unchanged; `--space` must reference an existing Space; `--capability` replaces `requiredCapabilities` and `--clear-capabilities` empties it; the `--preferred-*` flags set a soft preference and their `--clear-preferred-*` counterparts clear it (`null`). A value flag and its `--clear-…` flag conflict, and at least one option is required. `--file` takes a JSON object of fields to change and may supply the base routing. Never editable: `parentTaskId`, `sourceTaskId`, `clientRef` |
 | `myrlet update worker:<id> [--permission-tier worker\|owner] [--name <t>] [--role <r>]...` | Admin | Set any present Worker attribute; never creates a credential or Agent identity |
 | `myrlet update space:<id> --name <name>` | Admin | Rename a Space |
 | `myrlet update prompt:<scope> --file <path>` | Admin | Create or replace the scope's one Prompt from a UTF-8 Markdown file; the Space or Worker must exist |
@@ -67,7 +67,7 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 
 | Command | Credential | Purpose |
 | --- | --- | --- |
-| `myrlet submit [--idempotency-key <key>] --title <t> --prompt <p> [--parent-task-id <id>] [--source-task-id <id>] [--space <id>] [--depends-on <id>]... [--tag <tag>]... [--capability <name>]... [--input <json>] [--expected-output <json>] [--ref <string>]... [--preferred-worker-id <wkr_…>] [--preferred-role <role>] [--preferred-executor-kind claude\|codex\|pi\|process] [--preferred-model <model>] [--timeout-seconds <n>]` | Owner or Admin | Submit inline; `--space` defaults to `general`, `--capability` names come from the Hub capability list, `--input`/`--expected-output` take JSON values, and the `--preferred-*` flags set soft routing preferences. Omit `--preferred-model` for the Harness default; an explicit value passes through verbatim |
+| `myrlet submit [--idempotency-key <key>] --title <t> --prompt <p> [--parent-task-id <id>] [--source-task-id <id>] [--space <id>] [--depends-on <id>]... [--tag <tag>]... [--capability <name>]... [--input <json>] [--expected-output <json>] [--ref <string>]... [--preferred-worker-id <worker-id>] [--preferred-role <role>] [--preferred-executor-kind claude\|codex\|pi\|process] [--preferred-model <model>] [--timeout-seconds <n>]` | Owner or Admin | Submit inline; `--space` defaults to `general`, `--capability` names come from the Hub capability list, `--input`/`--expected-output` take JSON values, and the `--preferred-*` flags set soft routing preferences. Omit `--preferred-model` for the Harness default; an explicit value passes through verbatim |
 | `myrlet submit --file <def.json> [--idempotency-key <key>]` | Owner or Admin | Submit from a full `TaskDefinition` |
 | `myrlet import --file <bundle> [--idempotency-key <key>]` | Owner or Admin | Atomically submit up to 100 Tasks from a Bundle |
 | `myrlet trigger <task-id> [--idempotency-key <key>]` | Owner or Admin | Manually release an existing `draft` Task under the same Task ID. Validates the complete definition and applies the ordinary readiness rule (`queued` when all dependencies are `finished`, otherwise `held`). Prints `taskId`, `status`, and `nextDraftId` (`null` for an ordinary draft; the one successor draft for a repeat draft). A non-draft, terminal, or already released Task is a conflict; an incomplete definition is invalid input and leaves the draft unchanged |
@@ -112,7 +112,7 @@ These commands run inside a Harness started by a Worker. They take **no Hub cred
 | `myrlet login` | None; Device Authorization | Start Device Authorization, show the request ID/user code/verification URL, poll, and store the one-time credential at `$MYRLET_HOME/credentials.json` (`0600`) |
 | `myrlet logout` | None | Clear the local Admin credential file; does not revoke the server-side credential |
 | `myrlet whoami` | None | Show the stored Admin credential's Hub origin and credential ID without sending it |
-| `myrlet enroll [--ttl-seconds <n>] [--suggested-worker-id <wkr_…>]` | Admin | Operator bootstrap: issue a one-time pairing code; `--suggested-worker-id` supplies a default Worker ID when pairing omits one |
+| `myrlet enroll [--ttl-seconds <n>] [--suggested-worker-id <worker-id>]` | Admin | Operator bootstrap: issue a one-time pairing code; `--suggested-worker-id` supplies a default Worker ID when pairing omits one |
 | `myrlet approve worker:<id>` | Admin | Admit a pending Worker to scheduling; repeating it succeeds |
 | `myrlet approve device:<request-id> [--local]` | Admin, or Local Root with `--local` | Approve one pending Device Authorization request |
 | `myrlet deny device:<request-id> [--local]` | Admin, or Local Root with `--local` | Deny one pending Device Authorization request |
@@ -143,14 +143,14 @@ These commands run inside a Harness started by a Worker. They take **no Hub cred
 ### Targeted wait (one or more Task IDs)
 
 ```sh
-myrlet --json watch task_A task_B --timeout 600
+myrlet --json watch ABCDEFGHJKMNPQRS ABCDEFGHJKMNPQRT --timeout 600
 ```
 
 One background call waits until **any** named Task is `finished` or `cancelled`, then prints exactly one decision object and exits. A target already terminal on entry returns immediately, without opening the event stream. The Owner reviews the returned Tasks with `show` and re-arms with only `remaining`.
 
 - **Output.** Targeted JSON mode is silent while waiting: no Snapshot line and no event line is ever printed. On a normal wake it prints one compact object:
-  `{"outcome":"terminal","terminal":[{"id":"task_A","status":"finished"}],"remaining":["task_B"]}`.
-  On timeout it prints `{"outcome":"timeout","terminal":[],"remaining":["task_A","task_B"]}`. `terminal` and `remaining` both keep the argument order; `remaining` holds every requested ID not observed terminal. Results, Activity, Deliverables, and archives are fetched separately. Without `--json` the same decision prints as `outcome:`, `terminal:`, and `remaining:` lines.
+  `{"outcome":"terminal","terminal":[{"id":"ABCDEFGHJKMNPQRS","status":"finished"}],"remaining":["ABCDEFGHJKMNPQRT"]}`.
+  On timeout it prints `{"outcome":"timeout","terminal":[],"remaining":["ABCDEFGHJKMNPQRS","ABCDEFGHJKMNPQRT"]}`. `terminal` and `remaining` both keep the argument order; `remaining` holds every requested ID not observed terminal. Results, Activity, Deliverables, and archives are fetched separately. Without `--json` the same decision prints as `outcome:`, `terminal:`, and `remaining:` lines.
 - **Verification.** The command anchors the event cursor (`GET /v1/tasks?limit=1` → `eventCursor`) **before** reading any target, then reads each target authoritatively with `GET /v1/tasks/{id}`. A SSE event is only an invalidation hint: the status in `terminal` always comes from a fresh authoritative read, never from an event payload or a cached value. A target whose state cannot be verified stays in `remaining`; it is never reported terminal. `finished` is an observation, not a success or failure verdict, and `cancelled` is terminal but not proof that a remote process stopped.
 - **Events, replay, and reconnects.** The first stream subscribes from the anchor, so a Task finishing between the initial read and the subscription is replayed rather than missed. Unrelated cluster events do not wake the wait; a lifecycle event naming another Task is ignored. Reconnects follow the same 500 ms → 10 s backoff as the global stream and re-read authoritative state. `410 CursorExpired` re-anchors and re-reads every target; it prints no Snapshot line.
 - **Timeout.** `--timeout <seconds>` (`1..=86400`) bounds the whole command: the initial anchor, every target read, streaming, and backoff all share one deadline. Without `--timeout` a targeted wait has no deadline. A missing target (`404`), a forbidden one (`403`), or an authentication failure (`401`) is fatal instead of silently ignored.

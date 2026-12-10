@@ -9,6 +9,8 @@
 //! The exact field-copy rules are owned by
 //! `docs/architecture/task-model.md#draft-capture-trigger-and-repeat`.
 
+use std::collections::HashSet;
+
 use rusqlite::Connection;
 
 use protocol::{
@@ -23,7 +25,7 @@ use crate::error::StoreError;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
 use crate::tasks::{
-    are_dependencies_satisfied, build_record, generate_task_id, insert_task_with_status,
+    allocate_task_id, are_dependencies_satisfied, build_record, insert_task_with_status,
     require_authority, transition_task, validate_definition, validate_draft_definition, NewTask,
 };
 use crate::{TaskMutation, TriggerOutcome};
@@ -158,7 +160,7 @@ fn create_successor_draft(
 ) -> Result<TaskId, StoreError> {
     let successor = successor_definition(definition);
     validate_draft_definition(&successor)?;
-    let successor_id = generate_task_id();
+    let successor_id = allocate_task_id(tx, &mut HashSet::new())?;
     // A root Task is its own tree root; a successor of a root is a new root, so it cannot
     // inherit the released Task's ID. A child successor stays in the released Task's tree.
     let (root_task_id, depth) = if released.parent_task_id.is_none() {

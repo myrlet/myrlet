@@ -245,11 +245,11 @@ mod tests {
             "v": WORKER_PROTOCOL_VERSION,
             "kind": "hub.welcome",
             "messageId": "msg_test",
-            "workerId": "wkr_000000000000",
+            "workerId": "0000000000000000",
             "sentAtMs": 1,
             "payload": {
                 "hubId": "hub_test",
-                "workerId": "wkr_000000000000",
+                "workerId": "0000000000000000",
                 "connectionId": "conn_test",
                 "heartbeatIntervalMs": 5_000,
                 "leaseTtlMs": 20_000,

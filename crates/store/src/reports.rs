@@ -120,7 +120,7 @@ mod tests {
     }
 
     fn worker_id() -> WorkerId {
-        WorkerId::new("wkr_000000000000")
+        WorkerId::new("0000000000000000")
     }
 
     fn insert_task(conn: &Connection, task_id: &protocol::TaskId, status: &str) {

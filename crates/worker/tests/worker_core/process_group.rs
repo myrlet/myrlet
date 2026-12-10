@@ -61,7 +61,7 @@ async fn the_process_executor_reports_end_of_handling_and_confirms_cancel() {
     assert_eq!(
         ended,
         execution::HandlingEnded {
-            task_id: TaskId::new("task_01"),
+            task_id: TaskId::new("R1DX502S605EFK24"),
             execution_ref: execution_ref.clone(),
         }
     );
@@ -86,7 +86,7 @@ async fn a_natural_exit_reports_handling_once() {
         .await
         .unwrap()
         .expect("end of handling must be reported");
-    assert_eq!(ended.task_id, TaskId::new("task_01"));
+    assert_eq!(ended.task_id, TaskId::new("R1DX502S605EFK24"));
     assert!(
         exited.try_recv().is_err(),
         "end of handling is reported once"
@@ -122,13 +122,16 @@ async fn a_stalled_consumer_preserves_every_end_event_under_backpressure() {
     );
     let first_ref = first_adapter
         .submit(
-            submit_request_with(first.path(), "task_one"),
+            submit_request_with(first.path(), "CDD5NYYMD1MVK3KK"),
             on_exit.clone(),
         )
         .await
         .unwrap();
     let second_ref = second_adapter
-        .submit(submit_request_with(second.path(), "task_two"), on_exit)
+        .submit(
+            submit_request_with(second.path(), "DD6NVAA26AB8R3V1"),
+            on_exit,
+        )
         .await
         .unwrap();
     drop((first_adapter, second_adapter));
@@ -166,11 +169,11 @@ async fn a_stalled_consumer_preserves_every_end_event_under_backpressure() {
         seen,
         vec![
             execution::HandlingEnded {
-                task_id: TaskId::new("task_one"),
+                task_id: TaskId::new("CDD5NYYMD1MVK3KK"),
                 execution_ref: first_ref,
             },
             execution::HandlingEnded {
-                task_id: TaskId::new("task_two"),
+                task_id: TaskId::new("DD6NVAA26AB8R3V1"),
                 execution_ref: second_ref,
             },
         ],

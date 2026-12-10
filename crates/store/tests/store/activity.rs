@@ -344,7 +344,7 @@ async fn activity_requires_the_claiming_worker() {
     let record = claimed(&store, definition("foreign"), "foreign").await;
     let refused = store
         .record_activity(
-            WorkerId::new("wkr_ZZZZZZZZZZZZ"),
+            WorkerId::new("ZZZZZZZZZZZZ0000"),
             record.id,
             activity(vec![prompt(0, "x")]),
             T0,

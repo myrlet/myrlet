@@ -129,7 +129,7 @@ prompts/
 │   ├── general.md       # space:general
 │   └── homelab.md       # space:homelab
 └── workers/
-    └── wkr_….md         # worker:wkr_…
+    └── ABCDEFGHJKMNPQRT.md         # worker:ABCDEFGHJKMNPQRT
 ```
 
 Publish each file with `update` (which creates the Prompt when absent and replaces it otherwise), then read or delete it:

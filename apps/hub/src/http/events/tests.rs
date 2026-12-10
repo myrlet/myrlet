@@ -17,7 +17,7 @@ fn test_state() -> (HubState, WorkerId) {
     };
     let store = Arc::new(store::HubStore::open_in_memory().unwrap());
     let state = HubState::new(config, store, "hub_test".to_string());
-    let worker_id = WorkerId::new("wkr_000000000000");
+    let worker_id = WorkerId::new("0000000000000000");
     (state, worker_id)
 }
 

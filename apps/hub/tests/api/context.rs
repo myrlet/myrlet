@@ -178,7 +178,7 @@ async fn prompt_management_enforces_authorization_and_not_found() {
     assert_eq!(
         put(
             &hub,
-            "/v1/prompts/worker:wkr_111111111111",
+            "/v1/prompts/worker:1111111111110000",
             r#"{"text":"x"}"#
         )
         .await

@@ -21,7 +21,7 @@ pub use hub::*;
 pub use process::*;
 pub use worker::*;
 
-pub const WORKER_ID: &str = "wkr_000000000000";
+pub const WORKER_ID: &str = "0000000000000000";
 pub const CREDENTIAL: &str = "test-worker-credential";
 pub const CONNECTION_ID: &str = "conn_stub";
 

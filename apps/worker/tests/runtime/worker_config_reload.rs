@@ -170,10 +170,10 @@ async fn a_local_only_change_keeps_the_live_connection() {
     );
     tokio::time::sleep(Duration::from_millis(1500)).await;
     // The session is still the original one: a new claim still works on it.
-    hub.send_frame(support::wakeup_frame("task_still_live"));
+    hub.send_frame(support::wakeup_frame("AR6WBRS44GN1HGPJ"));
     let claim = hub.next_report().await;
     assert!(
-        matches!(&claim, Report::Claim { task_id, .. } if task_id == "task_still_live"),
+        matches!(&claim, Report::Claim { task_id, .. } if task_id == "AR6WBRS44GN1HGPJ"),
         "the live connection still claims after a local-only change: {claim:?}"
     );
 
@@ -194,10 +194,10 @@ async fn an_invalid_worker_yaml_edit_keeps_the_last_valid_configuration() {
     hub.complete_handshake().await;
 
     write_config(&home, "hub: ftp://nope\n");
-    hub.send_frame(support::wakeup_frame("task_invalid"));
+    hub.send_frame(support::wakeup_frame("E7BKQMQYT9ZRPRPF"));
     let claim = hub.next_report().await;
     assert!(
-        matches!(&claim, Report::Claim { task_id, .. } if task_id == "task_invalid"),
+        matches!(&claim, Report::Claim { task_id, .. } if task_id == "E7BKQMQYT9ZRPRPF"),
         "the previous valid configuration still claims: {claim:?}"
     );
 
@@ -221,9 +221,9 @@ async fn a_committed_task_keeps_its_adapter_across_a_config_reload() {
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_lifecycle"));
+    hub.send_frame(support::wakeup_frame("1H9EPS8T92BW3YHF"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
-    let registered = home.worker_tasks_dir().join("task_lifecycle/task.json");
+    let registered = home.worker_tasks_dir().join("1H9EPS8T92BW3YHF/task.json");
     assert!(
         support::eventually(|| registered.exists(), Duration::from_secs(5)).await,
         "the Task is registered on disk"
@@ -242,10 +242,10 @@ async fn a_committed_task_keeps_its_adapter_across_a_config_reload() {
 
     hub.send_frame(support::hub_frame(
         "task.cancel",
-        serde_json::json!({ "taskId": "task_lifecycle", "reason": "operator" }),
+        serde_json::json!({ "taskId": "1H9EPS8T92BW3YHF", "reason": "operator" }),
     ));
     let cancelled = next_frame_of(&mut hub, "task.cancelled").await;
-    assert_eq!(cancelled["payload"]["taskId"], "task_lifecycle");
+    assert_eq!(cancelled["payload"]["taskId"], "1H9EPS8T92BW3YHF");
     assert_eq!(
         cancelled["payload"]["state"], "confirmed",
         "the pinned adapter cancelled the running process: {cancelled}"
@@ -274,7 +274,7 @@ async fn a_claim_response_across_a_reload_uses_the_claimed_adapter() {
 
     hub.complete_handshake().await;
 
-    hub.send_frame(support::wakeup_frame("task_held"));
+    hub.send_frame(support::wakeup_frame("0NSZPHX8B00X2CK8"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
 
     // The Hub committed the claim but its response is delayed. Replace the Executor before
@@ -341,9 +341,9 @@ async fn a_claim_selected_before_a_default_reorder_admits_the_snapshotted_adapte
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_snapshot"));
+    hub.send_frame(support::wakeup_frame("Y9Z1T82QJC111GQF"));
     assert!(
-        matches!(hub.next_report().await, Report::Claim { task_id, .. } if task_id == "task_snapshot")
+        matches!(hub.next_report().await, Report::Claim { task_id, .. } if task_id == "Y9Z1T82QJC111GQF")
     );
 
     // Reorder while the committed response is still held: `codex` is now the default.
@@ -362,7 +362,7 @@ async fn a_claim_selected_before_a_default_reorder_admits_the_snapshotted_adapte
     );
     let record = TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .get(&TaskId::new("task_snapshot"))
+        .get(&TaskId::new("Y9Z1T82QJC111GQF"))
         .expect("registered Task");
     assert_eq!(record.executor_kind, ExecutorKind::Codex);
 

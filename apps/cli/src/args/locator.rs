@@ -98,12 +98,12 @@ pub(super) fn require_local(command: &str) -> CliError {
     ))
 }
 
-/// Validate a canonical Worker ID (``wkr_`` + 12 Crockford Base32 characters).
+/// Validate a canonical Worker ID (16 Crockford Base32 characters).
 pub(super) fn worker_id(raw: &str) -> Result<String, CliError> {
     let id = protocol::WorkerId::new(raw);
     if !id.is_canonical() {
         return Err(usage(format!(
-            "a Worker ID must be wkr_ + 12 Crockford Base32 characters, got {raw:?}"
+            "a Worker ID must be 16 Crockford Base32 characters, got {raw:?}"
         )));
     }
     Ok(id.as_str().to_string())

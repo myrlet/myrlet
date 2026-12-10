@@ -111,7 +111,7 @@ async fn a_linked_task_still_starts_a_fresh_session_with_one_bootstrap() {
         ClaimFixture {
             title: "Fresh session".to_owned(),
             task_prompt: "Work.".to_owned(),
-            source_task_id: Some("task_a".to_owned()),
+            source_task_id: Some("VDEF9MW1430B91M0".to_owned()),
             ..ClaimFixture::default()
         },
     )
@@ -133,14 +133,14 @@ async fn a_linked_task_still_starts_a_fresh_session_with_one_bootstrap() {
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
     hub.complete_handshake().await;
-    wait_for_claim(&mut hub, "task_a").await;
-    wait_finished(&mut hub, &home, "task_a").await;
+    wait_for_claim(&mut hub, "VDEF9MW1430B91M0").await;
+    wait_finished(&mut hub, &home, "VDEF9MW1430B91M0").await;
 
-    wait_for_claim(&mut hub, "task_b").await;
-    wait_finished(&mut hub, &home, "task_b").await;
+    wait_for_claim(&mut hub, "B1HVFTVC1MGC2PSK").await;
+    wait_finished(&mut hub, &home, "B1HVFTVC1MGC2PSK").await;
 
-    let a_dir = home.worker_tasks_dir().join("task_a");
-    let b_dir = home.worker_tasks_dir().join("task_b");
+    let a_dir = home.worker_tasks_dir().join("VDEF9MW1430B91M0");
+    let b_dir = home.worker_tasks_dir().join("B1HVFTVC1MGC2PSK");
     for dir in [&a_dir, &b_dir] {
         let args = argv(dir);
         assert!(
@@ -153,19 +153,21 @@ async fn a_linked_task_still_starts_a_fresh_session_with_one_bootstrap() {
     // Session preference: the bootstrap names B once and only B.
     let b_record = TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .get(&TaskId::new("task_b"))
+        .get(&TaskId::new("B1HVFTVC1MGC2PSK"))
         .expect("registered task B");
     assert_eq!(
         b_record
             .task_definition
             .as_ref()
             .and_then(|definition| definition.source_task_id.clone()),
-        Some(TaskId::new("task_a")),
+        Some(TaskId::new("VDEF9MW1430B91M0")),
         "B links A through sourceTaskId"
     );
     let prompt = stdin_records(&b_dir).join("\n");
     assert_eq!(
-        prompt.matches("Run myrlet context task_b.").count(),
+        prompt
+            .matches("Run myrlet context B1HVFTVC1MGC2PSK.")
+            .count(),
         1,
         "B receives its bootstrap exactly once: {prompt}"
     );
@@ -174,7 +176,7 @@ async fn a_linked_task_still_starts_a_fresh_session_with_one_bootstrap() {
         "no Session-reuse continuation is injected: {prompt}"
     );
     assert!(
-        !prompt.contains("task_a"),
+        !prompt.contains("VDEF9MW1430B91M0"),
         "B's bootstrap never names the linked Task: {prompt}"
     );
 

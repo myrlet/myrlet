@@ -65,7 +65,7 @@ async fn verify_wss_tls() {
     assert_eq!(socket.get_config().max_message_size, limit);
     assert_eq!(socket.get_config().max_frame_size, limit);
     let (mut sink, mut source) = socket.split();
-    let hello = hello_envelope(WorkerId::new("wkr_0000000000TLS"));
+    let hello = hello_envelope(WorkerId::new("0000000000000TLS"));
     wss::send(&mut sink, &hello)
         .await
         .expect("send worker.hello over the verified channel");
@@ -128,7 +128,7 @@ async fn verify_ipv6_wss() {
         .await
         .expect("an IPv6 literal Hub must accept the verified connection");
     let (mut sink, mut source) = socket.split();
-    let hello = hello_envelope(WorkerId::new("wkr_0000000000IP6"));
+    let hello = hello_envelope(WorkerId::new("0000000000000IP6"));
     wss::send(&mut sink, &hello)
         .await
         .expect("send worker.hello over IPv6");

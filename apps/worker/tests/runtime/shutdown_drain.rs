@@ -90,7 +90,7 @@ async fn shutdown_reaps_owned_groups_within_a_below_bound_budget() {
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_one"));
+    hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     let leader = poll_leader(&pid_file);
     let _guard = KillOnDrop(leader);
@@ -153,7 +153,7 @@ async fn shutdown_preempts_a_stalled_handshake_and_runs_drain() {
         100,
         200,
     ));
-    hub.send_frame(support::wakeup_frame("task_one"));
+    hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     let leader = poll_leader(&pid_file);
     let _guard = KillOnDrop(leader);
@@ -217,7 +217,7 @@ async fn shutdown_records_no_cancel_answer_and_a_later_real_cancel_signals() {
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_one"));
+    hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     let leader = poll_leader(&pid_file);
     let _guard = KillOnDrop(leader);
@@ -247,7 +247,7 @@ async fn shutdown_records_no_cancel_answer_and_a_later_real_cancel_signals() {
     // probe alone decides the true state.
     let record = TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .get(&protocol::TaskId::new("task_one"))
+        .get(&protocol::TaskId::new("CDD5NYYMD1MVK3KK"))
         .expect("retained Task record");
     assert!(
         record.cancel.is_none(),
@@ -284,9 +284,9 @@ async fn shutdown_records_no_cancel_answer_and_a_later_real_cancel_signals() {
     );
 
     // Only a real Hub request signals the surviving group and is answered.
-    hub.send_frame(hub.cancel_frame("task_one"));
+    hub.send_frame(hub.cancel_frame("CDD5NYYMD1MVK3KK"));
     let cancelled = wait_for_cancel_answer(&mut hub).await;
-    assert_eq!(cancelled["payload"]["taskId"], "task_one");
+    assert_eq!(cancelled["payload"]["taskId"], "CDD5NYYMD1MVK3KK");
     assert_eq!(cancelled["payload"]["state"], "confirmed");
     wait_until_gone(leader).await;
 
@@ -328,13 +328,13 @@ async fn shutdown_signals_owned_executions_without_writing_an_answer() {
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_write_failure"));
+    hub.send_frame(support::wakeup_frame("PJVRVB46M5WSAPR6"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     let leader = poll_leader(&pid_file);
     let guard = KillOnDrop(leader);
 
     // Make the canonical Task directory unsafe, so persisting anything there would fail.
-    let task_dir = home.worker_tasks_dir().join("task_write_failure");
+    let task_dir = home.worker_tasks_dir().join("PJVRVB46M5WSAPR6");
     std::fs::set_permissions(&task_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     shutdown.send(true).expect("signal shutdown");

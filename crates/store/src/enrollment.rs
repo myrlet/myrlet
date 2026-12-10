@@ -1,7 +1,7 @@
 //! Worker enrollment: one-time pairing codes, credential redemption, and constant-time
 //! bearer verification.
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use subtle::ConstantTimeEq;
 
 use protocol::{
@@ -16,6 +16,44 @@ use crate::workers::{
     approval_str, parse_permission_tier, random_hex, CREDENTIAL_BYTES, DEFAULT_TTL_SECS,
     ENROLLMENT_CODE_BYTES, EVENT_WORKER_PAIRED, MAX_TTL_SECS,
 };
+
+/// Bound on how many random Worker IDs are tried before failing closed.
+const MAX_WORKER_ID_ATTEMPTS: u8 = 8;
+
+/// Generate a Worker ID that no stored Worker already uses, including revoked Workers.
+///
+/// An explicitly supplied identity may still re-pair a revoked Worker, but an automatic
+/// one must never resurrect an existing (or revoked) identity.
+fn generate_unused_worker_id(tx: &Transaction<'_>) -> Result<WorkerId, StoreError> {
+    allocate_worker_id_with(WorkerId::generate, |id| worker_exists(tx, id))
+}
+
+/// The allocation loop, with the candidate source and existence check injected for tests.
+fn allocate_worker_id_with(
+    mut candidate: impl FnMut() -> WorkerId,
+    mut exists: impl FnMut(&WorkerId) -> Result<bool, StoreError>,
+) -> Result<WorkerId, StoreError> {
+    for _ in 0..MAX_WORKER_ID_ATTEMPTS {
+        let id = candidate();
+        if !exists(&id)? {
+            return Ok(id);
+        }
+    }
+    Err(StoreError::internal(
+        "could not allocate an unused Worker ID",
+    ))
+}
+
+fn worker_exists(tx: &Transaction<'_>, id: &WorkerId) -> Result<bool, StoreError> {
+    Ok(tx
+        .query_row(
+            "SELECT 1 FROM workers WHERE worker_id = ?1",
+            params![id.as_str()],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
 
 /// Issue a short-lived one-time pairing code; only its SHA-256 verifier is stored.
 pub fn create_enrollment_code(
@@ -117,7 +155,10 @@ pub fn redeem_pairing_code(
             }
             worker_id.clone()
         }
-        None => suggested.clone().unwrap_or_else(WorkerId::generate),
+        None => match suggested {
+            Some(worker_id) => worker_id,
+            None => generate_unused_worker_id(&tx)?,
+        },
     };
     let enrolled = tx
         .query_row(
@@ -257,4 +298,48 @@ pub fn pair_with_credential(
     )?;
     tx.commit()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn automatic_worker_ids_skip_every_existing_identity() {
+        let revoked = WorkerId::generate();
+        let free = WorkerId::generate();
+        let mut candidates = [revoked.clone(), revoked.clone(), free.clone()].into_iter();
+        let id = allocate_worker_id_with(
+            || candidates.next().expect("candidate"),
+            |candidate| Ok(*candidate == revoked),
+        )
+        .expect("a free candidate is available");
+        assert_eq!(id, free);
+    }
+
+    #[test]
+    fn automatic_worker_allocation_fails_closed_when_no_candidate_is_free() {
+        let blocked = WorkerId::generate();
+        let error = allocate_worker_id_with(|| blocked.clone(), |_| Ok(true))
+            .expect_err("every candidate already exists");
+        assert!(matches!(error, StoreError::Internal(_)));
+    }
+
+    #[test]
+    fn production_worker_lookup_counts_a_revoked_row_as_occupied() {
+        let mut conn = Connection::open_in_memory().expect("in-memory database");
+        crate::schema::initialize(&conn, false).expect("schema");
+        let revoked = WorkerId::generate();
+        let absent = WorkerId::generate();
+        conn.execute(
+            "INSERT INTO workers (worker_id, token_sha256, revoked, approval, \
+             permission_tier, roles_json, created_at_ms) \
+             VALUES (?1, 'x', 1, 'approved', 'worker', '[]', 0)",
+            params![revoked.as_str()],
+        )
+        .expect("insert revoked worker");
+        let tx = conn.transaction().expect("transaction");
+        assert!(worker_exists(&tx, &revoked).expect("lookup"));
+        assert!(!worker_exists(&tx, &absent).expect("lookup"));
+    }
 }

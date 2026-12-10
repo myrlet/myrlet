@@ -92,7 +92,7 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
       }}>
         <p className="pairing-description">{seenCode.current ? "The previous code expired. Generate another to pair this host." : "Generate a single-use pairing code for a new host."}</p>
         <label className="field"><span className="field-label">Code lifetime (seconds)</span><input ref={lifetimeRef} type="number" step="1" className="input input-mono" value={lifetime} onChange={e=>setLifetime(e.target.value)} disabled={busy}/></label>
-        <label className="field"><span className="field-label">Suggested Worker ID (optional)</span><input placeholder="wkr_…" className="input input-mono" value={suggestedId} onChange={e=>setSuggestedId(e.target.value)} disabled={busy}/></label>
+        <label className="field"><span className="field-label">Suggested Worker ID (optional)</span><input placeholder="ABCDEFGHJKMNPQRT" className="input input-mono" value={suggestedId} onChange={e=>setSuggestedId(e.target.value)} disabled={busy}/></label>
         {error && <p role="alert" className="alert alert-error">{error}</p>}
         <div className="pairing-action"><button type="button" className="button button-ghost" disabled={busy} onClick={onClose}>Cancel</button><button type="submit" className="button button-primary" disabled={busy}>{busy ? "Generating…" : "Generate Pairing Code"}</button></div>
       </form>}

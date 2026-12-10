@@ -30,7 +30,7 @@ pub(super) fn load_record(
     };
     // The directory name must be a valid Task ID segment, and the entry must never resolve
     // through a symlink nor be anything but an owner-only directory.
-    if !TaskId::new(name).is_valid_segment() {
+    if !TaskId::new(name).is_canonical() {
         return Err(StoreError::InvalidTaskId(name.to_string()));
     }
     verify_private_dir(dir).map_err(|error| StoreError::UnsafeTaskDir {

@@ -11,6 +11,8 @@
 //! coordination finish, dependent promotion), and `ownership` (takeover). This module is the
 //! one public surface.
 
+use std::collections::HashSet;
+
 use rusqlite::Transaction;
 
 use protocol::{HubEventEnvelope, TaskDefinition, TaskId, TaskStatus, WorkerId};
@@ -20,7 +22,7 @@ use crate::error::StoreError;
 use crate::events::insert_event;
 use crate::task_row::{load_task, TaskRow};
 use crate::tasks::{
-    generate_task_id, insert_task_with_status, place_new_task, validate_source_task, NewTask,
+    allocate_task_id, insert_task_with_status, place_new_task, validate_source_task, NewTask,
     EVENT_TASK_CREATED, EVENT_TASK_QUEUED, EVENT_TASK_UPDATED,
 };
 
@@ -83,7 +85,7 @@ fn insert_new_task(
     status: TaskStatus,
     now_ms: i64,
 ) -> Result<TaskRow, StoreError> {
-    let id = generate_task_id();
+    let id = allocate_task_id(tx, &mut HashSet::new())?;
     validate_source_task(tx, def)?;
     validate_capabilities(tx, def)?;
     crate::space::require_space(tx, def)?;

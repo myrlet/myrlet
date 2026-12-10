@@ -62,7 +62,7 @@ async fn prompt_crud_sends_the_canonical_routes_and_bodies() {
     );
 
     let (raw, _) = ok(
-        &["--json", "delete", "prompt:worker:wkr_000000000000"],
+        &["--json", "delete", "prompt:worker:0000000000000000"],
         &url,
     )
     .await;
@@ -70,7 +70,7 @@ async fn prompt_crud_sends_the_canonical_routes_and_bodies() {
     assert_eq!(value["removed"], true);
     let recorded = hub.all().pop().unwrap();
     assert_eq!(recorded.method, "DELETE");
-    assert_eq!(recorded.path, "/v1/prompts/worker:wkr_000000000000");
+    assert_eq!(recorded.path, "/v1/prompts/worker:0000000000000000");
 }
 
 #[tokio::test]

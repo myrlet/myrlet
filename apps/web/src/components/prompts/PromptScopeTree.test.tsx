@@ -30,7 +30,7 @@ function worker(workerId: string, name: string): WorkerRecord {
   };
 }
 
-const WORKERS: readonly WorkerRecord[] = [worker("wkr_local", "local")];
+const WORKERS: readonly WorkerRecord[] = [worker("7A5SX6ZXDS3DRBGQ", "local")];
 
 const CONFIGURED = new Map<string, PromptSummary>([
   [
@@ -56,10 +56,10 @@ const CONFIGURED = new Map<string, PromptSummary>([
     },
   ],
   [
-    "worker:wkr_local",
+    "worker:7A5SX6ZXDS3DRBGQ",
     {
-      id: "worker:wkr_local",
-      name: "wkr_local",
+      id: "worker:7A5SX6ZXDS3DRBGQ",
+      name: "7A5SX6ZXDS3DRBGQ",
       byteLength: 9,
       isDefault: false,
       createdAtMs: 0,
@@ -139,10 +139,10 @@ describe("PromptScopeTree", () => {
     fireEvent.click(screen.getByRole("button", { name: /local Configured/ }));
 
     expect(onSelect).toHaveBeenCalledWith({
-      id: "worker:wkr_local",
+      id: "worker:7A5SX6ZXDS3DRBGQ",
       kind: "worker",
       label: "local",
-      promptName: "wkr_local",
+      promptName: "7A5SX6ZXDS3DRBGQ",
     });
   });
 });

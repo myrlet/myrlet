@@ -222,7 +222,7 @@ async fn admin_cannot_impersonate_worker_execution_operations() {
         401
     );
     assert_eq!(
-        hub.get_admin("/v1/workers/connect?workerId=wkr_000000000000")
+        hub.get_admin("/v1/workers/connect?workerId=0000000000000000")
             .await
             .0,
         401
@@ -283,7 +283,7 @@ async fn a_colliding_admin_token_never_authenticates_as_a_worker() {
     state
         .store
         .pair_with_credential(
-            WorkerId::new("wkr_000000000000"),
+            WorkerId::new("0000000000000000"),
             COLLIDING_TOKEN.to_string(),
             hub::state::now_ms(),
         )

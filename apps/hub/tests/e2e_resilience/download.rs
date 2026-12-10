@@ -227,7 +227,7 @@ printf 'artifact\000bytes\377\n' > '{binary}'
     let failed = owner.try_run(&[
         "--json",
         "download",
-        "task_missing",
+        "ABCDEFGHJKMNPQRV",
         &binary_id,
         "--output",
         missing_output.to_str().unwrap(),

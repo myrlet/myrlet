@@ -48,7 +48,7 @@ fn definition() -> TaskDefinition {
 fn snapshot() -> ClaimContextSnapshot {
     ClaimContextSnapshot {
         space_id: SpaceId::new("ops"),
-        worker_id: WorkerId::new("wkr_000000000001"),
+        worker_id: WorkerId::new("0000000000010000"),
         hub_prompt: Some("HUB: shared rules.".into()),
         space_prompt: Some("SPACE: ops rules.".into()),
         worker_prompt: None,
@@ -59,14 +59,14 @@ fn snapshot() -> ClaimContextSnapshot {
 fn claim_context_snapshot_and_definition_survive_a_worker_restart() {
     let temp = tempfile::tempdir().unwrap();
     let tasks = support::tasks_dir(temp.path());
-    let mut task = record(&tasks, "task_prompt_context");
+    let mut task = record(&tasks, "ATC5C286WMBREYHP");
     task.claim_context_snapshot = Some(snapshot());
     task.task_definition = Some(definition());
     write_record(&task.task_dir, &task);
 
     let store = TaskStore::open(tasks).expect("restart loads the Task record");
     let loaded = store
-        .get(&TaskId::new("task_prompt_context"))
+        .get(&TaskId::new("ATC5C286WMBREYHP"))
         .expect("Task remains registered");
     assert_eq!(loaded.claim_context_snapshot, task.claim_context_snapshot);
     assert_eq!(loaded.task_definition, task.task_definition);
@@ -92,7 +92,7 @@ fn claim_context_snapshot_and_definition_survive_a_worker_restart() {
     assert!(after.to_markdown().contains("SPACE: ops rules."));
     assert!(after
         .to_markdown()
-        .contains("_No Worker Prompt is set for worker:wkr_000000000001._"));
+        .contains("_No Worker Prompt is set for worker:0000000000010000._"));
 }
 
 #[test]
@@ -100,10 +100,10 @@ fn a_symlinked_task_entry_fails_closed() {
     let temp = tempfile::tempdir().unwrap();
     let tasks = support::tasks_dir(temp.path());
     // A real, private Task directory the symlink will point at.
-    let target = record(&tasks, "task_real");
+    let target = record(&tasks, "21X9SPTHPZX26S1T");
     write_record(&target.task_dir, &target);
     // Replace the canonical entry with a symlink to the same directory.
-    let canonical = tasks.join("task_real");
+    let canonical = tasks.join("21X9SPTHPZX26S1T");
     std::fs::remove_dir_all(&canonical).unwrap();
     symlink(&target.task_dir, &canonical).unwrap();
 
@@ -124,7 +124,7 @@ fn a_non_directory_task_entry_fails_closed() {
     {
         use std::io::Write;
         options
-            .open(tasks.join("task_file"))
+            .open(tasks.join("4P2GDC8ZT4QYQ2T4"))
             .unwrap()
             .write_all(b"{}")
             .unwrap();
@@ -140,7 +140,7 @@ fn a_non_directory_task_entry_fails_closed() {
 fn an_over_permissive_task_directory_fails_closed_without_chmod() {
     let temp = tempfile::tempdir().unwrap();
     let tasks = support::tasks_dir(temp.path());
-    let task = record(&tasks, "task_wide");
+    let task = record(&tasks, "5PWWTGYXNRSRDZTT");
     write_record(&task.task_dir, &task);
     std::fs::set_permissions(&task.task_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
 
@@ -165,7 +165,7 @@ fn an_over_permissive_task_directory_fails_closed_without_chmod() {
 fn a_task_dir_outside_the_root_fails_closed() {
     let temp = tempfile::tempdir().unwrap();
     let tasks = support::tasks_dir(temp.path());
-    let mut task = record(&tasks, "task_escape");
+    let mut task = record(&tasks, "DFA0GT7BE5DH3GW4");
     // Valid directory, but the stored record points `taskDir` at an external path; the
     // bytes themselves live in the canonical directory.
     let canonical = task.task_dir.clone();
@@ -185,7 +185,7 @@ fn a_task_dir_outside_the_root_fails_closed() {
 fn a_relative_or_traversal_task_dir_fails_closed() {
     let temp = tempfile::tempdir().unwrap();
     let tasks = support::tasks_dir(temp.path());
-    let mut task = record(&tasks, "task_traverse");
+    let mut task = record(&tasks, "TE6WDZDMCWX7Y5K4");
     let canonical = task.task_dir.clone();
     task.task_dir = PathBuf::from("worker/tasks/../../escape");
     write_record(&canonical, &task);
@@ -202,10 +202,10 @@ fn a_directory_name_and_stored_task_id_mismatch_fails_closed() {
     let temp = tempfile::tempdir().unwrap();
     let tasks = support::tasks_dir(temp.path());
     // The directory is `task_other`, but its stored record claims to be `task_claimed`.
-    let canonical = tasks.join("task_other");
+    let canonical = tasks.join("PE2AJFQ4G14W562Z");
     ensure_private_dir(&canonical).unwrap();
     let mut task = LocalTaskRecord::new(
-        TaskId::new("task_claimed"),
+        TaskId::new("98ZF416GQVVX3R7S"),
         SlotId::new("slot-1"),
         ExecutorKind::Process,
         canonical.clone(),
@@ -240,11 +240,11 @@ fn a_canonical_directory_without_a_record_is_a_defined_recovery_case() {
     let temp = tempfile::tempdir().unwrap();
     let tasks = support::tasks_dir(temp.path());
     // The Worker created the directory before launch but crashed before the first write.
-    ensure_private_dir(&tasks.join("task_pending")).unwrap();
+    ensure_private_dir(&tasks.join("YQRR8NF48XJJF5GS")).unwrap();
 
     let store = TaskStore::open(tasks).expect("an empty canonical Task directory is skipped");
     assert!(
-        store.get(&TaskId::new("task_pending")).is_none(),
+        store.get(&TaskId::new("YQRR8NF48XJJF5GS")).is_none(),
         "a directory with no task.json retains no record"
     );
 }
@@ -253,7 +253,7 @@ fn a_canonical_directory_without_a_record_is_a_defined_recovery_case() {
 fn prune_removes_only_the_canonical_directory() {
     let temp = tempfile::tempdir().unwrap();
     let tasks = support::tasks_dir(temp.path());
-    let task = record(&tasks, "task_prune");
+    let task = record(&tasks, "9A6VXQSWS9MCZ1JH");
     write_record(&task.task_dir, &task);
     let store = TaskStore::open(tasks.clone()).unwrap();
     let external = temp.path().join("external");
@@ -261,7 +261,7 @@ fn prune_removes_only_the_canonical_directory() {
     let marker = external.join("keep");
     std::fs::write(&marker, b"keep").unwrap();
 
-    assert!(store.prune(&TaskId::new("task_prune")).unwrap());
+    assert!(store.prune(&TaskId::new("9A6VXQSWS9MCZ1JH")).unwrap());
     assert!(
         !task.task_dir.exists(),
         "the canonical directory is removed"
@@ -273,7 +273,7 @@ fn prune_removes_only_the_canonical_directory() {
 fn prune_refuses_a_symlinked_canonical_entry() {
     let temp = tempfile::tempdir().unwrap();
     let tasks = support::tasks_dir(temp.path());
-    let task = record(&tasks, "task_target");
+    let task = record(&tasks, "MHCK6BTAZD5WRWHB");
     write_record(&task.task_dir, &task);
     let store = TaskStore::open(tasks.clone()).unwrap();
 
@@ -286,7 +286,7 @@ fn prune_refuses_a_symlinked_canonical_entry() {
     symlink(&external, &task.task_dir).unwrap();
 
     let error = store
-        .prune(&TaskId::new("task_target"))
+        .prune(&TaskId::new("MHCK6BTAZD5WRWHB"))
         .expect_err("prune must refuse");
     assert!(
         matches!(error, StoreError::UnsafeTaskDir { .. }),
@@ -299,13 +299,13 @@ fn prune_refuses_a_symlinked_canonical_entry() {
 fn prune_refuses_an_over_permissive_canonical_directory_without_chmod() {
     let temp = tempfile::tempdir().unwrap();
     let tasks = support::tasks_dir(temp.path());
-    let task = record(&tasks, "task_wide_prune");
+    let task = record(&tasks, "6D8RRNK137TRAKED");
     write_record(&task.task_dir, &task);
     let store = TaskStore::open(tasks.clone()).unwrap();
     std::fs::set_permissions(&task.task_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     let error = store
-        .prune(&TaskId::new("task_wide_prune"))
+        .prune(&TaskId::new("6D8RRNK137TRAKED"))
         .expect_err("prune must refuse a widened Task directory");
     assert!(
         matches!(error, StoreError::UnsafeTaskDir { .. }),

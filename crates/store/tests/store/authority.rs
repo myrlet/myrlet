@@ -122,7 +122,7 @@ async fn a_worker_reads_only_a_result_for_a_task_it_claimed() {
         .await;
     assert!(matches!(unknown, Err(StoreError::NotFound)));
     let foreign = store
-        .worker_result(WorkerId::new("wkr_ZZZZZZZZZZZZ"), record.id)
+        .worker_result(WorkerId::new("ZZZZZZZZZZZZ0000"), record.id)
         .await;
     assert!(matches!(foreign, Err(StoreError::Unauthorized)));
 }

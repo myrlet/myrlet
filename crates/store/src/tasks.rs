@@ -1,6 +1,8 @@
 //! Durable Task rows: the shared row model, insert/transition helpers, and derived records.
 
-use rusqlite::{params, Connection, Transaction};
+use std::collections::HashSet;
+
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use protocol::{
     BlockingDependency, TaskDefinition, TaskId, TaskRecord, TaskStatus, TaskValidationError,
@@ -19,8 +21,47 @@ pub const EVENT_TASK_FINISHED: &str = "task.finished";
 pub const EVENT_TASK_CANCELLED: &str = "task.cancelled";
 pub const EVENT_TASK_OWNER_CHANGED: &str = "task.owner_changed";
 
-pub fn generate_task_id() -> TaskId {
-    TaskId::new(format!("task_{}", uuid::Uuid::new_v4().simple()))
+/// Bound on how many times a colliding candidate is regenerated before failing closed.
+const MAX_TASK_ID_ATTEMPTS: u8 = 8;
+
+/// Allocate a Task ID that no stored Task and no ID in `taken` already uses, recording it
+/// in `taken`. A bundle passes one `taken` set for its whole transaction so IDs allocated
+/// in the same import can never collide either.
+pub fn allocate_task_id(
+    conn: &Connection,
+    taken: &mut HashSet<TaskId>,
+) -> Result<TaskId, StoreError> {
+    allocate_task_id_with(TaskId::generate, taken, |id| task_exists(conn, id))
+}
+
+/// The allocation loop, with the candidate source and existence check injected for tests.
+fn allocate_task_id_with(
+    mut candidate: impl FnMut() -> TaskId,
+    taken: &mut HashSet<TaskId>,
+    mut exists: impl FnMut(&TaskId) -> Result<bool, StoreError>,
+) -> Result<TaskId, StoreError> {
+    for _ in 0..MAX_TASK_ID_ATTEMPTS {
+        let id = candidate();
+        if taken.contains(&id) || exists(&id)? {
+            continue;
+        }
+        taken.insert(id.clone());
+        return Ok(id);
+    }
+    Err(StoreError::internal(
+        "could not allocate a Task ID that is unused",
+    ))
+}
+
+fn task_exists(conn: &Connection, id: &TaskId) -> Result<bool, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM tasks WHERE id = ?1",
+            params![id.as_str()],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
 }
 
 /// Resolve a new Task's tree position and validate its dependency siblings.
@@ -330,4 +371,36 @@ pub fn require_authority(
         return Ok(());
     }
     Err(StoreError::NotTaskOwner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allocation_skips_taken_and_stored_ids() {
+        let taken = TaskId::generate();
+        let stored = TaskId::generate();
+        let free = TaskId::generate();
+        let mut candidates = [taken.clone(), stored.clone(), free.clone()].into_iter();
+        let mut used = HashSet::from([taken]);
+        let id = allocate_task_id_with(
+            || candidates.next().expect("candidate"),
+            &mut used,
+            |candidate| Ok(*candidate == stored),
+        )
+        .expect("a free candidate is available");
+        assert_eq!(id, free);
+        assert!(used.contains(&free));
+    }
+
+    #[test]
+    fn allocation_fails_closed_when_no_candidate_is_free() {
+        let blocked = TaskId::generate();
+        let mut used = HashSet::new();
+        let error = allocate_task_id_with(|| blocked.clone(), &mut used, |_| Ok(true))
+            .expect_err("every candidate is stored");
+        assert!(matches!(error, StoreError::Internal(_)));
+        assert!(used.is_empty());
+    }
 }

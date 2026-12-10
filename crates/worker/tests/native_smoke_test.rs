@@ -25,7 +25,7 @@ const PROMPT: &str =
 
 fn append(id: &str, message: &str) -> TaskControlPayload {
     TaskControlPayload {
-        task_id: TaskId::new("task_smoke"),
+        task_id: TaskId::new("32YQH2PWA21JHMMV"),
         request_id: id.to_owned(),
         operation: ControlOperation::Append,
         message: message.to_owned(),
@@ -39,7 +39,7 @@ fn events_len(dir: &Path) -> u64 {
 
 async fn smoke(kind: HarnessKind) {
     let temp = tempfile::tempdir().unwrap();
-    let task_dir = support::tasks_dir(temp.path()).join("task_smoke");
+    let task_dir = support::tasks_dir(temp.path()).join("32YQH2PWA21JHMMV");
     protocol::ensure_private_dir(&task_dir).unwrap();
     let model = std::env::var("MYRLET_SMOKE_MODEL").ok();
     let task: TaskDefinition = serde_json::from_value(serde_json::json!({
@@ -54,7 +54,7 @@ async fn smoke(kind: HarnessKind) {
     let execution_ref = adapter
         .submit(
             SubmitRequest {
-                task_id: TaskId::new("task_smoke"),
+                task_id: TaskId::new("32YQH2PWA21JHMMV"),
                 task,
                 task_dir: task_dir.clone(),
                 executor_kind: kind.executor_kind(),

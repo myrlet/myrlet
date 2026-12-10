@@ -252,7 +252,7 @@ mod tests {
 
     #[test]
     fn every_failure_outcome_is_logged_and_benign_outcomes_stay_silent() {
-        let task = TaskId::new("task_1");
+        let task = TaskId::new("BXEGG8W34WTZTRM8");
         for outcome in [
             ProgressOutcome::Invalid("progress file is not a valid Progress document".into()),
             ProgressOutcome::Storage("disk full".into()),
@@ -262,7 +262,7 @@ mod tests {
             let text = logged(|| outcome.log(&task));
             assert!(text.contains("WARN"), "{outcome:?} must be visible: {text}");
             assert!(
-                text.contains("task_1"),
+                text.contains("BXEGG8W34WTZTRM8"),
                 "{outcome:?} must name the Task: {text}"
             );
         }
@@ -306,14 +306,14 @@ mod tests {
             LocalProgress::Invalid(error) => ProgressOutcome::Invalid(error.to_string()),
             other => panic!("expected an invalid reading, got {other:?}"),
         };
-        let text = logged(|| outcome.log(&TaskId::new("task_1")));
+        let text = logged(|| outcome.log(&TaskId::new("BXEGG8W34WTZTRM8")));
         assert!(
             text.contains("WARN"),
             "the rejection must be visible: {text}"
         );
         assert!(text.contains("progress file was rejected"), "{text}");
         assert!(text.contains("not a valid Progress document"), "{text}");
-        assert!(text.contains("task_1"), "{text}");
+        assert!(text.contains("BXEGG8W34WTZTRM8"), "{text}");
         assert!(
             !text.contains("SECRET-SENTINEL"),
             "the Progress content must never be logged: {text}"
@@ -322,10 +322,10 @@ mod tests {
 
     fn record() -> LocalTaskRecord {
         LocalTaskRecord::new(
-            TaskId::new("task_1"),
+            TaskId::new("BXEGG8W34WTZTRM8"),
             SlotId::new("slot-1"),
             ExecutorKind::Process,
-            PathBuf::from("/tmp/task_1"),
+            PathBuf::from("/tmp/BXEGG8W34WTZTRM8"),
         )
     }
 

@@ -59,7 +59,7 @@ async fn a_lost_claim_acknowledgement_is_recovered_without_a_second_submission()
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_lost"));
+    hub.send_frame(support::wakeup_frame("VJ00NS92RD6W9TSS"));
 
     // The stub commits the Task but answers with a server error, so the Worker treats the
     // outcome as unknown and replays the same claim.
@@ -74,10 +74,10 @@ async fn a_lost_claim_acknowledgement_is_recovered_without_a_second_submission()
     let replay = hub.next_report().await;
     assert!(
         matches!(&replay, Report::Claim { task_id, connection_id, .. }
-            if task_id == "task_lost" && connection_id.as_deref() == Some("conn_replay")),
+            if task_id == "VJ00NS92RD6W9TSS" && connection_id.as_deref() == Some("conn_replay")),
         "the lost claim is replayed on the new connection: {replay:?}"
     );
-    let registered = home.worker_tasks_dir().join("task_lost/task.json");
+    let registered = home.worker_tasks_dir().join("VJ00NS92RD6W9TSS/task.json");
     assert!(
         support::eventually(|| registered.exists(), Duration::from_secs(5)).await,
         "the recovered Task is registered"
@@ -100,7 +100,7 @@ async fn a_stale_write_triggers_a_reconnect_and_retry_with_the_new_token() {
     // is still the superseded one.
     let progress = home
         .worker_tasks_dir()
-        .join("task_stale")
+        .join("C7Z53M9WYRYB2GWT")
         .join("progress.json");
     let script = format!(
         "umask 077; mkdir -p {}; printf '{{\"progress\":[{{\"index\":1,\"title\":\"first\",\"status\":\"running\",\"estimateMin\":1}}]}}' > {}; sleep 30",
@@ -125,7 +125,7 @@ async fn a_stale_write_triggers_a_reconnect_and_retry_with_the_new_token() {
         5_000,
         20_000,
     ));
-    hub.send_frame(support::wakeup_frame("task_stale"));
+    hub.send_frame(support::wakeup_frame("C7Z53M9WYRYB2GWT"));
 
     // Observe the stale attempt before rotating anything. The stub's current token is already
     // conn_fresh, so this request must be rejected regardless of scheduling.
@@ -134,7 +134,7 @@ async fn a_stale_write_triggers_a_reconnect_and_retry_with_the_new_token() {
         matches!(
             &stale_claim,
             Report::Claim { task_id, connection_id, .. }
-                if task_id == "task_stale"
+                if task_id == "C7Z53M9WYRYB2GWT"
                     && connection_id.as_deref() == Some("conn_superseded")
         ),
         "the first claim uses the superseded token: {stale_claim:?}"
@@ -146,7 +146,7 @@ async fn a_stale_write_triggers_a_reconnect_and_retry_with_the_new_token() {
     // On the fresh connection the claim and its Progress write both succeed with the token.
     let claim = hub.next_report().await;
     assert!(
-        matches!(&claim, Report::Claim { task_id, .. } if task_id == "task_stale"),
+        matches!(&claim, Report::Claim { task_id, .. } if task_id == "C7Z53M9WYRYB2GWT"),
         "the replayed claim carries the fresh token: {claim:?}"
     );
     let progress_report = loop {
@@ -177,7 +177,7 @@ async fn an_ambiguous_timed_out_result_write_replays_without_dropping_the_sessio
     let (_directory, home) = temp_home();
     let result = home
         .worker_tasks_dir()
-        .join("task_result")
+        .join("2RBH2BPNT2FDEEFP")
         .join("result.md");
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
     let config = WorkerConfig::load(&home.worker_config()).unwrap();
@@ -185,7 +185,7 @@ async fn an_ambiguous_timed_out_result_write_replays_without_dropping_the_sessio
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_result"));
+    hub.send_frame(support::wakeup_frame("2RBH2BPNT2FDEEFP"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
 
     protocol::ensure_private_dir(result.parent().unwrap()).unwrap();
@@ -217,7 +217,7 @@ async fn an_ambiguous_timed_out_result_write_replays_without_dropping_the_sessio
         matches!(
             &retry,
             Report::Result { task_id, text: Some(text), connection_id, .. }
-                if task_id == "task_result"
+                if task_id == "2RBH2BPNT2FDEEFP"
                     && text == "A"
                     && connection_id.as_deref() == Some(support::CONNECTION_ID)
         ),
@@ -276,7 +276,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         &home,
         &support::claude_yaml(&hub.url, 1, &program.display().to_string()),
     );
-    let events_dir = home.worker_tasks_dir().join("task_restart");
+    let events_dir = home.worker_tasks_dir().join("EBG07C41Z7BN7X9J");
     protocol::ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
     protocol::ensure_private_dir(&events_dir).expect("task dir");
 
@@ -289,7 +289,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
     );
     std::fs::write(events_dir.join("events.jsonl"), accepted).expect("events prefix");
     let mut record = LocalTaskRecord::new(
-        TaskId::new("task_restart"),
+        TaskId::new("EBG07C41Z7BN7X9J"),
         SlotId::new("slot-1"),
         protocol::ExecutorKind::Claude,
         events_dir.clone(),
@@ -391,11 +391,11 @@ async fn restart_recovery_keeps_a_record_without_an_execution_reference_occupied
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 30"]));
-    let events_dir = home.worker_tasks_dir().join("task_unproven");
+    let events_dir = home.worker_tasks_dir().join("8CBKERDDK0E1S92X");
     ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
     ensure_private_dir(&events_dir).expect("task dir");
     let record = LocalTaskRecord::new(
-        TaskId::new("task_unproven"),
+        TaskId::new("8CBKERDDK0E1S92X"),
         SlotId::new("slot-1"),
         protocol::ExecutorKind::Process,
         events_dir,
@@ -419,7 +419,7 @@ async fn restart_recovery_keeps_a_record_without_an_execution_reference_occupied
     assert!(
         hello["payload"]["retainedTaskIds"]
             .as_array()
-            .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some("task_unproven"))),
+            .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some("8CBKERDDK0E1S92X"))),
         "the unresolved Task is retained so the Hub can replay a real cancel"
     );
     hub.send_frame(support::welcome_frame());
@@ -465,13 +465,13 @@ async fn restart_recovery_does_not_upload_activity_for_a_failed_submission() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::claude_yaml(&hub.url, 1, "/bin/true"));
-    let task_dir = home.worker_tasks_dir().join("task_failed_submit");
+    let task_dir = home.worker_tasks_dir().join("JQTHCSNE7YRFEMTX");
     ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
     ensure_private_dir(&task_dir).expect("task dir");
     std::fs::write(task_dir.join("events.jsonl"), "").expect("events file");
 
     let mut record = LocalTaskRecord::new(
-        TaskId::new("task_failed_submit"),
+        TaskId::new("JQTHCSNE7YRFEMTX"),
         SlotId::new("slot-1"),
         protocol::ExecutorKind::Claude,
         task_dir,
@@ -515,13 +515,13 @@ async fn restart_recovery_does_not_upload_activity_for_an_unproven_execution() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::claude_yaml(&hub.url, 1, "/bin/true"));
-    let task_dir = home.worker_tasks_dir().join("task_unproven_activity");
+    let task_dir = home.worker_tasks_dir().join("366TKB6QJPTHZN8C");
     ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
     ensure_private_dir(&task_dir).expect("task dir");
     std::fs::write(task_dir.join("events.jsonl"), "").expect("events file");
 
     let record = LocalTaskRecord::new(
-        TaskId::new("task_unproven_activity"),
+        TaskId::new("366TKB6QJPTHZN8C"),
         SlotId::new("slot-1"),
         protocol::ExecutorKind::Claude,
         task_dir,

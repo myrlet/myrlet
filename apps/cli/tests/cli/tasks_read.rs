@@ -28,17 +28,23 @@ async fn list_import_workers_show_and_watch() {
     )
     .await;
     assert!(bundle_out.contains("Imported 1 task"), "{bundle_out}");
-    assert!(bundle_out.contains("Eligible now: task_01"), "{bundle_out}");
+    assert!(
+        bundle_out.contains("Eligible now: R1DX502S605EFK24"),
+        "{bundle_out}"
+    );
     assert_eq!(hub.all().pop().unwrap().path, "/v1/task-bundles/import");
 
     let (workers, _) = ok(&["--json", "list", "workers"], &url).await;
     let workers: Value = serde_json::from_str(&workers).unwrap();
-    assert_eq!(workers["workers"][0]["workerId"], "wkr_000000000000");
+    assert_eq!(workers["workers"][0]["workerId"], "0000000000000000");
     assert_eq!(workers["workers"][0]["name"], "builder");
 
-    let (detail, _) = ok(&["show", "worker:wkr_000000000000"], &url).await;
+    let (detail, _) = ok(&["show", "worker:0000000000000000"], &url).await;
     assert!(detail.contains("Approval: approved"), "{detail}");
-    assert!(detail.contains("ClaimableTasks: task_02"), "{detail}");
+    assert!(
+        detail.contains("ClaimableTasks: H0JDJ76PRKWAXKWK"),
+        "{detail}"
+    );
     assert!(detail.contains("UnknownCapabilities: gone"), "{detail}");
     assert!(
         detail.contains(
@@ -47,15 +53,15 @@ async fn list_import_workers_show_and_watch() {
         "{detail}"
     );
 
-    let _ = ok(&["approve", "worker:wkr_000000000000"], &url).await;
+    let _ = ok(&["approve", "worker:0000000000000000"], &url).await;
     let approve = hub.all().pop().unwrap();
     assert_eq!(approve.method, "POST");
-    assert_eq!(approve.path, "/v1/workers/wkr_000000000000/approve");
+    assert_eq!(approve.path, "/v1/workers/0000000000000000/approve");
 
     // Removed groups are no longer commands.
     for args in [
-        vec!["workers", "config", "show", "wkr_000000000000"],
-        vec!["workers", "permission", "set", "wkr_000000000000"],
+        vec!["workers", "config", "show", "0000000000000000"],
+        vec!["workers", "permission", "set", "0000000000000000"],
     ] {
         let (code, _, err) = ok_err(&args, &url).await;
         assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
@@ -162,13 +168,13 @@ async fn watch_reloads_snapshot_only_when_the_cursor_expires() {
 async fn eligibility_reads_claimability_and_blockers() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    let (human, _) = ok(&["eligibility", "task_01"], &url).await;
+    let (human, _) = ok(&["eligibility", "R1DX502S605EFK24"], &url).await;
     assert!(human.contains("Claimable: false"), "{human}");
-    assert!(human.contains("task_blocker (queued)"), "{human}");
+    assert!(human.contains("6KGP7KHKSXMDPYD8 (queued)"), "{human}");
 
     let recorded = hub.all().pop().unwrap();
     assert_eq!(recorded.method, "GET");
-    assert_eq!(recorded.path, "/v1/tasks/task_01/eligibility");
+    assert_eq!(recorded.path, "/v1/tasks/R1DX502S605EFK24/eligibility");
 }
 
 #[tokio::test]
@@ -183,7 +189,7 @@ async fn list_tasks_filters_and_stats_render() {
     )
     .await;
     let value: Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(value["tasks"][0]["id"], "task_01");
+    assert_eq!(value["tasks"][0]["id"], "R1DX502S605EFK24");
     let recorded = hub.all().pop().unwrap();
     assert_eq!(recorded.method, "GET");
     assert!(recorded.path.starts_with("/v1/tasks?"), "{}", recorded.path);
@@ -253,7 +259,7 @@ async fn show_json_exposes_stored_structured_input() {
     let marker = format!("structured-marker-{}", std::process::id());
     let hub = Hub::with_task_input(json!({ "marker": marker }));
     let url = start(hub.clone()).await;
-    let (stdout, _) = ok(&["--json", "show", "task_01"], &url).await;
+    let (stdout, _) = ok(&["--json", "show", "R1DX502S605EFK24"], &url).await;
     let parsed: Value = serde_json::from_str(&stdout).expect("--json output");
     assert_eq!(parsed["task"]["task"]["input"]["marker"], marker);
 }

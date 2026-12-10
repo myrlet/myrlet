@@ -3,27 +3,27 @@
     "seq": 1,
     "kind": "task.created",
     "createdAtMs": 1764001000001,
-    "payload": { "taskId": "task_01J8Z9K4W7" }
+    "payload": { "taskId": "ABCDEFGHJKMNPQRS" }
   },
   {
     "seq": 2,
     "kind": "task.queued",
     "createdAtMs": 1764001000002,
-    "payload": { "taskId": "task_01J8Z9K4W7" }
+    "payload": { "taskId": "ABCDEFGHJKMNPQRS" }
   },
   {
     "seq": 3,
     "kind": "task.updated",
     "createdAtMs": 1764001000003,
-    "payload": { "taskId": "task_01J8Z9K4W7", "changedFields": ["title"] }
+    "payload": { "taskId": "ABCDEFGHJKMNPQRS", "changedFields": ["title"] }
   },
   {
     "seq": 4,
     "kind": "task.dispatched",
     "createdAtMs": 1764001000004,
     "payload": {
-      "taskId": "task_01J8Z9K4W7",
-      "workerId": "wkr_A1B2C3D4E5F6",
+      "taskId": "ABCDEFGHJKMNPQRS",
+      "workerId": "A1B2C3D4E5F60000",
       "slotId": "slot-1"
     }
   },
@@ -31,20 +31,20 @@
     "seq": 5,
     "kind": "task.finished",
     "createdAtMs": 1764001000005,
-    "payload": { "taskId": "task_01J8Z9K4W7" }
+    "payload": { "taskId": "ABCDEFGHJKMNPQRS" }
   },
   {
     "seq": 6,
     "kind": "task.cancelled",
     "createdAtMs": 1764001000006,
-    "payload": { "taskId": "task_01J8Z9K4W7" }
+    "payload": { "taskId": "ABCDEFGHJKMNPQRS" }
   },
   {
     "seq": 7,
     "kind": "task.cancel_reported",
     "createdAtMs": 1764001000007,
     "payload": {
-      "taskId": "task_01J8Z9K4W7",
+      "taskId": "ABCDEFGHJKMNPQRS",
       "state": "confirmed",
       "reason": "Operator cancelled after review."
     }
@@ -53,34 +53,34 @@
     "seq": 8,
     "kind": "task.progress",
     "createdAtMs": 1764001000008,
-    "payload": { "taskId": "task_01J8Z9K4W7" }
+    "payload": { "taskId": "ABCDEFGHJKMNPQRS" }
   },
   {
     "seq": 9,
     "kind": "task.deliverable",
     "createdAtMs": 1764001000009,
-    "payload": { "taskId": "task_01J8Z9K4W7" }
+    "payload": { "taskId": "ABCDEFGHJKMNPQRS" }
   },
   {
     "seq": 10,
     "kind": "task.activity",
     "createdAtMs": 1764001000010,
-    "payload": { "taskId": "task_01J8Z9K4W7", "seq": 12 }
+    "payload": { "taskId": "ABCDEFGHJKMNPQRS", "seq": 12 }
   },
   {
     "seq": 11,
     "kind": "task.archive",
     "createdAtMs": 1764001000011,
-    "payload": { "taskId": "task_01J8Z9K4W7" }
+    "payload": { "taskId": "ABCDEFGHJKMNPQRS" }
   },
   {
     "seq": 12,
     "kind": "task.owner_changed",
     "createdAtMs": 1764001000012,
     "payload": {
-      "taskId": "task_01J8Z9K4W7",
+      "taskId": "ABCDEFGHJKMNPQRS",
       "previousOwnerWorkerId": null,
-      "ownerWorkerId": "wkr_A1B2C3D4E5F6",
+      "ownerWorkerId": "A1B2C3D4E5F60000",
       "byAdmin": true
     }
   },
@@ -100,37 +100,37 @@
     "seq": 15,
     "kind": "worker.paired",
     "createdAtMs": 1764001000015,
-    "payload": { "workerId": "wkr_A1B2C3D4E5F6", "approval": "approved" }
+    "payload": { "workerId": "A1B2C3D4E5F60000", "approval": "approved" }
   },
   {
     "seq": 16,
     "kind": "worker.rotated",
     "createdAtMs": 1764001000016,
-    "payload": { "workerId": "wkr_A1B2C3D4E5F6" }
+    "payload": { "workerId": "A1B2C3D4E5F60000" }
   },
   {
     "seq": 17,
     "kind": "worker.revoked",
     "createdAtMs": 1764001000017,
-    "payload": { "workerId": "wkr_A1B2C3D4E5F6" }
+    "payload": { "workerId": "A1B2C3D4E5F60000" }
   },
   {
     "seq": 18,
     "kind": "worker.approved",
     "createdAtMs": 1764001000018,
-    "payload": { "workerId": "wkr_A1B2C3D4E5F6" }
+    "payload": { "workerId": "A1B2C3D4E5F60000" }
   },
   {
     "seq": 19,
     "kind": "worker.updated",
     "createdAtMs": 1764001000019,
-    "payload": { "workerId": "wkr_A1B2C3D4E5F6", "changedFields": ["name"] }
+    "payload": { "workerId": "A1B2C3D4E5F60000", "changedFields": ["name"] }
   },
   {
     "seq": 20,
     "kind": "worker.inventory_reported",
     "createdAtMs": 1764001000020,
-    "payload": { "workerId": "wkr_A1B2C3D4E5F6" }
+    "payload": { "workerId": "A1B2C3D4E5F60000" }
   },
   {
     "seq": 21,
@@ -155,7 +155,7 @@
     "kind": "worker.metrics_reported",
     "createdAtMs": 1764001000024,
     "payload": {
-      "workerId": "wkr_A1B2C3D4E5F6",
+      "workerId": "A1B2C3D4E5F60000",
       "sampleSeq": 42,
       "accepted": 1
     }

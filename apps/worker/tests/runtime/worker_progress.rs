@@ -38,7 +38,7 @@ fn assert_progress_unavailable(home: &MyrletHome) {
         protocol::send(
             &home.worker_control_socket(),
             &LocalCommand::Progress {
-                task_id: TaskId::new("task_one"),
+                task_id: TaskId::new("CDD5NYYMD1MVK3KK"),
             },
         )
         .is_err(),
@@ -75,7 +75,7 @@ fn seed_task(home: &MyrletHome, task_id: &str) {
         .expect("seed record");
 }
 
-/// Drive a Worker against a stub Hub: claim `task_one`, welcome, and wait for the claim.
+/// Drive a Worker against a stub Hub: claim `CDD5NYYMD1MVK3KK`, welcome, and wait for the claim.
 ///
 /// The Harness writes `progress.json` on its own schedule; `report_on_start` starts the
 /// fallback poll with a valid snapshot the Worker relays and then retries after a lost ack.
@@ -94,17 +94,23 @@ async fn start_worker(
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_one"));
+    hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     // Wait until the Task record exists before driving Progress.
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !home.worker_tasks_dir().join("task_one/task.json").exists() {
+    while !home
+        .worker_tasks_dir()
+        .join("CDD5NYYMD1MVK3KK/task.json")
+        .exists()
+    {
         assert!(Instant::now() < deadline, "Task was never registered");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     if report_on_start {
         write_progress(
-            &home.worker_tasks_dir().join("task_one/progress.json"),
+            &home
+                .worker_tasks_dir()
+                .join("CDD5NYYMD1MVK3KK/progress.json"),
             r#"{"progress":[{"index":1,"title":"A","status":"running","estimateMin":1}]}"#,
         );
     }
@@ -146,12 +152,14 @@ async fn progress_sync_sends_a_normalized_report_and_confirms_it() {
     let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
 
     write_progress(
-        &home.worker_tasks_dir().join("task_one/progress.json"),
+        &home
+            .worker_tasks_dir()
+            .join("CDD5NYYMD1MVK3KK/progress.json"),
         // Out of order, unknown member, and old whole-Task estimate: all normalized on
         // the Worker; only the per-step estimates remain.
         r#"{"progress":[{"index":2,"title":"Test","status":"running","estimateMin":1},{"status":"done","title":"Build","index":1,"estimateMin":10}],"unknown":1,"estimatedRemainingMs":0}"#,
     );
-    let reply = sync(&home, "task_one");
+    let reply = sync(&home, "CDD5NYYMD1MVK3KK");
     assert!(reply.local_receipt, "{reply:?}");
     assert_eq!(reply.hub_confirmed, Some(true), "{reply:?}");
 
@@ -160,7 +168,7 @@ async fn progress_sync_sends_a_normalized_report_and_confirms_it() {
         Report::Progress {
             task_id, report, ..
         } => {
-            assert_eq!(task_id, "task_one");
+            assert_eq!(task_id, "CDD5NYYMD1MVK3KK");
             assert_eq!(
                 report.progress.iter().map(|s| s.index).collect::<Vec<_>>(),
                 vec![1, 2],
@@ -182,14 +190,16 @@ async fn harness_actual_timestamps_survive_and_are_never_synthesized() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
-    let path = home.worker_tasks_dir().join("task_one/progress.json");
+    let path = home
+        .worker_tasks_dir()
+        .join("CDD5NYYMD1MVK3KK/progress.json");
 
     // The Harness owns the file and supplies the actual timestamps.
     write_progress(
         &path,
         r#"{"progress":[{"index":1,"title":"Build","status":"done","estimateMin":10,"startedAtMs":1,"endedAtMs":2},{"index":2,"title":"Test","status":"done","estimateMin":5}]}"#,
     );
-    assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
+    assert_eq!(sync(&home, "CDD5NYYMD1MVK3KK").hub_confirmed, Some(true));
     let before = std::fs::read(&path).expect("read unchanged progress file");
     match hub.next_report().await {
         Report::Progress { report, .. } => {
@@ -223,16 +233,18 @@ async fn an_unchanged_snapshot_confirms_without_a_second_write() {
     let (_directory, home) = temp_home();
     let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
 
-    let path = home.worker_tasks_dir().join("task_one/progress.json");
+    let path = home
+        .worker_tasks_dir()
+        .join("CDD5NYYMD1MVK3KK/progress.json");
     write_progress(
         &path,
         r#"{"progress":[{"index":1,"title":"A","status":"running","estimateMin":1}]}"#,
     );
-    assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
+    assert_eq!(sync(&home, "CDD5NYYMD1MVK3KK").hub_confirmed, Some(true));
     assert!(matches!(hub.next_report().await, Report::Progress { .. }));
 
     // An identical snapshot never posts again, but still reports Hub confirmation.
-    let again = sync(&home, "task_one");
+    let again = sync(&home, "CDD5NYYMD1MVK3KK");
     assert_eq!(again.hub_confirmed, Some(true), "{again:?}");
     let next = tokio::time::timeout(Duration::from_millis(700), hub.next_report()).await;
     assert!(
@@ -249,20 +261,22 @@ async fn a_progress_value_that_reverts_to_an_older_confirmed_one_is_reported() {
     let (_directory, home) = temp_home();
     let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
 
-    let path = home.worker_tasks_dir().join("task_one/progress.json");
+    let path = home
+        .worker_tasks_dir()
+        .join("CDD5NYYMD1MVK3KK/progress.json");
     let a = r#"{"progress":[{"index":1,"title":"A","status":"running","estimateMin":1}]}"#;
     let b = r#"{"progress":[{"index":1,"title":"B","status":"running","estimateMin":1}]}"#;
 
     write_progress(&path, a);
-    assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
+    assert_eq!(sync(&home, "CDD5NYYMD1MVK3KK").hub_confirmed, Some(true));
     let first = hub.next_report().await;
     write_progress(&path, b);
-    assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
+    assert_eq!(sync(&home, "CDD5NYYMD1MVK3KK").hub_confirmed, Some(true));
     let second = hub.next_report().await;
     // A -> B -> A: the returning value matches an older confirmed digest, but it is newer
     // content, so it must be written with a newer stamp rather than suppressed.
     write_progress(&path, a);
-    assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
+    assert_eq!(sync(&home, "CDD5NYYMD1MVK3KK").hub_confirmed, Some(true));
     let third = hub.next_report().await;
 
     let titles: Vec<String> = [first, second, third]
@@ -292,7 +306,9 @@ async fn a_lost_progress_acknowledgement_replays_the_same_report_without_reconne
 
     // The Harness writes after start, so the fallback poll is the one that relays it.
     write_progress(
-        &home.worker_tasks_dir().join("task_one/progress.json"),
+        &home
+            .worker_tasks_dir()
+            .join("CDD5NYYMD1MVK3KK/progress.json"),
         r#"{"progress":[{"index":1,"title":"A","status":"running","estimateMin":1}]}"#,
     );
 
@@ -395,8 +411,10 @@ async fn a_local_persistence_failure_sends_nothing_and_reports_it() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
-    let task_json = home.worker_tasks_dir().join("task_one/task.json");
-    let progress = home.worker_tasks_dir().join("task_one/progress.json");
+    let task_json = home.worker_tasks_dir().join("CDD5NYYMD1MVK3KK/task.json");
+    let progress = home
+        .worker_tasks_dir()
+        .join("CDD5NYYMD1MVK3KK/progress.json");
 
     write_progress(
         &progress,
@@ -404,7 +422,7 @@ async fn a_local_persistence_failure_sends_nothing_and_reports_it() {
     );
     // A real disk failure: the atomic rename cannot replace a directory at the record path.
     let saved = block_record(&task_json);
-    let reply = sync(&home, "task_one");
+    let reply = sync(&home, "CDD5NYYMD1MVK3KK");
     assert!(
         !reply.local_receipt,
         "a failed save is not a receipt: {reply:?}"
@@ -419,13 +437,13 @@ async fn a_local_persistence_failure_sends_nothing_and_reports_it() {
     // Restore the path: the same snapshot now persists and is sent, so the failed attempt
     // was neither half-persisted nor already marked acknowledged.
     restore_record(&task_json, &saved);
-    let retry = sync(&home, "task_one");
+    let retry = sync(&home, "CDD5NYYMD1MVK3KK");
     assert!(retry.local_receipt, "{retry:?}");
     assert_eq!(retry.hub_confirmed, Some(true), "{retry:?}");
     assert!(matches!(hub.next_report().await, Report::Progress { .. }));
     let stored = execution::TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .get(&TaskId::new("task_one"))
+        .get(&TaskId::new("CDD5NYYMD1MVK3KK"))
         .expect("record");
     assert!(stored.last_progress_observed_ms.is_some());
     assert!(stored.progress_pending.is_none());
@@ -439,9 +457,11 @@ async fn a_failed_ack_save_keeps_the_exact_intent_for_an_idempotent_replay() {
     let mut hub = support::start_with_progress_gate(Arc::clone(&gate)).await;
     let (_directory, home) = temp_home();
     let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
-    let task_json = home.worker_tasks_dir().join("task_one/task.json");
+    let task_json = home.worker_tasks_dir().join("CDD5NYYMD1MVK3KK/task.json");
     write_progress(
-        &home.worker_tasks_dir().join("task_one/progress.json"),
+        &home
+            .worker_tasks_dir()
+            .join("CDD5NYYMD1MVK3KK/progress.json"),
         r#"{"progress":[{"index":1,"title":"Keep me","status":"running","estimateMin":1}]}"#,
     );
 
@@ -449,7 +469,7 @@ async fn a_failed_ack_save_keeps_the_exact_intent_for_an_idempotent_replay() {
     // the successful response. The server acknowledgement is real; only its local receipt
     // cannot be persisted.
     let sync_home = home.clone();
-    let pending_sync = tokio::task::spawn_blocking(move || sync(&sync_home, "task_one"));
+    let pending_sync = tokio::task::spawn_blocking(move || sync(&sync_home, "CDD5NYYMD1MVK3KK"));
     let first = hub.next_report().await;
     let saved = block_record(&task_json);
     gate.notify_one();
@@ -466,7 +486,7 @@ async fn a_failed_ack_save_keeps_the_exact_intent_for_an_idempotent_replay() {
     restore_record(&task_json, &saved);
     let replay = tokio::task::spawn_blocking({
         let home = home.clone();
-        move || sync(&home, "task_one")
+        move || sync(&home, "CDD5NYYMD1MVK3KK")
     });
     let second = hub.next_report().await;
     gate.notify_one();
@@ -492,7 +512,7 @@ async fn a_failed_ack_save_keeps_the_exact_intent_for_an_idempotent_replay() {
     }
     let stored = execution::TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .get(&TaskId::new("task_one"))
+        .get(&TaskId::new("CDD5NYYMD1MVK3KK"))
         .expect("record");
     assert!(stored.progress_pending.is_none());
     assert!(stored.progress_acked_sha256.is_some());
@@ -505,17 +525,19 @@ async fn a_missing_or_invalid_file_defers_without_touching_the_hub() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
-    let path = home.worker_tasks_dir().join("task_one/progress.json");
+    let path = home
+        .worker_tasks_dir()
+        .join("CDD5NYYMD1MVK3KK/progress.json");
 
     // Missing: accepted locally, nothing sent.
-    let missing = sync(&home, "task_one");
+    let missing = sync(&home, "CDD5NYYMD1MVK3KK");
     assert!(missing.local_receipt);
     assert_eq!(missing.hub_confirmed, Some(false));
     assert!(missing.outcome.contains("no progress file"), "{missing:?}");
 
     // Partial JSON: invalid, nothing sent, and the file is preserved (never rewritten).
     write_progress(&path, r#"{"progress":[{"index":1"#);
-    let invalid = sync(&home, "task_one");
+    let invalid = sync(&home, "CDD5NYYMD1MVK3KK");
     assert!(invalid.local_receipt);
     assert_eq!(invalid.hub_confirmed, Some(false));
     assert!(invalid.outcome.contains("not valid"), "{invalid:?}");
@@ -536,9 +558,11 @@ async fn an_offline_sync_receipts_locally_and_keeps_the_file_for_the_next_flush(
     // No reachable Hub: the control socket still serves, and the request is handled without
     // any Hub write. The current file remains the durable source for the next reconcile.
     let (_directory, home) = temp_home();
-    seed_task(&home, "task_one");
+    seed_task(&home, "CDD5NYYMD1MVK3KK");
     write_progress(
-        &home.worker_tasks_dir().join("task_one/progress.json"),
+        &home
+            .worker_tasks_dir()
+            .join("CDD5NYYMD1MVK3KK/progress.json"),
         r#"{"progress":[{"index":1,"title":"Offline","status":"running","estimateMin":1}]}"#,
     );
     write_config(
@@ -555,7 +579,7 @@ async fn an_offline_sync_receipts_locally_and_keeps_the_file_for_the_next_flush(
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
-    let reply = sync(&home, "task_one");
+    let reply = sync(&home, "CDD5NYYMD1MVK3KK");
     assert!(reply.local_receipt, "{reply:?}");
     assert_eq!(reply.hub_confirmed, Some(false), "{reply:?}");
     assert!(
@@ -564,13 +588,13 @@ async fn an_offline_sync_receipts_locally_and_keeps_the_file_for_the_next_flush(
     );
     assert!(
         home.worker_tasks_dir()
-            .join("task_one/progress.json")
+            .join("CDD5NYYMD1MVK3KK/progress.json")
             .exists(),
         "the Worker never rewrites or removes the Harness-owned file"
     );
     let stored = execution::TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .get(&TaskId::new("task_one"))
+        .get(&TaskId::new("CDD5NYYMD1MVK3KK"))
         .expect("record");
     assert!(
         stored.progress_pending.is_some(),
@@ -594,21 +618,27 @@ async fn a_stopped_worker_recovers_the_latest_progress_file_after_restart() {
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
     hub.send_frame(support::welcome_frame());
-    hub.send_frame(support::wakeup_frame("task_one"));
+    hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !home.worker_tasks_dir().join("task_one/task.json").exists() {
+    while !home
+        .worker_tasks_dir()
+        .join("CDD5NYYMD1MVK3KK/task.json")
+        .exists()
+    {
         assert!(Instant::now() < deadline, "Task was never registered");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let path = home.worker_tasks_dir().join("task_one/progress.json");
+    let path = home
+        .worker_tasks_dir()
+        .join("CDD5NYYMD1MVK3KK/progress.json");
     write_progress(
         &path,
         r#"{"progress":[{"index":1,"title":"A","status":"running","estimateMin":1,"startedAtMs":1000}]}"#,
     );
     let original = std::fs::read(&path).expect("read original progress");
 
-    assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
+    assert_eq!(sync(&home, "CDD5NYYMD1MVK3KK").hub_confirmed, Some(true));
     assert!(matches!(
         hub.next_report().await,
         Report::Progress { ref report, .. }
@@ -665,18 +695,20 @@ async fn an_explicit_empty_plan_is_forwarded_like_any_other_snapshot() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
-    let path = home.worker_tasks_dir().join("task_one/progress.json");
+    let path = home
+        .worker_tasks_dir()
+        .join("CDD5NYYMD1MVK3KK/progress.json");
 
     write_progress(
         &path,
         r#"{"progress":[{"index":1,"title":"A","status":"done","estimateMin":1}]}"#,
     );
-    assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
+    assert_eq!(sync(&home, "CDD5NYYMD1MVK3KK").hub_confirmed, Some(true));
     assert!(matches!(hub.next_report().await, Report::Progress { .. }));
 
     // An explicitly empty plan after a non-empty one is a real change, not a clear.
     write_progress(&path, r#"{"progress":[]}"#);
-    assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
+    assert_eq!(sync(&home, "CDD5NYYMD1MVK3KK").hub_confirmed, Some(true));
     match hub.next_report().await {
         Report::Progress { report, .. } => {
             assert!(report.progress.is_empty(), "the empty plan is forwarded");
@@ -695,12 +727,14 @@ async fn a_disconnected_live_claim_reports_an_honest_unconfirmed_receipt() {
     let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
 
     // The claim is live with no Task cancel and no Finish, so there is no concurrent write.
-    let path = home.worker_tasks_dir().join("task_one/progress.json");
+    let path = home
+        .worker_tasks_dir()
+        .join("CDD5NYYMD1MVK3KK/progress.json");
     write_progress(
         &path,
         r#"{"progress":[{"index":1,"title":"Offline","status":"running","estimateMin":1}]}"#,
     );
-    let reply = sync(&home, "task_one");
+    let reply = sync(&home, "CDD5NYYMD1MVK3KK");
     assert!(
         reply.local_receipt,
         "the request was handled locally: {reply:?}"
@@ -719,8 +753,10 @@ async fn retention_across_a_restart_replays_the_pending_snapshot() {
     // Pre-seed a Task whose durable intent was persisted but never acknowledged, exactly as
     // a Worker that crashed between persisting intent and receiving the reply would leave it.
     let (_directory, home) = temp_home();
-    seed_task(&home, "task_one");
-    let path = home.worker_tasks_dir().join("task_one/progress.json");
+    seed_task(&home, "CDD5NYYMD1MVK3KK");
+    let path = home
+        .worker_tasks_dir()
+        .join("CDD5NYYMD1MVK3KK/progress.json");
     write_progress(
         &path,
         r#"{"progress":[{"index":1,"title":"Persisted","status":"running","estimateMin":1}]}"#,
@@ -733,7 +769,7 @@ async fn retention_across_a_restart_replays_the_pending_snapshot() {
     let intent = execution::PendingProgress::new(4_000, &snapshot);
     execution::TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .update(&TaskId::new("task_one"), |record| {
+        .update(&TaskId::new("CDD5NYYMD1MVK3KK"), |record| {
             record.progress_pending = Some(intent.clone());
             record.last_progress_observed_ms = Some(4_000);
         })
@@ -825,7 +861,9 @@ async fn an_invalid_file_is_logged_by_the_fallback_poll_without_its_content() {
 
     // A torn write: the payload is rejected and its title must never reach the log.
     write_progress(
-        &home.worker_tasks_dir().join("task_one/progress.json"),
+        &home
+            .worker_tasks_dir()
+            .join("CDD5NYYMD1MVK3KK/progress.json"),
         r#"{"progress":[{"index":1,"title":"SECRET-SENTINEL"#,
     );
 
@@ -839,7 +877,7 @@ async fn an_invalid_file_is_logged_by_the_fallback_poll_without_its_content() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let logged = text(&captured);
-    assert!(logged.contains("task_one"), "{logged}");
+    assert!(logged.contains("CDD5NYYMD1MVK3KK"), "{logged}");
     assert!(
         !logged.contains("SECRET-SENTINEL"),
         "the Progress content must never be logged: {logged}"
@@ -880,21 +918,27 @@ async fn a_cancel_keeps_heartbeating_while_a_progress_sync_holds_the_reconcile_l
         100,
         u64::try_from(lease.as_millis()).expect("lease ms"),
     ));
-    hub.send_frame(support::wakeup_frame("task_one"));
+    hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !home.worker_tasks_dir().join("task_one/task.json").exists() {
+    while !home
+        .worker_tasks_dir()
+        .join("CDD5NYYMD1MVK3KK/task.json")
+        .exists()
+    {
         assert!(Instant::now() < deadline, "Task was never registered");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
     // The sync holds the reconcile lock while the stub Hub gates its acknowledgement.
     write_progress(
-        &home.worker_tasks_dir().join("task_one/progress.json"),
+        &home
+            .worker_tasks_dir()
+            .join("CDD5NYYMD1MVK3KK/progress.json"),
         r#"{"progress":[{"index":1,"title":"blocked","status":"running","estimateMin":1}]}"#,
     );
     let sync_home = home.clone();
-    let pending = tokio::task::spawn_blocking(move || sync(&sync_home, "task_one"));
+    let pending = tokio::task::spawn_blocking(move || sync(&sync_home, "CDD5NYYMD1MVK3KK"));
     assert!(matches!(hub.next_report().await, Report::Progress { .. }));
 
     // Wait for the cancel frame to leave the Hub, then hold the lock beyond the lease while
@@ -902,8 +946,8 @@ async fn a_cancel_keeps_heartbeating_while_a_progress_sync_holds_the_reconcile_l
     // proves that, after the cancel was in flight and no answer arrived, the Worker kept
     // stamping fresh heartbeats across the whole lease. Frames stamped before delivery are
     // ignored below, so queued pre-cancel frames cannot satisfy the assertion.
-    hub.send_frame(hub.cancel_frame("task_one"));
-    hub.await_cancel_sent("task_one").await;
+    hub.send_frame(hub.cancel_frame("CDD5NYYMD1MVK3KK"));
+    hub.await_cancel_sent("CDD5NYYMD1MVK3KK").await;
     // A heartbeat stamped after this instant was produced after the cancel frame left the Hub.
     // It is fresh relative to the cancel, not a frame that was already queued before it.
     let cancel_delivered_ms = protocol::now_ms();
@@ -952,7 +996,7 @@ async fn a_cancel_keeps_heartbeating_while_a_progress_sync_holds_the_reconcile_l
             None => panic!("frame without a kind: {frame}"),
         }
     };
-    assert_eq!(answer["payload"]["taskId"], "task_one");
+    assert_eq!(answer["payload"]["taskId"], "CDD5NYYMD1MVK3KK");
 
     support::stop_worker(worker, shutdown).await;
 }

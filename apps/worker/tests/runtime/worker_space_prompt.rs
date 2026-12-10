@@ -19,7 +19,7 @@ use worker::WorkerConfig;
 
 use support::{ClaimFixture, Report};
 
-const TASK_ID: &str = "task_prompt_200";
+const TASK_ID: &str = "52GF097QE7ZYE9X3";
 const SPACE_ID: &str = "space_200";
 const HUB_PROMPT: &str = "HUB-CONTEXT-200: shared collaboration rules.";
 const SPACE_PROMPT: &str = "SPACE-CONTEXT-200: follow the shared space rules.";
@@ -90,7 +90,7 @@ async fn wait_for_socket(home: &MyrletHome) {
     while protocol::send(
         &home.worker_control_socket(),
         &LocalCommand::ResultCheck {
-            task_id: TaskId::new("task_probe"),
+            task_id: TaskId::new("8P49YYC9M3NRRYPK"),
         },
     )
     .is_err()
@@ -273,7 +273,7 @@ async fn an_unknown_task_id_is_rejected_locally() {
     let (worker, shutdown) = spawn_worker(&home, &hub);
     wait_for_socket(&home).await;
 
-    let reply = context(&home, "task_never_claimed");
+    let reply = context(&home, "9637YQ71EP9E5XFQ");
     assert!(!reply.local_receipt);
     assert!(reply.context.is_none());
     assert!(

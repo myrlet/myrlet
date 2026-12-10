@@ -25,7 +25,7 @@ const TASKS: readonly SnapshotTaskSummary[] = [
   makeSnapshot("running", {
     title: "Running build",
     status: "dispatched",
-    claimedWorkerId: "wkr_a",
+    claimedWorkerId: "5AH1CPQCPSS6EQJX",
   }),
   makeSnapshot("ended", { title: "Ended one", status: "finished", updatedAtMs: 1_000 }),
   makeSnapshot("cancelled", { title: "Cancelled one", status: "cancelled" }),

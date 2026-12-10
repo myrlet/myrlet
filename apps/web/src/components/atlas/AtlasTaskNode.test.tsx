@@ -169,7 +169,7 @@ describe("Atlas Task card information allocation", () => {
     const task = makeSnapshot("task-rich", {
       title: "Rich snapshot card",
       status: "dispatched",
-      claimedWorkerId: "wkr_offline",
+      claimedWorkerId: "DWK66XEHX3X2QJ67",
       slotId: "slot-2",
       executorKind: "codex",
       activityCount: 113,
@@ -186,7 +186,7 @@ describe("Atlas Task card information allocation", () => {
         dragging={false}
         dimmed={false}
         density="regular"
-        worker={makeWorker("wkr_offline", {
+        worker={makeWorker("DWK66XEHX3X2QJ67", {
           name: "local",
           online: false,
         })}

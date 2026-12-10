@@ -105,7 +105,7 @@ mod tests {
     fn credentials_debug_redacts_the_bearer() {
         let credentials = WorkerCredentials {
             hub_id: "hub_stub".into(),
-            worker_id: WorkerId::new("wkr_000000000000"),
+            worker_id: WorkerId::new("0000000000000000"),
             credential: "secret-token".into(),
         };
         let debug = format!("{credentials:?}");

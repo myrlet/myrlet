@@ -17,7 +17,7 @@ use crate::config::HubConfig;
 use crate::state::{LiveWorker, CONNECTION_QUEUE};
 use protocol::MyrletHome;
 
-const WORKER: &str = "wkr_000000000000";
+const WORKER: &str = "0000000000000000";
 
 /// One in-memory Hub with a paired, approved Worker. The returned `TempDir` must outlive
 /// the `HubState` because it owns the configured `MYRLET_HOME`.
@@ -260,7 +260,7 @@ fn malformed_and_foreign_frames_are_protocol_errors() {
     let expected = "worker frame version or workerId does not match this session";
     assert_eq!(
         parse_envelope(
-            &frame(WORKER_PROTOCOL_VERSION, "wkr_000000000001"),
+            &frame(WORKER_PROTOCOL_VERSION, "0000000000010000"),
             &worker_id
         ),
         Err(FrameOutcome::ProtocolError(expected))

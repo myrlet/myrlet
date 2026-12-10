@@ -188,7 +188,7 @@ mod replay_tests {
     use crate::config::HubConfig;
     use crate::state::{LiveWorker, Outbound, CONNECTION_QUEUE};
 
-    const REPLAY_WORKER: &str = "wkr_000000000000";
+    const REPLAY_WORKER: &str = "0000000000000000";
 
     fn replay_state() -> (tempfile::TempDir, HubState) {
         let home = tempfile::tempdir().unwrap();

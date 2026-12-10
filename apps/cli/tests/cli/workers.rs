@@ -10,7 +10,7 @@ async fn update_worker_sets_each_present_attribute() {
     let (human, _) = ok(
         &[
             "update",
-            "worker:wkr_000000000000",
+            "worker:0000000000000000",
             "--permission-tier",
             "owner",
             "--name",
@@ -28,14 +28,14 @@ async fn update_worker_sets_each_present_attribute() {
     assert!(human.contains("Roles: gpu, coding"), "{human}");
     let patch = hub.all().pop().unwrap();
     assert_eq!(patch.method, "PATCH");
-    assert_eq!(patch.path, "/v1/workers/wkr_000000000000");
+    assert_eq!(patch.path, "/v1/workers/0000000000000000");
     assert_eq!(patch.body["permissionTier"], "owner");
     assert_eq!(patch.body["name"], "Builder");
     assert_eq!(patch.body["roles"], json!(["gpu", "coding"]));
 
     // `--name` alone leaves the tier and roles untouched (absent, not null).
     let _ = ok(
-        &["update", "worker:wkr_000000000000", "--name", "Rename"],
+        &["update", "worker:0000000000000000", "--name", "Rename"],
         &url,
     )
     .await;
@@ -44,13 +44,13 @@ async fn update_worker_sets_each_present_attribute() {
     assert!(patch.body["permissionTier"].is_null());
     assert!(patch.body["roles"].is_null());
 
-    let (code, _, err) = ok_err(&["update", "worker:wkr_000000000000"], &url).await;
+    let (code, _, err) = ok_err(&["update", "worker:0000000000000000"], &url).await;
     assert_eq!(code, ExitCode::from(2u8));
     assert!(err.contains("--permission-tier"), "{err}");
     let (code, _, err) = ok_err(
         &[
             "update",
-            "worker:wkr_000000000000",
+            "worker:0000000000000000",
             "--permission-tier",
             "admin",
         ],
@@ -104,11 +104,12 @@ async fn cancel_sends_one_request_with_a_worker_bearer_token() {
     let url = start(hub.clone()).await;
     let home = short_worker_home("worker-bearer");
 
-    let (code, _, err) = run_with_home(&["cancel", "task_related"], &url, None, home.path()).await;
+    let (code, _, err) =
+        run_with_home(&["cancel", "QD4DP96DK78W5V6Z"], &url, None, home.path()).await;
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     let requests = hub.all();
     assert_eq!(requests.len(), 1, "a cancel sends exactly one request");
-    assert_eq!(requests[0].path, "/v1/tasks/task_related/cancel");
+    assert_eq!(requests[0].path, "/v1/tasks/QD4DP96DK78W5V6Z/cancel");
     assert_eq!(
         requests[0].authorization.as_deref(),
         Some("Bearer worker-bearer")
@@ -121,7 +122,8 @@ async fn cancel_surfaces_the_hub_forbidden_response() {
     let url = start(hub.clone()).await;
     let home = short_worker_home("worker-bearer");
 
-    let (code, _, err) = run_with_home(&["cancel", "task_related"], &url, None, home.path()).await;
+    let (code, _, err) =
+        run_with_home(&["cancel", "QD4DP96DK78W5V6Z"], &url, None, home.path()).await;
     assert_eq!(code, ExitCode::from(1u8), "{err}");
     assert!(
         err.contains(
@@ -131,7 +133,7 @@ async fn cancel_surfaces_the_hub_forbidden_response() {
     );
     let requests = hub.all();
     assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].path, "/v1/tasks/task_related/cancel");
+    assert_eq!(requests[0].path, "/v1/tasks/QD4DP96DK78W5V6Z/cancel");
     assert_eq!(
         requests[0].authorization.as_deref(),
         Some("Bearer worker-bearer")
@@ -144,7 +146,8 @@ async fn hub_error_details_are_appended_to_human_output() {
     let url = start(hub.clone()).await;
     let home = short_worker_home("worker-bearer");
 
-    let (code, _, err) = run_with_home(&["cancel", "task_related"], &url, None, home.path()).await;
+    let (code, _, err) =
+        run_with_home(&["cancel", "QD4DP96DK78W5V6Z"], &url, None, home.path()).await;
     assert_eq!(code, ExitCode::from(1u8), "{err}");
     assert!(
         err.contains("Hub returned 400 (InvalidInput): the reason is too long"),

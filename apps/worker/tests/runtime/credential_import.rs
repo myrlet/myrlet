@@ -42,11 +42,11 @@ fn run_import(home: &Path, import_file: &Path) -> Output {
 #[test]
 fn import_preserves_credentials_until_the_worker_lock_is_released() {
     let (directory, home) = temp_home();
-    let stored = credentials("wkr_000000000000", SENTINEL);
+    let stored = credentials("0000000000000000", SENTINEL);
     save_credentials(&home.worker_credentials(), &stored).expect("seed credentials");
     let before = std::fs::read(home.worker_credentials()).expect("read before");
 
-    let imported = credentials("wkr_000000000001", IMPORTED);
+    let imported = credentials("0000000000000001", IMPORTED);
     let import_file = write_import_file(&home, &imported);
     let lock = InstanceLock::acquire(&home.worker_lock()).expect("hold worker lock");
 

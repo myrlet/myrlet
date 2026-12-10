@@ -18,6 +18,8 @@ Myrlet is a self-hosted, single-Hub, cross-host Task Broker connecting Humans, O
 
 Pre-release formats carry **no backward-compatibility obligation**. Change canonical formats in place and delete obsolete paths rather than adding shims, dual-read paths, or migrations.
 
+The canonical `taskId` and `workerId` format is a single opaque 16-character Crockford Base32 value. A development Hub database or Worker credential created under an earlier identity format must be discarded and recreated; there is no legacy format, parser, credential migration, or mixed-version support.
+
 ## Concept Ownership Index
 
 Each concept has exactly one owning section. Change the rule there and link to it everywhere else.
@@ -77,10 +79,12 @@ document catalog.
 
 Never collapse these identities into one another or let one grant the authority of another:
 
+`taskId` and `workerId` share one opaque canonical format: exactly 16 uppercase Crockford Base32 characters (80 cryptographically random bits), with no prefix, separator, timestamp, or embedded metadata. The Hub generates both; consumers must treat them as opaque, must not parse them, and must reject a noncanonical value at every input boundary.
+
 | Identity | Meaning |
 | --- | --- |
 | `taskId` | Durable logical unit of work owned by Hub; the single identity of a handoff. |
-| `workerId` | One enrolled machine (`wkr_` + 12 Crockford Base32 chars, randomly generated, never hardware-fingerprinted). |
+| `workerId` | One enrolled machine (16 Crockford Base32 characters, 80 random bits, never hardware-fingerprinted). |
 | `slotId` | One of a Worker's derived `slot-1`…`slot-N` execution/concurrency units (not a separate Worker identity or OS sandbox). |
 | `executorKind` | The configured Harness adapter kind (`claude`, `codex`, `pi`, or `process`) selected for a Task. |
 | `executionRef` | Worker-local handle to one submitted Harness process. It encodes the boot ID, the process-group ID, and the group leader's start time, so a restarted Worker can prove or disprove process identity. |

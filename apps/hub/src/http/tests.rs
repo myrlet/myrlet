@@ -48,7 +48,7 @@ fn is_stale_write<T>(result: Result<T, ApiError>) -> bool {
 #[tokio::test]
 async fn a_superseded_connection_cannot_commit_under_the_fence() {
     let state = state();
-    let worker = WorkerId::new("wkr_000000000000");
+    let worker = WorkerId::new("0000000000000000");
     state
         .register_connection(worker.clone(), live("conn_old"))
         .await;
@@ -74,7 +74,7 @@ async fn a_superseded_connection_cannot_commit_under_the_fence() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn connection_replacement_cannot_interleave_inside_the_fenced_mutation() {
     let state = state();
-    let worker = WorkerId::new("wkr_000000000000");
+    let worker = WorkerId::new("0000000000000000");
     state
         .register_connection(worker.clone(), live("conn_current"))
         .await;

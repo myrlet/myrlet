@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 pub(crate) fn claim() -> Value {
     json!({
-        "claimedWorkerId": "wkr_000000000000",
+        "claimedWorkerId": "0000000000000000",
         "slotId": "slot-1",
         "executorKind": "claude",
         "claimedAtMs": 30,
@@ -27,8 +27,8 @@ pub(crate) fn space_value(id: &str, name: &str) -> Value {
 
 pub(crate) fn task(status: &str, claim: Value) -> Value {
     let mut record = json!({
-        "id":"task_01","rootTaskId":"task_01","depth":1,"status":status,
-        "ownerWorkerId":"wkr_000000000000",
+        "id":"R1DX502S605EFK24","rootTaskId":"R1DX502S605EFK24","depth":1,"status":status,
+        "ownerWorkerId":"0000000000000000",
         "createdAtMs":10,"updatedAtMs":20,"finishedAtMs":null,
         "task":{
             "title":"Verify the build","prompt":"Run the test suite.",
@@ -81,7 +81,7 @@ pub(crate) fn task(status: &str, claim: Value) -> Value {
 pub(crate) fn routing_value() -> Value {
     json!({
         "requiredCapabilities": ["docker"],
-        "preferredWorkerId": "wkr_00000000000A",
+        "preferredWorkerId": "00000000000A0000",
         "preferredRole": "builder",
         "preferredExecutorKind": "claude",
     })
@@ -104,7 +104,7 @@ pub(crate) fn stats_value() -> Value {
 pub(crate) fn task_list() -> Value {
     json!({
         "tasks":[{
-            "id":"task_01","parentTaskId":null,"rootTaskId":"task_01","depth":1,
+            "id":"R1DX502S605EFK24","parentTaskId":null,"rootTaskId":"R1DX502S605EFK24","depth":1,
             "sourceTaskId":null,"dependencies":[],"blockedBy":[],"spaceId":"general",
             "title":"Verify the build","status":"held","createdAtMs":10,
             "updatedAtMs":20,"finishedAtMs":null,
@@ -126,7 +126,7 @@ pub(crate) fn snapshot_value() -> Value {
 
 pub(crate) fn worker_value() -> Value {
     json!({
-        "workerId":"wkr_000000000000","online":true,"revoked":false,"approval":"approved",
+        "workerId":"0000000000000000","online":true,"revoked":false,"approval":"approved",
         "permissionTier":"worker","lastSeenAtMs":null,"activeTasks":0,
         "inventory":{"slots":4,"capabilities":["docker"],"executors":[{"kind":"claude","models":["claude-sonnet-5-5"]},{"kind":"codex","models":[]}]},
         "unknownCapabilities":["gone"],
@@ -139,7 +139,7 @@ pub(crate) fn worker_detail_value() -> Value {
         "worker": worker_value(),
         "createdAtMs": 5,
         "rotatedAtMs": 6,
-        "claimableTaskIds": ["task_02"],
+        "claimableTaskIds": ["H0JDJ76PRKWAXKWK"],
     })
 }
 

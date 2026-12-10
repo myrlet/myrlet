@@ -11,7 +11,7 @@ The HTTP request/response shapes for claims and reporting live in [Hub API](hub-
 
 ## Worker Topology, Enrollment, and Inventory
 
-- **One Worker per `MYRLET_HOME`**: Each Worker deployment has one stable `workerId` (`wkr_` + 12 Crockford Base32 chars, cryptographically random, never derived from hardware/MAC). Slots are internal concurrency targets inside one Worker—do not create multiple Workers merely for multiple Harnesses or concurrent Tasks. The Worker holds an exclusive `MYRLET_HOME/worker/worker.lock` for its process lifetime, so a second Worker cannot run on the same home (see [Storage — Single-instance locks](storage.md#single-instance-locks)).
+- **One Worker per `MYRLET_HOME`**: Each Worker deployment has one stable `workerId` (16 Crockford Base32 characters, 80 cryptographically random bits, never derived from hardware/MAC). Slots are internal concurrency targets inside one Worker—do not create multiple Workers merely for multiple Harnesses or concurrent Tasks. The Worker holds an exclusive `MYRLET_HOME/worker/worker.lock` for its process lifetime, so a second Worker cannot run on the same home (see [Storage — Single-instance locks](storage.md#single-instance-locks)).
 - **Shared Agent authority**: Every Agent/Harness started within a Worker runs under that Worker's OS identity and shares its Myrlet authority, with the Hub-assigned `worker` or `owner` tier. It has no separate credential and receives no credential injected into its environment; the Worker daemon holds the Hub credential and performs Hub authentication for the execution-local commands. Agent IDs and Harness/session identifiers are observational metadata only; they cannot authenticate or narrow the Worker's authority. Owner may read Agent runtime state only to the extent the Worker reports it. Myrlet does not define a separate Agent-state WSS frame or report a separate Harness-private subagent/Session inventory; richer Agent telemetry requires a separate approved protocol contract. The non-injection-versus-filesystem-access boundary is owned by [Authorization — Non-Invasive Harness Boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox). See [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers).
 - **No environment probing**: The Worker reports only its configured inventory (`slots`, `capabilities`, and ordered `executors` with their kinds and advisory `models` lists); it sends no host facts. Worker Core **never** probes, installs, upgrades, or manages toolchains, SDKs, or Harness binaries/profiles.
 - **Single-step pairing**:
@@ -117,9 +117,9 @@ frame kind is accepted.
   "v": "myrlet.worker/1",
   "kind": "hub.wakeup",
   "messageId": "msg_wakeup",
-  "workerId": "wkr_01",
+  "workerId": "ABCDEFGHJKMNPQRT",
   "sentAtMs": 1010,
-  "payload": { "taskId": "task_01" }
+  "payload": { "taskId": "ABCDEFGHJKMNPQRS" }
 }
 ```
 
@@ -199,7 +199,7 @@ Drain is in-memory and process-lifetime only: it is never persisted, never repor
 
 ### Progress sync
 
-`myrlet progress <task-id>` sends one JSON line, for example `{"operation":"progress","taskId":"task_01"}`, through the local control socket. The CLI supplies neither a file path nor a report body. The Worker reads its recorded Progress path, applies the [Progress validation and normalization rules](harness-integration.md#progress-steps), compares the normalized value, and sends a changed snapshot through the existing [Worker HTTP endpoint](hub-api.md#worker-progress-result-finish-activity-deliverable-and-archive-reporting-http). The command, fallback poll, reconnect flush, and restart recovery all enter the same serialized per-Task reconciliation. A low-frequency fallback poll covers missed commands and unavailable sockets.
+`myrlet progress <task-id>` sends one JSON line, for example `{"operation":"progress","taskId":"ABCDEFGHJKMNPQRS"}`, through the local control socket. The CLI supplies neither a file path nor a report body. The Worker reads its recorded Progress path, applies the [Progress validation and normalization rules](harness-integration.md#progress-steps), compares the normalized value, and sends a changed snapshot through the existing [Worker HTTP endpoint](hub-api.md#worker-progress-result-finish-activity-deliverable-and-archive-reporting-http). The command, fallback poll, reconnect flush, and restart recovery all enter the same serialized per-Task reconciliation. A low-frequency fallback poll covers missed commands and unavailable sockets.
 
 The existing `LocalReply` separates three observations. `localReceipt` records local handling of the request; `outcome` states whether the file was missing or invalid, unchanged and confirmed, or valid with delivery pending or confirmed. `hubConfirmed` is true only for the current normalized value with a known Hub acknowledgement (including an unchanged, previously confirmed value). A valid report awaiting delivery is pending and unconfirmed. On invalid input the outcome identifies the validation failure and the Worker makes no Hub write. If the socket is unavailable there is no local receipt; the Harness can retry the command after the write. Sync never requests Finish.
 

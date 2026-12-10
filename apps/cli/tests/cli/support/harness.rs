@@ -86,7 +86,7 @@ pub(crate) struct Hub {
     pub(crate) events_requests: Arc<Mutex<usize>>,
     pub(crate) submit_reply: Arc<Mutex<SubmitReply>>,
     pub(crate) cancel_reply: Arc<Mutex<CancelReply>>,
-    /// Per-Task status this stub reports; absent IDs keep the default `task_01` record.
+    /// Per-Task status this stub reports; absent IDs keep the default `R1DX502S605EFK24` record.
     pub(crate) task_statuses: Arc<Mutex<HashMap<String, String>>>,
     /// Task IDs this stub answers with `404 NotFound`.
     pub(crate) missing_tasks: Arc<Mutex<HashSet<String>>>,
@@ -460,7 +460,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                     if let Some(delay) = delay {
                         tokio::time::sleep(delay).await;
                     }
-                    if id == "task_related" {
+                    if id == "QD4DP96DK78W5V6Z" {
                         return Json(summary_only_read(&id)).into_response();
                     }
                     if forbidden_tasks.lock().unwrap().contains(&id) {
@@ -575,7 +575,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                     Json(json!({
                         "taskId": id,
                         "claimable": false,
-                        "blockedBy": [{ "taskId": "task_blocker", "status": "queued" }],
+                        "blockedBy": [{ "taskId": "6KGP7KHKSXMDPYD8", "status": "queued" }],
                     }))
                 },
             ),
@@ -647,9 +647,9 @@ pub(crate) fn router(hub: Hub) -> Router {
             "/v1/task-bundles/import",
             post(|| async {
                 Json(json!({
-                    "clientRefToTaskId": { "a": "task_01" },
+                    "clientRefToTaskId": { "a": "R1DX502S605EFK24" },
                     "tasks": [task("queued", Value::Null)],
-                    "eligibleTaskIds": ["task_01"],
+                    "eligibleTaskIds": ["R1DX502S605EFK24"],
                 }))
             }),
         )
@@ -671,7 +671,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                         _ => json!([]),
                     };
                     Json(json!({
-                        "workerId": "wkr_000000000000",
+                        "workerId": "0000000000000000",
                         "permissionTier": permission_tier,
                         "name": body.get("name").cloned().unwrap_or(Value::Null),
                         "roles": roles,
@@ -698,7 +698,7 @@ pub(crate) fn router(hub: Hub) -> Router {
             post(|| async {
                 Json(json!({
                     "hubId": "hub_cli_stub",
-                    "workerId": "wkr_000000000000",
+                    "workerId": "0000000000000000",
                     "credential": "rotated-credential",
                 }))
             }),

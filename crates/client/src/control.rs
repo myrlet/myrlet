@@ -7,7 +7,7 @@
 use protocol::{TaskControlReply, TaskControlRequest, TaskId};
 
 use crate::error::ClientError;
-use crate::ops::{decode_direct, invalid_segment, Client};
+use crate::ops::{decode_direct, invalid_id, Client};
 use crate::wire::encode_json;
 
 impl Client {
@@ -17,8 +17,8 @@ impl Client {
         id: &TaskId,
         request: &TaskControlRequest,
     ) -> Result<TaskControlReply, ClientError> {
-        if !id.is_valid_segment() {
-            return Err(invalid_segment());
+        if !id.is_canonical() {
+            return Err(invalid_id());
         }
         let path = format!("/v1/tasks/{id}/control");
         decode_direct(&self.post(&path, None, encode_json(request)).await?)

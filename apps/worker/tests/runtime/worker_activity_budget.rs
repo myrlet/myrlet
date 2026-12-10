@@ -169,7 +169,7 @@ async fn an_oversized_backlog_is_uploaded_as_ordered_bounded_batches_then_finish
     let big = "a".repeat(1024 * 1024);
     seed_finished_claude_task(
         &home,
-        "task_big",
+        "FVKTRMBA3KTBC102",
         "startup prompt",
         &[
             message_line(&big),
@@ -222,7 +222,7 @@ async fn a_permanently_rejected_middle_batch_is_dropped_and_finish_still_converg
     let big = "b".repeat(1024 * 1024);
     seed_finished_claude_task(
         &home,
-        "task_rejected",
+        "8XMEMW957D1313MV",
         "prompt",
         &[message_line(&big), message_line(&big), message_line(&big)],
     );
@@ -278,7 +278,7 @@ async fn a_lost_batch_acknowledgement_replays_the_same_batch_idempotently() {
     let big = "c".repeat(1024 * 1024);
     seed_finished_claude_task(
         &home,
-        "task_lost",
+        "VJ00NS92RD6W9TSS",
         "prompt",
         &[message_line(&big), message_line(&big), message_line(&big)],
     );
@@ -318,7 +318,7 @@ async fn an_individually_oversized_record_becomes_a_placeholder_and_later_items_
     let huge = "d".repeat(3 * 1024 * 1024);
     seed_finished_claude_task(
         &home,
-        "task_oversized",
+        "VZ9K6TKDFCAWYKJ8",
         "prompt",
         &[message_line(&huge), message_line("later item")],
     );
@@ -374,7 +374,7 @@ async fn a_final_summary_and_run_record_are_uploaded_before_finish() {
     let (_directory, home) = temp_home();
     seed_finished_claude_task(
         &home,
-        "task_summary",
+        "E5ECBYVY3873H38W",
         "prompt",
         &[message_line("working"), result_line("final summary")],
     );
@@ -412,7 +412,7 @@ async fn a_final_native_failure_is_reported_before_finish() {
     // exhausted). The exit status is irrelevant; the terminal result is the evidence.
     seed_finished_claude_task(
         &home,
-        "task_failed",
+        "HXT82HWHA8HJNJNG",
         "prompt",
         &[result_line_with_error("rate limited")],
     );
@@ -438,7 +438,7 @@ async fn an_incomplete_final_turn_reports_no_outcome() {
     // A turn opened but never wrote its result before handling ended.
     seed_finished_claude_task(
         &home,
-        "task_open",
+        "G8W0H6W4J4HQPTS7",
         "prompt",
         &[
             json!({"type":"system","subtype":"init","model":"m","session_id":"s"}).to_string(),
@@ -466,7 +466,7 @@ async fn a_confirmed_cancellation_suppresses_a_completed_outcome() {
     let (_directory, home) = temp_home();
     seed_finished_claude_task_with(
         &home,
-        "task_cancelled",
+        "XK5JMRZTKWYP6Y63",
         &[result_line("finished before the cancel")],
         |record| {
             record.cancel = Some(CancelReport {
@@ -503,7 +503,7 @@ async fn a_recovered_task_reports_its_observed_run_window_not_the_upload_time() 
     let (_directory, home) = temp_home();
     seed_finished_claude_task(
         &home,
-        "task_run_window",
+        "EMANS07A7CJ343V7",
         "prompt",
         &[message_line("finished")],
     );
@@ -540,7 +540,7 @@ async fn an_oversized_summary_is_bounded_and_finish_still_converges() {
     let huge = "s".repeat(3 * 1024 * 1024);
     seed_finished_claude_task(
         &home,
-        "task_huge_summary",
+        "ZJ4NM3DJZM5FK991",
         "startup prompt",
         &[message_line("kept message"), result_line(&huge)],
     );
@@ -582,7 +582,7 @@ async fn an_event_larger_than_the_read_chunk_is_omitted_then_finish_converges() 
     let huge = "x".repeat(5 * 1024 * 1024);
     seed_finished_claude_task(
         &home,
-        "task_huge_line",
+        "WYSPVQ8R0VY82YEN",
         "prompt",
         &[
             r#"{"type":"system","subtype":"init","model":"model-a","session_id":"session-a"}"#

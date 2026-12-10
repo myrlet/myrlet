@@ -32,7 +32,7 @@ Add `--repeat` when creating the draft to opt into a copy-on-trigger chain:
 myrlet --json create task --space myrlet --title 'Nightly dependency audit' --repeat \
   --prompt 'Audit dependencies and open one issue if a fix is available.'
 myrlet --json trigger '<task-id>' --idempotency-key audit-2026-12-08
-# {"taskId":"task_…","status":"queued","nextDraftId":"task_…"}
+# {"taskId":"ABCDEFGHJKMNPQRS","status":"queued","nextDraftId":"ABCDEFGHJKMNPQRS"}
 ```
 
 With `--repeat`, triggering releases the current Task ID and, in the same transaction, creates one editable successor draft. The `trigger` response returns that successor's ID as `nextDraftId`; the released Task keeps its original `taskId` and status. The successor is visible and editable immediately and may remain a draft indefinitely; triggering it later releases it and creates the next successor. Finishing or cancelling the released Task never triggers the successor. Repeating the same `trigger` request with the same idempotency key returns the same receipt and `nextDraftId`. Draft creation, triggering, and the exact successor field-copy rules are owned by [Task model — Draft Capture, Trigger, and Repeat](../architecture/task-model.md#draft-capture-trigger-and-repeat).

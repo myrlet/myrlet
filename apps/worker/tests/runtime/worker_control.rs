@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use crate::support::interactive::{FakeInteractive, Responder};
 use crate::support::{self, Report, StubHub};
 
-const TASK: &str = "task_control";
+const TASK: &str = "5Y2FDVP30BKSZ7H8";
 
 fn yaml(hub: &StubHub) -> String {
     format!(
@@ -131,7 +131,7 @@ async fn append_round_trips_and_a_duplicate_request_is_forwarded_unchanged() {
     hub.send_frame(support::hub_frame(
         "task.control",
         json!({
-            "taskId": "task_unknown",
+            "taskId": "GRRCC7P34AM59F7W",
             "requestId": "req_x",
             "operation": "append",
             "message": "hello",

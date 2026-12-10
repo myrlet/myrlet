@@ -37,14 +37,14 @@ async fn a_draining_worker_ignores_wakeups_and_keeps_its_session() {
     enter_drain().await;
 
     // While draining, a wakeup is not turned into a claim.
-    hub.send_frame(support::wakeup_frame("task_drain"));
+    hub.send_frame(support::wakeup_frame("KHWMN3BFMAXTGP0E"));
     let claim = tokio::time::timeout(Duration::from_millis(600), hub.next_report()).await;
     assert!(
         !matches!(claim, Ok(Report::Claim { .. })),
         "a draining Worker must not claim"
     );
     assert!(
-        !home.worker_tasks_dir().join("task_drain").exists(),
+        !home.worker_tasks_dir().join("KHWMN3BFMAXTGP0E").exists(),
         "an ignored wakeup registers no Task"
     );
 
@@ -70,7 +70,7 @@ async fn drain_during_an_in_flight_claim_adopts_it_but_sends_no_new_claim() {
     hub.complete_handshake().await;
 
     // A wakeup sends a claim that the stub holds open; it is in flight with `sent = true`.
-    hub.send_frame(support::wakeup_frame("task_held"));
+    hub.send_frame(support::wakeup_frame("0NSZPHX8B00X2CK8"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     // Drain while the claim is still outstanding.
     enter_drain().await;
@@ -79,7 +79,7 @@ async fn drain_during_an_in_flight_claim_adopts_it_but_sends_no_new_claim() {
     hub.release_claim();
     assert!(
         eventually(
-            || home.worker_tasks_dir().join("task_held").exists(),
+            || home.worker_tasks_dir().join("0NSZPHX8B00X2CK8").exists(),
             Duration::from_secs(5)
         )
         .await,
@@ -87,14 +87,14 @@ async fn drain_during_an_in_flight_claim_adopts_it_but_sends_no_new_claim() {
     );
 
     // A new wakeup while draining is ignored: no claim, no registration.
-    hub.send_frame(support::wakeup_frame("task_after_drain"));
+    hub.send_frame(support::wakeup_frame("M3KY34JRCK61T1BY"));
     let claim = tokio::time::timeout(Duration::from_millis(600), hub.next_report()).await;
     assert!(
         !matches!(claim, Ok(Report::Claim { .. })),
         "a draining Worker must not send a new claim"
     );
     assert!(
-        !home.worker_tasks_dir().join("task_after_drain").exists(),
+        !home.worker_tasks_dir().join("M3KY34JRCK61T1BY").exists(),
         "a wakeup during drain registers no Task"
     );
 
@@ -114,13 +114,13 @@ async fn drain_before_a_claim_is_sent_suppresses_it() {
 
     // Enter drain before any wakeup, then deliver one: nothing may be claimed.
     enter_drain().await;
-    hub.send_frame(support::wakeup_frame("task_suppressed"));
+    hub.send_frame(support::wakeup_frame("P78XT89J5WSGBH5P"));
     let claim = tokio::time::timeout(Duration::from_millis(600), hub.next_report()).await;
     assert!(
         !matches!(claim, Ok(Report::Claim { .. })),
         "no claim is sent for a wakeup that arrives after drain"
     );
-    assert!(!home.worker_tasks_dir().join("task_suppressed").exists());
+    assert!(!home.worker_tasks_dir().join("P78XT89J5WSGBH5P").exists());
 
     run.stop().await;
 }
@@ -140,14 +140,14 @@ async fn a_never_attempted_claim_is_dropped_by_drain_without_a_claim_request() {
     // Enter drain before any wakeup, then deliver one: the claim is admitted from the wakeup
     // but the drain decision drops it before any request is attempted.
     enter_drain().await;
-    hub.send_frame(support::wakeup_frame("task_unsent"));
+    hub.send_frame(support::wakeup_frame("DC1RYFN4Q73Q49YH"));
     let claim = tokio::time::timeout(Duration::from_millis(700), hub.next_report()).await;
     assert!(
         !matches!(claim, Ok(Report::Claim { .. })),
         "a never-attempted claim under drain sends no Claim request: {claim:?}"
     );
     assert!(
-        !home.worker_tasks_dir().join("task_unsent").exists(),
+        !home.worker_tasks_dir().join("DC1RYFN4Q73Q49YH").exists(),
         "a dropped claim registers no Task"
     );
 
@@ -167,7 +167,7 @@ async fn an_uncertain_claim_still_replays_after_drain() {
     hub.complete_handshake().await;
 
     // The stub commits the Task but answers with a server error, so the outcome is unknown.
-    hub.send_frame(support::wakeup_frame("task_uncertain"));
+    hub.send_frame(support::wakeup_frame("TXNRVTWY05KE4MAP"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     // Drain begins after the claim was sent. The pending claim must survive: it may have
     // committed, so drain does not discard it.
@@ -183,12 +183,12 @@ async fn an_uncertain_claim_still_replays_after_drain() {
     let replay = hub.next_report().await;
     assert!(
         matches!(&replay, Report::Claim { task_id, connection_id, .. }
-            if task_id == "task_uncertain" && connection_id.as_deref() == Some("conn_replay_drain")),
+            if task_id == "TXNRVTWY05KE4MAP" && connection_id.as_deref() == Some("conn_replay_drain")),
         "the uncertain claim is replayed on the new connection while draining: {replay:?}"
     );
     assert!(
         eventually(
-            || home.worker_tasks_dir().join("task_uncertain").exists(),
+            || home.worker_tasks_dir().join("TXNRVTWY05KE4MAP").exists(),
             Duration::from_secs(5)
         )
         .await,

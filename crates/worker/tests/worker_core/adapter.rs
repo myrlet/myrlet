@@ -18,7 +18,7 @@ fn expected_bootstrap(task_id: &str) -> String {
 #[test]
 fn startup_prompt_is_the_exact_minimal_bootstrap() {
     let prompt = build_startup_prompt(&submit_request(Path::new("/tmp/task")));
-    assert_eq!(prompt, expected_bootstrap("task_01"));
+    assert_eq!(prompt, expected_bootstrap("R1DX502S605EFK24"));
     assert_eq!(prompt.lines().count(), 1);
     assert!(
         prompt.is_ascii(),
@@ -29,7 +29,7 @@ fn startup_prompt_is_the_exact_minimal_bootstrap() {
         "Progress file:",
         "Task prompt:",
         "Run the test suite.",
-        "myrlet done task_01",
+        "myrlet done R1DX502S605EFK24",
         "myrlet progress",
         "myrlet --json",
         "--json",

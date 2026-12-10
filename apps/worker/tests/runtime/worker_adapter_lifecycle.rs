@@ -71,9 +71,9 @@ async fn a_finished_task_releases_its_pinned_adapter_and_slot() {
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_release"));
+    hub.send_frame(support::wakeup_frame("GTAWJR6J12RSW289"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
-    wait_for_task(&home, "task_release").await;
+    wait_for_task(&home, "GTAWJR6J12RSW289").await;
 
     let finish = wait_for_report(&mut hub, Duration::from_secs(8), |report| {
         matches!(report, Report::Finish { .. })
@@ -132,9 +132,9 @@ async fn a_committed_claim_runs_the_executor_kind_the_hub_resolved() {
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_preferred"));
+    hub.send_frame(support::wakeup_frame("DV3PRNPCRA5E23M1"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
-    wait_for_task(&home, "task_preferred").await;
+    wait_for_task(&home, "DV3PRNPCRA5E23M1").await;
 
     assert!(
         eventually(|| claude_marker.exists(), Duration::from_secs(5)).await,
@@ -146,7 +146,7 @@ async fn a_committed_claim_runs_the_executor_kind_the_hub_resolved() {
     );
     let record = TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .get(&TaskId::new("task_preferred"))
+        .get(&TaskId::new("DV3PRNPCRA5E23M1"))
         .expect("registered Task");
     assert_eq!(record.executor_kind, ExecutorKind::Claude);
 
@@ -166,14 +166,14 @@ async fn a_refused_claim_drops_its_pending_adapter() {
 
     hub.complete_handshake().await;
 
-    hub.send_frame(support::wakeup_frame("task_refused"));
+    hub.send_frame(support::wakeup_frame("23S8D4RQE07Z1D4P"));
     let claim = hub.next_report().await;
     assert!(
-        matches!(&claim, Report::Claim { task_id, .. } if task_id == "task_refused"),
+        matches!(&claim, Report::Claim { task_id, .. } if task_id == "23S8D4RQE07Z1D4P"),
         "the claim is attempted: {claim:?}",
     );
 
-    let registered = home.worker_tasks_dir().join("task_refused/task.json");
+    let registered = home.worker_tasks_dir().join("23S8D4RQE07Z1D4P/task.json");
     assert!(!registered.exists(), "a refused claim registers no Task");
 
     support::stop_worker(worker, shutdown).await;
@@ -191,12 +191,12 @@ async fn an_oversized_context_refusal_clears_the_claim_and_a_later_wakeup_retrie
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_oversized"));
+    hub.send_frame(support::wakeup_frame("VZ9K6TKDFCAWYKJ8"));
     assert!(
-        matches!(hub.next_report().await, Report::Claim { task_id, .. } if task_id == "task_oversized"),
+        matches!(hub.next_report().await, Report::Claim { task_id, .. } if task_id == "VZ9K6TKDFCAWYKJ8"),
         "the first claim is attempted"
     );
-    let registered = home.worker_tasks_dir().join("task_oversized/task.json");
+    let registered = home.worker_tasks_dir().join("VZ9K6TKDFCAWYKJ8/task.json");
     assert!(
         !registered.exists(),
         "an oversized refusal registers no Task"
@@ -204,12 +204,12 @@ async fn an_oversized_context_refusal_clears_the_claim_and_a_later_wakeup_retrie
 
     // The refusal is definite, so the Worker holds no pending claim: once the Context is
     // corrected the Hub hints again and the same Worker claims and admits the Task.
-    hub.send_frame(support::wakeup_frame("task_oversized"));
+    hub.send_frame(support::wakeup_frame("VZ9K6TKDFCAWYKJ8"));
     assert!(
-        matches!(hub.next_report().await, Report::Claim { task_id, .. } if task_id == "task_oversized"),
+        matches!(hub.next_report().await, Report::Claim { task_id, .. } if task_id == "VZ9K6TKDFCAWYKJ8"),
         "a later wakeup retries the claim"
     );
-    wait_for_task(&home, "task_oversized").await;
+    wait_for_task(&home, "VZ9K6TKDFCAWYKJ8").await;
 
     support::stop_worker(worker, shutdown).await;
 }
@@ -228,34 +228,34 @@ async fn a_cancellation_ack_releases_the_pinned_adapter_on_its_own() {
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_cancel"));
+    hub.send_frame(support::wakeup_frame("DKHV42K6B86VYZFV"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
-    wait_for_task(&home, "task_cancel").await;
+    wait_for_task(&home, "DKHV42K6B86VYZFV").await;
 
-    hub.send_frame(hub.cancel_frame("task_cancel"));
+    hub.send_frame(hub.cancel_frame("DKHV42K6B86VYZFV"));
     let cancelled = wait_for_frame(&mut hub, "task.cancelled", Duration::from_secs(20))
         .await
         .expect("the Worker reports the cancellation answer");
     assert_eq!(cancelled["payload"]["state"], "confirmed", "{cancelled}");
-    assert_eq!(cancelled["payload"]["taskId"], "task_cancel");
+    assert_eq!(cancelled["payload"]["taskId"], "DKHV42K6B86VYZFV");
 
     // Keep the ACK back until the Worker has actually processed a failed Finish and
     // retried. A temporary HTTP failure does not supersede the live control socket.
     for attempt in 1..=2 {
         let posted = wait_for_report(&mut hub, Duration::from_secs(4), |report| {
-            matches!(report, Report::Finish { task_id, connection_id } if task_id == "task_cancel" && connection_id.as_deref() == Some(support::CONNECTION_ID))
+            matches!(report, Report::Finish { task_id, connection_id } if task_id == "DKHV42K6B86VYZFV" && connection_id.as_deref() == Some(support::CONNECTION_ID))
         }).await;
         assert!(
             posted.is_some(),
             "missing Finish attempt {attempt} on the live connection"
         );
     }
-    hub.send_frame(support::cancelled_ack("task_cancel", true));
+    hub.send_frame(support::cancelled_ack("DKHV42K6B86VYZFV", true));
     // The unacknowledged/acknowledged adapter-pinning distinction is internal; the
     // externally observable outcome is that the Task settles after the ACK.
     let settled = eventually(
         || {
-            support::stored_record(&home, "task_cancel")
+            support::stored_record(&home, "DKHV42K6B86VYZFV")
                 .is_some_and(|record| record.cancel.is_some_and(|cancel| cancel.acked))
         },
         Duration::from_secs(5),
@@ -276,7 +276,7 @@ async fn restart_recovery_reports_finish_for_a_gone_group() {
     // Seed a Task record whose executionRef names an already-dead group on this boot.
     seed_record(
         &home,
-        "task_gone",
+        "SA1RAF6KZMGAC1XC",
         "slot-1",
         &far_past_gone_ref(),
         /*finish=*/ false,
@@ -294,7 +294,7 @@ async fn restart_recovery_reports_finish_for_a_gone_group() {
     assert_eq!(hello["kind"], "worker.hello");
     assert_eq!(
         hello["payload"]["retainedTaskIds"],
-        serde_json::json!(["task_gone"]),
+        serde_json::json!(["SA1RAF6KZMGAC1XC"]),
         "the retained non-terminal Task is listed so the Hub can replay cancels"
     );
     hub.send_frame(support::welcome_frame());
@@ -302,7 +302,7 @@ async fn restart_recovery_reports_finish_for_a_gone_group() {
     let finish = wait_for_report(
         &mut hub,
         Duration::from_secs(8),
-        |report| matches!(report, Report::Finish { task_id, .. } if task_id == "task_gone"),
+        |report| matches!(report, Report::Finish { task_id, .. } if task_id == "SA1RAF6KZMGAC1XC"),
     )
     .await;
     assert!(finish.is_some(), "a gone group is reported as finished");
@@ -324,7 +324,14 @@ async fn restart_recovery_leaves_an_unprovable_group_occupied() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
-    seed_record(&home, "task_unknown", "slot-1", "exec_opaque_ref", false).await;
+    seed_record(
+        &home,
+        "GRRCC7P34AM59F7W",
+        "slot-1",
+        "exec_opaque_ref",
+        false,
+    )
+    .await;
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime =
@@ -409,7 +416,14 @@ async fn an_unprovable_then_gone_group_frees_its_slot_and_finishes() {
     let pgid = child.id();
     let mut identity = execution::ProcessIdentity::capture(pgid).expect("capture identity");
     identity.leader_start = "mismatched-start-time".to_owned();
-    seed_record(&home, "task_probe", "slot-1", &identity.encode(), false).await;
+    seed_record(
+        &home,
+        "8P49YYC9M3NRRYPK",
+        "slot-1",
+        &identity.encode(),
+        false,
+    )
+    .await;
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime =
@@ -435,7 +449,7 @@ async fn an_unprovable_then_gone_group_frees_its_slot_and_finishes() {
     let finish = wait_for_report(
         &mut hub,
         Duration::from_secs(10),
-        |report| matches!(report, Report::Finish { task_id, .. } if task_id == "task_probe"),
+        |report| matches!(report, Report::Finish { task_id, .. } if task_id == "8P49YYC9M3NRRYPK"),
     )
     .await;
     assert!(
@@ -475,14 +489,14 @@ async fn a_failed_submission_converges_through_finish_without_activity() {
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_bad_submit"));
+    hub.send_frame(support::wakeup_frame("QFQRDA5W964XHN5D"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
-    wait_for_task(&home, "task_bad_submit").await;
+    wait_for_task(&home, "QFQRDA5W964XHN5D").await;
 
     let finish = wait_for_report(
         &mut hub,
         Duration::from_secs(8),
-        |report| matches!(report, Report::Finish { task_id, .. } if task_id == "task_bad_submit"),
+        |report| matches!(report, Report::Finish { task_id, .. } if task_id == "QFQRDA5W964XHN5D"),
     )
     .await;
     assert!(finish.is_some(), "the start failure converges as Finish");
@@ -507,7 +521,7 @@ async fn a_failed_submission_converges_through_finish_without_activity() {
         || {
             TaskStore::open(home.worker_tasks_dir())
                 .ok()
-                .and_then(|store| store.get(&TaskId::new("task_bad_submit")))
+                .and_then(|store| store.get(&TaskId::new("QFQRDA5W964XHN5D")))
                 .is_some_and(|record| record.finish_acked())
         },
         Duration::from_secs(5),
@@ -516,7 +530,7 @@ async fn a_failed_submission_converges_through_finish_without_activity() {
     assert!(acknowledged, "the Finish was acknowledged");
     let record = TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .get(&TaskId::new("task_bad_submit"))
+        .get(&TaskId::new("QFQRDA5W964XHN5D"))
         .expect("registered Task");
     assert!(record.finish_acked(), "the Finish was acknowledged");
     assert!(
@@ -569,7 +583,7 @@ async fn a_committed_kind_absent_from_the_snapshot_never_launches_another_adapte
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_missing_kind"));
+    hub.send_frame(support::wakeup_frame("N4QN64VB1EJ3TVSE"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     // The claim snapshot advertises only `claude`; the Hub then commits `codex`.
     hub.release_claim();
@@ -577,7 +591,7 @@ async fn a_committed_kind_absent_from_the_snapshot_never_launches_another_adapte
     let finish = wait_for_report(
         &mut hub,
         Duration::from_secs(8),
-        |report| matches!(report, Report::Finish { task_id, .. } if task_id == "task_missing_kind"),
+        |report| matches!(report, Report::Finish { task_id, .. } if task_id == "N4QN64VB1EJ3TVSE"),
     )
     .await;
     assert!(finish.is_some(), "the start failure converges as Finish");
@@ -600,7 +614,7 @@ async fn a_committed_kind_absent_from_the_snapshot_never_launches_another_adapte
 
     let record = TaskStore::open(home.worker_tasks_dir())
         .expect("store")
-        .get(&TaskId::new("task_missing_kind"))
+        .get(&TaskId::new("N4QN64VB1EJ3TVSE"))
         .expect("registered Task");
     assert_eq!(record.executor_kind, ExecutorKind::Codex);
     assert!(

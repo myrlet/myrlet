@@ -43,7 +43,7 @@ fn request(samples: Vec<WorkerMetricSample>) -> WorkerMetricsReportRequest {
 }
 
 async fn pair(store: &HubStore) -> WorkerId {
-    pair_as(store, "wkr_000000000000").await.0
+    pair_as(store, "0000000000000000").await.0
 }
 
 #[tokio::test]
@@ -168,7 +168,7 @@ async fn the_latest_projection_follows_the_highest_sequence_not_arrival_or_wall_
 async fn history_reads_are_bounded_paginated_and_worker_scoped() {
     let store = HubStore::open_in_memory().unwrap();
     let worker_a = pair(&store).await;
-    let worker_b = pair_as(&store, "wkr_111111111111").await.0;
+    let worker_b = pair_as(&store, "1111111111110000").await.0;
 
     store
         .record_metric_samples(

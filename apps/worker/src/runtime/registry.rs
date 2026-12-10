@@ -217,8 +217,8 @@ mod tests {
     #[tokio::test]
     async fn unrelated_tasks_do_not_share_a_reconciliation_lock() {
         let registry = ActiveTaskRegistry::default();
-        let first = registry.entry(&TaskId::new("task_a"));
-        let second = registry.entry(&TaskId::new("task_b"));
+        let first = registry.entry(&TaskId::new("VDEF9MW1430B91M0"));
+        let second = registry.entry(&TaskId::new("B1HVFTVC1MGC2PSK"));
         let _first_guard = first.reconcile.lock().await;
         let _second_guard =
             tokio::time::timeout(Duration::from_millis(100), second.reconcile.lock())
@@ -230,7 +230,7 @@ mod tests {
     #[tokio::test]
     async fn the_same_task_reconciles_exclusively() {
         let registry = ActiveTaskRegistry::default();
-        let entry = registry.entry(&TaskId::new("task_a"));
+        let entry = registry.entry(&TaskId::new("VDEF9MW1430B91M0"));
         let _guard = entry.reconcile.lock().await;
         assert!(
             entry.reconcile.try_lock().is_err(),
@@ -243,7 +243,7 @@ mod tests {
     #[tokio::test]
     async fn a_task_is_ready_to_prune_only_after_every_held_fact_is_released() {
         let registry = ActiveTaskRegistry::default();
-        let entry = registry.entry(&TaskId::new("task_a"));
+        let entry = registry.entry(&TaskId::new("VDEF9MW1430B91M0"));
         let adapter: Arc<dyn ExecutorAdapter> = Arc::new(ProcessAdapter::new(None, Vec::new()));
         entry.pin_adapter(Arc::clone(&adapter));
         entry.set_started_at(1);
@@ -267,7 +267,7 @@ mod tests {
     #[tokio::test]
     async fn a_task_with_pending_activity_is_not_ready_to_prune() {
         let registry = ActiveTaskRegistry::default();
-        let entry = registry.entry(&TaskId::new("task_a"));
+        let entry = registry.entry(&TaskId::new("VDEF9MW1430B91M0"));
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("events.jsonl");
         std::fs::write(
@@ -296,8 +296,8 @@ mod tests {
     #[tokio::test]
     async fn the_archive_cache_is_per_task_and_clearable() {
         let registry = ActiveTaskRegistry::default();
-        let first = registry.entry(&TaskId::new("task_a"));
-        let second = registry.entry(&TaskId::new("task_b"));
+        let first = registry.entry(&TaskId::new("VDEF9MW1430B91M0"));
+        let second = registry.entry(&TaskId::new("B1HVFTVC1MGC2PSK"));
         let archive = Arc::new(execution::CompressedArchive {
             raw_length: 1,
             raw_sha256: "00".repeat(32),

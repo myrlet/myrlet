@@ -42,7 +42,7 @@ pub fn register_artifact(
     if !is_deliverable_id(artifact_id) {
         return Err(StoreError::invalid("Artifact ID is not valid"));
     }
-    if !task_id.is_valid_segment() {
+    if !task_id.is_canonical() {
         return Err(StoreError::NotFound);
     }
     let tx = conn.transaction()?;

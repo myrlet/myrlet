@@ -11,7 +11,12 @@ async fn append_sends_one_request_with_a_generated_or_explicit_request_id() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     let (human, _) = ok(
-        &["append", "task_01", "--message", "Also the changelog."],
+        &[
+            "append",
+            "R1DX502S605EFK24",
+            "--message",
+            "Also the changelog.",
+        ],
         &url,
     )
     .await;
@@ -20,7 +25,7 @@ async fn append_sends_one_request_with_a_generated_or_explicit_request_id() {
     assert!(human.contains("Delivery: followUp"), "{human}");
     let request = last(&hub);
     assert_eq!(request.method, "POST");
-    assert_eq!(request.path, "/v1/tasks/task_01/control");
+    assert_eq!(request.path, "/v1/tasks/R1DX502S605EFK24/control");
     assert_eq!(request.key, None, "requestId is the idempotency key");
     assert_eq!(request.body["operation"], "append");
     assert_eq!(request.body["message"], "Also the changelog.");
@@ -35,7 +40,7 @@ async fn append_sends_one_request_with_a_generated_or_explicit_request_id() {
         &[
             "--json",
             "append",
-            "task_01",
+            "R1DX502S605EFK24",
             "--message",
             "now",
             "--steer",
@@ -57,7 +62,8 @@ async fn append_sends_one_request_with_a_generated_or_explicit_request_id() {
 async fn a_non_accepted_append_prints_the_reply_and_exits_one() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    let (code, out, err) = ok_err(&["append", "task_01", "--message", "REJECT"], &url).await;
+    let (code, out, err) =
+        ok_err(&["append", "R1DX502S605EFK24", "--message", "REJECT"], &url).await;
     assert_eq!(code, ExitCode::from(1u8), "{err}");
     assert!(out.contains("Outcome: rejected"), "{out}");
     assert!(
@@ -74,11 +80,11 @@ async fn malformed_append_arguments_are_usage_errors_and_send_nothing() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     for args in [
-        vec!["append", "task_01"],
-        vec!["append", "task_01", "--message", "   "],
+        vec!["append", "R1DX502S605EFK24"],
+        vec!["append", "R1DX502S605EFK24", "--message", "   "],
         vec![
             "append",
-            "task_01",
+            "R1DX502S605EFK24",
             "--message",
             "x",
             "--request-id",
@@ -86,9 +92,9 @@ async fn malformed_append_arguments_are_usage_errors_and_send_nothing() {
         ],
         vec!["append"],
         // Removed commands are unknown, never sent.
-        vec!["pause", "task_01"],
-        vec!["resume", "task_01", "--message", "go on"],
-        vec!["control", "task_01"],
+        vec!["pause", "R1DX502S605EFK24"],
+        vec!["resume", "R1DX502S605EFK24", "--message", "go on"],
+        vec!["control", "R1DX502S605EFK24"],
     ] {
         let (code, _, err) = ok_err(&args, &url).await;
         assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");

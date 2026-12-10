@@ -336,7 +336,7 @@ async fn close(socket: &mut WebSocket, code: u16, reason: &'static str) {
 mod tests {
     use super::*;
 
-    const WORKER: &str = "wkr_000000000000";
+    const WORKER: &str = "0000000000000000";
 
     fn hello(kind: &str, version: &str, worker_id: &str, inventory: serde_json::Value) -> String {
         serde_json::json!({
@@ -409,7 +409,7 @@ mod tests {
                 hello(
                     "worker.hello",
                     WORKER_PROTOCOL_VERSION,
-                    "wkr_000000000001",
+                    "0000000000010000",
                     inventory(),
                 ),
                 "worker.hello names a different worker",

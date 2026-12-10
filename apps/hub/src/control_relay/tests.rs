@@ -3,7 +3,7 @@
 
 use super::*;
 
-const WORKER: &str = "wkr_000000000000";
+const WORKER: &str = "0000000000000000";
 
 fn relay(timeout_ms: u64) -> Arc<ControlRelay> {
     Arc::new(ControlRelay::new(Duration::from_millis(timeout_ms)))
