@@ -4,6 +4,8 @@ name: Binary Edge Release
 # from main. The `edge` release is rolling: its assets are replaced on each
 # successful run and are not tied to a SemVer version.
 #
+# PRs validate the Linux AMD64 release build without consuming macOS runner capacity.
+# Main and manual main dispatch build all three platforms before publishing.
 # The Web UI is built once and shared with native Rust runners:
 #   linux-amd64  -> x86_64-unknown-linux-gnu
 #   linux-arm64  -> aarch64-unknown-linux-gnu
@@ -72,10 +74,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { platform: linux-amd64, target: x86_64-unknown-linux-gnu, runner: ubuntu-latest }
-          - { platform: linux-arm64, target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
-          - { platform: macos-arm64, target: aarch64-apple-darwin, runner: macos-latest }
+        # PRs validate release builds on Linux AMD64 only; main/dispatch retain all platforms.
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"platform":"linux-amd64","target":"x86_64-unknown-linux-gnu","runner":"ubuntu-latest"}]' || '[{"platform":"linux-amd64","target":"x86_64-unknown-linux-gnu","runner":"ubuntu-latest"},{"platform":"linux-arm64","target":"aarch64-unknown-linux-gnu","runner":"ubuntu-24.04-arm"},{"platform":"macos-arm64","target":"aarch64-apple-darwin","runner":"macos-latest"}]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
