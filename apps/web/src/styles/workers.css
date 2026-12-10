@@ -54,6 +54,24 @@
   color: var(--text-muted);
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .workers-telemetry-dot {
+    animation: workers-telemetry-pulse 2.4s ease-in-out infinite;
+  }
+}
+
+@keyframes workers-telemetry-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--status-online-fg) 45%, transparent);
+  }
+  50% {
+    opacity: 0.7;
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--status-online-fg) 0%, transparent);
+  }
+}
+
 .workers-pending-chip {
   display: inline-flex;
   align-items: center;
@@ -174,6 +192,19 @@
 }
 
 @media (max-width: 780px) {
+  .workers-telemetry {
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    row-gap: 8px;
+  }
+
+  .workers-telemetry .filter-pills {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    overflow: visible;
+    max-width: 100%;
+  }
+
   .workers-overview-head {
     display: none;
   }

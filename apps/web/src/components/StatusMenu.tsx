@@ -43,6 +43,10 @@ export function StatusMenu({
     if (!open) {
       return;
     }
+    const firstItem = menuRef.current?.querySelector<HTMLElement>(
+      '[role^="menuitem"]:not([disabled])',
+    );
+    firstItem?.focus();
     const onPointerDown = (event: MouseEvent): void => {
       const target = event.target;
       if (
@@ -58,6 +62,32 @@ export function StatusMenu({
       document.removeEventListener("mousedown", onPointerDown);
     };
   }, [open]);
+
+  const onMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (
+      event.key !== "ArrowDown" &&
+      event.key !== "ArrowUp" &&
+      event.key !== "Home" &&
+      event.key !== "End"
+    ) {
+      return;
+    }
+    const items = Array.from(
+      menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])') ?? [],
+    );
+    if (items.length === 0) return;
+    event.preventDefault();
+    const current = items.indexOf(document.activeElement as HTMLElement);
+    const next =
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? items.length - 1
+          : event.key === "ArrowDown"
+            ? (current + 1) % items.length
+            : (current - 1 + items.length) % items.length;
+    items[next]?.focus();
+  };
 
   const openMenu = (): void => {
     const rect = triggerRef.current?.getBoundingClientRect();
@@ -85,6 +115,12 @@ export function StatusMenu({
         aria-controls={open ? menuId : undefined}
         data-active={statuses.size > 0}
         onClick={() => (open ? setOpen(false) : openMenu())}
+        onKeyDown={(event) => {
+          if (!open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+            event.preventDefault();
+            openMenu();
+          }
+        }}
       >
         <SlidersHorizontal size={12} aria-hidden="true" />
         <span>{label}</span>
@@ -99,6 +135,7 @@ export function StatusMenu({
               role="menu"
               aria-label="Filter by status"
               style={{ left: position.left, top: position.top }}
+              onKeyDown={onMenuKeyDown}
             >
               {TASK_STATUSES.map((status) => {
                 const checked = statuses.has(status);

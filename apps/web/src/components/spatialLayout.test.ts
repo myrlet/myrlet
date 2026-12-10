@@ -15,7 +15,6 @@ import {
   NODE_HEIGHT,
   NODE_WIDTH,
   type AtlasView,
-  fitAtlasFrame,
 } from "./workAtlasLayout";
 import {
   MIN_SCALE,
@@ -120,19 +119,13 @@ describe("initialAtlasView readable first frame", () => {
     expect(fitWholeAtlas(1440, 766, tall).scale).toBeGreaterThanOrEqual(MIN_SCALE);
   });
 
-  it("agrees with Fit when the board fits, so Fit never zooms out and crops", () => {
+  it("agrees with Fit when the board fits at the readable floor", () => {
     const view = initialAtlasView(1440, 766, bounds, noAnchors, positions);
     const fit = fitWholeAtlas(1440, 766, bounds);
-    const { zoomToFit } = fitAtlasFrame(1440, 766, bounds, {
-      minScale: MIN_SCALE,
-      maxScale: 1,
-      padX: 48,
-      padTop: 28,
-      padBottom: 170,
-      padLeft: 192,
-    });
-    if (zoomToFit >= 0.5) {
+    if (fit.scale >= 0.75) {
       expect(view.scale).toBeCloseTo(fit.scale, 5);
+    } else {
+      expect(view.scale).toBeCloseTo(0.75, 5);
     }
   });
 });

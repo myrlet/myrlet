@@ -107,6 +107,10 @@
   will-change: transform;
 }
 
+.atlas-world[data-animating="true"] {
+  transition: transform 220ms var(--ease-out);
+}
+
 .atlas-edges {
   position: absolute;
   top: 0;

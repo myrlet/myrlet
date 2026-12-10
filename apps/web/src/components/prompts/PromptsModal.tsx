@@ -24,6 +24,7 @@ import type { TaskSpaceSummary } from "../../model/taskSpaces";
 import { PromptPreview } from "./PromptPreview";
 import { PromptScopeTree } from "./PromptScopeTree";
 import type { PromptSelection, ScopeTarget } from "./PromptScopeTree";
+import { useModalFocus } from "../../state/useModalFocus";
 import "./prompts-modal.css";
 
 export interface PromptsModalProps {
@@ -58,6 +59,12 @@ export function PromptsModal({
   const [selection, setSelectionState] = useState<PromptSelection | null>(null);
   /** Mirrors `selection` for async write handlers, which resolve after a nav. */
   const selectionRef = useRef<PromptSelection | null>(null);
+  /** In-memory unsaved drafts keyed by Prompt ID; never persisted to Web Storage. */
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map());
+  /** Inline guard shown when closing the modal with unsaved drafts. */
+  const [confirmDiscardClose, setConfirmDiscardClose] = useState(false);
+  const keepEditingRef = useRef<HTMLButtonElement | null>(null);
+
   const setSelection = useCallback((next: PromptSelection | null): void => {
     // Re-selecting the current scope is not a new selection: it must not reload the
     // record (and reset an open editor) underneath the operator. Refresh reloads.
@@ -65,6 +72,32 @@ export function PromptsModal({
     selectionRef.current = next;
     setSelectionState(next);
   }, []);
+
+  const setDraftForScope = useCallback((scopeId: string, text: string | null): void => {
+    setDrafts((current) => {
+      if (text === null) {
+        if (!current.has(scopeId)) return current;
+        const next = new Map(current);
+        next.delete(scopeId);
+        return next;
+      }
+      if (current.get(scopeId) === text) return current;
+      const next = new Map(current);
+      next.set(scopeId, text);
+      return next;
+    });
+  }, []);
+
+  const draftsSizeRef = useRef(0);
+  draftsSizeRef.current = drafts.size;
+
+  const requestClose = useCallback((): void => {
+    if (draftsSizeRef.current > 0) {
+      setConfirmDiscardClose(true);
+      return;
+    }
+    onClose();
+  }, [onClose]);
 
   /** Full Prompt text for the selected scope; `null` when the scope is unset. */
   const [record, setRecord] = useState<PromptRecord | null>(null);
@@ -84,6 +117,11 @@ export function PromptsModal({
   } | null>(null);
 
   const closeRef = useRef<HTMLButtonElement | null>(null);
+  const { panelRef, onKeyDown: onDialogKeyDown } = useModalFocus<HTMLElement>({
+    open: true,
+    initialFocusRef: closeRef,
+    fallbackRef: returnFocusRef,
+  });
   /** Incremented on every write so a stale detail read cannot overwrite it. */
   const detailTokenRef = useRef(0);
 
@@ -210,19 +248,23 @@ export function PromptsModal({
   }, [loadDetail, selection]);
 
   useEffect(() => {
-    closeRef.current?.focus();
+    if (confirmDiscardClose) {
+      keepEditingRef.current?.focus();
+    }
+  }, [confirmDiscardClose]);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        onClose();
+        requestClose();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
-      returnFocusRef?.current?.focus();
     };
-  }, [onClose, returnFocusRef]);
+  }, [requestClose]);
 
   const configured = useMemo(() => summaries, [summaries]);
   const summary = selectedId === null ? null : (configured.get(selectedId) ?? null);
@@ -244,6 +286,7 @@ export function PromptsModal({
     if (client === null || target === null) return false;
     const targetId = target.id;
     if (!beginWrite(targetId)) return false;
+    setDraftForScope(targetId, null);
     setActionError(null);
     try {
       const saved = await client.updatePrompt(targetId, { text });
@@ -260,6 +303,7 @@ export function PromptsModal({
         });
         return next;
       });
+      setDraftForScope(targetId, null);
       if (selectionRef.current?.id !== targetId) {
         // The operator moved on; the newer selection owns the visible record.
         return false;
@@ -287,6 +331,7 @@ export function PromptsModal({
     if (client === null || target === null) return false;
     const targetId = target.id;
     if (!beginWrite(targetId)) return false;
+    setDraftForScope(targetId, null);
     setActionError(null);
     try {
       await client.deletePrompt(targetId);
@@ -297,6 +342,7 @@ export function PromptsModal({
         next.delete(targetId);
         return next;
       });
+      setDraftForScope(targetId, null);
       if (selectionRef.current?.id !== targetId) {
         // The operator moved on; the newer selection owns the visible record.
         return false;
@@ -323,15 +369,29 @@ export function PromptsModal({
       className="prompts-backdrop"
       role="presentation"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) requestClose();
       }}
     >
-      <section className="prompts-modal" role="dialog" aria-modal="true" aria-label="Prompts">
+      <section
+        ref={panelRef}
+        className="prompts-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Prompts"
+        tabIndex={-1}
+        onKeyDown={onDialogKeyDown}
+      >
         <header className="prompts-modal-header">
           <div className="prompts-modal-title-group">
             <BookText size={15} strokeWidth={1.75} aria-hidden="true" />
             <h2 className="prompts-modal-title">Prompts</h2>
             <span className="prompts-modal-count tabular">{configured.size}</span>
+            <span
+              className="prompts-modal-order"
+              title="Configured Prompts are delivered together in order (Hub → Space → Worker) in each Task's immutable first-claim Context snapshot; unconfigured scopes are omitted"
+            >
+              Effective order: Hub → Space → Worker
+            </span>
           </div>
           <div className="prompts-modal-actions">
             <button
@@ -348,7 +408,7 @@ export function PromptsModal({
               ref={closeRef}
               type="button"
               className="icon-button"
-              onClick={onClose}
+              onClick={requestClose}
               aria-label="Close Prompts"
               title="Close (Esc)"
             >
@@ -356,6 +416,31 @@ export function PromptsModal({
             </button>
           </div>
         </header>
+
+        {confirmDiscardClose ? (
+          <div className="prompts-confirm" role="alertdialog" aria-label="Unsaved Prompt changes">
+            <p className="prompts-confirm-text">
+              Discard unsaved edits in {drafts.size} {drafts.size === 1 ? "scope" : "scopes"}?
+            </p>
+            <div className="prompts-confirm-actions">
+              <button
+                ref={keepEditingRef}
+                type="button"
+                className="button button-sm"
+                onClick={() => setConfirmDiscardClose(false)}
+              >
+                Keep editing
+              </button>
+              <button
+                type="button"
+                className="button button-sm button-danger"
+                onClick={onClose}
+              >
+                Discard &amp; close
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         <div className="prompts-modal-body">
           <aside className="prompts-sidebar" aria-label="Prompt scopes">
@@ -370,6 +455,7 @@ export function PromptsModal({
                 spaces={spaces}
                 workers={workers}
                 configured={configured}
+                unsavedScopes={drafts}
                 selection={selection}
                 onSelect={setSelection}
               />
@@ -384,6 +470,10 @@ export function PromptsModal({
             error={detailError}
             saving={saving}
             actionError={actionErrorForSelection}
+            unsavedDraft={selectedId === null ? undefined : drafts.get(selectedId)}
+            onDraftChange={(text) => {
+              if (selectedId !== null) setDraftForScope(selectedId, text);
+            }}
             onCopyText={onCopyText}
             onSave={save}
             onDelete={remove}

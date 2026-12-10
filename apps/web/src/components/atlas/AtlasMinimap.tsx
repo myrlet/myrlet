@@ -6,12 +6,12 @@
  * Phones start folded because the first frame shows a single root card.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 
 import { MINIMAP_HEIGHT, MINIMAP_WIDTH, minimapScaleFor, worldPointFromMinimap } from "./atlasViewport";
-import { NODE_HEIGHT, NODE_WIDTH } from "../workAtlasLayout";
+import { NODE_WIDTH, nodeHeightFor } from "../workAtlasLayout";
 import type { AtlasFramingBounds, AtlasLayout, AtlasPosition } from "../workAtlasLayout";
 
 /** Small or phone layouts start folded: the map should not crowd a simple graph. */
@@ -32,19 +32,34 @@ interface AtlasMinimapProps {
 
 export function AtlasMinimap({ nodes, positions, bounds, nodeCount, viewWorld, onPanTo }: AtlasMinimapProps) {
   const [open, setOpen] = useState(() => startsOpen(nodeCount));
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const media = window.matchMedia("(max-width: 720px)");
+    const onChange = (): void => {
+      if (media.matches) {
+        setOpen(false);
+      }
+    };
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
   if (bounds === null) return null;
   const minimapScale = minimapScaleFor(bounds);
   /* Clamped to the map: a stage wider than the framed set would otherwise draw
      a viewport rectangle larger than the map and hide every card under it. */
-  const viewLeft = Math.max(0, (viewWorld.x - bounds.minX) * minimapScale);
-  const viewTop = Math.max(0, (viewWorld.y - bounds.minY) * minimapScale);
-  const viewRight = Math.min(
-    MINIMAP_WIDTH,
-    (viewWorld.x + viewWorld.width - bounds.minX) * minimapScale,
+  const viewLeft = Math.max(0, Math.min(MINIMAP_WIDTH, (viewWorld.x - bounds.minX) * minimapScale));
+  const viewTop = Math.max(0, Math.min(MINIMAP_HEIGHT, (viewWorld.y - bounds.minY) * minimapScale));
+  const viewRight = Math.max(
+    viewLeft,
+    Math.min(MINIMAP_WIDTH, (viewWorld.x + viewWorld.width - bounds.minX) * minimapScale),
   );
-  const viewBottom = Math.min(
-    MINIMAP_HEIGHT,
-    (viewWorld.y + viewWorld.height - bounds.minY) * minimapScale,
+  const viewBottom = Math.max(
+    viewTop,
+    Math.min(MINIMAP_HEIGHT, (viewWorld.y + viewWorld.height - bounds.minY) * minimapScale),
   );
 
   const handleClick = (event: ReactMouseEvent<HTMLButtonElement>): void => {
@@ -90,7 +105,7 @@ export function AtlasMinimap({ nodes, positions, bounds, nodeCount, viewWorld, o
                   left: (position.x - bounds.minX) * minimapScale,
                   top: (position.y - bounds.minY) * minimapScale,
                   width: Math.max(2, NODE_WIDTH * minimapScale),
-                  height: Math.max(2, NODE_HEIGHT * minimapScale),
+                  height: Math.max(2, nodeHeightFor(node.task.status) * minimapScale),
                 }}
               />
             );

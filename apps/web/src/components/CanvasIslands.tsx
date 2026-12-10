@@ -9,6 +9,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
+import type { RefObject } from "react";
 import {
   Cpu,
   KeyRound,
@@ -97,6 +98,7 @@ export interface CenterIslandProps {
   readonly statusCounts: Readonly<Record<TaskStatus, number>>;
   readonly onToggleStatus: (status: TaskStatus) => void;
   readonly onClearStatuses: () => void;
+  readonly archivedCount?: number;
   readonly workerToken: string | null;
   readonly onClearWorker: () => void;
   readonly isolated: boolean;
@@ -112,6 +114,7 @@ export function CenterIsland(props: CenterIslandProps) {
     statusCounts,
     onToggleStatus,
     onClearStatuses,
+    archivedCount = 0,
     workerToken,
     onClearWorker,
     isolated,
@@ -124,16 +127,6 @@ export function CenterIsland(props: CenterIslandProps) {
         <button
           type="button"
           className="perspective-btn"
-          data-active={perspective === "all"}
-          aria-pressed={perspective === "all"}
-          onClick={() => onSelectPerspective("all")}
-          title="Every loaded Task"
-        >
-          <span>All</span>
-        </button>
-        <button
-          type="button"
-          className="perspective-btn"
           data-active={perspective === "active"}
           aria-pressed={perspective === "active"}
           onClick={() => onSelectPerspective("active")}
@@ -141,6 +134,30 @@ export function CenterIsland(props: CenterIslandProps) {
         >
           <span>Active</span>
           <span className="tabular">{formatCount(activeCount)}</span>
+        </button>
+        <button
+          type="button"
+          className="perspective-btn"
+          data-active={perspective === "recent"}
+          aria-pressed={perspective === "recent"}
+          onClick={() => onSelectPerspective("recent")}
+          title="Active and unarchived Tasks (excluding Tasks archived >24h ago)"
+        >
+          <span>Recent</span>
+        </button>
+        <button
+          type="button"
+          className="perspective-btn"
+          data-active={perspective === "all"}
+          aria-pressed={perspective === "all"}
+          onClick={() => onSelectPerspective("all")}
+          title={
+            archivedCount > 0
+              ? `Every loaded Task, including ${formatCount(archivedCount)} archived`
+              : "Every loaded Task"
+          }
+        >
+          <span>All</span>
         </button>
       </div>
 
@@ -199,6 +216,7 @@ export interface RightIslandProps {
   readonly settingsBusy: boolean;
   readonly settingsError: string | null;
   readonly onChangeSecurityTrust: (request: UpdateSecurityTrustRequest) => Promise<void>;
+  readonly settingsTriggerRef?: RefObject<HTMLButtonElement | null>;
 }
 
 export function RightIsland(props: RightIslandProps) {
@@ -214,14 +232,25 @@ export function RightIsland(props: RightIslandProps) {
     settingsBusy,
     settingsError,
     onChangeSecurityTrust,
+    settingsTriggerRef,
   } = props;
   const [menuOpen, setMenuOpen] = useState(false);
   const settingsRef = useRef<HTMLDivElement | null>(null);
+  const localTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const triggerRef = settingsTriggerRef ?? localTriggerRef;
+  const popoverRef = useRef<HTMLDivElement | null>(null);
 
-  useEscapeLayer(menuOpen, () => setMenuOpen(false));
+  useEscapeLayer(menuOpen, () => {
+    setMenuOpen(false);
+    triggerRef.current?.focus();
+  });
 
   useEffect(() => {
     if (!menuOpen) return;
+    const firstItem = popoverRef.current?.querySelector<HTMLElement>(
+      'button:not([disabled]), [role="menuitem"]:not([disabled]), [role="menuitemradio"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled])',
+    );
+    firstItem?.focus();
     const onPointerDown = (event: MouseEvent): void => {
       const target = event.target;
       if (target instanceof Node && settingsRef.current?.contains(target)) return;
@@ -237,6 +266,7 @@ export function RightIsland(props: RightIslandProps) {
     <div className="island island-right" role="region" aria-label="Workers and settings">
       <div className="settings-menu-wrap" ref={settingsRef}>
         <button
+          ref={triggerRef}
           type="button"
           className="icon-button"
           aria-label="Settings and theme"
@@ -249,7 +279,39 @@ export function RightIsland(props: RightIslandProps) {
         </button>
 
         {menuOpen ? (
-          <div className="settings-popover" role="menu" aria-label="Settings">
+          <div
+            ref={popoverRef}
+            className="settings-popover"
+            role="menu"
+            aria-label="Settings"
+            onKeyDown={(event) => {
+              if (
+                event.key !== "ArrowDown" &&
+                event.key !== "ArrowUp" &&
+                event.key !== "Home" &&
+                event.key !== "End"
+              ) {
+                return;
+              }
+              const items = Array.from(
+                popoverRef.current?.querySelectorAll<HTMLElement>(
+                  '[role^="menuitem"]:not([disabled])',
+                ) ?? [],
+              );
+              if (items.length === 0) return;
+              event.preventDefault();
+              const current = items.indexOf(document.activeElement as HTMLElement);
+              const next =
+                event.key === "Home"
+                  ? 0
+                  : event.key === "End"
+                    ? items.length - 1
+                    : event.key === "ArrowDown"
+                      ? (current + 1) % items.length
+                      : (current - 1 + items.length) % items.length;
+              items[next]?.focus();
+            }}
+          >
             <div className="settings-section-label">APPEARANCE</div>
             <div className="theme-segment" role="group" aria-label="Appearance">
               {THEMES.map((option) => {

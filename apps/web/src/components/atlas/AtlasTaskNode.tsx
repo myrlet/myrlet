@@ -58,6 +58,8 @@ interface AtlasTaskNodeProps {
   readonly task: SnapshotTaskSummary;
   readonly x: number;
   readonly y: number;
+  readonly cardWidth?: number;
+  readonly cardHeight?: number;
   readonly selected: boolean;
   readonly hovered: boolean;
   readonly dragging: boolean;
@@ -239,13 +241,14 @@ function RunningProgressBar({
 
 function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const {
-    task, x, y, selected, hovered, dragging, dimmed, filteredOut = false, density, worker,
+    task, x, y, cardWidth, cardHeight: cardHeightProp, selected, hovered, dragging, dimmed, filteredOut = false, density, worker,
     taskContext, onHover, onSelect,
   } = props;
 
   const online = isWorkerOnline(worker);
   const compactArchive = task.status === "finished" || task.status === "cancelled";
-  const cardHeight = nodeHeightFor(task.status);
+  const resolvedWidth = cardWidth ?? NODE_WIDTH;
+  const cardHeight = cardHeightProp ?? nodeHeightFor(task.status);
 
   const progressSignature =
     task.progressSummary === null
@@ -354,7 +357,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
         ? `${title} (${task.id}) — ${cancelAnswer(task.cancelState)}`
         : `${title} (${task.id})`,
     style: {
-      width: NODE_WIDTH,
+      width: resolvedWidth,
       height: cardHeight,
       left: 0,
       top: 0,
@@ -381,13 +384,29 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   if (compactArchive) {
     const isFinished = task.status === "finished";
     const statusWord = isFinished ? "Finished" : "Cancelled";
+    const isArchived = task.archivedAtMs != null && Number.isFinite(task.archivedAtMs);
+    const hasException = task.status === "cancelled" && task.cancelState === "uncertain";
     const subtitleParts = [
-      workerName ? `${statusWord} · ${workerName}` : statusWord,
+      task.spaceId || null,
+      workerName || null,
+      isArchived ? "Archived" : null,
       signal.text,
-    ].filter(Boolean);
+    ].filter((part): part is string => Boolean(part));
+    /* Never render a green completion bar on cancelled Tasks (truthful by design). */
+    const hasMicroSteps =
+      isFinished && task.progressSummary !== null && task.progressSummary.totalSteps > 0;
+    const microPct =
+      hasMicroSteps && task.progressSummary
+        ? Math.min(
+            100,
+            Math.round(
+              (task.progressSummary.resolvedSteps / task.progressSummary.totalSteps) * 100,
+            ),
+          )
+        : null;
 
     return (
-      <div {...commonProps}>
+      <div {...commonProps} data-archived={isArchived ? "true" : undefined}>
         <span
           className="atlas-archive-icon"
           data-status={task.status}
@@ -398,6 +417,11 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
         <div className="atlas-archive-body">
           <div className="atlas-archive-top">
             <div className="atlas-node-title" title={title}>{title}</div>
+            {hasException ? (
+              <span className="atlas-macro-flag" aria-hidden="true">
+                Uncertain
+              </span>
+            ) : null}
             {descendantCount > 0 ? (
               <span
                 className="atlas-node-descendants tabular"
@@ -410,8 +434,27 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
           </div>
           <div className="atlas-archive-meta">
             <span className="atlas-node-signal-text tabular" title={signal.ariaText}>
-              {subtitleParts.join(" · ")}
+              {subtitleParts.map((part, idx) => (
+                <span key={`${idx}-${part}`} className="atlas-meta-token">
+                  {idx > 0 ? " · " : ""}
+                  {part}
+                </span>
+              ))}
             </span>
+          </div>
+          <div className="atlas-micro-row" aria-hidden="true">
+            {microPct !== null ? (
+              <span className="atlas-micro-meter" title={`${task.progressSummary!.resolvedSteps}/${task.progressSummary!.totalSteps} steps`}>
+                <span className="atlas-micro-meter-fill" style={{ width: `${microPct}%` }} />
+              </span>
+            ) : null}
+            {task.executorKind !== null ? (
+              <span className="atlas-micro-harness">
+                <HarnessGlyph kind={task.executorKind} />
+              </span>
+            ) : null}
+            <span className="atlas-micro-updated tabular">{updatedText}</span>
+            <span className="atlas-micro-id mono">{shortId(task.id)}</span>
           </div>
         </div>
         <span className="atlas-node-arrow" aria-hidden="true">
@@ -478,7 +521,9 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
         )}
 
         {filteredOut ? (
-          <span className="atlas-node-related-context">Related</span>
+          <span className="atlas-node-related-context" title="Muted by active filter">
+            Muted
+          </span>
         ) : null}
 
         <span className="atlas-node-relations">
@@ -529,6 +574,22 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
 
       {/* 2 — Title */}
       <div className="atlas-node-title" title={title}>{title}</div>
+
+      {task.status === "held" && task.blockedBy.length > 0 ? (
+        <div className="atlas-micro-detail mono" title={`Blocked by ${task.blockedBy.map((d) => d.taskId).join(", ")}`}>
+          Blocked: {task.blockedBy.slice(0, 2).map((d) => shortId(d.taskId)).join(", ")}
+          {task.blockedBy.length > 2 ? ` +${task.blockedBy.length - 2}` : ""}
+        </div>
+      ) : task.spaceId || task.activityCount > 0 ? (
+        <div className="atlas-micro-detail tabular">
+          {[
+            task.spaceId || null,
+            task.activityCount > 0 ? `${formatCount(task.activityCount)} events` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </div>
+      ) : null}
 
       {showContext && taskContext !== null ? (
         <div
@@ -589,6 +650,9 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
           </span>
         )}
         <span className="atlas-node-footer-right">
+          <span className="atlas-micro-id mono" title={task.id}>
+            {shortId(task.id)}
+          </span>
           {workerOfflineDispatched ? (
             <span
               className="atlas-node-offline-pill"

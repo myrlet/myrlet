@@ -107,6 +107,22 @@
   background: var(--worker-healthy);
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .worker-row-presence[data-state="online"] {
+    animation: worker-presence-pulse 2.4s ease-in-out infinite;
+  }
+}
+
+@keyframes worker-presence-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--worker-healthy) 50%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--worker-healthy) 0%, transparent);
+  }
+}
+
 .worker-row-presence[data-state="pending"] {
   background: var(--worker-warning);
 }

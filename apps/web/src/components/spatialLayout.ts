@@ -354,7 +354,8 @@ export function buildSpatialLayout(
     const contentWidth =
       usedColumns * NODE_WIDTH + Math.max(0, usedColumns - 1) * STANDALONE_GAP_X;
     const minZoneWidth = placeSideBySide ? colWidth[targetCol] : workflowWidth;
-    const zoneWidth = Math.max(contentWidth + GROUP_PADDING * 2, minZoneWidth);
+    /* Reserve extra right gutter room so long dependency arcs stay inside the dashed zone. */
+    const zoneWidth = Math.max(contentWidth + GROUP_PADDING * 2 + 28, minZoneWidth);
     const zoneHeight = STANDALONE_HEADER_HEIGHT + contentHeight + GROUP_PADDING * 1.5;
 
     standaloneZone = {
@@ -388,6 +389,7 @@ export function buildSpatialLayout(
 export function computeSpatialEdges(
   tasks: readonly SnapshotTaskSummary[],
   positions: ReadonlyMap<string, AtlasPosition>,
+  options?: Parameters<typeof computeAtlasEdges>[2],
 ): AtlasEdge[] {
-  return computeAtlasEdges(tasks, positions);
+  return computeAtlasEdges(tasks, positions, options);
 }

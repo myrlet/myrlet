@@ -148,6 +148,7 @@ li.raw-logs.activity-row[data-kind="toolCall"] .activity-toggle {
   border-radius: var(--radius-xs);
 }
 
+.activity-chevron,
 li.raw-logs.activity-row[data-kind="toolCall"] .activity-chevron {
   display: block;
   flex: none;
@@ -155,6 +156,7 @@ li.raw-logs.activity-row[data-kind="toolCall"] .activity-chevron {
   transition: transform 120ms var(--ease-out);
 }
 
+.activity-toggle[aria-expanded="true"] .activity-chevron,
 .raw-logs .activity-toggle[aria-expanded="true"] .activity-chevron {
   transform: rotate(90deg);
 }

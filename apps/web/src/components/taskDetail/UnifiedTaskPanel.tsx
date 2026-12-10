@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { RefObject } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
 import type { HubClient } from "../../api/client";
 import type { ArtifactMetadata, ProgressSummary, TaskRecord, TaskTreeResponse, WorkerRecord } from "../../api/types";
-import { isWorkerOnline } from "../../model/workerPresence";
+import { EXECUTOR_KIND_LABELS, formatRelativeTime, TASK_STATUS_META } from "../../format";
+import { shortId } from "../../model/shortId";
+import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
 import type { ActivityHint } from "../../state/useTaskActivity";
 import { PlanSection } from "./ExecutionPlan";
 import { InlineExecutionDetails } from "./InlineExecutionDetails";
@@ -49,17 +51,34 @@ function StatusContextNote({
   } as const;
 
   const isWarn = task.cancelState === "failed" || task.cancelState === "uncertain";
-  const note = task.cancelState
-    ? cancelLabels[task.cancelState]
-    : online === false && task.claimedWorkerId && task.status === "dispatched"
-      ? "Worker offline · last observed"
-      : task.status === "queued"
-        ? "Waiting for a Worker to claim"
-        : task.status === "held"
-          ? "Waiting for prerequisites"
-          : null;
+  const note =
+    task.status === "cancelled"
+      ? task.cancelState
+        ? cancelLabels[task.cancelState]
+        : "Cancellation answer not recorded"
+      : task.cancelState
+        ? cancelLabels[task.cancelState]
+        : online === false && task.claimedWorkerId && task.status === "dispatched"
+          ? "Worker offline · last observed"
+          : task.status === "draft"
+            ? "Draft · not released for execution"
+            : task.status === "queued"
+              ? "Waiting for a Worker to claim"
+              : task.status === "held"
+                ? "Waiting for prerequisites"
+                : null;
 
-  if (note === null && !(task.status === "cancelled" && task.cancelReason)) {
+  const heldDetail =
+    task.status === "held" && task.blockedBy.length > 0
+      ? `Blocked by ${task.blockedBy
+          .slice(0, 3)
+          .map((dep) => `${shortId(dep.taskId)} (${TASK_STATUS_META[dep.status].label})`)
+          .join(", ")}${task.blockedBy.length > 3 ? ` +${task.blockedBy.length - 3} more` : ""}`
+      : null;
+
+  const isArchived = task.archivedAtMs != null && Number.isFinite(task.archivedAtMs);
+
+  if (note === null && !(task.status === "cancelled" && task.cancelReason) && !isArchived) {
     return null;
   }
 
@@ -70,10 +89,124 @@ function StatusContextNote({
           {note}
         </span>
       ) : null}
+      {heldDetail !== null ? <p className="exec-summary-note">{heldDetail}</p> : null}
+      {task.status === "draft" ? (
+        <p className="exec-summary-note">
+          Release via CLI: <code className="mono">myrlet trigger {task.id}</code>
+        </p>
+      ) : null}
       {task.status === "cancelled" && task.cancelReason ? (
-        <p className="exec-summary-note">{task.cancelReason}</p>
+        <p className="exec-summary-note">Reason: {task.cancelReason}</p>
+      ) : null}
+      {isArchived ? (
+        <p
+          className="exec-summary-note"
+          title={`Archived ${new Date(task.archivedAtMs!).toLocaleString()}`}
+        >
+          Archived {formatRelativeTime(task.archivedAtMs!)} · Hub retains full record; Worker local directory cleans up 72h after archival.
+        </p>
       ) : null}
     </div>
+  );
+}
+
+function workerSatisfiesCapabilities(
+  worker: WorkerRecord,
+  required: readonly string[],
+): boolean {
+  if (!isWorkerOnline(worker) || worker.revoked || worker.approval !== "approved") {
+    return false;
+  }
+  const reported = worker.inventory?.capabilities ?? [];
+  const unknown = new Set(worker.unknownCapabilities);
+  return required.every((cap) => reported.includes(cap) && !unknown.has(cap));
+}
+
+function RoutingFacts({
+  task,
+  workerRecords,
+}: {
+  readonly task: TaskRecord;
+  readonly workerRecords: readonly WorkerRecord[];
+}) {
+  if (task.status === "finished" || task.status === "cancelled") {
+    return null;
+  }
+  const required = task.task.routing.requiredCapabilities ?? [];
+  const preferredWorkerId = task.task.routing.preferredWorkerId ?? null;
+  const preferredRole = task.task.routing.preferredRole ?? null;
+  const preferredExecutor = task.task.routing.preferredExecutorKind ?? null;
+  const preferredModel = task.task.execution.preferredModel ?? null;
+
+  const hasAny =
+    required.length > 0 ||
+    preferredWorkerId !== null ||
+    preferredRole !== null ||
+    preferredExecutor !== null ||
+    preferredModel !== null;
+  if (!hasAny) {
+    return null;
+  }
+
+  const preferredWorker =
+    preferredWorkerId === null
+      ? null
+      : (workerRecords.find((item) => item.workerId === preferredWorkerId) ?? null);
+  const noEligibleOnlineWorker =
+    task.status === "queued" &&
+    required.length > 0 &&
+    workerRecords.length > 0 &&
+    !workerRecords.some((item) => workerSatisfiesCapabilities(item, required));
+
+  return (
+    <section className="detail-section task-routing-facts" aria-label="Routing requirements">
+      <h3 className="detail-section-title">Routing</h3>
+      <dl className="task-routing-list">
+        {required.length > 0 ? (
+          <div className="task-routing-row">
+            <dt>Required capabilities</dt>
+            <dd className="task-routing-caps">
+              {required.map((capability) => (
+                <span key={capability} className="capability-chip">
+                  {capability}
+                </span>
+              ))}
+            </dd>
+          </div>
+        ) : null}
+        {preferredWorkerId !== null ? (
+          <div className="task-routing-row">
+            <dt>Preferred Worker</dt>
+            <dd className="mono">
+              {preferredWorker ? workerLabel(preferredWorker) || preferredWorkerId : preferredWorkerId}
+            </dd>
+          </div>
+        ) : null}
+        {preferredRole !== null ? (
+          <div className="task-routing-row">
+            <dt>Preferred role</dt>
+            <dd>{preferredRole}</dd>
+          </div>
+        ) : null}
+        {preferredExecutor !== null ? (
+          <div className="task-routing-row">
+            <dt>Preferred executor</dt>
+            <dd>{EXECUTOR_KIND_LABELS[preferredExecutor]}</dd>
+          </div>
+        ) : null}
+        {preferredModel !== null ? (
+          <div className="task-routing-row">
+            <dt>Preferred model</dt>
+            <dd className="mono">{preferredModel}</dd>
+          </div>
+        ) : null}
+      </dl>
+      {noEligibleOnlineWorker ? (
+        <p className="task-routing-hint" role="status">
+          No online approved Worker currently reports all required capabilities.
+        </p>
+      ) : null}
+    </section>
   );
 }
 
@@ -192,14 +325,56 @@ export function UnifiedTaskPanel({
     deliverables.outputs.length > 0;
   const deliverablesFirst = isTerminal || hasAnyDeliverable;
 
+  const tabBaseId = useId();
+  const overviewTabId = `${tabBaseId}-tab-overview`;
+  const activityTabId = `${tabBaseId}-tab-activity`;
+  const overviewPanelId = `${tabBaseId}-panel-overview`;
+  const activityPanelId = `${tabBaseId}-panel-activity`;
+  const overviewTabRef = useRef<HTMLButtonElement | null>(null);
+
+  const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.key !== "ArrowRight" &&
+      event.key !== "ArrowLeft" &&
+      event.key !== "Home" &&
+      event.key !== "End"
+    ) {
+      return;
+    }
+    event.preventDefault();
+    const nextTab: "overview" | "activity" =
+      event.key === "Home"
+        ? "overview"
+        : event.key === "End"
+          ? "activity"
+          : activeTab === "overview"
+            ? "activity"
+            : "overview";
+    setActiveTab(nextTab);
+    if (nextTab === "overview") {
+      overviewTabRef.current?.focus();
+    } else {
+      detailsTriggerRef?.current?.focus();
+    }
+  };
+
   return (
     <div className="unified-task-panel" data-task-status={task.status}>
-      <div className="task-detail-tabs" role="tablist" aria-label="Task detail sections">
+      <div
+        className="task-detail-tabs"
+        role="tablist"
+        aria-label="Task detail sections"
+        onKeyDown={handleTabKeyDown}
+      >
         <button
+          ref={overviewTabRef}
+          id={overviewTabId}
           type="button"
           role="tab"
           className="task-detail-tab"
           aria-selected={activeTab === "overview"}
+          aria-controls={overviewPanelId}
+          tabIndex={activeTab === "overview" ? 0 : -1}
           data-active={activeTab === "overview" ? "true" : undefined}
           onClick={() => setActiveTab("overview")}
         >
@@ -207,10 +382,13 @@ export function UnifiedTaskPanel({
         </button>
         <button
           ref={detailsTriggerRef}
+          id={activityTabId}
           type="button"
           role="tab"
           className="task-detail-tab"
           aria-selected={activeTab === "activity"}
+          aria-controls={activityPanelId}
+          tabIndex={activeTab === "activity" ? 0 : -1}
           data-active={activeTab === "activity" ? "true" : undefined}
           onClick={() => setActiveTab("activity")}
         >
@@ -223,8 +401,14 @@ export function UnifiedTaskPanel({
       </div>
 
       {activeTab === "overview" ? (
-        <>
+        <div
+          id={overviewPanelId}
+          role="tabpanel"
+          aria-labelledby={overviewTabId}
+          className="task-detail-tabpanel"
+        >
           <StatusContextNote task={task} online={online} />
+          <RoutingFacts task={task} workerRecords={workerRecords} />
 
           {deliverablesFirst ? deliverablesSection : planSection}
           {deliverablesFirst ? planSection : deliverablesSection}
@@ -248,18 +432,25 @@ export function UnifiedTaskPanel({
             taskLabels={taskLabels}
             onSelectTask={onSelectTask}
           />
-        </>
+        </div>
       ) : (
-        <InlineExecutionDetails
-          task={task}
-          clientRef={effectiveClientRef}
-          activityHint={activityHint}
-          expanded={activeTab === "activity"}
-          onToggleExpanded={() => setActiveTab("overview")}
-          standalone
-          onOpenReport={handleOpenReport}
-          onCopyText={onCopyText}
-        />
+        <div
+          id={activityPanelId}
+          role="tabpanel"
+          aria-labelledby={activityTabId}
+          className="task-detail-tabpanel"
+        >
+          <InlineExecutionDetails
+            task={task}
+            clientRef={effectiveClientRef}
+            activityHint={activityHint}
+            expanded={activeTab === "activity"}
+            onToggleExpanded={() => setActiveTab("overview")}
+            standalone
+            onOpenReport={handleOpenReport}
+            onCopyText={onCopyText}
+          />
+        </div>
       )}
     </div>
   );

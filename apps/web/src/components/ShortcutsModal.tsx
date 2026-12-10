@@ -6,6 +6,7 @@
  */
 
 import { useId, useRef } from "react";
+import type { RefObject } from "react";
 import { X } from "lucide-react";
 
 import { useEscapeLayer } from "../state/useEscapeLayer";
@@ -16,7 +17,6 @@ const SHORTCUTS: readonly { readonly keys: string; readonly label: string }[] = 
   { keys: "F", label: "Fit the Canvas to the current view" },
   { keys: "Shift+F", label: "Center the selected Task on the Canvas" },
   { keys: "0", label: "Reset Canvas zoom to 100%" },
-  { keys: "I", label: "Show or hide the Inspector" },
   { keys: "↑ / ↓", label: "Move selection in the Task finder" },
   { keys: "Shift+Enter", label: "Open Task detail directly from the finder" },
   { keys: "Esc", label: "Close the active overlay, or clear the selection" },
@@ -26,9 +26,10 @@ const SHORTCUTS: readonly { readonly keys: string; readonly label: string }[] = 
 export interface ShortcutsModalProps {
   readonly open: boolean;
   readonly onClose: () => void;
+  readonly returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
-export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
+export function ShortcutsModal({ open, onClose, returnFocusRef }: ShortcutsModalProps) {
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement | null>(null);
   /* One shared modal contract: focus enters the sheet, Tab stays inside it,
@@ -36,6 +37,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
   const { panelRef, onKeyDown } = useModalFocus<HTMLDivElement>({
     open,
     initialFocusRef: closeRef,
+    fallbackRef: returnFocusRef,
   });
   useEscapeLayer(open, onClose);
 

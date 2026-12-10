@@ -33,6 +33,10 @@ export interface PromptPreviewProps {
   readonly saving: boolean;
   /** Inline error from the last save/delete attempt. */
   readonly actionError: string | null;
+  /** In-memory unsaved draft for this scope, if any. */
+  readonly unsavedDraft?: string;
+  /** Report draft changes (`null` clears the in-memory draft). */
+  readonly onDraftChange?: (text: string | null) => void;
   readonly onCopyText: (label: string, text: string) => void;
   readonly onSave: (text: string) => Promise<boolean>;
   readonly onDelete: () => Promise<boolean>;
@@ -93,33 +97,49 @@ export function PromptPreview(props: PromptPreviewProps) {
     error,
     saving,
     actionError,
+    unsavedDraft,
+    onDraftChange,
     onCopyText,
     onSave,
     onDelete,
     onDismissActionError,
   } = props;
 
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState("");
+  const [editing, setEditing] = useState(unsavedDraft !== undefined);
+  const [draft, setDraft] = useState(unsavedDraft ?? "");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
-    setEditing(false);
     setConfirmDelete(false);
+    if (unsavedDraft !== undefined) {
+      setDraft(unsavedDraft);
+      setEditing(true);
+    } else {
+      setEditing(false);
+    }
+    // Only re-initialize when switching scopes; live draft edits update `unsavedDraft`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selection?.id]);
 
   useEffect(() => {
-    if (!editing) {
+    if (!editing && unsavedDraft === undefined) {
       setDraft(record?.text ?? "");
     }
-  }, [record?.text, editing]);
+  }, [record?.text, editing, unsavedDraft]);
 
   useEffect(() => {
     if (editing) {
       editorRef.current?.focus();
     }
   }, [editing]);
+
+  useEffect(() => {
+    if (confirmDelete) {
+      cancelDeleteRef.current?.focus();
+    }
+  }, [confirmDelete]);
 
   const draftBytes = useMemo(() => utf8ByteLength(draft), [draft]);
   const localError = editing ? validatePromptText(draft) : null;
@@ -139,7 +159,7 @@ export function PromptPreview(props: PromptPreviewProps) {
 
   const beginEdit = (): void => {
     if (saving) return;
-    setDraft(record?.text ?? "");
+    setDraft(unsavedDraft ?? record?.text ?? "");
     onDismissActionError();
     setConfirmDelete(false);
     setEditing(true);
@@ -147,7 +167,15 @@ export function PromptPreview(props: PromptPreviewProps) {
 
   const cancelEdit = (): void => {
     setEditing(false);
+    setDraft(record?.text ?? "");
+    onDraftChange?.(null);
     onDismissActionError();
+  };
+
+  const handleDraftChange = (nextText: string): void => {
+    setDraft(nextText);
+    const savedText = record?.text ?? "";
+    onDraftChange?.(nextText === savedText ? null : nextText);
   };
 
   const save = async (): Promise<void> => {
@@ -260,7 +288,7 @@ export function PromptPreview(props: PromptPreviewProps) {
             value={draft}
             spellCheck={false}
             aria-describedby="prompts-editor-size"
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => handleDraftChange(event.target.value)}
           />
           <div className="prompts-editor-foot">
             <span
@@ -302,6 +330,7 @@ export function PromptPreview(props: PromptPreviewProps) {
           </p>
           <div className="prompts-confirm-actions">
             <button
+              ref={cancelDeleteRef}
               type="button"
               className="button button-sm"
               onClick={() => setConfirmDelete(false)}

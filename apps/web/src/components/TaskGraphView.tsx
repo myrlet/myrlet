@@ -22,9 +22,19 @@ import {
   ZOOM_FACTOR,
   centerOnWorldPoint,
   densityFor,
+  resolveAtlasLod,
   standaloneColumnsFor,
   visibleWorldRect,
 } from "./atlas/atlasViewport";
+import type { AtlasLod } from "./atlas/atlasViewport";
+import {
+  atlasAxisScales,
+  atlasCardMetricsFor,
+  projectPositions,
+  projectSpatialFrames,
+  projectedCardHeight,
+} from "./atlas/atlasProjection";
+import { computeSpatialEdges } from "./spatialLayout";
 import { useAtlasFocus } from "./atlas/useAtlasFocus";
 import { revealTaskInView } from "./atlas/atlasViewport";
 import { useAtlasOffsets } from "./atlas/useAtlasOffsets";
@@ -186,6 +196,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     setView,
     viewport,
     zoomPercent,
+    animating,
     fit,
     focusSelected,
     resetZoom,
@@ -229,9 +240,48 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     setStandaloneColumns(standaloneColumnsFor(layoutTasks.length, width));
   }, [layoutTasks.length, scopeKey, viewport.width]);
 
+  const [lod, setLod] = useState<AtlasLod>(() => resolveAtlasLod(view.scale, "standard"));
+  useEffect(() => {
+    setLod((current) => {
+      const next = resolveAtlasLod(view.scale, current);
+      return next === current ? current : next;
+    });
+  }, [view.scale]);
+
+  const cardMetrics = useMemo(() => atlasCardMetricsFor(view.scale), [view.scale]);
+  const axisScales = useMemo(() => atlasAxisScales(view.scale), [view.scale]);
+  const projectedPositions = useMemo(
+    () => projectPositions(positions, axisScales),
+    [positions, axisScales],
+  );
+  const projectedFrames = useMemo(
+    () =>
+      projectSpatialFrames(
+        spatial.groups,
+        spatial.standalone,
+        spatial.standaloneZone,
+        projectedPositions,
+        cardMetrics,
+      ),
+    [spatial, projectedPositions, cardMetrics],
+  );
+  const projectedEdges = useMemo(
+    () =>
+      computeSpatialEdges(
+        spatial.nodes.map((node) => node.task),
+        projectedPositions,
+        {
+          cardWidth: cardMetrics.width,
+          heightFor: (status) => projectedCardHeight(status, cardMetrics),
+        },
+      ),
+    [spatial.nodes, projectedPositions, cardMetrics],
+  );
+
   const pointer = useAtlasPointer({
     stageRef,
     view,
+    axisScales,
     setView,
     basePositions: spatial.nodes.reduce(
       (map, node) => map.set(node.task.id, { x: node.x, y: node.y }),
@@ -452,18 +502,19 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     <div className="atlas-board">
       <AtlasCanvas
         stageRef={stageRef}
-        frame={{ view, panning: pointer.panning }}
+        frame={{ view, panning: pointer.panning, animating, lod }}
         model={{
           layout: {
             nodes: spatial.nodes,
-            width: spatial.width,
-            height: spatial.height,
+            width: projectedFrames.width,
+            height: projectedFrames.height,
           },
-          positions,
-          edges,
+          positions: projectedPositions,
+          edges: projectedEdges,
           workerById,
           taskContextById,
           density,
+          cardMetrics,
           filteredOutIds,
         }}
         focus={{
@@ -491,8 +542,8 @@ export function TaskGraphView(props: TaskGraphViewProps) {
         }
         overlays={
           <AtlasGroupFrames
-            groups={spatial.groups}
-            standaloneZone={spatial.standaloneZone}
+            groups={projectedFrames.groups}
+            standaloneZone={projectedFrames.standaloneZone}
             onToggleCollapse={toggleGroup}
           />
         }

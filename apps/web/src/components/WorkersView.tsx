@@ -22,6 +22,7 @@ import type {
 } from "../api/types";
 import { WorkerRow } from "./workers/WorkerCard";
 import { WorkerDetailCanvas } from "./workers/WorkerSummary";
+import type { FetchWorkerMetricsHistory } from "./workers/useWorkerMetricsHistory";
 import {
   WORKER_FILTERS,
   sortWorkers,
@@ -53,6 +54,7 @@ export interface WorkersViewProps {
     request: WorkerUpdateRequest,
   ) => Promise<WorkerUpdateResponse>;
   readonly onFetchWorkerDetail: (workerId: string) => Promise<WorkerDetail>;
+  readonly onFetchWorkerMetricsHistory?: FetchWorkerMetricsHistory;
   readonly onSelectTask: (taskId: string) => void;
   /** Narrow the workspace to one Worker's Tasks and close the overlay. */
   readonly onFocusWorker?: (workerId: string) => void;
@@ -74,6 +76,7 @@ export function WorkersView(props: WorkersViewProps) {
     onRevokeWorker,
     onUpdateWorker,
     onFetchWorkerDetail,
+    onFetchWorkerMetricsHistory,
     onFocusWorker,
     focusWorkerId = null,
     onSelectTask,
@@ -198,7 +201,8 @@ export function WorkersView(props: WorkersViewProps) {
         {offlineWorkers.length === 0 ? null : (
           <span className="workers-telemetry-pill" data-offline="true">
             <span className="tabular">
-              {offlineWorkers.length} offline · last reported {offlineSlots.total}
+              {offlineWorkers.length} offline · {offlineSlots.total}{" "}
+              {offlineSlots.total === 1 ? "slot" : "slots"} last reported
             </span>
           </span>
         )}
@@ -327,6 +331,7 @@ export function WorkersView(props: WorkersViewProps) {
                 onRevokeWorker={onRevokeWorker}
                 onUpdateWorker={onUpdateWorker}
                 onFetchWorkerDetail={onFetchWorkerDetail}
+                onFetchWorkerMetricsHistory={onFetchWorkerMetricsHistory}
                 onSelectTask={onSelectTask}
                 onFocusWorker={onFocusWorker}
                 onOpenPairing={onOpenPairing}

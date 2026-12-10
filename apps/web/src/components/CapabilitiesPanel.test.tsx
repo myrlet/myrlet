@@ -2,7 +2,7 @@
 
 import "@testing-library/jest-dom/vitest";
 
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { CapabilitiesState } from "../state/useCapabilities";
@@ -53,5 +53,22 @@ describe("CapabilitiesPanel authorization", () => {
     expect(screen.queryByRole("form", { name: "Add a capability" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove capability xcode" })).toBeNull();
     expect(screen.getByRole("status").textContent).toContain("Admin authority");
+  });
+
+  it("requires inline confirmation before removing a capability (I7)", () => {
+    const caps = state();
+    render(
+      <CapabilitiesPanel
+        open
+        onClose={vi.fn()}
+        capabilities={caps}
+        canManage
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove capability xcode" }));
+    expect(caps.remove).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm remove capability xcode" }));
+    expect(caps.remove).toHaveBeenCalledWith("xcode");
   });
 });

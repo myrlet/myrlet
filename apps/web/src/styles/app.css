@@ -38,6 +38,7 @@
 @import "./workers.css";
 @import "./workers-drawer.css";
 @import "./worker-card.css";
+@import "./worker-metrics.css";
 @import "./modals.css";
 @import "./result-reader.css";
 @import "./toasts.css";

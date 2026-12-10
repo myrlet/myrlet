@@ -81,8 +81,11 @@ export function WorkerFacts({
                       Process
                     </span>
                   ) : (
-                    <span className="worker-section-note mono">
-                      {models.length === 0 ? "Harness default model" : models.join(", ")}
+                    <span
+                      className="worker-section-note mono"
+                      title="Advisory models reported by this Worker for this Harness"
+                    >
+                      {models.length === 0 ? "Model: Harness default" : `Models: ${models.join(", ")}`}
                     </span>
                   )}
                 </li>

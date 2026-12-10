@@ -90,6 +90,7 @@ export function AtlasToolbar({
             type="button"
             className="atlas-zoom-btn"
             aria-label="Zoom out"
+            title="Zoom out (−)"
             onClick={zoomOut}
           >
             −
@@ -107,6 +108,7 @@ export function AtlasToolbar({
             type="button"
             className="atlas-zoom-btn"
             aria-label="Zoom in"
+            title="Zoom in (+)"
             onClick={zoomIn}
           >
             +
@@ -117,8 +119,8 @@ export function AtlasToolbar({
           type="button"
           className="atlas-floating-btn"
           data-icon-only="true"
-          aria-label="Fit canvas"
-          title="Fit canvas (F)"
+          aria-label="Fit view"
+          title="Fit view (F)"
           onClick={onFit}
         >
           <Scan size={14} strokeWidth={1.75} aria-hidden="true" />

@@ -113,7 +113,7 @@ describe("Atlas Task card information allocation", () => {
     const unselected = renderCard(task, false);
     const unselectedNode = unselected.container.querySelector<HTMLElement>(".atlas-node");
     const facts = visibleFacts(unselected.container);
-    expect(facts).toEqual(["Finished", "Stable card", "Finished · 2m 5s"]);
+    expect(facts).toEqual(["Finished", "Stable card", "general · 2m 5s"]);
     expect(unselectedNode?.style.width).toBe("264px");
     expect(unselectedNode?.style.height).toBe("66px");
     unselected.unmount();
@@ -158,7 +158,7 @@ describe("Atlas Task card information allocation", () => {
     expect(visibleFacts(view.container)).toEqual([
       "Finished",
       "Long running",
-      "Finished · 3/5 steps · 3m 5s",
+      "general · 3/5 steps · 3m 5s",
     ]);
     // No Result excerpt or StepSegments leak back onto the card.
     expect(view.container.querySelector(".atlas-node-document")).toBeNull();
@@ -218,7 +218,7 @@ describe("Atlas Task card information allocation", () => {
     expect(visibleFacts(noRecord.container)).toEqual([
       "Cancelled",
       "Cancelled later",
-      "Cancelled",
+      "general",
     ]);
     expect(textOf(noRecord.container, ".atlas-node-signal-text")).not.toMatch(/\d/);
     noRecord.unmount();
@@ -232,8 +232,53 @@ describe("Atlas Task card information allocation", () => {
     });
     const withRecord = renderCard(finished);
     expect(textOf(withRecord.container, ".atlas-node-signal-text")).toBe(
-      `Finished · ${formatDuration(CREATED_MS, CREATED_MS + 305_000)}`,
+      `general · ${formatDuration(CREATED_MS, CREATED_MS + 305_000)}`,
     );
     expect(textOf(withRecord.container, ".atlas-node-signal-text")).toContain("5m 5s");
+  });
+
+  it("exposes truthful Micro-tier Snapshot facts without fabricating missing progress bars", () => {
+    const withSteps = makeSnapshot("task-micro-steps", {
+      title: "Micro with steps",
+      status: "finished",
+      executorKind: "codex",
+      progressSummary: { resolvedSteps: 4, totalSteps: 5, percentage: 80 },
+    });
+    const view1 = renderCard(withSteps);
+    expect(view1.container.querySelector(".atlas-micro-meter")).not.toBeNull();
+    expect(view1.container.querySelector(".atlas-micro-id")?.textContent).toBeTruthy();
+    expect(view1.container.querySelector(".atlas-micro-harness")).not.toBeNull();
+    view1.unmount();
+
+    const withoutSteps = makeSnapshot("task-micro-no-steps", {
+      title: "Micro without steps",
+      status: "finished",
+      executorKind: null,
+      progressSummary: null,
+    });
+    const view2 = renderCard(withoutSteps);
+    expect(view2.container.querySelector(".atlas-micro-meter")).toBeNull();
+    expect(view2.container.querySelector(".atlas-micro-harness")).toBeNull();
+    expect(view2.container.querySelector(".atlas-micro-id")?.textContent).toBeTruthy();
+    view2.unmount();
+
+    const heldBlocked = makeSnapshot("task-micro-held", {
+      title: "Held waiting on dep",
+      status: "held",
+      blockedBy: [{ taskId: "dep-alpha-001", status: "dispatched" }],
+    });
+    const view3 = renderCard(heldBlocked);
+    expect(view3.container.querySelector(".atlas-micro-detail")?.textContent).toContain("Blocked:");
+    view3.unmount();
+
+    const cancelledWithSteps = makeSnapshot("task-micro-cancelled", {
+      title: "Cancelled after 6/6 steps",
+      status: "cancelled",
+      cancelState: "uncertain",
+      progressSummary: { resolvedSteps: 6, totalSteps: 6, percentage: 100 },
+    });
+    const view4 = renderCard(cancelledWithSteps);
+    expect(view4.container.querySelector(".atlas-micro-meter")).toBeNull();
+    expect(view4.container.querySelector(".atlas-macro-flag")?.textContent).toBe("Uncertain");
   });
 });

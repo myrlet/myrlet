@@ -33,6 +33,8 @@ export interface PromptScopeTreeProps {
   readonly workers: readonly WorkerRecord[];
   /** Configured Prompts by Prompt ID; a missing key means the scope is unset. */
   readonly configured: ReadonlyMap<string, PromptSummary>;
+  /** Scopes with in-memory unsaved edits. */
+  readonly unsavedScopes?: ReadonlyMap<string, string>;
   readonly selection: PromptSelection | null;
   readonly onSelect: (target: ScopeTarget) => void;
 }
@@ -40,6 +42,7 @@ export interface PromptScopeTreeProps {
 interface ScopeRowProps {
   readonly target: ScopeTarget;
   readonly summary: PromptSummary | null;
+  readonly unsaved: boolean;
   readonly selection: PromptSelection | null;
   readonly onSelect: (target: ScopeTarget) => void;
 }
@@ -50,17 +53,18 @@ const SCOPE_ICONS = {
   worker: Server,
 } as const;
 
-function ScopeRow({ target, summary, selection, onSelect }: ScopeRowProps) {
+function ScopeRow({ target, summary, unsaved, selection, onSelect }: ScopeRowProps) {
   const configured = summary !== null;
   const active = selection?.id === target.id;
   const Icon = SCOPE_ICONS[target.kind];
-  const status = !configured
+  const baseStatus = !configured
     ? "Not set"
     : summary.isDefault
       ? "Configured · Myrlet default"
       : target.kind === "hub"
         ? "Configured · Customized"
         : "Configured";
+  const status = unsaved ? `${baseStatus} · Unsaved` : baseStatus;
 
   return (
     <button
@@ -88,6 +92,7 @@ export function PromptScopeTree({
   spaces,
   workers,
   configured,
+  unsavedScopes,
   selection,
   onSelect,
 }: PromptScopeTreeProps) {
@@ -105,6 +110,7 @@ export function PromptScopeTree({
             <ScopeRow
               target={hub}
               summary={configured.get(hub.id) ?? null}
+              unsaved={unsavedScopes?.has(hub.id) ?? false}
               selection={selection}
               onSelect={onSelect}
             />
@@ -133,6 +139,7 @@ export function PromptScopeTree({
                   <ScopeRow
                     target={target}
                     summary={configured.get(target.id) ?? null}
+                    unsaved={unsavedScopes?.has(target.id) ?? false}
                     selection={selection}
                     onSelect={onSelect}
                   />
@@ -164,6 +171,7 @@ export function PromptScopeTree({
                   <ScopeRow
                     target={target}
                     summary={configured.get(target.id) ?? null}
+                    unsaved={unsavedScopes?.has(target.id) ?? false}
                     selection={selection}
                     onSelect={onSelect}
                   />

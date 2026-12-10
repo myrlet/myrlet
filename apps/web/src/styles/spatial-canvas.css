@@ -672,6 +672,24 @@
 .atlas-group-segment[data-tone="finished"] { background: var(--status-finished-fg); }
 .atlas-group-segment[data-tone="cancelled"] { background: var(--status-cancelled-fg); }
 
+.atlas-group-segment[data-status="dispatched"] {
+  animation: group-pulse 2.4s ease-in-out infinite;
+}
+
+@keyframes group-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+.atlas-edge[data-live="true"] {
+  stroke-dasharray: 7 5;
+  animation: edge-flow 1.6s linear infinite;
+}
+
+@keyframes edge-flow {
+  to { stroke-dashoffset: -24; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .atlas-edge[data-live="true"],
   .atlas-group-segment[data-status="dispatched"] {

@@ -37,6 +37,8 @@ import { WorkerStatusBadge } from "../StatusBadge";
 import { HarnessGlyph, harnessName } from "./WorkerInventory";
 import { WorkerEditForm } from "./WorkerEditForm";
 import { WorkerFacts } from "./WorkerFacts";
+import { WorkerMetricsSection } from "./WorkerMetricsSection";
+import type { FetchWorkerMetricsHistory } from "./useWorkerMetricsHistory";
 import { useWorkerActions } from "./useWorkerActions";
 import { useWorkerDetail } from "./useWorkerDetail";
 
@@ -59,6 +61,7 @@ export interface WorkerDetailCanvasProps {
     request: WorkerUpdateRequest,
   ) => Promise<WorkerUpdateResponse>;
   readonly onFetchWorkerDetail: (workerId: string) => Promise<WorkerDetail>;
+  readonly onFetchWorkerMetricsHistory?: FetchWorkerMetricsHistory;
   readonly onSelectTask: (taskId: string) => void;
   readonly onFocusWorker?: (workerId: string) => void;
   readonly onOpenPairing: () => void;
@@ -76,6 +79,7 @@ export function WorkerDetailCanvas({
   onRevokeWorker,
   onUpdateWorker,
   onFetchWorkerDetail,
+  onFetchWorkerMetricsHistory,
   onSelectTask,
   onFocusWorker,
   onOpenPairing,
@@ -445,6 +449,13 @@ export function WorkerDetailCanvas({
             </div>
           )}
         </section>
+
+        {/* B2. Resources & Trend (#232) */}
+        <WorkerMetricsSection
+          worker={worker}
+          online={online}
+          onFetchMetricsHistory={onFetchWorkerMetricsHistory}
+        />
 
         {/* C. Active Executions (+ Claimable Queue) */}
         <section className="worker-drawer-section" aria-label="Active executions">

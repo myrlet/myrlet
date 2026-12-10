@@ -31,6 +31,7 @@ type WorkersSurfaceProps = Pick<
   | "onRevokeWorker"
   | "onUpdateWorker"
   | "onFetchWorkerDetail"
+  | "onFetchWorkerMetricsHistory"
   | "onSelectTask"
   | "onFocusWorker"
   | "focusWorkerId"
@@ -65,6 +66,7 @@ export function WorkersDrawer(props: WorkersDrawerProps) {
     onRevokeWorker,
     onUpdateWorker,
     onFetchWorkerDetail,
+    onFetchWorkerMetricsHistory,
     onSelectTask,
     onFocusWorker,
     focusWorkerId,
@@ -108,6 +110,7 @@ export function WorkersDrawer(props: WorkersDrawerProps) {
           onRevokeWorker={onRevokeWorker}
           onUpdateWorker={onUpdateWorker}
           onFetchWorkerDetail={onFetchWorkerDetail}
+          onFetchWorkerMetricsHistory={onFetchWorkerMetricsHistory}
           onSelectTask={onSelectTask}
           onFocusWorker={onFocusWorker}
           focusWorkerId={focusWorkerId}

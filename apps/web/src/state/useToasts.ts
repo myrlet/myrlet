@@ -3,36 +3,121 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ToastItem } from "../components/ToastStack";
 
 const TOAST_TIMEOUT_MS = 3_800;
+const ERROR_TOAST_TIMEOUT_MS = 10_000;
+const TOAST_EXIT_MS = 110;
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+interface ToastTimerEntry {
+  timer: number | null;
+  remainingMs: number;
+  startedAtMs: number;
+}
 
 export function useToasts() {
   const [toasts, setToasts] = useState<readonly ToastItem[]>([]);
   const toastIdRef = useRef(0);
-  const toastTimersRef = useRef<number[]>([]);
+  const timersRef = useRef<Map<string, ToastTimerEntry>>(new Map());
 
-  const dismissToast = useCallback((id: string) => {
-    setToasts((current) => current.filter((toast) => toast.id !== id));
+  const clearEntry = useCallback((id: string) => {
+    const entry = timersRef.current.get(id);
+    if (entry?.timer != null) {
+      window.clearTimeout(entry.timer);
+    }
+    timersRef.current.delete(id);
   }, []);
 
-  const notify = useCallback((message: string, tone: "neutral" | "error" = "neutral") => {
-    toastIdRef.current += 1;
-    const id = `toast-${toastIdRef.current}`;
-    setToasts((current) => [...current, { id, message, tone }]);
-    const timer = window.setTimeout(() => {
+  const removeToast = useCallback(
+    (id: string) => {
+      clearEntry(id);
       setToasts((current) => current.filter((toast) => toast.id !== id));
-      toastTimersRef.current = toastTimersRef.current.filter((handle) => handle !== timer);
-    }, TOAST_TIMEOUT_MS);
-    toastTimersRef.current.push(timer);
+    },
+    [clearEntry],
+  );
+
+  const dismissToast = useCallback(
+    (id: string) => {
+      clearEntry(id);
+      if (prefersReducedMotion()) {
+        setToasts((current) => current.filter((toast) => toast.id !== id));
+        return;
+      }
+      setToasts((current) =>
+        current.map((toast) => (toast.id === id ? { ...toast, leaving: true } : toast)),
+      );
+      const timer = window.setTimeout(() => removeToast(id), TOAST_EXIT_MS);
+      timersRef.current.set(id, {
+        timer,
+        remainingMs: 0,
+        startedAtMs: Date.now(),
+      });
+    },
+    [clearEntry, removeToast],
+  );
+
+  const schedule = useCallback(
+    (id: string, delayMs: number) => {
+      const existing = timersRef.current.get(id);
+      if (existing?.timer != null) {
+        window.clearTimeout(existing.timer);
+      }
+      const timer = window.setTimeout(() => {
+        dismissToast(id);
+      }, Math.max(0, delayMs));
+      timersRef.current.set(id, {
+        timer,
+        remainingMs: Math.max(0, delayMs),
+        startedAtMs: Date.now(),
+      });
+    },
+    [dismissToast],
+  );
+
+  const pauseToast = useCallback((id: string) => {
+    const entry = timersRef.current.get(id);
+    if (!entry || entry.timer === null) return;
+    window.clearTimeout(entry.timer);
+    const elapsed = Date.now() - entry.startedAtMs;
+    entry.timer = null;
+    entry.remainingMs = Math.max(400, entry.remainingMs - elapsed);
   }, []);
+
+  const resumeToast = useCallback(
+    (id: string) => {
+      const entry = timersRef.current.get(id);
+      if (!entry || entry.timer !== null) return;
+      schedule(id, entry.remainingMs);
+    },
+    [schedule],
+  );
+
+  const notify = useCallback(
+    (message: string, tone: "neutral" | "error" = "neutral") => {
+      toastIdRef.current += 1;
+      const id = `toast-${toastIdRef.current}`;
+      setToasts((current) => [...current, { id, message, tone }]);
+      schedule(id, tone === "error" ? ERROR_TOAST_TIMEOUT_MS : TOAST_TIMEOUT_MS);
+    },
+    [schedule],
+  );
 
   useEffect(
     () => () => {
-      for (const timer of toastTimersRef.current) {
-        window.clearTimeout(timer);
+      for (const entry of timersRef.current.values()) {
+        if (entry.timer !== null) {
+          window.clearTimeout(entry.timer);
+        }
       }
-      toastTimersRef.current = [];
+      timersRef.current.clear();
     },
     [],
   );
 
-  return { toasts, dismissToast, notify };
+  return { toasts, dismissToast, pauseToast, resumeToast, notify };
 }

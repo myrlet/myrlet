@@ -4,7 +4,8 @@
  * and smoothly flies the Canvas camera to focus that Task's card.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
+import type { RefObject } from "react";
 import { ArrowUpRight, ChevronRight, ChevronsUpDown, Search, X } from "lucide-react";
 
 import type { WorkerRecord } from "../../api/types";
@@ -13,6 +14,7 @@ import { shortId } from "../../model/shortId";
 import type { TreeRow } from "../../model/taskTree";
 import { workerLabel } from "../../model/workerPresence";
 import { useEscapeLayer } from "../../state/useEscapeLayer";
+import { useModalFocus } from "../../state/useModalFocus";
 import { TaskStatusBadge } from "../StatusBadge";
 import { HarnessGlyph } from "../workers/WorkerInventory";
 
@@ -31,6 +33,7 @@ export interface TaskListPanelProps {
   readonly onToggleExpandAll: () => void;
   readonly onClearFilters: () => void;
   readonly onClose: () => void;
+  readonly returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
 export function TaskListPanel({
@@ -48,10 +51,17 @@ export function TaskListPanel({
   onToggleExpandAll,
   onClearFilters,
   onClose,
+  returnFocusRef,
 }: TaskListPanelProps) {
+  const treeId = useId();
   const [query, setQuery] = useState("");
   const [focusedTaskId, setFocusedTaskId] = useState<string | null>(selectedTaskId);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const { panelRef, onKeyDown: onPanelKeyDown } = useModalFocus<HTMLElement>({
+    open: true,
+    initialFocusRef: searchInputRef,
+    fallbackRef: returnFocusRef,
+  });
   const workerById = useMemo(() => {
     const map = new Map<string, WorkerRecord>();
     for (const worker of workers) map.set(worker.workerId, worker);
@@ -75,9 +85,41 @@ export function TaskListPanel({
     });
   }, [rows, trimmed, workerById]);
 
-  useEffect(() => {
-    searchInputRef.current?.focus();
-  }, []);
+  const activeTaskId =
+    visibleRows.find((row) => row.id === (focusedTaskId ?? selectedTaskId))?.id ??
+    visibleRows[0]?.id ??
+    null;
+  const activeDescendantId = activeTaskId ? `${treeId}-row-${activeTaskId}` : undefined;
+
+  const moveActive = (delta: 1 | -1, focusRowElement: boolean): void => {
+    if (visibleRows.length === 0) return;
+    const current = visibleRows.findIndex((row) => row.id === activeTaskId);
+    const nextIndex =
+      current < 0
+        ? delta === 1
+          ? 0
+          : visibleRows.length - 1
+        : Math.min(visibleRows.length - 1, Math.max(0, current + delta));
+    const nextRow = visibleRows[nextIndex];
+    if (!nextRow) return;
+    setFocusedTaskId(nextRow.id);
+    const rowEl = document.querySelector<HTMLElement>(
+      `.list-panel-row[data-task-id="${nextRow.id}"]`,
+    );
+    rowEl?.scrollIntoView({ block: "nearest" });
+    if (focusRowElement) {
+      rowEl?.focus();
+    }
+  };
+
+  const activateTask = (taskId: string | null, openDetail: boolean): void => {
+    if (!taskId) return;
+    if (openDetail && onOpenDetail) {
+      onOpenDetail(taskId);
+    } else {
+      onSelectTask(taskId);
+    }
+  };
 
   useEscapeLayer(true, onClose);
 
@@ -90,10 +132,13 @@ export function TaskListPanel({
       }}
     >
       <section
+        ref={panelRef}
         className="workspace-list-panel"
         role="dialog"
         aria-modal="true"
         aria-label="Task list"
+        tabIndex={-1}
+        onKeyDown={onPanelKeyDown}
       >
       <header className="list-panel-head">
         <div className="list-panel-title-group">
@@ -145,6 +190,11 @@ export function TaskListPanel({
           <input
             ref={searchInputRef}
             type="search"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={visibleRows.length > 0}
+            aria-controls={treeId}
+            aria-activedescendant={activeDescendantId}
             className="list-panel-search-input"
             placeholder="Filter tasks…"
             aria-label="Filter tasks in list"
@@ -154,32 +204,11 @@ export function TaskListPanel({
               if (visibleRows.length === 0) return;
               if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 event.preventDefault();
-                const current = visibleRows.findIndex(
-                  (row) => row.id === (focusedTaskId ?? selectedTaskId),
-                );
-                const delta = event.key === "ArrowDown" ? 1 : -1;
-                const nextIndex =
-                  current < 0
-                    ? delta === 1
-                      ? 0
-                      : visibleRows.length - 1
-                    : Math.min(visibleRows.length - 1, Math.max(0, current + delta));
-                const nextRow = visibleRows[nextIndex];
-                if (nextRow) {
-                  setFocusedTaskId(nextRow.id);
-                  document
-                    .querySelector<HTMLElement>(`.list-panel-row[data-task-id="${nextRow.id}"]`)
-                    ?.scrollIntoView({ block: "nearest" });
-                }
+                moveActive(event.key === "ArrowDown" ? 1 : -1, false);
               } else if (event.key === "Enter") {
-                const targetId = focusedTaskId ?? visibleRows[0]?.id;
-                if (targetId) {
+                if (activeTaskId) {
                   event.preventDefault();
-                  if (event.shiftKey && onOpenDetail) {
-                    onOpenDetail(targetId);
-                  } else {
-                    onSelectTask(targetId);
-                  }
+                  activateTask(activeTaskId, event.shiftKey);
                 }
               }
             }}
@@ -213,9 +242,10 @@ export function TaskListPanel({
             ) : null}
           </div>
         ) : (
-          <ul className="list-panel-rows" role="tree" aria-label="Task list">
+          <ul id={treeId} className="list-panel-rows" role="tree" aria-label="Task list">
             {visibleRows.map((row) => {
               const selected = row.id === (focusedTaskId ?? selectedTaskId);
+              const isTabStop = row.id === activeTaskId;
               const progressSummary =
                 "progressSummary" in row.task ? row.task.progressSummary : null;
               const progress =
@@ -230,6 +260,9 @@ export function TaskListPanel({
                   ? shortId(row.task.claimedWorkerId)
                   : "";
               const indent = trimmed !== "" ? 0 : Math.min(row.depth, 5) * 14;
+              const spaceId = "spaceId" in row.task ? row.task.spaceId : row.task.task.spaceId;
+              const isArchived =
+                row.task.archivedAtMs != null && Number.isFinite(row.task.archivedAtMs);
               const focusRow = (): void => {
                 setFocusedTaskId(row.id);
                 onSelectTask(row.id);
@@ -237,6 +270,7 @@ export function TaskListPanel({
               return (
                 <li key={row.id} role="none">
                   <div
+                    id={`${treeId}-row-${row.id}`}
                     role="treeitem"
                     aria-selected={selected}
                     aria-level={row.depth + 1}
@@ -244,20 +278,34 @@ export function TaskListPanel({
                     data-task-id={row.id}
                     data-selected={selected ? "true" : undefined}
                     data-muted={filterActive && !row.matchesFilter ? "true" : undefined}
+                    data-archived={isArchived ? "true" : undefined}
                     className="list-panel-row"
                     style={{ paddingInlineStart: `${10 + indent}px` }}
-                    tabIndex={0}
+                    tabIndex={isTabStop ? 0 : -1}
                     onClick={focusRow}
                     onKeyDown={(event) => {
                       if (event.target !== event.currentTarget) return;
-                      if (event.key === "Enter" || event.key === " ") {
+                      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                         event.preventDefault();
-                        if (event.shiftKey && onOpenDetail) {
-                          setFocusedTaskId(row.id);
-                          onOpenDetail(row.id);
-                        } else {
-                          focusRow();
+                        moveActive(event.key === "ArrowDown" ? 1 : -1, true);
+                      } else if (event.key === "Home" || event.key === "End") {
+                        event.preventDefault();
+                        const edge =
+                          event.key === "Home"
+                            ? visibleRows[0]
+                            : visibleRows[visibleRows.length - 1];
+                        if (edge) {
+                          setFocusedTaskId(edge.id);
+                          const edgeEl = document.querySelector<HTMLElement>(
+                            `.list-panel-row[data-task-id="${edge.id}"]`,
+                          );
+                          edgeEl?.scrollIntoView({ block: "nearest" });
+                          edgeEl?.focus();
                         }
+                      } else if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        setFocusedTaskId(row.id);
+                        activateTask(row.id, event.shiftKey);
                       }
                     }}
                   >
@@ -288,6 +336,19 @@ export function TaskListPanel({
                     <span className="list-panel-row-title" title={`${row.title} (${shortId(row.id)})`}>
                       {row.title}
                     </span>
+                    {spaceId ? (
+                      <span className="list-panel-space-tag" title={`Space: ${spaceId}`}>
+                        {spaceId}
+                      </span>
+                    ) : null}
+                    {isArchived ? (
+                      <span
+                        className="list-panel-archived-tag"
+                        title={`Archived ${new Date(row.task.archivedAtMs!).toLocaleString()}`}
+                      >
+                        Archived
+                      </span>
+                    ) : null}
 
                     <span className="list-panel-row-meta tabular">
                       <span className="list-panel-slot-worker truncate" title={workerName || undefined}>

@@ -13,6 +13,7 @@ import { ArrowUpRight } from "lucide-react";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { formatProgressCounts, formatRelativeTime } from "../../format";
 import { workerExecutorKinds, workerSlots } from "../../model/workerInventory";
+import { compactWorkerMetricsSummary } from "../../model/workerMetrics";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
 import { BrandMark } from "../BrandMark";
 import { WorkerStatusBadge } from "../StatusBadge";
@@ -57,6 +58,7 @@ export function WorkerRow({
   const busy = online ? Math.max(worker.activeTasks, assignments.length) : 0;
   const free = Math.max(0, capacity - busy);
   const pct = online && capacity > 0 ? Math.min(100, Math.round((busy / capacity) * 100)) : 0;
+  const compactMetrics = compactWorkerMetricsSummary(worker.metrics);
 
   const onRowKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.target !== event.currentTarget) return;
@@ -135,6 +137,8 @@ export function WorkerRow({
                 return (
                   <span
                     key={kind}
+                    role="img"
+                    aria-label={isDefault ? `${harnessName(kind)} (default)` : harnessName(kind)}
                     className="worker-harness-chip-icon"
                     data-kind={kind}
                     data-default={isDefault ? "true" : undefined}
@@ -190,6 +194,24 @@ export function WorkerRow({
               <span className="worker-capacity-bar-fill" style={{ width: `${pct}%` }} />
             </span>
           )}
+          {compactMetrics.hasAny ? (
+            <span
+              className="worker-row-metrics mono"
+              data-stale={compactMetrics.stale ? "true" : undefined}
+              title={
+                worker.metrics.latest
+                  ? `Sampled ${new Date(worker.metrics.latest.sampledAtMs).toLocaleString()}`
+                  : undefined
+              }
+            >
+              {compactMetrics.cpuText ? <span>CPU {compactMetrics.cpuText}</span> : null}
+              {compactMetrics.memText ? <span>Mem {compactMetrics.memText}</span> : null}
+              {compactMetrics.diskFreeText ? <span>Disk {compactMetrics.diskFreeText}</span> : null}
+              {compactMetrics.stale ? (
+                <span className="worker-row-metrics-stale">Stale</span>
+              ) : null}
+            </span>
+          ) : null}
         </div>
 
         {/* 4. Active Tasks */}

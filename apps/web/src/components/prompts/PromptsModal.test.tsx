@@ -524,4 +524,40 @@ describe("PromptsModal", () => {
       ).toBe(false),
     );
   });
+
+  it("preserves unsaved drafts across scope switches and focuses Cancel on delete confirm (UX-003, UX-014)", async () => {
+    const { hub } = storeClient([
+      record("hub", "myrlet", "# Hub\n\nBe precise."),
+      record("space:general", "general", "# General\n\nGeneral body."),
+    ]);
+    renderModal(hub);
+
+    // Switch to unset Homelab, type unsaved text, switch away, and return.
+    fireEvent.click(await screen.findByRole("button", { name: /Homelab · homelab Not set/ }));
+    expect(await screen.findByText("No Prompt set")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Create Prompt" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Markdown" }), {
+      target: { value: "# Draft kept in memory" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /General · general Configured/ }));
+    expect(await screen.findByText("General body.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Homelab · homelab Not set · Unsaved/ })).toBeTruthy();
+
+    // Returning to Homelab restores the unsaved draft in the editor.
+    fireEvent.click(screen.getByRole("button", { name: /Homelab · homelab Not set · Unsaved/ }));
+    expect(
+      (screen.getByRole("textbox", { name: "Markdown" }) as HTMLTextAreaElement).value,
+    ).toBe("# Draft kept in memory");
+
+    // Cancel discards the draft.
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: /Homelab · homelab Not set$/ })).toBeTruthy();
+
+    // Delete confirmation focuses Cancel by default (UX-014).
+    fireEvent.click(screen.getByRole("button", { name: /General · general Configured/ }));
+    expect(await screen.findByText("General body.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+  });
 });

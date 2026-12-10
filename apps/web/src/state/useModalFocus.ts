@@ -49,6 +49,36 @@ export interface UseModalFocusOptions {
   readonly fallbackRef?: RefObject<HTMLElement | null>;
 }
 
+export function trapTabKeyDown(
+  panel: HTMLElement | null,
+  event: ReactKeyboardEvent<HTMLElement>,
+): void {
+  if (event.key !== "Tab" || event.defaultPrevented || !panel) {
+    return;
+  }
+  const focusable = focusableWithin(panel);
+  if (focusable.length === 0) {
+    event.preventDefault();
+    panel.focus();
+    return;
+  }
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  const active = document.activeElement;
+  const outside = !(active instanceof Node) || !panel.contains(active);
+  if (event.shiftKey) {
+    if (active === first || active === panel || outside) {
+      event.preventDefault();
+      last.focus();
+    }
+    return;
+  }
+  if (active === last || active === panel || outside) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
 export function useModalFocus<T extends HTMLElement = HTMLElement>({
   open,
   trapTab = true,
@@ -81,34 +111,10 @@ export function useModalFocus<T extends HTMLElement = HTMLElement>({
 
   /** Wrap Tab at both ends so focus never leaves the modal panel. */
   const onKeyDown = useCallback((event: ReactKeyboardEvent<HTMLElement>) => {
-    if (!trapTab || event.key !== "Tab" || event.defaultPrevented) {
+    if (!trapTab) {
       return;
     }
-    const panel = panelRef.current;
-    if (!panel) {
-      return;
-    }
-    const focusable = focusableWithin(panel);
-    if (focusable.length === 0) {
-      event.preventDefault();
-      panel.focus();
-      return;
-    }
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    const active = document.activeElement;
-    const outside = !(active instanceof Node) || !panel.contains(active);
-    if (event.shiftKey) {
-      if (active === first || active === panel || outside) {
-        event.preventDefault();
-        last.focus();
-      }
-      return;
-    }
-    if (active === last || active === panel || outside) {
-      event.preventDefault();
-      first.focus();
-    }
+    trapTabKeyDown(panelRef.current, event);
   }, [trapTab]);
 
   return { panelRef, onKeyDown };

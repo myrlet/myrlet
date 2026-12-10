@@ -34,8 +34,21 @@ export function RowHeader({
 }: RowHeaderProps) {
   const showStatus =
     statusLabel !== null && (status === "running" || status === "incomplete");
+  const handleHeadClick = (event: React.MouseEvent<HTMLDivElement>): void => {
+    if (!expandable) return;
+    const target = event.target;
+    if (target instanceof Element && target.closest("button, a")) {
+      return;
+    }
+    onToggle();
+  };
+
   return (
-    <div className="activity-row-head">
+    <div
+      className="activity-row-head"
+      data-expandable={expandable ? "true" : undefined}
+      onClick={handleHeadClick}
+    >
       {icon}
       <span className="activity-seq mono tabular" title={`Sequence ${seq}`}>
         #{String(seq).padStart(3, "0")}
@@ -108,6 +121,7 @@ export function IoBlock({ label, text, copyName, onCopy, onOpenWide }: IoBlockPr
           type="button"
           className="button button-sm button-ghost activity-io-copy"
           onClick={onCopy}
+          aria-label={`Copy ${copyName}`}
           title={`Copy ${copyName}`}
         >
           <Copy size={11} strokeWidth={1.75} aria-hidden="true" />

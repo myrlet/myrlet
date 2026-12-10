@@ -205,7 +205,7 @@ export function useWorkspaceNavigation({
       window.requestAnimationFrame(() => {
         window.requestAnimationFrame(() => {
           const row = document.querySelector<HTMLElement>(
-            `.list-row[data-task-id="${taskId}"]`,
+            `.list-panel-row[data-task-id="${taskId}"]`,
           );
           row?.scrollIntoView({ block: "center" });
           row?.focus();

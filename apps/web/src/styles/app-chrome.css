@@ -288,7 +288,7 @@
   border: 0;
   border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: var(--text-xs);
   font-weight: 500;
   line-height: 1;
@@ -298,7 +298,7 @@
 
 .mode-switch-btn:hover {
   background: var(--bg-hover);
-  color: var(--text-secondary);
+  color: var(--text-primary);
 }
 
 .mode-switch-btn[data-active="true"] {

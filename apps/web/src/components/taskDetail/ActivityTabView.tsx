@@ -75,6 +75,9 @@ export interface ActivityTabViewProps {
   readonly hideTelemetry?: boolean;
 }
 
+/** Per-Task Activity scroll position preserved across Overview ↔ Activity tab switches. */
+const activityScrollTopByTask = new Map<string, number>();
+
 export function ActivityTabView({
   task,
   activity,
@@ -105,9 +108,12 @@ export function ActivityTabView({
   const [query, setQuery] = useState(initialErrors ? "" : cachedUi?.query ?? "");
   const [continueSearch, setContinueSearch] = useState(false);
   const [followLive, setFollowLive] = useState(false);
-  const [jumpToLatest, setJumpToLatest] = useState(focusSeq === null);
+  const hasSavedScroll = activityScrollTopByTask.has(task.id);
+  const [jumpToLatest, setJumpToLatest] = useState(focusSeq === null && !hasSavedScroll);
   const [freshSeqs, setFreshSeqs] = useState<ReadonlySet<number>>(() => new Set());
+  const [offscreenNewCount, setOffscreenNewCount] = useState(0);
   const seenMaxSeqRef = useRef<number | null>(null);
+  const restoredScrollRef = useRef(false);
   const listRef = useRef<HTMLUListElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   /** The focus target already expanded and scrolled to, so a refresh is a no-op. */
@@ -118,17 +124,45 @@ export function ActivityTabView({
   const [shownTaskId, setShownTaskId] = useState(task.id);
   if (shownTaskId !== task.id) {
     const nextCached = uiCache.read(task.id);
+    const nextHasSavedScroll = activityScrollTopByTask.has(task.id);
     setShownTaskId(task.id);
     setExpanded(nextCached?.expanded ?? new Set());
     setFilter(nextCached?.filter ?? "all");
     setQuery(nextCached?.query ?? "");
     setContinueSearch(false);
     setFollowLive(false);
-    setJumpToLatest(focusSeq === null);
+    setJumpToLatest(focusSeq === null && !nextHasSavedScroll);
     setFreshSeqs(new Set());
+    setOffscreenNewCount(0);
     seenMaxSeqRef.current = null;
+    restoredScrollRef.current = false;
     appliedFocusRef.current = null;
   }
+
+  // Persist and restore per-Task scroll position across Overview ↔ Activity tab switches (O3).
+  useEffect(() => {
+    const container = listRef.current?.closest<HTMLElement>(".detail-body") ?? null;
+    if (!container) return;
+    if (!restoredScrollRef.current && focusSeq === null) {
+      const saved = activityScrollTopByTask.get(task.id);
+      if (saved !== undefined && activity.items.length > 0) {
+        restoredScrollRef.current = true;
+        window.requestAnimationFrame(() => {
+          container.scrollTop = saved;
+        });
+      }
+    }
+    const onScroll = (): void => {
+      activityScrollTopByTask.set(task.id, container.scrollTop);
+      const distanceFromBottom =
+        container.scrollHeight - container.scrollTop - container.clientHeight;
+      if (distanceFromBottom <= 80) {
+        setOffscreenNewCount(0);
+      }
+    };
+    container.addEventListener("scroll", onScroll, { passive: true });
+    return () => container.removeEventListener("scroll", onScroll);
+  }, [activity.items.length, focusSeq, task.id]);
 
   // Highlight newly arrived live items without flashing the initial page load.
   const lastSeq = activity.items.length > 0 ? activity.items[activity.items.length - 1].seq : null;
@@ -146,28 +180,64 @@ export function ActivityTabView({
       seenMaxSeqRef.current = lastSeq;
       if (incoming.length > 0) {
         setFreshSeqs(new Set(incoming));
+        const container = listRef.current?.closest<HTMLElement>(".detail-body") ?? null;
+        if (!followLive && container) {
+          const distanceFromBottom =
+            container.scrollHeight - container.scrollTop - container.clientHeight;
+          if (distanceFromBottom > 80) {
+            setOffscreenNewCount((count) => count + incoming.length);
+          }
+        }
         const timer = window.setTimeout(() => setFreshSeqs(new Set()), 1400);
         return () => window.clearTimeout(timer);
       }
     }
     return undefined;
-  }, [activity.items, lastSeq]);
+  }, [activity.items, followLive, lastSeq]);
 
-  const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
-    const container = listRef.current?.closest<HTMLElement>(".detail-body");
+  const prefersReducedMotion = (): boolean =>
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const resolveScrollBehavior = (
+    requested: ScrollBehavior,
+    container: HTMLElement | null,
+    targetTop?: number,
+  ): ScrollBehavior => {
+    if (requested !== "smooth" || prefersReducedMotion()) {
+      return "auto";
+    }
+    if (
+      container !== null &&
+      targetTop !== undefined &&
+      container.clientHeight > 0 &&
+      Math.abs(targetTop - container.scrollTop) > container.clientHeight
+    ) {
+      return "auto";
+    }
+    return "smooth";
+  };
+
+  const scrollToBottom = useCallback((requested: ScrollBehavior = "auto") => {
+    const container = listRef.current?.closest<HTMLElement>(".detail-body") ?? null;
     if (container) {
+      const behavior = resolveScrollBehavior(requested, container, container.scrollHeight);
       container.scrollTo({ top: container.scrollHeight, behavior });
     } else {
+      const behavior = prefersReducedMotion() ? "auto" : requested;
       listRef.current?.lastElementChild?.scrollIntoView({ block: "end", behavior });
     }
   }, []);
 
-  const scrollToTop = useCallback(() => {
-    const container = listRef.current?.closest<HTMLElement>(".detail-body");
+  const scrollToTop = useCallback((requested: ScrollBehavior = "auto") => {
+    const container = listRef.current?.closest<HTMLElement>(".detail-body") ?? null;
     if (container) {
-      container.scrollTo({ top: 0, behavior: "smooth" });
+      const behavior = resolveScrollBehavior(requested, container, 0);
+      container.scrollTo({ top: 0, behavior });
     } else {
-      listRef.current?.firstElementChild?.scrollIntoView({ block: "start", behavior: "smooth" });
+      const behavior = prefersReducedMotion() ? "auto" : requested;
+      listRef.current?.firstElementChild?.scrollIntoView({ block: "start", behavior });
     }
   }, []);
 
@@ -182,7 +252,7 @@ export function ActivityTabView({
     scrollToBottom("smooth");
   }, [activity, followLive, lastSeq, scrollToBottom]);
 
-  // Entering Activity (or clicking Latest): page to the tail and glide smoothly to the bottom.
+  // Entering Activity (or clicking Latest): page to the tail and jump to the bottom.
   useEffect(() => {
     if (!jumpToLatest || focusSeq !== null) return;
     if (activity.error !== null) {
@@ -201,7 +271,7 @@ export function ActivityTabView({
     let frame2 = 0;
     const frame1 = window.requestAnimationFrame(() => {
       frame2 = window.requestAnimationFrame(() => {
-        scrollToBottom("smooth");
+        scrollToBottom("auto");
         setJumpToLatest(false);
       });
     });
@@ -327,7 +397,7 @@ export function ActivityTabView({
     const scrollToTarget = (): void => {
       listRef.current
         ?.querySelector<HTMLElement>(`[data-seq="${focusSeq}"]`)
-        ?.scrollIntoView({ block: "center", behavior: "smooth" });
+        ?.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
     };
     const frame = window.requestAnimationFrame(() => {
       window.requestAnimationFrame(scrollToTarget);
@@ -382,7 +452,7 @@ export function ActivityTabView({
 
   return (
     <>
-      {hideTelemetry ? null : <RunTelemetry key={`telemetry:${task.id}`} task={task} />}
+      <RunTelemetry key={`telemetry:${task.id}`} task={task} />
 
       <section className={hideTelemetry ? "detail-section detail-section-inline" : "detail-section"}>
         {hideTelemetry ? null : (
@@ -423,7 +493,7 @@ export function ActivityTabView({
                 className="button button-sm button-ghost"
                 onClick={() => {
                   const last = listRef.current?.lastElementChild;
-                  last?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+                  last?.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
                 }}
               >
                 Jump to latest loaded
@@ -503,10 +573,30 @@ export function ActivityTabView({
                 <div className="activity-toolbar-utilities">
                   <span
                     className="activity-count tabular"
-                    title={`Loaded ${activity.items.length} / ${task.activityCount} events`}
+                    title={
+                      filter !== "all" || query.trim() !== ""
+                        ? `${shownItems.length} matching in ${activity.items.length} loaded of ${task.activityCount} total events`
+                        : `Loaded ${activity.items.length} / ${task.activityCount} events`
+                    }
                   >
-                    {activity.items.length}/{task.activityCount}
+                    {jumpToLatest && activity.hasMore
+                      ? `Loading latest (${activity.items.length}/${task.activityCount})…`
+                      : filter !== "all" || query.trim() !== ""
+                        ? `${shownItems.length} / ${task.activityCount}`
+                        : `${activity.items.length}/${task.activityCount}`}
                   </span>
+                  {offscreenNewCount > 0 ? (
+                    <button
+                      type="button"
+                      className="activity-util-btn activity-new-events-chip"
+                      onClick={() => {
+                        setOffscreenNewCount(0);
+                        scrollToBottom("auto");
+                      }}
+                    >
+                      {offscreenNewCount} new {offscreenNewCount === 1 ? "event" : "events"} ↓
+                    </button>
+                  ) : null}
                   {onOpenLastMessage !== undefined ? (
                     <button
                       type="button"
@@ -564,7 +654,7 @@ export function ActivityTabView({
                           if (activity.hasMore) {
                             setJumpToLatest(true);
                           } else {
-                            scrollToBottom("smooth");
+                            scrollToBottom("auto");
                           }
                         }}
                         title="Jump to latest event"
@@ -580,10 +670,14 @@ export function ActivityTabView({
             {shownItems.length === 0 ? (
               <p className="detail-empty">
                 {trimmedQuery !== ""
-                  ? `No match in the loaded ${activity.items.length} entries; ${Math.max(
-                      0,
-                      task.activityCount - activity.items.length,
-                    )} more have not been searched.`
+                  ? (() => {
+                      const loaded = activity.items.length;
+                      const unloaded = Math.max(0, task.activityCount - loaded);
+                      const unit = loaded === 1 ? "entry" : "entries";
+                      return unloaded > 0
+                        ? `No match in the loaded ${loaded} ${unit}; ${unloaded} more not yet loaded.`
+                        : `No match in ${loaded} ${unit}.`;
+                    })()
                   : filter === "errors"
                     ? activity.items.length < task.activityCount
                       ? `No reported errors in the loaded ${activity.items.length} of ${task.activityCount} entries.`

@@ -61,6 +61,8 @@ export function useHub() {
   const [connection, setConnection] = useState<ConnectionStatus>("disconnected");
   const baseUrl = defaultBaseUrl();
   const [session, setSession] = useState<HubSession | null>(null);
+  const [restoring, setRestoring] = useState(true);
+  const [restoreFailed, setRestoreFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** A failed server-side logout keeps the session and offers a retry. */
   const [logoutError, setLogoutError] = useState<string | null>(null);
@@ -68,6 +70,7 @@ export function useHub() {
   const [logoutPending, setLogoutPending] = useState(false);
 
   const [snapshot, setSnapshot] = useState<GlobalSnapshot | null>(null);
+  const [lastSyncedAtMs, setLastSyncedAtMs] = useState<number | null>(null);
   const [eventCursor, setEventCursor] = useState(0);
   /** Bumped whenever Worker view data must be dropped with the session. */
   const [viewGeneration, setViewGeneration] = useState(0);
@@ -110,6 +113,7 @@ export function useHub() {
     cursorRef.current = 0;
     refreshIntentRef.current = NO_REFRESH;
     setSnapshot(null);
+    setLastSyncedAtMs(null);
     setEventCursor(0);
     clearSettingsRef.current();
     setCapabilityRevision(0);
@@ -153,6 +157,7 @@ export function useHub() {
     ...selection
   } = useTaskDetail({
     clientRef,
+    hubConnected: connection === "connected",
     onAuthFailure: handleAuthFailure,
   });
 
@@ -176,6 +181,7 @@ export function useHub() {
     const cursor = Math.max(cursorRef.current, next.eventCursor);
     cursorRef.current = cursor;
     setSnapshot(next);
+    setLastSyncedAtMs(Date.now());
     setEventCursor(cursor);
   }, []);
 
@@ -314,6 +320,8 @@ export function useHub() {
   const restore = useCallback(async (): Promise<boolean> => {
     const client = new HubClient({ baseUrl: defaultBaseUrl() });
     clientRef.current = client;
+    setRestoring(true);
+    setRestoreFailed(false);
     setConnection("connecting");
     setError(null);
     try {
@@ -327,6 +335,7 @@ export function useHub() {
         return false;
       }
       setSession({ baseUrl: client.baseUrl });
+      setRestoring(false);
       startEventStream(client);
       return true;
     } catch (connectError) {
@@ -337,13 +346,20 @@ export function useHub() {
       resetViewState();
       setSession(null);
       setConnection("disconnected");
+      setRestoring(false);
       // A missing session is the ordinary first visit, not an error.
       if (!(connectError instanceof HubApiError && connectError.status === 401)) {
+        setRestoreFailed(true);
         setError(describeConnectionError(connectError));
       }
       return false;
     }
   }, [applySnapshot, loadSettings, resetViewState, startEventStream]);
+
+  const showSignIn = useCallback(() => {
+    setRestoring(false);
+    setRestoreFailed(false);
+  }, []);
 
   /**
    * Finish login after the native same-origin form set the HttpOnly cookie, then
@@ -445,6 +461,7 @@ export function useHub() {
     approveWorker,
     updateWorker,
     fetchWorkerDetail,
+    fetchWorkerMetricsHistory,
     enrollmentCode,
     issuingCode,
   } = useWorkerCommands({
@@ -516,6 +533,9 @@ export function useHub() {
     connection,
     baseUrl,
     session,
+    restoring,
+    restoreFailed,
+    showSignIn,
     error,
     restore,
     completeLogin,
@@ -529,6 +549,7 @@ export function useHub() {
     clientRef,
 
     snapshot,
+    lastSyncedAtMs,
     tasks,
     workers,
     eventCursor,
@@ -548,6 +569,7 @@ export function useHub() {
     approveWorker,
     updateWorker,
     fetchWorkerDetail,
+    fetchWorkerMetricsHistory,
     capabilities,
     spaces: spaceState.spaces,
     spacesError: spaceState.error,

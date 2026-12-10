@@ -54,11 +54,13 @@ describe("AdminAccessPanel", () => {
     );
   });
 
-  it("revokes one credential", async () => {
+  it("revokes one credential after inline confirmation", async () => {
     const hub = client();
     render(<AdminAccessPanel open onClose={() => {}} client={hub as never} />);
     await screen.findByText("adm_1");
-    fireEvent.click(screen.getByRole("button", { name: /revoke/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^revoke$/i }));
+    expect(hub.revokeAdminCredential).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /confirm revoke/i }));
     await waitFor(() =>
       expect(hub.revokeAdminCredential).toHaveBeenCalledWith("adm_1"),
     );

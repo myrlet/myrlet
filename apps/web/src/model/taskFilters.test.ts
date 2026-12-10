@@ -111,4 +111,32 @@ describe("task filters", () => {
     expect(matchesTaskFilters(TASKS[3], ACTIVE)).toBe(false);
     expect(matchesTaskFilters(TASKS[3], ALL)).toBe(true);
   });
+
+  it("separates Active, Recent (unarchived), and All (including archived) perspectives", () => {
+    const archived = makeSnapshot("arch-1", {
+      status: "finished",
+      archivedAtMs: 1_764_087_300_000,
+    });
+    const recentFinished = makeSnapshot("fin-1", {
+      status: "finished",
+      archivedAtMs: null,
+    });
+    const active = makeSnapshot("run-1", {
+      status: "dispatched",
+      archivedAtMs: null,
+    });
+
+    expect(matchesTaskFilters(archived, ACTIVE)).toBe(false);
+    expect(matchesTaskFilters(recentFinished, ACTIVE)).toBe(false);
+    expect(matchesTaskFilters(active, ACTIVE)).toBe(true);
+
+    const RECENT = { perspective: "recent" as const, statuses: EMPTY_STATUSES };
+    expect(matchesTaskFilters(archived, RECENT)).toBe(false);
+    expect(matchesTaskFilters(recentFinished, RECENT)).toBe(true);
+    expect(matchesTaskFilters(active, RECENT)).toBe(true);
+
+    expect(matchesTaskFilters(archived, ALL)).toBe(true);
+    expect(matchesTaskFilters(recentFinished, ALL)).toBe(true);
+    expect(matchesTaskFilters(active, ALL)).toBe(true);
+  });
 });
