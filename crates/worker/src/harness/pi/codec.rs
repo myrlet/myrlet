@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use serde_json::{json, Value};
 
-use super::codec::{line, text, Decoded};
-use super::state::{Command, Native, NativeReply, Op};
+use crate::harness::codec::{line, text, Decoded};
+use crate::harness::state::{Command, Native, NativeReply, Op};
 
 /// Dialog methods that block until answered; fire-and-forget methods expect nothing.
 const DIALOGS: [&str; 4] = ["select", "confirm", "input", "editor"];
@@ -14,11 +14,11 @@ const DIALOGS: [&str; 4] = ["select", "confirm", "input", "editor"];
 const STATE_QUERY_ID: &str = "myrlet-state";
 
 #[derive(Debug, Default)]
-pub struct PiCodec {
+pub struct Codec {
     pending: HashMap<String, Op>,
 }
 
-impl PiCodec {
+impl Codec {
     /// The `get_state` query sent once before the first prompt: its reply names the native
     /// Session and model for the run record (`harness-integration.md`, run facts).
     pub fn get_state() -> Vec<u8> {
@@ -100,13 +100,13 @@ fn queue_texts(value: &Value) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn decode(codec: &mut PiCodec, raw: &str) -> Decoded {
+    fn decode(codec: &mut Codec, raw: &str) -> Decoded {
         codec.decode(&serde_json::from_str(raw).unwrap())
     }
 
     #[test]
     fn commands_are_framed_as_documented() {
-        let mut codec = PiCodec::default();
+        let mut codec = Codec::default();
         let bytes = codec.encode(3, &Command::Prompt("hi\nthere".into()));
         assert_eq!(bytes.last(), Some(&b'\n'));
         assert_eq!(bytes.iter().filter(|byte| **byte == b'\n').count(), 1);
@@ -122,7 +122,7 @@ mod tests {
 
     #[test]
     fn responses_settlement_and_queue_are_decoded() {
-        let mut codec = PiCodec::default();
+        let mut codec = Codec::default();
         codec.encode(7, &Command::ClearQueue);
         let decoded = decode(
             &mut codec,
@@ -174,9 +174,9 @@ mod tests {
 
     #[test]
     fn the_state_query_is_framed_and_its_reply_is_protocol_only() {
-        let query: Value = serde_json::from_slice(&PiCodec::get_state()).unwrap();
+        let query: Value = serde_json::from_slice(&Codec::get_state()).unwrap();
         assert_eq!(query, json!({"id":"myrlet-state","type":"get_state"}));
-        let mut codec = PiCodec::default();
+        let mut codec = Codec::default();
         assert_eq!(
             decode(
                 &mut codec,
@@ -188,7 +188,7 @@ mod tests {
 
     #[test]
     fn dialogs_are_cancelled_and_notifications_ignored() {
-        let mut codec = PiCodec::default();
+        let mut codec = Codec::default();
         let decoded = decode(
             &mut codec,
             r#"{"type":"extension_ui_request","id":"u1","method":"confirm","title":"ok?"}"#,

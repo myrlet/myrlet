@@ -147,7 +147,11 @@ async fn assert_native_launch(kind: HarnessKind, prompt_field: impl Fn(&Value) -
     let dir = &fixture.task_dir;
     let argv: Vec<String> =
         serde_json::from_str(&std::fs::read_to_string(dir.join("argv.json")).unwrap()).unwrap();
-    assert_eq!(argv, kind.launch_args(Some("model-x")), "{kind:?}");
+    assert_eq!(
+        argv,
+        execution::launch_args(kind, Some("model-x")),
+        "{kind:?}"
+    );
     assert!(
         !argv.iter().any(|arg| arg.contains("PONG")),
         "never argv: {argv:?}"

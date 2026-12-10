@@ -2,13 +2,13 @@ use serde_json::{Map, Value};
 
 use protocol as p;
 
-use super::super::file_stats;
-use super::super::{
+use super::{attach_parent, tag, ClaudeParser, PendingTool};
+use crate::activity::{
     bool_field, bounded, command_event, file_change_event, file_read_event, first_string,
     first_u64, input_value, string_field, text_content, tool_call_event, u64_field, value_field,
     ActivityEvent, ActivityStatus, Projected,
 };
-use super::{attach_parent, tag, ClaudeParser, PendingTool};
+use crate::harness::file_stats;
 
 impl ClaudeParser {
     pub(super) fn start_tool(

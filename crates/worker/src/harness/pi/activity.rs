@@ -24,7 +24,7 @@ use serde_json::{Map, Value};
 
 use protocol as p;
 
-use super::{
+use crate::activity::{
     lifecycle_event, string_field, u64_field, ActivityEvent, Projected, RunEndOutcome, RunFacts,
     Usage,
 };
@@ -35,7 +35,7 @@ mod tools;
 /// RPC records that are protocol control rather than Harness Activity.
 const CONTROL_TYPES: &[&str] = &["response", "queue_update", "extension_ui_request"];
 
-pub(crate) struct PiParser {
+pub struct PiParser {
     message: Option<MessageState>,
     tools: HashMap<String, ToolState>,
     /// Tool keys already completed, so a later snapshot cannot downgrade them to running.
@@ -270,7 +270,7 @@ impl PiParser {
             facts.end_outcome = None;
         }
         if let Some(text) = self.last_text.take() {
-            out.push(super::summary(text));
+            out.push(crate::activity::summary(text));
         }
     }
 }

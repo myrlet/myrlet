@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use super::state::{Command, Native, Op};
-use super::{claude::ClaudeCodec, codex::CodexCodec, pi::PiCodec};
+use super::{claude, codex, pi};
 
 /// What one stdout record meant to the driver.
 #[derive(Debug, Default, PartialEq)]
@@ -18,9 +18,9 @@ pub struct Decoded {
 
 #[derive(Debug)]
 pub enum Codec {
-    Pi(PiCodec),
-    Claude(ClaudeCodec),
-    Codex(CodexCodec),
+    Pi(pi::codec::Codec),
+    Claude(claude::codec::Codec),
+    Codex(codex::codec::Codec),
 }
 
 impl Codec {
