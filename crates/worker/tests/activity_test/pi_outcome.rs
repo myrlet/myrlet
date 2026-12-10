@@ -160,3 +160,43 @@ fn pi_a_retried_turn_does_not_inherit_the_failed_attempt_stop_reason() {
     ];
     assert_eq!(outcome(execution::HarnessKind::Pi, &records), None);
 }
+
+#[test]
+fn pi_a_new_turn_clears_terminal_evidence_without_a_new_message_end() {
+    // The final assistant record of the first turn said `error`. A later turn starts and the
+    // run settles without any further assistant message, so only the explicit turn reset can
+    // make the outcome inconclusive. (A later message_end would clear it independently and
+    // would not prove the reset exists.)
+    let records = [
+        json!({"type":"agent_start"}),
+        pi_message("error", Some("first turn failed")),
+        json!({"type":"turn_start"}),
+        json!({"type":"agent_settled","aborted":false}),
+    ];
+    assert_eq!(outcome(execution::HarnessKind::Pi, &records), None);
+}
+
+#[test]
+fn pi_a_new_agent_run_clears_terminal_evidence_without_a_new_message_end() {
+    // A completed first run followed by a second `agent_start` and a settlement with no
+    // assistant message: the earlier completion must not be inherited.
+    let records = [
+        json!({"type":"agent_start"}),
+        pi_message("stop", None),
+        json!({"type":"agent_start"}),
+        json!({"type":"agent_settled","aborted":false}),
+    ];
+    assert_eq!(outcome(execution::HarnessKind::Pi, &records), None);
+}
+
+#[test]
+fn pi_a_final_tool_use_stop_reason_is_inconclusive() {
+    // `toolUse` is an intermediate stop: the run may continue, so a settlement that follows
+    // it does not prove an ordinary completion.
+    let records = [
+        json!({"type":"agent_start"}),
+        pi_message("toolUse", None),
+        json!({"type":"agent_settled","aborted":false}),
+    ];
+    assert_eq!(outcome(execution::HarnessKind::Pi, &records), None);
+}

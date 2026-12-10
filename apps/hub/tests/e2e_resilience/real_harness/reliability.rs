@@ -52,18 +52,14 @@ async fn worker_killed_running(kind: &'static str) {
         group_alive(pgid),
         task["finishedAtMs"]
     );
-    // Recovery ends the execution at once, so the Task is already finished when the append
-    // arrives. Two answers are authoritative, and both prove nothing was sent natively: a live
-    // control channel is gone (`unavailable`), or the Task is no longer `dispatched`
-    // (`rejected/taskNotDispatched`). Only an accepted append would be wrong here.
-    let refused = matches!(
+    // We waited for the Task to reach a terminal state on the Hub, so the local answer is
+    // deterministic: the Hub refuses control for anything that is not `dispatched`. Asserting
+    // that exact reason (rather than also accepting a live-channel `unavailable`) proves the
+    // append hit the terminal Task, not a stale relay.
+    assert_eq!(
         (append_outcome, append_reason),
-        ("unavailable", "noLiveExecution" | "controlChannelLost")
-            | ("rejected", "taskNotDispatched")
-    );
-    assert!(
-        refused,
-        "no append is accepted after a Worker restart: {append}"
+        ("rejected", "taskNotDispatched"),
+        "a terminal Task must refuse the append deterministically: {append}"
     );
     assert!(!group_alive(pgid), "the recovered group is gone");
     assert!(
