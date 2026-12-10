@@ -91,6 +91,18 @@
 }
 
 .workspace-root[data-hub-offline="true"] .atlas-progress-shimmer,
+.workspace-root[data-hub-offline="true"] .atlas-node-step[data-state="next"],
+.workspace-root[data-hub-offline="true"] .atlas-avatar-pulse,
+.workspace-root[data-hub-offline="true"] .atlas-avatar-slot[data-state="running"] .worker-brand-mark,
+.workspace-root[data-hub-offline="true"] .atlas-avatar-slot[data-state="running"] .worker-harness-mark,
+.workspace-root[data-hub-offline="true"] .atlas-avatar-slot[data-state="running"] img,
+.workspace-root[data-hub-offline="true"] .atlas-avatar-slot[data-state="running"] svg,
+.workspace-root[data-hub-offline="true"] .atlas-group-segment[data-status="dispatched"],
+.workspace-root[data-hub-offline="true"] .atlas-edge[data-live="true"],
+.workspace-root[data-hub-offline="true"] .overview-plan-running,
+.workspace-root[data-hub-offline="true"] .overview-stepper-pulse,
+.workspace-root[data-hub-offline="true"] .worker-row-presence[data-state="online"],
+.workspace-root[data-hub-offline="true"] .workers-telemetry-dot,
 .workspace-root[data-hub-offline="true"] .recent-live-dot,
 .workspace-root[data-hub-offline="true"] .exec-live-dot {
   animation: none !important;

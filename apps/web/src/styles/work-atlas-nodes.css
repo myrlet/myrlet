@@ -262,6 +262,41 @@
   height: 13px;
   flex: none;
   object-fit: contain;
+  transform-origin: center bottom;
+  animation: atlas-harness-pace 2.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.atlas-node[data-worker-offline="true"] .atlas-avatar-slot[data-state="running"] .worker-brand-mark,
+.atlas-node[data-worker-offline="true"] .atlas-avatar-slot[data-state="running"] .worker-harness-mark,
+.atlas-node[data-worker-offline="true"] .atlas-avatar-slot[data-state="running"] img,
+.atlas-node[data-worker-offline="true"] .atlas-avatar-slot[data-state="running"] svg {
+  animation: none;
+}
+
+@keyframes atlas-harness-pace {
+  0%,
+  100% {
+    transform: translate3d(-2px, 0, 0) rotate(-3deg);
+  }
+  15% {
+    transform: translate3d(-0.6px, -1.5px, 0) rotate(2deg);
+  }
+  30% {
+    transform: translate3d(0.8px, 0, 0) rotate(-1deg);
+  }
+  45% {
+    transform: translate3d(2px, -1.5px, 0) rotate(3deg);
+  }
+  55% {
+    transform: translate3d(2px, 0, 0) rotate(2deg);
+  }
+  70% {
+    transform: translate3d(0.6px, -1.5px, 0) rotate(-2deg);
+  }
+  85% {
+    transform: translate3d(-0.8px, 0, 0) rotate(1deg);
+  }
 }
 
 .atlas-avatar-pulse {
@@ -589,6 +624,7 @@
 
 .atlas-node-step[data-state="next"] {
   background: color-mix(in srgb, var(--atlas-running-blue) 45%, var(--bg-well));
+  animation: atlas-node-next-pulse 1.6s var(--atlas-ease) infinite;
 }
 
 .atlas-node-step[data-static="true"] {
