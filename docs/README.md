@@ -9,7 +9,7 @@ Myrlet documentation has exactly two responsibilities:
 | Responsibility | Location | Audience | Purpose |
 | --- | --- | --- | --- |
 | **Guides** | `docs/guides/` | Users and operators | Help someone understand and accomplish a real task with Myrlet. |
-| **Internal constraints** | Everywhere else under `docs/`, plus `PRODUCT.md`, `CONTRIBUTING.md`, `SECURITY.md`, `SUPPORT.md`, `AGENTS.md`, and Agent-facing assets under `skills/` | Maintainers, contributors, and Agents | Constrain product, architecture, design, engineering, and verification decisions. |
+| **Internal constraints** | Everywhere else under `docs/`, plus `PRODUCT.md`, `DESIGN.md`, `CONTRIBUTING.md`, `SECURITY.md`, `SUPPORT.md`, `AGENTS.md`, and Agent-facing assets under `skills/` | Maintainers, contributors, and Agents | Constrain product, architecture, design, engineering, and verification decisions. |
 
 The governed set is every Markdown document under `docs/`, those root files, and the Agent Skills under `skills/`. Everything outside that set is not documentation governed by this file.
 
@@ -26,7 +26,7 @@ The governed set is every Markdown document under `docs/`, those root files, and
 
 ## Authority and ownership
 
-The authority order is: this governance file for documentation rules; `docs/architecture/` for the normative architecture contract; wire DTOs; source code and tests; then historical Issues, PRs, and Git history as context only.
+Authority follows the owning domain: this governance file owns documentation rules; `docs/architecture/` owns the normative architecture contract, followed by wire DTOs, source code and tests, then historical Issues, PRs, and Git history as context only. [DESIGN.md](../DESIGN.md) owns design principles and applicable UI specifications, subject to the architecture contract; implementation and historical context do not override accepted design rules.
 
 | Document | Owns |
 | --- | --- |
@@ -42,7 +42,7 @@ The authority order is: this governance file for documentation rules; `docs/arch
 | [Storage, configuration, and runtime state](architecture/storage.md) | `MYRLET_HOME` layout, locks, SQLite tables, Worker Task records, YAML configuration, environment variables, and all fixed bounds. |
 | [Platform](architecture/platform.md) | Cargo crates, binaries and images, client surfaces, embedded Web UI, execution-local command surface. |
 | [CLI reference](../skills/myrlet/references/cli.md) | Exact `myrlet` command syntax, flags, credentials, output and exit behavior. |
-| [UI Design System](design/ui-system.md) | Accepted visual, interaction, accessibility, responsive, and motion constraints for `apps/web`. |
+| [Design](../DESIGN.md) | Cross-surface design principles, design practice, review criteria, and concrete Web UI visual, interaction, accessibility, responsive, motion, token, and layout rules. |
 | [Development verification](contributing/verification.md) | Local check sequence, test-suite map, and cross-process acceptance scenarios. |
 | [Product brief](../PRODUCT.md) | Product positioning, target users, principles, and scope. |
 | [Contributing](../CONTRIBUTING.md) | Engineering conventions, review policy, pre-release policy, and PR workflow. |

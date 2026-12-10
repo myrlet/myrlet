@@ -36,7 +36,7 @@ Binary names (`hub`, `worker`, `myrlet`) map 1:1 to the [`Dockerfile`](../../Doc
 
 ## Embedded Web UI
 
-`apps/web` (React/TypeScript/Vite) builds to `apps/web/dist`, which the `hub` build script embeds into the `hub` binary at compile time (no runtime filesystem dependency). The same-origin Web UI is **enabled by default**; disable it with `uiEnabled: false` in `hub/hub.yaml` (see [Storage — `hub.yaml`](storage.md#hubyaml)). A build without `apps/web/dist` still compiles and serves API-only (UI paths return the JSON `404 NotFound`). The visual and interaction system is owned by [UI Design System](../design/ui-system.md).
+`apps/web` (React/TypeScript/Vite) builds to `apps/web/dist`, which the `hub` build script embeds into the `hub` binary at compile time (no runtime filesystem dependency). The same-origin Web UI is **enabled by default**; disable it with `uiEnabled: false` in `hub/hub.yaml` (see [Storage — `hub.yaml`](storage.md#hubyaml)). A build without `apps/web/dist` still compiles and serves API-only (UI paths return the JSON `404 NotFound`). The visual and interaction system is owned by [UI Design System](../../DESIGN.md#web-ui-design-system).
 
 ## Client Surfaces
 
