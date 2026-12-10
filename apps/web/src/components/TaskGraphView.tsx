@@ -19,6 +19,7 @@ import { AtlasEmptyBoard } from "./atlas/AtlasChrome";
 import { AtlasGroupFrames } from "./atlas/AtlasGroupFrames";
 import { AtlasToolbar } from "./atlas/AtlasToolbar";
 import {
+  ATLAS_EDGE_CLEARANCE,
   ZOOM_FACTOR,
   centerOnWorldPoint,
   densityFor,
@@ -81,6 +82,7 @@ export interface TaskGraphViewProps {
   readonly activeStatusLabel: string | null;
   /** Everything that should re-frame the camera: scope, mode, and narrowing. */
   readonly scopeKey: string;
+  readonly showSpaceToken?: boolean;
   /** A Task the workspace wants the camera to fly to (slots or relations). */
   readonly flyToTaskId?: string | null;
   /** Called once the requested flight has been consumed. */
@@ -115,6 +117,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     inspectorOpen,
     activeStatusLabel,
     scopeKey,
+    showSpaceToken = true,
     flyToTaskId = null,
     onFlightHandled,
     onToggleInspector,
@@ -164,13 +167,41 @@ export function TaskGraphView(props: TaskGraphViewProps) {
      of moving them. */
   const zeroMatch = filterActive && tasks.length === 0;
   const layoutTasks = zeroMatch ? [] : allTasks;
-  const { spatial, positions, edges, workerById, bounds } = useSpatialModel(
+  const { spatial, positions, edges, workerById } = useSpatialModel(
     layoutTasks,
     workers,
     offsets,
     collapsedGroups,
     standaloneColumns ?? 1,
   );
+
+  const dynamicFrames = useMemo(
+    () =>
+      projectSpatialFrames(
+        spatial.groups,
+        spatial.standalone,
+        spatial.standaloneZone,
+        positions,
+        {
+          width: NODE_WIDTH,
+          compactHeight: nodeHeightFor("finished"),
+          standardHeight: NODE_HEIGHT,
+        },
+      ),
+    [spatial, positions],
+  );
+
+  // Frame exactly what the operator sees, including titles and edge gutters.
+  const bounds = useMemo(() => {
+    const frames = dynamicFrames.standaloneZone
+      ? [...dynamicFrames.groups, dynamicFrames.standaloneZone] : dynamicFrames.groups;
+    if (!frames.length) return null;
+    const minX = Math.min(...frames.map(frame => frame.x));
+    const minY = Math.min(...frames.map(frame => frame.y));
+    const maxX = Math.max(...frames.map(frame => frame.x + frame.width));
+    const maxY = Math.max(...frames.map(frame => frame.y + frame.height));
+    return { minX, minY, width: maxX - minX, height: maxY - minY };
+  }, [dynamicFrames]);
 
   const matchingIds = useMemo(() => new Set(tasks.map((task) => task.id)), [tasks]);
   const filteredOutIds =
@@ -246,22 +277,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     });
   }, [view.scale]);
 
-  const dynamicFrames = useMemo(
-    () =>
-      projectSpatialFrames(
-        spatial.groups,
-        spatial.standalone,
-        spatial.standaloneZone,
-        positions,
-        {
-          width: NODE_WIDTH,
-          compactHeight: nodeHeightFor("finished"),
-          standardHeight: NODE_HEIGHT,
-        },
-      ),
-    [spatial, positions],
-  );
-
   const pointer = useAtlasPointer({
     stageRef,
     view,
@@ -286,7 +301,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     groups: spatial.groups,
     edges,
     positions,
-    inspectorOpen,
     setView,
     setCollapsedGroups,
   });
@@ -310,12 +324,14 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     const viewportWidth = element.clientWidth;
     const viewportHeight = element.clientHeight;
     if (viewportWidth <= 0 || viewportHeight <= 0) return;
-    const reserved = viewportWidth >= 1100 ? 482 : 0;
+    /* The split Workbench is a flex sibling, so this stage is already the space
+       left of it. Keep only the shared visible clearance instead of reserving
+       the panel width a second time. */
     const revealed = revealTaskInView(
       { ...viewRef.current },
       position,
       { width: viewportWidth, height: viewportHeight },
-      reserved,
+      ATLAS_EDGE_CLEARANCE,
     );
     /* Only pan, and only when something actually changes. The hook reads the
        unchanged zoom and updates the pan; a card already clear of the panel
@@ -478,7 +494,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     setCollapsedGroups((current) => toggleIn(current, rootId));
   }, []);
 
-  const viewWorld = visibleWorldRect(view, viewport);
+  const viewWorld = visibleWorldRect(view, viewport, inspectorOpen ? 20 : 0);
   const density = densityFor(view.scale);
   const empty = layoutTasks.length === 0;
 
@@ -499,6 +515,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
           taskContextById,
           density,
           filteredOutIds,
+          showSpaceToken,
         }}
         focus={{
           selectedTaskId,
@@ -554,7 +571,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
               restoreSnapshot={restoreSnapshot !== null}
               onArrange={onArrange}
               onRestore={onRestore}
-              edges={edges}
             />
           </>
         )}

@@ -13,7 +13,6 @@ import type {
   AtlasTreeAnchor,
   AtlasView,
 } from "../workAtlasLayout";
-import { FRAME_RIGHT_GUTTER } from "./atlasProjection";
 import { MAX_STANDALONE_COLUMNS } from "../spatialLayout";
 
 export const MIN_SCALE = 0.25;
@@ -26,19 +25,29 @@ const SNAP_STEP = 12;
 const COMPACT_SCALE = 0.52;
 export const MINIMAP_WIDTH = 176;
 export const MINIMAP_HEIGHT = 112;
+/** Inset that keeps minimap cards and the viewport rectangle off the frame. */
+export const MINIMAP_PADDING = 4;
 
-const FIT_PAD_X = 48;
-/* The dock row already clears the canvas; leave room for a calm top inset. */
-const FIT_PAD_TOP = 28;
-/* The overview map + zoom cluster (left) and bottom status bar sit along the
-   bottom edge, so a framed board clears both instead of sitting under them. */
-const FIT_PAD_BOTTOM = 228;
-/* Besides the normal pad, the open overview map's own width plus its inset. */
-const FIT_PAD_LEFT = MINIMAP_WIDTH + 36;
+/**
+ * Clearance between framed content and the stage edge. The split Workbench is a
+ * flex sibling, so the measured stage already excludes it; reserving its width
+ * again would double-subtract and strand the board off-centre. Twenty pixels is
+ * the visible breathing room around cards and the floating canvas pill.
+ */
+export const ATLAS_EDGE_CLEARANCE = 20;
+
+const FIT_PAD_X = ATLAS_EDGE_CLEARANCE;
+/* The compact bottom-left pill and the top chrome already clear the stage. */
+const FIT_PAD_TOP = ATLAS_EDGE_CLEARANCE;
+const FIT_PAD_BOTTOM = 72;
+const FIT_PAD_LEFT = ATLAS_EDGE_CLEARANCE;
 /** Fit never magnifies past natural size; `0`/`+` remain the way to zoom in. */
 const FIT_MAX_SCALE = 1;
-/** Lowest scale auto-fit / Fit may use before card titles stop being readable. */
-const READABLE_MIN_SCALE = 0.75;
+/**
+ * Fit may go below the manual-zoom floor so every laid-out bound stays visible
+ * on a very large fleet. Manual zoom still clamps at `MIN_SCALE`.
+ */
+export const MIN_FIT_SCALE = 0.05;
 /** Equal horizontal/vertical gutters between standalone grid cards. */
 const STANDALONE_GAP_PX = 12;
 /** Below this stage width the default frame shows one root card instead of the atlas. */
@@ -92,7 +101,12 @@ export function resolveAtlasLod(
   return "standard";
 }
 
-const clampScale = (scale: number): number => Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
+const clampScale = (scale: number, currentScale: number): number => {
+  /* A Fit that had to go below the manual floor must stay zoomable: otherwise
+     the next `−` would clamp upward and appear to zoom in. */
+  const floor = currentScale < MIN_SCALE ? MIN_FIT_SCALE : MIN_SCALE;
+  return Math.min(MAX_SCALE, Math.max(floor, scale));
+};
 
 export const snapToStep = (value: number): number =>
   Math.round(value / SNAP_STEP) * SNAP_STEP;
@@ -126,10 +140,10 @@ function solveFitScale(
   minScale: number,
   maxScale: number,
 ): number {
-  const safeW = Math.max(NODE_WIDTH, bounds.width + FRAME_RIGHT_GUTTER);
+  const safeW = Math.max(NODE_WIDTH, bounds.width);
   const safeH = Math.max(NODE_HEIGHT, bounds.height);
   const raw = Math.min(availW / safeW, availH / safeH);
-  return Math.round(Math.min(maxScale, Math.max(minScale, raw)) * 1000) / 1000;
+  return Math.min(maxScale, Math.max(minScale, raw));
 }
 
 function frameBoundsAtScale(
@@ -144,7 +158,7 @@ function frameBoundsAtScale(
 ): AtlasView {
   const availW = Math.max(1, width - padLeft - padRight);
   const availH = Math.max(1, height - padTop - padBottom);
-  const scaledW = (bounds.width + FRAME_RIGHT_GUTTER) * scale;
+  const scaledW = (bounds.width) * scale;
   const scaledH = bounds.height * scale;
   const panX =
     scaledW <= availW
@@ -164,13 +178,15 @@ export function fitWholeAtlas(
   bounds: AtlasFramingBounds,
 ): AtlasView {
   const compactStage = width <= 720;
-  const padLeft = compactStage ? 16 : FIT_PAD_LEFT;
-  const padRight = compactStage ? 16 : FIT_PAD_X;
+  const padLeft = compactStage ? 12 : FIT_PAD_LEFT;
+  const padRight = FIT_PAD_X;
   const padTop = FIT_PAD_TOP;
-  const padBottom = compactStage ? 124 : FIT_PAD_BOTTOM;
+  const padBottom = compactStage ? 84 : FIT_PAD_BOTTOM;
   const availW = Math.max(1, width - padLeft - padRight);
   const availH = Math.max(1, height - padTop - padBottom);
-  const scale = solveFitScale(availW, availH, bounds, MIN_SCALE, FIT_MAX_SCALE);
+  /* Fit is the explicit "show everything" action. It may dip below the manual
+     zoom floor when the only way to contain every bound is a very small scale. */
+  const scale = solveFitScale(availW, availH, bounds, MIN_FIT_SCALE, FIT_MAX_SCALE);
   return frameBoundsAtScale(width, height, bounds, scale, padLeft, padRight, padTop, padBottom);
 }
 
@@ -213,11 +229,12 @@ export const revealTaskInView = (
 
 /**
  * First frame after the stage has a size, and every automatic re-frame after a
- * filter or scope change. The caller has already laid the standalone grid out
- * for this stage (see `standaloneColumnsFor`), so a fit at the readable floor
- * shows every card. Narrow stages land on one readable root card; if the board
- * still cannot read at `READABLE_MIN_SCALE`, it keeps the readable scale and
- * lets `Fit` do the rest.
+ * filter, scope, or load change. The caller has already laid the standalone
+ * grid out for this stage (see `standaloneColumnsFor`).
+ *
+ * The frame shows every bound even when that requires zooming below the manual
+ * floor; readable manual zoom stays the operator's explicit choice. Narrow
+ * stages still land on one root card because a whole board there is illegible.
  */
 export function initialAtlasView(
   width: number,
@@ -236,34 +253,7 @@ export function initialAtlasView(
       return mobileRootFrame(root, width, height);
     }
   }
-  /* Readable first frame: keep initial scale at or above `READABLE_MIN_SCALE`
-     so cards stay legible on first load; explicit `Fit` scales all the way
-     down to `MIN_SCALE` when needed to frame large fleets. */
-  const padLeft = FIT_PAD_LEFT;
-  const padRight = FIT_PAD_X;
-  const availW = Math.max(1, width - padLeft - padRight);
-  const availH = Math.max(1, height - FIT_PAD_TOP - FIT_PAD_BOTTOM);
-  const fitScale = solveFitScale(availW, availH, bounds, MIN_SCALE, FIT_MAX_SCALE);
-  const scale = Math.max(READABLE_MIN_SCALE, fitScale);
-  return frameBoundsAtScale(width, height, bounds, scale, padLeft, padRight, FIT_PAD_TOP, FIT_PAD_BOTTOM);
-}
-
-/** World-space bounds of every placed card, or `null` for an empty board. */
-export function atlasBounds(
-  positions: ReadonlyMap<string, AtlasPosition>,
-): AtlasFramingBounds | null {
-  if (positions.size === 0) return null;
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const position of positions.values()) {
-    minX = Math.min(minX, position.x);
-    minY = Math.min(minY, position.y);
-    maxX = Math.max(maxX, position.x + NODE_WIDTH);
-    maxY = Math.max(maxY, position.y + NODE_HEIGHT);
-  }
-  return { minX, minY, width: maxX - minX, height: maxY - minY };
+  return fitWholeAtlas(width, height, bounds);
 }
 
 /** Zoom around an arbitrary stage point, keeping that world point fixed. */
@@ -273,7 +263,7 @@ export function scaleAroundPoint(
   pointY: number,
   requestedScale: number,
 ): AtlasView {
-  const scale = clampScale(requestedScale);
+  const scale = clampScale(requestedScale, view.scale);
   if (scale === view.scale) return view;
   const worldX = (pointX - view.panX) / view.scale;
   const worldY = (pointY - view.panY) / view.scale;
@@ -305,6 +295,37 @@ export const panBy = (view: AtlasView, dx: number, dy: number): AtlasView => ({
   panY: view.panY + dy,
 });
 
+/**
+ * Nudge a camera so at least a clearance-wide slice of the board stays on
+ * screen. Used after a stage resize (for example an expanded History ledger)
+ * so a shrinking stage cannot strand every card outside the viewport. It never
+ * changes zoom and never fights a camera whose content is still visible.
+ */
+export function clampViewToBounds(
+  view: AtlasView,
+  bounds: AtlasFramingBounds,
+  viewport: AtlasViewportSize,
+  clearance: number = ATLAS_EDGE_CLEARANCE,
+): AtlasView {
+  const left = view.panX + bounds.minX * view.scale;
+  const top = view.panY + bounds.minY * view.scale;
+  const right = left + bounds.width * view.scale;
+  const bottom = top + bounds.height * view.scale;
+  let panX = view.panX;
+  let panY = view.panY;
+  if (right < clearance) {
+    panX += clearance - right;
+  } else if (left > viewport.width - clearance) {
+    panX -= left - (viewport.width - clearance);
+  }
+  if (bottom < clearance) {
+    panY += clearance - bottom;
+  } else if (top > viewport.height - clearance) {
+    panY -= top - (viewport.height - clearance);
+  }
+  return panX === view.panX && panY === view.panY ? view : { ...view, panX, panY };
+}
+
 export const densityFor = (scale: number): AtlasDensity =>
   scale < COMPACT_SCALE ? "compact" : "regular";
 
@@ -314,10 +335,17 @@ export function settleOffset(base: AtlasPosition, offset: AtlasPosition): AtlasP
 }
 
 export const minimapScaleFor = (bounds: AtlasFramingBounds): number =>
-  Math.min(MINIMAP_WIDTH / bounds.width, MINIMAP_HEIGHT / bounds.height, 1);
+  Math.max(
+    0.0001,
+    Math.min(
+      (MINIMAP_WIDTH - MINIMAP_PADDING * 2) / Math.max(1, bounds.width),
+      (MINIMAP_HEIGHT - MINIMAP_PADDING * 2) / Math.max(1, bounds.height),
+      1,
+    ),
+  );
 
 /** World rectangle currently visible through the stage viewport. */
-export function visibleWorldRect(view: AtlasView, viewport: AtlasViewportSize): {
+export function visibleWorldRect(view: AtlasView, viewport: AtlasViewportSize, rightInset = 0): {
   x: number;
   y: number;
   width: number;
@@ -326,9 +354,46 @@ export function visibleWorldRect(view: AtlasView, viewport: AtlasViewportSize): 
   return {
     x: -view.panX / view.scale,
     y: -view.panY / view.scale,
-    width: viewport.width / view.scale,
+    width: Math.max(0, viewport.width - rightInset) / view.scale,
     height: viewport.height / view.scale,
   };
+}
+
+/** Map a world point into minimap-local pixels, inside the padded body. */
+export function minimapPointFor(
+  bounds: AtlasFramingBounds,
+  minimapScale: number,
+  point: AtlasPosition,
+): AtlasPosition {
+  return {
+    x: MINIMAP_PADDING + (point.x - bounds.minX) * minimapScale,
+    y: MINIMAP_PADDING + (point.y - bounds.minY) * minimapScale,
+  };
+}
+
+/**
+ * Project a world-space viewport rectangle onto the minimap, clamped to the
+ * padded body so a stage larger than the framed set cannot hide the map.
+ */
+export function minimapRectFor(
+  bounds: AtlasFramingBounds,
+  minimapScale: number,
+  worldRect: { x: number; y: number; width: number; height: number },
+): { left: number; top: number; width: number; height: number } {
+  const min = MINIMAP_PADDING;
+  const maxX = MINIMAP_WIDTH - MINIMAP_PADDING;
+  const maxY = MINIMAP_HEIGHT - MINIMAP_PADDING;
+  const left = Math.max(min, Math.min(maxX - 2, min + (worldRect.x - bounds.minX) * minimapScale));
+  const top = Math.max(min, Math.min(maxY - 2, min + (worldRect.y - bounds.minY) * minimapScale));
+  const right = Math.max(
+    left,
+    Math.min(maxX, min + (worldRect.x + worldRect.width - bounds.minX) * minimapScale),
+  );
+  const bottom = Math.max(
+    top,
+    Math.min(maxY, min + (worldRect.y + worldRect.height - bounds.minY) * minimapScale),
+  );
+  return { left, top, width: Math.max(2, right - left), height: Math.max(2, bottom - top) };
 }
 
 /** Map a click inside the minimap body to a world point. */
@@ -338,5 +403,8 @@ export function worldPointFromMinimap(
   localX: number,
   localY: number,
 ): AtlasPosition {
-  return { x: bounds.minX + localX / minimapScale, y: bounds.minY + localY / minimapScale };
+  return {
+    x: bounds.minX + (localX - MINIMAP_PADDING) / minimapScale,
+    y: bounds.minY + (localY - MINIMAP_PADDING) / minimapScale,
+  };
 }

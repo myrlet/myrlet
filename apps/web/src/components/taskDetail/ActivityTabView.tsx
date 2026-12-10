@@ -2,9 +2,11 @@
  * Activity: the read-only Harness timeline, ordered by `seq`, under the run
  * telemetry bar and behind a local filter + search row.
  *
- * A local filter (`All`, `Errors only`, `Tool calls`) and the search input
+ * A local filter (`All`, `Errors`, `Tools`, `Msgs`) and the search input
  * narrow what is rendered without changing what Activity means or how much was
- * captured: both are pure views over the already-read items.
+ * captured: both are pure views over the already-read items. The compact
+ * toolbar keeps the filter tabs and icon actions on one or two rows, and opens
+ * the search field full width from its icon.
  *
  * Activity is not a verdict and never changes Task status. A tool that the
  * Harness reported as an error is labelled as that report, a call still
@@ -12,8 +14,8 @@
  * stated as absent instead of being inferred from the Task outcome.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownToLine, ArrowUpToLine, Brain, ChevronRight, Download, FileText, Search } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { ArrowDownToLine, ArrowUpToLine, Brain, ChevronRight, Download, FileText, Search, X } from "lucide-react";
 
 import type { ActivityItem, TaskRecord } from "../../api/types";
 import { isOmitted } from "../../api/types";
@@ -34,29 +36,14 @@ import {
 
 const formatSeq = (seq: number): string => `#${String(seq).padStart(3, "0")}`;
 
-/** How many blocks in a consecutive reasoning group carry each form of reasoning content. */
-function reasoningGroupSummary(items: readonly ActivityItem[]): string {
-  const summaries = items.filter(
-    (item) =>
-      item.kind === "reasoning" &&
-      !isOmitted(item.data) &&
-      reasoningSummary(item.data) !== null,
-  ).length;
-  const texts = items.filter(
-    (item) =>
-      item.kind === "reasoning" &&
-      !isOmitted(item.data) &&
-      reasoningText(item.data) !== null,
-  ).length;
-  if (summaries > 0 && texts > 0) {
-    return `${summaries} with summary · ${texts} with thinking text`;
-  }
-  if (summaries > 0) return `${summaries} with summary`;
-  if (texts > 0) return `${texts} with thinking text`;
-  const omitted = items.some(
-    (item) => item.kind === "reasoning" && isOmitted(item.data),
+/** A reasoning block with neither provider summary nor emitted text. */
+function isEmptyReasoning(item: ActivityItem): boolean {
+  return (
+    item.kind === "reasoning" &&
+    !isOmitted(item.data) &&
+    reasoningSummary(item.data) === null &&
+    reasoningText(item.data) === null
   );
-  return omitted ? "content unavailable" : "no text or summaries";
 }
 
 export interface ActivityTabViewProps {
@@ -106,6 +93,13 @@ export function ActivityTabView({
   );
   const [filter, setFilter] = useState<ActivityFilter>(initialErrors ? "errors" : cachedUi?.filter ?? "all");
   const [query, setQuery] = useState(initialErrors ? "" : cachedUi?.query ?? "");
+  // The compact toolbar shows a search icon; the full-width field opens on demand.
+  const [searchOpen, setSearchOpen] = useState(
+    () => (initialErrors ? "" : cachedUi?.query ?? "").trim() !== "",
+  );
+  const searchFieldId = useId();
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [continueSearch, setContinueSearch] = useState(false);
   const [followLive, setFollowLive] = useState(false);
   const hasSavedScroll = activityScrollTopByTask.has(task.id);
@@ -129,6 +123,7 @@ export function ActivityTabView({
     setExpanded(nextCached?.expanded ?? new Set());
     setFilter(nextCached?.filter ?? "all");
     setQuery(nextCached?.query ?? "");
+    setSearchOpen((nextCached?.query ?? "").trim() !== "");
     setContinueSearch(false);
     setFollowLive(false);
     setJumpToLatest(focusSeq === null && !nextHasSavedScroll);
@@ -138,6 +133,20 @@ export function ActivityTabView({
     restoredScrollRef.current = false;
     appliedFocusRef.current = null;
   }
+
+  // Opening the search field moves focus into it without stealing focus on mount.
+  useEffect(() => {
+    if (searchOpen) {
+      searchInputRef.current?.focus();
+    }
+  }, [searchOpen]);
+
+  const closeSearch = useCallback(() => {
+    setQuery("");
+    setContinueSearch(false);
+    setSearchOpen(false);
+    window.requestAnimationFrame(() => searchTriggerRef.current?.focus());
+  }, []);
 
   // Persist and restore per-Task scroll position across Overview ↔ Activity tab switches (O3).
   useEffect(() => {
@@ -418,29 +427,28 @@ export function ActivityTabView({
       case "toolCalls":
         return "Tools";
       case "messages":
-        return "Messages";
-      case "notifications":
-        return "Notifications";
+        return "Msgs";
       default:
         return fallback;
     }
   };
 
-  /* Group only consecutive low-priority Reasoning events (2+ in a row); keep
-     every Tool Call, Message, Notification, and Error flat and ungrouped. */
+  /* Collapse only consecutive Reasoning rows that have neither a provider
+     summary nor emitted text. Nonempty reasoning keeps its own row, and an
+     intervening action, message, or nonempty block ends the group. */
   const timelineEntries = useMemo(() => {
     const out: Array<
       | { readonly kind: "single"; readonly item: ActivityItem }
-      | { readonly kind: "reasoningGroup"; readonly items: readonly ActivityItem[] }
+      | { readonly kind: "reasoningGroup"; readonly items: ActivityItem[] }
     > = [];
     for (const item of shownItems) {
-      if (item.kind === "reasoning") {
+      if (isEmptyReasoning(item)) {
         const last = out[out.length - 1];
         if (last?.kind === "reasoningGroup") {
-          out[out.length - 1] = { kind: "reasoningGroup", items: [...last.items, item] };
+          last.items.push(item);
           continue;
         }
-        if (last?.kind === "single" && last.item.kind === "reasoning") {
+        if (last?.kind === "single" && isEmptyReasoning(last.item)) {
           out[out.length - 1] = { kind: "reasoningGroup", items: [last.item, item] };
           continue;
         }
@@ -548,27 +556,45 @@ export function ActivityTabView({
                   >
                     {filterLabel(entry.id, entry.label)}
                     {entry.id === "errors" && reportedErrorCount > 0 ? (
-                      <span className="activity-filter-count tabular">
+                      <span
+                        className="activity-filter-count tabular"
+                        title={`${reportedErrorCount} reported errors in the loaded ${activity.items.length} of ${task.activityCount} entries`}
+                      >
                         {reportedErrorCount}
                       </span>
                     ) : null}
                   </button>
                 ))}
               </div>
-              <label className="activity-search">
-                <Search size={13} strokeWidth={1.75} aria-hidden="true" />
-                <input
-                  type="search"
-                  className="activity-search-input"
-                  placeholder="Search…"
+              {hideTelemetry && !searchOpen ? (
+                <button
+                  ref={searchTriggerRef}
+                  type="button"
+                  className="activity-util-btn activity-util-icon activity-search-trigger"
                   aria-label="Search Activity"
-                  value={query}
-                  onChange={(event) => {
-                    setQuery(event.target.value);
-                    setContinueSearch(false);
-                  }}
-                />
-              </label>
+                  aria-expanded="false"
+                  title="Search Activity"
+                  onClick={() => setSearchOpen(true)}
+                >
+                  <Search size={13} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              ) : null}
+              {hideTelemetry ? null : (
+                <label className="activity-search">
+                  <Search size={13} strokeWidth={1.75} aria-hidden="true" />
+                  <input
+                    type="search"
+                    className="activity-search-input"
+                    placeholder="Search…"
+                    aria-label="Search Activity"
+                    value={query}
+                    onChange={(event) => {
+                      setQuery(event.target.value);
+                      setContinueSearch(false);
+                    }}
+                  />
+                </label>
+              )}
               {hideTelemetry ? (
                 <div className="activity-toolbar-utilities">
                   <span
@@ -576,14 +602,12 @@ export function ActivityTabView({
                     title={
                       filter !== "all" || query.trim() !== ""
                         ? `${shownItems.length} matching in ${activity.items.length} loaded of ${task.activityCount} total events`
-                        : `Loaded ${activity.items.length} / ${task.activityCount} events`
+                        : `Loaded ${activity.items.length} of ${task.activityCount} events`
                     }
                   >
                     {jumpToLatest && activity.hasMore
                       ? `Loading latest (${activity.items.length}/${task.activityCount})…`
-                      : filter !== "all" || query.trim() !== ""
-                        ? `${shownItems.length} / ${task.activityCount}`
-                        : `${activity.items.length}/${task.activityCount}`}
+                      : `${shownItems.length}/${task.activityCount}`}
                   </span>
                   {offscreenNewCount > 0 ? (
                     <button
@@ -600,24 +624,24 @@ export function ActivityTabView({
                   {onOpenLastMessage !== undefined ? (
                     <button
                       type="button"
-                      className="activity-util-btn"
+                      className="activity-util-btn activity-util-icon"
                       onClick={onOpenLastMessage}
+                      aria-label="Last message"
                       title="View last assistant message as Markdown"
                     >
                       <FileText size={12} strokeWidth={1.75} aria-hidden="true" />
-                      <span>Last message</span>
                     </button>
                   ) : null}
                   {onDownloadArchive !== undefined ? (
                     <button
                       type="button"
-                      className="activity-util-btn"
+                      className="activity-util-btn activity-util-icon"
                       disabled={archiveDownloading}
                       onClick={onDownloadArchive}
+                      aria-label={archiveDownloading ? "Downloading Raw logs" : "Raw logs"}
                       title="Download raw Harness log archive (events.jsonl)"
                     >
                       <Download size={12} strokeWidth={1.75} aria-hidden="true" />
-                      <span>{archiveDownloading ? "Downloading…" : "Raw logs"}</span>
                     </button>
                   ) : null}
                   {task.status === "dispatched" ? (
@@ -637,19 +661,19 @@ export function ActivityTabView({
                     <>
                       <button
                         type="button"
-                        className="activity-util-btn"
+                        className="activity-util-btn activity-util-icon"
                         onClick={() => {
                           setJumpToLatest(false);
                           scrollToTop();
                         }}
+                        aria-label="Top"
                         title="Jump to first event"
                       >
                         <ArrowUpToLine size={12} strokeWidth={1.75} aria-hidden="true" />
-                        <span>Top</span>
                       </button>
                       <button
                         type="button"
-                        className="activity-util-btn"
+                        className="activity-util-btn activity-util-icon"
                         onClick={() => {
                           if (activity.hasMore) {
                             setJumpToLatest(true);
@@ -657,14 +681,51 @@ export function ActivityTabView({
                             scrollToBottom("auto");
                           }
                         }}
+                        aria-label="Latest"
                         title="Jump to latest event"
                       >
                         <ArrowDownToLine size={12} strokeWidth={1.75} aria-hidden="true" />
-                        <span>Latest</span>
                       </button>
                     </>
                   ) : null}
                 </div>
+              ) : null}
+              {hideTelemetry && searchOpen ? (
+                <label className="activity-search activity-search-full">
+                  <Search size={13} strokeWidth={1.75} aria-hidden="true" />
+                  <input
+                    id={searchFieldId}
+                    ref={searchInputRef}
+                    type="search"
+                    className="activity-search-input"
+                    placeholder="Search Activity…"
+                    aria-label="Search Activity"
+                    value={query}
+                    onChange={(event) => {
+                      setQuery(event.target.value);
+                      setContinueSearch(false);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Escape") return;
+                      event.stopPropagation();
+                      if (query !== "") {
+                        setQuery("");
+                        setContinueSearch(false);
+                      } else {
+                        closeSearch();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="activity-search-close"
+                    aria-label="Close search"
+                    title="Close search"
+                    onClick={closeSearch}
+                  >
+                    <X size={12} strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                </label>
               ) : null}
             </div>
             {shownItems.length === 0 ? (
@@ -704,6 +765,8 @@ export function ActivityTabView({
                     <li
                       key={`reasoning-${entry.items[0].seq}`}
                       className="activity-row activity-reasoning-group"
+                      data-kind="reasoning"
+                      data-empty-reasoning="true"
                     >
                       <details className="activity-reasoning-disclosure">
                         <summary className="activity-toggle">
@@ -717,7 +780,7 @@ export function ActivityTabView({
                           <span className="activity-row-head">
                             <span className="activity-kind">Reasoning</span>
                             <span className="activity-summary-line tabular">
-                              {entry.items.length} steps · {reasoningGroupSummary(entry.items)}
+                              {entry.items.length} empty reasoning steps
                             </span>
                           </span>
                         </summary>

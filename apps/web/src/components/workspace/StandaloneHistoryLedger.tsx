@@ -1,7 +1,7 @@
 /**
- * Collapsible Bottom Standalone History Ledger (outside canvas transform).
+ * Collapsible Bottom History Ledger (outside canvas transform).
  *
- * Docked cleanly above the bottom status bar, collapsed by default so the
+ * Docked to the bottom of the Topology column, collapsed by default so the
  * infinite 2D Topology canvas keeps full vertical breathing room. Renders
  * isolated terminal Tasks (`finished` newest-first, plus a nested collapsible
  * `Cancelled` tombstone section collapsed by default) in crisp 1:1 DOM.
@@ -84,7 +84,7 @@ export function StandaloneHistoryLedger({
       ref={ledgerRef}
       className="history-ledger"
       data-open={open}
-      aria-label="Standalone history ledger"
+      aria-label="History ledger"
     >
       <button
         type="button"
@@ -99,7 +99,7 @@ export function StandaloneHistoryLedger({
           data-open={open}
           aria-hidden="true"
         />
-        <span className="history-ledger-title">Standalone History</span>
+        <span className="history-ledger-title">History</span>
         <span className="history-ledger-counts tabular">
           {finished.length} finished
           {cancelled.length > 0 ? ` · ${cancelled.length} cancelled` : ""}
@@ -135,17 +135,26 @@ export function StandaloneHistoryLedger({
                           <span className="history-ledger-row-title">
                             {taskDisplayTitle(task)}
                           </span>
-                          <span className="history-ledger-space">{task.spaceId}</span>
+                          <span
+                            className="history-ledger-space"
+                            title={task.spaceId || undefined}
+                          >
+                            {task.spaceId}
+                          </span>
                           {hasSteps ? (
                             <span className="history-ledger-pill tabular">
                               <FileText size={10} strokeWidth={1.75} aria-hidden="true" />
                               {task.progressSummary!.resolvedSteps}/{task.progressSummary!.totalSteps}
                             </span>
-                          ) : null}
+                          ) : (
+                            <span className="history-ledger-cell" aria-hidden="true" />
+                          )}
                           {duration ? (
                             <span className="history-ledger-meta tabular">{duration}</span>
-                          ) : null}
-                          <span className="history-ledger-meta tabular">
+                          ) : (
+                            <span className="history-ledger-cell" aria-hidden="true" />
+                          )}
+                          <span className="history-ledger-meta history-ledger-updated tabular">
                             {formatRelativeTime(task.updatedAtMs)}
                           </span>
                         </button>
@@ -196,13 +205,21 @@ export function StandaloneHistoryLedger({
                               <span className="history-ledger-row-title history-ledger-title-cancelled">
                                 {taskDisplayTitle(task)}
                               </span>
-                              <span className="history-ledger-space">{task.spaceId}</span>
+                              <span
+                                className="history-ledger-space"
+                                title={task.spaceId || undefined}
+                              >
+                                {task.spaceId}
+                              </span>
                               {uncertain && task.cancelState ? (
-                                <span className="history-ledger-warn">
-                                  {CANCEL_STATE_LABELS[task.cancelState]}
+                                <span className="history-ledger-warn" title={CANCEL_STATE_LABELS[task.cancelState]}>
+                                  {task.cancelState === "uncertain" ? "Uncertain" : "Failed"}
                                 </span>
-                              ) : null}
-                              <span className="history-ledger-meta tabular">
+                              ) : (
+                                <span className="history-ledger-cell" aria-hidden="true" />
+                              )}
+                              <span className="history-ledger-meta history-ledger-duration" aria-hidden="true" />
+                              <span className="history-ledger-meta history-ledger-updated tabular">
                                 {formatRelativeTime(task.updatedAtMs)}
                               </span>
                             </button>

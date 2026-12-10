@@ -115,15 +115,24 @@ function Harness({
 }
 
 describe("AuthenticatedWorkspace navigation defaults", () => {
-  it("opens on Canvas with List panel closed and Recent selected in the Active/Recent/All perspective toggle", () => {
+  function openFilters(): HTMLElement {
+    fireEvent.click(screen.getByRole("button", { name: /^Filter Tasks$|^Filter, / }));
+    return screen.getByRole("dialog", { name: "Filters" });
+  }
+
+  function perspectiveGroup(): HTMLElement {
+    return screen.getByRole("group", { name: "Focus perspective" });
+  }
+
+  it("opens on Canvas with List panel closed and All selected in the Filter popover", () => {
     render(<Harness calls={[]} />);
 
     const listGroup = screen.getByRole("group", { name: "Task list panel" });
     const listBtn = within(listGroup).getByRole("button", { name: "List" });
     expect(listBtn.getAttribute("aria-pressed")).toBe("false");
 
-    const perspectiveSwitch = screen.getByRole("group", { name: "Focus perspective" });
-    const perspectiveButtons = within(perspectiveSwitch).getAllByRole("button");
+    openFilters();
+    const perspectiveButtons = within(perspectiveGroup()).getAllByRole("button");
     expect(perspectiveButtons[0]?.textContent).toBe("All");
     expect(perspectiveButtons[1]?.textContent).toContain("Active");
     expect(perspectiveButtons[0]?.getAttribute("aria-pressed")).toBe("true");
@@ -132,12 +141,27 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     expect(document.querySelector(".view-body")?.getAttribute("data-view")).toBe("board");
   });
 
+  it("hides the Filter popover in Worker Slots and states Hub, Worker, and slot facts", () => {
+    render(<Harness calls={[]} />);
+
+    const workers = screen.getByRole("button", { name: /Workers online/ });
+    expect(workers.getAttribute("title")).toContain("Hub live");
+    expect(workers.getAttribute("title")).toContain("1/1 Workers online");
+    expect(workers.getAttribute("title")).toContain("1/2 slots occupied");
+    expect(screen.getByRole("button", { name: /^Filter Tasks$|^Filter, / })).toBeTruthy();
+
+    fireEvent.click(workers);
+    expect(screen.queryByRole("button", { name: /^Filter Tasks$|^Filter, / })).toBeNull();
+  });
+
   it("explains an empty Active scope and returns directly to the finished Tasks in All", async () => {
     render(<Harness calls={[]} tasks={[ENDED]} />);
 
-    const perspective = screen.getByRole("group", { name: "Focus perspective" });
-    fireEvent.click(within(perspective).getByRole("button", { name: /Active/ }));
-    expect(within(perspective).getByRole("button", { name: /Active/ }).getAttribute("aria-pressed")).toBe("true");
+    openFilters();
+    fireEvent.click(within(perspectiveGroup()).getByRole("button", { name: /Active/ }));
+    expect(
+      within(perspectiveGroup()).getByRole("button", { name: /Active/ }).getAttribute("aria-pressed"),
+    ).toBe("true");
 
     /* All three assertions run: no early `return waitFor(...)`, whose trailing
        `expect`s would settle after the test already resolved. */
@@ -148,14 +172,18 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "View all Tasks" }));
 
+    // An outside pointer press would dismiss the popover; reopen if it closed.
+    if (screen.queryByRole("dialog", { name: "Filters" }) === null) {
+      openFilters();
+    }
     expect(
-      within(perspective).getByRole("button", { name: "All" }).getAttribute("aria-pressed"),
+      within(perspectiveGroup()).getByRole("button", { name: "All" }).getAttribute("aria-pressed"),
     ).toBe("true");
     expect(
       screen.getByText(/All quiet — no active tasks or dependency graphs/i),
     ).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: /Open Standalone History \(1\)/i }),
+      screen.getByRole("button", { name: /Open History \(1\)/i }),
     ).toBeTruthy();
   });
 
@@ -182,12 +210,25 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
 });
 
 describe("AuthenticatedWorkspace jumpToTask", () => {
+  function openFilters(): HTMLElement {
+    fireEvent.click(screen.getByRole("button", { name: /^Filter Tasks$|^Filter, / }));
+    return screen.getByRole("dialog", { name: "Filters" });
+  }
+
+  function showTopology(): void {
+    fireEvent.click(screen.getByRole("tab", { name: "Topology" }));
+  }
+
   it("clears the status narrowing before opening a Task from a Worker Slot", async () => {
     const calls: (string | null)[] = [];
     render(<Harness calls={calls} />);
 
-    const perspective = screen.getByRole("group", { name: "Focus perspective" });
-    fireEvent.click(within(perspective).getByRole("button", { name: /Active/ }));
+    openFilters();
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Focus perspective" })).getByRole("button", {
+        name: /Active/,
+      }),
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Status" }));
     const statusMenu = screen.getByRole("menu", { name: "Filter by status" });
@@ -199,13 +240,22 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
     expect(within(queuedOption).getByText("Queued")).toBeTruthy();
     fireEvent.click(queuedOption);
     expect(screen.getByRole("button", { name: "Queued" })).toBeTruthy();
+    // Perspective + one status = two non-default filters on the Filter trigger.
+    expect(
+      screen.getByRole("button", { name: "Filter, 2 non-default filters" }),
+    ).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /Workers/ }));
     const panel = document.querySelector(".worker-slots-view");
     expect(panel).not.toBeNull();
+    // Worker Slots has no status narrowing of its own.
+    expect(screen.queryByRole("button", { name: /^Filter Tasks$|^Filter, / })).toBeNull();
     fireEvent.click(await within(panel as HTMLElement).findByText("Filtered target"));
 
     await waitFor(() => expect(calls).toContain(TARGET.id));
+
+    showTopology();
+    openFilters();
     expect(screen.getByRole("button", { name: "Status" })).toBeTruthy();
     expect(
       within(screen.getByRole("group", { name: "Focus perspective" }))
@@ -221,8 +271,12 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
     const calls: (string | null)[] = [];
     render(<Harness calls={calls} />);
 
-    const perspective = screen.getByRole("group", { name: "Focus perspective" });
-    fireEvent.click(within(perspective).getByRole("button", { name: /Active/ }));
+    openFilters();
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Focus perspective" })).getByRole("button", {
+        name: /Active/,
+      }),
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Status" }));
     const statusMenu = screen.getByRole("menu", { name: "Filter by status" });
@@ -238,6 +292,8 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
     await waitFor(() => expect(calls).toContain(TARGET.id));
 
     // TARGET was visible under Active + Dispatched, so neither is cleared.
+    showTopology();
+    openFilters();
     expect(screen.getByRole("button", { name: "Dispatched" })).toBeTruthy();
     expect(
       within(screen.getByRole("group", { name: "Focus perspective" }))

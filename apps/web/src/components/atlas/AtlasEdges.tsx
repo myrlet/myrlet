@@ -9,6 +9,8 @@
  *   standalone tasks).
  */
 
+import { useState } from "react";
+
 import type { AtlasEdge, AtlasEdgeKind, AtlasSubgraph } from "../workAtlasLayout";
 
 type EdgeTone = "running" | "blocked" | "terminal" | "default";
@@ -73,6 +75,7 @@ interface AtlasEdgeLayerProps {
 }
 
 export function AtlasEdgeLayer({ width, height, edges, subgraph }: AtlasEdgeLayerProps) {
+  const [hoveredEdgeKey, setHoveredEdgeKey] = useState<string | null>(null);
   return (
     <svg
       className="atlas-edges"
@@ -150,6 +153,7 @@ export function AtlasEdgeLayer({ width, height, edges, subgraph }: AtlasEdgeLaye
               data-flowing={tone === "running" && highlighted ? "true" : undefined}
               data-highlighted={highlighted ? "true" : undefined}
               data-dimmed={dimmed ? "true" : undefined}
+              data-hovered={hoveredEdgeKey === edge.key ? "true" : undefined}
               d={edge.path}
               fill="none"
               stroke={strokeColor}
@@ -159,7 +163,22 @@ export function AtlasEdgeLayer({ width, height, edges, subgraph }: AtlasEdgeLaye
               markerEnd={`url(#${markerId(edge.kind, tone, highlighted)})`}
             />
 
-            {highlighted && pillText !== null ? (
+            {/* A wider transparent hit path reveals the relationship label on
+                edge hover only, never on card hover. */}
+            <path
+              d={edge.path}
+              fill="none"
+              stroke="transparent"
+              strokeWidth={16}
+              style={{ pointerEvents: "stroke", cursor: pillText === null ? "default" : "help" }}
+              onPointerDown={(event) => event.stopPropagation()}
+              onPointerEnter={() => setHoveredEdgeKey(edge.key)}
+              onPointerLeave={() =>
+                setHoveredEdgeKey((current) => (current === edge.key ? null : current))
+              }
+            />
+
+            {hoveredEdgeKey === edge.key && pillText !== null ? (
               <g className="atlas-edge-label" data-highlighted="true">
                 <rect
                   className="atlas-edge-pill"

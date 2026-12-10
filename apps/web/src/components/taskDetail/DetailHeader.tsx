@@ -159,9 +159,9 @@ export function PendingDetailHeader({
           <span className="detail-breadcrumb-current">Task</span>
         </nav>
         <h2 className="detail-title detail-title-clamp">{title}</h2>
-        <div className="detail-subtitle">
+        <div className="detail-subtitle detail-meta-tags">
           {status === null ? null : <TaskStatusBadge status={status} />}
-          <span className="detail-id-short mono" title={taskId}>
+          <span className="detail-meta-tag detail-id-short mono" title={taskId}>
             {middleTruncateId(taskId)}
           </span>
           {loading ? (
@@ -256,72 +256,30 @@ export function LoadedDetailHeader({
     <header className="detail-header">
       <div className="detail-heading">
         {hasTopBar ? (
-          <>
-            <div className="detail-header-top">
-              {returnTask === null ? null : (
-                <button
-                  type="button"
-                  className="detail-return-task"
-                  onClick={onReturnTask}
-                  title={`Back to ${returnTask.title}`}
-                >
-                  ← Back to original Task
-                </button>
-              )}
-              {ancestry.length > 1 && (
-                <nav className="detail-breadcrumb" aria-label="Task ancestry">
-                  <AncestryBreadcrumb ancestry={ancestry} onSelectTask={onSelectTask} />
-                </nav>
-              )}
-              <div className="detail-header-actions" role="group" aria-label="Task detail view">
-                {onToggleExpanded ? (
-                  <button
-                    type="button"
-                    className="icon-button"
-                    aria-label={expanded ? "Collapse Focus Reader to side workbench" : "Expand to Focus Reader"}
-                    title={expanded ? "Collapse to side workbench" : "Expand to Focus Reader (⤢)"}
-                    onClick={onToggleExpanded}
-                  >
-                    {expanded ? (
-                      <Minimize2 size={14} strokeWidth={1.75} aria-hidden="true" />
-                    ) : (
-                      <Maximize2 size={14} strokeWidth={1.75} aria-hidden="true" />
-                    )}
-                  </button>
-                ) : null}
-                <CloseButton onClose={onClose} />
-              </div>
-            </div>
-            <h2 className="detail-title detail-title-clamp" title={task.task.title}>
-              {task.task.title}
-            </h2>
-          </>
-        ) : (
-          <div className="detail-title-row">
-            <h2 className="detail-title detail-title-clamp" title={task.task.title}>
-              {task.task.title}
-            </h2>
-            <div className="detail-header-actions" role="group" aria-label="Task detail view">
-              {onToggleExpanded ? (
-                <button
-                  type="button"
-                  className="icon-button"
-                  aria-label={expanded ? "Collapse Focus Reader to side workbench" : "Expand to Focus Reader"}
-                  title={expanded ? "Collapse to side workbench" : "Expand to Focus Reader (⤢)"}
-                  onClick={onToggleExpanded}
-                >
-                  {expanded ? (
-                    <Minimize2 size={14} strokeWidth={1.75} aria-hidden="true" />
-                  ) : (
-                    <Maximize2 size={14} strokeWidth={1.75} aria-hidden="true" />
-                  )}
-                </button>
-              ) : null}
-              <CloseButton onClose={onClose} />
-            </div>
+          <div className="detail-header-top">
+            {returnTask === null ? null : (
+              <button
+                type="button"
+                className="detail-return-task"
+                onClick={onReturnTask}
+                title={`Back to ${returnTask.title}`}
+              >
+                ← Back to original Task
+              </button>
+            )}
+            {ancestry.length > 1 && (
+              <nav className="detail-breadcrumb" aria-label="Task ancestry">
+                <AncestryBreadcrumb ancestry={ancestry} onSelectTask={onSelectTask} />
+              </nav>
+            )}
           </div>
-        )}
-        <div className="detail-subtitle">
+        ) : null}
+        <h2 className="detail-title detail-title-clamp" title={task.task.title}>
+          {task.task.title}
+        </h2>
+        {/* Metadata wraps as compact tags. No separator glyphs, so a wrapped
+            row never leaves an orphan dot at the start of a line. */}
+        <div className="detail-subtitle detail-meta-tags" aria-label="Task metadata">
           <TaskStatusBadge status={status} />
           {task.archivedAtMs != null ? (
             <span
@@ -333,19 +291,19 @@ export function LoadedDetailHeader({
             </span>
           ) : null}
           {task.task.spaceId ? (
-            <span className="detail-header-space" title="Space">
+            <span className="detail-meta-tag detail-header-space" title="Space">
               {task.task.spaceId}
             </span>
           ) : null}
           {executorKind !== null ? (
-            <span className="detail-header-fact" title="Executor">
+            <span className="detail-meta-tag detail-header-fact" title="Executor">
               <HarnessGlyph kind={executorKind} />
               <span>{harnessName(executorKind)}</span>
             </span>
           ) : null}
           {endOutcomeFact === null ? null : (
             <span
-              className="detail-header-fact detail-header-outcome"
+              className="detail-meta-tag detail-header-fact detail-header-outcome"
               data-tone={endOutcome}
               title="How the Harness's final native turn ended; not a Task success verdict"
             >
@@ -354,7 +312,7 @@ export function LoadedDetailHeader({
           )}
           {task.claimedWorkerId !== null ? (
             <span
-              className="detail-header-fact"
+              className="detail-meta-tag detail-header-fact"
               title={
                 worker === null
                   ? task.claimedWorkerId
@@ -377,7 +335,7 @@ export function LoadedDetailHeader({
           ) : null}
           {duration !== "—" || startedAt != null ? (
             <span
-              className="detail-header-fact tabular"
+              className="detail-meta-tag detail-header-fact tabular"
               title={duration === "—" ? "Execution start time" : "Execution duration"}
             >
               <Clock3 size={11} strokeWidth={1.75} aria-hidden="true" />
@@ -391,27 +349,44 @@ export function LoadedDetailHeader({
             </span>
           ) : null}
           <span
-            className="detail-header-fact detail-header-updated tabular"
+            className="detail-meta-tag detail-header-fact detail-header-updated tabular"
             title={`Updated ${new Date(task.updatedAtMs).toLocaleString()}`}
           >
             {updatedText}
           </span>
           {loading && <span className="detail-refreshing" role="status">Updating…</span>}
-
-          <span className="detail-header-inline-tools" role="group" aria-label="Task tools">
-            <CopyIdChip key={taskId} taskId={taskId} copyId={copyId} />
+        </div>
+        {/* One utility row: copy Task ID, raw JSON, Focus Reader, close. */}
+        <div className="detail-utility-row" role="group" aria-label="Task detail tools">
+          <CopyIdChip key={taskId} taskId={taskId} copyId={copyId} />
+          <span className="header-spacer" />
+          <button
+            type="button"
+            className="detail-header-tool-btn"
+            data-active={jsonMode ? "true" : undefined}
+            aria-label={jsonMode ? "Hide Task JSON" : "Show Task JSON"}
+            title={jsonMode ? "Back to Task details" : "View raw Task JSON"}
+            onClick={onToggleJson}
+          >
+            <Braces size={12} strokeWidth={1.75} aria-hidden="true" />
+            <span>{jsonMode ? "Details" : "JSON"}</span>
+          </button>
+          {onToggleExpanded ? (
             <button
               type="button"
-              className="detail-header-tool-btn"
-              data-active={jsonMode ? "true" : undefined}
-              aria-label={jsonMode ? "Hide Task JSON" : "Show Task JSON"}
-              title={jsonMode ? "Back to Task details" : "View raw Task JSON"}
-              onClick={onToggleJson}
+              className="icon-button"
+              aria-label={expanded ? "Collapse Focus Reader to side workbench" : "Expand to Focus Reader"}
+              title={expanded ? "Collapse to side workbench" : "Expand to Focus Reader (⤢)"}
+              onClick={onToggleExpanded}
             >
-              <Braces size={12} strokeWidth={1.75} aria-hidden="true" />
-              <span>{jsonMode ? "Details" : "JSON"}</span>
+              {expanded ? (
+                <Minimize2 size={14} strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <Maximize2 size={14} strokeWidth={1.75} aria-hidden="true" />
+              )}
             </button>
-          </span>
+          ) : null}
+          <CloseButton onClose={onClose} />
         </div>
       </div>
     </header>

@@ -26,7 +26,7 @@ interface UseInspectorPanelOptions {
   /** The workspace body that goes inert behind the narrow sheet. */
   readonly backgroundRef: RefObject<HTMLElement | null>;
   /**
-   * The rest of the workspace shell (chrome, status bar) that must also be inert
+   * The rest of the workspace shell (chrome) that must also be inert
    * while the expanded workbench is a modal. Without these, keyboard focus can
    * leave the advertised `aria-modal` dialog for the header controls.
    */

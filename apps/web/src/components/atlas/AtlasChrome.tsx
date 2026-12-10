@@ -12,9 +12,9 @@ interface AtlasEmptyBoardProps {
   readonly onClearFilter: () => void;
   /** Present only while the Active perspective excludes the history in All. */
   readonly onShowAll?: () => void;
-  /** Number of isolated terminal Tasks tucked into the bottom Standalone History Ledger. */
+  /** Number of isolated terminal Tasks tucked into the bottom History Ledger. */
   readonly standaloneHistoryCount?: number;
-  /** Expands the bottom Standalone History Ledger directly from the quiet canvas. */
+  /** Expands the bottom History Ledger directly from the quiet canvas. */
   readonly onOpenHistory?: () => void;
 }
 
@@ -22,7 +22,7 @@ interface AtlasEmptyBoardProps {
  * Board with no canvas cards:
  * - Filtered to zero -> filter recovery controls.
  * - No active/topology tasks, but standalone history exists -> calm quiet state
- *   with a direct button to open the Standalone History Ledger.
+ *   with a direct button to open the History Ledger.
  * - Truly empty Space -> honest empty state.
  */
 export function AtlasEmptyBoard({
@@ -70,7 +70,7 @@ export function AtlasEmptyBoard({
             onClick={onOpenHistory}
           >
             <History size={13} strokeWidth={1.75} aria-hidden="true" />
-            <span>Open Standalone History ({standaloneHistoryCount})</span>
+            <span>Open History ({standaloneHistoryCount})</span>
           </button>
         ) : null}
       </div>

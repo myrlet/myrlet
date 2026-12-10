@@ -130,7 +130,7 @@ export function AtlasGroupFrames({
           <div className="atlas-standalone-head">
             <span className="atlas-standalone-badge">
               <Layers size={11} strokeWidth={1.85} aria-hidden="true" />
-              <span>Standalone</span>
+              <span>Dependency Graph</span>
             </span>
             <span className="atlas-group-count tabular">
               {standaloneZone.count} {standaloneZone.count === 1 ? "task" : "tasks"}

@@ -30,7 +30,7 @@ describe("StandaloneHistoryLedger", () => {
       />,
     );
 
-    const toggle = screen.getByRole("button", { name: /Standalone History/i });
+    const toggle = screen.getByRole("button", { name: /History/i });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText("Shipped release notes")).toBeNull();
 
@@ -38,11 +38,18 @@ describe("StandaloneHistoryLedger", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("Shipped release notes")).toBeTruthy();
 
+    // Missing steps keep their column, including for cancelled rows.
+    const finishedRow = screen.getByText("Shipped release notes").closest(".history-ledger-row");
+    expect(finishedRow?.children).toHaveLength(6);
+    expect(finishedRow?.querySelector(".history-ledger-space")?.textContent).toBe("myrlet");
+
+
     // Cancelled section stays collapsed by default
     expect(screen.queryByText("Aborted experiment")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Cancelled \(1\)/i }));
     expect(screen.getByText("Aborted experiment")).toBeTruthy();
-    expect(screen.getByText("Cancel uncertain")).toBeTruthy();
+    expect(screen.getByTitle("Cancel uncertain")).toBeTruthy();
+    expect(screen.getByText("Aborted experiment").closest("button")?.children).toHaveLength(6);
 
     fireEvent.click(screen.getByText("Shipped release notes"));
     expect(onSelect).toHaveBeenCalledWith("t_fin_1");

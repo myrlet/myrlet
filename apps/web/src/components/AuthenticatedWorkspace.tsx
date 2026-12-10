@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { workerLabel } from "../model/workerPresence";
+import { isWorkerOnline, workerLabel } from "../model/workerPresence";
 import { hasResultMarkdown } from "../model/taskResult";
 import { ActivityUiCacheProvider } from "../state/ActivityUiCacheContext";
 import type { Theme } from "../state/useAppearance";
@@ -31,7 +31,6 @@ import type { TaskReportView } from "./TaskReportPane";
 import { WorkersDrawer } from "./WorkersDrawer";
 import { useWorkerCommandNotices } from "./useWorkerCommandNotices";
 import { WorkspaceChrome } from "./workspace/WorkspaceChrome";
-import { WorkspaceStatusBar } from "./workspace/WorkspaceStatusBar";
 import { WorkspaceViewStack } from "./workspace/WorkspaceViewStack";
 import { useFlipProjection } from "./workspace/useFlipProjection";
 
@@ -62,7 +61,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const [adminAccessOpen, setAdminAccessOpen] = useState(false);
   const promptsTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const [atlasMeta, setAtlasMeta] = useState<AtlasBoardMeta>(INITIAL_ATLAS_META);
+  const [, setAtlasMeta] = useState<AtlasBoardMeta>(INITIAL_ATLAS_META);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [reportView, setReportView] = useState<TaskReportView | null>(null);
   const [pendingReportTaskId, setPendingReportTaskId] = useState<string | null>(null);
@@ -82,11 +81,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     () => (selectedWorkerId === null ? null : (workers.find((w) => w.workerId === selectedWorkerId) ?? null)),
     [selectedWorkerId, workers],
   );
-  /** Chrome and status bar join the inert background while the workbench is modal. */
+  /** Chrome joins the inert background while the workbench is modal. */
   const chromeRef = useRef<HTMLElement | null>(null);
-  const statusBarRef = useRef<HTMLElement | null>(null);
   const extraBackgroundRefs = useMemo(
-    () => [chromeRef, statusBarRef],
+    () => [chromeRef],
     [],
   );
   const atlasRef = useRef<TaskGraphControls | null>(null);
@@ -127,7 +125,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     activeCount,
     focusWorkerId,
     setFocusWorkerId,
-    focusFilteredTasks,
     rows,
     allExpanded,
     toggleExpandAll,
@@ -210,7 +207,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   /* ----------------------------- Worker ops --------------------------- */
 
   const {
-    refresh,
     rotateWorker,
     revokeWorker,
     approveWorker,
@@ -369,6 +365,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       ? null
       : `${workerLabel(focusWorker)} · ${focusWorkerTaskCount}`;
 
+  const onlineWorkers = workers.filter(isWorkerOnline);
+  const totalSlotCount = onlineWorkers.reduce((sum, worker) => sum + (worker.inventory?.slots ?? 0), 0);
+  const occupiedSlotCount = onlineWorkers.reduce((sum, worker) => sum + worker.activeTasks, 0);
+
   return (
     <ActivityUiCacheProvider>
       <div
@@ -378,63 +378,64 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       >
         <WorkspaceChrome
           elementRef={chromeRef}
-          baseUrl={baseUrl}
-        connection={hub.connection}
-        eventCursor={hub.eventCursor}
-        onRefresh={refresh}
-        workersOpen={workersOpen}
-        onToggleWorkers={() => {
-          setPromptsOpen(false);
-          toggleWorkers();
-        }}
-        workersTriggerRef={workersTriggerRef}
-        onlineWorkerCount={workers.filter((w) => w.online && !w.revoked).length}
-        totalWorkerCount={workers.length}
-        pendingWorkerCount={workers.filter((w) => !w.revoked && w.approval === "pending").length}
-        promptsOpen={promptsOpen}
-        onTogglePrompts={() => {
-          setWorkersOpen(false);
-          setPromptsOpen((current) => !current);
-        }}
-        promptsTriggerRef={promptsTriggerRef}
-        theme={theme}
-        onChangeTheme={onChangeTheme}
-        onDisconnect={() => void hub.logout()}
-        disconnectPending={hub.logoutPending}
-        onOpenShortcuts={openShortcuts}
-        onOpenCapabilities={() => setCapabilitiesOpen(true)}
-        onOpenAdminAccess={() => setAdminAccessOpen(true)}
-        settings={hub.settings}
-        settingsBusy={settingsBusy}
-        settingsError={settingsError ?? hub.settingsError}
-        onChangeSecurityTrust={changeSecurityTrust}
-        settingsTriggerRef={settingsTriggerRef}
-        listTriggerRef={listTriggerRef}
-        perspective={perspective}
-        activeCount={activeCount}
-        onSelectPerspective={setPerspective}
-        statuses={statuses}
-        statusCounts={perspectiveCounts}
-        onToggleStatus={toggleStatus}
-        onClearStatuses={clearStatuses}
-        archivedCount={archivedCount}
-        workerToken={focusWorkerToken}
-        onClearWorker={() => setFocusWorkerId(null)}
-        isolated={canvasIsolated}
-        onClearIsolation={() => atlasRef.current?.isolateSelected()}
-        spaces={spaces}
-        currentSpace={currentSpace}
-        totalTaskCount={allTasksCount}
-        onSelectSpace={changeSpace}
-        spacesError={hub.spacesError}
-        mode={mode}
-        onSelectMode={(next) => {
-          if (next === "list") inspector.close();
-          setMode(next);
-        }}
-        projection={projection}
-        onSelectProjection={selectProjection}
-      />
+          connection={hub.connection}
+          workersOpen={workersOpen}
+          onToggleWorkers={() => {
+            setPromptsOpen(false);
+            toggleWorkers();
+          }}
+          workersTriggerRef={workersTriggerRef}
+          onlineWorkerCount={onlineWorkers.length}
+          totalWorkerCount={workers.length}
+          occupiedSlotCount={occupiedSlotCount}
+          totalSlotCount={totalSlotCount}
+          pendingWorkerCount={workers.filter((w) => !w.revoked && w.approval === "pending").length}
+          promptsOpen={promptsOpen}
+          onTogglePrompts={() => {
+            setWorkersOpen(false);
+            setPromptsOpen((current) => !current);
+          }}
+          promptsTriggerRef={promptsTriggerRef}
+          theme={theme}
+          onChangeTheme={onChangeTheme}
+          onDisconnect={() => void hub.logout()}
+          disconnectPending={hub.logoutPending}
+          onOpenShortcuts={openShortcuts}
+          onOpenCapabilities={() => setCapabilitiesOpen(true)}
+          onOpenAdminAccess={() => setAdminAccessOpen(true)}
+          settings={hub.settings}
+          settingsBusy={settingsBusy}
+          settingsError={settingsError ?? hub.settingsError}
+          onChangeSecurityTrust={changeSecurityTrust}
+          settingsTriggerRef={settingsTriggerRef}
+          listTriggerRef={listTriggerRef}
+          perspective={perspective}
+          activeCount={activeCount}
+          onSelectPerspective={setPerspective}
+          statuses={statuses}
+          statusCounts={perspectiveCounts}
+          onToggleStatus={toggleStatus}
+          onClearStatuses={clearStatuses}
+          archivedCount={archivedCount}
+          workerToken={focusWorkerToken}
+          onClearWorker={() => setFocusWorkerId(null)}
+          isolated={canvasIsolated}
+          onClearIsolation={() => atlasRef.current?.isolateSelected()}
+          spaces={spaces}
+          currentSpace={currentSpace}
+          totalTaskCount={allTasksCount}
+          matchingCount={projection === "workers" ? undefined : model.focusFilteredTasks.length}
+          tasksTruncated={hub.snapshot?.tasksTruncated}
+          onSelectSpace={changeSpace}
+          spacesError={hub.spacesError}
+          mode={mode}
+          onSelectMode={(next) => {
+            if (next === "list") inspector.close();
+            setMode(next);
+          }}
+          projection={projection}
+          onSelectProjection={selectProjection}
+        />
 
       {hub.logoutError === null ? null : (
         <div className="alert alert-error workspace-logout-error" role="alert">
@@ -550,19 +551,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           onCopyText={copyText}
         />
       ) : null}
-
-      <WorkspaceStatusBar
-        elementRef={statusBarRef}
-        connection={hub.connection}
-        workers={workers}
-        boardMode={boardMode}
-        atlasMeta={atlasMeta}
-        matchedCount={focusFilteredTasks.length}
-        loadedCount={allTasksCount}
-        totalTasks={hub.snapshot?.totalTasks ?? null}
-        tasksTruncated={hub.snapshot?.tasksTruncated ?? false}
-        lastSyncedAtMs={hub.lastSyncedAtMs}
-      />
 
       <CapabilitiesPanel
         open={capabilitiesOpen}

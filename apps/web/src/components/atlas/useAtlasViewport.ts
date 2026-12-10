@@ -17,9 +17,11 @@ import type {
   AtlasView,
 } from "../workAtlasLayout";
 import {
+  ATLAS_EDGE_CLEARANCE,
   INITIAL_ATLAS_VIEW,
   WHEEL_ZOOM_FACTOR,
   centerOnWorldPoint,
+  clampViewToBounds,
   fitWholeAtlas,
   initialAtlasView,
   panBy,
@@ -126,9 +128,12 @@ export function useAtlasViewport({
     (update) => {
       cancelCameraAnimation();
       gestureCameraRef.current = true;
-      setViewState(update);
+      setViewState(previous => {
+        const next = typeof update === "function" ? update(previous) : update;
+        return bounds && viewport.width && viewport.height ? clampViewToBounds(next, bounds, viewport) : next;
+      });
     },
-    [cancelCameraAnimation],
+    [bounds, cancelCameraAnimation, viewport],
   );
 
   const fit = useCallback(() => {
@@ -294,7 +299,20 @@ export function useAtlasViewport({
       framed !== null && (framed.width !== viewport.width || framed.height !== viewport.height);
     if (framed !== null && !resized) return;
     framedSizeRef.current = { width: viewport.width, height: viewport.height };
-    if (framed !== null && gestureCameraRef.current) return;
+    if (framed !== null && gestureCameraRef.current) {
+      /* An operator-owned camera survives a stage resize, but a shrinking stage
+         (split Workbench or expanded History) must not strand the board off
+         screen. Nudge pan only; the chosen zoom is left alone. */
+      setViewState((previous) =>
+        clampViewToBounds(
+          previous,
+          bounds,
+          { width: viewport.width, height: viewport.height },
+          ATLAS_EDGE_CLEARANCE,
+        ),
+      );
+      return;
+    }
     setViewState(initialAtlasView(viewport.width, viewport.height, bounds, anchors, positions));
   }, [anchors, bounds, positions, viewport.height, viewport.width]);
 

@@ -3,7 +3,7 @@
  *
  * Owns the perspective (All / Active), the multi-select status set, and the
  * List sort. The derived Task list and status counts are pure projections from
- * `model/taskFilters`, so board, list, and status bar all read the same set.
+ * `model/taskFilters`, so the board, list, and Filter popover all read the same set.
  *
  * The perspective is the primary switch: `all` is the default so a first visit
  * states the full loaded set; `active` narrows to the three moving states.

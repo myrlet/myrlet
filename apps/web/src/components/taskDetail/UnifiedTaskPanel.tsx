@@ -103,7 +103,7 @@ function StatusContextNote({
       ) : null}
       {isArchived ? (
         <p
-          className="exec-summary-note"
+          className="exec-summary-note exec-summary-archived"
           title={`Archived ${new Date(task.archivedAtMs!).toLocaleString()}`}
         >
           Archived {formatRelativeTime(task.archivedAtMs!)} · Hub retains full record; Worker local directory cleans up 72h after archival.
@@ -466,7 +466,7 @@ export function UnifiedTaskPanel({
           id={overviewPanelId}
           role="tabpanel"
           aria-labelledby={overviewTabId}
-          className="task-detail-tabpanel"
+          className="task-detail-tabpanel task-detail-overview-panel"
         >
           <StatusContextNote task={task} online={online} />
           <RoutingFacts task={task} workerRecords={workerRecords} />

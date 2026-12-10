@@ -143,13 +143,11 @@ function draftGroup(
   const nodes: AtlasNode[] = [];
   const placed = new Set<string>();
   let yCursor = 0;
-  let maxDepth = 0;
 
   const place = (task: SnapshotTaskSummary, depth: number): { top: number; bottom: number } => {
     const height = nodeHeightFor(task.status);
     if (placed.has(task.id)) return { top: yCursor, bottom: yCursor + height };
     placed.add(task.id);
-    maxDepth = Math.max(maxDepth, depth);
     const kids = (childrenByParent.get(task.id) ?? []).filter((kid) => !placed.has(kid.id));
     if (kids.length === 0) {
       const top = yCursor;
@@ -179,24 +177,29 @@ function draftGroup(
     }
   }
 
-  const contentWidth = maxDepth * (NODE_WIDTH + TREE_GAP_X) + NODE_WIDTH;
-  const contentHeight = nodes.reduce(
-    (max, node) => Math.max(max, node.y + nodeHeightFor(node.task.status)),
-    nodeHeightFor(root.status),
-  );
   const offsetNodes = nodes.map((node) => ({
     task: node.task,
     x: node.x + GROUP_PADDING,
     y: node.y + GROUP_HEADER_HEIGHT + GROUP_PADDING / 2,
   }));
+  /* Frames hug the columns and rows that actually hold cards instead of a
+     depth-derived worst case, so a sparse tree does not carry empty width. */
+  const contentRight = offsetNodes.reduce(
+    (max, node) => Math.max(max, node.x + NODE_WIDTH),
+    NODE_WIDTH,
+  );
+  const contentBottom = offsetNodes.reduce(
+    (max, node) => Math.max(max, node.y + nodeHeightFor(node.task.status)),
+    GROUP_HEADER_HEIGHT,
+  );
 
   return {
     rootId,
     root,
     tasks: ordered,
     nodes: offsetNodes,
-    width: contentWidth + GROUP_PADDING * 2,
-    height: contentHeight + GROUP_HEADER_HEIGHT + GROUP_PADDING * 1.5,
+    width: contentRight + GROUP_PADDING,
+    height: contentBottom + GROUP_PADDING / 2,
   };
 }
 
@@ -270,7 +273,9 @@ export function buildSpatialLayout(
   const groupPlacements: { draft: GroupDraft; col: number; y: number }[] = [];
 
   for (const draft of groupDrafts) {
-    const hasDeps = draft.tasks.some((task) => task.dependencies.length > 0);
+    const hasDeps = draft.tasks.some(
+      (task) => task.dependencies.length > 0 || task.sourceTaskId !== null,
+    );
     const frameWidth = draft.width + (hasDeps ? GROUP_DEP_GUTTER_RIGHT : 0);
     const col = useTwoColumns && colY[1] < colY[0] ? 1 : 0;
     const y = colY[col];
@@ -353,10 +358,15 @@ export function buildSpatialLayout(
     const contentHeight = Math.max(0, rowY - STANDALONE_GAP_Y - gridStartY);
     const contentWidth =
       usedColumns * NODE_WIDTH + Math.max(0, usedColumns - 1) * STANDALONE_GAP_X;
-    const minZoneWidth = placeSideBySide ? colWidth[targetCol] : workflowWidth;
-    /* Reserve extra right gutter room (76px) so right-column loopback arcs stay inside the dashed zone. */
-    const zoneWidth = Math.max(contentWidth + GROUP_PADDING * 2 + 76, minZoneWidth);
-    const zoneHeight = STANDALONE_HEADER_HEIGHT + contentHeight + GROUP_PADDING * 1.5;
+    /* Size the zone to the columns and rows that are occupied, not to the
+       neighbouring group column. A partly filled last row keeps its own
+       width; it does not inherit empty room from another zone. */
+    const usedRows = Math.ceil(standalone.length / effectiveColumns);
+    const zoneWidth = contentWidth + GROUP_PADDING * 2 + GROUP_DEP_GUTTER_RIGHT;
+    const zoneHeight =
+      STANDALONE_HEADER_HEIGHT +
+      (usedRows === 0 ? 0 : contentHeight) +
+      GROUP_PADDING * 1.5;
 
     standaloneZone = {
       x: zoneX,
