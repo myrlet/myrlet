@@ -9,7 +9,7 @@
  * only. Positions are presentation state: dragging a card never mutates a Task.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MutableRefObject } from "react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
@@ -19,6 +19,7 @@ import { AtlasEmptyBoard } from "./atlas/AtlasChrome";
 import { AtlasGroupFrames } from "./atlas/AtlasGroupFrames";
 import { AtlasToolbar } from "./atlas/AtlasToolbar";
 import {
+  ATLAS_EDGE_CLEARANCE,
   ZOOM_FACTOR,
   centerOnWorldPoint,
   densityFor,
@@ -27,14 +28,8 @@ import {
   visibleWorldRect,
 } from "./atlas/atlasViewport";
 import type { AtlasLod } from "./atlas/atlasViewport";
-import {
-  atlasAxisScales,
-  atlasCardMetricsFor,
-  projectPositions,
-  projectSpatialFrames,
-  projectedCardHeight,
-} from "./atlas/atlasProjection";
-import { computeSpatialEdges } from "./spatialLayout";
+import { projectSpatialFrames } from "./atlas/atlasProjection";
+import { NODE_HEIGHT, NODE_WIDTH, nodeHeightFor } from "./workAtlasLayout";
 import { useAtlasFocus } from "./atlas/useAtlasFocus";
 import { revealTaskInView } from "./atlas/atlasViewport";
 import { useAtlasOffsets } from "./atlas/useAtlasOffsets";
@@ -43,7 +38,6 @@ import { useAtlasViewport } from "./atlas/useAtlasViewport";
 import { useRelationFocus } from "./atlas/useRelationFocus";
 import { useSpatialModel } from "./atlas/useSpatialModel";
 import { toggleIn } from "../model/taskFilters";
-import { NODE_HEIGHT, NODE_WIDTH } from "./workAtlasLayout";
 import type { TaskWorkContext } from "../model/taskContext";
 
 export interface TaskGraphControls {
@@ -88,6 +82,7 @@ export interface TaskGraphViewProps {
   readonly activeStatusLabel: string | null;
   /** Everything that should re-frame the camera: scope, mode, and narrowing. */
   readonly scopeKey: string;
+  readonly showSpaceToken?: boolean;
   /** A Task the workspace wants the camera to fly to (slots or relations). */
   readonly flyToTaskId?: string | null;
   /** Called once the requested flight has been consumed. */
@@ -107,6 +102,9 @@ export interface TaskGraphViewProps {
   readonly controlsRef: MutableRefObject<TaskGraphControls | null>;
   readonly storageKey?: string;
   readonly taskContextById?: ReadonlyMap<string, TaskWorkContext>;
+  /** Standalone history count tucked below the canvas (for quiet-canvas empty state). */
+  readonly standaloneHistoryCount?: number;
+  readonly onOpenHistory?: () => void;
 }
 
 export function TaskGraphView(props: TaskGraphViewProps) {
@@ -119,6 +117,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     inspectorOpen,
     activeStatusLabel,
     scopeKey,
+    showSpaceToken = true,
     flyToTaskId = null,
     onFlightHandled,
     onToggleInspector,
@@ -133,6 +132,8 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     onIsolationChange,
     controlsRef,
     taskContextById = new Map(),
+    standaloneHistoryCount = 0,
+    onOpenHistory,
   } = props;
   const storageKey = props.storageKey ?? DEFAULT_ATLAS_STORAGE_KEY;
 
@@ -166,13 +167,41 @@ export function TaskGraphView(props: TaskGraphViewProps) {
      of moving them. */
   const zeroMatch = filterActive && tasks.length === 0;
   const layoutTasks = zeroMatch ? [] : allTasks;
-  const { spatial, positions, edges, workerById, bounds } = useSpatialModel(
+  const { spatial, positions, edges, workerById } = useSpatialModel(
     layoutTasks,
     workers,
     offsets,
     collapsedGroups,
     standaloneColumns ?? 1,
   );
+
+  const dynamicFrames = useMemo(
+    () =>
+      projectSpatialFrames(
+        spatial.groups,
+        spatial.standalone,
+        spatial.standaloneZone,
+        positions,
+        {
+          width: NODE_WIDTH,
+          compactHeight: nodeHeightFor("finished"),
+          standardHeight: NODE_HEIGHT,
+        },
+      ),
+    [spatial, positions],
+  );
+
+  // Frame exactly what the operator sees, including titles and edge gutters.
+  const bounds = useMemo(() => {
+    const frames = dynamicFrames.standaloneZone
+      ? [...dynamicFrames.groups, dynamicFrames.standaloneZone] : dynamicFrames.groups;
+    if (!frames.length) return null;
+    const minX = Math.min(...frames.map(frame => frame.x));
+    const minY = Math.min(...frames.map(frame => frame.y));
+    const maxX = Math.max(...frames.map(frame => frame.x + frame.width));
+    const maxY = Math.max(...frames.map(frame => frame.y + frame.height));
+    return { minX, minY, width: maxX - minX, height: maxY - minY };
+  }, [dynamicFrames]);
 
   const matchingIds = useMemo(() => new Set(tasks.map((task) => task.id)), [tasks]);
   const filteredOutIds =
@@ -223,7 +252,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
      change (the Workers rail or a window resize) is deliberately ignored, so a
      board the operator is reading is never reshaped; a new scope or a changed
      standalone count measures the grid it needs, including empty→non-empty. */
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (layoutTasks.length === 0) {
       // Reset the key so the next non-empty layout measures instead of keeping
       // a column count that belonged to a vanished board.
@@ -248,40 +277,10 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     });
   }, [view.scale]);
 
-  const cardMetrics = useMemo(() => atlasCardMetricsFor(view.scale), [view.scale]);
-  const axisScales = useMemo(() => atlasAxisScales(view.scale), [view.scale]);
-  const projectedPositions = useMemo(
-    () => projectPositions(positions, axisScales),
-    [positions, axisScales],
-  );
-  const projectedFrames = useMemo(
-    () =>
-      projectSpatialFrames(
-        spatial.groups,
-        spatial.standalone,
-        spatial.standaloneZone,
-        projectedPositions,
-        cardMetrics,
-      ),
-    [spatial, projectedPositions, cardMetrics],
-  );
-  const projectedEdges = useMemo(
-    () =>
-      computeSpatialEdges(
-        spatial.nodes.map((node) => node.task),
-        projectedPositions,
-        {
-          cardWidth: cardMetrics.width,
-          heightFor: (status) => projectedCardHeight(status, cardMetrics),
-        },
-      ),
-    [spatial.nodes, projectedPositions, cardMetrics],
-  );
-
   const pointer = useAtlasPointer({
     stageRef,
     view,
-    axisScales,
+    axisScales: { scaleX: view.scale, scaleY: view.scale },
     setView,
     basePositions: spatial.nodes.reduce(
       (map, node) => map.set(node.task.id, { x: node.x, y: node.y }),
@@ -302,7 +301,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     groups: spatial.groups,
     edges,
     positions,
-    inspectorOpen,
     setView,
     setCollapsedGroups,
   });
@@ -326,12 +324,14 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     const viewportWidth = element.clientWidth;
     const viewportHeight = element.clientHeight;
     if (viewportWidth <= 0 || viewportHeight <= 0) return;
-    const reserved = viewportWidth >= 1100 ? 482 : 0;
+    /* The split Workbench is a flex sibling, so this stage is already the space
+       left of it. Keep only the shared visible clearance instead of reserving
+       the panel width a second time. */
     const revealed = revealTaskInView(
       { ...viewRef.current },
       position,
       { width: viewportWidth, height: viewportHeight },
-      reserved,
+      ATLAS_EDGE_CLEARANCE,
     );
     /* Only pan, and only when something actually changes. The hook reads the
        unchanged zoom and updates the pan; a card already clear of the panel
@@ -494,7 +494,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     setCollapsedGroups((current) => toggleIn(current, rootId));
   }, []);
 
-  const viewWorld = visibleWorldRect(view, viewport);
+  const viewWorld = visibleWorldRect(view, viewport, inspectorOpen ? 20 : 0);
   const density = densityFor(view.scale);
   const empty = layoutTasks.length === 0;
 
@@ -506,16 +506,16 @@ export function TaskGraphView(props: TaskGraphViewProps) {
         model={{
           layout: {
             nodes: spatial.nodes,
-            width: projectedFrames.width,
-            height: projectedFrames.height,
+            width: dynamicFrames.width,
+            height: dynamicFrames.height,
           },
-          positions: projectedPositions,
-          edges: projectedEdges,
+          positions,
+          edges,
           workerById,
           taskContextById,
           density,
-          cardMetrics,
           filteredOutIds,
+          showSpaceToken,
         }}
         focus={{
           selectedTaskId,
@@ -537,13 +537,15 @@ export function TaskGraphView(props: TaskGraphViewProps) {
               filterActive={filterActive}
               onClearFilter={onClearFilter}
               onShowAll={onShowAll}
+              standaloneHistoryCount={standaloneHistoryCount}
+              onOpenHistory={onOpenHistory}
             />
           ) : null
         }
         overlays={
           <AtlasGroupFrames
-            groups={projectedFrames.groups}
-            standaloneZone={projectedFrames.standaloneZone}
+            groups={dynamicFrames.groups}
+            standaloneZone={dynamicFrames.standaloneZone}
             onToggleCollapse={toggleGroup}
           />
         }
@@ -569,7 +571,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
               restoreSnapshot={restoreSnapshot !== null}
               onArrange={onArrange}
               onRestore={onRestore}
-              edges={edges}
             />
           </>
         )}

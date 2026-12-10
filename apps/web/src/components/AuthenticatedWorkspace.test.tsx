@@ -7,10 +7,10 @@
  * widens an active narrowing before the hidden-selection rule can retract it.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useCallback, useState } from "react";
 import type { ComponentProps } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { makeSnapshot, makeWorker, workerDetail } from "../test/fixtures";
@@ -115,31 +115,80 @@ function Harness({
 }
 
 describe("AuthenticatedWorkspace navigation defaults", () => {
-  it("opens on Canvas with List panel closed and Recent selected in the Active/Recent/All perspective toggle", () => {
+  function openFilters(): HTMLElement {
+    fireEvent.click(screen.getByRole("button", { name: /^Filter Tasks$|^Filter, / }));
+    return screen.getByRole("dialog", { name: "Filters" });
+  }
+
+  function perspectiveGroup(): HTMLElement {
+    return screen.getByRole("group", { name: "Focus perspective" });
+  }
+
+  it("keeps the measured grid after switching back from Worker Slots", async () => {
+    vi.useFakeTimers();
+    // jsdom has no layout. Give the real stage desktop dimensions and return
+    // distinct card rects so the projection morph actually runs in this test.
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1440);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(800);
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return new DOMRect(this.closest(".worker-slots-view") ? 400 : 16, 40, 260, 100);
+    });
+    try {
+      render(<Harness calls={[]} tasks={[TARGET, OTHER]} />);
+      const positions = () => Array.from(document.querySelectorAll<HTMLElement>(".atlas-node"),
+        card => card.style.transform);
+      const before = positions();
+      expect(new Set(before.map(transform => transform.split(",")[0])).size).toBe(2);
+      fireEvent.click(screen.getByRole("tab", { name: "Worker Slots" }));
+      await act(() => vi.advanceTimersByTimeAsync(600));
+      fireEvent.click(screen.getByRole("tab", { name: "Topology" }));
+      await act(() => vi.advanceTimersByTimeAsync(600));
+      expect(positions()).toEqual(before);
+    } finally {
+      cleanup();
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens on Canvas with List panel closed and All selected in the Filter popover", () => {
     render(<Harness calls={[]} />);
 
     const listGroup = screen.getByRole("group", { name: "Task list panel" });
     const listBtn = within(listGroup).getByRole("button", { name: "List" });
     expect(listBtn.getAttribute("aria-pressed")).toBe("false");
 
-    const perspectiveSwitch = screen.getByRole("group", { name: "Task perspective" });
-    const perspectiveButtons = within(perspectiveSwitch).getAllByRole("button");
-    expect(perspectiveButtons[0]?.textContent).toContain("Active");
-    expect(perspectiveButtons[1]?.textContent).toBe("Recent");
-    expect(perspectiveButtons[2]?.textContent).toBe("All");
-    expect(perspectiveButtons[0]?.getAttribute("aria-pressed")).toBe("false");
-    expect(perspectiveButtons[1]?.getAttribute("aria-pressed")).toBe("true");
-    expect(perspectiveButtons[2]?.getAttribute("aria-pressed")).toBe("false");
+    openFilters();
+    const perspectiveButtons = within(perspectiveGroup()).getAllByRole("button");
+    expect(perspectiveButtons[0]?.textContent).toBe("All");
+    expect(perspectiveButtons[1]?.textContent).toContain("Active");
+    expect(perspectiveButtons[0]?.getAttribute("aria-pressed")).toBe("true");
+    expect(perspectiveButtons[1]?.getAttribute("aria-pressed")).toBe("false");
 
     expect(document.querySelector(".view-body")?.getAttribute("data-view")).toBe("board");
+  });
+
+  it("hides the Filter popover in Worker Slots and states Hub, Worker, and slot facts", () => {
+    render(<Harness calls={[]} />);
+
+    const workers = screen.getByRole("button", { name: /Workers online/ });
+    expect(workers.getAttribute("title")).toContain("Hub live");
+    expect(workers.getAttribute("title")).toContain("1/1 Workers online");
+    expect(workers.getAttribute("title")).toContain("1/2 slots occupied");
+    expect(screen.getByRole("button", { name: /^Filter Tasks$|^Filter, / })).toBeTruthy();
+
+    fireEvent.click(workers);
+    expect(screen.queryByRole("button", { name: /^Filter Tasks$|^Filter, / })).toBeNull();
   });
 
   it("explains an empty Active scope and returns directly to the finished Tasks in All", async () => {
     render(<Harness calls={[]} tasks={[ENDED]} />);
 
-    const perspective = screen.getByRole("group", { name: "Task perspective" });
-    fireEvent.click(within(perspective).getByRole("button", { name: /Active/ }));
-    expect(within(perspective).getByRole("button", { name: /Active/ }).getAttribute("aria-pressed")).toBe("true");
+    openFilters();
+    fireEvent.click(within(perspectiveGroup()).getByRole("button", { name: /Active/ }));
+    expect(
+      within(perspectiveGroup()).getByRole("button", { name: /Active/ }).getAttribute("aria-pressed"),
+    ).toBe("true");
 
     /* All three assertions run: no early `return waitFor(...)`, whose trailing
        `expect`s would settle after the test already resolved. */
@@ -150,10 +199,19 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "View all Tasks" }));
 
+    // An outside pointer press would dismiss the popover; reopen if it closed.
+    if (screen.queryByRole("dialog", { name: "Filters" }) === null) {
+      openFilters();
+    }
     expect(
-      within(perspective).getByRole("button", { name: "All" }).getAttribute("aria-pressed"),
+      within(perspectiveGroup()).getByRole("button", { name: "All" }).getAttribute("aria-pressed"),
     ).toBe("true");
-    expect(document.querySelectorAll(".atlas-node").length).toBeGreaterThan(0);
+    expect(
+      screen.getByText(/All quiet — no active tasks or dependency graphs/i),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /Open History \(1\)/i }),
+    ).toBeTruthy();
   });
 
   it("has no global search or palette entry and ignores the palette hotkey", () => {
@@ -179,12 +237,25 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
 });
 
 describe("AuthenticatedWorkspace jumpToTask", () => {
+  function openFilters(): HTMLElement {
+    fireEvent.click(screen.getByRole("button", { name: /^Filter Tasks$|^Filter, / }));
+    return screen.getByRole("dialog", { name: "Filters" });
+  }
+
+  function showTopology(): void {
+    fireEvent.click(screen.getByRole("tab", { name: "Topology" }));
+  }
+
   it("clears the status narrowing before opening a Task from a Worker Slot", async () => {
     const calls: (string | null)[] = [];
     render(<Harness calls={calls} />);
 
-    const perspective = screen.getByRole("group", { name: "Task perspective" });
-    fireEvent.click(within(perspective).getByRole("button", { name: /Active/ }));
+    openFilters();
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Focus perspective" })).getByRole("button", {
+        name: /Active/,
+      }),
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Status" }));
     const statusMenu = screen.getByRole("menu", { name: "Filter by status" });
@@ -196,16 +267,25 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
     expect(within(queuedOption).getByText("Queued")).toBeTruthy();
     fireEvent.click(queuedOption);
     expect(screen.getByRole("button", { name: "Queued" })).toBeTruthy();
+    // Perspective + one status = two non-default filters on the Filter trigger.
+    expect(
+      screen.getByRole("button", { name: "Filter, 2 non-default filters" }),
+    ).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Workers" }));
-    const panel = document.querySelector(".workers-panel");
+    fireEvent.click(screen.getByRole("button", { name: /Workers/ }));
+    const panel = document.querySelector(".worker-slots-view");
     expect(panel).not.toBeNull();
+    // Worker Slots has no status narrowing of its own.
+    expect(screen.queryByRole("button", { name: /^Filter Tasks$|^Filter, / })).toBeNull();
     fireEvent.click(await within(panel as HTMLElement).findByText("Filtered target"));
 
     await waitFor(() => expect(calls).toContain(TARGET.id));
+
+    showTopology();
+    openFilters();
     expect(screen.getByRole("button", { name: "Status" })).toBeTruthy();
     expect(
-      within(screen.getByRole("group", { name: "Task perspective" }))
+      within(screen.getByRole("group", { name: "Focus perspective" }))
         .getByRole("button", { name: "All" })
         .getAttribute("aria-pressed"),
     ).toBe("true");
@@ -218,8 +298,12 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
     const calls: (string | null)[] = [];
     render(<Harness calls={calls} />);
 
-    const perspective = screen.getByRole("group", { name: "Task perspective" });
-    fireEvent.click(within(perspective).getByRole("button", { name: /Active/ }));
+    openFilters();
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Focus perspective" })).getByRole("button", {
+        name: /Active/,
+      }),
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Status" }));
     const statusMenu = screen.getByRole("menu", { name: "Filter by status" });
@@ -228,16 +312,18 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
     );
     expect(screen.getByRole("button", { name: "Dispatched" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Workers" }));
-    const panel = document.querySelector(".workers-panel") as HTMLElement;
+    fireEvent.click(screen.getByRole("button", { name: /Workers/ }));
+    const panel = document.querySelector(".worker-slots-view") as HTMLElement;
     fireEvent.click(await within(panel).findByText("Filtered target"));
 
     await waitFor(() => expect(calls).toContain(TARGET.id));
 
     // TARGET was visible under Active + Dispatched, so neither is cleared.
+    showTopology();
+    openFilters();
     expect(screen.getByRole("button", { name: "Dispatched" })).toBeTruthy();
     expect(
-      within(screen.getByRole("group", { name: "Task perspective" }))
+      within(screen.getByRole("group", { name: "Focus perspective" }))
         .getByRole("button", { name: /Active/ })
         .getAttribute("aria-pressed"),
     ).toBe("true");
@@ -247,7 +333,15 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
 
 describe("AuthenticatedWorkspace Worker administration", () => {
   function openWorkers(): HTMLElement {
-    fireEvent.click(screen.getByRole("button", { name: "Workers" }));
+    fireEvent.click(screen.getByRole("button", { name: /Workers/ }));
+    const laneHeader = document.querySelector(".worker-lane-header") as HTMLElement | null;
+    if (laneHeader) {
+      fireEvent.click(laneHeader);
+      const manageBtn = screen.queryByRole("button", { name: /Manage Worker/i });
+      if (manageBtn) {
+        fireEvent.click(manageBtn);
+      }
+    }
     return document.querySelector(".workers-panel") as HTMLElement;
   }
 

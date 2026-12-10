@@ -17,7 +17,10 @@ import {
   type AtlasView,
 } from "./workAtlasLayout";
 import {
+  ATLAS_EDGE_CLEARANCE,
+  MIN_FIT_SCALE,
   MIN_SCALE,
+  clampViewToBounds,
   fitWholeAtlas,
   initialAtlasView,
   revealTaskInView,
@@ -75,6 +78,20 @@ describe("buildSpatialLayout standalone grid", () => {
     const standaloneYs = layout.standalone.map((task) => layout.positions.get(task.id)?.y ?? 0);
     expect(Math.min(...standaloneYs)).toBeGreaterThan(groupBottom);
   });
+
+  it("sizes the standalone zone to the columns and rows that are occupied", () => {
+    const twoColumns = buildSpatialLayout(tasks(3), new Set(), 2).standaloneZone;
+    const threeColumns = buildSpatialLayout(tasks(3), new Set(), 3).standaloneZone;
+    const twoRows = buildSpatialLayout(tasks(4), new Set(), 2).standaloneZone;
+    const threeRows = buildSpatialLayout(tasks(6), new Set(), 2).standaloneZone;
+
+    expect(twoColumns).not.toBeNull();
+    expect(threeColumns).not.toBeNull();
+    // A partly filled second column does not inherit a third column's width.
+    expect(twoColumns!.width).toBeLessThan(threeColumns!.width);
+    // Height follows the rows that hold cards, not the column cap.
+    expect(twoRows!.height).toBeLessThan(threeRows!.height);
+  });
 });
 
 const VIEW: AtlasView = { panX: 100, panY: 50, scale: 1 };
@@ -111,21 +128,47 @@ describe("initialAtlasView readable first frame", () => {
     expect(view.panX + bounds.width * view.scale).toBeLessThanOrEqual(1440);
   });
 
-  it("keeps a readable scale on a too-tall board instead of shrinking to thumbnails", () => {
+  it("shows every bound even when the fit falls below the manual zoom floor", () => {
     const tall = { minX: 0, minY: 0, width: 300, height: 4000 };
     const view = initialAtlasView(1440, 766, tall, noAnchors, positions);
-    expect(view.scale).toBeGreaterThanOrEqual(0.5);
-    expect(view.scale).toBeLessThanOrEqual(1);
-    expect(fitWholeAtlas(1440, 766, tall).scale).toBeGreaterThanOrEqual(MIN_SCALE);
+    expect(view.scale).toBeLessThan(0.5);
+    expect(view.scale).toBeGreaterThanOrEqual(MIN_FIT_SCALE);
+    const fit = fitWholeAtlas(1440, 766, tall);
+    expect(view.scale).toBeCloseTo(fit.scale, 5);
+    // The bottom bound is inside the stage, not cropped by a readable floor.
+    expect(view.panY + (tall.minY + tall.height) * view.scale).toBeLessThanOrEqual(766);
+    expect(MIN_SCALE).toBeGreaterThan(MIN_FIT_SCALE);
   });
 
-  it("agrees with Fit when the board fits at the readable floor", () => {
+  it("agrees with Fit for every board that is not a narrow single-root frame", () => {
     const view = initialAtlasView(1440, 766, bounds, noAnchors, positions);
     const fit = fitWholeAtlas(1440, 766, bounds);
-    if (fit.scale >= 0.75) {
-      expect(view.scale).toBeCloseTo(fit.scale, 5);
-    } else {
-      expect(view.scale).toBeCloseTo(0.75, 5);
-    }
+    expect(view.scale).toBeCloseTo(fit.scale, 5);
+    expect(view.panX).toBeCloseTo(fit.panX, 5);
+    expect(view.panY).toBeCloseTo(fit.panY, 5);
+  });
+
+  it("keeps the whole board on screen after an expanded History shrinks the stage", () => {
+    const wide = { minX: 0, minY: 0, width: 1200, height: 900 };
+    const roomy = initialAtlasView(1200, 900, wide, noAnchors, positions);
+    const shorter = initialAtlasView(1200, 520, wide, noAnchors, positions);
+    expect(shorter.scale).toBeLessThan(roomy.scale);
+    expect(shorter.panY + wide.height * shorter.scale).toBeLessThanOrEqual(520);
+  });
+});
+
+describe("clampViewToBounds", () => {
+  const bounds = { minX: 0, minY: 0, width: 800, height: 600 };
+
+  it("leaves a still-visible camera untouched", () => {
+    const view = { panX: 100, panY: 60, scale: 1 };
+    expect(clampViewToBounds(view, bounds, { width: 1200, height: 800 })).toBe(view);
+  });
+
+  it("keeps a 20px slice visible after panning the board off the right edge", () => {
+    const offscreen = { panX: 1400, panY: 0, scale: 1.15 };
+    const clamped = clampViewToBounds(offscreen, bounds, { width: 1200, height: 800 });
+    const left = clamped.panX + bounds.minX * clamped.scale;
+    expect(left).toBeCloseTo(1200 - ATLAS_EDGE_CLEARANCE, 5);
   });
 });

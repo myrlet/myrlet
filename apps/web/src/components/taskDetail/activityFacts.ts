@@ -36,8 +36,7 @@ export const ACTIVITY_FILTERS: readonly { id: ActivityFilter; label: string }[] 
   { id: "all", label: "All" },
   { id: "errors", label: "Errors" },
   { id: "toolCalls", label: "Tools" },
-  { id: "messages", label: "Messages" },
-  { id: "notifications", label: "Notifications" },
+  { id: "messages", label: "Msgs" },
 ];
 
 /** The four tool-shaped kinds share the `tools` filter bucket. */
@@ -96,8 +95,6 @@ export function matchesFilter(item: ActivityItem, filter: ActivityFilter): boole
       return isToolKind(item.kind);
     case "messages":
       return item.kind === "message";
-    case "notifications":
-      return item.kind === "notification";
   }
 }
 

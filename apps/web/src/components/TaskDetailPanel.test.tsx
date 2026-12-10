@@ -58,7 +58,8 @@ describe("TaskDetailPanel unified task view", () => {
   it("renders Overview and Activity tabs with Overview active by default", () => {
     const view = renderPanel();
     const tabs = view.container.querySelectorAll('[role="tab"]');
-    expect(tabs).toHaveLength(2);
+    expect(tabs).toHaveLength(3);
+    expect(screen.getByRole("tab", { name: "Result" }).getAttribute("aria-selected")).toBe("false");
     expect(screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("tab", { name: /Activity/ }).getAttribute("aria-selected")).toBe("false");
     expect(screen.getByRole("button", { name: "View result" })).toBeTruthy();
@@ -237,7 +238,8 @@ describe("TaskDetailPanel unified task view", () => {
       archivedAtMs: Date.now() - 3_600_000,
     }));
     expect(screen.getByText("Archived")).toBeTruthy();
-    expect(screen.getByText(/Hub retains full record; Worker local directory cleans up 72h after archival/)).toBeTruthy();
+    const archivedNote = screen.getByText(/Hub retains full record; Worker local directory cleans up 72h after archival/);
+    expect(archivedNote.classList.contains("exec-summary-archived")).toBe(true);
   });
 
   it("never fabricates 0/0 or an empty progress bar when a dispatched Task has no reported plan", () => {

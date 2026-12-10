@@ -113,9 +113,9 @@ describe("Atlas Task card information allocation", () => {
     const unselected = renderCard(task, false);
     const unselectedNode = unselected.container.querySelector<HTMLElement>(".atlas-node");
     const facts = visibleFacts(unselected.container);
-    expect(facts).toEqual(["Finished", "Stable card", "general · 2m 5s"]);
+    expect(facts).toEqual(["Finished", "Stable card", "general 2m 5s"]);
     expect(unselectedNode?.style.width).toBe("264px");
-    expect(unselectedNode?.style.height).toBe("66px");
+    expect(unselectedNode?.style.height).toBe("74px");
     unselected.unmount();
 
     const selected = renderCard(task, true);
@@ -123,7 +123,7 @@ describe("Atlas Task card information allocation", () => {
     expect(selectedNode?.getAttribute("data-selected")).toBe("true");
     expect(visibleFacts(selected.container)).toEqual(facts);
     expect(selectedNode?.style.width).toBe("264px");
-    expect(selectedNode?.style.height).toBe("66px");
+    expect(selectedNode?.style.height).toBe("74px");
   });
 
   it("moves from Progress counts to compact elapsed archive when the Snapshot finishes", () => {
@@ -158,7 +158,7 @@ describe("Atlas Task card information allocation", () => {
     expect(visibleFacts(view.container)).toEqual([
       "Finished",
       "Long running",
-      "general · 3/5 steps · 3m 5s",
+      "general 3/5 steps 3m 5s",
     ]);
     // No Result excerpt or StepSegments leak back onto the card.
     expect(view.container.querySelector(".atlas-node-document")).toBeNull();
@@ -232,9 +232,50 @@ describe("Atlas Task card information allocation", () => {
     });
     const withRecord = renderCard(finished);
     expect(textOf(withRecord.container, ".atlas-node-signal-text")).toBe(
-      `general · ${formatDuration(CREATED_MS, CREATED_MS + 305_000)}`,
+      `general ${formatDuration(CREATED_MS, CREATED_MS + 305_000)}`,
     );
     expect(textOf(withRecord.container, ".atlas-node-signal-text")).toContain("5m 5s");
+  });
+
+  it("caps compact metadata at three tokens and omits Space inside one Space", () => {
+    const task = makeSnapshot("task-compact-tokens", {
+      title: "Compact metadata",
+      status: "finished",
+      spaceId: "general",
+      claimedWorkerId: "wkr_meta",
+      createdAtMs: CREATED_MS,
+      finishedAtMs: CREATED_MS + 125_000,
+      archivedAtMs: CREATED_MS + 130_000,
+      progressSummary: { resolvedSteps: 4, totalSteps: 5, percentage: 80 },
+    });
+    const { container } = render(
+      <AtlasTaskNode
+        task={task}
+        x={0}
+        y={0}
+        selected={false}
+        hovered={false}
+        dragging={false}
+        dimmed={false}
+        density="regular"
+        worker={makeWorker("wkr_meta", { name: "local" })}
+        taskContext={null}
+        showSpace={false}
+        onHover={NOOP}
+        onSelect={NOOP}
+      />,
+    );
+
+    const tokens = Array.from(container.querySelectorAll(".atlas-meta-token")).map(
+      (token) => token.textContent,
+    );
+    expect(tokens).toHaveLength(3);
+    expect(tokens).toContain("4/5 steps");
+    expect(tokens).toContain("2m 5s");
+    expect(tokens).not.toContain("general");
+    // Archived stays a quiet data flag instead of spending a metadata token.
+    expect(container.querySelector(".atlas-node")?.getAttribute("data-archived")).toBe("true");
+    expect(textOf(container, ".atlas-node-signal-text")).not.toContain("Archived");
   });
 
   it("exposes truthful Micro-tier Snapshot facts without fabricating missing progress bars", () => {
@@ -279,6 +320,6 @@ describe("Atlas Task card information allocation", () => {
     });
     const view4 = renderCard(cancelledWithSteps);
     expect(view4.container.querySelector(".atlas-micro-meter")).toBeNull();
-    expect(view4.container.querySelector(".atlas-macro-flag")?.textContent).toBe("Uncertain");
+    expect(view4.container.querySelector(".atlas-cancel-label")?.textContent).toBe("Uncertain");
   });
 });

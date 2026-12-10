@@ -1,19 +1,24 @@
-/** The Board, List, and report layers of the workspace surface. */
+/** The Topology Canvas, Worker Slots Swimlanes, Standalone History Ledger, List, and report layers. */
 
+import { useEffect, useMemo, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 
 import type { useInspectorPanel } from "../../state/useInspectorPanel";
 import type { useWorkspaceModel } from "../../state/useWorkspaceModel";
 import type { useWorkspaceNavigation } from "../../state/useWorkspaceNavigation";
 import type { WorkspaceHub } from "../../state/workspaceHub";
-import type { WorkspaceMode } from "../../model/workspaceMode";
+import type { WorkspaceMode, WorkspaceProjection } from "../../model/workspaceMode";
 import type { TaskStatus } from "../../api/types";
 import { TASK_STATUS_META } from "../../format";
+import { ALL_TASKS } from "../../model/taskSpaces";
+import { partitionTopologyTasks } from "../../model/topologyPartition";
 import { workerLabel } from "../../model/workerPresence";
 import { TaskGraphView } from "../TaskGraphView";
 import type { AtlasBoardMeta, TaskGraphControls } from "../TaskGraphView";
 import { TaskReportPane } from "../TaskReportPane";
 import type { TaskReportView } from "../TaskReportPane";
+import { WorkerSlotsView } from "../workers/WorkerSlotsView";
+import { StandaloneHistoryLedger } from "./StandaloneHistoryLedger";
 import { TaskListPanel } from "./TaskListPanel";
 
 export function WorkspaceViewStack({
@@ -22,6 +27,11 @@ export function WorkspaceViewStack({
   nav,
   inspector,
   boardMode,
+  projection = "topology",
+  onSelectProjection,
+  selectedWorkerId = null,
+  onSelectWorker,
+  onPairWorker,
   reportView,
   workspaceRef,
   atlasRef,
@@ -41,6 +51,11 @@ export function WorkspaceViewStack({
   readonly inspector: ReturnType<typeof useInspectorPanel>;
   readonly mode: WorkspaceMode;
   readonly boardMode: boolean;
+  readonly projection?: WorkspaceProjection;
+  readonly onSelectProjection: (view: WorkspaceProjection) => void;
+  readonly selectedWorkerId?: string | null;
+  readonly onSelectWorker?: (workerId: string) => void;
+  readonly onPairWorker?: () => void;
   readonly reportView: TaskReportView | null;
   readonly tasksTruncated: boolean;
   readonly workspaceRef: RefObject<HTMLDivElement | null>;
@@ -53,7 +68,7 @@ export function WorkspaceViewStack({
   readonly listTriggerRef?: RefObject<HTMLButtonElement | null>;
   readonly onToggleInspector: () => void;
   readonly onFit: () => void;
-  /** Hover card and Inspector, rendered inside the same task surface. */
+  /** Right Split Workbench (InspectorSlot), rendered as a non-blocking sibling. */
   readonly children?: ReactNode;
 }) {
   const {
@@ -80,57 +95,133 @@ export function WorkspaceViewStack({
       ? null
       : tasksStatuses.map((status) => TASK_STATUS_META[status].label).join(", ");
 
+  const scopedAllTasks = useMemo(
+    () =>
+      focusWorkerId === null
+        ? perspectiveTasks
+        : perspectiveTasks.filter((task) => task.claimedWorkerId === focusWorkerId),
+    [focusWorkerId, perspectiveTasks],
+  );
+
+  /* Partition Topology Islands + Live Tasks (on canvas) vs. Standalone Terminal History (bottom ledger). */
+  const allPartition = useMemo(() => partitionTopologyTasks(scopedAllTasks), [scopedAllTasks]);
+  const filteredPartition = useMemo(
+    () => partitionTopologyTasks(focusFilteredTasks),
+    [focusFilteredTasks],
+  );
+
+  const [historyOpen, setHistoryOpen] = useState(false);
+
+  const canvasTaskIds = useMemo(
+    () => new Set(allPartition.canvasTasks.map((task) => task.id)),
+    [allPartition.canvasTasks],
+  );
+  const standaloneHistoryCount =
+    filteredPartition.standaloneFinished.length +
+    filteredPartition.standaloneCancelled.length;
+
+  const [finderTarget, setFinderTarget] = useState<string | null>(null);
   const focusTaskOnCanvas = (taskId: string): void => {
     onCloseListPanel();
-    atlasRef.current?.flyToTask(taskId, 1.15);
+    onSelectProjection("topology");
+    void hub.selectTask(taskId);
+    if (!canvasTaskIds.has(taskId)) setHistoryOpen(true);
+    setFinderTarget(taskId);
   };
+
+  useEffect(() => {
+    if (!finderTarget || !boardMode || !canvasTaskIds.has(finderTarget)) return;
+    nav.setFlyToTaskId(finderTarget);
+    const frame = requestAnimationFrame(() => {
+      const card = workspaceRef.current?.querySelector<HTMLElement>(
+        `.atlas-node[data-task-id="${CSS.escape(finderTarget)}"]`,
+      );
+      card?.focus({ preventScroll: true });
+      setFinderTarget(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [boardMode, canvasTaskIds, finderTarget, nav.setFlyToTaskId, workspaceRef]);
 
   const openTaskDetailFromList = (taskId: string): void => {
     onCloseListPanel();
     nav.selectTaskFromList(taskId);
   };
 
+  const splitOpen = inspector.open && !inspector.expanded;
+
   return (
-    <div className="workspace-split" data-view="board">
+    <div
+      className="workspace-split"
+      data-view="board"
+      data-projection={projection}
+      data-workbench-open={splitOpen ? "true" : undefined}
+    >
       <div className="workspace-task-surface">
         <div className="view-body" data-view="board" ref={workspaceRef}>
           <div
             className="workspace-view-layer"
             inert={!boardMode || reportView !== null ? true : undefined}
           >
-            <TaskGraphView
-              tasks={focusFilteredTasks}
-              allTasks={
-                focusWorkerId === null
-                  ? perspectiveTasks
-                  : perspectiveTasks.filter((task) => task.claimedWorkerId === focusWorkerId)
-              }
-              filterActive={statuses.size > 0 || perspective === "active"}
-              workers={workers}
-              selectedTaskId={hub.selectedTaskId}
-              inspectorOpen={inspector.open && !inspector.expanded}
-              activeStatusLabel={activeStatusLabel}
-              scopeKey={`${currentSpace ?? "none"}::${perspective}::${
-                activeStatusLabel ?? "all"
-              }::${focusWorkerId ?? "any"}`}
-              onToggleInspector={onToggleInspector}
-              onFit={onFit}
-              onArrange={() => atlasRef.current?.arrange()}
-              onRestore={() => atlasRef.current?.restore()}
-              onSelectTask={(taskId) => {
-                if (!boardMode) onCloseListPanel();
-                nav.selectTaskFromList(taskId);
-              }}
-              onClearSelection={nav.clearSelection}
-              onClearFilter={model.clearFilter}
-              onShowAll={perspective !== "all" ? () => model.setPerspective("all") : undefined}
-              onBoardMetaChange={setAtlasMeta}
-              flyToTaskId={nav.flyToTaskId}
-              onFlightHandled={() => nav.setFlyToTaskId(null)}
-              onIsolationChange={setCanvasIsolated}
-              controlsRef={atlasRef}
-              taskContextById={taskContextById}
-            />
+            {projection === "topology" ? (
+              <div className="topology-column">
+                <div className="topology-canvas-pane">
+                  <TaskGraphView
+                    tasks={filteredPartition.canvasTasks}
+                    allTasks={allPartition.canvasTasks}
+                    filterActive={statuses.size > 0 || perspective === "active"}
+                    workers={workers}
+                    selectedTaskId={hub.selectedTaskId}
+                    inspectorOpen={splitOpen}
+                    showSpaceToken={currentSpace === ALL_TASKS}
+                    activeStatusLabel={activeStatusLabel}
+                    scopeKey={`${currentSpace ?? "none"}::${perspective}::${
+                      activeStatusLabel ?? "all"
+                    }::${focusWorkerId ?? "any"}`}
+                    onToggleInspector={onToggleInspector}
+                    onFit={onFit}
+                    onArrange={() => atlasRef.current?.arrange()}
+                    onRestore={() => atlasRef.current?.restore()}
+                    onSelectTask={(taskId) => {
+                      if (!boardMode) onCloseListPanel();
+                      nav.selectTaskFromList(taskId);
+                    }}
+                    onClearSelection={nav.clearSelection}
+                    onClearFilter={model.clearFilter}
+                    onShowAll={
+                      perspective !== "all" ? () => model.setPerspective("all") : undefined
+                    }
+                    onBoardMetaChange={setAtlasMeta}
+                    flyToTaskId={nav.flyToTaskId}
+                    onFlightHandled={() => nav.setFlyToTaskId(null)}
+                    onIsolationChange={setCanvasIsolated}
+                    controlsRef={atlasRef}
+                    taskContextById={taskContextById}
+                    standaloneHistoryCount={standaloneHistoryCount}
+                    onOpenHistory={() => setHistoryOpen(true)}
+                  />
+                </div>
+                <StandaloneHistoryLedger
+                  finished={filteredPartition.standaloneFinished}
+                  cancelled={filteredPartition.standaloneCancelled}
+                  selectedTaskId={hub.selectedTaskId}
+                  onSelectTask={(taskId) => nav.selectTaskFromList(taskId)}
+                  open={historyOpen}
+                  finderTarget={finderTarget}
+                  onFinderFocus={() => setFinderTarget(null)}
+                  onToggleOpen={setHistoryOpen}
+                />
+              </div>
+            ) : (
+              <WorkerSlotsView
+                tasks={perspectiveTasks}
+                workers={workers}
+                selectedTaskId={hub.selectedTaskId}
+                selectedWorkerId={selectedWorkerId}
+                onSelectTask={(taskId) => nav.selectWorkerTask(taskId)}
+                onSelectWorker={(workerId) => onSelectWorker?.(workerId)}
+                onPairWorker={onPairWorker}
+              />
+            )}
           </div>
           {!boardMode ? (
             <TaskListPanel
@@ -160,8 +251,8 @@ export function WorkspaceViewStack({
             />
           )}
         </div>
-        {children}
       </div>
+      {children}
     </div>
   );
 }

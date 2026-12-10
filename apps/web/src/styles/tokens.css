@@ -99,12 +99,12 @@
 :root[data-theme="light"] {
   color-scheme: light;
 
-  /* Surfaces */
-  --bg-canvas: #f6f7f9; --bg-surface: #ffffff; --bg-well: #f0f2f5; --bg-hover: #f1f3f6;
-  --bg-active: #e9ecf1; --bg-selected: #f3f1ff; --bg-overlay: rgba(17, 24, 39, 0.32);
+  /* Surfaces: a cool paper canvas lifts white Task cards a full tonal step. */
+  --bg-canvas: #f4f6f9; --bg-surface: #ffffff; --bg-well: #eef1f6; --bg-hover: #f0f3f7;
+  --bg-active: #e7ebf1; --bg-selected: #f3f1ff; --bg-overlay: rgba(17, 24, 39, 0.32);
 
-  /* Borders */
-  --border-subtle: #e4e7ec; --border-default: #d5dae2; --border-strong: #b7bfcc;
+  /* Borders: gentle slate steps, present enough to hold adjacent cards apart. */
+  --border-subtle: #e1e5ec; --border-default: #cfd6e0; --border-strong: #aeb8c6;
 
   /* Text */
   --text-primary: #111827; --text-secondary: #525c6a; --text-muted: #616b7a;
@@ -118,7 +118,8 @@
   --shadow-overlay: 0 16px 40px rgba(17, 24, 39, 0.16);
   --shadow-popover: 0 8px 24px rgba(17, 24, 39, 0.12);
   --shadow-card: 0 1px 2px rgba(17, 24, 39, 0.04);
-  --atlas-card-shadow: 0 1px 2px rgba(17, 24, 39, 0.05), 0 6px 16px -12px rgba(17, 24, 39, 0.18);
+  --atlas-card-shadow: 0 1px 1px rgba(17, 24, 39, 0.05), 0 3px 8px -4px rgba(17, 24, 39, 0.12),
+    0 10px 24px -18px rgba(17, 24, 39, 0.35);
 
   /* Atlas */
   --atlas-running-blue-soft: color-mix(in srgb, var(--status-dispatched-fg) 9%, transparent);

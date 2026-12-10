@@ -9,6 +9,7 @@
 
 import { useEffect, useRef } from "react";
 import type { CSSProperties, RefObject } from "react";
+import { ArrowUpRight, Server, X } from "lucide-react";
 
 import type { HubClient } from "../api/client";
 import type {
@@ -17,6 +18,8 @@ import type {
   TaskTreeResponse,
   WorkerRecord,
 } from "../api/types";
+import { EXECUTOR_KIND_LABELS, formatRelativeTime } from "../format";
+import { isWorkerOnline, workerLabel } from "../model/workerPresence";
 import type { ActivityHint } from "../state/useTaskActivity";
 import {
   INSPECTOR_MAX_WIDTH,
@@ -62,6 +65,9 @@ export interface InspectorSlotProps {
   /** Opens the selected Task in Canvas for relationship exploration. */
   readonly onExploreRelations?: (taskId: string) => void;
   readonly onLocateInList?: (taskId: string) => void;
+  /** Worker selected from Worker Slots lane header for Right Split Workbench detail. */
+  readonly selectedWorker?: WorkerRecord | null;
+  readonly onClearWorkerSelection?: () => void;
 }
 
 export function InspectorSlot({
@@ -91,6 +97,8 @@ export function InspectorSlot({
   onReturnTask,
   onExploreRelations,
   onLocateInList,
+  selectedWorker = null,
+  onClearWorkerSelection,
 }: InspectorSlotProps) {
   const readingScrollRef = useRef(0);
   useEffect(() => { readingScrollRef.current = 0; }, [selectedTaskId]);
@@ -103,34 +111,35 @@ export function InspectorSlot({
     inspector.collapse();
   });
 
-  if (!inspector.open) {
+  const showingWorker = selectedWorker !== null && selectedTaskId === null;
+  const open = inspector.open || showingWorker;
+  if (!open) {
     return null;
   }
 
-  /* Workbench mode is a centered modal with its own backdrop; the peek drawer
-     sits beside the canvas. Both render the same TaskDetailPanel at the same
-     tree position, so expanding never remounts it (an open Activity tab stays
-     open). */
+  /* Focus Reader mode is a centered modal with its own backdrop; the Right Split
+     Workbench sits cleanly beside the canvas on desktop without blocking it. */
   const expanded = inspector.expanded && selectedTaskId !== null;
 
   return (
     <>
-      {/* Narrow screens: a sibling scrim behind the panel, never a child that could
-          swallow the panel's own close button. Pointer-only; keyboard users close with
-          the panel's close button or Escape. The workbench backdrop collapses instead. */}
-      <button
-        type="button"
-        className={expanded ? "workbench-scrim" : "inspector-scrim"}
-        tabIndex={-1}
-        aria-hidden="true"
-        onClick={
-          expanded
-            ? inspector.collapse
-            : selectedTaskId !== null
-              ? onClearSelection
-              : inspector.close
-        }
-      />
+      {expanded || inspector.narrow ? (
+        <button
+          type="button"
+          className={expanded ? "workbench-scrim" : "inspector-scrim"}
+          tabIndex={-1}
+          aria-hidden="true"
+          onClick={
+            expanded
+              ? inspector.collapse
+              : showingWorker
+                ? onClearWorkerSelection
+                : selectedTaskId !== null
+                  ? onClearSelection
+                  : inspector.close
+          }
+        />
+      ) : null}
       <div
         ref={inspector.panelRef}
         className={expanded ? "inspector-slot inspector-slot-workbench" : "inspector-slot"}
@@ -199,6 +208,90 @@ export function InspectorSlot({
               readingScrollRef.current = top;
             }}
           />
+        ) : showingWorker && selectedWorker ? (
+          <aside className="detail-pane worker-workbench-pane" aria-label="Worker detail">
+            <header className="detail-header worker-workbench-header">
+              <div className="worker-workbench-title-group">
+                <span className="workspace-context-kicker">WORKER</span>
+                <h2 className="detail-title">{workerLabel(selectedWorker)}</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Close Worker detail"
+                onClick={onClearWorkerSelection}
+              >
+                <X size={15} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </header>
+            <div className="detail-body worker-workbench-body">
+              <dl className="worker-quick-facts">
+                <div>
+                  <dt>Status</dt>
+                  <dd>{isWorkerOnline(selectedWorker) ? "Online" : "Offline"}</dd>
+                </div>
+                <div>
+                  <dt>Host / ID</dt>
+                  <dd className="mono">{selectedWorker.workerId}</dd>
+                </div>
+                <div>
+                  <dt>Slots</dt>
+                  <dd className="tabular">
+                    {selectedWorker.activeTasks} / {selectedWorker.inventory?.slots ?? 0} occupied
+                  </dd>
+                </div>
+                <div>
+                  <dt>Approval</dt>
+                  <dd>{selectedWorker.approval}</dd>
+                </div>
+                <div>
+                  <dt>Last seen</dt>
+                  <dd>{formatRelativeTime(selectedWorker.lastSeenAtMs)}</dd>
+                </div>
+                <div>
+                  <dt>Execution backends</dt>
+                  <dd>
+                    {selectedWorker.inventory?.executors.length ? (
+                      selectedWorker.inventory.executors
+                        .map((ex) =>
+                          ex.models.length > 0
+                            ? `${EXECUTOR_KIND_LABELS[ex.kind]} (${ex.models.join(", ")})`
+                            : EXECUTOR_KIND_LABELS[ex.kind],
+                        )
+                        .join(" · ")
+                    ) : (
+                      <span className="muted">None reported</span>
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Capabilities</dt>
+                  <dd>
+                    {selectedWorker.inventory?.capabilities.length ? (
+                      <span className="worker-quick-caps">
+                        {selectedWorker.inventory.capabilities.map((cap) => (
+                          <span key={cap} className="capability-chip">
+                            {cap}
+                          </span>
+                        ))}
+                      </span>
+                    ) : (
+                      <span className="muted">None reported</span>
+                    )}
+                  </dd>
+                </div>
+              </dl>
+              <button
+                type="button"
+                className="button button-sm button-primary"
+                onClick={onOpenWorkers}
+              >
+                <Server size={13} strokeWidth={1.75} aria-hidden="true" />
+                <span>Manage Worker &amp; Pairing</span>
+                <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </div>
+          </aside>
         ) : (
           <WorkspaceInspector
             tasks={tasks}

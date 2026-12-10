@@ -7,10 +7,8 @@
 /*    amber dashed empty circular avatar slot.                            */
 /* 3. held (136px): transparent blueprint (dot grid shows through) +      */
 /*    1.5px crisp dashed border + lock badge.                             */
-/* 4. finished (66px): half-height quiet archive capsule, opacity 0.75,   */
-/*    green circular check badge, 2 compact lines.                        */
-/* 5. cancelled (66px): half-height card, opacity 0.6, 45° diagonal       */
-/*    hatch stripes, neutral ban icon, strikethrough title (no bright red)*/
+/* 4. finished (66px): half-height quiet archive capsule, neutral check badge. */
+/* 5. cancelled (66px): half-height slate card, cancelled-red glyph, muted title. */
 /* ===================================================================== */
 
 .atlas-node {
@@ -29,7 +27,6 @@
   cursor: grab;
   transform: translate3d(0, 0, 0);
   transition:
-    transform 180ms var(--atlas-ease),
     border-color 180ms var(--atlas-ease),
     box-shadow 180ms var(--atlas-ease),
     opacity 180ms var(--atlas-ease),
@@ -96,21 +93,15 @@
 }
 
 .atlas-node[data-status="finished"] {
-  background: color-mix(in srgb, var(--bg-surface) 88%, var(--bg-canvas));
+  background: var(--bg-surface);
   border-color: var(--border-subtle);
 }
 
 .atlas-node[data-status="cancelled"] {
-  background:
-    repeating-linear-gradient(
-      -45deg,
-      var(--atlas-hatch-stripe) 0px,
-      var(--atlas-hatch-stripe) 4px,
-      transparent 4px,
-      transparent 10px
-    ),
-    color-mix(in srgb, var(--bg-surface) 86%, var(--bg-canvas));
-  border-color: var(--border-subtle);
+  /* Readable slate tombstone in both themes; the red glyph carries the state.
+     No bright wash, no hatch texture, no green completion cue. */
+  background: color-mix(in srgb, var(--bg-well) 72%, var(--bg-surface));
+  border-color: var(--border-default);
 }
 
 .atlas-node[data-status="finished"]:hover,
@@ -216,12 +207,24 @@
 .atlas-archive-meta {
   display: flex;
   align-items: center;
+  gap: 8px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .atlas-node[data-compact-card="true"] .atlas-node-signal-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
   font-size: var(--text-2xs);
   color: var(--text-muted);
+}
+
+.atlas-node-signal-text .atlas-meta-token {
+  flex: none;
+  white-space: nowrap;
 }
 
 /* ---- Standard Card Header: Avatar / Empty Slot / Lock + Status Pill ---- */
@@ -229,7 +232,7 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
   font-size: var(--text-xs);
   line-height: 1;
@@ -435,7 +438,7 @@
 .atlas-node-relations {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 8px;
   min-width: 0;
   margin-left: auto;
   white-space: nowrap;
@@ -767,10 +770,16 @@
 
 .atlas-node[data-archived="true"] {
   border-style: dashed;
+  border-color: var(--border-subtle);
 }
 
 .atlas-node[data-archived="true"]:not(:hover):not([data-selected="true"]) {
-  background: color-mix(in srgb, var(--bg-surface) 80%, var(--bg-canvas));
+  background: color-mix(in srgb, var(--bg-surface) 72%, var(--bg-canvas));
+  box-shadow: none;
+}
+
+.atlas-node[data-archived="true"] .atlas-node-title {
+  color: var(--text-secondary);
 }
 
 /* ===================================================================== */
@@ -794,17 +803,24 @@
   transition: opacity var(--duration-fast) var(--ease-out);
 }
 
-/* ---- L1: Macro (25%–48%) — Compact 1:1 Crisp Topology Nodes ---- */
+/* ---- Morphological Cancelled Tombstone ---- */
+.atlas-node[data-status="cancelled"] .atlas-node-title {
+  color: var(--text-muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--text-muted) 55%, transparent);
+}
+
+/* ---- L1: Macro (< 48% enter, > 54% exit) — Lightweight Topology Overview ---- */
 .atlas-stage[data-lod="macro"] .atlas-node[data-compact-card="true"] {
-  padding: 4px 8px;
+  padding: 6px 10px;
   gap: 6px;
   align-items: center;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
 }
 
 .atlas-stage[data-lod="macro"] .atlas-node:not([data-compact-card="true"]) {
-  padding: 5px 8px;
-  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
 }
 
 .atlas-stage[data-lod="macro"] .atlas-node[data-status="dispatched"] {
@@ -861,8 +877,23 @@
   min-height: 18px;
 }
 
-.atlas-macro-flag {
-  display: none;
+.atlas-cancel-label {
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid var(--status-cancelled-border);
+  border-radius: var(--radius-pill);
+  background: var(--status-cancelled-bg);
+  color: var(--status-cancelled-fg);
+  font-size: var(--text-2xs);
+  line-height: 1.35;
+}
+
+.atlas-archive-meta .atlas-meta-token[data-context="true"] {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 9ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .atlas-stage[data-lod="macro"] .atlas-archive-meta,
@@ -885,7 +916,7 @@
 .atlas-stage[data-lod="standard"] .atlas-node[data-compact-card="true"] .atlas-node-title {
   font-size: 13px;
   line-height: 1.3;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 1;
 }
 
 /* ---- L3: Micro (>= 125%) — Genuinely Expanded 1:1 Crisp Detail ---- */
@@ -949,7 +980,8 @@
   display: block;
   height: 100%;
   border-radius: var(--radius-pill);
-  background: var(--status-online-fg);
+  /* Reported progress is a neutral readout, never a green success verdict. */
+  background: var(--text-secondary);
 }
 
 .atlas-micro-harness {

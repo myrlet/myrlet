@@ -43,6 +43,8 @@ export interface SpacePickerProps {
   readonly spaces: readonly TaskSpaceSummary[];
   readonly currentSpace: string | null;
   /** Every loaded Task, so `All Tasks` states its own honest count. */
+  readonly matchingCount?: number;
+  readonly tasksTruncated?: boolean;
   readonly totalTaskCount: number;
   readonly onSelectSpace: (space: string) => void;
 }
@@ -57,6 +59,8 @@ export function SpacePicker({
   spaces,
   currentSpace,
   totalTaskCount,
+  matchingCount,
+  tasksTruncated,
   onSelectSpace,
 }: SpacePickerProps) {
   const [open, setOpen] = useState(false);
@@ -235,6 +239,8 @@ export function SpacePicker({
     [close, jumpActive, moveActive, open, openMenu, optionCount],
   );
 
+  const visibleCount = matchingCount ?? current?.taskCount ?? 0;
+  const countHint = `${visibleCount} matching${tasksTruncated ? " in the loaded snapshot" : ""}`;
   return (
     <div className="space-picker" ref={rootRef} onKeyDown={handleKeyDown}>
       <button
@@ -247,11 +253,11 @@ export function SpacePicker({
         aria-label={
           current === null
             ? "Space: none. Choose Space"
-            : `Space: ${current.name}, ${current.taskCount} ${
-                current.taskCount === 1 ? "task" : "tasks"
+            : `Space: ${current.name}, ${visibleCount} ${
+                visibleCount === 1 ? "task" : "tasks"
               }. Choose Space`
         }
-        title={current === null ? "No Spaces" : `Space: ${current.name}`}
+        title={current === null ? "No Spaces" : `Space: ${current.name} · ${countHint}`}
         disabled={options.length === 0}
         onClick={() => {
           if (open) {
@@ -266,7 +272,7 @@ export function SpacePicker({
           {current?.name ?? "None"}
         </span>
         {current === null ? null : (
-          <span className="space-picker-count tabular">{current.taskCount}</span>
+          <span className="space-picker-count tabular">{visibleCount}</span>
         )}
         <ChevronDown size={12} aria-hidden="true" className="space-picker-chevron" />
       </button>

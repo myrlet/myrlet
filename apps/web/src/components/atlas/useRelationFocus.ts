@@ -10,13 +10,13 @@ import type { SpatialGroup } from "../spatialLayout";
 import { NODE_HEIGHT, NODE_WIDTH } from "../workAtlasLayout";
 import { computeConnectedSubgraph } from "../workAtlasLayout";
 import type { AtlasEdge, AtlasPosition, AtlasView } from "../workAtlasLayout";
+import { ATLAS_EDGE_CLEARANCE } from "./atlasViewport";
 
 export function useRelationFocus({
   stageRef,
   groups,
   edges,
   positions,
-  inspectorOpen,
   setView,
   setCollapsedGroups,
 }: {
@@ -24,7 +24,6 @@ export function useRelationFocus({
   readonly groups: readonly SpatialGroup[];
   readonly edges: readonly AtlasEdge[];
   readonly positions: ReadonlyMap<string, AtlasPosition>;
-  readonly inspectorOpen: boolean;
   readonly setView: Dispatch<SetStateAction<AtlasView>>;
   readonly setCollapsedGroups: Dispatch<SetStateAction<ReadonlySet<string>>>;
 }): { focusRelations: (taskId: string) => void } {
@@ -66,20 +65,26 @@ export function useRelationFocus({
       }
       const width = Math.max(1, maxX - minX);
       const height = Math.max(1, maxY - minY);
-      const reservedInspector = inspectorOpen && stageWidth >= 1100 ? 482 : 0;
-      const availableWidth = Math.max(340, stageWidth - reservedInspector);
-      const availableHeight = Math.max(220, stageHeight - 156);
+      /* The split Workbench is a flex sibling: the stage width already excludes
+         it. Reserve only the shared visible clearance, never the panel again. */
+      const clearance = ATLAS_EDGE_CLEARANCE;
+      const availableWidth = Math.max(340, stageWidth);
+      const availableHeight = Math.max(220, stageHeight - 40 - clearance);
       const scale = Math.max(
         0.62,
-        Math.min(1.35, (availableWidth - 96) / width, availableHeight / height),
+        Math.min(
+          1.35,
+          (availableWidth - clearance * 2) / width,
+          (availableHeight - clearance) / height,
+        ),
       );
       setView({
         scale,
-        panX: (availableWidth - width * scale) / 2 - minX * scale,
-        panY: 40 + (availableHeight - height * scale) / 2 - minY * scale,
+        panX: clearance + (availableWidth - clearance * 2 - width * scale) / 2 - minX * scale,
+        panY: 40 + (availableHeight - clearance - height * scale) / 2 - minY * scale,
       });
     },
-    [edges, groups, inspectorOpen, positions, setCollapsedGroups, setView, stageRef],
+    [edges, groups, positions, setCollapsedGroups, setView, stageRef],
   );
 
   /* Expand first, frame once the collapsed group's cards exist again. */

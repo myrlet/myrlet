@@ -1,0 +1,874 @@
+/* ===================================================================== */
+/* Next-Gen Myrlet Workspace:                                            */
+/*   1. Sliding Projection Switcher (Topology | Worker Slots)            */
+/*   2. Non-Blocking Right Split Workbench + Focus Reader                */
+/*   3. Collapsible Bottom Standalone History Ledger (1:1 DOM)           */
+/*   4. Read-Only Worker Slots Swimlanes + FLIP Choreography             */
+/*   5. Result Tab & Worker Workbench Pane                               */
+/* ===================================================================== */
+
+/* ---- 1. Sliding Projection Segmented Switcher ---- */
+.projection-switch {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--bg-well);
+  border: 1px solid var(--border-subtle);
+  gap: 2px;
+}
+
+.projection-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: calc(50% - 3px);
+  height: calc(100% - 4px);
+  border-radius: calc(var(--radius-md) - 2px);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-card);
+  transform: translate3d(0, 0, 0);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.projection-switch-thumb[data-projection="workers"] {
+  transform: translate3d(calc(100% + 2px), 0, 0);
+}
+
+.projection-switch-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 11px;
+  border: none;
+  border-radius: calc(var(--radius-md) - 2px);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+.projection-switch-btn[data-active="true"] {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.projection-switch-btn:hover:not([data-active="true"]) {
+  color: var(--text-primary);
+}
+
+/* ---- 2. Non-Blocking Right Split Workbench (Desktop Flex Split) ---- */
+.workspace-split {
+  display: flex;
+  flex-direction: row;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+.workspace-task-surface {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+}
+
+.workspace-split > .inspector-slot:not(.inspector-slot-workbench) {
+  position: relative !important;
+  inset: auto !important;
+  margin: 0 !important;
+  flex: 0 0 var(--inspector-width, 420px);
+  width: var(--inspector-width, 420px);
+  height: 100%;
+  border-left: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  box-shadow: none;
+  border-radius: 0;
+  z-index: 25;
+}
+
+@media (max-width: 768px) {
+  .workspace-split > .inspector-slot:not(.inspector-slot-workbench) {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: 100%;
+    flex: none;
+    z-index: var(--z-inspector);
+  }
+}
+
+/* ---- 3. Topology Column + Collapsible Bottom History Ledger ---- */
+.topology-column {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.topology-canvas-pane {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.history-ledger {
+  flex: none;
+  border-top: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  /* Ledger rises above the canvas rather than sitting flush like another row. */
+  box-shadow: 0 -10px 24px -22px rgba(17, 24, 39, 0.45);
+  z-index: 15;
+}
+
+.history-ledger-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 var(--space-4);
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.history-ledger-toggle:hover {
+  background: var(--bg-hover);
+}
+
+.history-ledger-chevron {
+  flex: none;
+  color: var(--text-muted);
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.history-ledger-chevron[data-open="true"] {
+  transform: rotate(90deg);
+}
+
+.history-ledger-title {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.history-ledger-counts {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.history-ledger-drawer {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 240ms var(--ease-drawer);
+}
+
+.history-ledger-drawer[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+
+.history-ledger-drawer-inner {
+  overflow: hidden;
+}
+
+.history-ledger-body {
+  max-height: 240px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border-subtle);
+  padding: var(--space-1) 0 16px;
+}
+
+.history-ledger-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One fixed grid for every row (finished and cancelled): icon, Task, Space,
+   Steps, Duration, Updated. Missing facts keep an empty cell so columns never
+   shift between rows. */
+.history-ledger-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 88px 72px 72px 72px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px var(--space-4);
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.history-ledger-row:hover {
+  background: var(--bg-hover);
+}
+
+.history-ledger-row[data-selected="true"] {
+  background: var(--bg-selected);
+}
+
+.history-ledger-row-tombstone {
+  min-height: 28px;
+  color: var(--text-muted);
+}
+
+.history-ledger-icon {
+  flex: none;
+  width: 20px;
+  justify-self: center;
+}
+
+.history-ledger-cell {
+  min-width: 0;
+}
+
+.history-ledger-icon[data-tone="finished"] {
+  color: var(--status-finished-fg);
+}
+
+.history-ledger-icon[data-tone="cancelled"] {
+  color: var(--status-cancelled-fg);
+}
+
+.history-ledger-row-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.history-ledger-title-cancelled {
+  color: var(--text-muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--text-muted) 50%, transparent);
+}
+
+.history-ledger-space {
+  min-width: 0;
+  justify-self: start;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-well);
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.history-ledger-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-well);
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+  white-space: nowrap;
+}
+
+.history-ledger-warn {
+  justify-self: start;
+  padding: 1px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--status-cancelled-bg);
+  color: var(--status-cancelled-fg);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.history-ledger-meta {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  justify-self: stretch;
+  text-align: right;
+}
+
+
+.history-ledger-cancelled {
+  border-top: 1px solid var(--border-subtle);
+  margin-top: var(--space-1);
+  padding-top: var(--space-1);
+}
+
+.history-ledger-subtoggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  padding: 0 var(--space-4);
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.history-ledger-subtoggle:hover {
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+}
+
+/* ---- 4. Read-Only Worker Slots Swimlanes ---- */
+/* The projection morph scales cards about the measured top-left corner. */
+.workspace-view-layer [data-task-id] { transform-origin: top left; }
+
+@keyframes workspace-surface-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.worker-slots-view {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg-canvas);
+  overflow: hidden;
+  animation: workspace-surface-enter 220ms var(--ease-out) both;
+}
+
+/* Empty Staging collapses to one quiet top strip; the lanes take the width. */
+.worker-slots-view[data-staging-empty="true"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.worker-slots-view[data-staging-empty="true"] .worker-slots-staging {
+  flex-direction: row;
+  align-items: center;
+  border-right: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  overflow: visible;
+}
+
+.worker-slots-view[data-staging-empty="true"] .worker-slots-rail-head {
+  width: 100%;
+  padding: 8px var(--space-4);
+  border-bottom: 0;
+}
+
+@media (max-width: 680px) {
+  .worker-slots-view {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+}
+
+.worker-slots-staging {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  overflow-y: auto;
+}
+
+.worker-slots-rail-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.worker-slots-rail-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.worker-slots-rail-sub {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.worker-slots-staging-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+}
+
+.worker-slots-lanes {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4);
+  gap: var(--space-3);
+}
+
+.worker-slots-lanes-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.worker-slots-lanes-heading {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.worker-slots-pair-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition: var(--transition-colors);
+}
+
+.worker-slots-pair-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.worker-slots-lane-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.worker-lane {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  overflow: hidden;
+  transition: border-color var(--duration-fast) var(--ease-out);
+}
+
+.worker-lane[data-selected="true"] {
+  border-color: var(--accent);
+}
+
+.worker-lane[data-online="false"] {
+  opacity: 0.78;
+}
+
+.worker-lane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 40px;
+  padding: 7px var(--space-3);
+  border: none;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-well);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.worker-lane-header:hover {
+  background: var(--bg-hover);
+}
+
+.worker-lane-identity {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.worker-lane-name {
+  flex: none;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.worker-lane-host {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  white-space: nowrap;
+}
+
+.worker-lane-host .mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.worker-lane-field-label {
+  flex: none;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.worker-lane-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+  white-space: nowrap;
+}
+
+.worker-lane-pill-label {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.worker-lane-capacity {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.worker-lane-running {
+  color: var(--text-primary);
+}
+
+.worker-lane-free {
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  font-weight: 500;
+}
+
+/* One 6px segment per Slot: filled while occupied, quiet while free. */
+.worker-slot-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.worker-slot-segment {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--border-strong);
+  opacity: 0.5;
+}
+
+.worker-slot-segment[data-state="busy"] {
+  background: var(--status-dispatched-fg);
+  opacity: 1;
+}
+
+/* Zero running is one quiet line, never a row of empty Slot cards. */
+.worker-lane-idle-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.3;
+}
+
+.worker-lane-idle-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--status-offline-fg);
+  opacity: 0.55;
+}
+
+.worker-lane-slots {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--space-3);
+  padding: var(--space-3);
+}
+
+.slot-task-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out),
+    opacity var(--duration-fast) var(--ease-out);
+}
+
+.slot-task-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-card);
+}
+
+.slot-task-card[data-selected="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.slot-task-card[data-related="true"] {
+  border-color: var(--accent);
+}
+
+.slot-task-card[data-dimmed="true"] {
+  opacity: 0.48;
+}
+
+.slot-task-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.slot-task-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.slot-task-chip[data-status="dispatched"] {
+  background: var(--status-dispatched-bg);
+  color: var(--status-dispatched-fg);
+}
+
+.slot-task-chip[data-status="held"] {
+  background: var(--status-held-bg);
+  color: var(--status-held-fg);
+}
+
+.slot-task-chip[data-status="queued"] {
+  background: var(--status-queued-bg);
+  color: var(--status-queued-fg);
+}
+
+.slot-task-space {
+  font-size: var(--text-2xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.slot-task-title {
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.slot-task-banner {
+  padding: 4px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-well);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.slot-task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.slot-task-progress {
+  width: 100%;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+
+.slot-task-progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--status-dispatched-fg);
+  border-radius: var(--radius-pill);
+}
+
+.worker-slots-empty {
+  padding: var(--space-5);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+/* ---- 5. Result Tab & Worker Workbench Pane ---- */
+.task-detail-tab-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--status-finished-fg);
+}
+
+.task-result-tab-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.task-result-tab-meta {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.task-result-empty {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  margin: var(--space-4) 0;
+}
+
+.worker-workbench-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.worker-workbench-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* SVG edge entrance fade after FLIP settle */
+@keyframes atlas-edge-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.atlas-edges {
+  animation: atlas-edge-fade-in 200ms var(--ease-out) 120ms both;
+}
+
+/* ---- 6. Polish: Focus Reader backdrop, Duration col, Activity duration ---- */
+.workbench-scrim {
+  background: rgba(10, 12, 18, 0.72) !important;
+  backdrop-filter: blur(4px);
+}
+
+.inspector-slot-workbench {
+  background: var(--bg-surface) !important;
+}
+
+.list-panel-slot-duration {
+  text-align: right;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.activity-trailing-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.activity-duration-badge {
+  font-size: var(--text-2xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.atlas-quiet .atlas-quiet-sub {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .projection-switch-thumb,
+  .history-ledger-drawer,
+  .history-ledger-chevron,
+  .worker-slots-view,
+  .atlas-edges {
+    transition: none !important;
+    animation: none !important;
+  }
+}

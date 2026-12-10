@@ -36,6 +36,8 @@ interface AtlasModelView {
   readonly cardMetrics?: AtlasCardMetrics;
   /** Cards that match no active filter, muted in place (`dim` mode). */
   readonly filteredOutIds: ReadonlySet<string> | null;
+  /** Hide the Space token while every card belongs to the same Space. */
+  readonly showSpaceToken?: boolean;
 }
 
 /** Hover, selection, and the highlighted relationship path. */
@@ -78,10 +80,10 @@ export function AtlasCanvas({
   children,
 }: AtlasCanvasProps) {
   const { view, panning, animating = false, lod = "standard" } = frame;
-  const { layout, positions, edges, workerById, taskContextById, density, cardMetrics, filteredOutIds } = model;
+  const { layout, positions, edges, workerById, taskContextById, density, cardMetrics, filteredOutIds, showSpaceToken = true } = model;
   return (
     <section
-      ref={stageRef} className="atlas-stage" aria-label="Task graph canvas" data-panning={panning} data-lod={lod}
+      ref={stageRef} className="atlas-stage" aria-label="Dependency graph canvas" data-panning={panning} data-lod={lod}
       onPointerDown={interaction.onPointerDown} onPointerMove={interaction.onPointerMove}
       onPointerUp={(event) => interaction.onPointerUp(event, true)}
       onPointerCancel={(event) => interaction.onPointerUp(event, false)}
@@ -100,8 +102,8 @@ export function AtlasCanvas({
               width: layout.width,
               height: layout.height,
               transformOrigin: "0 0",
-              transform: `translate(${view.panX}px, ${view.panY}px)`,
-              "--atlas-zoom": 1,
+              transform: `translate(${view.panX}px, ${view.panY}px) scale(${view.scale})`,
+              "--atlas-zoom": view.scale,
             } as CSSProperties
           }
         >
@@ -119,6 +121,7 @@ export function AtlasCanvas({
             taskContextById={taskContextById}
             density={density}
             cardMetrics={cardMetrics}
+            showSpaceToken={showSpaceToken}
             onHover={focus.onHover}
             onSelectTask={focus.onSelectTask}
           />

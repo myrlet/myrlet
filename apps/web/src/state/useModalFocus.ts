@@ -45,6 +45,8 @@ export interface UseModalFocusOptions {
   readonly trapTab?: boolean;
   /** Focused on open instead of the panel itself (e.g. a search field). */
   readonly initialFocusRef?: RefObject<HTMLElement | null>;
+  /** Explicit return target for a surface also opened by a global shortcut. */
+  readonly returnFocusRef?: RefObject<HTMLElement | null>;
   /** Focused on close when the recorded opener is gone. */
   readonly fallbackRef?: RefObject<HTMLElement | null>;
 }
@@ -84,6 +86,7 @@ export function useModalFocus<T extends HTMLElement = HTMLElement>({
   trapTab = true,
   initialFocusRef,
   fallbackRef,
+  returnFocusRef,
 }: UseModalFocusOptions) {
   const panelRef = useRef<T | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
@@ -103,11 +106,12 @@ export function useModalFocus<T extends HTMLElement = HTMLElement>({
       if (!trapTab && document.activeElement !== document.body &&
         !panel?.contains(document.activeElement)) return;
       const target =
+        (returnFocusRef?.current?.isConnected ? returnFocusRef.current : null) ??
         (recorded?.isConnected ? recorded : null) ??
         (fallbackRef?.current?.isConnected ? fallbackRef.current : null);
       target?.focus();
     };
-  }, [fallbackRef, initialFocusRef, open, trapTab]);
+  }, [fallbackRef, initialFocusRef, open, returnFocusRef, trapTab]);
 
   /** Wrap Tab at both ends so focus never leaves the modal panel. */
   const onKeyDown = useCallback((event: ReactKeyboardEvent<HTMLElement>) => {

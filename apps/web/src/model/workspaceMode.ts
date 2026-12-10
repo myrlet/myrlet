@@ -1,8 +1,10 @@
 /**
- * The two presentations of the single workspace. `board` is the home view.
+ * Workspace presentation modes and projections.
  *
- * Kept in `model/` so state hooks and components can share the one definition
- * without one importing the other's module.
+ * - `WorkspaceMode`: `"board"` (active projection surface) vs `"list"` (`⌘K` overlay).
+ * - `WorkspaceProjection`: `"topology"` (infinite 2D canvas) vs `"workers"` (Worker Slots swimlanes).
  */
 
 export type WorkspaceMode = "board" | "list";
+
+export type WorkspaceProjection = "topology" | "workers";

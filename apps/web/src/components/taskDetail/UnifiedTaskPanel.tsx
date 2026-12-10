@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
 import type { HubClient } from "../../api/client";
 import type { ArtifactMetadata, ProgressSummary, TaskRecord, TaskTreeResponse, WorkerRecord } from "../../api/types";
 import { EXECUTOR_KIND_LABELS, formatRelativeTime, TASK_STATUS_META } from "../../format";
 import { shortId } from "../../model/shortId";
+import { hasResultMarkdown } from "../../model/taskResult";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
 import type { ActivityHint } from "../../state/useTaskActivity";
 import { PlanSection } from "./ExecutionPlan";
@@ -14,6 +15,8 @@ import { Relations } from "./OverviewRelations";
 import { TaskDeliverables, TaskRelatedResources } from "./TaskDeliverables";
 import { useTaskDeliverables } from "./useTaskDeliverables";
 import "./execution-feedback.css";
+
+const ResultMarkdown = lazy(() => import("../ResultMarkdown"));
 
 export interface UnifiedTaskPanelProps {
   readonly task: TaskRecord;
@@ -100,7 +103,7 @@ function StatusContextNote({
       ) : null}
       {isArchived ? (
         <p
-          className="exec-summary-note"
+          className="exec-summary-note exec-summary-archived"
           title={`Archived ${new Date(task.archivedAtMs!).toLocaleString()}`}
         >
           Archived {formatRelativeTime(task.archivedAtMs!)} · Hub retains full record; Worker local directory cleans up 72h after archival.
@@ -211,7 +214,7 @@ function RoutingFacts({
 }
 
 /** One-shot tab restore used only when returning from the Markdown report popup. */
-let pendingReportReturnTab: { taskId: string; tab: "overview" | "activity" } | null = null;
+let pendingReportReturnTab: { taskId: string; tab: "result" | "overview" | "activity" } | null = null;
 
 export function UnifiedTaskPanel({
   task,
@@ -234,7 +237,7 @@ export function UnifiedTaskPanel({
   fallbackClientRef.current = activityClient;
   const effectiveClientRef = clientRef ?? fallbackClientRef;
 
-  const [activeTab, setActiveTab] = useState<"overview" | "activity">(() => {
+  const [activeTab, setActiveTab] = useState<"result" | "overview" | "activity">(() => {
     if (pendingReportReturnTab?.taskId === task.id) {
       const restored = pendingReportReturnTab.tab;
       pendingReportReturnTab = null;
@@ -326,11 +329,17 @@ export function UnifiedTaskPanel({
   const deliverablesFirst = isTerminal || hasAnyDeliverable;
 
   const tabBaseId = useId();
+  const resultTabId = `${tabBaseId}-tab-result`;
   const overviewTabId = `${tabBaseId}-tab-overview`;
   const activityTabId = `${tabBaseId}-tab-activity`;
+  const resultPanelId = `${tabBaseId}-panel-result`;
   const overviewPanelId = `${tabBaseId}-panel-overview`;
   const activityPanelId = `${tabBaseId}-panel-activity`;
+  const resultTabRef = useRef<HTMLButtonElement | null>(null);
   const overviewTabRef = useRef<HTMLButtonElement | null>(null);
+
+  const hasResult = hasResultMarkdown(task.deliverable.result?.markdown);
+  const tabOrder = ["result", "overview", "activity"] as const;
 
   const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (
@@ -342,16 +351,19 @@ export function UnifiedTaskPanel({
       return;
     }
     event.preventDefault();
-    const nextTab: "overview" | "activity" =
+    const currentIndex = tabOrder.indexOf(activeTab);
+    const nextTab =
       event.key === "Home"
-        ? "overview"
+        ? "result"
         : event.key === "End"
           ? "activity"
-          : activeTab === "overview"
-            ? "activity"
-            : "overview";
+          : event.key === "ArrowRight"
+            ? tabOrder[(currentIndex + 1) % tabOrder.length]
+            : tabOrder[(currentIndex - 1 + tabOrder.length) % tabOrder.length];
     setActiveTab(nextTab);
-    if (nextTab === "overview") {
+    if (nextTab === "result") {
+      resultTabRef.current?.focus();
+    } else if (nextTab === "overview") {
       overviewTabRef.current?.focus();
     } else {
       detailsTriggerRef?.current?.focus();
@@ -366,6 +378,21 @@ export function UnifiedTaskPanel({
         aria-label="Task detail sections"
         onKeyDown={handleTabKeyDown}
       >
+        <button
+          ref={resultTabRef}
+          id={resultTabId}
+          type="button"
+          role="tab"
+          className="task-detail-tab"
+          aria-selected={activeTab === "result"}
+          aria-controls={resultPanelId}
+          tabIndex={activeTab === "result" ? 0 : -1}
+          data-active={activeTab === "result" ? "true" : undefined}
+          onClick={() => setActiveTab("result")}
+        >
+          <span>Result</span>
+          {hasResult ? <span className="task-detail-tab-dot" aria-hidden="true" /> : null}
+        </button>
         <button
           ref={overviewTabRef}
           id={overviewTabId}
@@ -400,12 +427,46 @@ export function UnifiedTaskPanel({
         </button>
       </div>
 
-      {activeTab === "overview" ? (
+      {activeTab === "result" ? (
+        <div
+          id={resultPanelId}
+          role="tabpanel"
+          aria-labelledby={resultTabId}
+          className="task-detail-tabpanel task-detail-result-panel"
+        >
+          {hasResult && task.deliverable.result ? (
+            <>
+              <div className="task-result-tab-bar">
+                <span className="task-result-tab-meta">
+                  Recorded {formatRelativeTime(task.deliverable.result.recordedAtMs)}
+                </span>
+                <button
+                  type="button"
+                  className="task-section-link"
+                  onClick={() =>
+                    handleOpenReport(
+                      task.deliverable.result!.markdown,
+                      task.deliverable.result!.recordedAtMs,
+                    )
+                  }
+                >
+                  Open full reader
+                </button>
+              </div>
+              <Suspense fallback={<div className="muted">Loading result…</div>}>
+                <ResultMarkdown markdown={task.deliverable.result.markdown} />
+              </Suspense>
+            </>
+          ) : (
+            <p className="task-result-empty">No result recorded yet.</p>
+          )}
+        </div>
+      ) : activeTab === "overview" ? (
         <div
           id={overviewPanelId}
           role="tabpanel"
           aria-labelledby={overviewTabId}
-          className="task-detail-tabpanel"
+          className="task-detail-tabpanel task-detail-overview-panel"
         >
           <StatusContextNote task={task} online={online} />
           <RoutingFacts task={task} workerRecords={workerRecords} />

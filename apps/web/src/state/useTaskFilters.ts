@@ -3,7 +3,7 @@
  *
  * Owns the perspective (All / Active), the multi-select status set, and the
  * List sort. The derived Task list and status counts are pure projections from
- * `model/taskFilters`, so board, list, and status bar all read the same set.
+ * `model/taskFilters`, so the board, list, and Filter popover all read the same set.
  *
  * The perspective is the primary switch: `all` is the default so a first visit
  * states the full loaded set; `active` narrows to the three moving states.
@@ -28,7 +28,7 @@ import {
 } from "../model/taskFilters";
 
 export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
-  const [perspective, setPerspectiveState] = useState<TaskPerspective>("recent");
+  const [perspective, setPerspectiveState] = useState<TaskPerspective>("all");
   const [statuses, setStatusesState] = useState<ReadonlySet<TaskStatus>>(EMPTY_STATUSES);
   const [sort, setSort] = useState<TaskSort>({ key: "status", direction: "asc" });
 

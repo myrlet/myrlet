@@ -6,7 +6,7 @@
  * "where is the camera".
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 
 import { NODE_HEIGHT, NODE_WIDTH } from "../workAtlasLayout";
@@ -17,16 +17,17 @@ import type {
   AtlasView,
 } from "../workAtlasLayout";
 import {
+  ATLAS_EDGE_CLEARANCE,
   INITIAL_ATLAS_VIEW,
   WHEEL_ZOOM_FACTOR,
   centerOnWorldPoint,
+  clampViewToBounds,
   fitWholeAtlas,
   initialAtlasView,
   panBy,
   safeAreaCenter,
   scaleAroundPoint,
 } from "./atlasViewport";
-import { atlasAxisScales } from "./atlasProjection";
 import type { AtlasViewportSize } from "./atlasViewport";
 
 interface UseAtlasViewportArgs {
@@ -127,9 +128,12 @@ export function useAtlasViewport({
     (update) => {
       cancelCameraAnimation();
       gestureCameraRef.current = true;
-      setViewState(update);
+      setViewState(previous => {
+        const next = typeof update === "function" ? update(previous) : update;
+        return bounds && viewport.width && viewport.height ? clampViewToBounds(next, bounds, viewport) : next;
+      });
     },
-    [cancelCameraAnimation],
+    [bounds, cancelCameraAnimation, viewport],
   );
 
   const fit = useCallback(() => {
@@ -205,11 +209,10 @@ export function useAtlasViewport({
       gestureCameraRef.current = true;
       setViewState((previous) => {
         const scale = targetScale ?? previous.scale;
-        const { scaleX, scaleY } = atlasAxisScales(scale);
         return {
           scale,
-          panX: width / 2 - worldX * scaleX,
-          panY: height / 2 - worldY * scaleY,
+          panX: width / 2 - worldX * scale,
+          panY: height / 2 - worldY * scale,
         };
       });
     },
@@ -222,7 +225,7 @@ export function useAtlasViewport({
    * the camera on the previous set of cards; and it is not a gesture, so the
    * user's pan is over the moment the set changes.
    */
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (scopeKeyRef.current === scopeKey) {
       return;
     }
@@ -238,7 +241,7 @@ export function useAtlasViewport({
     framedSizeRef.current = { width, height };
     setViewState(initialAtlasView(width, height, bounds, anchors, positions));
   }, [anchors, bounds, positions, scopeKey, stageRef]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = stageRef.current;
     if (!element) return;
     const update = (): void => {
@@ -289,14 +292,27 @@ export function useAtlasViewport({
    * (a card dragged, a Snapshot refresh) must never move the camera — and a
    * camera the user owns is left alone.
    */
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (bounds === null || viewport.width <= 0 || viewport.height <= 0) return;
     const framed = framedSizeRef.current;
     const resized =
       framed !== null && (framed.width !== viewport.width || framed.height !== viewport.height);
     if (framed !== null && !resized) return;
     framedSizeRef.current = { width: viewport.width, height: viewport.height };
-    if (framed !== null && gestureCameraRef.current) return;
+    if (framed !== null && gestureCameraRef.current) {
+      /* An operator-owned camera survives a stage resize, but a shrinking stage
+         (split Workbench or expanded History) must not strand the board off
+         screen. Nudge pan only; the chosen zoom is left alone. */
+      setViewState((previous) =>
+        clampViewToBounds(
+          previous,
+          bounds,
+          { width: viewport.width, height: viewport.height },
+          ATLAS_EDGE_CLEARANCE,
+        ),
+      );
+      return;
+    }
     setViewState(initialAtlasView(viewport.width, viewport.height, bounds, anchors, positions));
   }, [anchors, bounds, positions, viewport.height, viewport.width]);
 
