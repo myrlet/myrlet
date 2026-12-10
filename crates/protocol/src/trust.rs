@@ -43,26 +43,16 @@ pub enum PermissionTier {
 }
 
 impl PermissionTier {
-    /// Canonical wire token.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Worker => "worker",
-            Self::Owner => "owner",
-        }
-    }
-
-    /// Parse the canonical wire token; anything else is refused.
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "worker" => Some(Self::Worker),
-            "owner" => Some(Self::Owner),
-            _ => None,
-        }
-    }
-
     /// Whether this tier may coordinate any Task and read global control-plane state.
     pub fn is_global(self) -> bool {
         matches!(self, Self::Owner)
+    }
+}
+
+wire_tokens! {
+    PermissionTier {
+        Worker => "worker",
+        Owner => "owner",
     }
 }
 
