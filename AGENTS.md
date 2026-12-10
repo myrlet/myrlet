@@ -12,6 +12,9 @@ needs it:
 - Read the owning section in the [concept ownership index](docs/architecture/README.md#concept-ownership-index)
   for the behavior you change, then that one section or document. Do not load the whole
   architecture tree, and do not read a complete document when one section is sufficient.
+- For architecture, security, protocol, persistence, or lifecycle changes, also read the
+  applicable [Core Invariants](docs/architecture/README.md#core-invariants) and
+  [Explicit Non-Goals](docs/architecture/README.md#explicit-non-goals-cut-from-baseline) sections.
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) for engineering conventions, review, or delivery.
 - Read the applicable [DESIGN.md](DESIGN.md) sections for graphical-interface work.
 - Read [docs/README.md](docs/README.md) only for documentation governance or site changes.

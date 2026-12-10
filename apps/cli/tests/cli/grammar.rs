@@ -222,11 +222,11 @@ fn result_check_and_status_are_mutually_exclusive() {
     assert_eq!(failure.error.exit_code(), 2);
 }
 
-/// Every `myrlet …` invocation in the shipped Hub Prompt must be valid CLI grammar, so a
-/// renamed command or removed flag cannot leave the runtime instruction stale.
+/// Every `myrlet …` invocation in the shipped Hub Prompt must be valid CLI grammar, and the
+/// Prompt must keep the commands that carry its required reporting instructions.
 #[test]
 fn shipped_hub_prompt_invocations_parse() {
-    let mut checked = 0;
+    let mut commands = std::collections::BTreeSet::new();
     for line in protocol::DEFAULT_HUB_PROMPT.lines() {
         let Some(invocation) = line.trim().strip_prefix("myrlet ") else {
             continue;
@@ -234,10 +234,14 @@ fn shipped_hub_prompt_invocations_parse() {
         let argv: Vec<String> = invocation.split_whitespace().map(str::to_string).collect();
         parse_args(&argv)
             .unwrap_or_else(|failure| panic!("prompt invocation {argv:?}: {:?}", failure.error));
-        checked += 1;
+        if let Some(command) = argv.first() {
+            commands.insert(command.clone());
+        }
     }
-    assert!(
-        checked > 0,
-        "the shipped Prompt must name at least one command"
-    );
+    for required in ["progress", "attach", "link", "done"] {
+        assert!(
+            commands.contains(required),
+            "the shipped Prompt must keep `myrlet {required}`"
+        );
+    }
 }

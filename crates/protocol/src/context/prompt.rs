@@ -250,23 +250,21 @@ mod tests {
         use crate::progress::{MAX_PROGRESS_FILE_BYTES, MAX_PROGRESS_REPORT_BYTES};
         use crate::result::MAX_RESULT_BYTES;
 
-        let tokens: Vec<&str> = DEFAULT_HUB_PROMPT.split_whitespace().collect();
-        let named: std::collections::BTreeSet<usize> = tokens
-            .windows(2)
-            .filter(|pair| {
-                pair[1].trim_end_matches(|ch: char| !ch.is_ascii_alphanumeric()) == "KiB"
-            })
-            .filter_map(|pair| pair[0].parse::<usize>().ok().map(|kib| kib * 1024))
-            .collect();
-        assert_eq!(
-            named,
-            std::collections::BTreeSet::from([
-                MAX_PROGRESS_FILE_BYTES,
-                MAX_PROGRESS_REPORT_BYTES,
-                MAX_RESULT_BYTES,
-            ]),
-            "the shipped Prompt must name the actual protocol bounds"
-        );
+        let prompt = DEFAULT_HUB_PROMPT
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let kib = |bytes: usize| format!("{} KiB", bytes / 1024);
+        for expected in [
+            format!("Progress file at most {}", kib(MAX_PROGRESS_FILE_BYTES)),
+            format!("complete report at most {}", kib(MAX_PROGRESS_REPORT_BYTES)),
+            format!("Keep it at most {}", kib(MAX_RESULT_BYTES)),
+        ] {
+            assert!(
+                prompt.contains(&expected),
+                "the shipped Prompt must state {expected}"
+            );
+        }
     }
 
     #[test]

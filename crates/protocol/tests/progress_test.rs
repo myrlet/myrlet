@@ -444,13 +444,19 @@ fn storage_names_the_protocol_progress_and_result_bounds() {
 
     let progress = row("| Progress size |");
     assert!(
-        progress.contains(&kib(MAX_PROGRESS_FILE_BYTES)),
-        "{progress}"
+        progress.contains(&format!("{} file", kib(MAX_PROGRESS_FILE_BYTES))),
+        "the raw Progress file bound must not be swapped: {progress}"
     );
     assert!(
-        progress.contains(&kib(MAX_PROGRESS_REPORT_BYTES)),
-        "{progress}"
+        progress.contains(&format!(
+            "{} compact report",
+            kib(MAX_PROGRESS_REPORT_BYTES)
+        )),
+        "the normalized Progress report bound must not be swapped: {progress}"
     );
     let result = row("| Result text size |");
-    assert!(result.contains(&kib(MAX_RESULT_BYTES)), "{result}");
+    assert!(
+        result.contains(&format!("{} |", kib(MAX_RESULT_BYTES))),
+        "the Result bound must match MAX_RESULT_BYTES: {result}"
+    );
 }
