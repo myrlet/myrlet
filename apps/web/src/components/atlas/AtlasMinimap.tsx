@@ -6,7 +6,7 @@
  * Phones start folded because the first frame shows a single root card.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 
@@ -32,6 +32,21 @@ interface AtlasMinimapProps {
 
 export function AtlasMinimap({ nodes, positions, bounds, nodeCount, viewWorld, onPanTo }: AtlasMinimapProps) {
   const [open, setOpen] = useState(() => startsOpen(nodeCount));
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const media = window.matchMedia("(max-width: 720px)");
+    const onChange = (): void => {
+      if (media.matches) {
+        setOpen(false);
+      }
+    };
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
   if (bounds === null) return null;
   const minimapScale = minimapScaleFor(bounds);
   /* Clamped to the map: a stage wider than the framed set would otherwise draw

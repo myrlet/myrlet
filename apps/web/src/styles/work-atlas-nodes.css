@@ -29,10 +29,15 @@
   cursor: grab;
   transform: translate3d(0, 0, 0);
   transition:
+    transform 180ms var(--atlas-ease),
     border-color 180ms var(--atlas-ease),
     box-shadow 180ms var(--atlas-ease),
     opacity 180ms var(--atlas-ease),
     background-color 180ms var(--atlas-ease);
+}
+
+.atlas-node[data-dragging="true"] {
+  transition: none;
 }
 
 /* ---- 1. Dispatched / Running (high-contrast opaque card, sole motion) ---- */
@@ -523,6 +528,15 @@
   overflow: hidden;
 }
 
+@keyframes atlas-progress-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(340%);
+  }
+}
+
 .atlas-progress-shimmer {
   position: absolute;
   inset: 0;
@@ -534,14 +548,14 @@
     var(--atlas-running-blue) 50%,
     transparent 100%
   );
-  width: 100%;
-  background: color-mix(in srgb, var(--atlas-running-blue) 28%, var(--bg-well));
+  animation: atlas-progress-shimmer 1.8s linear infinite;
 }
 
 .atlas-progress-track[data-static="true"] .atlas-progress-shimmer {
   width: 100%;
   background: var(--text-muted);
   opacity: 0.4;
+  animation: none;
 }
 
 /* Segmented unified blue progress bar (when step plan is reported) */

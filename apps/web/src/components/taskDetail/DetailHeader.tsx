@@ -228,6 +228,15 @@ export function LoadedDetailHeader({
         (worker === null ? undefined : isWorkerOnline(worker)));
   const duration = formatDuration(task.run?.startedAtMs, task.run?.endedAtMs);
   const startedAt = task.run?.startedAtMs;
+  const isLiveRunning =
+    status === "dispatched" && startedAt != null && task.run?.endedAtMs == null && online !== false;
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!isLiveRunning) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [isLiveRunning, taskId]);
   const updatedText = formatRelativeTime(task.updatedAtMs);
   // Only a non-ordinary native ending gets a header fact: `completed` is not a success
   // stamp, and absence is unknown. Neither changes the Task status.
@@ -333,7 +342,9 @@ export function LoadedDetailHeader({
               <Clock3 size={11} strokeWidth={1.75} aria-hidden="true" />
               <span>
                 {duration === "—" && startedAt != null
-                  ? `Started ${new Date(startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+                  ? isLiveRunning
+                    ? `Running ${formatDuration(startedAt, nowMs)}`
+                    : `Started ${new Date(startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
                   : duration}
               </span>
             </span>

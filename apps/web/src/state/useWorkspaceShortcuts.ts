@@ -120,12 +120,12 @@ export function useWorkspaceShortcuts(options: WorkspaceShortcutOptions): void {
       if (shortcutsOpen || workersOpen) {
         return;
       }
-
-      const onInteractiveControl =
-        target instanceof HTMLElement &&
-        (target.tagName === "BUTTON" ||
-          target.tagName === "A" ||
-          target.getAttribute("role") === "button");
+      if (
+        target instanceof Element &&
+        target.closest('[role="dialog"], [role="menu"]')
+      ) {
+        return;
+      }
 
       switch (event.key) {
         case "?":
@@ -133,25 +133,23 @@ export function useWorkspaceShortcuts(options: WorkspaceShortcutOptions): void {
           openShortcuts();
           break;
         case "i":
-          if (!onInteractiveControl) {
-            event.preventDefault();
-            toggleInspector();
-          }
+          event.preventDefault();
+          toggleInspector();
           break;
         case "0":
-          if (mode === "board" && !onInteractiveControl) {
+          if (mode === "board") {
             event.preventDefault();
             resetZoom();
           }
           break;
         case "f":
-          if (mode === "board" && !onInteractiveControl) {
+          if (mode === "board") {
             event.preventDefault();
             fitBoard();
           }
           break;
         case "F":
-          if (mode === "board" && hasSelectedTask && !onInteractiveControl) {
+          if (mode === "board" && hasSelectedTask) {
             event.preventDefault();
             focusSelected();
           }

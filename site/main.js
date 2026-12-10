@@ -103,11 +103,31 @@
       const active = row.dataset.task === key;
       row.classList.toggle('is-selected', active);
       row.setAttribute('aria-selected', String(active));
+      row.setAttribute('tabindex', active ? '0' : '-1');
     });
   }
 
-  taskRows.forEach((row) => {
+  const taskRowList = Array.from(taskRows);
+  taskRowList.forEach((row, index) => {
     row.addEventListener('click', () => selectTask(row.dataset.task));
+    row.addEventListener('keydown', (event) => {
+      let nextIndex = -1;
+      if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+        nextIndex = (index + 1) % taskRowList.length;
+      } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+        nextIndex = (index - 1 + taskRowList.length) % taskRowList.length;
+      } else if (event.key === 'Home') {
+        nextIndex = 0;
+      } else if (event.key === 'End') {
+        nextIndex = taskRowList.length - 1;
+      }
+      if (nextIndex !== -1) {
+        event.preventDefault();
+        const nextRow = taskRowList[nextIndex];
+        selectTask(nextRow.dataset.task);
+        nextRow.focus();
+      }
+    });
   });
 
   /* --------------------------------------------------------------------------
@@ -157,6 +177,7 @@
   };
 
   const stateTabs = document.querySelectorAll('.state-tab');
+  const statePanel = document.getElementById('lifecycle-panel');
   const stTitle = document.getElementById('st-title');
   const stDesc = document.getElementById('st-desc');
   const stJson = document.getElementById('st-json');
@@ -171,12 +192,35 @@
       const active = tab.dataset.state === key;
       tab.classList.toggle('is-active', active);
       tab.setAttribute('aria-selected', String(active));
+      tab.setAttribute('tabindex', active ? '0' : '-1');
+      if (active && statePanel && tab.id) {
+        statePanel.setAttribute('aria-labelledby', tab.id);
+      }
     });
   }
 
   selectState('draft');
-  stateTabs.forEach((tab) => {
+  const stateTabList = Array.from(stateTabs);
+  stateTabList.forEach((tab, index) => {
     tab.addEventListener('click', () => selectState(tab.dataset.state));
+    tab.addEventListener('keydown', (event) => {
+      let nextIndex = -1;
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+        nextIndex = (index + 1) % stateTabList.length;
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+        nextIndex = (index - 1 + stateTabList.length) % stateTabList.length;
+      } else if (event.key === 'Home') {
+        nextIndex = 0;
+      } else if (event.key === 'End') {
+        nextIndex = stateTabList.length - 1;
+      }
+      if (nextIndex !== -1) {
+        event.preventDefault();
+        const nextTab = stateTabList[nextIndex];
+        selectState(nextTab.dataset.state);
+        nextTab.focus();
+      }
+    });
   });
 
   /* --------------------------------------------------------------------------
@@ -212,12 +256,37 @@
   });
 
   if (copyBtn) {
+    let copyResetTimer = null;
+    copyBtn.setAttribute('aria-live', 'polite');
     copyBtn.addEventListener('click', async () => {
+      if (copyResetTimer !== null) {
+        window.clearTimeout(copyResetTimer);
+      }
       try {
         await navigator.clipboard.writeText(promptText.textContent);
         copyBtn.textContent = 'Copied';
       } catch {
         copyBtn.textContent = 'Select & copy';
+      }
+      copyResetTimer = window.setTimeout(() => {
+        copyBtn.textContent = 'Copy prompt';
+        copyResetTimer = null;
+      }, 1800);
+    });
+  }
+
+  const mobileNav = document.querySelector('.mobile-nav');
+  if (mobileNav) {
+    mobileNav.querySelectorAll('a').forEach((link) => {
+      link.addEventListener('click', () => {
+        mobileNav.open = false;
+      });
+    });
+    mobileNav.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && mobileNav.open) {
+        event.preventDefault();
+        mobileNav.open = false;
+        mobileNav.querySelector('summary')?.focus();
       }
     });
   }

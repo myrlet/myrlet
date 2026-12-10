@@ -249,7 +249,7 @@
   padding: 0;
   border: 0;
   background: var(--bg-overlay);
-  backdrop-filter: blur(6px);
+  backdrop-filter: blur(3px);
   cursor: pointer;
   animation: fade-in var(--duration-fast) var(--ease-out);
 }
@@ -262,7 +262,7 @@
   left: 50%;
   width: min(1180px, 94vw);
   height: auto;
-  min-height: min(440px, 78vh);
+  min-height: min(320px, 78vh);
   max-height: min(86vh, 840px);
   transform: translate(-50%, -50%);
   border: 1px solid var(--border-default);

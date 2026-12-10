@@ -60,6 +60,16 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           </button>
         </div>
+        <details class="mobile-nav">
+          <summary class="btn btn-ghost btn-sm mobile-nav-trigger">Menu</summary>
+          <nav class="mobile-nav-menu" aria-label="Sections">
+            <a href="#workflow">Capabilities</a>
+            <a href="#lifecycle">States</a>
+            <a href="#architecture">Architecture</a>
+            <a href="#agent-handoff">Deploy</a>
+            <a href="./docs/">Docs</a>
+          </nav>
+        </details>
         <a class="btn btn-ghost btn-sm topbar-docs-link" href="./docs/">Docs</a>
         <a class="btn btn-primary btn-sm" href="https://github.com/myrlet/myrlet">GitHub</a>
       </div>
@@ -104,7 +114,7 @@
           <div class="broker-body">
             <!-- Left: Task Tree -->
             <div class="task-list" role="listbox" aria-label="Tasks in auth-rotation workspace">
-              <button type="button" class="task-row is-selected" data-task="review" role="option" aria-selected="true">
+              <button type="button" class="task-row is-selected" data-task="review" role="option" aria-selected="true" tabindex="0">
                 <div class="task-row-head">
                   <span class="task-id">task_01J9X4K2</span>
                   <span class="pill pill-dispatched"><span class="pill-glyph">●</span>dispatched</span>
@@ -113,7 +123,7 @@
                 <div class="task-row-meta">claude · linux-review-01 · slot-1</div>
               </button>
 
-              <button type="button" class="task-row" data-task="xcode" role="option" aria-selected="false">
+              <button type="button" class="task-row" data-task="xcode" role="option" aria-selected="false" tabindex="-1">
                 <div class="task-row-head">
                   <span class="task-id">task_01J9X4K9</span>
                   <span class="pill pill-queued"><span class="pill-glyph">◌</span>queued</span>
@@ -122,7 +132,7 @@
                 <div class="task-row-meta">requires: xcode · waiting for claim</div>
               </button>
 
-              <button type="button" class="task-row" data-task="merge" role="option" aria-selected="false">
+              <button type="button" class="task-row" data-task="merge" role="option" aria-selected="false" tabindex="-1">
                 <div class="task-row-head">
                   <span class="task-id">task_01J9X4L4</span>
                   <span class="pill pill-held"><span class="pill-glyph">◷</span>held</span>
@@ -131,7 +141,7 @@
                 <div class="task-row-meta">blockedBy: 2 prerequisites</div>
               </button>
 
-              <button type="button" class="task-row" data-task="patch" role="option" aria-selected="false">
+              <button type="button" class="task-row" data-task="patch" role="option" aria-selected="false" tabindex="-1">
                 <div class="task-row-head">
                   <span class="task-id">task_01J9X4J8</span>
                   <span class="pill pill-finished"><span class="pill-glyph">◎</span>finished</span>
@@ -247,33 +257,33 @@
 
         <div class="lifecycle-shell">
           <div class="state-tabs" role="tablist" aria-label="Task lifecycle states">
-            <button type="button" class="state-tab is-active" data-state="draft" role="tab" aria-selected="true">
+            <button type="button" class="state-tab is-active" id="tab-draft" data-state="draft" role="tab" aria-selected="true" aria-controls="lifecycle-panel" tabindex="0">
               <span class="pill pill-draft"><span class="pill-glyph">✎</span>draft</span>
               <span class="state-tab-sub">Definition only, not claimable</span>
             </button>
-            <button type="button" class="state-tab" data-state="held" role="tab" aria-selected="false">
+            <button type="button" class="state-tab" id="tab-held" data-state="held" role="tab" aria-selected="false" aria-controls="lifecycle-panel" tabindex="-1">
               <span class="pill pill-held"><span class="pill-glyph">◷</span>held</span>
               <span class="state-tab-sub">Waiting on prerequisites</span>
             </button>
-            <button type="button" class="state-tab" data-state="queued" role="tab" aria-selected="false">
+            <button type="button" class="state-tab" id="tab-queued" data-state="queued" role="tab" aria-selected="false" aria-controls="lifecycle-panel" tabindex="-1">
               <span class="pill pill-queued"><span class="pill-glyph">◌</span>queued</span>
               <span class="state-tab-sub">Authorized and claimable</span>
             </button>
-            <button type="button" class="state-tab" data-state="dispatched" role="tab" aria-selected="false">
+            <button type="button" class="state-tab" id="tab-dispatched" data-state="dispatched" role="tab" aria-selected="false" aria-controls="lifecycle-panel" tabindex="-1">
               <span class="pill pill-dispatched"><span class="pill-glyph">●</span>dispatched</span>
               <span class="state-tab-sub">Claimed once by a worker</span>
             </button>
-            <button type="button" class="state-tab" data-state="finished" role="tab" aria-selected="false">
+            <button type="button" class="state-tab" id="tab-finished" data-state="finished" role="tab" aria-selected="false" aria-controls="lifecycle-panel" tabindex="-1">
               <span class="pill pill-finished"><span class="pill-glyph">◎</span>finished</span>
               <span class="state-tab-sub">Handling ended, not a verdict</span>
             </button>
-            <button type="button" class="state-tab" data-state="cancelled" role="tab" aria-selected="false">
+            <button type="button" class="state-tab" id="tab-cancelled" data-state="cancelled" role="tab" aria-selected="false" aria-controls="lifecycle-panel" tabindex="-1">
               <span class="pill pill-cancelled"><span class="pill-glyph">×</span>cancelled</span>
               <span class="state-tab-sub">Terminal, never overwritten</span>
             </button>
           </div>
 
-          <div class="state-panel" aria-live="polite">
+          <div class="state-panel" id="lifecycle-panel" role="tabpanel" aria-labelledby="tab-draft" aria-live="polite">
             <div class="state-panel-copy">
               <h3 id="st-title">Draft captures a reusable definition</h3>
               <p id="st-desc">A draft authorizes no execution and is not claimable. An explicit manual trigger releases it under the same readiness rule and may atomically create one successor draft when <code>repeat</code> is set.</p>

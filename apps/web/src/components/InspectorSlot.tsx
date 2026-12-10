@@ -24,6 +24,7 @@ import {
   useInspectorPanel,
 } from "../state/useInspectorPanel";
 import { useEscapeLayer } from "../state/useEscapeLayer";
+import { trapTabKeyDown } from "../state/useModalFocus";
 import { TaskDetailPanel } from "./TaskDetailPanel";
 import type { TaskReportView } from "./TaskReportPane";
 import { WorkspaceInspector } from "./WorkspaceInspector";
@@ -142,6 +143,11 @@ export function InspectorSlot({
         aria-modal={expanded ? "true" : undefined}
         aria-label={expanded ? "Task detail workbench" : undefined}
         tabIndex={-1}
+        onKeyDown={(event) => {
+          if (expanded) {
+            trapTabKeyDown(inspector.panelRef.current, event);
+          }
+        }}
       >
         {/* The grab strip rides the panel's own left edge, inside the padding, so
             it can never cover a title or the close control. Its slot stays present

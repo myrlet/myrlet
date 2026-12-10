@@ -6,6 +6,7 @@
  */
 
 import { useId, useRef } from "react";
+import type { RefObject } from "react";
 import { X } from "lucide-react";
 
 import { useEscapeLayer } from "../state/useEscapeLayer";
@@ -26,9 +27,10 @@ const SHORTCUTS: readonly { readonly keys: string; readonly label: string }[] = 
 export interface ShortcutsModalProps {
   readonly open: boolean;
   readonly onClose: () => void;
+  readonly returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
-export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
+export function ShortcutsModal({ open, onClose, returnFocusRef }: ShortcutsModalProps) {
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement | null>(null);
   /* One shared modal contract: focus enters the sheet, Tab stays inside it,
@@ -36,6 +38,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
   const { panelRef, onKeyDown } = useModalFocus<HTMLDivElement>({
     open,
     initialFocusRef: closeRef,
+    fallbackRef: returnFocusRef,
   });
   useEscapeLayer(open, onClose);
 

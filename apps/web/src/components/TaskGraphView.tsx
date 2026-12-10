@@ -186,6 +186,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     setView,
     viewport,
     zoomPercent,
+    animating,
     fit,
     focusSelected,
     resetZoom,
@@ -452,7 +453,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     <div className="atlas-board">
       <AtlasCanvas
         stageRef={stageRef}
-        frame={{ view, panning: pointer.panning }}
+        frame={{ view, panning: pointer.panning, animating }}
         model={{
           layout: {
             nodes: spatial.nodes,

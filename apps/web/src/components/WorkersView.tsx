@@ -198,7 +198,8 @@ export function WorkersView(props: WorkersViewProps) {
         {offlineWorkers.length === 0 ? null : (
           <span className="workers-telemetry-pill" data-offline="true">
             <span className="tabular">
-              {offlineWorkers.length} offline · last reported {offlineSlots.total}
+              {offlineWorkers.length} offline · {offlineSlots.total}{" "}
+              {offlineSlots.total === 1 ? "slot" : "slots"} last reported
             </span>
           </span>
         )}

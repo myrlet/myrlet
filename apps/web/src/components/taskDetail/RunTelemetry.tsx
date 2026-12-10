@@ -23,24 +23,29 @@ import {
 /* Run telemetry                                                          */
 /* --------------------------------------------------------------------- */
 
-/** Compact token total from the Harness's own report; absent stays a dash. */
+const NUMBER_FMT = new Intl.NumberFormat("en-US");
+
+/** Compact input+output token total from the Harness's own report; cache stays separate in Details. */
 function tokenTotal(task: TaskRecord): string {
   const usage = task.run?.usage ?? null;
   if (usage === null) {
     return "—";
   }
-  const values = [
-    usage.inputTokens,
-    usage.outputTokens,
+  const primary = [usage.inputTokens, usage.outputTokens].filter(
+    (value): value is number => value !== null,
+  );
+  if (primary.length > 0) {
+    return NUMBER_FMT.format(primary.reduce((sum, value) => sum + value, 0));
+  }
+  const fallback = [
     usage.cacheReadTokens,
     usage.cacheWriteTokens,
     usage.reasoningTokens,
   ].filter((value): value is number => value !== null);
-  if (values.length === 0) {
+  if (fallback.length === 0) {
     return "—";
   }
-  const total = values.reduce((sum, value) => sum + value, 0);
-  return new Intl.NumberFormat("en-US").format(total);
+  return NUMBER_FMT.format(fallback.reduce((sum, value) => sum + value, 0));
 }
 
 export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
@@ -153,11 +158,29 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
               )}
             </span>
           </span>
-          {task.cancelState == null ? null : (
+          {run?.usage != null ? (
+            <span className="run-telemetry-detail">
+              <span className="run-telemetry-label">Token breakdown</span>
+              <span className="run-telemetry-value mono tabular">
+                {[
+                  run.usage.inputTokens !== null ? `in ${NUMBER_FMT.format(run.usage.inputTokens)}` : null,
+                  run.usage.outputTokens !== null ? `out ${NUMBER_FMT.format(run.usage.outputTokens)}` : null,
+                  run.usage.cacheReadTokens !== null ? `cache read ${NUMBER_FMT.format(run.usage.cacheReadTokens)}` : null,
+                  run.usage.cacheWriteTokens !== null ? `cache write ${NUMBER_FMT.format(run.usage.cacheWriteTokens)}` : null,
+                  run.usage.reasoningTokens !== null ? `reasoning ${NUMBER_FMT.format(run.usage.reasoningTokens)}` : null,
+                ]
+                  .filter((part): part is string => part !== null)
+                  .join(" · ") || "—"}
+              </span>
+            </span>
+          ) : null}
+          {task.cancelState == null && task.status !== "cancelled" ? null : (
             <span className="run-telemetry-detail">
               <span className="run-telemetry-label">Cancel</span>
               <span className="run-telemetry-value">
-                {CANCEL_STATE_LABELS[task.cancelState]}
+                {task.cancelState == null
+                  ? "Answer not recorded"
+                  : CANCEL_STATE_LABELS[task.cancelState]}
               </span>
             </span>
           )}

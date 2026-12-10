@@ -30,6 +30,7 @@ export function WorkspaceViewStack({
   copyText,
   closeReport,
   onCloseListPanel,
+  listTriggerRef,
   onToggleInspector,
   onFit,
   children,
@@ -49,6 +50,7 @@ export function WorkspaceViewStack({
   readonly copyText: (label: string, text: string) => void;
   readonly closeReport: () => void;
   readonly onCloseListPanel: () => void;
+  readonly listTriggerRef?: RefObject<HTMLButtonElement | null>;
   readonly onToggleInspector: () => void;
   readonly onFit: () => void;
   /** Hover card and Inspector, rendered inside the same task surface. */
@@ -146,6 +148,7 @@ export function WorkspaceViewStack({
               onToggleExpandAll={toggleExpandAll}
               onClearFilters={model.clearFilter}
               onClose={onCloseListPanel}
+              returnFocusRef={listTriggerRef}
             />
           ) : null}
           {reportView === null ? null : (

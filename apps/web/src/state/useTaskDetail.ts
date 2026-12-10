@@ -23,12 +23,14 @@ import type { TaskRecord, TaskTreeResponse } from "../api/types";
 interface UseTaskDetailOptions {
   /** The current session client; `null` while no Hub session exists. */
   readonly clientRef: RefObject<HubClient | null>;
+  /** Whether the Hub session connection is currently live. */
+  readonly hubConnected?: boolean;
   /** Report an auth failure together with the session that produced it. */
   readonly onAuthFailure: (client: HubClient) => void;
 }
 
 export function useTaskDetail(options: UseTaskDetailOptions) {
-  const { clientRef, onAuthFailure } = options;
+  const { clientRef, hubConnected = true, onAuthFailure } = options;
 
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [selectedTask, setSelectedTask] = useState<TaskRecord | null>(null);
@@ -54,6 +56,10 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
   const loadDetailRef = useRef<(mode: "foreground" | "background", includeTree?: boolean) => Promise<void>>(
     async () => undefined,
   );
+  /** Whether the current `detailError` came from a transport/network failure. */
+  const transportErrorRef = useRef(false);
+  /** Previous connection state, to detect offline -> connected transitions. */
+  const prevConnectedRef = useRef(hubConnected);
 
   const resetDetail = useCallback(() => {
     abortRef.current?.abort();
@@ -62,6 +68,7 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
     pendingDetailRef.current = false;
     treeLoadedForRef.current = null;
     selectedIdRef.current = null;
+    transportErrorRef.current = false;
     selectTokenRef.current += 1;
     setSelectedTaskId(null);
     setSelectedTask(null);
@@ -128,6 +135,7 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
         }
         committedSeqRef.current = readSeq;
         setSelectedTask(task);
+        transportErrorRef.current = false;
         setDetailError(null);
         // An invalidation that cannot change hierarchy only needs the record,
         // and only when a Tree for this selection is already committed.
@@ -184,6 +192,8 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
         // A foreground failure is stated in the panel with the last known
         // detail left in place; a background one is transient and stays silent.
         if (foreground) {
+          transportErrorRef.current =
+            !(loadError instanceof HubApiError) || loadError.status === 0;
           setDetailError(
             loadError instanceof Error ? loadError.message : "The Task could not be loaded.",
           );
@@ -239,7 +249,30 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
     (includeTree = true) => loadDetail("background", includeTree),
     [loadDetail],
   );
-  const clearDetailError = useCallback(() => setDetailError(null), []);
+  const clearDetailError = useCallback(() => {
+    transportErrorRef.current = false;
+    setDetailError(null);
+  }, []);
+
+  useEffect(() => {
+    const wasConnected = prevConnectedRef.current;
+    prevConnectedRef.current = hubConnected;
+    if (!wasConnected && hubConnected && transportErrorRef.current && selectedIdRef.current !== null) {
+      transportErrorRef.current = false;
+      void loadDetailRef.current("foreground");
+    }
+  }, [hubConnected]);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      if (transportErrorRef.current && selectedIdRef.current !== null) {
+        transportErrorRef.current = false;
+        void loadDetailRef.current("foreground");
+      }
+    };
+    window.addEventListener("online", handleOnline);
+    return () => window.removeEventListener("online", handleOnline);
+  }, []);
 
   useEffect(
     () => () => {

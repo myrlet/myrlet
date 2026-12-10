@@ -135,6 +135,8 @@ export function WorkerRow({
                 return (
                   <span
                     key={kind}
+                    role="img"
+                    aria-label={isDefault ? `${harnessName(kind)} (default)` : harnessName(kind)}
                     className="worker-harness-chip-icon"
                     data-kind={kind}
                     data-default={isDefault ? "true" : undefined}

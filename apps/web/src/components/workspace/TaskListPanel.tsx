@@ -4,7 +4,8 @@
  * and smoothly flies the Canvas camera to focus that Task's card.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
+import type { RefObject } from "react";
 import { ArrowUpRight, ChevronRight, ChevronsUpDown, Search, X } from "lucide-react";
 
 import type { WorkerRecord } from "../../api/types";
@@ -13,6 +14,7 @@ import { shortId } from "../../model/shortId";
 import type { TreeRow } from "../../model/taskTree";
 import { workerLabel } from "../../model/workerPresence";
 import { useEscapeLayer } from "../../state/useEscapeLayer";
+import { useModalFocus } from "../../state/useModalFocus";
 import { TaskStatusBadge } from "../StatusBadge";
 import { HarnessGlyph } from "../workers/WorkerInventory";
 
@@ -31,6 +33,7 @@ export interface TaskListPanelProps {
   readonly onToggleExpandAll: () => void;
   readonly onClearFilters: () => void;
   readonly onClose: () => void;
+  readonly returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
 export function TaskListPanel({
@@ -48,10 +51,17 @@ export function TaskListPanel({
   onToggleExpandAll,
   onClearFilters,
   onClose,
+  returnFocusRef,
 }: TaskListPanelProps) {
+  const treeId = useId();
   const [query, setQuery] = useState("");
   const [focusedTaskId, setFocusedTaskId] = useState<string | null>(selectedTaskId);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const { panelRef, onKeyDown: onPanelKeyDown } = useModalFocus<HTMLElement>({
+    open: true,
+    initialFocusRef: searchInputRef,
+    fallbackRef: returnFocusRef,
+  });
   const workerById = useMemo(() => {
     const map = new Map<string, WorkerRecord>();
     for (const worker of workers) map.set(worker.workerId, worker);
@@ -75,9 +85,11 @@ export function TaskListPanel({
     });
   }, [rows, trimmed, workerById]);
 
-  useEffect(() => {
-    searchInputRef.current?.focus();
-  }, []);
+  const activeTaskId =
+    visibleRows.find((row) => row.id === (focusedTaskId ?? selectedTaskId))?.id ??
+    visibleRows[0]?.id ??
+    null;
+  const activeDescendantId = activeTaskId ? `${treeId}-row-${activeTaskId}` : undefined;
 
   useEscapeLayer(true, onClose);
 
@@ -90,10 +102,13 @@ export function TaskListPanel({
       }}
     >
       <section
+        ref={panelRef}
         className="workspace-list-panel"
         role="dialog"
         aria-modal="true"
         aria-label="Task list"
+        tabIndex={-1}
+        onKeyDown={onPanelKeyDown}
       >
       <header className="list-panel-head">
         <div className="list-panel-title-group">
@@ -145,6 +160,11 @@ export function TaskListPanel({
           <input
             ref={searchInputRef}
             type="search"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={visibleRows.length > 0}
+            aria-controls={treeId}
+            aria-activedescendant={activeDescendantId}
             className="list-panel-search-input"
             placeholder="Filter tasks…"
             aria-label="Filter tasks in list"
@@ -213,9 +233,10 @@ export function TaskListPanel({
             ) : null}
           </div>
         ) : (
-          <ul className="list-panel-rows" role="tree" aria-label="Task list">
+          <ul id={treeId} className="list-panel-rows" role="tree" aria-label="Task list">
             {visibleRows.map((row) => {
               const selected = row.id === (focusedTaskId ?? selectedTaskId);
+              const isTabStop = row.id === activeTaskId;
               const progressSummary =
                 "progressSummary" in row.task ? row.task.progressSummary : null;
               const progress =
@@ -237,6 +258,7 @@ export function TaskListPanel({
               return (
                 <li key={row.id} role="none">
                   <div
+                    id={`${treeId}-row-${row.id}`}
                     role="treeitem"
                     aria-selected={selected}
                     aria-level={row.depth + 1}
@@ -246,7 +268,7 @@ export function TaskListPanel({
                     data-muted={filterActive && !row.matchesFilter ? "true" : undefined}
                     className="list-panel-row"
                     style={{ paddingInlineStart: `${10 + indent}px` }}
-                    tabIndex={0}
+                    tabIndex={isTabStop ? 0 : -1}
                     onClick={focusRow}
                     onKeyDown={(event) => {
                       if (event.target !== event.currentTarget) return;

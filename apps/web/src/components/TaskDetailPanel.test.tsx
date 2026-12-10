@@ -178,4 +178,56 @@ describe("TaskDetailPanel unified task view", () => {
     expect(screen.getByText("Harness failed")).toBeTruthy();
     expect(screen.getByText("Finished")).toBeTruthy();
   });
+
+  it("shows blocking dependency status from blockedBy on held tasks (UX-001)", () => {
+    const base = makeTaskRecord("held-task");
+    renderPanel(makeTaskRecord("held-task", {
+      status: "held",
+      task: { ...base.task, dependencies: ["dep-draft-001"] },
+      blockedBy: [{ taskId: "dep-draft-001", status: "draft" }],
+    }));
+    expect(screen.getByText(/Blocked by .*Draft/)).toBeTruthy();
+    expect(screen.getByText("Draft")).toBeTruthy();
+  });
+
+  it("shows required capabilities on queued tasks (UX-002)", () => {
+    const base = makeTaskRecord("queued-task");
+    renderPanel(makeTaskRecord("queued-task", {
+      status: "queued",
+      task: {
+        ...base.task,
+        routing: { ...base.task.routing, requiredCapabilities: ["xcode", "gpu"] },
+      },
+    }));
+    expect(screen.getByText("Required capabilities")).toBeTruthy();
+    expect(screen.getByText("xcode")).toBeTruthy();
+    expect(screen.getByText("gpu")).toBeTruthy();
+  });
+
+  it("states unrecorded cancel answer and draft release path honestly (UX-012)", () => {
+    renderPanel(makeTaskRecord("cancelled-task", {
+      status: "cancelled",
+      cancelState: null,
+      cancelReason: "Operator stopped it",
+    }));
+    expect(screen.getByText("Cancellation answer not recorded")).toBeTruthy();
+    expect(screen.getByText("Reason: Operator stopped it")).toBeTruthy();
+
+    cleanup();
+    renderPanel(makeTaskRecord("draft-task", { status: "draft" }));
+    expect(screen.getByText("Draft · not released for execution")).toBeTruthy();
+    expect(screen.getByText(/myrlet trigger draft-task/)).toBeTruthy();
+  });
+
+  it("switches Overview and Activity tabs with ArrowRight and exposes tabpanel ARIA (UX-006)", () => {
+    renderPanel();
+    const overviewTab = screen.getByRole("tab", { name: "Overview" });
+    const activityTab = screen.getByRole("tab", { name: /Activity/ });
+    expect(overviewTab.getAttribute("aria-controls")).toBeTruthy();
+    expect(screen.getByRole("tabpanel")).toBeTruthy();
+
+    fireEvent.keyDown(overviewTab, { key: "ArrowRight" });
+    expect(activityTab.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(activityTab.id);
+  });
 });

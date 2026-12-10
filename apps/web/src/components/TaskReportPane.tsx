@@ -4,12 +4,13 @@
  * click, or the close button dismisses it cleanly.
  */
 
-import { lazy, Suspense, useEffect, useRef } from "react";
+import { lazy, Suspense, useRef } from "react";
 import { ArrowLeft, Copy, X } from "lucide-react";
 
 import { formatRelativeTime } from "../format";
 import type { TaskRecord } from "../api/types";
 import { useEscapeLayer } from "../state/useEscapeLayer";
+import { useModalFocus } from "../state/useModalFocus";
 
 /** Keep the Markdown renderer out of the main bundle; open the report to load it. */
 const ResultMarkdown = lazy(() => import("./ResultMarkdown"));
@@ -37,15 +38,16 @@ export function TaskReportPane({
   liveTask = null,
 }: TaskReportPaneProps) {
   const closeRef = useRef<HTMLButtonElement | null>(null);
+  const { panelRef, onKeyDown: onDialogKeyDown } = useModalFocus<HTMLElement>({
+    open: true,
+    initialFocusRef: closeRef,
+  });
   const live = liveTask !== null && liveTask.id === report.taskId ? liveTask : null;
   const liveResult = live?.deliverable.result ?? null;
   const markdown = liveResult !== null ? liveResult.markdown : report.markdown;
   const recordedAtMs = liveResult !== null ? liveResult.recordedAtMs : report.recordedAtMs;
   const title = live?.task.title || report.title;
 
-  useEffect(() => {
-    closeRef.current?.focus();
-  }, []);
   useEscapeLayer(true, onClose);
 
   return (
@@ -56,10 +58,13 @@ export function TaskReportPane({
       }}
     >
       <section
+        ref={panelRef}
         className="task-report-pane"
         role="dialog"
         aria-modal="true"
         aria-label={`Result report — ${title}`}
+        tabIndex={-1}
+        onKeyDown={onDialogKeyDown}
       >
         <header className="task-report-header">
           <button

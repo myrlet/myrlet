@@ -26,6 +26,12 @@
   font-size: var(--text-sm);
   pointer-events: auto;
   animation: toast-enter var(--duration-base) var(--ease-out);
+  transition: opacity 110ms var(--ease-out);
+}
+
+.toast[data-leaving="true"] {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .toast[data-tone="error"] {

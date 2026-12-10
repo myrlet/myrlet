@@ -7,7 +7,8 @@
  * by page scripts, and only the Hub CLI can rotate it.
  */
 
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import type { RefObject } from "react";
 import { Loader2, RefreshCw, ShieldCheck, X } from "lucide-react";
 
 import type { HubClient } from "../api/client";
@@ -24,6 +25,7 @@ export interface AdminAccessPanelProps {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly client: HubClient | null;
+  readonly returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
 interface AccessState {
@@ -40,13 +42,24 @@ const EMPTY: AccessState = {
   error: null,
 };
 
-export function AdminAccessPanel({ open, onClose, client }: AdminAccessPanelProps) {
+export function AdminAccessPanel({
+  open,
+  onClose,
+  client,
+  returnFocusRef,
+}: AdminAccessPanelProps) {
   const titleId = useId();
-  const { panelRef, onKeyDown } = useModalFocus<HTMLDivElement>({ open });
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+  const { panelRef, onKeyDown } = useModalFocus<HTMLDivElement>({
+    open,
+    initialFocusRef: closeRef,
+    fallbackRef: returnFocusRef,
+  });
   useEscapeLayer(open, onClose);
 
   const [state, setState] = useState<AccessState>(EMPTY);
   const [busy, setBusy] = useState<string | null>(null);
+  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!client) {
@@ -75,6 +88,7 @@ export function AdminAccessPanel({ open, onClose, client }: AdminAccessPanelProp
 
   useEffect(() => {
     if (open) {
+      setConfirmRevokeId(null);
       void load();
     }
   }, [open, load]);
@@ -110,6 +124,7 @@ export function AdminAccessPanel({ open, onClose, client }: AdminAccessPanelProp
       return;
     }
     setBusy(credentialId);
+    setConfirmRevokeId(null);
     try {
       await client.revokeAdminCredential(credentialId);
       await load();
@@ -174,6 +189,7 @@ export function AdminAccessPanel({ open, onClose, client }: AdminAccessPanelProp
             )}
           </button>
           <button
+            ref={closeRef}
             type="button"
             className="icon-button"
             aria-label="Close admin access"
@@ -248,14 +264,35 @@ export function AdminAccessPanel({ open, onClose, client }: AdminAccessPanelProp
                       issued {formatTimestamp(credential.createdAtMs)}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    className="button button-ghost"
-                    onClick={() => void revoke(credential.credentialId)}
-                    disabled={busy === credential.credentialId}
-                  >
-                    Revoke
-                  </button>
+                  {confirmRevokeId === credential.credentialId ? (
+                    <div className="capability-row-confirm" role="group" aria-label={`Confirm revoke ${credential.credentialId}`}>
+                      <button
+                        type="button"
+                        className="button button-sm"
+                        onClick={() => setConfirmRevokeId(null)}
+                        disabled={busy === credential.credentialId}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="button button-sm button-danger"
+                        onClick={() => void revoke(credential.credentialId)}
+                        disabled={busy === credential.credentialId}
+                      >
+                        Confirm revoke
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="button button-ghost"
+                      onClick={() => setConfirmRevokeId(credential.credentialId)}
+                      disabled={busy === credential.credentialId}
+                    >
+                      Revoke
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>

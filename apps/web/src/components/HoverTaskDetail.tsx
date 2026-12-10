@@ -1,20 +1,26 @@
 /**
- * Hover popover binding for the existing Task detail panel.
+ * Compact hover peek card for a Task on the Board or List.
  *
- * The popover owns its own `useTaskDetail` read so hovering never disturbs the
- * workspace Inspector's selection. It selects the hovered Task once, keeps the
- * last known detail while a background refresh runs, and lets the hook fence
- * every in-flight read when the popover unmounts. Rendering is delegated
- * unchanged to `TaskDetailPanel`, including its in-panel Raw Logs dialog.
+ * Renders strictly from the loaded `SnapshotTaskSummary` and `WorkerRecord[]`
+ * with zero background network fetches on hover. Clicking "Open task" opens
+ * the full Task Detail workbench.
  */
 
-import { useEffect, useRef } from "react";
+import { ArrowUpRight, Clock3, Cpu, Layers, MessageSquare } from "lucide-react";
 
 import type { HubClient } from "../api/client";
 import type { SnapshotTaskSummary } from "../api/types";
-import { useTaskDetail } from "../state/useTaskDetail";
-import { TaskDetailPanel } from "./TaskDetailPanel";
+import {
+  CANCEL_STATE_LABELS,
+  TASK_STATUS_META,
+  formatProgressCounts,
+  formatRelativeTime,
+} from "../format";
+import { shortId } from "../model/shortId";
+import { isWorkerOnline, workerLabel } from "../model/workerPresence";
 import type { TaskDetailPanelProps } from "./TaskDetailPanel";
+import { TaskStatusBadge } from "./StatusBadge";
+import { HarnessGlyph, harnessName } from "./workers/WorkerInventory";
 
 export type HoverTaskDetailProps = Omit<
   TaskDetailPanelProps,
@@ -33,43 +39,117 @@ export type HoverTaskDetailProps = Omit<
 
 export function HoverTaskDetail({
   summary,
-  onAuthFailure,
-  ...panelProps
+  workers = [],
+  workerOnline,
+  onClose,
+  onToggleExpanded,
+  onSelectTask,
 }: HoverTaskDetailProps) {
-  const { clientRef } = panelProps;
-  const {
-    selectedTask,
-    selectedTree,
-    detailLoading,
-    detailError,
-    selectTask,
-    retrySelected,
-    clearDetailError,
-    refreshSelected,
-  } = useTaskDetail({ clientRef, onAuthFailure });
+  const worker =
+    summary.claimedWorkerId === null
+      ? null
+      : (workers.find((item) => item.workerId === summary.claimedWorkerId) ?? null);
+  const online =
+    summary.claimedWorkerId === null
+      ? undefined
+      : (workerOnline?.get(summary.claimedWorkerId) ??
+        (worker === null ? undefined : isWorkerOnline(worker)));
+  const progress =
+    summary.progressSummary !== null ? formatProgressCounts(summary.progressSummary) : null;
+  const blockedCount = summary.blockedBy.length;
+  const openFullTask = (): void => {
+    onClose();
+    if (onToggleExpanded) {
+      onToggleExpanded();
+    } else {
+      onSelectTask(summary.id);
+    }
+  };
 
-  const { id, updatedAtMs, activityCount } = summary;
-  const stamp = `${updatedAtMs}:${activityCount}`;
-
-  const lastStamp = useRef(stamp);
-  useEffect(() => { void selectTask(id); }, [id, selectTask]);
-  useEffect(() => {
-    if (lastStamp.current === stamp) return;
-    lastStamp.current = stamp;
-    void refreshSelected();
-  }, [stamp, refreshSelected]);
+  const stateHint =
+    summary.status === "held" && blockedCount > 0
+      ? `Blocked by ${blockedCount} ${blockedCount === 1 ? "prerequisite" : "prerequisites"}`
+      : summary.status === "draft"
+        ? "Not released for execution"
+        : summary.status === "cancelled"
+          ? summary.cancelState
+            ? CANCEL_STATE_LABELS[summary.cancelState]
+            : "Cancellation answer not recorded"
+          : summary.status === "queued"
+            ? "Waiting for a Worker to claim"
+            : summary.status === "dispatched" && online === false
+              ? "Worker offline · last observed"
+              : TASK_STATUS_META[summary.status].description;
 
   return (
-    <TaskDetailPanel
-      {...panelProps}
-      summary={summary}
-      selectedTaskId={id}
-      task={selectedTask}
-      tree={selectedTree}
-      loading={detailLoading}
-      error={detailError}
-      onRetry={retrySelected}
-      onDismissError={clearDetailError}
-    />
+    <div className="task-peek-card" data-status={summary.status}>
+      <div className="task-peek-head">
+        <TaskStatusBadge status={summary.status} compact />
+        {summary.spaceId ? <span className="task-peek-space">{summary.spaceId}</span> : null}
+        <span className="task-peek-id mono">{shortId(summary.id)}</span>
+      </div>
+
+      <h3 className="task-peek-title">{summary.title || summary.id}</h3>
+      <p className="task-peek-hint">{stateHint}</p>
+
+      <dl className="task-peek-facts">
+        {summary.claimedWorkerId !== null ? (
+          <div className="task-peek-fact">
+            <dt>
+              <Cpu size={11} aria-hidden="true" />
+              <span>Worker</span>
+            </dt>
+            <dd>
+              <span>{worker ? workerLabel(worker) : shortId(summary.claimedWorkerId)}</span>
+              {summary.executorKind ? (
+                <span className="task-peek-harness">
+                  <HarnessGlyph kind={summary.executorKind} />
+                  <span>{harnessName(summary.executorKind)}</span>
+                </span>
+              ) : null}
+            </dd>
+          </div>
+        ) : null}
+
+        {progress !== null ? (
+          <div className="task-peek-fact">
+            <dt>
+              <Layers size={11} aria-hidden="true" />
+              <span>Progress</span>
+            </dt>
+            <dd className="tabular">{progress} steps</dd>
+          </div>
+        ) : null}
+
+        <div className="task-peek-fact">
+          <dt>
+            <MessageSquare size={11} aria-hidden="true" />
+            <span>Activity</span>
+          </dt>
+          <dd className="tabular">
+            {summary.activityCount} {summary.activityCount === 1 ? "event" : "events"}
+          </dd>
+        </div>
+
+        <div className="task-peek-fact">
+          <dt>
+            <Clock3 size={11} aria-hidden="true" />
+            <span>Updated</span>
+          </dt>
+          <dd className="tabular">{formatRelativeTime(summary.updatedAtMs)}</dd>
+        </div>
+      </dl>
+
+      <div className="task-peek-foot">
+        <button
+          type="button"
+          className="button button-sm button-primary task-peek-open"
+          onClick={openFullTask}
+        >
+          <span>Open task</span>
+          <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      </div>
+    </div>
   );
 }

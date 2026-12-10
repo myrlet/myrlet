@@ -3,9 +3,12 @@ import { createPortal } from "react-dom";
 import type { SnapshotTaskSummary } from "../api/types";
 import "./task-hover-card.css";
 
-const ANCHORS = ".atlas-node[data-task-id]:not([data-filtered=out]), .list-row[data-task-id]";
+const ANCHORS = ".atlas-node[data-task-id]:not([data-filtered=out]), .list-panel-row[data-task-id]";
 const ANCHOR_GAP = 8;
 const VIEWPORT_MARGIN = 10;
+const HOVER_OPEN_MS = 250;
+const HOVER_CLOSE_MS = 220;
+const HOVER_EXIT_MS = 120;
 interface CardPosition { left: number; top: number; side: string }
 interface TaskHoverCardProps {
   surfaceRef: RefObject<HTMLElement | null>;
@@ -82,17 +85,46 @@ function positionCard(rect: DOMRect, width: number, height: number): CardPositio
 
 export function TaskHoverCard({ surfaceRef, tasks, enabled, onWatchTask, children }: TaskHoverCardProps) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [leaving, setLeaving] = useState(false);
   const [position, setPosition] = useState<CardPosition | null>(null);
   const panel = useRef<HTMLDivElement>(null);
   const timer = useRef<number | undefined>(undefined);
-  const cancel = useCallback(() => window.clearTimeout(timer.current), []);
-  const dismiss = useCallback(() => { cancel(); setAnchor(null); }, [cancel]);
+  const exitTimer = useRef<number | undefined>(undefined);
+  const cancel = useCallback(() => {
+    window.clearTimeout(timer.current);
+    window.clearTimeout(exitTimer.current);
+    setLeaving(false);
+  }, []);
+  const dismiss = useCallback(() => {
+    window.clearTimeout(timer.current);
+    window.clearTimeout(exitTimer.current);
+    setLeaving(false);
+    setAnchor(null);
+  }, []);
+  const beginFadeOut = useCallback(() => {
+    const reduced =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      dismiss();
+      return;
+    }
+    setLeaving(true);
+    window.clearTimeout(exitTimer.current);
+    exitTimer.current = window.setTimeout(() => {
+      setLeaving(false);
+      setAnchor(null);
+    }, HOVER_EXIT_MS);
+  }, [dismiss]);
   const scheduleClose = useCallback(() => {
-    cancel();
+    window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
-      if (!panel.current?.querySelector("dialog[open]") && !panel.current?.contains(document.activeElement)) dismiss();
-    }, 240);
-  }, [cancel, dismiss]);
+      if (!panel.current?.querySelector("dialog[open]") && !panel.current?.contains(document.activeElement)) {
+        beginFadeOut();
+      }
+    }, HOVER_CLOSE_MS);
+  }, [beginFadeOut]);
   const task = enabled && anchor ? tasks.find(t => t.id === anchor.dataset.taskId) : undefined;
   const id = task?.id ?? null;
   useEffect(() => { onWatchTask(id); return () => onWatchTask(null); }, [id, onWatchTask]);
@@ -107,7 +139,7 @@ export function TaskHoverCard({ surfaceRef, tasks, enabled, onWatchTask, childre
       const next = source(e.target);
       if (!next || next === source(e.relatedTarget) || next.closest("[hidden], [inert]")) return;
       cancel();
-      timer.current = window.setTimeout(() => { if (next.isConnected && next.matches(":hover")) setAnchor(next); }, 200);
+      timer.current = window.setTimeout(() => { if (next.isConnected && next.matches(":hover")) { setLeaving(false); setAnchor(next); } }, HOVER_OPEN_MS);
     };
     const out = (e: PointerEvent) => {
       if (source(e.target) && source(e.target) !== source(e.relatedTarget)) {
@@ -153,7 +185,8 @@ export function TaskHoverCard({ surfaceRef, tasks, enabled, onWatchTask, childre
   }, [anchor, id, dismiss]);
 
   if (!task || !anchor) return null;
-  return createPortal(<div ref={panel} className="task-hover-card" role="region" aria-label="Task panel"
+  return createPortal(<div ref={panel} className="task-hover-card" role="region" aria-label="Task peek"
+    data-leaving={leaving ? "true" : undefined}
     style={{left:position?.left, top:position?.top, visibility:position ? "visible" : "hidden"}}
     onPointerEnter={cancel} onPointerLeave={scheduleClose} onFocusCapture={cancel}
     onBlurCapture={e => { if (!e.currentTarget.contains(e.relatedTarget) && !e.currentTarget.matches(":hover")) scheduleClose(); }}>

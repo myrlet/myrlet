@@ -114,6 +114,59 @@
   color: var(--status-cancelled-fg);
 }
 
+.task-detail-tabpanel {
+  display: contents;
+}
+
+.task-routing-list {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-1) 0 0;
+}
+
+.task-routing-row {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--type-fact);
+}
+
+.task-routing-row dt {
+  color: var(--text-muted);
+  font-size: var(--type-meta);
+}
+
+.task-routing-row dd {
+  margin: 0;
+  color: var(--text-primary);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.task-routing-caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.task-routing-hint {
+  margin: var(--space-2) 0 0;
+  font-size: var(--type-meta);
+  color: var(--status-queued-fg);
+}
+
+.activity-row-head[data-expandable="true"] {
+  cursor: pointer;
+}
+
+.activity-new-events-chip {
+  color: var(--accent) !important;
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border-default)) !important;
+  background: var(--accent-soft) !important;
+  font-weight: 600;
+}
+
 .exec-live-dot,
 .recent-live-dot {
   width: 7px;

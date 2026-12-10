@@ -86,6 +86,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   /* The real Workers trigger, so a drawer opened from the Inspector still
      returns focus to a mounted control rather than a vanished row. */
   const workersTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const settingsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const listTriggerRef = useRef<HTMLButtonElement | null>(null);
   const inspector = useInspectorPanel({
     backgroundRef: workspaceRef,
     extraBackgroundRefs,
@@ -362,7 +364,11 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
 
   return (
     <ActivityUiCacheProvider>
-      <div className="workspace-root" data-report-open={reportView === null ? undefined : "true"}>
+      <div
+        className="workspace-root"
+        data-report-open={reportView === null ? undefined : "true"}
+        data-hub-offline={hub.connection !== "connected" ? "true" : undefined}
+      >
         <WorkspaceChrome
           elementRef={chromeRef}
           baseUrl={baseUrl}
@@ -375,6 +381,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           toggleWorkers();
         }}
         workersTriggerRef={workersTriggerRef}
+        pendingWorkerCount={workers.filter((w) => !w.revoked && w.approval === "pending").length}
         promptsOpen={promptsOpen}
         onTogglePrompts={() => {
           setWorkersOpen(false);
@@ -391,6 +398,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         settingsBusy={settingsBusy}
         settingsError={settingsError ?? hub.settingsError}
         onChangeSecurityTrust={changeSecurityTrust}
+        settingsTriggerRef={settingsTriggerRef}
+        listTriggerRef={listTriggerRef}
         perspective={perspective}
         activeCount={activeCount}
         onSelectPerspective={setPerspective}
@@ -450,6 +459,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         copyText={copyText}
         closeReport={closeReport}
         onCloseListPanel={() => setMode("board")}
+        listTriggerRef={listTriggerRef}
         onToggleInspector={toggleInspector}
         onFit={fitBoard}
       >
@@ -536,6 +546,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         loadedCount={allTasksCount}
         totalTasks={hub.snapshot?.totalTasks ?? null}
         tasksTruncated={hub.snapshot?.tasksTruncated ?? false}
+        lastSyncedAtMs={hub.lastSyncedAtMs}
       />
 
       <CapabilitiesPanel
@@ -543,15 +554,21 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         onClose={() => setCapabilitiesOpen(false)}
         capabilities={hub.capabilities}
         canManage={hub.adminAuthorization === "confirmed"}
+        returnFocusRef={settingsTriggerRef}
       />
 
       <AdminAccessPanel
         open={adminAccessOpen}
         onClose={() => setAdminAccessOpen(false)}
         client={hub.clientRef.current}
+        returnFocusRef={settingsTriggerRef}
       />
 
-      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <ShortcutsModal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+        returnFocusRef={settingsTriggerRef}
+      />
       </div>
     </ActivityUiCacheProvider>
   );

@@ -9,14 +9,17 @@ export interface ToastItem {
   readonly id: string;
   readonly message: string;
   readonly tone?: "neutral" | "error";
+  readonly leaving?: boolean;
 }
 
 export interface ToastStackProps {
   readonly toasts: readonly ToastItem[];
   readonly onDismiss: (id: string) => void;
+  readonly onPause?: (id: string) => void;
+  readonly onResume?: (id: string) => void;
 }
 
-export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
+export function ToastStack({ toasts, onDismiss, onPause, onResume }: ToastStackProps) {
   if (toasts.length === 0) {
     return null;
   }
@@ -27,8 +30,13 @@ export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
         <div
           className="toast"
           data-tone={toast.tone ?? "neutral"}
+          data-leaving={toast.leaving ? "true" : undefined}
           role={toast.tone === "error" ? "alert" : "status"}
           key={toast.id}
+          onMouseEnter={() => onPause?.(toast.id)}
+          onMouseLeave={() => onResume?.(toast.id)}
+          onFocus={() => onPause?.(toast.id)}
+          onBlur={() => onResume?.(toast.id)}
         >
           <span className="toast-message">{toast.message}</span>
           <button

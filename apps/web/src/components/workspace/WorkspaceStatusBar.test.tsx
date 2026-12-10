@@ -40,4 +40,18 @@ describe("WorkspaceStatusBar completeness", () => {
     expect(container.textContent).toContain("12 loaded");
     expect(container.textContent).not.toContain("snapshot limit");
   });
+
+  it("qualifies Worker online count as last known while disconnected (UX-019)", () => {
+    const { container } = render(
+      <WorkspaceStatusBar
+        connection="reconnecting"
+        workers={[]}
+        boardMode
+        atlasMeta={{ zoomPercent: 100, canRestore: false, onCanvas: 0, context: 0 }}
+        matchedCount={0}
+        loadedCount={0}
+      />,
+    );
+    expect(container.textContent).toContain("Workers 0/0 online (last known)");
+  });
 });

@@ -16,13 +16,49 @@ export default defineConfig(({ mode }) => {
   const hubTarget =
     env.VITE_HUB_PROXY || process.env.VITE_HUB_PROXY || "http://127.0.0.1:4140";
 
+  const hubOrigin = new URL(hubTarget).origin;
+  const proxyConfig = {
+    target: hubTarget,
+    changeOrigin: true,
+    secure: true,
+    bypass: (req: { headers: Record<string, string | string[] | undefined> }) => {
+      if (req.headers.origin) {
+        req.headers.origin = hubOrigin;
+      }
+      if (typeof req.headers.referer === "string") {
+        try {
+          const parsed = new URL(req.headers.referer);
+          req.headers.referer = `${hubOrigin}${parsed.pathname}${parsed.search}`;
+        } catch {
+          req.headers.referer = `${hubOrigin}/`;
+        }
+      }
+    },
+    configure: (proxy: {
+      on: (
+        event: string,
+        handler: (...args: unknown[]) => void,
+      ) => void;
+    }) => {
+      proxy.on("proxyRes", (proxyResArg: unknown) => {
+        const proxyRes = proxyResArg as { headers: Record<string, string | string[] | undefined> };
+        const cookies = proxyRes.headers["set-cookie"];
+        if (Array.isArray(cookies)) {
+          proxyRes.headers["set-cookie"] = cookies.map((cookie) =>
+            cookie.replace(/;\s*Secure\b/gi, ""),
+          );
+        }
+      });
+    },
+  };
+
   return {
     plugins: [react()],
     server: {
       port: 5173,
       proxy: {
-        "/v1": { target: hubTarget, changeOrigin: true, secure: true },
-        "/health": { target: hubTarget, changeOrigin: true, secure: true },
+        "/v1": proxyConfig,
+        "/health": proxyConfig,
       },
     },
     build: {

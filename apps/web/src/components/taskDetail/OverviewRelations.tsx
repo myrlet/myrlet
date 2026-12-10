@@ -130,9 +130,21 @@ export function Relations({
   readonly onSelectTask?: (taskId: string) => void;
 }) {
   const { byId, childrenByParent, dependedOnBy } = relationIndex(tree);
+  const blockedStatusById = new Map(task.blockedBy.map((dep) => [dep.taskId, dep.status]));
   const parentId = task.task.parentTaskId;
-  const resolve = (id: string): RelationRow =>
-    byId.get(id) ?? { id, title: taskLabels?.get(id) ?? "", status: null };
+  const resolve = (id: string): RelationRow => {
+    const fromTree = byId.get(id);
+    if (fromTree !== undefined) {
+      return fromTree.status === null && blockedStatusById.has(id)
+        ? { ...fromTree, status: blockedStatusById.get(id) ?? null }
+        : fromTree;
+    }
+    return {
+      id,
+      title: taskLabels?.get(id) ?? "",
+      status: blockedStatusById.get(id) ?? null,
+    };
+  };
 
   const groups: readonly { title: string; rows: readonly RelationRow[] }[] = [
     { title: "Parent", rows: parentId === null ? [] : [resolve(parentId)] },

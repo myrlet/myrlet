@@ -964,7 +964,7 @@ function buildSidebar(currentItem) {
             (entry) => entry.slug === link.slug
           );
           if (!target) return '';
-          return `<a class="side-link side-link-other-locale" href="${escapeHtml(relativeUrl(currentItem, target))}" hreflang="${escapeHtml(target.locale.htmlLang)}" lang="${escapeHtml(target.locale.htmlLang)}">${escapeHtml(link.title)}<span class="side-external-mark" aria-hidden="true"> ↗</span></a>`;
+          return `<a class="side-link side-link-other-locale" href="${escapeHtml(relativeUrl(currentItem, target))}" hreflang="${escapeHtml(target.locale.htmlLang)}" lang="${escapeHtml(target.locale.htmlLang)}">${escapeHtml(link.title)}&#8288;<span class="side-external-mark" aria-hidden="true">&nbsp;↗</span></a>`;
         })
         .filter(Boolean)
         .join('\n');
@@ -977,7 +977,7 @@ function buildSidebar(currentItem) {
     const links = reference.links
       .map(
         (link) =>
-          `<a class="side-link side-link-external" href="${escapeHtml(`${config.githubRepo}/${link.path}`)}" target="_blank" rel="noopener noreferrer">${escapeHtml(link.title)}<span class="side-external-mark" aria-hidden="true"> ↗</span></a>`
+          `<a class="side-link side-link-external" href="${escapeHtml(`${config.githubRepo}/${link.path}`)}" target="_blank" rel="noopener noreferrer">${escapeHtml(link.title)}&#8288;<span class="side-external-mark" aria-hidden="true">&nbsp;↗</span></a>`
       )
       .join('\n');
     groups.push(
@@ -1111,8 +1111,14 @@ ${themeSegmentHtml(chrome)}
   </dialog>
 
   <div class="docs-layout">
-    <aside class="docs-sidebar" aria-label="${escapeHtml(chrome.navAria)}">
-      ${sidebarHtml}
+    <aside class="docs-sidebar" id="docs-sidebar" aria-label="${escapeHtml(chrome.navAria)}">
+      <button type="button" class="docs-sidebar-toggle" id="docs-sidebar-toggle" aria-expanded="false" aria-controls="docs-sidebar-content">
+        <span class="docs-sidebar-toggle-label">${escapeHtml(chrome.navAria)} · ${escapeHtml(item.title)}</span>
+        <span class="docs-sidebar-toggle-chev" aria-hidden="true">▾</span>
+      </button>
+      <div class="docs-sidebar-content" id="docs-sidebar-content">
+        ${sidebarHtml}
+      </div>
     </aside>
 
     <main class="docs-main">
@@ -1142,6 +1148,55 @@ ${themeSegmentHtml(chrome)}
 ${themeControllerScript}
   <script>
     (() => {
+      const sidebar = document.getElementById('docs-sidebar');
+      const sidebarToggle = document.getElementById('docs-sidebar-toggle');
+      if (sidebar && sidebarToggle) {
+        const setOpen = (open) => {
+          sidebar.dataset.open = open ? 'true' : 'false';
+          sidebarToggle.setAttribute('aria-expanded', String(open));
+        };
+        sidebarToggle.addEventListener('click', () => {
+          setOpen(sidebar.dataset.open !== 'true');
+        });
+        sidebar.addEventListener('keydown', (event) => {
+          if (event.key === 'Escape' && sidebar.dataset.open === 'true') {
+            event.preventDefault();
+            setOpen(false);
+            sidebarToggle.focus();
+          }
+        });
+      }
+      const tocLinks = Array.from(document.querySelectorAll('.toc-link[href^="#"]'));
+      if (tocLinks.length > 0) {
+        const headings = tocLinks
+          .map((link) => ({ link, target: document.getElementById(link.getAttribute('href').slice(1)) }))
+          .filter((entry) => entry.target);
+        const setActiveToc = (id) => {
+          headings.forEach(({ link, target }) => {
+            const active = target.id === id;
+            link.classList.toggle('is-active', active);
+            if (active) link.setAttribute('aria-current', 'location');
+            else link.removeAttribute('aria-current');
+          });
+        };
+        if (headings.length > 0) {
+          setActiveToc(headings[0].target.id);
+          if ('IntersectionObserver' in window) {
+            const observer = new IntersectionObserver(
+              (entries) => {
+                const visible = entries
+                  .filter((entry) => entry.isIntersecting)
+                  .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+                if (visible.length > 0) {
+                  setActiveToc(visible[0].target.id);
+                }
+              },
+              { rootMargin: '-72px 0px -65% 0px', threshold: 0 }
+            );
+            headings.forEach(({ target }) => observer.observe(target));
+          }
+        }
+      }
       const rawMarkdown = ${rawJson};
       const strings = ${copyStrings};
       const copyMdBtn = document.getElementById('copy-md-btn');

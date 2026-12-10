@@ -98,7 +98,9 @@ export function fitWholeAtlas(
   height: number,
   bounds: AtlasFramingBounds,
 ): AtlasView {
-  return fitAtlasFrame(width, height, bounds, FIT_OPTIONS).view;
+  const options: AtlasFramingOptions =
+    width <= 720 ? { ...FIT_OPTIONS, padLeft: 16, padX: 16, padBottom: 96 } : FIT_OPTIONS;
+  return fitAtlasFrame(width, height, bounds, options).view;
 }
 
 /**

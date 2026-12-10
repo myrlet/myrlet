@@ -21,6 +21,7 @@ export interface WorkspaceChromeProps {
   readonly workersOpen: boolean;
   readonly onToggleWorkers: () => void;
   readonly workersTriggerRef: RefObject<HTMLButtonElement | null>;
+  readonly pendingWorkerCount?: number;
   readonly promptsOpen?: boolean;
   readonly onTogglePrompts?: () => void;
   readonly promptsTriggerRef?: RefObject<HTMLButtonElement | null>;
@@ -34,6 +35,8 @@ export interface WorkspaceChromeProps {
   readonly settingsBusy: boolean;
   readonly settingsError: string | null;
   readonly onChangeSecurityTrust: (request: UpdateSecurityTrustRequest) => Promise<void>;
+  readonly settingsTriggerRef?: RefObject<HTMLButtonElement | null>;
+  readonly listTriggerRef?: RefObject<HTMLButtonElement | null>;
   readonly perspective: TaskPerspective;
   readonly activeCount: number;
   readonly onSelectPerspective: (perspective: TaskPerspective) => void;
@@ -63,6 +66,7 @@ export function WorkspaceChrome({
   workersOpen,
   onToggleWorkers,
   workersTriggerRef,
+  pendingWorkerCount = 0,
   promptsOpen = false,
   onTogglePrompts,
   promptsTriggerRef,
@@ -76,6 +80,8 @@ export function WorkspaceChrome({
   settingsBusy,
   settingsError,
   onChangeSecurityTrust,
+  settingsTriggerRef,
+  listTriggerRef,
   perspective,
   activeCount,
   onSelectPerspective,
@@ -111,10 +117,20 @@ export function WorkspaceChrome({
           data-open={workersOpen}
           aria-haspopup="dialog"
           aria-expanded={workersOpen}
+          aria-label={
+            pendingWorkerCount > 0
+              ? `Workers (${pendingWorkerCount} pending approval)`
+              : undefined
+          }
           onClick={onToggleWorkers}
         >
           <Server size={13} strokeWidth={1.75} aria-hidden="true" />
           <span>Workers</span>
+          {pendingWorkerCount > 0 ? (
+            <span className="workers-trigger-pending" aria-hidden="true">
+              {pendingWorkerCount}
+            </span>
+          ) : null}
         </button>
         {onTogglePrompts ? (
           <button
@@ -142,6 +158,7 @@ export function WorkspaceChrome({
           settingsBusy={settingsBusy}
           settingsError={settingsError}
           onChangeSecurityTrust={onChangeSecurityTrust}
+          settingsTriggerRef={settingsTriggerRef}
         />
       </div>
 
@@ -178,6 +195,7 @@ export function WorkspaceChrome({
         </div>
         <div className="mode-switch" role="group" aria-label="Task list panel">
           <button
+            ref={listTriggerRef}
             type="button"
             className="mode-switch-btn"
             data-active={mode === "list"}

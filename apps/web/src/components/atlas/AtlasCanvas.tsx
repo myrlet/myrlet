@@ -20,6 +20,7 @@ import type { TaskWorkContext } from "../../model/taskContext";
 interface AtlasFrame {
   readonly view: AtlasView;
   readonly panning: boolean;
+  readonly animating?: boolean;
 }
 
 /** Everything computed from Tasks, Workers, and persisted offsets. */
@@ -73,7 +74,7 @@ export function AtlasCanvas({
   overlays,
   children,
 }: AtlasCanvasProps) {
-  const { view, panning } = frame;
+  const { view, panning, animating = false } = frame;
   const { layout, positions, edges, workerById, taskContextById, density, filteredOutIds } = model;
   return (
     <section
@@ -87,6 +88,7 @@ export function AtlasCanvas({
       {layout.nodes.length === 0 ? null : (
         <div
           className="atlas-world"
+          data-animating={animating && !panning ? "true" : undefined}
           style={
             {
               position: "absolute",

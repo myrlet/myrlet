@@ -10,6 +10,7 @@
  */
 
 import { useEffect, useId, useRef, useState } from "react";
+import type { RefObject } from "react";
 import { X } from "lucide-react";
 
 import { HubApiError } from "../api/http";
@@ -26,6 +27,7 @@ export interface CapabilitiesPanelProps {
   readonly capabilities: CapabilitiesState;
   /** Capability writes are Admin-only; the list itself is read-only otherwise. */
   readonly canManage: boolean;
+  readonly returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
 /** The Hub refuses a duplicate name or a name still required by an unfinished Task. */
@@ -36,18 +38,30 @@ function describeCapabilityError(error: unknown, action: "add" | "remove"): stri
       : "A capability with this name already exists.";
   }
   if (error instanceof HubApiError) {
+    if (/must match/i.test(error.message)) {
+      return "Capability names may use lowercase letters, digits, and dashes only (1–32 characters).";
+    }
     return error.message;
   }
   return describeHubError(error, "The capability command could not be completed.");
 }
 
-export function CapabilitiesPanel({ open, onClose, capabilities, canManage }: CapabilitiesPanelProps) {
+export function CapabilitiesPanel({
+  open,
+  onClose,
+  capabilities,
+  canManage,
+  returnFocusRef,
+}: CapabilitiesPanelProps) {
   const { capabilities: list, loading, error, reload, create, remove } = capabilities;
   const titleId = useId();
+  const formErrorId = useId();
+  const nameHintId = useId();
   const nameRef = useRef<HTMLInputElement | null>(null);
   const { panelRef, onKeyDown } = useModalFocus<HTMLDivElement>({
     open,
     initialFocusRef: nameRef,
+    fallbackRef: returnFocusRef,
   });
   useEscapeLayer(open, onClose);
 
@@ -169,9 +183,11 @@ export function CapabilitiesPanel({ open, onClose, capabilities, canManage }: Ca
                   placeholder="xcode"
                   maxLength={32}
                   disabled={busy}
+                  aria-invalid={formError !== null ? "true" : undefined}
+                  aria-describedby={formError !== null ? `${nameHintId} ${formErrorId}` : nameHintId}
                   onChange={(event) => setName(event.target.value)}
                 />
-                <span className="field-hint">
+                <span id={nameHintId} className="field-hint">
                   Lowercase letters, digits, and dashes; at most 32 characters.
                 </span>
               </label>
@@ -207,7 +223,7 @@ export function CapabilitiesPanel({ open, onClose, capabilities, canManage }: Ca
           )}
 
           {formError ? (
-            <div className="alert alert-error" role="alert">
+            <div id={formErrorId} className="alert alert-error" role="alert">
               <span>{formError}</span>
             </div>
           ) : null}
@@ -272,6 +288,8 @@ function CapabilityRow({
   readonly canRemove: boolean;
   readonly onRemove: () => void;
 }) {
+  const [confirming, setConfirming] = useState(false);
+
   return (
     <li className="capability-row" data-capability={capability.name}>
       <div className="capability-row-body">
@@ -284,17 +302,47 @@ function CapabilityRow({
           Added {formatRelativeTime(capability.createdAtMs)}
         </span>
       </div>
-      <button
-        type="button"
-        className="button button-sm button-danger"
-        aria-label={`Remove capability ${capability.name}`}
-        aria-busy={busy ? "true" : undefined}
-        disabled={busy}
-        hidden={!canRemove}
-        onClick={onRemove}
-      >
-        {busy ? "Removing…" : "Remove"}
-      </button>
+      {confirming && canRemove ? (
+        <div
+          className="capability-row-confirm"
+          role="group"
+          aria-label={`Confirm remove ${capability.name}`}
+        >
+          <button
+            type="button"
+            className="button button-sm"
+            disabled={busy}
+            onClick={() => setConfirming(false)}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="button button-sm button-danger"
+            aria-label={`Confirm remove capability ${capability.name}`}
+            aria-busy={busy ? "true" : undefined}
+            disabled={busy}
+            onClick={() => {
+              setConfirming(false);
+              onRemove();
+            }}
+          >
+            {busy ? "Removing…" : "Confirm remove"}
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="button button-sm button-danger"
+          aria-label={`Remove capability ${capability.name}`}
+          aria-busy={busy ? "true" : undefined}
+          disabled={busy}
+          hidden={!canRemove}
+          onClick={() => setConfirming(true)}
+        >
+          {busy ? "Removing…" : "Remove"}
+        </button>
+      )}
     </li>
   );
 }

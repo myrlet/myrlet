@@ -46,12 +46,24 @@ interface AtlasViewport {
   readonly setView: Dispatch<SetStateAction<AtlasView>>;
   readonly viewport: AtlasViewportSize;
   readonly zoomPercent: number;
+  readonly animating: boolean;
+  readonly cancelCameraAnimation: () => void;
   readonly fit: () => void;
   readonly focusSelected: () => void;
   readonly resetZoom: () => void;
   readonly zoomTo: (resolve: (scale: number) => number) => void;
   /** Smoothly pan/zoom so one world point is centered at `scale`. */
   readonly flyTo: (worldX: number, worldY: number, scale?: number) => void;
+}
+
+const CAMERA_ANIM_MS = 230;
+
+function reducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
 }
 
 export function useAtlasViewport({
@@ -64,21 +76,59 @@ export function useAtlasViewport({
 }: UseAtlasViewportArgs): AtlasViewport {
   const [view, setViewState] = useState<AtlasView>(INITIAL_ATLAS_VIEW);
   const [viewport, setViewport] = useState<AtlasViewportSize>({ width: 0, height: 0 });
+  const [animating, setAnimating] = useState(false);
+  const animTimerRef = useRef<number | null>(null);
   /** Stage size the last automatic frame was computed for. */
   const framedSizeRef = useRef<AtlasViewportSize | null>(null);
   /** Set once a gesture owns the camera, so a resize cannot take it back. */
   const gestureCameraRef = useRef(false);
   const scopeKeyRef = useRef(scopeKey);
 
+  const cancelCameraAnimation = useCallback(() => {
+    if (animTimerRef.current !== null) {
+      window.clearTimeout(animTimerRef.current);
+      animTimerRef.current = null;
+    }
+    setAnimating(false);
+  }, []);
+
+  const animateCamera = useCallback(() => {
+    if (reducedMotion()) {
+      cancelCameraAnimation();
+      return;
+    }
+    if (animTimerRef.current !== null) {
+      window.clearTimeout(animTimerRef.current);
+    }
+    setAnimating(true);
+    animTimerRef.current = window.setTimeout(() => {
+      animTimerRef.current = null;
+      setAnimating(false);
+    }, CAMERA_ANIM_MS);
+  }, [cancelCameraAnimation]);
+
+  useEffect(
+    () => () => {
+      if (animTimerRef.current !== null) {
+        window.clearTimeout(animTimerRef.current);
+      }
+    },
+    [],
+  );
+
   /**
    * The public setter: every call from outside this hook is a pan, a zoom, or
-   * a minimap jump. The docked Workers rail resizes the stage, and a camera the
-   * user chose has to survive that instead of snapping back to a shared frame.
+   * a minimap jump. Direct gestures cancel any in-flight programmatic camera
+   * transition so pointer/wheel stays 1:1 immediate.
    */
-  const setView = useCallback<Dispatch<SetStateAction<AtlasView>>>((update) => {
-    gestureCameraRef.current = true;
-    setViewState(update);
-  }, []);
+  const setView = useCallback<Dispatch<SetStateAction<AtlasView>>>(
+    (update) => {
+      cancelCameraAnimation();
+      gestureCameraRef.current = true;
+      setViewState(update);
+    },
+    [cancelCameraAnimation],
+  );
 
   const fit = useCallback(() => {
     const element = stageRef.current;
@@ -90,8 +140,9 @@ export function useAtlasViewport({
        following instead of freezing the board at this width. */
     gestureCameraRef.current = false;
     framedSizeRef.current = { width, height };
+    animateCamera();
     setViewState(fitWholeAtlas(width, height, bounds));
-  }, [bounds, stageRef]);
+  }, [animateCamera, bounds, stageRef]);
 
   const focusSelected = useCallback(() => {
     const element = stageRef.current;
@@ -103,7 +154,9 @@ export function useAtlasViewport({
     // A hidden board has no geometry; centering against zero would write a
     // meaningless camera that is still in effect when the Board is shown.
     if (width <= 0 || height <= 0) return;
-    setView((previous) =>
+    animateCamera();
+    gestureCameraRef.current = true;
+    setViewState((previous) =>
       centerOnWorldPoint(
         previous,
         position.x + NODE_WIDTH / 2,
@@ -112,7 +165,7 @@ export function useAtlasViewport({
         height,
       ),
     );
-  }, [positions, selectedTaskId, setView, stageRef]);
+  }, [animateCamera, positions, selectedTaskId, stageRef]);
 
   /** Zoom around the viewport center; `resolve` receives the current scale. */
   const zoomTo = useCallback(
@@ -121,17 +174,21 @@ export function useAtlasViewport({
       if (!element) return;
       const centerX = element.clientWidth / 2;
       const centerY = element.clientHeight / 2;
-      setView((previous) => scaleAroundPoint(previous, centerX, centerY, resolve(previous.scale)));
+      animateCamera();
+      gestureCameraRef.current = true;
+      setViewState((previous) =>
+        scaleAroundPoint(previous, centerX, centerY, resolve(previous.scale)),
+      );
     },
-    [setView, stageRef],
+    [animateCamera, stageRef],
   );
 
   const resetZoom = useCallback(() => zoomTo(() => 1), [zoomTo]);
 
   /**
    * Fly-to: one animated camera move, owned by the canvas via CSS transitions
-   * on the world transform. `setView` still records the gesture camera so a
-   * stage resize will not undo the operator's chosen frame.
+   * on the world transform. Records the gesture camera so a stage resize will
+   * not undo the operator's chosen frame.
    */
   const flyTo = useCallback(
     (worldX: number, worldY: number, targetScale?: number) => {
@@ -140,7 +197,9 @@ export function useAtlasViewport({
       const width = element.clientWidth;
       const height = element.clientHeight;
       if (width <= 0 || height <= 0) return;
-      setView((previous) => {
+      animateCamera();
+      gestureCameraRef.current = true;
+      setViewState((previous) => {
         const scale = targetScale ?? previous.scale;
         return {
           scale,
@@ -149,7 +208,7 @@ export function useAtlasViewport({
         };
       });
     },
-    [setView, stageRef],
+    [animateCamera, stageRef],
   );
 
   /**
@@ -244,12 +303,14 @@ export function useAtlasViewport({
       setView,
       viewport,
       zoomPercent,
+      animating,
+      cancelCameraAnimation,
       fit,
       focusSelected,
       resetZoom,
       zoomTo,
       flyTo,
     }),
-    [fit, flyTo, focusSelected, resetZoom, setView, view, viewport, zoomPercent, zoomTo],
+    [animating, cancelCameraAnimation, fit, flyTo, focusSelected, resetZoom, setView, view, viewport, zoomPercent, zoomTo],
   );
 }

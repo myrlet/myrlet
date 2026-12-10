@@ -164,7 +164,7 @@
     color-scheme: dark;
 
     --bg-canvas: #0b0d11; --bg-surface: #11141b; --bg-well: #181c25; --bg-hover: #171c25;
-    --bg-active: #1d232e; --bg-selected: #1b1e36; --bg-overlay: rgba(0, 0, 0, 0.68);
+    --bg-active: #1d232e; --bg-selected: #1b1e36; --bg-overlay: rgba(0, 0, 0, 0.50);
 
     --border-subtle: #232936; --border-default: #2c3443; --border-strong: #3c4658;
 
@@ -210,7 +210,7 @@
   color-scheme: dark;
 
   --bg-canvas: #0b0d11; --bg-surface: #11141b; --bg-well: #181c25; --bg-hover: #171c25;
-  --bg-active: #1d232e; --bg-selected: #1b1e36; --bg-overlay: rgba(0, 0, 0, 0.68);
+  --bg-active: #1d232e; --bg-selected: #1b1e36; --bg-overlay: rgba(0, 0, 0, 0.50);
 
   --border-subtle: #232936; --border-default: #2c3443; --border-strong: #3c4658;
 

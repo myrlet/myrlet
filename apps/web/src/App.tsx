@@ -10,6 +10,7 @@
  */
 
 import { AuthGate } from "./components/AuthGate";
+import { BrandMark } from "./components/BrandMark";
 import { ToastStack } from "./components/ToastStack";
 import { AuthenticatedWorkspace } from "./components/AuthenticatedWorkspace";
 import { useAppearance } from "./state/useAppearance";
@@ -19,9 +20,51 @@ import { useToasts } from "./state/useToasts";
 export default function App() {
   const hub = useHub();
   const appearance = useAppearance();
-  const { toasts, dismissToast, notify } = useToasts();
+  const { toasts, dismissToast, pauseToast, resumeToast, notify } = useToasts();
 
   if (!hub.session) {
+    if (hub.restoring) {
+      return (
+        <main className="session-restoring" role="status" aria-live="polite">
+          <div className="session-restoring-card">
+            <BrandMark size={28} />
+            <p className="session-restoring-title">Restoring session…</p>
+            <p className="session-restoring-sub">Checking Hub connection and existing credentials.</p>
+          </div>
+        </main>
+      );
+    }
+
+    if (hub.restoreFailed) {
+      return (
+        <main className="session-restoring" role="alert">
+          <div className="session-restoring-card">
+            <BrandMark size={28} />
+            <p className="session-restoring-title">Could not reach the Hub</p>
+            <p className="session-restoring-sub">
+              {hub.error ?? "The Hub could not be reached. Check that it is running and retry."}
+            </p>
+            <div className="session-restoring-actions">
+              <button
+                type="button"
+                className="button button-sm button-primary"
+                onClick={() => void hub.restore()}
+              >
+                Retry
+              </button>
+              <button
+                type="button"
+                className="button button-sm"
+                onClick={hub.showSignIn}
+              >
+                Sign in instead
+              </button>
+            </div>
+          </div>
+        </main>
+      );
+    }
+
     return (
       <AuthGate
         error={hub.error}
@@ -41,7 +84,12 @@ export default function App() {
         onChangeTheme={appearance.setTheme}
         notify={notify}
       />
-      <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      <ToastStack
+        toasts={toasts}
+        onDismiss={dismissToast}
+        onPause={pauseToast}
+        onResume={resumeToast}
+      />
     </div>
   );
 }

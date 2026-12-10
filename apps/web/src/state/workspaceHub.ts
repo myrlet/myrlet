@@ -41,4 +41,4 @@ export type WorkspaceHub = Pick<
   | "clientRef"
   | "activityHint"
 > &
-  Partial<Pick<ReturnType<typeof useHub>, "watchPreviewActivity">>;
+  Partial<Pick<ReturnType<typeof useHub>, "watchPreviewActivity" | "lastSyncedAtMs">>;

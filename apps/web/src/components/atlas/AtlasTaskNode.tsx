@@ -478,7 +478,9 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
         )}
 
         {filteredOut ? (
-          <span className="atlas-node-related-context">Related</span>
+          <span className="atlas-node-related-context" title="Muted by active filter">
+            Muted
+          </span>
         ) : null}
 
         <span className="atlas-node-relations">
