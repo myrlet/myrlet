@@ -1,10 +1,11 @@
 //! Batched derived Task read data keyed by one bounded Task-ID set.
 //!
 //! Every read model first loads its Task rows, collects the unique Task IDs, and then
-//! fetches all derived data in a fixed number of statements per ID chunk: dependencies,
-//! blocking dependencies, latest Progress documents, Activity counts, and subtree counts.
-//! Query count therefore stays constant as the page grows, apart from explicit parameter
-//! chunking at [`PARAM_CHUNK`].
+//! fetches all derived data in a fixed number of statements per ID chunk: blocking
+//! dependencies, latest Progress documents, Activity counts, and subtree counts. Summary
+//! projections also load declared dependency IDs; a full Task record already carries them
+//! in its stored definition, so that query is skipped. Query count therefore stays constant
+//! as the page grows, apart from explicit parameter chunking at [`PARAM_CHUNK`].
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -32,32 +33,44 @@ pub(crate) struct Derived {
     links: HashMap<TaskId, Vec<LinkMetadata>>,
 }
 
+/// Which projection [`Derived::load`] is enriching.
+#[derive(Clone, Copy)]
+pub(crate) enum Projection {
+    Summary,
+    Record,
+}
+
 impl Derived {
     /// Fetch every derived field for the unique IDs of `rows`.
     ///
-    /// Deliverable metadata is loaded only for full Task records; a Snapshot or list summary
-    /// never carries it, so those reads skip the two extra queries.
+    /// Declared dependency IDs and Deliverable metadata are loaded only for the projection
+    /// that consumes them: a full Task record reads dependencies from its definition and is
+    /// the only projection that carries Deliverable metadata.
     pub(crate) fn load(
         conn: &Connection,
         rows: &[TaskRow],
-        include_deliverable: bool,
+        projection: Projection,
     ) -> Result<Self, StoreError> {
         let ids = unique_task_ids(rows);
         if ids.is_empty() {
             return Ok(Self::default());
         }
+        let is_record = matches!(projection, Projection::Record);
         Ok(Self {
-            dependencies: load_dependencies(conn, &ids)?,
+            dependencies: match projection {
+                Projection::Summary => load_dependencies(conn, &ids)?,
+                Projection::Record => HashMap::new(),
+            },
             blocked_by: load_blocked_dependencies(conn, &ids)?,
             documents: load_progress_documents(conn, &ids)?,
             activity_counts: load_activity_counts(conn, &ids)?,
             subtrees: load_subtree_counts(conn, &ids)?,
-            artifacts: if include_deliverable {
+            artifacts: if is_record {
                 load_artifacts(conn, &ids)?
             } else {
                 HashMap::new()
             },
-            links: if include_deliverable {
+            links: if is_record {
                 load_links(conn, &ids)?
             } else {
                 HashMap::new()
@@ -132,19 +145,19 @@ pub(crate) fn summaries(
     conn: &Connection,
     rows: &[TaskRow],
 ) -> Result<Vec<SnapshotTaskSummary>, StoreError> {
-    let mut derived = Derived::load(conn, rows, false)?;
+    let mut derived = Derived::load(conn, rows, Projection::Summary)?;
     Ok(rows.iter().map(|row| derived.summary(row)).collect())
 }
 
 /// Authoritative Task records for one bounded page of rows, in row order.
 pub(crate) fn records(conn: &Connection, rows: &[TaskRow]) -> Result<Vec<TaskRecord>, StoreError> {
-    let mut derived = Derived::load(conn, rows, true)?;
+    let mut derived = Derived::load(conn, rows, Projection::Record)?;
     rows.iter().map(|row| derived.record(row)).collect()
 }
 
 /// One Task record assembled from batched derived data.
 pub(crate) fn record(conn: &Connection, row: &TaskRow) -> Result<TaskRecord, StoreError> {
-    let mut derived = Derived::load(conn, std::slice::from_ref(row), true)?;
+    let mut derived = Derived::load(conn, std::slice::from_ref(row), Projection::Record)?;
     derived.record(row)
 }
 
