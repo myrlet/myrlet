@@ -11,7 +11,7 @@ Use this skill for visual or interaction work in `apps/web/`: new screens, layou
 
 Read these repository files before changing the UI:
 
-- `docs/design/ui-system.md` — normative visual and interaction system.
+- `DESIGN.md` — canonical design principles and Web UI Design System.
 - `docs/architecture/README.md` — canonical product boundaries and non-goals.
 - `apps/web/src/styles/tokens.css` — implemented semantic tokens and theme values.
 - The relevant feature component and styles under `apps/web/src/` — current ownership and cascade are authoritative for implementation details.
@@ -33,7 +33,7 @@ Do not assume that a pattern from another frontend framework or component librar
 
 ## Product truth
 
-Use the [UI data semantics](../../docs/design/ui-system.md#reading-workflow-facts) and canonical architecture when presenting the agent workflow.
+Use the [UI data semantics](../../DESIGN.md#reading-workflow-facts) and canonical architecture when presenting the agent workflow.
 
 - Keep Task, Claim, Execution, and Session distinct.
 - A wakeup leaves a Task queued. Only a committed Claim establishes an assignment, and the Hub's observation may lag the Worker.
