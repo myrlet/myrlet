@@ -68,6 +68,78 @@ fn count_statements<T>(
     Ok((result?, counter.load(Ordering::Relaxed)))
 }
 
+/// Run `fetch` and report how many started statements had `needle` in their SQL text.
+///
+/// This is a targeted check, not a general instrumentation layer: it proves a specific
+/// query is issued or skipped by a projection. A statement whose text SQLite does not
+/// expose is not counted.
+fn count_statements_containing<T>(
+    conn: &Connection,
+    needle: &'static str,
+    fetch: impl FnOnce(&Connection) -> Result<T, StoreError>,
+) -> Result<(T, usize), StoreError> {
+    use std::ffi::{c_char, c_int, c_uint, c_void, CStr};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use rusqlite::ffi;
+
+    struct Ctx {
+        needle: &'static str,
+        count: AtomicUsize,
+    }
+
+    extern "C" fn tally(
+        _event: c_uint,
+        ctx: *mut c_void,
+        _stmt: *mut c_void,
+        sql: *mut c_void,
+    ) -> c_int {
+        // SAFETY: `ctx` points at the `Ctx` armed below, which outlives the trace; `sql` is
+        // null or a NUL-terminated string SQLite owns for the duration of this callback.
+        let ctx = unsafe { &*(ctx as *const Ctx) };
+        if !sql.is_null() {
+            // SAFETY: `sql` is non-null here and SQLite guarantees it is a NUL-terminated
+            // string valid for the callback's duration.
+            let text = unsafe { CStr::from_ptr(sql as *const c_char) }.to_string_lossy();
+            if text.contains(ctx.needle) {
+                ctx.count.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        c_int::from(0)
+    }
+
+    /// Unregisters the trace callback on drop.
+    struct TraceGuard {
+        handle: *mut ffi::sqlite3,
+    }
+
+    impl Drop for TraceGuard {
+        fn drop(&mut self) {
+            // SAFETY: `handle` is the live connection; clearing the trace cannot call the
+            // callback, whose `Ctx` is dropped after this guard.
+            unsafe { ffi::sqlite3_trace_v2(self.handle, 0, None, std::ptr::null_mut()) };
+        }
+    }
+
+    let ctx = Box::new(Ctx {
+        needle,
+        count: AtomicUsize::new(0),
+    });
+    let raw = (&*ctx as *const Ctx).cast_mut().cast::<c_void>();
+    // SAFETY: `conn.handle()` is live for the call, and the callback signature matches
+    // `trace_v2`.
+    let handle = unsafe { conn.handle() };
+    // SAFETY: `handle` is a live connection; `tally` has the callback signature `trace_v2`
+    // expects; `ctx` outlives the armed trace through the guard below.
+    let armed = unsafe { ffi::sqlite3_trace_v2(handle, ffi::SQLITE_TRACE_STMT, Some(tally), raw) };
+    if armed != ffi::SQLITE_OK {
+        return Err(StoreError::internal("could not arm the statement trace"));
+    }
+    let _guard = TraceGuard { handle };
+    let result = fetch(conn);
+    Ok((result?, ctx.count.load(Ordering::Relaxed)))
+}
+
 fn definition(title: &str) -> protocol::TaskDefinition {
     serde_json::from_value(serde_json::json!({ "title": title, "prompt": "p" })).unwrap()
 }
@@ -236,4 +308,126 @@ fn corrupt_task_status_is_an_internal_storage_error() {
         .unwrap();
     let error = crate::task_row::load_task(&conn, &TaskId::new("task_00000000")).unwrap_err();
     assert!(matches!(error, StoreError::Sqlite(_)), "{error:?}");
+}
+
+/// Full Task records take declared dependencies from their definition, so the Record
+/// projection must skip the `task_deps` declaration query even across a 500-ID chunk
+/// boundary. Summaries still load it, and `blockedBy` stays correct on both projections.
+#[test]
+fn full_record_tree_skips_the_declared_dependency_query_across_a_chunk_boundary() {
+    use protocol::TaskTreeDirection;
+
+    let conn = Connection::open_in_memory().unwrap();
+    schema::initialize(&conn, false).unwrap();
+    let tx = conn.unchecked_transaction().unwrap();
+
+    let root = TaskId::new("task_root");
+    let root_def = definition("root");
+    crate::tasks::insert_task(
+        &tx,
+        &crate::tasks::NewTask {
+            id: &root,
+            root_task_id: &root,
+            depth: 1,
+            owner_worker_id: None,
+        },
+        &root_def,
+        1,
+    )
+    .unwrap();
+
+    // One unfinished sibling dependency, so every child's `blockedBy` is non-empty.
+    let dep = TaskId::new("task_dep");
+    let dep_def: protocol::TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "dep",
+        "prompt": "p",
+        "parentTaskId": root.as_str(),
+    }))
+    .unwrap();
+    crate::tasks::insert_task(
+        &tx,
+        &crate::tasks::NewTask {
+            id: &dep,
+            root_task_id: &root,
+            depth: 2,
+            owner_worker_id: None,
+        },
+        &dep_def,
+        1,
+    )
+    .unwrap();
+    crate::tasks::transition_task(
+        &tx,
+        &crate::task_row::load_task(&tx, &dep).unwrap(),
+        TaskStatus::Queued,
+        1,
+    )
+    .unwrap();
+
+    // 600 children under the root: with the dependency and root the tree is 602 rows, two
+    // 500-ID chunks.
+    for index in 0..600 {
+        let id = TaskId::new(format!("task_c{index:04}"));
+        let def: protocol::TaskDefinition = serde_json::from_value(serde_json::json!({
+            "title": "child",
+            "prompt": "p",
+            "parentTaskId": root.as_str(),
+            "dependencies": [dep.as_str()],
+        }))
+        .unwrap();
+        crate::tasks::insert_task(
+            &tx,
+            &crate::tasks::NewTask {
+                id: &id,
+                root_task_id: &root,
+                depth: 2,
+                owner_worker_id: None,
+            },
+            &def,
+            1,
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+
+    // The Record tree issues no declared-dependency query.
+    let (tree, dep_queries) =
+        count_statements_containing(&conn, "FROM task_deps WHERE task_id IN", |conn| {
+            get_task_tree(conn, &root, TaskTreeDirection::Descendants, 3, 1_000)
+        })
+        .unwrap();
+    assert_eq!(
+        dep_queries, 0,
+        "full records must skip the dependency query"
+    );
+    assert_eq!(tree.tasks.len(), 602, "the tree crosses the 500-ID chunk");
+    let child = tree
+        .tasks
+        .iter()
+        .find(|task| task.id.as_str() == "task_c0000")
+        .expect("child record");
+    assert_eq!(child.task.dependencies, vec![dep.clone()]);
+    assert_eq!(child.blocked_by.len(), 1);
+    assert_eq!(child.blocked_by[0].task_id, dep);
+    assert_eq!(child.blocked_by[0].status, TaskStatus::Queued);
+
+    // The Summary projection still loads declared dependencies (one statement per chunk)
+    // and keeps both dependencies and blockedBy correct.
+    let (snapshot, dep_queries) =
+        count_statements_containing(&conn, "FROM task_deps WHERE task_id IN", |conn| {
+            list_snapshot(conn, &HashSet::new(), 1_000, 1)
+        })
+        .unwrap();
+    assert!(
+        dep_queries >= 2,
+        "summaries load dependencies once per 500-ID chunk, saw {dep_queries}"
+    );
+    let summary = snapshot
+        .tasks
+        .iter()
+        .find(|task| task.id.as_str() == "task_c0000")
+        .expect("child summary");
+    assert_eq!(summary.dependencies, vec![dep.clone()]);
+    assert_eq!(summary.blocked_by.len(), 1);
+    assert_eq!(summary.blocked_by[0].task_id, dep);
 }

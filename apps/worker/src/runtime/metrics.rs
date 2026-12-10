@@ -79,7 +79,10 @@ impl RuntimeCore {
             let request = WorkerMetricsReportRequest { samples: batch };
             match self.reporter.post_metrics(&connection_id, &request).await {
                 Ok(receipt) => {
-                    if let Err(error) = spool.acknowledge(&request.samples) {
+                    // One atomic update: remove every settled sample and count only the
+                    // sequences the Hub rejected as conflicting. Accepted and idempotent
+                    // duplicates are settled without inflating `rejectedSamples`.
+                    if let Err(error) = spool.settle(&request.samples, &receipt.conflicts) {
                         tracing::error!(%error, "acknowledged metric samples could not be removed");
                         return;
                     }

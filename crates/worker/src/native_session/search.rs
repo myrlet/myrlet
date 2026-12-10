@@ -40,7 +40,7 @@ impl<'a> Search<'a> {
             // Claude Code names the file exactly, so no enumeration is needed.
             Layout::Claude => {
                 if let Some(dir) = self.open_cwd(root, task_dir) {
-                    self.consider(&dir, &format!("{}.jsonl", self.session_id));
+                    self.consider(&dir, &format!("{}.jsonl", self.session_id), false);
                 }
             }
             Layout::Pi => {
@@ -82,17 +82,27 @@ impl<'a> Search<'a> {
                 return;
             };
             if name_matches(self.layout, &name, self.session_id) {
-                self.consider(dir, &name);
+                self.consider(dir, &name, true);
             }
         }
     }
 
-    fn consider(&mut self, dir: &Dir, name: &str) {
+    /// Record one matching candidate. `enumerated` says whether the name came from a
+    /// directory listing (a vanished candidate leaves the search incomplete) or from a
+    /// direct exact-name lookup (absence proves the search completed).
+    pub(super) fn consider(&mut self, dir: &Dir, name: &str, enumerated: bool) {
         match dir.open_file(OsStr::new(name)) {
             Ok(Opened::Regular) => self.push(dir.path().join(name), None),
             Ok(Opened::NotRegular) => {}
             Ok(Opened::Unreadable(reason)) => self.push(dir.path().join(name), Some(reason)),
-            // The matched entry disappeared before it could be read.
+            // An enumerated candidate that disappeared can no longer be proven unique; an
+            // absent direct lookup is a completed negative.
+            Ok(Opened::Missing) => {
+                if enumerated {
+                    self.incomplete = true;
+                }
+            }
+            // The entry's type could not be established, so completeness is unproven.
             Err(Incomplete) => self.incomplete = true,
         }
     }
@@ -181,7 +191,7 @@ impl<'a> Search<'a> {
         }
     }
 
-    fn finish(self) -> Result<PathBuf, ResolveError> {
+    pub(super) fn finish(self) -> Result<PathBuf, ResolveError> {
         if self.found.len() > 1 {
             return Err(ResolveError::Ambiguous);
         }
