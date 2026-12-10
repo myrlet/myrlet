@@ -248,11 +248,8 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     });
   }, [view.scale]);
 
-  const cardMetrics = useMemo(() => atlasCardMetricsFor(lod, view.scale), [lod, view.scale]);
-  const axisScales = useMemo(
-    () => atlasAxisScales(view.scale, cardMetrics),
-    [view.scale, cardMetrics],
-  );
+  const cardMetrics = useMemo(() => atlasCardMetricsFor(view.scale), [view.scale]);
+  const axisScales = useMemo(() => atlasAxisScales(view.scale), [view.scale]);
   const projectedPositions = useMemo(
     () => projectPositions(positions, axisScales),
     [positions, axisScales],

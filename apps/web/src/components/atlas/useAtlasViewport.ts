@@ -23,8 +23,10 @@ import {
   fitWholeAtlas,
   initialAtlasView,
   panBy,
+  safeAreaCenter,
   scaleAroundPoint,
 } from "./atlasViewport";
+import { atlasAxisScales } from "./atlasProjection";
 import type { AtlasViewportSize } from "./atlasViewport";
 
 interface UseAtlasViewportArgs {
@@ -167,17 +169,19 @@ export function useAtlasViewport({
     );
   }, [animateCamera, positions, selectedTaskId, stageRef]);
 
-  /** Zoom around the viewport center; `resolve` receives the current scale. */
+  /** Zoom around the usable viewport safe-area center; `resolve` receives current scale. */
   const zoomTo = useCallback(
     (resolve: (scale: number) => number) => {
       const element = stageRef.current;
       if (!element) return;
-      const centerX = element.clientWidth / 2;
-      const centerY = element.clientHeight / 2;
+      const anchor = safeAreaCenter({
+        width: element.clientWidth,
+        height: element.clientHeight,
+      });
       animateCamera();
       gestureCameraRef.current = true;
       setViewState((previous) =>
-        scaleAroundPoint(previous, centerX, centerY, resolve(previous.scale)),
+        scaleAroundPoint(previous, anchor.x, anchor.y, resolve(previous.scale)),
       );
     },
     [animateCamera, stageRef],
@@ -201,10 +205,11 @@ export function useAtlasViewport({
       gestureCameraRef.current = true;
       setViewState((previous) => {
         const scale = targetScale ?? previous.scale;
+        const { scaleX, scaleY } = atlasAxisScales(scale);
         return {
           scale,
-          panX: width / 2 - worldX * scale,
-          panY: height / 2 - worldY * scale,
+          panX: width / 2 - worldX * scaleX,
+          panY: height / 2 - worldY * scaleY,
         };
       });
     },
