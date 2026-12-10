@@ -1,9 +1,12 @@
-//! Path-resolution coverage for the three supported Harnesses. Fixtures use the verified
+//! Resolver regressions: strict layouts and attribution, bounded enumeration and
+//! completeness, DT_UNKNOWN handling, and unsafe-path rejection. Fixtures use the verified
 //! directory and filename conventions; no record is ever read, so a fixture can be empty.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use super::{resolve, ResolveError, Search, SessionIoError};
+use super::dir::{Dir, OpenFileError, OpenedFile};
+use super::search::{cwd_directory, Search, MAX_ENTRIES};
+use super::{resolve, ResolveError, SessionIoError};
 use crate::harness::{HarnessKind, Layout};
 
 const PI_ID: &str = "01a25bc1-5289-7282-9c87-d045a208186b";
@@ -13,7 +16,7 @@ const CLAUDE_ID: &str = "3fb29c77-5f95-4947-be45-a27e011ed77c";
 const PI_STAMP: &str = "2026-12-09T17-02-05-961Z";
 const CODEX_STAMP: &str = "2026-12-10T01-03-06";
 
-fn write(dir: &Path, name: &str) -> std::path::PathBuf {
+fn write(dir: &Path, name: &str) -> PathBuf {
     std::fs::create_dir_all(dir).unwrap();
     let path = dir.join(name);
     std::fs::write(&path, b"").unwrap();
@@ -21,24 +24,14 @@ fn write(dir: &Path, name: &str) -> std::path::PathBuf {
 }
 
 /// A path with symlinked prefixes resolved, so `/var` and `/private/var` compare equal.
-fn canonical(path: &Path) -> std::path::PathBuf {
+fn canonical(path: &Path) -> PathBuf {
     path.canonicalize().unwrap()
 }
 
-fn task_dir(root: &Path) -> std::path::PathBuf {
+fn task_dir(root: &Path) -> PathBuf {
     let dir = root.join("task");
     std::fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-fn cwd_dir(layout: Layout, task: &Path) -> String {
-    let resolved = task.canonicalize().unwrap();
-    let text = resolved.to_str().unwrap();
-    match layout {
-        Layout::Pi => format!("--{}--", text.trim_start_matches('/').replace('/', "-")),
-        Layout::Claude => text.replace(['/', '.', '_', ' '], "-"),
-        Layout::Codex => unreachable!(),
-    }
 }
 
 fn pi_name(stamp: &str, id: &str) -> String {
@@ -49,13 +42,24 @@ fn codex_name(stamp: &str, id: &str) -> String {
     format!("rollout-{stamp}-{id}.jsonl")
 }
 
+fn open(dir: &Path) -> Dir {
+    Dir::open_root(dir).unwrap()
+}
+
+/// A search with an explicit budget, for the bounded-work matrix.
+fn search<'a>(layout: Layout, id: &'a str, budget: usize) -> Search<'a> {
+    let mut search = Search::new(layout, id);
+    search.budget = budget;
+    search
+}
+
 #[test]
 fn a_pi_session_resolves_from_its_cwd_directory() {
     let temp = tempfile::tempdir().unwrap();
     let task = task_dir(temp.path());
     let root = temp.path().join("sessions");
     let path = write(
-        &root.join(cwd_dir(Layout::Pi, &task)),
+        &root.join(cwd_directory(Layout::Pi, &task).unwrap()),
         &pi_name(PI_STAMP, PI_ID),
     );
 
@@ -71,7 +75,7 @@ fn a_claude_session_resolves_by_its_filename() {
     let task = task_dir(temp.path());
     let root = temp.path().join("projects");
     let path = write(
-        &root.join(cwd_dir(Layout::Claude, &task)),
+        &root.join(cwd_directory(Layout::Claude, &task).unwrap()),
         &format!("{CLAUDE_ID}.jsonl"),
     );
 
@@ -101,11 +105,11 @@ fn concurrent_tasks_in_one_directory_resolve_their_own_files() {
     std::fs::create_dir(&task_b).unwrap();
     let root = temp.path().join("sessions");
     let a = write(
-        &root.join(cwd_dir(Layout::Pi, &task_a)),
+        &root.join(cwd_directory(Layout::Pi, &task_a).unwrap()),
         &pi_name(PI_STAMP, PI_ID),
     );
     let b = write(
-        &root.join(cwd_dir(Layout::Pi, &task_b)),
+        &root.join(cwd_directory(Layout::Pi, &task_b).unwrap()),
         &pi_name("2026-12-09T18-00-00-000Z", CODEX_ID),
     );
 
@@ -132,10 +136,9 @@ fn unrelated_manual_and_backup_copies_are_never_selected() {
     let temp = tempfile::tempdir().unwrap();
     let task = task_dir(temp.path());
     let root = temp.path().join("sessions");
-    let dir = root.join(cwd_dir(Layout::Pi, &task));
+    let dir = root.join(cwd_directory(Layout::Pi, &task).unwrap());
     write(&dir, "2026-12-01T00-00-00-000Z_other-session.jsonl");
     write(&dir, "2026-11-01T00-00-00-000Z_manual.jsonl");
-    // A copy that merely contains the ID must not be treated as the Session.
     write(&dir, &format!("backup_{PI_ID}.jsonl"));
     write(&dir, &format!("2026-12-09T17-02-05-961Z_{PI_ID}.jsonl.bak"));
     let mine = write(&dir, &pi_name(PI_STAMP, PI_ID));
@@ -147,8 +150,6 @@ fn unrelated_manual_and_backup_copies_are_never_selected() {
 
 #[test]
 fn a_matching_file_outside_the_cwd_directory_is_not_authoritative() {
-    // Pi and Claude Code write only under their own working directory. A matching name in
-    // another project directory is not this Task's Session and must not be selected.
     let temp = tempfile::tempdir().unwrap();
     let task = task_dir(temp.path());
     let root = temp.path().join("sessions");
@@ -165,8 +166,7 @@ fn a_malformed_pi_filename_is_not_a_match() {
     let temp = tempfile::tempdir().unwrap();
     let task = task_dir(temp.path());
     let root = temp.path().join("sessions");
-    let dir = root.join(cwd_dir(Layout::Pi, &task));
-    // Wrong separator, non-numeric timestamp, and a stray prefix are all unrelated files.
+    let dir = root.join(cwd_directory(Layout::Pi, &task).unwrap());
     write(&dir, &format!("2026-12-09T17-02-05-961Z-{PI_ID}.jsonl"));
     write(&dir, &format!("not-a-stamp_{PI_ID}.jsonl"));
     write(&dir, &format!("x_{PI_STAMP}_{PI_ID}.jsonl"));
@@ -259,7 +259,7 @@ fn two_matching_files_in_the_authoritative_scope_are_ambiguous() {
     let temp = tempfile::tempdir().unwrap();
     let task = task_dir(temp.path());
     let root = temp.path().join("sessions");
-    let dir = root.join(cwd_dir(Layout::Pi, &task));
+    let dir = root.join(cwd_directory(Layout::Pi, &task).unwrap());
     write(&dir, &pi_name("2026-12-09T17-02-05-961Z", PI_ID));
     write(&dir, &pi_name("2026-12-09T17-02-05-962Z", PI_ID));
 
@@ -275,11 +275,10 @@ fn a_symlinked_session_file_is_not_a_match() {
     let task = task_dir(temp.path());
     let root = temp.path().join("sessions");
     let real = write(&temp.path().join("outside"), "real.jsonl");
-    let dir = root.join(cwd_dir(Layout::Pi, &task));
+    let dir = root.join(cwd_directory(Layout::Pi, &task).unwrap());
     std::fs::create_dir_all(&dir).unwrap();
     std::os::unix::fs::symlink(&real, dir.join(pi_name(PI_STAMP, PI_ID))).unwrap();
 
-    // A symlinked entry is not a regular file, so it is never counted as a match.
     assert_eq!(
         resolve(HarnessKind::Pi, &root, Some(PI_ID), &task),
         Err(ResolveError::NotFound)
@@ -294,7 +293,8 @@ fn a_symlinked_cwd_directory_is_not_followed() {
     write(&real, &pi_name(PI_STAMP, PI_ID));
     let root = temp.path().join("sessions");
     std::fs::create_dir_all(&root).unwrap();
-    std::os::unix::fs::symlink(&real, root.join(cwd_dir(Layout::Pi, &task))).unwrap();
+    std::os::unix::fs::symlink(&real, root.join(cwd_directory(Layout::Pi, &task).unwrap()))
+        .unwrap();
 
     assert_eq!(
         resolve(HarnessKind::Pi, &root, Some(PI_ID), &task),
@@ -338,7 +338,7 @@ fn an_unreadable_session_file_reports_a_bounded_reason() {
     let task = task_dir(temp.path());
     let root = temp.path().join("sessions");
     let path = write(
-        &root.join(cwd_dir(Layout::Pi, &task)),
+        &root.join(cwd_directory(Layout::Pi, &task).unwrap()),
         &pi_name(PI_STAMP, PI_ID),
     );
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
@@ -346,7 +346,6 @@ fn an_unreadable_session_file_reports_a_bounded_reason() {
     let result = resolve(HarnessKind::Pi, &root, Some(PI_ID), &task);
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
 
-    // Root/CAP_DAC_OVERRIDE can still open it; otherwise the reason is explicit.
     match result {
         Err(ResolveError::NotReadable(SessionIoError::PermissionDenied)) => {}
         Ok(resolved) => assert_eq!(canonical(&resolved.path), canonical(&path)),
@@ -359,7 +358,7 @@ fn a_directory_named_like_the_session_is_not_a_match() {
     let temp = tempfile::tempdir().unwrap();
     let task = task_dir(temp.path());
     let root = temp.path().join("projects");
-    let dir = root.join(cwd_dir(Layout::Claude, &task));
+    let dir = root.join(cwd_directory(Layout::Claude, &task).unwrap());
     std::fs::create_dir_all(dir.join(format!("{CLAUDE_ID}.jsonl"))).unwrap();
 
     assert_eq!(
@@ -368,80 +367,13 @@ fn a_directory_named_like_the_session_is_not_a_match() {
     );
 }
 
-fn search<'a>(layout: Layout, session_id: &'a str, budget: usize) -> Search<'a> {
-    Search {
-        layout,
-        session_id,
-        budget,
-        incomplete: false,
-        found: Vec::new(),
-    }
-}
-
-#[test]
-fn a_unique_candidate_from_an_incomplete_search_is_not_success() {
-    // Simulate the cwd fast path finding one match and then stopping early.
-    let temp = tempfile::tempdir().unwrap();
-    let task = task_dir(temp.path());
-    let root = temp.path().join("sessions");
-    let dir = root.join(cwd_dir(Layout::Pi, &task));
-    write(&dir, &pi_name(PI_STAMP, PI_ID));
-    // A sibling guarantees the directory has more entries than the budget below.
-    write(&dir, "sibling.jsonl");
-    let opened = super::Dir::open_root(&dir).unwrap();
-
-    // One entry of budget cannot examine the whole directory, whichever entry it sees.
-    let mut search = search(Layout::Pi, PI_ID, 1);
-    search.scan_dir(&opened);
-    assert!(
-        search.incomplete,
-        "the budget stop must be recorded: {}",
-        dir.display()
-    );
-    assert_eq!(
-        search.finish(PI_ID),
-        Err(ResolveError::Incomplete),
-        "a unique candidate is never reported when the scope was not fully examined"
-    );
-}
-
-#[test]
-fn an_exhausted_budget_marks_the_search_incomplete() {
-    let temp = tempfile::tempdir().unwrap();
-    for index in 0..10 {
-        write(temp.path(), &format!("file-{index}"));
-    }
-    let opened = super::Dir::open_root(temp.path()).unwrap();
-    let mut search = search(Layout::Pi, PI_ID, 2);
-    search.scan_dir(&opened);
-
-    assert!(search.incomplete, "the budget stop must be recorded");
-    assert_eq!(search.finish(PI_ID), Err(ResolveError::Incomplete));
-}
-
-#[test]
-fn no_candidate_from_an_incomplete_search_is_incomplete_not_not_found() {
-    let search = {
-        let mut search = search(Layout::Pi, PI_ID, 0);
-        search.incomplete = true;
-        search
-    };
-    assert_eq!(search.finish(PI_ID), Err(ResolveError::Incomplete));
-}
-
-#[test]
-fn a_completed_search_with_no_candidate_is_not_found() {
-    let search = search(Layout::Pi, PI_ID, 10);
-    assert_eq!(search.finish(PI_ID), Err(ResolveError::NotFound));
-}
-
 #[test]
 fn an_inaccessible_cwd_directory_is_incomplete_not_not_found() {
     use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
     let task = task_dir(temp.path());
     let root = temp.path().join("sessions");
-    let dir = root.join(cwd_dir(Layout::Pi, &task));
+    let dir = root.join(cwd_directory(Layout::Pi, &task).unwrap());
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
 
@@ -457,18 +389,286 @@ fn an_inaccessible_cwd_directory_is_incomplete_not_not_found() {
     }
 }
 
-/// Fixed vectors taken from real Session directories. They are independent of the helper
-/// above, so a change to the encoding must update both the resolver and this evidence.
+/// Fixed vectors taken from real Session directories. They are independent of the search
+/// helper, so a change to the encoding must update both the resolver and this evidence.
 #[test]
 fn the_cwd_encoding_matches_real_harness_directories() {
     let task =
         Path::new("/private/var/folders/2w/7v_r7qbs7lq5tn1vrzzb6z040000gn/T/.tmpKnMdSq/task");
     assert_eq!(
-        super::cwd_directory(Layout::Pi, task).as_deref(),
+        cwd_directory(Layout::Pi, task).as_deref(),
         Some("--private-var-folders-2w-7v_r7qbs7lq5tn1vrzzb6z040000gn-T-.tmpKnMdSq-task--")
     );
     assert_eq!(
-        super::cwd_directory(Layout::Claude, task).as_deref(),
+        cwd_directory(Layout::Claude, task).as_deref(),
         Some("-private-var-folders-2w-7v-r7qbs7lq5tn1vrzzb6z040000gn-T--tmpKnMdSq-task")
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Deterministic bounded-work and completeness matrix.
+// ---------------------------------------------------------------------------
+
+/// Scan `dir` with `budget` and report the outcome, entries read, and completeness.
+fn scan(
+    dir: &Path,
+    layout: Layout,
+    id: &str,
+    budget: usize,
+) -> (Result<(), ResolveError>, usize, bool) {
+    let opened = open(dir);
+    let mut search = search(layout, id, budget);
+    search.scan_dir(&opened);
+    let examined = search.examined;
+    let incomplete = search.incomplete;
+    let outcome = search.finish().map(|_| ());
+    (outcome, examined, incomplete)
+}
+
+#[test]
+fn zero_candidates_with_a_complete_search_is_not_found() {
+    let temp = tempfile::tempdir().unwrap();
+    let (outcome, examined, incomplete) = scan(temp.path(), Layout::Pi, PI_ID, 100);
+    assert!(!incomplete);
+    assert_eq!(examined, 0);
+    assert_eq!(outcome, Err(ResolveError::NotFound));
+}
+
+#[test]
+fn zero_candidates_with_an_incomplete_search_is_incomplete() {
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), "sibling");
+    let (outcome, examined, incomplete) = scan(temp.path(), Layout::Pi, PI_ID, 0);
+    assert!(incomplete);
+    assert_eq!(examined, 1, "one lookahead read only");
+    assert_eq!(outcome, Err(ResolveError::Incomplete));
+}
+
+#[test]
+fn one_candidate_with_a_complete_search_resolves() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = write(temp.path(), &pi_name(PI_STAMP, PI_ID));
+    let opened = open(temp.path());
+    let mut search = search(Layout::Pi, PI_ID, 100);
+    search.scan_dir(&opened);
+    let resolved = search.finish().expect("resolve");
+    assert_eq!(canonical(&resolved.path), canonical(&path));
+}
+
+#[test]
+fn one_candidate_with_an_incomplete_search_is_incomplete() {
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), &pi_name(PI_STAMP, PI_ID));
+    write(temp.path(), "sibling");
+    let (outcome, examined, incomplete) = scan(temp.path(), Layout::Pi, PI_ID, 1);
+    assert!(incomplete);
+    assert_eq!(examined, 2, "one budgeted entry plus one lookahead");
+    assert_eq!(outcome, Err(ResolveError::Incomplete));
+}
+
+#[test]
+fn two_proven_candidates_with_an_incomplete_search_are_ambiguous() {
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), &pi_name("2026-12-09T17-02-05-961Z", PI_ID));
+    write(temp.path(), &pi_name("2026-12-09T17-02-05-962Z", PI_ID));
+    let opened = open(temp.path());
+    let mut search = search(Layout::Pi, PI_ID, 100);
+    search.scan_dir(&opened);
+    search.incomplete = true;
+    assert_eq!(search.examined, 2, "ambiguity stops after the second entry");
+    assert_eq!(search.finish(), Err(ResolveError::Ambiguous));
+}
+
+#[test]
+fn an_unreadable_candidate_with_an_incomplete_search_is_incomplete() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let file = write(temp.path(), &pi_name(PI_STAMP, PI_ID));
+    write(temp.path(), "sibling");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let (outcome, _, incomplete) = scan(temp.path(), Layout::Pi, PI_ID, 1);
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    // Incomplete takes precedence over a single unreadable candidate (and over success when
+    // the process is privileged enough to read it).
+    assert!(incomplete);
+    assert_eq!(outcome, Err(ResolveError::Incomplete));
+}
+
+#[test]
+fn the_exact_budget_completes_and_one_entry_over_is_incomplete() {
+    let temp = tempfile::tempdir().unwrap();
+    for index in 0..3 {
+        write(temp.path(), &format!("file-{index}"));
+    }
+
+    let (outcome, examined, incomplete) = scan(temp.path(), Layout::Pi, PI_ID, 3);
+    assert!(!incomplete, "three entries fit exactly");
+    assert_eq!(
+        examined, 3,
+        "three budgeted entries; the lookahead is exhausted"
+    );
+    assert_eq!(outcome, Err(ResolveError::NotFound));
+
+    let (outcome, examined, incomplete) = scan(temp.path(), Layout::Pi, PI_ID, 2);
+    assert!(incomplete, "two entries cannot cover three");
+    assert_eq!(
+        examined, 3,
+        "two budgeted entries plus one lookahead that still had an entry"
+    );
+    assert_eq!(outcome, Err(ResolveError::Incomplete));
+}
+
+#[test]
+fn enumeration_itself_is_bounded_not_just_matching() {
+    let temp = tempfile::tempdir().unwrap();
+    for index in 0..100 {
+        write(temp.path(), &format!("file-{index}"));
+    }
+    let (outcome, examined, incomplete) = scan(temp.path(), Layout::Pi, PI_ID, 3);
+    assert!(incomplete);
+    assert_eq!(
+        examined, 4,
+        "budget plus one lookahead, never all 100 entries"
+    );
+    assert_eq!(outcome, Err(ResolveError::Incomplete));
+}
+
+#[test]
+fn budget_exhaustion_across_codex_date_partitions_is_incomplete() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("sessions");
+    write(&root.join("2026/12/10"), &codex_name(CODEX_STAMP, CODEX_ID));
+    let opened = open(&root);
+
+    // One entry of budget reaches the year partition but not the month below it.
+    let mut search = search(Layout::Codex, CODEX_ID, 1);
+    search.scan_codex(&opened);
+    let examined = search.examined;
+    assert_eq!(search.finish(), Err(ResolveError::Incomplete));
+    assert!(examined <= 4, "examined {examined} entries");
+}
+
+#[test]
+fn the_default_budget_is_the_fixed_constant() {
+    assert_eq!(Search::new(Layout::Pi, PI_ID).budget, 20_000);
+    assert_eq!(MAX_ENTRIES, 20_000);
+}
+
+#[test]
+fn ambiguity_terminates_enumeration_early() {
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), &pi_name("2026-12-09T17-02-05-961Z", PI_ID));
+    write(temp.path(), &pi_name("2026-12-09T17-02-05-962Z", PI_ID));
+    let (outcome, examined, incomplete) = scan(temp.path(), Layout::Pi, PI_ID, 100);
+    assert!(!incomplete);
+    assert_eq!(examined, 2);
+    assert_eq!(outcome, Err(ResolveError::Ambiguous));
+}
+
+// ---------------------------------------------------------------------------
+// DT_UNKNOWN: enumeration may only say "not obviously a directory or symlink", so the
+// no-follow open must classify the entry. `consider` is that exact path.
+// ---------------------------------------------------------------------------
+
+fn considered(dir: &Path, name: &str) -> (Result<(), ResolveError>, bool) {
+    let opened = open(dir);
+    let mut search = search(Layout::Pi, PI_ID, 100);
+    search.consider(&opened, name);
+    let incomplete = search.incomplete;
+    (search.finish().map(|_| ()), incomplete)
+}
+
+#[test]
+fn an_unknown_type_that_is_a_regular_file_is_a_candidate() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = write(temp.path(), &pi_name(PI_STAMP, PI_ID));
+    let opened = open(temp.path());
+    let mut search = search(Layout::Pi, PI_ID, 100);
+    search.consider(&opened, &pi_name(PI_STAMP, PI_ID));
+    let resolved = search.finish().expect("resolve");
+    assert_eq!(canonical(&resolved.path), canonical(&path));
+}
+
+#[test]
+fn an_unknown_type_that_is_a_directory_is_not_a_candidate() {
+    let temp = tempfile::tempdir().unwrap();
+    let name = pi_name(PI_STAMP, PI_ID);
+    std::fs::create_dir_all(temp.path().join(&name)).unwrap();
+    assert_eq!(
+        considered(temp.path(), &name),
+        (Err(ResolveError::NotFound), false)
+    );
+}
+
+#[test]
+fn an_unknown_type_that_is_a_symlink_is_not_a_candidate() {
+    let temp = tempfile::tempdir().unwrap();
+    let real = write(&temp.path().join("outside"), "real.jsonl");
+    let name = pi_name(PI_STAMP, PI_ID);
+    std::os::unix::fs::symlink(&real, temp.path().join(&name)).unwrap();
+    assert_eq!(
+        considered(temp.path(), &name),
+        (Err(ResolveError::NotFound), false)
+    );
+}
+
+#[test]
+fn an_unknown_type_that_vanished_marks_the_search_incomplete() {
+    let temp = tempfile::tempdir().unwrap();
+    let name = pi_name(PI_STAMP, PI_ID);
+    assert_eq!(
+        considered(temp.path(), &name),
+        (Err(ResolveError::Incomplete), true)
+    );
+}
+
+#[test]
+fn an_unknown_type_that_is_unreadable_is_reported() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let name = pi_name(PI_STAMP, PI_ID);
+    let path = write(temp.path(), &name);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let opened = open(temp.path());
+    let mut search = search(Layout::Pi, PI_ID, 100);
+    search.consider(&opened, &name);
+    let outcome = search.finish();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    match outcome {
+        Err(ResolveError::NotReadable(SessionIoError::PermissionDenied)) => {}
+        // A privileged process reads it; then it is a normal candidate.
+        Ok(_) => {}
+        other => panic!("unexpected: {other:?}"),
+    }
+}
+
+#[test]
+fn the_safe_open_classifies_entry_kinds_without_following() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = open(temp.path());
+
+    let file = write(temp.path(), "file");
+    assert_eq!(
+        dir.open_file(file.file_name().unwrap()),
+        Ok(OpenedFile::Regular)
+    );
+
+    std::fs::create_dir(temp.path().join("dir")).unwrap();
+    assert_eq!(
+        dir.open_file(std::ffi::OsStr::new("dir")),
+        Ok(OpenedFile::NotRegular)
+    );
+
+    std::os::unix::fs::symlink(&file, temp.path().join("link")).unwrap();
+    assert_eq!(
+        dir.open_file(std::ffi::OsStr::new("link")),
+        Ok(OpenedFile::NotRegular)
+    );
+
+    assert_eq!(
+        dir.open_file(std::ffi::OsStr::new("missing")),
+        Err(OpenFileError::Vanished)
     );
 }
