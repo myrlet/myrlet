@@ -44,7 +44,7 @@ Worker 启动 Harness 后，Harness 只通过 Worker 控制套接字上的执行
 
 ## 指向原生 Session 存储（可选）
 
-默认情况下，Myrlet 为每个 Task 启动全新的原生 Session，并且只根据 Harness 的 stdout 描述工作，不读取 Harness 的 Session 文件。你可以选择让 Worker **定位**它为每个已领取 Task 启动的那个 Session，并确认自己能够读取它：在 `worker.yaml` 中给出该 Harness 的 Session 根目录即可：
+默认情况下，Myrlet 为每个 Task 启动全新的原生 Session，并且只根据 Harness 的 stdout 描述工作，不读取 Harness 的 Session 文件。你可以在 `worker.yaml` 中声明该 Harness 的 Session 根目录，使 Worker 被配置为定位 Task 的 Session 并确认其可读：
 
 ```yaml
 hub: https://hub.example.invalid
@@ -68,7 +68,7 @@ executors:
 
 `sessionDir` 只是**读取定位器，不是存储覆盖**：Myrlet 从不设置 `HOME`、`PI_CODING_AGENT_DIR`、`CLAUDE_CONFIG_DIR`、`CODEX_HOME` 或任何 Harness 参数，也从不写入、重命名、移动或删除 Session 文件。请按各 Harness 自己的受支持方式安装和配置，然后告诉 Worker 该 Harness 已经将会话保存在哪里。
 
-**本版本只定位 Session 并确认可读。** Worker 使用它已经从 Harness stdout 观察到的原生 Session ID，在配置的根目录下匹配已验证的文件名，并打开该文件一次以确认读取权限，但不读取任何记录。它只记录成功，或记录一条不含路径的失败原因（未观察到 ID、根目录缺失、未匹配、匹配不唯一或不可读）。它从不读取、解析、报告或上传会话内容，不会向 Activity 添加 Session 条目，也不改变 Task 状态。省略 `sessionDir` 时行为完全不变；目录缺失或不可读也从不会影响执行。
+**本版本接受并校验 `sessionDir`，并提供了路径解析器，但 Task 运行路径尚未调用它。** 因此 Task 不会记录 Session 位置或诊断。解析器使用 Worker 从 stdout 观察到的原生 Session ID，在配置的根目录下匹配已验证的文件名，并打开该文件一次以确认读取权限，但不读取任何记录。它是有界的，并且从不跟随符号链接；未完成的搜索不会声称唯一匹配。它从不读取、解析、报告或上传会话内容，不会向 Activity 添加 Session 条目，也不改变 Task 状态。省略 `sessionDir` 时行为完全不变；目录缺失或不可读也从不会影响执行。
 
 对容器化 Worker，把 Harness 写入的同一个目录挂载进去即可。当 Harness 独立写入时，只读挂载就足够：
 

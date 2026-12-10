@@ -12,9 +12,10 @@
 //!                                                           `- pi
 //! ```
 //!
-//! Adding a Harness means adding one module here that constructs a [`Harness`] with its
-//! launch arguments, codec, Activity parser, and Session-file layout. No other Worker
-//! component dispatches on a Harness kind.
+//! Adding a Harness means adding one module here that constructs a [`Harness`], plus a
+//! variant in each small closed dispatch enum it plugs into ([`codec::Codec`],
+//! [`crate::activity::Inner`], and [`Layout`]). Shared execution and reporting code does not
+//! change, and no provider branches spread into unrelated Worker components.
 
 use protocol::ExecutorKind;
 
