@@ -14,7 +14,7 @@ export type AtlasOffsets = Record<string, AtlasPosition>;
 export const DEFAULT_ATLAS_STORAGE_KEY = "myrlet.atlas.positions";
 
 const isFiniteNumber = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value);
+  typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER;
 
 export function readStoredOffsets(storageKey: string): AtlasOffsets {
   try {
@@ -28,7 +28,8 @@ export function readStoredOffsets(storageKey: string): AtlasOffsets {
     }
     const offsets: AtlasOffsets = {};
     for (const [taskId, value] of Object.entries(parsed as Record<string, unknown>)) {
-      if (value === null || typeof value !== "object") continue;
+      if (!taskId || Object.hasOwn(Object.prototype, taskId)) continue;
+      if (value === null || typeof value !== "object" || Array.isArray(value)) continue;
       const { x, y } = value as { x?: unknown; y?: unknown };
       if (isFiniteNumber(x) && isFiniteNumber(y)) {
         offsets[taskId] = { x, y };
@@ -59,15 +60,4 @@ export function clearStoredOffsets(storageKey: string): void {
   } catch {
     /* Ignore unavailable storage. */
   }
-}
-
-/** Only cards a person moved are worth snapshotting for `Restore`. */
-export function manualOffsets(offsets: AtlasOffsets): AtlasOffsets {
-  const manual: AtlasOffsets = {};
-  for (const [taskId, offset] of Object.entries(offsets)) {
-    if (offset.x !== 0 || offset.y !== 0) {
-      manual[taskId] = offset;
-    }
-  }
-  return manual;
 }

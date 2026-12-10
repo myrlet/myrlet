@@ -746,18 +746,10 @@
 }
 
 .list-panel-slot-duration {
-  width: 64px;
-  flex: none;
   text-align: right;
   font-size: var(--text-xs);
   color: var(--text-muted);
   white-space: nowrap;
-}
-
-@media (max-width: 640px) {
-  .list-panel-slot-duration {
-    display: none;
-  }
 }
 
 .activity-trailing-group {

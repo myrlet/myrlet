@@ -1,6 +1,6 @@
 /** The Topology Canvas, Worker Slots Swimlanes, Standalone History Ledger, List, and report layers. */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 
 import type { useInspectorPanel } from "../../state/useInspectorPanel";
@@ -27,6 +27,7 @@ export function WorkspaceViewStack({
   inspector,
   boardMode,
   projection = "topology",
+  onSelectProjection,
   selectedWorkerId = null,
   onSelectWorker,
   onPairWorker,
@@ -50,6 +51,7 @@ export function WorkspaceViewStack({
   readonly mode: WorkspaceMode;
   readonly boardMode: boolean;
   readonly projection?: WorkspaceProjection;
+  readonly onSelectProjection: (view: WorkspaceProjection) => void;
   readonly selectedWorkerId?: string | null;
   readonly onSelectWorker?: (workerId: string) => void;
   readonly onPairWorker?: () => void;
@@ -117,14 +119,27 @@ export function WorkspaceViewStack({
     filteredPartition.standaloneFinished.length +
     filteredPartition.standaloneCancelled.length;
 
+  const [finderTarget, setFinderTarget] = useState<string | null>(null);
   const focusTaskOnCanvas = (taskId: string): void => {
     onCloseListPanel();
-    if (projection === "topology" && canvasTaskIds.has(taskId)) {
-      atlasRef.current?.flyToTask(taskId, 1.0);
-    } else {
-      nav.selectTaskFromList(taskId);
-    }
+    onSelectProjection("topology");
+    void hub.selectTask(taskId);
+    if (!canvasTaskIds.has(taskId)) setHistoryOpen(true);
+    setFinderTarget(taskId);
   };
+
+  useEffect(() => {
+    if (!finderTarget || !boardMode || !canvasTaskIds.has(finderTarget)) return;
+    nav.setFlyToTaskId(finderTarget);
+    const frame = requestAnimationFrame(() => {
+      const card = workspaceRef.current?.querySelector<HTMLElement>(
+        `.atlas-node[data-task-id="${CSS.escape(finderTarget)}"]`,
+      );
+      card?.focus({ preventScroll: true });
+      setFinderTarget(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [boardMode, canvasTaskIds, finderTarget, nav.setFlyToTaskId, workspaceRef]);
 
   const openTaskDetailFromList = (taskId: string): void => {
     onCloseListPanel();
@@ -189,6 +204,8 @@ export function WorkspaceViewStack({
                   selectedTaskId={hub.selectedTaskId}
                   onSelectTask={(taskId) => nav.selectTaskFromList(taskId)}
                   open={historyOpen}
+                  finderTarget={finderTarget}
+                  onFinderFocus={() => setFinderTarget(null)}
                   onToggleOpen={setHistoryOpen}
                 />
               </div>

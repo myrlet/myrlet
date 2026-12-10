@@ -465,6 +465,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         mode={mode}
         boardMode={boardMode}
         projection={projection}
+        onSelectProjection={selectProjection}
         selectedWorkerId={selectedWorkerId}
         onSelectWorker={(workerId) => {
           void hub.selectTask(null);

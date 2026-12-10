@@ -10,6 +10,8 @@
 
 import { Component } from "react";
 import type { ErrorInfo, ReactNode } from "react";
+import { DEFAULT_ATLAS_STORAGE_KEY, clearStoredOffsets } from "./atlas/atlasOffsets";
+import { THEME_STORAGE_KEY } from "../state/useAppearance";
 
 interface ErrorBoundaryProps {
   readonly children: ReactNode;
@@ -37,6 +39,16 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     window.location.reload();
   };
 
+  private resetView = (): void => {
+    clearStoredOffsets(DEFAULT_ATLAS_STORAGE_KEY);
+    try {
+      window.localStorage.removeItem(THEME_STORAGE_KEY);
+    } catch {
+      // Recovery also works when the browser blocks preference storage.
+    }
+    this.setState({ error: null });
+  };
+
   render(): ReactNode {
     const { error } = this.state;
     if (error === null) {
@@ -53,8 +65,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
                 Something went wrong in the interface
               </h2>
               <p className="dialog-description">
-                The {surface} stopped rendering. The Hub is not affected; reloading the page
-                restores the console and the cached session.
+                Reload the {surface}, or reset your saved theme and canvas positions.
               </p>
             </div>
           </div>
@@ -63,6 +74,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             {origin === "" ? null : <p className="error-boundary-origin mono">Hub origin: {origin}</p>}
           </div>
           <div className="dialog-footer">
+            <button type="button" className="button" onClick={this.resetView}>
+              Reset view
+            </button>
             <button type="button" className="button button-primary" onClick={this.reload}>
               Reload
             </button>

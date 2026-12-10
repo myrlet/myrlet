@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#f4f6f9" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0b0d11" media="(prefers-color-scheme: dark)" />
     <meta
       name="description"
@@ -12,10 +12,15 @@
     />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <script src="/theme-init.js"></script>
+    <link rel="stylesheet" href="/src/styles/app.css" />
     <title>Myrlet</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main class="session-restoring" role="status" aria-live="polite">
+        <p class="session-restoring-title">Restoring session…</p>
+      </main>
+    </div>
     <noscript>Myrlet requires JavaScript to connect to the Hub.</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>

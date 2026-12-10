@@ -10,7 +10,6 @@ import type { MutableRefObject } from "react";
 
 import {
   clearStoredOffsets,
-  manualOffsets,
   readStoredOffsets,
   writeStoredOffsets,
 } from "./atlasOffsets";
@@ -30,7 +29,9 @@ interface UseAtlasOffsetsResult {
 
 export function useAtlasOffsets(storageKey: string): UseAtlasOffsetsResult {
   const [offsets, setOffsetsState] = useState<AtlasOffsets>(() => readStoredOffsets(storageKey));
-  const [restoreSnapshot, setRestoreSnapshot] = useState<AtlasOffsets | null>(null);
+  const [restoreSnapshot, setRestoreSnapshot] = useState<AtlasOffsets | null>(() =>
+    Object.keys(offsets).length ? {} : null,
+  );
   const offsetsRef = useRef<AtlasOffsets>(offsets);
   const storageKeyRef = useRef(storageKey);
 
@@ -46,7 +47,7 @@ export function useAtlasOffsets(storageKey: string): UseAtlasOffsetsResult {
     const stored = readStoredOffsets(storageKey);
     offsetsRef.current = stored;
     setOffsetsState(stored);
-    setRestoreSnapshot(null);
+    setRestoreSnapshot(Object.keys(stored).length ? {} : null);
   }, [storageKey]);
 
   /** A drag makes the deterministic-layout reset available. */
@@ -60,8 +61,7 @@ export function useAtlasOffsets(storageKey: string): UseAtlasOffsetsResult {
   }, [setOffsets]);
 
   const arrange = useCallback(() => {
-    const manual = manualOffsets(offsetsRef.current);
-    setRestoreSnapshot(Object.keys(manual).length > 0 ? {} : null);
+    setRestoreSnapshot(null);
     setOffsets({});
     clearStoredOffsets(storageKeyRef.current);
   }, [setOffsets]);

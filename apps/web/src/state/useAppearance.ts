@@ -20,7 +20,7 @@ export const THEMES: readonly { readonly id: Theme; readonly label: string }[] =
   { id: "dark", label: "Dark" },
 ];
 
-const THEME_STORAGE_KEY = "myrlet.theme";
+export const THEME_STORAGE_KEY = "myrlet.theme";
 
 const THEME_IDS: readonly Theme[] = THEMES.map((theme) => theme.id);
 
