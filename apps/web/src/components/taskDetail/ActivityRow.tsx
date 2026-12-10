@@ -36,6 +36,16 @@ interface ActivityRowProps {
   readonly onOpenWide?: (seq: number) => void;
 }
 
+function formatActivityDuration(durationMs: number | null | undefined): string | null {
+  if (durationMs == null || !Number.isFinite(durationMs) || durationMs < 0) return null;
+  if (durationMs < 1000) return `${Math.round(durationMs)}ms`;
+  const totalSec = durationMs / 1000;
+  if (totalSec < 60) return `${totalSec < 10 ? totalSec.toFixed(1) : Math.round(totalSec)}s`;
+  const mins = Math.floor(totalSec / 60);
+  const secs = Math.round(totalSec % 60);
+  return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+}
+
 /** Whether this kind has anything behind a toggle. */
 function isExpandable(item: ActivityItem): boolean {
   switch (item.kind) {
@@ -118,12 +128,26 @@ export function ActivityRow({
           </span>
         );
       }
-    } else if (item.kind === "command" && item.data.exitCode != null && item.data.exitCode !== 0) {
-      trailing = (
-        <span className="activity-exit-badge mono tabular" data-ok="false">
-          exit {item.data.exitCode}
-        </span>
-      );
+    } else if (item.kind === "command" || item.kind === "toolCall" || item.kind === "backgroundTask") {
+      const durationLabel = formatActivityDuration(item.data.durationMs);
+      const exitCode =
+        item.kind === "command" && item.data.exitCode != null && item.data.exitCode !== 0
+          ? item.data.exitCode
+          : null;
+      if (exitCode !== null || durationLabel !== null) {
+        trailing = (
+          <span className="activity-trailing-group mono tabular">
+            {exitCode !== null ? (
+              <span className="activity-exit-badge" data-ok="false">
+                exit {exitCode}
+              </span>
+            ) : null}
+            {durationLabel !== null ? (
+              <span className="activity-duration-badge">{durationLabel}</span>
+            ) : null}
+          </span>
+        );
+      }
     }
   }
 

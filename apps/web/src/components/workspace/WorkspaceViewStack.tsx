@@ -1,6 +1,6 @@
 /** The Topology Canvas, Worker Slots Swimlanes, Standalone History Ledger, List, and report layers. */
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 
 import type { useInspectorPanel } from "../../state/useInspectorPanel";
@@ -107,9 +107,19 @@ export function WorkspaceViewStack({
     [focusFilteredTasks],
   );
 
+  const [historyOpen, setHistoryOpen] = useState(false);
+
+  const canvasTaskIds = useMemo(
+    () => new Set(allPartition.canvasTasks.map((task) => task.id)),
+    [allPartition.canvasTasks],
+  );
+  const standaloneHistoryCount =
+    filteredPartition.standaloneFinished.length +
+    filteredPartition.standaloneCancelled.length;
+
   const focusTaskOnCanvas = (taskId: string): void => {
     onCloseListPanel();
-    if (projection === "topology") {
+    if (projection === "topology" && canvasTaskIds.has(taskId)) {
       atlasRef.current?.flyToTask(taskId, 1.0);
     } else {
       nav.selectTaskFromList(taskId);
@@ -169,6 +179,8 @@ export function WorkspaceViewStack({
                     onIsolationChange={setCanvasIsolated}
                     controlsRef={atlasRef}
                     taskContextById={taskContextById}
+                    standaloneHistoryCount={standaloneHistoryCount}
+                    onOpenHistory={() => setHistoryOpen(true)}
                   />
                 </div>
                 <StandaloneHistoryLedger
@@ -176,6 +188,8 @@ export function WorkspaceViewStack({
                   cancelled={filteredPartition.standaloneCancelled}
                   selectedTaskId={hub.selectedTaskId}
                   onSelectTask={(taskId) => nav.selectTaskFromList(taskId)}
+                  open={historyOpen}
+                  onToggleOpen={setHistoryOpen}
                 />
               </div>
             ) : (

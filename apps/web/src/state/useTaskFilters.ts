@@ -28,7 +28,7 @@ import {
 } from "../model/taskFilters";
 
 export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
-  const [perspective, setPerspectiveState] = useState<TaskPerspective>("recent");
+  const [perspective, setPerspectiveState] = useState<TaskPerspective>("all");
   const [statuses, setStatusesState] = useState<ReadonlySet<TaskStatus>>(EMPTY_STATUSES);
   const [sort, setSort] = useState<TaskSort>({ key: "status", direction: "asc" });
 

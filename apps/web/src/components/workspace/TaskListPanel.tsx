@@ -9,7 +9,7 @@ import type { RefObject } from "react";
 import { ArrowUpRight, ChevronRight, ChevronsUpDown, Search, X } from "lucide-react";
 
 import type { WorkerRecord } from "../../api/types";
-import { formatProgressCounts, formatRelativeTime } from "../../format";
+import { formatDuration, formatProgressCounts, formatRelativeTime } from "../../format";
 import { shortId } from "../../model/shortId";
 import type { TreeRow } from "../../model/taskTree";
 import { workerLabel } from "../../model/workerPresence";
@@ -123,6 +123,29 @@ export function TaskListPanel({
 
   useEscapeLayer(true, onClose);
 
+  const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLElement>): void => {
+    onPanelKeyDown(event);
+    if (event.defaultPrevented || visibleRows.length === 0) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      moveActive(event.key === "ArrowDown" ? 1 : -1, false);
+    } else if (event.key === "Home" || event.key === "End") {
+      if (event.target instanceof HTMLInputElement) return;
+      event.preventDefault();
+      const edge = event.key === "Home" ? visibleRows[0] : visibleRows[visibleRows.length - 1];
+      if (edge) {
+        setFocusedTaskId(edge.id);
+        document
+          .querySelector<HTMLElement>(`.list-panel-row[data-task-id="${edge.id}"]`)
+          ?.scrollIntoView({ block: "nearest" });
+      }
+    } else if (event.key === "Enter" && activeTaskId) {
+      if (event.target instanceof HTMLButtonElement) return;
+      event.preventDefault();
+      activateTask(activeTaskId, event.shiftKey);
+    }
+  };
+
   return (
     <div
       className="workspace-list-backdrop"
@@ -138,7 +161,7 @@ export function TaskListPanel({
         aria-modal="true"
         aria-label="Task list"
         tabIndex={-1}
-        onKeyDown={onPanelKeyDown}
+        onKeyDown={handleDialogKeyDown}
       >
       <header className="list-panel-head">
         <div className="list-panel-title-group">
@@ -222,6 +245,7 @@ export function TaskListPanel({
           <span className="list-panel-slot-worker">Worker</span>
           <span className="list-panel-slot-avatar" />
           <span className="list-panel-slot-steps">Steps</span>
+          <span className="list-panel-slot-duration">Duration</span>
           <span className="list-panel-slot-time">Updated</span>
           <span className="list-panel-slot-action" />
         </span>
@@ -244,12 +268,18 @@ export function TaskListPanel({
         ) : (
           <ul id={treeId} className="list-panel-rows" role="tree" aria-label="Task list">
             {visibleRows.map((row) => {
-              const selected = row.id === (focusedTaskId ?? selectedTaskId);
+              const selected = row.id === activeTaskId;
               const isTabStop = row.id === activeTaskId;
               const progressSummary =
                 "progressSummary" in row.task ? row.task.progressSummary : null;
               const progress =
                 progressSummary !== null ? formatProgressCounts(progressSummary) : null;
+              const duration =
+                row.task.finishedAtMs !== null &&
+                Number.isFinite(row.task.createdAtMs) &&
+                Number.isFinite(row.task.finishedAtMs)
+                  ? formatDuration(row.task.createdAtMs, row.task.finishedAtMs)
+                  : "";
               const executorKind = row.task.executorKind;
               const claimedWorker = row.task.claimedWorkerId
                 ? workerById.get(row.task.claimedWorkerId)
@@ -363,6 +393,9 @@ export function TaskListPanel({
                       </span>
                       <span className="list-panel-slot-steps">
                         {progress ?? ""}
+                      </span>
+                      <span className="list-panel-slot-duration">
+                        {duration}
                       </span>
                       <span className="list-panel-slot-time">
                         {formatRelativeTime(row.task.updatedAtMs)}
