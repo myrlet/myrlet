@@ -4,91 +4,26 @@
 //! startup prompt over the native input channel (never argv), and keeps stdin as the
 //! native control pipe. No hooks, plugins, MCP servers, configuration rewrites, or
 //! provider environment overrides.
+//!
+//! This module owns only shared execution coordination. Launch arguments, codec, Activity
+//! parsing, and Session layout come from the [`Harness`](crate::harness::Harness) value
+//! resolved once per submission.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use protocol::{CancelState, ControlAnswer, ExecutionRef, ExecutorKind, TaskControlPayload};
+use protocol::{CancelState, ControlAnswer, ExecutionRef, TaskControlPayload};
 use tokio::sync::mpsc::Sender;
 
-use super::native::state::Profile;
-use super::native::{NativeLaunch, Opened, Registry};
 use super::runner::ProcessRunner;
 use super::{AdapterError, ExecutorAdapter, HandlingEnded, SpawnSpec, StdinMode, SubmitRequest};
+use crate::harness::control::{NativeLaunch, Opened, Registry};
+use crate::harness::{self, HarnessKind};
 use crate::task_store::TaskPaths;
 
-/// The Harness families with a native headless bidirectional interface.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HarnessKind {
-    Claude,
-    Codex,
-    Pi,
-}
-
-impl HarnessKind {
-    /// The Harness family for a configured kind, or `None` for plain `process`.
-    pub fn for_kind(kind: ExecutorKind) -> Option<Self> {
-        match kind {
-            ExecutorKind::Claude => Some(Self::Claude),
-            ExecutorKind::Codex => Some(Self::Codex),
-            ExecutorKind::Pi => Some(Self::Pi),
-            ExecutorKind::Process => None,
-        }
-    }
-
-    /// Adapter kind for this family.
-    pub fn executor_kind(self) -> ExecutorKind {
-        match self {
-            Self::Claude => ExecutorKind::Claude,
-            Self::Codex => ExecutorKind::Codex,
-            Self::Pi => ExecutorKind::Pi,
-        }
-    }
-
-    /// Executable name resolved from `PATH`; the operator owns installing it.
-    pub fn program(self) -> &'static str {
-        self.executor_kind().as_str()
-    }
-
-    /// The documented headless bidirectional invocation, with the requested model where the
-    /// CLI takes it. Codex takes the model on `thread/start`. The prompt is never an argument.
-    pub fn launch_args(self, preferred_model: Option<&str>) -> Vec<String> {
-        let fixed: &[&str] = match self {
-            Self::Claude => &[
-                "-p",
-                "--input-format",
-                "stream-json",
-                "--output-format",
-                "stream-json",
-                "--verbose",
-                "--dangerously-skip-permissions",
-                "--replay-user-messages",
-            ],
-            Self::Codex => &["app-server"],
-            Self::Pi => &["--mode", "rpc"],
-        };
-        let mut args: Vec<String> = fixed.iter().map(|arg| (*arg).to_owned()).collect();
-        if let (Self::Claude | Self::Pi, Some(model)) = (self, preferred_model) {
-            args.push("--model".to_owned());
-            args.push(model.to_owned());
-        }
-        args
-    }
-
-    /// The append behavior verified against this Harness (capability matrix).
-    pub fn profile(self) -> Profile {
-        Profile {
-            steer: self != Self::Claude,
-            acks_prompt: self != Self::Claude,
-            native_follow_up: self == Self::Pi,
-            turn_id_required: self == Self::Codex,
-        }
-    }
-}
-
-/// Thin native Adapter over one Harness; process lifecycle and cancel come from
+/// Thin native Adapter over one Harness family; process lifecycle and cancel come from
 /// [`ProcessRunner`], native control from one driver per execution.
 #[derive(Debug)]
 pub struct HarnessCliAdapter {
@@ -124,8 +59,9 @@ impl ExecutorAdapter for HarnessCliAdapter {
         req: SubmitRequest,
         on_exit: Sender<HandlingEnded>,
     ) -> Result<ExecutionRef, AdapterError> {
+        let harness = self.kind.harness();
         let model = req.task.execution.preferred_model.clone();
-        let args = self.kind.launch_args(model.as_deref());
+        let args = harness::launch_args_for(&harness, model.as_deref());
         let paths = TaskPaths::new(&req.task_dir);
         let events = paths.events_path();
         let stderr = paths.stderr_path();
@@ -152,7 +88,7 @@ impl ExecutorAdapter for HarnessCliAdapter {
             return Err(self.start_error("the native control pipe was not created"));
         };
         let opened = self.sessions.start(NativeLaunch {
-            kind: self.kind,
+            harness,
             task_id: req.task_id.clone(),
             execution_ref: execution_ref.clone(),
             stdin,
@@ -184,73 +120,5 @@ impl ExecutorAdapter for HarnessCliAdapter {
         request: &TaskControlPayload,
     ) -> ControlAnswer {
         self.sessions.control(execution_ref, request).await
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn owned(args: &[&str]) -> Vec<String> {
-        args.iter().map(|arg| (*arg).to_owned()).collect()
-    }
-
-    #[test]
-    fn launch_arguments_are_the_documented_bidirectional_invocations() {
-        assert_eq!(
-            HarnessKind::Claude.launch_args(None),
-            owned(&[
-                "-p",
-                "--input-format",
-                "stream-json",
-                "--output-format",
-                "stream-json",
-                "--verbose",
-                "--dangerously-skip-permissions",
-                "--replay-user-messages",
-            ])
-        );
-        assert_eq!(HarnessKind::Codex.launch_args(None), owned(&["app-server"]));
-        assert_eq!(HarnessKind::Pi.launch_args(None), owned(&["--mode", "rpc"]));
-    }
-
-    #[test]
-    fn the_model_passes_unchanged_as_separate_arguments() {
-        let claude = HarnessKind::Claude.launch_args(Some("m-1"));
-        assert_eq!(&claude[claude.len() - 2..], owned(&["--model", "m-1"]));
-        let pi = HarnessKind::Pi.launch_args(Some("m-1"));
-        assert_eq!(pi, owned(&["--mode", "rpc", "--model", "m-1"]));
-        // Codex takes the model on the native thread request.
-        assert_eq!(
-            HarnessKind::Codex.launch_args(Some("m-1")),
-            owned(&["app-server"])
-        );
-        for kind in [HarnessKind::Claude, HarnessKind::Codex, HarnessKind::Pi] {
-            let args = kind.launch_args(None);
-            for forbidden in [
-                "--resume",
-                "-r",
-                "--session",
-                "--session-dir",
-                "--session-id",
-                "--fork",
-                "-c",
-            ] {
-                assert!(
-                    !args.iter().any(|arg| arg == forbidden),
-                    "{kind:?}: {forbidden}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn profiles_follow_the_append_capability_matrix() {
-        let claude = HarnessKind::Claude.profile();
-        assert!(!claude.steer && !claude.native_follow_up);
-        let codex = HarnessKind::Codex.profile();
-        assert!(codex.steer && !codex.native_follow_up && codex.turn_id_required);
-        let pi = HarnessKind::Pi.profile();
-        assert!(pi.steer && pi.native_follow_up && !pi.turn_id_required);
     }
 }

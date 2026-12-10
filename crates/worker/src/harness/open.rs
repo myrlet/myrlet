@@ -9,7 +9,7 @@ use serde_json::Value;
 use tokio::time::Instant;
 
 use super::codec::Codec;
-use super::codex::CodexCodec;
+use super::codex::codec::Codec as CodexCodec;
 use super::driver::{stopped, Driver};
 use crate::adapter::runner::ExecutionPhase;
 use crate::process_group::CANCEL_ACK_BOUND;

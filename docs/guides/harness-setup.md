@@ -42,6 +42,46 @@ Once the Worker launches the Harness, it talks to Myrlet only through the execut
 
 Run `myrlet context <task-id>` once at the start, then use the same Task ID for reporting. The mandatory bootstrap, the three scoped Prompts, Progress and Result reporting, Deliverables, and continuity rules are covered in [Worker Harness Execution](worker-harness-execution.md); exact contracts are owned by [Harness integration](../architecture/harness-integration.md).
 
+## Point the Worker at native Session storage (optional)
+
+By default Myrlet launches each Task in a fresh native Session and describes work only from the Harness's stdout. It does not read the Harness's Session files. You can optionally let the Worker **locate** the one Session it started for each claimed Task and confirm it can read it, by naming that Harness's Session root in `worker.yaml`:
+
+```yaml
+hub: https://hub.example.invalid
+slots: 1
+executors:
+  - kind: pi
+    sessionDir: /srv/pi/agent/sessions
+  - kind: codex
+    sessionDir: /srv/codex-home/sessions
+  - kind: claude
+    sessionDir: /srv/claude-config/projects
+```
+
+The directory must be absolute and readable by the Worker's OS user, and must point at the root your installed Harness already writes. Verified roots for the versions Myrlet tested (Pi `1.6.0`, Claude Code `2.1.340`, Codex CLI `0.174.0`):
+
+| Harness | `sessionDir` root | File the Worker locates |
+| --- | --- | --- |
+| Pi | `<PI_CODING_AGENT_DIR>/sessions` (default `~/.pi/agent/sessions`) | `<cwd>/<timestamp>_<sessionId>.jsonl` |
+| Claude Code | `<CLAUDE_CONFIG_DIR>/projects` (default `~/.claude/projects`) | `<cwd>/<sessionId>.jsonl` |
+| Codex | `<CODEX_HOME>/sessions` (default `~/.codex/sessions`) | `YYYY/MM/DD/rollout-<timestamp>-<threadId>.jsonl` |
+
+`sessionDir` is a **read locator, not a storage override**: Myrlet never sets `HOME`, `PI_CODING_AGENT_DIR`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, or a Harness flag, and never writes, renames, moves, or deletes a Session file. Install and configure each Harness with its own supported settings, then tell the Worker where that Harness already persists Sessions.
+
+**This release only locates the Session and checks that it is readable.** The Worker uses the native Session ID it already observed from the Harness's stdout, matches the verified file name under the configured root, and opens the file once to confirm read access without reading any record. It records only a success or a path-free reason it could not resolve (no observed ID, missing root, no match, more than one match, or unreadable). It never reads, parses, reports, or uploads Session contents, never adds a Session item to Activity, and never changes Task status. Omitting `sessionDir` leaves behavior unchanged, and a missing or unreadable directory never affects execution.
+
+For a containerized Worker, mount the same directory the Harness writes. A read-only mount is enough when the Harness writes it independently:
+
+```yaml
+# docker compose, Worker service
+volumes:
+  - /srv/pi/agent:/srv/pi/agent:ro
+```
+
+The mount must be readable by the Worker's UID, which must also be the identity that runs the Harness when both share the tree. Exposing a Harness's whole configuration directory also exposes its credentials to the Worker user; prefer mounting only the Session root where the Harness allows it, and see [Security](security.md) for the shared-UID boundary. The operator owns Session persistence, retention, and backups.
+
+Limits: only the three supported Harness kinds and only the current Task's own Session; location and read-access verification only, with a fixed directory-entry budget and no symlink following.
+
 ## Run it in the Worker environment
 
 A Harness must be installed and authenticated under the same OS account and container or VM that runs the Worker. Myrlet launches it in one unrestricted mode, so the Worker itself must be isolated externally; see [Security operations](security.md) and [Authorization — Non-Invasive Harness Boundary](../architecture/authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox).

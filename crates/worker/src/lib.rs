@@ -5,17 +5,20 @@ mod activity;
 mod adapter;
 mod archive;
 mod deliverable;
+pub(crate) mod harness;
 mod private_file;
 mod process_group;
 mod progress_watch;
 mod result_watch;
 mod task_store;
 
+pub mod native_session;
+
 pub use activity::tail::{ActivityBatch, ActivityCheckpoint, ActivityTailer, PendingCorrelation};
 pub use activity::{
     ActivityEvent, ActivityParser, ActivityStatus, Projected, RunEndOutcome, RunFacts, Usage,
 };
-pub use adapter::harness::{HarnessCliAdapter, HarnessKind};
+pub use adapter::harness::HarnessCliAdapter;
 pub use adapter::process::ProcessAdapter;
 pub use adapter::runner::{ExecutionPhase, ProcessRunner, Spawned};
 pub use adapter::{
@@ -24,6 +27,7 @@ pub use adapter::{
 };
 pub use archive::{chunk_at, compress_events, CompressedArchive};
 pub use deliverable::{stage_artifact, StagedArtifact, StagingError};
+pub use harness::{launch_args, HarnessKind};
 pub use process_group::*;
 pub use progress_watch::{read_local_progress, LocalProgress, ProgressReadError, ProgressSnapshot};
 pub use result_watch::{read_result, LocalResult, LocalResultError};

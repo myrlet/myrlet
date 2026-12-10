@@ -11,6 +11,7 @@ fn config() -> WorkerConfig {
             path: Some("/bin/true".into()),
             args: None,
             models: vec!["claude-sonnet-5-5".into()],
+            session_dir: None,
         }],
     }
 }
@@ -41,12 +42,14 @@ fn inventory_preserves_each_executors_models_and_default_order() {
             path: None,
             args: None,
             models: vec!["claude-sonnet-5-5".into(), "claude-opus-5-5".into()],
+            session_dir: None,
         },
         ExecutorConfig {
             kind: ExecutorKind::Codex,
             path: None,
             args: None,
             models: Vec::new(),
+            session_dir: None,
         },
     ];
     let inventory = config.inventory();
@@ -100,11 +103,54 @@ fn validate_applies_the_inventory_model_bounds() {
     ));
 }
 
-/// Every Task starts a fresh native Session, so the Worker has no Session locator. A
-/// leftover `sessionDir` is an unknown key and fails closed instead of being ignored.
+/// `sessionDir` is an optional, local-only Executor setting: it parses for a native Harness
+/// kind, stays out of the reported inventory, and is rejected only where it cannot apply.
 #[test]
-fn session_dir_is_no_longer_an_executor_key() {
-    let yaml = "hub: http://127.0.0.1:4140\nslots: 1\nexecutors:\n  - kind: claude\n    sessionDir: /var/lib/myrtlet/sessions\n";
-    let parsed = serde_saphyr::from_str::<WorkerConfig>(yaml);
-    assert!(parsed.is_err(), "sessionDir must be rejected: {parsed:?}");
+fn session_dir_parses_for_a_harness_executor_and_stays_local() {
+    let yaml = "hub: http://127.0.0.1:4140\nslots: 1\nexecutors:\n  - kind: claude\n    sessionDir: /var/lib/myrlet/sessions\n";
+    let config: WorkerConfig = serde_saphyr::from_str(yaml).expect("sessionDir is accepted");
+    assert_eq!(
+        config.session_dir(ExecutorKind::Claude),
+        Some(std::path::Path::new("/var/lib/myrlet/sessions"))
+    );
+    assert!(config.validate().is_ok());
+    let wire = serde_json::to_value(config.inventory())
+        .unwrap()
+        .to_string();
+    assert!(
+        !wire.contains("sessionDir") && !wire.contains("/var/lib/myrlet/sessions"),
+        "the local Session directory must never enter the inventory: {wire}"
+    );
+}
+
+#[test]
+fn session_dir_is_rejected_where_it_cannot_apply() {
+    let process = "hub: http://127.0.0.1:4140\nslots: 1\nexecutors:\n  - kind: process\n    sessionDir: /sessions\n";
+    let config: WorkerConfig = serde_saphyr::from_str(process).expect("parses structurally");
+    assert!(matches!(
+        config.validate(),
+        Err(ConfigError::SessionDirForProcess)
+    ));
+
+    let relative = "hub: http://127.0.0.1:4140\nslots: 1\nexecutors:\n  - kind: pi\n    sessionDir: sessions\n";
+    let config: WorkerConfig = serde_saphyr::from_str(relative).expect("parses structurally");
+    assert!(matches!(
+        config.validate(),
+        Err(ConfigError::RelativeSessionDir { .. })
+    ));
+
+    let traversal = "hub: http://127.0.0.1:4140\nslots: 1\nexecutors:\n  - kind: pi\n    sessionDir: /srv/../sessions\n";
+    let config: WorkerConfig = serde_saphyr::from_str(traversal).expect("parses structurally");
+    assert!(matches!(
+        config.validate(),
+        Err(ConfigError::SessionDirTraversal { .. })
+    ));
+
+    let empty =
+        "hub: http://127.0.0.1:4140\nslots: 1\nexecutors:\n  - kind: pi\n    sessionDir: ''\n";
+    let config: WorkerConfig = serde_saphyr::from_str(empty).expect("parses structurally");
+    assert!(matches!(
+        config.validate(),
+        Err(ConfigError::EmptySessionDir { .. })
+    ));
 }

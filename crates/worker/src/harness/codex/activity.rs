@@ -27,14 +27,14 @@ use serde_json::{Map, Value};
 
 use protocol as p;
 
-use super::{
+use crate::activity::{
     error_event, lifecycle_event, string_field, u64_field, ActivityEvent, Projected, RunEndOutcome,
     RunFacts, Usage,
 };
 
 mod items;
 
-pub(crate) struct CodexParser {
+pub struct CodexParser {
     /// This execution's thread, pinned at its first observation.
     thread_id: Option<String>,
     started: HashMap<String, ActivityEvent>,
@@ -336,7 +336,7 @@ impl CodexParser {
             facts.end_outcome = None;
         }
         if let Some(text) = self.last_message.take() {
-            out.push(super::summary(text));
+            out.push(crate::activity::summary(text));
         }
     }
 }

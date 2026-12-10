@@ -16,7 +16,7 @@
 //!
 //! `worker.yaml` is watched locally. A scheduling-relevant change reconnects so the next
 //! `worker.hello` carries the new inventory; a local-only change (`shutdownTimeoutMs`,
-//! Executor `path` / `args`) applies without reconnecting.
+//! Executor `path` / `args` / `sessionDir`) applies without reconnecting.
 //!
 //! `RuntimeCore` methods live beside their concern under `runtime/`: session, claims,
 //! reports, progress, results, recovery, maintenance, cancel, control, shutdown, local, config_watch,

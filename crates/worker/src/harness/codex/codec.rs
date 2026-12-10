@@ -7,8 +7,8 @@ use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
-use super::codec::{line, text, Decoded};
-use super::state::{Command, Native, NativeReply, Op};
+use crate::harness::codec::{line, text, Decoded};
+use crate::harness::state::{Command, Native, NativeReply, Op};
 
 /// The unrestricted launch policy: the thread equivalent of
 /// `--dangerously-bypass-approvals-and-sandbox`.
@@ -16,14 +16,14 @@ const APPROVAL_POLICY: &str = "never";
 const SANDBOX: &str = "danger-full-access";
 
 #[derive(Debug, Default)]
-pub struct CodexCodec {
+pub struct Codec {
     next_id: i64,
     pending: HashMap<i64, Op>,
     thread_id: Option<String>,
     turn_id: Option<String>,
 }
 
-impl CodexCodec {
+impl Codec {
     /// A JSON-RPC request not owned by an [`Op`]; its answer arrives in [`Decoded::rpc`].
     pub fn request(&mut self, method: &str, params: Value) -> (i64, Vec<u8>) {
         self.next_id += 1;
@@ -171,25 +171,25 @@ fn decline(method: &str, id: &Value) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    fn decode(codec: &mut CodexCodec, raw: &str) -> Decoded {
+    fn decode(codec: &mut Codec, raw: &str) -> Decoded {
         codec.decode(&serde_json::from_str(raw).unwrap())
     }
 
-    fn opened() -> CodexCodec {
-        let mut codec = CodexCodec::default();
+    fn opened() -> Codec {
+        let mut codec = Codec::default();
         codec.opened(&json!({"thread": {"id": "th1"}}));
         codec
     }
 
     #[test]
     fn session_open_uses_the_unrestricted_policy_in_the_task_directory() {
-        let (method, params) = CodexCodec::open_params(Path::new("/t/task_1"), Some("m"));
+        let (method, params) = Codec::open_params(Path::new("/t/task_1"), Some("m"));
         assert_eq!(method, "thread/start");
         assert_eq!(
             params,
             json!({"cwd":"/t/task_1","approvalPolicy":"never","sandbox":"danger-full-access","model":"m"})
         );
-        let (method, params) = CodexCodec::open_params(Path::new("/t/task_2"), None);
+        let (method, params) = Codec::open_params(Path::new("/t/task_2"), None);
         assert_eq!(method, "thread/start");
         assert_eq!(params["cwd"], "/t/task_2");
         assert!(params.get("threadId").is_none());

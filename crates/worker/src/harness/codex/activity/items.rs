@@ -2,13 +2,13 @@ use serde_json::{Map, Value};
 
 use protocol as p;
 
-use super::super::file_stats;
-use super::super::{
+use super::CodexParser;
+use crate::activity::{
     bounded, command_event, error_event, file_change_event, first_string, input_value,
     message_event, reasoning_event, string_field, text_content, tool_call_event, ActivityEvent,
     ActivityStatus, Projected,
 };
-use super::CodexParser;
+use crate::harness::file_stats;
 
 impl CodexParser {
     pub(super) fn append_agent_delta(
