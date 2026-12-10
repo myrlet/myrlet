@@ -51,33 +51,27 @@ pub(crate) async fn send(
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body);
     }
-    let response = request
-        .timeout(REQUEST_TIMEOUT)
-        .send()
-        .await
-        .map_err(transport_error)?;
-    let status = response.status().as_u16();
-    let body = response.bytes().await.map_err(transport_error)?.to_vec();
-    Ok((status, body))
+    execute(request).await
 }
 
-/// Send one request with a caller-supplied `Authorization` value (the `Device` scheme).
+/// Send one bodyless request with a caller-supplied `Authorization` value.
+///
+/// This is the `Device` scheme, not a bearer token, so the header is attached verbatim.
 pub(crate) async fn send_with_authorization(
     http: &reqwest::Client,
     method: &str,
     url: &str,
     authorization: &str,
-    body: Option<Vec<u8>>,
 ) -> Result<(u16, Vec<u8>), ClientError> {
     let method = method_for(method)?;
-    let mut request = http
+    let request = http
         .request(method, url)
         .header(reqwest::header::AUTHORIZATION, authorization);
-    if let Some(body) = body {
-        request = request
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(body);
-    }
+    execute(request).await
+}
+
+/// Send one prepared request under the fixed command bound and split status from body.
+async fn execute(request: reqwest::RequestBuilder) -> Result<(u16, Vec<u8>), ClientError> {
     let response = request
         .timeout(REQUEST_TIMEOUT)
         .send()
