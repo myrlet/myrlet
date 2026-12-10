@@ -42,8 +42,7 @@ The authority order is: this governance file for documentation rules; `docs/arch
 | [Storage, configuration, and runtime state](architecture/storage.md) | `MYRLET_HOME` layout, locks, SQLite tables, Worker Task records, YAML configuration, environment variables, and all fixed bounds. |
 | [Platform](architecture/platform.md) | Cargo crates, binaries and images, client surfaces, embedded Web UI, execution-local command surface. |
 | [CLI reference](../skills/myrlet/references/cli.md) | Exact `myrlet` command syntax, flags, credentials, output and exit behavior. |
-| [Design principles](../DESIGN.md) | Cross-surface design intent and principles, design practice, and review criteria. |
-| [UI Design System](design/ui-system.md) | Concrete visual, interaction, accessibility, responsive, and motion rules, tokens, and layouts for `apps/web`, applying the design principles. |
+| [Design](../DESIGN.md) | Cross-surface design principles, design practice, review criteria, and concrete Web UI visual, interaction, accessibility, responsive, motion, token, and layout rules. |
 | [Development verification](contributing/verification.md) | Local check sequence, test-suite map, and cross-process acceptance scenarios. |
 | [Product brief](../PRODUCT.md) | Product positioning, target users, principles, and scope. |
 | [Contributing](../CONTRIBUTING.md) | Engineering conventions, review policy, pre-release policy, and PR workflow. |
