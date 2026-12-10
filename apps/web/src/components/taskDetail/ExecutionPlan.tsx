@@ -219,11 +219,11 @@ export function PlanSection({
   const heading = (
     <>
       <span className="overview-plan-head">
+        <ChevronRight className="plan-chevron" size={13} aria-hidden="true" />
         <span className="overview-plan-section-counts tabular" aria-label="Reported step counts">
           {formatCount(done)}/{formatCount(steps.length)} completed
           {skipped > 0 ? ` · ${formatCount(skipped)} skipped` : ""}
         </span>
-        <ChevronRight className="plan-chevron" size={13} aria-hidden="true" />
       </span>
       <span className="inspector-plan-meter estimated-plan-meter" role="progressbar" aria-label="Harness-reported step progress"
         aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={done + skipped}

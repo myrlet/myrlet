@@ -864,9 +864,9 @@
 
 .list-panel-col-head-meta {
   display: inline-grid;
-  grid-template-columns: 96px 18px 40px 52px 22px;
+  grid-template-columns: 96px 18px 52px 64px 22px;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
 }
 
 .list-panel-slot-worker {
@@ -885,9 +885,9 @@
 
 .list-panel-row-meta {
   display: inline-grid;
-  grid-template-columns: 96px 18px 40px 52px auto;
+  grid-template-columns: 96px 18px 52px 64px 22px;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   flex: none;
   color: var(--text-muted);
   font-size: var(--text-xs);

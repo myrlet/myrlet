@@ -388,9 +388,10 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
       workerName || null,
       isArchived ? "Archived" : null,
       signal.text,
-    ].filter(Boolean);
+    ].filter((part): part is string => Boolean(part));
+    /* Never render a green completion bar on cancelled Tasks (truthful by design). */
     const hasMicroSteps =
-      task.progressSummary !== null && task.progressSummary.totalSteps > 0;
+      isFinished && task.progressSummary !== null && task.progressSummary.totalSteps > 0;
     const microPct =
       hasMicroSteps && task.progressSummary
         ? Math.min(
@@ -413,6 +414,11 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
         <div className="atlas-archive-body">
           <div className="atlas-archive-top">
             <div className="atlas-node-title" title={title}>{title}</div>
+            {hasException ? (
+              <span className="atlas-macro-flag" aria-hidden="true">
+                Uncertain
+              </span>
+            ) : null}
             {descendantCount > 0 ? (
               <span
                 className="atlas-node-descendants tabular"
@@ -423,12 +429,14 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
               </span>
             ) : null}
           </div>
-          <div
-            className="atlas-archive-meta"
-            data-exception={hasException ? "true" : undefined}
-          >
+          <div className="atlas-archive-meta">
             <span className="atlas-node-signal-text tabular" title={signal.ariaText}>
-              {subtitleParts.join(" · ")}
+              {subtitleParts.map((part, idx) => (
+                <span key={`${idx}-${part}`} className="atlas-meta-token">
+                  {idx > 0 ? " · " : ""}
+                  {part}
+                </span>
+              ))}
             </span>
           </div>
           <div className="atlas-micro-row" aria-hidden="true">

@@ -13,7 +13,7 @@
 .unified-task-panel .overview-plan-step {position:relative;border:0;isolation:isolate}
 .unified-task-panel .overview-plan-row {grid-template-columns:16px minmax(0,1fr) auto 12px;gap:var(--space-2);padding:var(--space-1) var(--space-2);border-radius:var(--radius-sm)}
 .unified-task-panel .overview-plan-mark {background:var(--bg-surface);z-index:1;align-self:start;margin-top:3px;height:16px}
-.unified-task-panel .overview-plan-step:not(:last-child)::after {content:"";position:absolute;inset-block:16px -6px;inset-inline-start:15.5px;width:1px;background:var(--border-default);z-index:-1}
+.unified-task-panel .overview-plan-step:not(:last-child)::after {content:"";position:absolute;inset-block:16px -12px;inset-inline-start:15.5px;width:1px;background:var(--border-default);z-index:-1}
 .unified-task-panel .overview-plan-duration {grid-column:3}
 .unified-task-panel .overview-plan-chevron {grid-column:4}
 .unified-task-panel .overview-plan-step[data-current] {background:transparent}

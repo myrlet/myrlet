@@ -269,5 +269,16 @@ describe("Atlas Task card information allocation", () => {
     });
     const view3 = renderCard(heldBlocked);
     expect(view3.container.querySelector(".atlas-micro-detail")?.textContent).toContain("Blocked:");
+    view3.unmount();
+
+    const cancelledWithSteps = makeSnapshot("task-micro-cancelled", {
+      title: "Cancelled after 6/6 steps",
+      status: "cancelled",
+      cancelState: "uncertain",
+      progressSummary: { resolvedSteps: 6, totalSteps: 6, percentage: 100 },
+    });
+    const view4 = renderCard(cancelledWithSteps);
+    expect(view4.container.querySelector(".atlas-micro-meter")).toBeNull();
+    expect(view4.container.querySelector(".atlas-macro-flag")?.textContent).toBe("Uncertain");
   });
 });

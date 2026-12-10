@@ -296,7 +296,9 @@ export function TaskRelatedResources({ related }: { readonly related: readonly T
       <summary className="inline-task-desc-summary">
         <ChevronRight size={13} className="inline-task-desc-chevron" aria-hidden="true" />
         <span className="inline-task-desc-title">Related resources</span>
-        <span className="inline-task-desc-preview tabular">{related.length} items</span>
+        <span className="inline-task-desc-preview tabular">
+          {related.length} {related.length === 1 ? "item" : "items"}
+        </span>
       </summary>
       <div className="inline-related-resources-body">
         <ResourceList resources={related} ariaLabel="Related resources list" related />
