@@ -5,19 +5,24 @@
 //! to `$MYRLET_HOME/hub/admin.sock` and never builds an HTTP client.
 
 use super::{
-    classify, flagsets, short_token, usage, worker_id, AuthCommand, Command, RawArgs, Resource,
-    Scanner,
+    classify, flagsets, require_local, short_token, unsupported, usage, worker_id, AuthCommand,
+    Command, RawArgs, Resource, Scanner,
 };
 use crate::CliError;
 
-/// `login`, `logout`, or `whoami`: no target and no flags.
-pub(super) fn parse_simple(
-    scanner: &mut Scanner,
-    command: AuthCommand,
-    label: &str,
-) -> Result<Command, CliError> {
-    RawArgs::parse(scanner, label, &[])?.finish(label)?;
-    Ok(Command::Auth(command))
+pub(super) fn parse_login(scanner: &mut Scanner) -> Result<Command, CliError> {
+    RawArgs::parse(scanner, "login", &[])?.finish("login")?;
+    Ok(Command::Auth(AuthCommand::Login))
+}
+
+pub(super) fn parse_logout(scanner: &mut Scanner) -> Result<Command, CliError> {
+    RawArgs::parse(scanner, "logout", &[])?.finish("logout")?;
+    Ok(Command::Auth(AuthCommand::Logout))
+}
+
+pub(super) fn parse_whoami(scanner: &mut Scanner) -> Result<Command, CliError> {
+    RawArgs::parse(scanner, "whoami", &[])?.finish("whoami")?;
+    Ok(Command::Auth(AuthCommand::Whoami))
 }
 
 pub(super) fn parse_enroll(scanner: &mut Scanner) -> Result<Command, CliError> {
@@ -31,11 +36,25 @@ pub(super) fn parse_enroll(scanner: &mut Scanner) -> Result<Command, CliError> {
     }))
 }
 
-pub(super) fn parse_approve(scanner: &mut Scanner) -> Result<Command, CliError> {
-    let mut raw = RawArgs::parse(scanner, "approve", flagsets::LOCAL_SWITCH)?;
+/// Scan the `--local` switch and one required target for a device/worker command.
+fn scan_local(
+    scanner: &mut Scanner,
+    command: &str,
+    usage: &str,
+) -> Result<(bool, String), CliError> {
+    let mut raw = RawArgs::parse(scanner, command, flagsets::LOCAL_SWITCH)?;
     let local = raw.flag("--local");
-    let target = raw.positional("approve worker:<id> or device:<request-id>")?;
-    raw.finish("approve")?;
+    let target = raw.positional(usage)?;
+    raw.finish(command)?;
+    Ok((local, target))
+}
+
+pub(super) fn parse_approve(scanner: &mut Scanner) -> Result<Command, CliError> {
+    let (local, target) = scan_local(
+        scanner,
+        "approve",
+        "approve worker:<id> or device:<request-id>",
+    )?;
     match classify(&target) {
         Resource::Worker(id) => {
             if local {
@@ -61,10 +80,7 @@ pub(super) fn parse_approve(scanner: &mut Scanner) -> Result<Command, CliError> 
 }
 
 pub(super) fn parse_deny(scanner: &mut Scanner) -> Result<Command, CliError> {
-    let mut raw = RawArgs::parse(scanner, "deny", flagsets::LOCAL_SWITCH)?;
-    let local = raw.flag("--local");
-    let target = raw.positional("deny device:<request-id>")?;
-    raw.finish("deny")?;
+    let (local, target) = scan_local(scanner, "deny", "deny device:<request-id>")?;
     match classify(&target) {
         Resource::Device(request_id) => Ok(Command::Auth(AuthCommand::DenyDevice {
             request_id: short_token("device request ID", request_id)?,
@@ -75,10 +91,11 @@ pub(super) fn parse_deny(scanner: &mut Scanner) -> Result<Command, CliError> {
 }
 
 pub(super) fn parse_rotate(scanner: &mut Scanner) -> Result<Command, CliError> {
-    let mut raw = RawArgs::parse(scanner, "rotate", flagsets::LOCAL_SWITCH)?;
-    let local = raw.flag("--local");
-    let target = raw.positional("rotate worker:<id>, webtoken, or password")?;
-    raw.finish("rotate")?;
+    let (local, target) = scan_local(
+        scanner,
+        "rotate",
+        "rotate worker:<id>, webtoken, or password",
+    )?;
     match classify(&target) {
         Resource::Worker(id) => {
             if local {
@@ -94,10 +111,7 @@ pub(super) fn parse_rotate(scanner: &mut Scanner) -> Result<Command, CliError> {
         Resource::WebToken => Ok(Command::Auth(AuthCommand::RotateWebToken { local })),
         Resource::Password => {
             if !local {
-                return Err(usage(
-                    "rotate password is a Hub-local Root operation and requires --local; run it \
-                     on the Hub host as the OS administrator",
-                ));
+                return Err(require_local("rotate password"));
             }
             Ok(Command::Auth(AuthCommand::RotateWebPassword))
         }
@@ -121,10 +135,7 @@ pub(super) fn parse_revoke(scanner: &mut Scanner) -> Result<Command, CliError> {
         ))),
         (true, None) => {
             if !local {
-                return Err(usage(
-                    "revoke --all is a Hub-local Root operation and requires --local; run it on \
-                     the Hub host as the OS administrator",
-                ));
+                return Err(require_local("revoke --all"));
             }
             Ok(Command::Auth(AuthCommand::RevokeAll))
         }
@@ -156,11 +167,4 @@ pub(super) fn parse_revoke(scanner: &mut Scanner) -> Result<Command, CliError> {
             )),
         },
     }
-}
-
-/// A typed command/target pair that does not exist.
-fn unsupported(command: &str, target: &str, accepted: &str) -> CliError {
-    usage(format!(
-        "`{command}` does not accept a {target} target; expected {accepted}"
-    ))
 }

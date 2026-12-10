@@ -8,6 +8,7 @@
 
 use protocol::{ExecutorKind, PermissionTier};
 
+use crate::help;
 use crate::CliError;
 
 mod auth;
@@ -34,44 +35,56 @@ pub use tasks::TaskRoutingUpdate;
 /// Default Hub base URL when `MYRLET_HUB_URL` is unset.
 pub const DEFAULT_HUB_URL: &str = "http://127.0.0.1:4140";
 
-/// The one-word commands, used for dispatch, typo suggestions, and help.
-const COMMANDS: &[&str] = &[
-    "list",
-    "show",
-    "download",
-    "create",
-    "update",
-    "delete",
-    "submit",
-    "import",
-    "trigger",
-    "cancel",
-    "retry",
-    "finish",
-    "take",
-    "tree",
-    "activity",
-    "eligibility",
-    "append",
-    "watch",
-    "stats",
-    "context",
-    "progress",
-    "result",
-    "attach",
-    "detach",
-    "link",
-    "unlink",
-    "done",
-    "login",
-    "logout",
-    "whoami",
-    "enroll",
-    "approve",
-    "deny",
-    "rotate",
-    "revoke",
+/// A command parser: everything from the command word to a validated [`Command`].
+type CommandParser = fn(&mut Scanner) -> Result<Command, CliError>;
+
+/// The one-word commands, their parsers, and their complete usage text.
+///
+/// This is the single registry used for dispatch, typo suggestions, and per-command help,
+/// kept in the order used to break suggestion-distance ties.
+const COMMANDS: &[(&str, CommandParser, &str)] = &[
+    ("list", resources::parse_list, help::LIST),
+    ("show", resources::parse_show, help::SHOW),
+    ("download", resources::parse_download, help::DOWNLOAD),
+    ("create", resources::parse_create, help::CREATE),
+    ("update", resources::parse_update, help::UPDATE),
+    ("delete", resources::parse_delete, help::DELETE),
+    ("submit", tasks::parse_submit, help::SUBMIT),
+    ("import", tasks::parse_import, help::IMPORT),
+    ("trigger", tasks::parse_trigger, help::TRIGGER),
+    ("cancel", tasks::parse_cancel, help::CANCEL),
+    ("retry", tasks::parse_retry, help::RETRY),
+    ("finish", tasks::parse_finish, help::FINISH),
+    ("take", tasks::parse_take, help::TAKE),
+    ("tree", tasks::parse_tree, help::TREE),
+    ("activity", tasks::parse_activity, help::ACTIVITY),
+    ("eligibility", tasks::parse_eligibility, help::ELIGIBILITY),
+    ("append", control::parse, help::APPEND),
+    ("watch", resources::parse_watch, help::WATCH),
+    ("stats", resources::parse_stats, help::STATS),
+    ("context", local::parse_context, help::CONTEXT),
+    ("progress", local::parse_progress, help::PROGRESS),
+    ("result", local::parse_result, help::RESULT),
+    ("attach", local::parse_attach, help::ATTACH),
+    ("detach", local::parse_detach, help::DETACH),
+    ("link", local::parse_link, help::LINK),
+    ("unlink", local::parse_unlink, help::UNLINK),
+    ("done", local::parse_done, help::DONE),
+    ("login", auth::parse_login, help::LOGIN),
+    ("logout", auth::parse_logout, help::LOGOUT),
+    ("whoami", auth::parse_whoami, help::WHOAMI),
+    ("enroll", auth::parse_enroll, help::ENROLL),
+    ("approve", auth::parse_approve, help::APPROVE),
+    ("deny", auth::parse_deny, help::DENY),
+    ("rotate", auth::parse_rotate, help::ROTATE),
+    ("revoke", auth::parse_revoke, help::REVOKE),
 ];
+
+/// Complete usage for one command, if it is known.
+pub(crate) fn help_for(name: &str) -> Option<&'static str> {
+    let spec = COMMANDS.iter().find(|(command, _, _)| *command == name)?;
+    Some(spec.2)
+}
 
 /// A parse failure plus the `--json` choice observed so far.
 ///
@@ -94,10 +107,11 @@ fn usage(message: impl Into<String>) -> CliError {
 
 /// Report an unknown top-level command, suggesting the closest known name.
 fn unknown_top_level(raw: &str) -> CliError {
+    let candidates = COMMANDS.iter().map(|(command, _, _)| *command);
     CliError::Usage(with_suggestion(
         format!("unknown command {raw:?}"),
         raw,
-        COMMANDS,
+        candidates,
     ))
 }
 
@@ -106,12 +120,16 @@ pub(super) fn unknown_choice(context: &str, raw: &str, candidates: &[&str]) -> C
     CliError::Usage(with_suggestion(
         format!("unknown {context} {raw:?}"),
         raw,
-        candidates,
+        candidates.iter().copied(),
     ))
 }
 
-fn with_suggestion(mut message: String, raw: &str, candidates: &[&str]) -> String {
-    if let Some(hint) = suggest(raw, candidates.iter().copied()) {
+fn with_suggestion<'a>(
+    mut message: String,
+    raw: &str,
+    candidates: impl IntoIterator<Item = &'a str>,
+) -> String {
+    if let Some(hint) = suggest(raw, candidates) {
         message.push_str(&format!("\nhint: did you mean {hint:?}?"));
     }
     message
@@ -168,11 +186,9 @@ impl Scanner {
     }
 
     fn take_token(&mut self) -> Option<String> {
-        let token = self.tokens.get(self.position).cloned();
-        if token.is_some() {
-            self.position += 1;
-        }
-        token
+        let token = self.tokens.get(self.position).cloned()?;
+        self.position += 1;
+        Some(token)
     }
 
     /// Whether an unconsumed token asks for help.
@@ -217,40 +233,14 @@ fn parse_command(scanner: &mut Scanner) -> Result<Command, CliError> {
     let Some(word) = scanner.take_token() else {
         return Err(usage("missing command"));
     };
-    scanner.command = COMMANDS.iter().copied().find(|command| *command == word);
-    match word.as_str() {
-        "list" => resources::parse_list(scanner).map(Command::List),
-        "show" => resources::parse_show(scanner).map(Command::Show),
-        "download" => resources::parse_download(scanner).map(Command::Download),
-        "create" => resources::parse_create(scanner).map(Command::Create),
-        "update" => resources::parse_update(scanner).map(Command::Update),
-        "delete" => resources::parse_delete(scanner).map(Command::Delete),
-        "submit" => tasks::parse_submit(scanner).map(Command::Tasks),
-        "import" => tasks::parse_import(scanner).map(Command::Tasks),
-        "trigger" => tasks::parse_trigger(scanner).map(Command::Tasks),
-        "retry" => tasks::parse_retry(scanner).map(Command::Tasks),
-        "cancel" => tasks::parse_cancel(scanner).map(Command::Tasks),
-        "finish" => tasks::parse_finish(scanner).map(Command::Tasks),
-        "take" => tasks::parse_take(scanner).map(Command::Tasks),
-        "tree" => tasks::parse_tree(scanner).map(Command::Tasks),
-        "activity" => tasks::parse_activity(scanner).map(Command::Tasks),
-        "eligibility" => tasks::parse_eligibility(scanner).map(Command::Tasks),
-        "append" => control::parse(scanner).map(Command::Tasks),
-        "watch" => resources::parse_watch(scanner),
-        "stats" => resources::parse_stats(scanner),
-        "context" | "progress" | "result" | "attach" | "detach" | "link" | "unlink" | "done" => {
-            local::parse(&word, scanner).map(Command::Local)
-        }
-        "login" => auth::parse_simple(scanner, AuthCommand::Login, "login"),
-        "logout" => auth::parse_simple(scanner, AuthCommand::Logout, "logout"),
-        "whoami" => auth::parse_simple(scanner, AuthCommand::Whoami, "whoami"),
-        "enroll" => auth::parse_enroll(scanner),
-        "approve" => auth::parse_approve(scanner),
-        "deny" => auth::parse_deny(scanner),
-        "rotate" => auth::parse_rotate(scanner),
-        "revoke" => auth::parse_revoke(scanner),
-        other => Err(unknown_top_level(other)),
-    }
+    let Some(&(name, parse, _)) = COMMANDS
+        .iter()
+        .find(|(command, _, _)| *command == word.as_str())
+    else {
+        return Err(unknown_top_level(&word));
+    };
+    scanner.command = Some(name);
+    parse(scanner)
 }
 
 /// Parse an Executor kind for `--preferred-executor-kind`.

@@ -97,11 +97,13 @@ impl RawArgs {
     }
 
     pub(crate) fn single(&mut self, flag: &str) -> Result<Option<String>, CliError> {
-        match self.values.remove(flag) {
-            None => Ok(None),
-            Some(mut values) if values.len() == 1 => Ok(values.pop()),
-            Some(_) => Err(CliError::Usage(format!("{flag} may only be given once"))),
+        let Some(mut values) = self.values.remove(flag) else {
+            return Ok(None);
+        };
+        if values.len() != 1 {
+            return Err(CliError::Usage(format!("{flag} may only be given once")));
         }
+        Ok(values.pop())
     }
 
     pub(crate) fn required(&mut self, flag: &str) -> Result<String, CliError> {
@@ -139,32 +141,26 @@ impl RawArgs {
         &mut self,
         flag: &str,
     ) -> Result<Option<T>, CliError> {
-        match self.single(flag)? {
-            None => Ok(None),
-            Some(raw) => raw
-                .parse()
-                .map(Some)
-                .map_err(|_| CliError::Usage(format!("{flag} expects a number, got {raw:?}"))),
-        }
+        self.single(flag)?
+            .map(|raw| {
+                raw.parse()
+                    .map_err(|_| CliError::Usage(format!("{flag} expects a number, got {raw:?}")))
+            })
+            .transpose()
     }
 
     pub(crate) fn finish(&self, command: &str) -> Result<(), CliError> {
-        if let Some(extra) = self.positionals.first() {
-            return Err(CliError::Usage(format!(
+        let extra = self
+            .positionals
+            .first()
+            .or_else(|| self.values.keys().next())
+            .or_else(|| self.bools.iter().next());
+        match extra {
+            Some(extra) => Err(CliError::Usage(format!(
                 "unexpected argument {extra:?} for {command}"
-            )));
+            ))),
+            None => Ok(()),
         }
-        if let Some(flag) = self
-            .values
-            .keys()
-            .next()
-            .or_else(|| self.bools.iter().next())
-        {
-            return Err(CliError::Usage(format!(
-                "unexpected argument {flag:?} for {command}"
-            )));
-        }
-        Ok(())
     }
 }
 
