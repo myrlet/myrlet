@@ -213,7 +213,7 @@ docker run -d --name myrlet-worker --restart unless-stopped \
   -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge
 ```
 
-批准 `pair` 打印的 ID，并确认 `myrlet --json list workers` 显示它在线。对于真实 Harness，请按 [Harness 设置](harness-setup.md)所述，使可执行文件及其凭据在容器内可用，并准备其任务所需的任何仓库检出。如需让 Worker 观察 Harness 的原生 Session，还要挂载该 Session 根目录（当 Harness 独立写入时使用只读挂载），并设置 Executor 的 `sessionDir`；参见[指向原生 Session 存储](harness-setup.md#指向原生-session-存储可选)。
+批准 `pair` 打印的 ID，并确认 `myrlet --json list workers` 显示它在线。对于真实 Harness，请按 [Harness 设置](harness-setup.md)所述，使可执行文件及其凭据在容器内可用，并准备其任务所需的任何仓库检出。如需为该可选的位置设置提供 Harness 的原生 Session 根目录，请挂载该目录（当 Harness 独立写入时使用只读挂载），并设置 Executor 的 `sessionDir`；目前尚无 Task 解析它。参见[指向原生 Session 存储](harness-setup.md#指向原生-session-存储可选)。
 
 ### 就绪与健康
 

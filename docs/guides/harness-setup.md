@@ -44,7 +44,7 @@ Run `myrlet context <task-id>` once at the start, then use the same Task ID for 
 
 ## Point the Worker at native Session storage (optional)
 
-By default Myrlet launches each Task in a fresh native Session and describes work only from the Harness's stdout. It does not read the Harness's Session files. You can optionally let the Worker **locate** the one Session it started for each claimed Task and confirm it can read it, by naming that Harness's Session root in `worker.yaml`:
+By default Myrlet launches each Task in a fresh native Session and describes work only from the Harness's stdout. It does not read the Harness's Session files. You can declare that Harness's Session root in `worker.yaml` so the Worker is configured to locate a Task's Session and confirm it is readable:
 
 ```yaml
 hub: https://hub.example.invalid
@@ -68,7 +68,7 @@ The directory must be absolute and readable by the Worker's OS user, and must po
 
 `sessionDir` is a **read locator, not a storage override**: Myrlet never sets `HOME`, `PI_CODING_AGENT_DIR`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, or a Harness flag, and never writes, renames, moves, or deletes a Session file. Install and configure each Harness with its own supported settings, then tell the Worker where that Harness already persists Sessions.
 
-**This release only locates the Session and checks that it is readable.** The Worker uses the native Session ID it already observed from the Harness's stdout, matches the verified file name under the configured root, and opens the file once to confirm read access without reading any record. It records only a success or a path-free reason it could not resolve (no observed ID, missing root, no match, more than one match, or unreadable). It never reads, parses, reports, or uploads Session contents, never adds a Session item to Activity, and never changes Task status. Omitting `sessionDir` leaves behavior unchanged, and a missing or unreadable directory never affects execution.
+**This release accepts and validates `sessionDir` and ships a resolver, but no Task runtime path calls it yet.** A Task therefore records no Session location or diagnostic. The resolver matches the native Session ID the Worker observes from stdout against the verified file name under the configured root and opens the file once to confirm read access, without reading any record. It is bounded and never follows a symlink; an incomplete search never claims a unique match. It never reads, parses, reports, or uploads Session contents, never adds a Session item to Activity, and never changes Task status. Omitting `sessionDir` leaves behavior unchanged, and a missing or unreadable directory never affects execution.
 
 For a containerized Worker, mount the same directory the Harness writes. A read-only mount is enough when the Harness writes it independently:
 

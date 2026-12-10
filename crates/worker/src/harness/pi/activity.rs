@@ -49,13 +49,42 @@ pub struct PiParser {
     usage: Usage,
     counted_messages: HashSet<String>,
     last_text: Option<String>,
-    /// The last assistant message's `stopReason` was `error` (a terminal provider failure);
-    /// `agent_settled` alone does not prove success.
-    last_stop_error: bool,
-    /// The last assistant message's `stopReason` was `aborted` (explicit native interruption).
-    last_stop_aborted: bool,
+    /// The current turn's final assistant `stopReason`, classified as terminal evidence.
+    /// Reset when a new turn or agent run starts, so a later turn never inherits it.
+    final_stop: Option<FinalStop>,
     /// A low-level agent run is open (`agent_start` seen, `agent_settled` not yet).
     agent_open: bool,
+}
+
+/// A recognized terminal assistant `stopReason` observed in the current turn.
+///
+/// `agent_settled` only reports how the run ended; it never proves the final turn reached
+/// its own terminal state. Intermediate values (`toolUse`, `pending`) and anything
+/// unrecognized stay inconclusive, so the run reports no outcome instead of completing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FinalStop {
+    Completed,
+    Failed,
+    Interrupted,
+}
+
+impl FinalStop {
+    fn classify(stop_reason: &str) -> Option<Self> {
+        match stop_reason {
+            "stop" => Some(Self::Completed),
+            "error" => Some(Self::Failed),
+            "aborted" => Some(Self::Interrupted),
+            _ => None,
+        }
+    }
+
+    fn outcome(self) -> RunEndOutcome {
+        match self {
+            Self::Completed => RunEndOutcome::Completed,
+            Self::Failed => RunEndOutcome::Failed,
+            Self::Interrupted => RunEndOutcome::Interrupted,
+        }
+    }
 }
 
 impl PiParser {
@@ -72,8 +101,7 @@ impl PiParser {
             usage,
             counted_messages: HashSet::new(),
             last_text: None,
-            last_stop_error: false,
-            last_stop_aborted: false,
+            final_stop: None,
             agent_open: false,
         }
     }
@@ -146,8 +174,7 @@ impl PiParser {
                 // A new run voids the previous run's outcome and terminal evidence; only its
                 // own settlement (or final message) makes the outcome conclusive again.
                 self.agent_open = true;
-                self.last_stop_error = false;
-                self.last_stop_aborted = false;
+                self.final_stop = None;
                 facts.end_outcome = None;
                 out.push(Projected::Item(lifecycle_event(
                     p::LifecycleScope::Agent,
@@ -164,15 +191,16 @@ impl PiParser {
             Some("agent_settled") => {
                 self.agent_open = false;
                 let aborted = obj.get("aborted").and_then(Value::as_bool);
-                // `aborted` is explicit; a settled failed run (`aborted: false`, last assistant
-                // `stopReason: "error"`) is still a failure, never a completion.
-                facts.end_outcome = Some(if aborted == Some(true) || self.last_stop_aborted {
-                    RunEndOutcome::Interrupted
-                } else if self.last_stop_error {
-                    RunEndOutcome::Failed
+                // Only a recognized terminal assistant `stopReason` from this turn, plus this
+                // settlement record, proves how the final turn ended. An explicit `aborted`
+                // (or a native `stopReason: "aborted"`) is an interruption even without other
+                // evidence; otherwise an inconclusive final turn reports absent, never
+                // Completed.
+                facts.end_outcome = if aborted == Some(true) {
+                    Some(RunEndOutcome::Interrupted)
                 } else {
-                    RunEndOutcome::Completed
-                });
+                    self.final_stop.map(FinalStop::outcome)
+                };
                 let mut event =
                     lifecycle_event(p::LifecycleScope::Agent, p::LifecyclePhase::Settled);
                 if let p::ActivityData::Lifecycle(data) = &mut event.data {
@@ -183,7 +211,9 @@ impl PiParser {
             Some("turn_start") => {
                 self.turn_index += 1;
                 self.message = None;
-                // A new turn supersedes any earlier outcome until the run settles again.
+                // A new turn supersedes any earlier outcome and terminal evidence until this
+                // turn's own terminal `stopReason` and the run's settlement arrive.
+                self.final_stop = None;
                 facts.end_outcome = None;
                 out.push(Projected::Item(lifecycle_event(
                     p::LifecycleScope::Turn,

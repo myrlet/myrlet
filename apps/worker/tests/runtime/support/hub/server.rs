@@ -89,6 +89,8 @@ pub enum DeliverableMode {
 pub(super) struct HubState {
     pub(super) reports: UnboundedSender<Report>,
     pub(super) frames: UnboundedSender<Value>,
+    /// Each inbound `task.cancel` frame, announced once it has been written to the socket.
+    pub(super) cancel_sent: UnboundedSender<String>,
     pub(super) outbound: Arc<Mutex<UnboundedReceiver<Value>>>,
     pub(super) authorized: UnboundedSender<bool>,
     /// The one live connection token; a write with any other value is `409 StaleWrite`.
@@ -98,6 +100,10 @@ pub(super) struct HubState {
     pub(super) result_gate_used: Arc<AtomicBool>,
     /// Hold a successful Progress response after its report has been observed.
     pub(super) progress_gate: Option<Arc<tokio::sync::Notify>>,
+    /// Gate only the first Progress request; later reports answer immediately so a fallback
+    /// poll cannot silently take the hold meant for one explicit `progress sync`.
+    pub(super) progress_gate_once: bool,
+    pub(super) progress_gate_used: Arc<AtomicBool>,
     /// Truncate the first claim acknowledgement after committing the Task.
     pub(super) lose_first_claim_reply: Arc<Mutex<bool>>,
     /// Commit the first claim but answer with a different Task ID (a mismatched reply).
@@ -148,6 +154,7 @@ pub struct StubHub {
     pub url: String,
     reports: UnboundedReceiver<Report>,
     frames: UnboundedReceiver<Value>,
+    cancel_sent: UnboundedReceiver<String>,
     outbound: UnboundedSender<Value>,
     authorized: UnboundedReceiver<bool>,
     claim_gate: Option<Arc<tokio::sync::Notify>>,
@@ -222,6 +229,26 @@ impl StubHub {
     /// Push one Hub frame to the Worker.
     pub fn send_frame(&self, frame: Value) {
         self.outbound.send(frame).expect("worker socket closed");
+    }
+
+    /// Wait until a `task.cancel` frame for `task_id` has been written to the Worker's socket.
+    ///
+    /// This proves only that the frame left the Hub; it does **not** prove the Worker entered
+    /// its cancel handler, which runs asynchronously after the socket read. A test can then
+    /// assert that the Worker keeps framing fresh heartbeats while no cancel answer arrives,
+    /// which shows the session stayed alive without claiming handler entry.
+    pub async fn await_cancel_sent(&mut self, task_id: &str) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let sent = tokio::time::timeout(remaining, self.cancel_sent.recv())
+                .await
+                .expect("the cancel frame was never written to the Worker")
+                .expect("cancel channel closed");
+            if sent == task_id {
+                return;
+            }
+        }
     }
 
     /// Next HTTP write the Worker posted.
@@ -320,6 +347,7 @@ pub(super) struct Options {
     pub(super) stale_first_connection: bool,
     pub(super) result_gate: Option<(Arc<tokio::sync::Notify>, StatusCode)>,
     pub(super) progress_gate: Option<Arc<tokio::sync::Notify>>,
+    pub(super) progress_gate_once: bool,
     pub(super) lose_first_claim_reply: bool,
     pub(super) mismatch_first_claim: bool,
     pub(super) oversize_first_claim: bool,
@@ -349,6 +377,7 @@ pub(super) async fn launch(options: Options) -> StubHub {
         .expect("stub-Hub test slot");
     let (reports_tx, reports) = mpsc::unbounded_channel();
     let (frames_tx, frames) = mpsc::unbounded_channel();
+    let (cancel_tx, cancel_sent) = mpsc::unbounded_channel();
     let (outbound_tx, outbound) = mpsc::unbounded_channel();
     let (authorized_tx, authorized) = mpsc::unbounded_channel();
     let claim_held = Arc::new(AtomicBool::new(options.claim_gate.is_some()));
@@ -359,12 +388,15 @@ pub(super) async fn launch(options: Options) -> StubHub {
     let state = HubState {
         reports: reports_tx,
         frames: frames_tx,
+        cancel_sent: cancel_tx,
         outbound: Arc::new(Mutex::new(outbound)),
         authorized: authorized_tx,
         current_connection: Arc::clone(&current_connection),
         result_gate: options.result_gate,
         result_gate_used: Arc::new(AtomicBool::new(false)),
         progress_gate: options.progress_gate,
+        progress_gate_once: options.progress_gate_once,
+        progress_gate_used: Arc::new(AtomicBool::new(false)),
         lose_first_claim_reply: Arc::new(Mutex::new(options.lose_first_claim_reply)),
         mismatch_first_claim: Arc::new(AtomicBool::new(options.mismatch_first_claim)),
         oversize_first_claim: Arc::new(AtomicBool::new(options.oversize_first_claim)),
@@ -440,6 +472,7 @@ pub(super) async fn launch(options: Options) -> StubHub {
         url: format!("http://{address}"),
         reports,
         frames,
+        cancel_sent,
         outbound: outbound_tx,
         authorized,
         claim_gate: options.claim_gate,

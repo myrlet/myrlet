@@ -37,12 +37,18 @@ function Harness({
   settings = { requireWorkerApproval: false },
   settingsError = null,
   adminAuthorization = "confirmed",
+  logoutError = null,
+  logoutPending = false,
+  logout = () => undefined,
 }: {
   readonly calls: (string | null)[];
   readonly tasks?: readonly SnapshotTaskSummary[];
   readonly settings?: { requireWorkerApproval: boolean } | null;
   readonly settingsError?: string | null;
   readonly adminAuthorization?: "unknown" | "confirmed" | "denied";
+  readonly logoutError?: string | null;
+  readonly logoutPending?: boolean;
+  readonly logout?: () => void;
 }) {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const selectTask = useCallback(
@@ -71,6 +77,10 @@ function Harness({
     clearDetailError: () => undefined,
     refresh: async () => undefined,
     disconnect: () => undefined,
+    logout,
+    logoutError,
+    logoutPending,
+    clearLogoutError: () => undefined,
     enrollmentCode: null,
     issuingCode: false,
     createEnrollmentCode: async () => undefined,
@@ -307,5 +317,41 @@ describe("AuthenticatedWorkspace Worker administration", () => {
     );
     panel = document.querySelector(".workers-panel") as HTMLElement;
     expect(await within(panel).findByRole("button", { name: /Pair worker/i })).toBeTruthy();
+  });
+});
+
+describe("AuthenticatedWorkspace sign-out guard", () => {
+  it("disables the retry while a sign-out request is pending", () => {
+    render(
+      <Harness
+        calls={[]}
+        logoutError="Sign-out failed (HTTP 503). Retry to end the session."
+        logoutPending
+      />,
+    );
+
+    const retry = screen.getByRole("button", { name: "Retry sign-out" });
+    expect(retry.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("re-enables the retry once the request settles", () => {
+    render(
+      <Harness
+        calls={[]}
+        logoutError="Sign-out failed (HTTP 503). Retry to end the session."
+        logoutPending={false}
+      />,
+    );
+
+    const retry = screen.getByRole("button", { name: "Retry sign-out" });
+    expect(retry.hasAttribute("disabled")).toBe(false);
+  });
+
+  it("disables the settings-menu Disconnect action while a sign-out is pending", () => {
+    render(<Harness calls={[]} logoutPending />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings and theme" }));
+    const disconnect = screen.getByRole("menuitem", { name: /Disconnect/ });
+    expect(disconnect.hasAttribute("disabled")).toBe(true);
   });
 });

@@ -12,9 +12,10 @@
 //!                                                           `- pi
 //! ```
 //!
-//! Adding a Harness means adding one module here that constructs a [`Harness`] with its
-//! launch arguments, codec, Activity parser, and Session-file layout. No other Worker
-//! component dispatches on a Harness kind.
+//! Adding a Harness means adding one module here that constructs a [`Harness`], plus a
+//! variant in each small closed dispatch enum it plugs into ([`codec::Codec`],
+//! [`crate::activity::Inner`], and [`Layout`]). Shared execution and reporting code does not
+//! change, and no provider branches spread into unrelated Worker components.
 
 use protocol::ExecutorKind;
 
@@ -88,8 +89,8 @@ pub struct Harness {
     pub profile: state::Profile,
     /// Native stream codec and Activity parser constructors.
     pub events: Events,
-    /// Native Session storage layout for optional path resolution.
-    pub sessions: Sessions,
+    /// Native Session file layout for optional, read-only path resolution.
+    pub session_layout: Layout,
 }
 
 /// Launch arguments for one Harness.
@@ -129,13 +130,6 @@ pub struct Events {
     pub codec: fn() -> codec::Codec,
     /// A parser seeded with a running usage total, so a resumed Task adds to it.
     pub parser: fn(Usage) -> Inner,
-}
-
-/// Native Session storage layout, used only for optional, read-only path resolution.
-#[derive(Debug, Clone, Copy)]
-pub struct Sessions {
-    /// The directory and filename convention this Harness uses.
-    pub layout: Layout,
 }
 
 /// How a Harness derives its on-disk Session file from its working directory.
@@ -243,15 +237,15 @@ mod tests {
     #[test]
     fn every_kind_names_a_session_layout() {
         assert!(matches!(
-            HarnessKind::Claude.harness().sessions.layout,
+            HarnessKind::Claude.harness().session_layout,
             Layout::Claude
         ));
         assert!(matches!(
-            HarnessKind::Codex.harness().sessions.layout,
+            HarnessKind::Codex.harness().session_layout,
             Layout::Codex
         ));
         assert!(matches!(
-            HarnessKind::Pi.harness().sessions.layout,
+            HarnessKind::Pi.harness().session_layout,
             Layout::Pi
         ));
     }
