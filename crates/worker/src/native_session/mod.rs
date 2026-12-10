@@ -75,8 +75,6 @@ pub enum ResolveError {
 pub enum SessionIoError {
     /// The Worker's OS user lacks permission.
     PermissionDenied,
-    /// The entry is a symlink, directory, or other non-regular file.
-    NotARegularFile,
     /// Any other I/O failure while opening.
     Other,
 }
@@ -86,7 +84,6 @@ impl SessionIoError {
     pub(super) fn from_io(error: &std::io::Error) -> Self {
         match error.kind() {
             std::io::ErrorKind::PermissionDenied => Self::PermissionDenied,
-            std::io::ErrorKind::InvalidInput => Self::NotARegularFile,
             _ => Self::Other,
         }
     }
