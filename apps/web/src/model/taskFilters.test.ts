@@ -112,7 +112,7 @@ describe("task filters", () => {
     expect(matchesTaskFilters(TASKS[3], ALL)).toBe(true);
   });
 
-  it("hides archived tasks only when showArchived is explicitly false", () => {
+  it("separates Active, Recent (unarchived), and All (including archived) perspectives", () => {
     const archived = makeSnapshot("arch-1", {
       status: "finished",
       archivedAtMs: 1_764_087_300_000,
@@ -121,9 +121,22 @@ describe("task filters", () => {
       status: "finished",
       archivedAtMs: null,
     });
-    expect(matchesTaskFilters(archived, { perspective: "all", statuses: EMPTY_STATUSES, showArchived: false })).toBe(false);
-    expect(matchesTaskFilters(recentFinished, { perspective: "all", statuses: EMPTY_STATUSES, showArchived: false })).toBe(true);
-    expect(matchesTaskFilters(archived, { perspective: "all", statuses: EMPTY_STATUSES, showArchived: true })).toBe(true);
+    const active = makeSnapshot("run-1", {
+      status: "dispatched",
+      archivedAtMs: null,
+    });
+
+    expect(matchesTaskFilters(archived, ACTIVE)).toBe(false);
+    expect(matchesTaskFilters(recentFinished, ACTIVE)).toBe(false);
+    expect(matchesTaskFilters(active, ACTIVE)).toBe(true);
+
+    const RECENT = { perspective: "recent" as const, statuses: EMPTY_STATUSES };
+    expect(matchesTaskFilters(archived, RECENT)).toBe(false);
+    expect(matchesTaskFilters(recentFinished, RECENT)).toBe(true);
+    expect(matchesTaskFilters(active, RECENT)).toBe(true);
+
     expect(matchesTaskFilters(archived, ALL)).toBe(true);
+    expect(matchesTaskFilters(recentFinished, ALL)).toBe(true);
+    expect(matchesTaskFilters(active, ALL)).toBe(true);
   });
 });

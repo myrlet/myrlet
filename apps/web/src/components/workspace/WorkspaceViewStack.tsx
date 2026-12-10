@@ -123,7 +123,7 @@ export function WorkspaceViewStack({
               }}
               onClearSelection={nav.clearSelection}
               onClearFilter={model.clearFilter}
-              onShowAll={perspective === "active" ? () => model.setPerspective("all") : undefined}
+              onShowAll={perspective !== "all" ? () => model.setPerspective("all") : undefined}
               onBoardMetaChange={setAtlasMeta}
               flyToTaskId={nav.flyToTaskId}
               onFlightHandled={() => nav.setFlyToTaskId(null)}

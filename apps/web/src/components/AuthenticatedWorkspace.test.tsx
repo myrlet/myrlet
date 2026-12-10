@@ -105,7 +105,7 @@ function Harness({
 }
 
 describe("AuthenticatedWorkspace navigation defaults", () => {
-  it("opens on Canvas with List panel closed and All leading the perspective toggle", () => {
+  it("opens on Canvas with List panel closed and Recent selected in the Active/Recent/All perspective toggle", () => {
     render(<Harness calls={[]} />);
 
     const listGroup = screen.getByRole("group", { name: "Task list panel" });
@@ -114,10 +114,12 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
 
     const perspectiveSwitch = screen.getByRole("group", { name: "Task perspective" });
     const perspectiveButtons = within(perspectiveSwitch).getAllByRole("button");
-    expect(perspectiveButtons[0]?.textContent).toBe("All");
-    expect(perspectiveButtons[1]?.textContent).toContain("Active");
-    expect(perspectiveButtons[0]?.getAttribute("aria-pressed")).toBe("true");
-    expect(perspectiveButtons[1]?.getAttribute("aria-pressed")).toBe("false");
+    expect(perspectiveButtons[0]?.textContent).toContain("Active");
+    expect(perspectiveButtons[1]?.textContent).toBe("Recent");
+    expect(perspectiveButtons[2]?.textContent).toBe("All");
+    expect(perspectiveButtons[0]?.getAttribute("aria-pressed")).toBe("false");
+    expect(perspectiveButtons[1]?.getAttribute("aria-pressed")).toBe("true");
+    expect(perspectiveButtons[2]?.getAttribute("aria-pressed")).toBe("false");
 
     expect(document.querySelector(".view-body")?.getAttribute("data-view")).toBe("board");
   });

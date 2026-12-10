@@ -1133,21 +1133,6 @@
   outline: none;
 }
 
-.archived-toggle-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--bg-well);
-}
-
-.archived-toggle-btn[data-active="true"] {
-  border-color: var(--border-strong);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-}
-
 .list-panel-archived-tag {
   flex: none;
   padding: 1px 6px;

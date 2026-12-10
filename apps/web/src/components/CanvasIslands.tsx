@@ -11,7 +11,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import {
-  Archive,
   Cpu,
   KeyRound,
   Keyboard,
@@ -99,9 +98,7 @@ export interface CenterIslandProps {
   readonly statusCounts: Readonly<Record<TaskStatus, number>>;
   readonly onToggleStatus: (status: TaskStatus) => void;
   readonly onClearStatuses: () => void;
-  readonly showArchived?: boolean;
   readonly archivedCount?: number;
-  readonly onToggleShowArchived?: () => void;
   readonly workerToken: string | null;
   readonly onClearWorker: () => void;
   readonly isolated: boolean;
@@ -117,9 +114,7 @@ export function CenterIsland(props: CenterIslandProps) {
     statusCounts,
     onToggleStatus,
     onClearStatuses,
-    showArchived = false,
     archivedCount = 0,
-    onToggleShowArchived,
     workerToken,
     onClearWorker,
     isolated,
@@ -132,16 +127,6 @@ export function CenterIsland(props: CenterIslandProps) {
         <button
           type="button"
           className="perspective-btn"
-          data-active={perspective === "all"}
-          aria-pressed={perspective === "all"}
-          onClick={() => onSelectPerspective("all")}
-          title="Every loaded Task"
-        >
-          <span>All</span>
-        </button>
-        <button
-          type="button"
-          className="perspective-btn"
           data-active={perspective === "active"}
           aria-pressed={perspective === "active"}
           onClick={() => onSelectPerspective("active")}
@@ -149,6 +134,30 @@ export function CenterIsland(props: CenterIslandProps) {
         >
           <span>Active</span>
           <span className="tabular">{formatCount(activeCount)}</span>
+        </button>
+        <button
+          type="button"
+          className="perspective-btn"
+          data-active={perspective === "recent"}
+          aria-pressed={perspective === "recent"}
+          onClick={() => onSelectPerspective("recent")}
+          title="Active and unarchived Tasks (excluding Tasks archived >24h ago)"
+        >
+          <span>Recent</span>
+        </button>
+        <button
+          type="button"
+          className="perspective-btn"
+          data-active={perspective === "all"}
+          aria-pressed={perspective === "all"}
+          onClick={() => onSelectPerspective("all")}
+          title={
+            archivedCount > 0
+              ? `Every loaded Task, including ${formatCount(archivedCount)} archived`
+              : "Every loaded Task"
+          }
+        >
+          <span>All</span>
         </button>
       </div>
 
@@ -158,25 +167,6 @@ export function CenterIsland(props: CenterIslandProps) {
         onToggle={onToggleStatus}
         onClear={onClearStatuses}
       />
-
-      {perspective === "all" && archivedCount > 0 && onToggleShowArchived ? (
-        <button
-          type="button"
-          className="perspective-btn archived-toggle-btn"
-          data-active={showArchived}
-          aria-pressed={showArchived}
-          onClick={onToggleShowArchived}
-          title={
-            showArchived
-              ? `Hide ${formatCount(archivedCount)} archived Tasks`
-              : `Show ${formatCount(archivedCount)} archived Tasks (terminal >24h; Hub retains full history)`
-          }
-        >
-          <Archive size={12} strokeWidth={1.75} aria-hidden="true" />
-          <span>Archived</span>
-          <span className="tabular">{formatCount(archivedCount)}</span>
-        </button>
-      ) : null}
 
       {statuses.size === 0 && workerToken === null && !isolated ? null : (
         <div className="island-tokens">

@@ -5,10 +5,12 @@
  * Pure functions only. The Hub stays the single source of Task facts; this
  * module decides which of those facts a view shows, never what they mean.
  *
- * Two honest perspectives:
- * - `all` is the default: every loaded Task, including terminal history.
+ * Three honest perspectives:
  * - `active` narrows to the three states where work is still moving or waiting
  *   (`held`, `queued`, `dispatched`).
+ * - `recent` (default) shows every unarchived Task (active, draft, and terminal
+ *   Tasks not yet stamped Archived).
+ * - `all` shows every loaded Task, including archived history.
  * The status set narrows within the perspective; an empty set means "no status
  * narrowing", never "nothing".
  */
@@ -20,7 +22,7 @@ import type { TaskTreeSource } from "./taskIndex";
 /** States where a Task is still moving or waiting. Terminal states stay out. */
 export const ACTIVE_STATUSES: readonly TaskStatus[] = ["held", "queued", "dispatched"];
 
-export type TaskPerspective = "active" | "all";
+export type TaskPerspective = "active" | "recent" | "all";
 
 export type TaskSortKey = "status" | "progress" | "updated";
 
@@ -45,12 +47,6 @@ export interface TaskFilterSelection {
   readonly perspective: TaskPerspective;
   /** Narrowing within the perspective; empty means all states. */
   readonly statuses: ReadonlySet<TaskStatus>;
-  /**
-   * Whether terminal Tasks stamped with `archivedAtMs` are included.
-   * Defaults to `true` when omitted so callers that do not pass it keep
-   * existing behavior.
-   */
-  readonly showArchived?: boolean;
 }
 
 /** Whether the Hub has stamped this Task Archived (`archivedAtMs` present). */
@@ -80,12 +76,18 @@ export function toggleStatus(
   return toggleIn(current, status);
 }
 
-/** Whether a perspective contains a status at all. */
+/** Whether a perspective contains a Task (status + archive lifecycle). */
 function perspectiveIncludes(
   perspective: TaskPerspective,
-  status: TaskStatus,
+  task: Pick<SnapshotTaskSummary, "status" | "archivedAtMs">,
 ): boolean {
-  return perspective === "all" || ACTIVE_STATUSES.includes(status);
+  if (perspective === "active") {
+    return ACTIVE_STATUSES.includes(task.status);
+  }
+  if (perspective === "recent") {
+    return !isTaskArchived(task);
+  }
+  return true;
 }
 
 /**
@@ -97,10 +99,7 @@ export function matchesTaskFilters(
   task: SnapshotTaskSummary,
   selection: TaskFilterSelection,
 ): boolean {
-  if (selection.showArchived === false && isTaskArchived(task)) {
-    return false;
-  }
-  if (!perspectiveIncludes(selection.perspective, task.status)) {
+  if (!perspectiveIncludes(selection.perspective, task)) {
     return false;
   }
   if (selection.statuses.size > 0 && !selection.statuses.has(task.status)) {
