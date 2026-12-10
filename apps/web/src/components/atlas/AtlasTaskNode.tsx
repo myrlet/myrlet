@@ -11,11 +11,10 @@
  *   dashed draft mark and a "Not released" footer — never the Held lock.
  * - `held` (standard 136px): fully transparent blueprint (`bg-transparent`)
  *   showing the canvas dot grid + 1.5px crisp dashed border + lock badge.
- * - `finished` (compact 66px): half-height quiet archive capsule, green circular
- *   check badge, single-line title + `Finished · <worker> · <elapsed>`.
- * - `cancelled` (compact 66px): half-height card, subtle 45° diagonal hatch
- *   stripes (no bright red), neutral `⊘` icon, strikethrough title +
- *   `Cancelled · <worker> · <elapsed>`.
+ * - `finished` (compact 66px): half-height quiet archive capsule, neutral check
+ *   badge, single-line title + compact metadata tokens.
+ * - `cancelled` (compact 66px): half-height slate card, muted `⊘` glyph in the
+ *   cancelled red, strikethrough title + compact metadata tokens.
  *
  * Snapshot-only: selecting a card never swaps in Detail content or changes its
  * footprint.
@@ -28,7 +27,7 @@ import {
   Lock,
   RotateCcw,
 } from "lucide-react";
-import { memo, useEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useRef, useState } from "react";
 
 import { TaskStatusIcon } from "../StatusBadge";
 
@@ -69,6 +68,8 @@ interface AtlasTaskNodeProps {
   readonly density: AtlasDensity;
   readonly worker: WorkerRecord | undefined;
   readonly taskContext: TaskWorkContext | null;
+  /** False while every Task belongs to one Space, so cards omit the token. */
+  readonly showSpace?: boolean;
   readonly onHover: (taskId: string | null) => void;
   readonly onSelect: (taskId: string) => void;
 }
@@ -80,6 +81,8 @@ interface SignalFact {
   readonly ariaText: string;
   readonly tone: SignalTone;
   readonly summary: ProgressSummary | null;
+  /** The same facts split into compact metadata tokens (at most 3 render). */
+  readonly tokens: readonly string[];
 }
 
 function recordedElapsed(task: SnapshotTaskSummary): string | null {
@@ -100,22 +103,28 @@ function cancelAnswer(cancelState: CancelState | null): string {
 }
 
 function signalFact(task: SnapshotTaskSummary): SignalFact {
+  const single = (text: string, tone: SignalTone): SignalFact => ({
+    text,
+    ariaText: text,
+    tone,
+    summary: null,
+    tokens: [text],
+  });
   switch (task.status) {
     case "draft": {
-      const text = "Draft · not released for execution";
-      return { text, ariaText: text, tone: "draft", summary: null };
+      return single("Draft · not released for execution", "draft");
     }
     case "held": {
       const blockedCount = task.blockedBy.length;
-      const text =
+      return single(
         blockedCount === 0
           ? "Waiting on prerequisites"
-          : `Waiting on ${formatCount(blockedCount)} prerequisite ${blockedCount === 1 ? "Task" : "Tasks"}`;
-      return { text, ariaText: text, tone: "held", summary: null };
+          : `Waiting on ${formatCount(blockedCount)} prerequisite ${blockedCount === 1 ? "Task" : "Tasks"}`,
+        "held",
+      );
     }
     case "queued": {
-      const text = "Waiting for a Worker to claim";
-      return { text, ariaText: text, tone: "queued", summary: null };
+      return single("Waiting for a Worker to claim", "queued");
     }
     case "dispatched": {
       const summary = task.progressSummary;
@@ -125,6 +134,7 @@ function signalFact(task: SnapshotTaskSummary): SignalFact {
           ariaText: "Claimed, no progress reported",
           tone: "missing",
           summary: null,
+          tokens: ["Claimed", "no progress reported"],
         };
       }
       const text = `${formatProgressCounts(summary)} steps`;
@@ -133,6 +143,7 @@ function signalFact(task: SnapshotTaskSummary): SignalFact {
         ariaText: `Reported progress ${text}`,
         tone: "progress",
         summary,
+        tokens: [text],
       };
     }
     case "finished": {
@@ -142,9 +153,15 @@ function signalFact(task: SnapshotTaskSummary): SignalFact {
         summary !== null && summary.totalSteps > 0
           ? `${formatProgressCounts(summary)} steps`
           : null;
-      const parts = [stepsText, elapsed ? `${elapsed}` : null].filter(Boolean);
-      const text = parts.length > 0 ? parts.join(" · ") : "End time not recorded";
-      return { text, ariaText: text, tone: "finished", summary: null };
+      const tokens = [stepsText, elapsed].filter((part): part is string => Boolean(part));
+      const text = tokens.length > 0 ? tokens.join(" · ") : "End time not recorded";
+      return {
+        text,
+        ariaText: text,
+        tone: "finished",
+        summary: null,
+        tokens: tokens.length > 0 ? tokens : ["End time not recorded"],
+      };
     }
     case "cancelled": {
       /* Only a recorded end stamp states a duration. `updatedAtMs` keeps moving
@@ -156,16 +173,38 @@ function signalFact(task: SnapshotTaskSummary): SignalFact {
         task.cancelState === "uncertain" ||
         task.cancelState === "failed" ||
         task.cancelState === "unsupported";
-      const parts = [noteworthy ? answer : null, elapsed].filter(Boolean);
-      const text = parts.join(" · ");
+      const tokens = [noteworthy && task.cancelState !== "uncertain" ? answer : null, elapsed].filter(
+        (part): part is string => Boolean(part),
+      );
+      const text = tokens.join(" · ");
       return {
         text,
         ariaText: elapsed ? `${answer} · ${elapsed}` : answer,
         tone: "cancel",
         summary: null,
+        tokens,
       };
     }
   }
+}
+
+/**
+ * Up to three card metadata facts. Signal tokens (steps, duration, uncertain
+ * cancellation) win so they are never squeezed out; the Worker and Space tokens
+ * follow when there is room.
+ */
+function compactMetaTokens(
+  signal: SignalFact,
+  workerName: string | null,
+  spaceId: string,
+  showSpace: boolean,
+): readonly string[] {
+  const context = [showSpace ? spaceId : null, workerName].filter(
+    (token): token is string => token !== null && token !== "" && !signal.tokens.includes(token),
+  );
+  const available = Math.max(0, 3 - signal.tokens.length);
+  const secondary = available > 0 ? [...new Set(context)].slice(-available) : [];
+  return [...secondary, ...signal.tokens];
 }
 
 /**
@@ -242,7 +281,7 @@ function RunningProgressBar({
 function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const {
     task, x, y, cardWidth, cardHeight: cardHeightProp, selected, hovered, dragging, dimmed, filteredOut = false, density, worker,
-    taskContext, onHover, onSelect,
+    taskContext, showSpace = true, onHover, onSelect,
   } = props;
 
   const online = isWorkerOnline(worker);
@@ -286,6 +325,15 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const dependencyCount = task.dependencies.length;
   const isRetry = task.sourceTaskId !== null;
   const signal = signalFact(task);
+  /* At most two relationship tokens accompany the status pill, so the header
+     stays a scan line instead of a fact dump. */
+  const relationTokens = [
+    descendantCount > 0 ? "descendants" : null,
+    dependencyCount > 0 && taskContext?.kind !== "blocked" ? "dependencies" : null,
+    isRetry ? "retry" : null,
+  ]
+    .filter((token): token is string => token !== null)
+    .slice(0, 2);
 
   const workerOfflineDispatched =
     task.status === "dispatched" &&
@@ -386,12 +434,9 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
     const statusWord = isFinished ? "Finished" : "Cancelled";
     const isArchived = task.archivedAtMs != null && Number.isFinite(task.archivedAtMs);
     const hasException = task.status === "cancelled" && task.cancelState === "uncertain";
-    const subtitleParts = [
-      task.spaceId || null,
-      workerName || null,
-      isArchived ? "Archived" : null,
-      signal.text,
-    ].filter((part): part is string => Boolean(part));
+    /* Archived history stays quiet: the dashed data flag and tooltip carry the
+       fact instead of a fourth metadata token. */
+    const metaTokens = compactMetaTokens(signal, workerName, task.spaceId, showSpace);
     /* Never render a green completion bar on cancelled Tasks (truthful by design). */
     const hasMicroSteps =
       isFinished && task.progressSummary !== null && task.progressSummary.totalSteps > 0;
@@ -417,9 +462,9 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
         <div className="atlas-archive-body">
           <div className="atlas-archive-top">
             <div className="atlas-node-title" title={title}>{title}</div>
-            {hasException ? (
-              <span className="atlas-macro-flag" aria-hidden="true">
-                Uncertain
+            {!isFinished ? (
+              <span className="atlas-cancel-label" title={signal.ariaText}>
+                {hasException ? "Uncertain" : "Cancelled"}
               </span>
             ) : null}
             {descendantCount > 0 ? (
@@ -433,12 +478,15 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
             ) : null}
           </div>
           <div className="atlas-archive-meta">
-            <span className="atlas-node-signal-text tabular" title={signal.ariaText}>
-              {subtitleParts.map((part, idx) => (
-                <span key={`${idx}-${part}`} className="atlas-meta-token">
-                  {idx > 0 ? " · " : ""}
-                  {part}
-                </span>
+            <span
+              className="atlas-node-signal-text tabular"
+              title={[signal.ariaText, isArchived ? "Archived" : null].filter(Boolean).join(" · ")}
+            >
+              {metaTokens.map((token, idx) => (
+                <Fragment key={`${idx}-${token}`}>
+                  {idx > 0 ? " " : null}
+                  <span className="atlas-meta-token" data-context={!signal.tokens.includes(token) || undefined} title={token}>{token}</span>
+                </Fragment>
               ))}
             </span>
           </div>
@@ -527,7 +575,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
         ) : null}
 
         <span className="atlas-node-relations">
-          {descendantCount === 0 ? null : (
+          {!relationTokens.includes("descendants") ? null : (
             <span
               className="atlas-node-descendants"
               data-active={descendantActive > 0 ? "true" : undefined}
@@ -541,7 +589,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
               </span>
             </span>
           )}
-          {dependencyCount === 0 || taskContext?.kind === "blocked" ? null : (
+          {!relationTokens.includes("dependencies") ? null : (
             <span
               className="atlas-node-deps"
               title={`${formatCount(dependencyCount)} sibling ${
@@ -552,7 +600,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
               <span className="tabular">{formatCount(dependencyCount)}</span>
             </span>
           )}
-          {isRetry ? (
+          {!relationTokens.includes("retry") ? null : (
             <span
               className="atlas-node-retry"
               title={`Retried from ${shortId(task.sourceTaskId!)}`}
@@ -560,7 +608,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
               <RotateCcw size={10} strokeWidth={2} aria-hidden="true" />
               <span>retry</span>
             </span>
-          ) : null}
+          )}
           <span
             className="atlas-status-pill"
             data-status={task.status}
@@ -580,10 +628,10 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
           Blocked: {task.blockedBy.slice(0, 2).map((d) => shortId(d.taskId)).join(", ")}
           {task.blockedBy.length > 2 ? ` +${task.blockedBy.length - 2}` : ""}
         </div>
-      ) : task.spaceId || task.activityCount > 0 ? (
+      ) : (showSpace && task.spaceId) || task.activityCount > 0 ? (
         <div className="atlas-micro-detail tabular">
           {[
-            task.spaceId || null,
+            showSpace ? task.spaceId || null : null,
             task.activityCount > 0 ? `${formatCount(task.activityCount)} events` : null,
           ]
             .filter(Boolean)

@@ -74,12 +74,12 @@ function renderCard(task: SnapshotTaskSummary): HTMLElement {
 afterEach(cleanup);
 
 describe("cancellation answer stays visible", () => {
-  it("names an uncertain cancellation on the Board card signal line", () => {
+  it("names an uncertain cancellation on the Board card pill", () => {
     const node = renderCard(
       summary({ id: "a1", title: "Cancelled", cancelState: "uncertain" }),
     );
-    const signal = node.querySelector(".atlas-node-signal-text")?.textContent ?? "";
-    expect(signal).toContain("Cancel uncertain");
+    const signal = node.querySelector(".atlas-cancel-label")?.textContent ?? "";
+    expect(signal).toBe("Uncertain");
     expect(node.getAttribute("aria-label")).toContain("Cancel uncertain");
   });
 

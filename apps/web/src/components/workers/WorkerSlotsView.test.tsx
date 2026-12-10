@@ -7,7 +7,7 @@ import { WorkerSlotsView } from "./WorkerSlotsView";
 afterEach(cleanup);
 
 describe("WorkerSlotsView", () => {
-  it("renders read-only Staging rail, Worker lanes with labeled Host/Backend/Model, and non-draggable cards", () => {
+  it("renders the Staging rail, compact Worker identity, capacity, slot segments, and non-draggable cards", () => {
     const onSelectTask = vi.fn();
     const onSelectWorker = vi.fn();
     const worker = makeWorker("w_mac", {
@@ -31,10 +31,11 @@ describe("WorkerSlotsView", () => {
       status: "held",
       blockedBy: [{ taskId: "t_disp", status: "dispatched" }],
     });
+    const queued = makeSnapshot("t_queue", { title: "Wait for a slot", status: "queued" });
 
     const { container } = render(
       <WorkerSlotsView
-        tasks={[dispatched, held]}
+        tasks={[dispatched, held, queued]}
         workers={[worker]}
         selectedTaskId={null}
         selectedWorkerId={null}
@@ -45,14 +46,29 @@ describe("WorkerSlotsView", () => {
 
     expect(screen.getByText("Publish artifacts")).toBeTruthy();
     expect(screen.getByText("Run integration suite")).toBeTruthy();
-    expect(screen.getByText("Slot 2 · Idle")).toBeTruthy();
     expect(screen.getByText("Host")).toBeTruthy();
     expect(screen.getByText("Backend")).toBeTruthy();
     expect(screen.getByText("Model")).toBeTruthy();
+    expect(screen.getByText("1/2 running")).toBeTruthy();
+    expect(screen.getByText("1 free")).toBeTruthy();
 
-    // Strictly non-draggable invariant
+    // Only dispatched Tasks become lane cards; held/queued stay in Staging.
+    const laneCards = container.querySelectorAll<HTMLElement>(".slot-task-card-live");
+    expect(laneCards.length).toBe(1);
+    expect(laneCards[0]?.dataset.taskId).toBe("t_disp");
+    expect(screen.queryByText("Slot 2 · Idle")).toBeNull();
+
+    // One small segment per Slot, filled only for the occupied Slot.
+    const segments = container.querySelectorAll<HTMLElement>(".worker-slot-segment");
+    expect(segments.length).toBe(2);
+    expect(Array.from(segments).map((segment) => segment.dataset.state)).toEqual([
+      "busy",
+      "free",
+    ]);
+
+    // Strictly non-draggable invariant.
     const cards = container.querySelectorAll<HTMLElement>("[data-task-id]");
-    expect(cards.length).toBe(2);
+    expect(cards.length).toBe(3);
     for (const card of cards) {
       expect(card.getAttribute("draggable")).toBeNull();
     }
@@ -62,5 +78,38 @@ describe("WorkerSlotsView", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Inspect Worker mac-studio/i }));
     expect(onSelectWorker).toHaveBeenCalledWith("w_mac");
+  });
+
+  it("collapses empty Staging to a top strip and states zero running as one quiet line", () => {
+    const worker = makeWorker("w_idle", {
+      name: "idle-box",
+      online: true,
+      activeTasks: 0,
+      inventory: { slots: 3, capabilities: [], executors: [{ kind: "pi", models: [] }] },
+    });
+
+    const { container } = render(
+      <WorkerSlotsView
+        tasks={[]}
+        workers={[worker]}
+        selectedTaskId={null}
+        selectedWorkerId={null}
+        onSelectTask={() => undefined}
+        onSelectWorker={() => undefined}
+        onPairWorker={() => undefined}
+      />,
+    );
+
+    const view = container.querySelector<HTMLElement>(".worker-slots-view");
+    expect(view?.dataset.stagingEmpty).toBe("true");
+    expect(screen.getByText("0 held · 0 queued")).toBeTruthy();
+    expect(screen.getByText("All 3 slots idle")).toBeTruthy();
+    expect(container.querySelectorAll(".slot-task-card-live").length).toBe(0);
+
+    const segments = container.querySelectorAll<HTMLElement>(".worker-slot-segment");
+    expect(segments.length).toBe(3);
+    for (const segment of segments) {
+      expect(segment.dataset.state).toBe("free");
+    }
   });
 });

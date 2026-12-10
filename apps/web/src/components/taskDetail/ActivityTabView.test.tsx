@@ -153,14 +153,55 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     // Tools is the shared command/fileRead/fileChange/toolCall bucket.
     fireEvent.click(filters.getByRole("button", { name: "Tools" }));
     expect(shownSeqs()).toEqual(["1", "5", "6", "7"]);
+    // The count is the actual filtered rows over the full captured total.
+    expect(container.querySelector(".activity-count")?.textContent).toBe(
+      `4/${allKinds.length}`,
+    );
 
-    // Messages keeps only actual message content.
-    fireEvent.click(filters.getByRole("button", { name: "Messages" }));
+    // Msgs keeps only actual message content.
+    fireEvent.click(filters.getByRole("button", { name: "Msgs" }));
     expect(shownSeqs()).toEqual(["0"]);
 
-    // Notifications keeps only standalone notices.
-    fireEvent.click(filters.getByRole("button", { name: "Notifications" }));
-    expect(shownSeqs()).toEqual(["3"]);
+    // The compact toolbar exposes exactly All / Errors / Tools / Msgs.
+    const filterNames = within(screen.getByRole("group", { name: "Filter Activity" }))
+      .getAllByRole("button")
+      .map((button) => button.textContent?.replace(/\d+/g, "").trim());
+    expect(filterNames).toEqual(["All", "Errors", "Tools", "Msgs"]);
+    expect(filters.queryByRole("button", { name: "Notifications" })).toBeNull();
+  });
+
+  it("opens the full-width search field from the compact search icon", () => {
+    const task = makeTaskRecord("task-search-open", {
+      status: "finished",
+      activityCount: allKinds.length,
+    });
+    const { container } = render(
+      <ActivityTabView
+        task={task}
+        activity={makeActivityState(allKinds)}
+        onCopyText={vi.fn()}
+        hideTelemetry
+      />,
+    );
+
+    expect(screen.queryByRole("searchbox", { name: "Search Activity" })).toBeNull();
+    const trigger = screen.getByRole("button", { name: "Search Activity" });
+    fireEvent.click(trigger);
+    const search = screen.getByRole("searchbox", { name: "Search Activity" });
+    expect(document.activeElement).toBe(search);
+    expect(search.closest(".activity-search-full")).not.toBeNull();
+
+    fireEvent.change(search, { target: { value: "cargo" } });
+    expect(
+      Array.from(
+        container.querySelectorAll("li.activity-row"),
+        (element) => element.getAttribute("data-seq") ?? "",
+      ),
+    ).toEqual(["1"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Close search" }));
+    expect(screen.queryByRole("searchbox", { name: "Search Activity" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Search Activity" })).toBeTruthy();
   });
 
   it("searches typed fields such as command text, file paths, and background task names", () => {
@@ -176,6 +217,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
         hideTelemetry
       />,
     );
+    fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
     const search = screen.getByRole("searchbox", { name: "Search Activity" });
     const shownSeqs = (): string[] =>
       Array.from(
@@ -185,6 +227,9 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
 
     fireEvent.change(search, { target: { value: "cargo" } });
     expect(shownSeqs()).toEqual(["1"]);
+    expect(container.querySelector(".activity-count")?.textContent).toBe(
+      `1/${allKinds.length}`,
+    );
 
     fireEvent.change(search, { target: { value: "src/config.rs" } });
     expect(shownSeqs()).toEqual(["6"]);
@@ -250,7 +295,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     const topLevel = container.querySelectorAll(".activity-list > li");
     expect(topLevel).toHaveLength(2);
     expect(container.querySelector(".activity-reasoning-group")?.textContent).toContain(
-      "2 steps · no text or summaries",
+      "2 empty reasoning steps",
     );
     expect(
       Array.from(container.querySelectorAll<HTMLElement>("li[data-seq]"), (element) =>
@@ -266,6 +311,74 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     expect(row?.textContent).toContain(
       "No reasoning text or provider display summary was supplied",
     );
+  });
+
+  it("preserves nonempty reasoning rows and full chronology between empty groups", () => {
+    const items: ActivityItem[] = [
+      { seq: 0, kind: "reasoning", data: { status: "completed" } },
+      { seq: 1, kind: "reasoning", data: { status: "completed" } },
+      { seq: 2, kind: "reasoning", data: { status: "completed", text: "KEEP-ME" } },
+      { seq: 3, kind: "reasoning", data: { status: "completed" } },
+      { seq: 4, kind: "toolCall", data: { status: "completed", name: "Read", output: "ok" } },
+      { seq: 5, kind: "reasoning", data: { status: "completed" } },
+      { seq: 6, kind: "reasoning", data: { status: "completed" } },
+    ];
+    const task = makeTaskRecord("task-reasoning-empty-groups", {
+      status: "finished",
+      activityCount: items.length,
+    });
+    const { container } = render(
+      <ActivityTabView
+        task={task}
+        activity={makeActivityState(items)}
+        onCopyText={vi.fn()}
+        hideTelemetry
+      />,
+    );
+
+    // Two empty groups (0–1, 5–6); the nonempty and single-empty rows stay flat.
+    expect(container.querySelectorAll(".activity-reasoning-group")).toHaveLength(2);
+    const nonempty = container.querySelector<HTMLElement>('li[data-seq="2"]');
+    expect(nonempty?.closest(".activity-reasoning-group")).toBeNull();
+    expect(nonempty?.textContent).toContain("KEEP-ME");
+
+    // Reading order is still the original seq order.
+    expect(
+      Array.from(container.querySelectorAll<HTMLElement>("li[data-seq]"), (element) =>
+        element.getAttribute("data-seq"),
+      ),
+    ).toEqual(["0", "1", "2", "3", "4", "5", "6"]);
+  });
+
+  it("exposes compact icon actions with accessible names", () => {
+    const task = makeTaskRecord("task-icon-actions", {
+      status: "finished",
+      activityCount: allKinds.length,
+    });
+    const onOpenLastMessage = vi.fn();
+    const onDownloadArchive = vi.fn();
+    const { container } = render(
+      <ActivityTabView
+        task={task}
+        activity={makeActivityState(allKinds)}
+        onCopyText={vi.fn()}
+        onOpenLastMessage={onOpenLastMessage}
+        onDownloadArchive={onDownloadArchive}
+        hideTelemetry
+      />,
+    );
+
+    for (const name of ["Search Activity", "Last message", "Raw logs", "Top", "Latest"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button.classList.contains("activity-util-icon")).toBe(true);
+      expect(button.querySelector("svg")).not.toBeNull();
+    }
+    expect(container.querySelector(".activity-toolbar-utilities")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Last message" }));
+    expect(onOpenLastMessage).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Raw logs" }));
+    expect(onDownloadArchive).toHaveBeenCalledTimes(1);
   });
 
   it("distinguishes supplied, metadata-only, and raw-only reasoning summaries", () => {
@@ -296,12 +409,15 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       />,
     );
 
-    // The collapsed group says how many of its blocks have a supplied summary.
+    // Only the two consecutive empty blocks collapse; the supplied summary
+    // keeps its own row and all three observations remain in order.
     expect(container.querySelector(".activity-reasoning-group")?.textContent).toContain(
-      "3 steps · 1 with summary",
+      "2 empty reasoning steps",
     );
+    expect(container.querySelectorAll(".activity-reasoning-group")).toHaveLength(1);
 
     const supplied = container.querySelector<HTMLElement>('li[data-seq="0"]');
+    expect(supplied?.closest(".activity-reasoning-group")).toBeNull();
     expect(supplied?.textContent).toContain("Inspecting the configuration");
     expect(supplied?.textContent).not.toContain("No summary supplied");
 
@@ -361,9 +477,8 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       />,
     );
 
-    expect(container.querySelector(".activity-reasoning-group")?.textContent).toContain(
-      "2 steps · 1 with summary · 2 with thinking text",
-    );
+    // Nonempty reasoning is never collapsed: both blocks render as their own rows.
+    expect(container.querySelector(".activity-reasoning-group")).toBeNull();
     const withBoth = container.querySelector<HTMLElement>('li[data-seq="0"]');
     expect(withBoth?.textContent).toContain("Synthetic provider summary");
     fireEvent.click(withBoth?.querySelector(".activity-toggle") as Element);

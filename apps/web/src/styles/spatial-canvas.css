@@ -402,6 +402,7 @@
   bottom: var(--island-margin);
   /* The minimap is a child of this column; the action row stays bottom-most. */
   align-items: flex-start;
+  max-width: calc(100% - 28px);
 }
 
 .atlas-cluster-left .atlas-minimap {
@@ -413,19 +414,55 @@
 .atlas-cluster-row {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1);
-  border: 1px solid var(--island-border);
-  border-radius: var(--radius-md);
-  background: var(--island-bg);
-  box-shadow: var(--island-shadow);
-  backdrop-filter: blur(14px) saturate(140%);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  gap: 2px;
+  height: 36px;
+  padding: 3px 4px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  box-shadow: 0 2px 6px -3px rgba(17, 24, 39, 0.18), var(--shadow-card);
 }
 
 .atlas-cluster-row .atlas-floating-btn {
-  height: 26px;
+  height: 28px;
 }
+
+.atlas-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: var(--transition-colors);
+}
+
+.atlas-pill-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.atlas-pill-btn[data-active="true"] {
+  background: var(--bg-active);
+  border-color: var(--border-default);
+  color: var(--text-primary);
+}
+
+.atlas-pill-btn svg {
+  flex: none;
+  opacity: 0.9;
+}
+
 
 .atlas-more-tools {
   position: relative;
@@ -466,6 +503,9 @@
 }
 
 .atlas-more-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   height: 29px;
   padding: 0 9px;
   border: 0;

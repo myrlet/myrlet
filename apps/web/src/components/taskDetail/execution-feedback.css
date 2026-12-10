@@ -118,6 +118,34 @@
   display: contents;
 }
 
+/* Overview reads as one column of major sections on a 20px rhythm. */
+.unified-task-panel .task-detail-overview-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.unified-task-panel .task-detail-overview-panel > * + * {
+  margin-top: var(--space-5);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Nested disclosure sections reuse the parent rhythm instead of stacking
+   their own top border and padding. */
+.unified-task-panel .task-detail-overview-panel > .inline-task-desc,
+.unified-task-panel .task-detail-overview-panel > .inline-related-resources,
+.unified-task-panel .task-detail-overview-panel > .inline-exec-details {
+  margin-top: var(--space-5);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.exec-summary-note.exec-summary-archived {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
 .task-routing-list {
   display: grid;
   gap: var(--space-1);
@@ -499,23 +527,46 @@
 
 .inline-deliverables-body {
   margin-top: var(--space-1);
-  padding-left: 14px;
+  padding-left: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: 0;
+}
+
+/* Deliverables are flat rows divided by a hairline, not nested cards. */
+.unified-task-panel .inline-deliverables-body .task-deliverable-list {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  margin-top: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.unified-task-panel .inline-deliverables-body .task-deliverable-list li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.unified-task-panel .inline-deliverables-body .task-deliverable {
+  min-height: 32px;
+  padding: 6px 2px;
+  border-radius: 0;
+  background: transparent;
+}
+
+.unified-task-panel .inline-deliverables-body .task-deliverable:hover {
+  background: var(--bg-hover);
 }
 
 .deliverable-category {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
 }
 
 .deliverable-category-label {
   font-size: var(--text-2xs);
   font-weight: 550;
   color: var(--text-muted);
-  padding: 2px var(--space-2) 0;
+  padding: 2px 0 0;
 }
 
 .overview-plan-duration[data-actual="true"] {
@@ -536,13 +587,6 @@
   color: var(--text-secondary);
   font-size: var(--type-meta);
   white-space: nowrap;
-}
-
-.detail-header-fact::before {
-  content: "·";
-  color: var(--text-muted);
-  opacity: 0.6;
-  margin-right: 2px;
 }
 
 .detail-header-fact .worker-brand-mark,
@@ -622,26 +666,60 @@
   margin-top: 6px;
 }
 
-/* Grouped consecutive Reasoning events inside Activity */
-.activity-reasoning-disclosure > summary {
+/* Grouped consecutive empty Reasoning events inside Activity */
+.activity-reasoning-group {
+  gap: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.activity-reasoning-group .activity-reasoning-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 1px 6px 1px 4px;
+  border-radius: var(--radius-xs);
   list-style: none;
 }
 
-.activity-reasoning-disclosure > summary::-webkit-details-marker {
+.activity-reasoning-group .activity-reasoning-disclosure > summary:hover {
+  background: var(--bg-hover);
+}
+
+.activity-reasoning-group .activity-reasoning-disclosure > summary::-webkit-details-marker {
   display: none;
 }
 
-.activity-reasoning-disclosure[open] > summary .activity-chevron {
+.activity-reasoning-group .activity-reasoning-disclosure[open] > summary .activity-chevron {
   transform: rotate(90deg);
+}
+
+.activity-reasoning-group .activity-row-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.activity-reasoning-group .activity-summary-line {
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .activity-reasoning-children {
   list-style: none;
   margin: 0;
-  padding: 0 0 0 18px;
+  padding: 2px 0 4px 18px;
 }
 
-/* Single-row sticky unified Activity toolbar (filters + search + count + actions) */
+/* Two compact Activity rows: filters/count/actions, then a full-width search. */
 .activity-controls-unified {
   position: sticky;
   top: -14px;
@@ -649,11 +727,16 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px var(--space-2);
+  gap: 4px 6px;
   margin: -4px 0 var(--space-1);
-  padding: 6px 0 var(--space-2);
+  padding: 5px 0 6px;
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.activity-controls-unified .activity-filter-btn {
+  height: 22px;
+  padding: 0 7px;
 }
 
 .activity-controls-unified .activity-search {
@@ -662,10 +745,42 @@
   max-width: 220px;
 }
 
+.activity-controls-unified .activity-search-full {
+  order: 10;
+  flex: 1 1 100%;
+  min-width: 0;
+  max-width: none;
+  margin-top: 1px;
+}
+
+.activity-search-trigger {
+  flex: none;
+}
+
+.activity-search-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.activity-search-close:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
 .activity-toolbar-utilities {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   margin-left: auto;
   flex-wrap: wrap;
 }
@@ -693,6 +808,13 @@
   transition: color 120ms ease, background-color 120ms ease;
 }
 
+/* Icon-only actions keep a 24px target and an accessible name. */
+.activity-util-btn.activity-util-icon {
+  width: 24px;
+  padding: 0;
+  justify-content: center;
+}
+
 .activity-util-btn:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
@@ -718,10 +840,11 @@
 
 .task-result-excerpt {
   margin: 0;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-well);
+  padding: 0 0 0 var(--space-3);
+  border: 0;
+  border-left: 2px solid var(--border-default);
+  border-radius: 0;
+  background: transparent;
   color: var(--text-secondary);
   font-size: var(--type-fact);
   line-height: 1.5;

@@ -10,6 +10,7 @@ import type { WorkspaceHub } from "../../state/workspaceHub";
 import type { WorkspaceMode, WorkspaceProjection } from "../../model/workspaceMode";
 import type { TaskStatus } from "../../api/types";
 import { TASK_STATUS_META } from "../../format";
+import { ALL_TASKS } from "../../model/taskSpaces";
 import { partitionTopologyTasks } from "../../model/topologyPartition";
 import { workerLabel } from "../../model/workerPresence";
 import { TaskGraphView } from "../TaskGraphView";
@@ -171,6 +172,7 @@ export function WorkspaceViewStack({
                     workers={workers}
                     selectedTaskId={hub.selectedTaskId}
                     inspectorOpen={splitOpen}
+                    showSpaceToken={currentSpace === ALL_TASKS}
                     activeStatusLabel={activeStatusLabel}
                     scopeKey={`${currentSpace ?? "none"}::${perspective}::${
                       activeStatusLabel ?? "all"

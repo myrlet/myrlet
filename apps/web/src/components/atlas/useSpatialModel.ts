@@ -18,16 +18,13 @@ import {
 import type { SpatialLayout } from "../spatialLayout";
 import type { AtlasEdge, AtlasPosition } from "../workAtlasLayout";
 import { NODE_WIDTH, nodeHeightFor } from "../workAtlasLayout";
-import { atlasBounds } from "./atlasViewport";
 import type { AtlasOffsets } from "./atlasOffsets";
-import type { AtlasFramingBounds } from "../workAtlasLayout";
 
 export interface SpatialModel {
   readonly spatial: SpatialLayout;
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly edges: readonly AtlasEdge[];
   readonly workerById: ReadonlyMap<string, WorkerRecord>;
-  readonly bounds: AtlasFramingBounds | null;
 }
 
 export function useSpatialModel(
@@ -107,11 +104,10 @@ export function useSpatialModel(
     return { ...spatial, groups, standaloneZone };
   }, [positions, spatial]);
 
-  const bounds = useMemo(() => atlasBounds(positions), [positions]);
   const edges = useMemo(
     () => computeSpatialEdges(spatial.nodes.map((node) => node.task), positions),
     [positions, spatial],
   );
 
-  return { spatial: spatialWithMovedGroups, positions, edges, workerById, bounds };
+  return { spatial: spatialWithMovedGroups, positions, edges, workerById };
 }

@@ -204,7 +204,14 @@ export function projectSpatialFrames(
     }
     const x = minX - GROUP_PADDING;
     const y = minY - GROUP_HEADER_HEIGHT - GROUP_PADDING;
-    const width = right - minX + GROUP_PADDING * 2 + FRAME_RIGHT_GUTTER;
+    /* Only reserve the loopback gutter when this group actually routes a
+       dependency arc; otherwise the frame hugs its occupied columns. */
+    const gutter = group.tasks.some(
+      (task) => task.dependencies.length > 0 || task.sourceTaskId !== null,
+    )
+      ? FRAME_RIGHT_GUTTER
+      : 0;
+    const width = right - minX + GROUP_PADDING * 2 + gutter;
     const height = bottom - minY + GROUP_HEADER_HEIGHT + GROUP_PADDING * 2;
     maxRight = Math.max(maxRight, x + width);
     maxBottom = Math.max(maxBottom, y + height);
