@@ -100,8 +100,8 @@ export function AtlasCanvas({
               width: layout.width,
               height: layout.height,
               transformOrigin: "0 0",
-              transform: `translate(${view.panX}px, ${view.panY}px)`,
-              "--atlas-zoom": 1,
+              transform: `translate(${view.panX}px, ${view.panY}px) scale(${view.scale})`,
+              "--atlas-zoom": view.scale,
             } as CSSProperties
           }
         >

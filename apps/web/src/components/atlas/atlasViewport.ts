@@ -13,11 +13,7 @@ import type {
   AtlasTreeAnchor,
   AtlasView,
 } from "../workAtlasLayout";
-import {
-  FRAME_RIGHT_GUTTER,
-  atlasAxisScales,
-  atlasCardMetricsFor,
-} from "./atlasProjection";
+import { FRAME_RIGHT_GUTTER } from "./atlasProjection";
 import { MAX_STANDALONE_COLUMNS } from "../spatialLayout";
 
 export const MIN_SCALE = 0.25;
@@ -71,19 +67,17 @@ export interface AtlasViewportSize {
 
 export type AtlasDensity = "compact" | "regular";
 
-/** Discrete Semantic Zoom Level of Detail tier for Atlas Task cards. */
-export type AtlasLod = "macro" | "standard" | "micro";
+/** Macro-only lightweight LOD tier for Atlas Task cards (fixed geometry per status). */
+export type AtlasLod = "macro" | "standard";
 
 export const LOD_MACRO_ENTER = 0.48;
 export const LOD_MACRO_EXIT = 0.54;
-export const LOD_MICRO_ENTER = 1.25;
-export const LOD_MICRO_EXIT = 1.15;
 
 /**
- * Resolve the discrete 3-tier LOD from viewport scale with hysteresis deadbands
- * so zooming near a boundary never flickers:
- * - `macro` ↔ `standard`: enter `< 0.48`, exit `> 0.54`
- * - `standard` ↔ `micro`: enter `> 1.25`, exit `< 1.15`
+ * Resolve the discrete Macro-only LOD from viewport scale with hysteresis so
+ * zooming near the 48%–54% boundary never flickers:
+ * - Enter `macro` when `scale < 0.48`
+ * - Return to `standard` when `scale > 0.54`
  */
 export function resolveAtlasLod(
   scale: number,
@@ -92,14 +86,8 @@ export function resolveAtlasLod(
   if (scale < LOD_MACRO_ENTER) {
     return "macro";
   }
-  if (scale > LOD_MICRO_ENTER) {
-    return "micro";
-  }
   if (prevLod === "macro") {
     return scale > LOD_MACRO_EXIT ? "standard" : "macro";
-  }
-  if (prevLod === "micro") {
-    return scale < LOD_MICRO_EXIT ? "standard" : "micro";
   }
   return "standard";
 }
@@ -131,23 +119,6 @@ function mobileRootFrame(
   };
 }
 
-function projectedBoundsExtent(
-  bounds: AtlasFramingBounds,
-  scale: number,
-): { width: number; height: number } {
-  const metrics = atlasCardMetricsFor(scale);
-  const { scaleX, scaleY } = atlasAxisScales(scale);
-  const width = Math.max(
-    metrics.width,
-    Math.max(0, bounds.width - NODE_WIDTH) * scaleX + metrics.width + FRAME_RIGHT_GUTTER,
-  );
-  const height = Math.max(
-    metrics.compactHeight,
-    Math.max(0, bounds.height - NODE_HEIGHT) * scaleY + metrics.standardHeight,
-  );
-  return { width, height };
-}
-
 function solveFitScale(
   availW: number,
   availH: number,
@@ -155,26 +126,10 @@ function solveFitScale(
   minScale: number,
   maxScale: number,
 ): number {
-  const atMax = projectedBoundsExtent(bounds, maxScale);
-  if (atMax.width <= availW && atMax.height <= availH) {
-    return maxScale;
-  }
-  const atMin = projectedBoundsExtent(bounds, minScale);
-  if (atMin.width > availW || atMin.height > availH) {
-    return minScale;
-  }
-  let lo = minScale;
-  let hi = maxScale;
-  for (let i = 0; i < 16; i += 1) {
-    const mid = (lo + hi) / 2;
-    const ext = projectedBoundsExtent(bounds, mid);
-    if (ext.width <= availW && ext.height <= availH) {
-      lo = mid;
-    } else {
-      hi = mid;
-    }
-  }
-  return Math.round(lo * 1000) / 1000;
+  const safeW = Math.max(NODE_WIDTH, bounds.width + FRAME_RIGHT_GUTTER);
+  const safeH = Math.max(NODE_HEIGHT, bounds.height);
+  const raw = Math.min(availW / safeW, availH / safeH);
+  return Math.round(Math.min(maxScale, Math.max(minScale, raw)) * 1000) / 1000;
 }
 
 function frameBoundsAtScale(
@@ -189,16 +144,16 @@ function frameBoundsAtScale(
 ): AtlasView {
   const availW = Math.max(1, width - padLeft - padRight);
   const availH = Math.max(1, height - padTop - padBottom);
-  const { scaleX, scaleY } = atlasAxisScales(scale);
-  const ext = projectedBoundsExtent(bounds, scale);
+  const scaledW = (bounds.width + FRAME_RIGHT_GUTTER) * scale;
+  const scaledH = bounds.height * scale;
   const panX =
-    ext.width <= availW
-      ? padLeft + (availW - ext.width) / 2 - bounds.minX * scaleX
-      : padLeft - bounds.minX * scaleX;
+    scaledW <= availW
+      ? padLeft + (availW - scaledW) / 2 - bounds.minX * scale
+      : padLeft - bounds.minX * scale;
   const panY =
-    ext.height <= availH
-      ? padTop + (availH - ext.height) / 2 - bounds.minY * scaleY
-      : padTop - bounds.minY * scaleY;
+    scaledH <= availH
+      ? padTop + (availH - scaledH) / 2 - bounds.minY * scale
+      : padTop - bounds.minY * scale;
   return { scale, panX, panY };
 }
 
@@ -247,11 +202,9 @@ export const revealTaskInView = (
   viewport: AtlasViewportSize,
   keepVisibleRight: number,
 ): AtlasView => {
-  const { scaleX } = atlasAxisScales(view.scale);
-  const cardWidth = atlasCardMetricsFor(view.scale).width;
-  const left = view.panX + cardWorld.x * scaleX;
-  const right = left + cardWidth;
-  const limit = Math.max(cardWidth, viewport.width - keepVisibleRight);
+  const left = view.panX + cardWorld.x * view.scale;
+  const right = left + NODE_WIDTH * view.scale;
+  const limit = Math.max(NODE_WIDTH * view.scale, viewport.width - keepVisibleRight);
   if (right <= limit) {
     return view;
   }
@@ -313,7 +266,7 @@ export function atlasBounds(
   return { minX, minY, width: maxX - minX, height: maxY - minY };
 }
 
-/** Zoom around an arbitrary stage point, keeping that projected world point fixed. */
+/** Zoom around an arbitrary stage point, keeping that world point fixed. */
 export function scaleAroundPoint(
   view: AtlasView,
   pointX: number,
@@ -322,14 +275,12 @@ export function scaleAroundPoint(
 ): AtlasView {
   const scale = clampScale(requestedScale);
   if (scale === view.scale) return view;
-  const prevScales = atlasAxisScales(view.scale);
-  const nextScales = atlasAxisScales(scale);
-  const worldX = (pointX - view.panX) / prevScales.scaleX;
-  const worldY = (pointY - view.panY) / prevScales.scaleY;
+  const worldX = (pointX - view.panX) / view.scale;
+  const worldY = (pointY - view.panY) / view.scale;
   return {
     scale,
-    panX: pointX - worldX * nextScales.scaleX,
-    panY: pointY - worldY * nextScales.scaleY,
+    panX: pointX - worldX * scale,
+    panY: pointY - worldY * scale,
   };
 }
 
@@ -341,11 +292,10 @@ export function centerOnWorldPoint(
   viewportWidth: number,
   viewportHeight: number,
 ): AtlasView {
-  const { scaleX, scaleY } = atlasAxisScales(view.scale);
   return {
     ...view,
-    panX: viewportWidth / 2 - worldX * scaleX,
-    panY: viewportHeight / 2 - worldY * scaleY,
+    panX: viewportWidth / 2 - worldX * view.scale,
+    panY: viewportHeight / 2 - worldY * view.scale,
   };
 }
 
@@ -366,19 +316,18 @@ export function settleOffset(base: AtlasPosition, offset: AtlasPosition): AtlasP
 export const minimapScaleFor = (bounds: AtlasFramingBounds): number =>
   Math.min(MINIMAP_WIDTH / bounds.width, MINIMAP_HEIGHT / bounds.height, 1);
 
-/** World rectangle currently visible through the projected stage viewport. */
+/** World rectangle currently visible through the stage viewport. */
 export function visibleWorldRect(view: AtlasView, viewport: AtlasViewportSize): {
   x: number;
   y: number;
   width: number;
   height: number;
 } {
-  const { scaleX, scaleY } = atlasAxisScales(view.scale);
   return {
-    x: -view.panX / scaleX,
-    y: -view.panY / scaleY,
-    width: viewport.width / scaleX,
-    height: viewport.height / scaleY,
+    x: -view.panX / view.scale,
+    y: -view.panY / view.scale,
+    width: viewport.width / view.scale,
+    height: viewport.height / view.scale,
   };
 }
 

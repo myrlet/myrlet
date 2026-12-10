@@ -1,0 +1,50 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { makeSnapshot } from "../../test/fixtures";
+import { StandaloneHistoryLedger } from "./StandaloneHistoryLedger";
+
+afterEach(cleanup);
+
+describe("StandaloneHistoryLedger", () => {
+  it("starts collapsed by default and reveals finished rows and nested cancelled tombstones on expand", () => {
+    const onSelect = vi.fn();
+    const finished = [
+      makeSnapshot("t_fin_1", { title: "Shipped release notes", status: "finished", spaceId: "myrlet" }),
+    ];
+    const cancelled = [
+      makeSnapshot("t_can_1", {
+        title: "Aborted experiment",
+        status: "cancelled",
+        cancelState: "uncertain",
+        spaceId: "myrlet",
+      }),
+    ];
+
+    render(
+      <StandaloneHistoryLedger
+        finished={finished}
+        cancelled={cancelled}
+        selectedTaskId={null}
+        onSelectTask={onSelect}
+      />,
+    );
+
+    const toggle = screen.getByRole("button", { name: /Standalone History/i });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Shipped release notes")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Shipped release notes")).toBeTruthy();
+
+    // Cancelled section stays collapsed by default
+    expect(screen.queryByText("Aborted experiment")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Cancelled \(1\)/i }));
+    expect(screen.getByText("Aborted experiment")).toBeTruthy();
+    expect(screen.getByText("Cancel uncertain")).toBeTruthy();
+
+    fireEvent.click(screen.getByText("Shipped release notes"));
+    expect(onSelect).toHaveBeenCalledWith("t_fin_1");
+  });
+});

@@ -42,7 +42,7 @@ describe("WorkspaceStatusBar completeness", () => {
     expect(container.textContent).not.toContain("snapshot limit");
   });
 
-  it("shows loaded count when filtered below loadedCount", () => {
+  it("stays quiet when loadedCount covers matchedCount and shows loaded only on partial load", () => {
     const { container } = render(
       <WorkspaceStatusBar
         connection="connected"
@@ -55,7 +55,22 @@ describe("WorkspaceStatusBar completeness", () => {
         tasksTruncated={false}
       />,
     );
-    expect(container.textContent).toContain("5 matching · 12 loaded");
+    expect(container.textContent).toContain("5 matching");
+    expect(container.textContent).not.toContain("12 loaded");
+
+    const partial = render(
+      <WorkspaceStatusBar
+        connection="connected"
+        workers={[]}
+        boardMode={false}
+        atlasMeta={{ zoomPercent: 100, canRestore: false, onCanvas: 0, context: 0 }}
+        matchedCount={12}
+        loadedCount={5}
+        totalTasks={12}
+        tasksTruncated={false}
+      />,
+    );
+    expect(partial.container.textContent).toContain("12 matching · 5 loaded");
   });
 
   it("qualifies Worker online count as last known while disconnected (UX-019)", () => {

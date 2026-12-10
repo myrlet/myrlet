@@ -58,7 +58,8 @@ describe("TaskDetailPanel unified task view", () => {
   it("renders Overview and Activity tabs with Overview active by default", () => {
     const view = renderPanel();
     const tabs = view.container.querySelectorAll('[role="tab"]');
-    expect(tabs).toHaveLength(2);
+    expect(tabs).toHaveLength(3);
+    expect(screen.getByRole("tab", { name: "Result" }).getAttribute("aria-selected")).toBe("false");
     expect(screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("tab", { name: /Activity/ }).getAttribute("aria-selected")).toBe("false");
     expect(screen.getByRole("button", { name: "View result" })).toBeTruthy();

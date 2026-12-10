@@ -1,12 +1,12 @@
-/** Workspace navigation chrome: brand/connection, scope filters, and settings. */
+/** Workspace navigation chrome: brand, Space funnel, projection switch, and settings. */
 
-import { BookText, ListTree, Server } from "lucide-react";
+import { BookText, GitBranch, Layers, ListTree, Server } from "lucide-react";
 import type { RefObject } from "react";
 
 import type { SecurityTrustSettings, TaskStatus, UpdateSecurityTrustRequest } from "../../api/types";
 import type { TaskPerspective } from "../../model/taskFilters";
 import type { TaskSpaceSummary } from "../../model/taskSpaces";
-import type { WorkspaceMode } from "../../model/workspaceMode";
+import type { WorkspaceMode, WorkspaceProjection } from "../../model/workspaceMode";
 import type { Theme } from "../../state/useAppearance";
 import type { ConnectionStatus } from "../../state/useHub";
 import { CenterIsland, LeftIsland, RightIsland } from "../CanvasIslands";
@@ -60,6 +60,8 @@ export interface WorkspaceChromeProps {
   readonly spacesError: string | null;
   readonly mode: WorkspaceMode;
   readonly onSelectMode: (mode: WorkspaceMode) => void;
+  readonly projection?: WorkspaceProjection;
+  readonly onSelectProjection?: (projection: WorkspaceProjection) => void;
 }
 
 export function WorkspaceChrome({
@@ -109,7 +111,17 @@ export function WorkspaceChrome({
   spacesError,
   mode,
   onSelectMode,
+  projection = "topology",
+  onSelectProjection,
 }: WorkspaceChromeProps) {
+  const handleWorkersPillClick = (): void => {
+    if (onSelectProjection) {
+      onSelectProjection("workers");
+    } else {
+      onToggleWorkers();
+    }
+  };
+
   return (
     <header ref={elementRef} className="workspace-chrome" aria-label="Workspace navigation">
       <div className="workspace-nav workspace-nav-primary">
@@ -119,19 +131,36 @@ export function WorkspaceChrome({
           eventCursor={eventCursor}
           onRefresh={onRefresh}
         />
+        <div className="workspace-filter-scope">
+          <SpacePicker
+            spaces={spaces}
+            currentSpace={currentSpace}
+            totalTaskCount={totalTaskCount}
+            onSelectSpace={onSelectSpace}
+          />
+          {spacesError ? (
+            <span
+              className="workspace-catalog-error"
+              role="status"
+              title={spacesError}
+            >
+              Space catalog unavailable; showing Task Spaces.
+            </span>
+          ) : null}
+        </div>
         <button
           ref={workersTriggerRef}
           type="button"
           className="workspace-workers-trigger"
-          data-open={workersOpen}
-          aria-haspopup="dialog"
-          aria-expanded={workersOpen}
+          data-open={projection === "workers" || workersOpen}
+          aria-pressed={projection === "workers"}
           aria-label={
             pendingWorkerCount > 0
               ? `Workers (${pendingWorkerCount} pending approval)`
               : undefined
           }
-          onClick={onToggleWorkers}
+          title="Switch to Worker Slots projection"
+          onClick={handleWorkersPillClick}
         >
           <Server size={13} strokeWidth={1.75} aria-hidden="true" />
           <span>Workers</span>
@@ -175,41 +204,6 @@ export function WorkspaceChrome({
           onChangeSecurityTrust={onChangeSecurityTrust}
           settingsTriggerRef={settingsTriggerRef}
         />
-      </div>
-
-      <div className="workspace-nav workspace-nav-secondary">
-        <div className="workspace-filter-scope">
-          <SpacePicker
-            spaces={spaces}
-            currentSpace={currentSpace}
-            totalTaskCount={totalTaskCount}
-            onSelectSpace={onSelectSpace}
-          />
-          {spacesError ? (
-            <span
-              className="workspace-catalog-error"
-              role="status"
-              title={spacesError}
-            >
-              Space catalog unavailable; showing Task Spaces.
-            </span>
-          ) : null}
-        </div>
-        <CenterIsland
-          perspective={perspective}
-          activeCount={activeCount}
-          onSelectPerspective={onSelectPerspective}
-          statuses={statuses}
-          statusCounts={statusCounts}
-          onToggleStatus={onToggleStatus}
-          onClearStatuses={onClearStatuses}
-          archivedCount={archivedCount}
-          workerToken={workerToken}
-          onClearWorker={onClearWorker}
-          isolated={isolated}
-          onClearIsolation={onClearIsolation}
-        />
-        <span className="header-spacer" />
         <div className="mode-switch" role="group" aria-label="Task list panel">
           <button
             ref={listTriggerRef}
@@ -225,6 +219,60 @@ export function WorkspaceChrome({
             <kbd className="kbd mono" aria-hidden="true">⌘K</kbd>
           </button>
         </div>
+      </div>
+
+      <div className="workspace-nav workspace-nav-secondary">
+        {onSelectProjection ? (
+          <div
+            className="projection-switch"
+            role="tablist"
+            aria-label="Workspace projection"
+            data-active-projection={projection}
+          >
+            <span
+              className="projection-switch-thumb"
+              aria-hidden="true"
+              data-projection={projection}
+            />
+            <button
+              type="button"
+              role="tab"
+              aria-selected={projection === "topology"}
+              className="projection-switch-btn"
+              data-active={projection === "topology"}
+              onClick={() => onSelectProjection("topology")}
+            >
+              <GitBranch size={13} strokeWidth={1.75} aria-hidden="true" />
+              <span>Topology</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={projection === "workers"}
+              className="projection-switch-btn"
+              data-active={projection === "workers"}
+              onClick={() => onSelectProjection("workers")}
+            >
+              <Layers size={13} strokeWidth={1.75} aria-hidden="true" />
+              <span>Worker Slots</span>
+            </button>
+          </div>
+        ) : null}
+        <CenterIsland
+          perspective={perspective}
+          activeCount={activeCount}
+          onSelectPerspective={onSelectPerspective}
+          statuses={statuses}
+          statusCounts={statusCounts}
+          onToggleStatus={onToggleStatus}
+          onClearStatuses={onClearStatuses}
+          archivedCount={archivedCount}
+          workerToken={workerToken}
+          onClearWorker={onClearWorker}
+          isolated={isolated}
+          onClearIsolation={onClearIsolation}
+        />
+        <span className="header-spacer" />
       </div>
     </header>
   );
