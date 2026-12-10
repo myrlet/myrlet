@@ -149,10 +149,27 @@ impl MetricsSpool {
         self.state.samples.iter().take(limit).cloned().collect()
     }
 
-    /// Remove samples the Hub accepted (or accepted as idempotent duplicates).
-    pub fn acknowledge(&mut self, sent: &[WorkerMetricSample]) -> Result<(), SpoolError> {
+    /// Settle one successful receipt in a single atomic update.
+    ///
+    /// Every sent sample is removed. Accepted and idempotent-duplicate samples are not
+    /// counted; only sequences the Hub rejected because their stored content conflicts are
+    /// added to `rejected_samples`. Counting happens in the same persisted commit that drops
+    /// the samples, so a reopen observes both effects together.
+    pub fn settle(
+        &mut self,
+        sent: &[WorkerMetricSample],
+        conflicts: &[u64],
+    ) -> Result<(), SpoolError> {
         let mut next = self.state.clone();
-        retain_unsent(&mut next.samples, sent);
+        let sent_seqs: HashSet<u64> = sent.iter().map(|sample| sample.sample_seq).collect();
+        // The receipt only names sequences from this batch; ignore anything else so a
+        // malformed receipt can never inflate the rejection count.
+        let rejected = conflicts
+            .iter()
+            .filter(|sequence| sent_seqs.contains(sequence))
+            .count() as u64;
+        next.rejected_samples = next.rejected_samples.saturating_add(rejected);
+        retain_unsent(&mut next.samples, &sent_seqs);
         self.commit(next)
     }
 
@@ -160,7 +177,8 @@ impl MetricsSpool {
     pub fn reject(&mut self, sent: &[WorkerMetricSample]) -> Result<(), SpoolError> {
         let mut next = self.state.clone();
         next.rejected_samples = next.rejected_samples.saturating_add(sent.len() as u64);
-        retain_unsent(&mut next.samples, sent);
+        let sent_seqs: HashSet<u64> = sent.iter().map(|sample| sample.sample_seq).collect();
+        retain_unsent(&mut next.samples, &sent_seqs);
         self.commit(next)
     }
 
@@ -182,8 +200,7 @@ impl MetricsSpool {
     }
 }
 
-fn retain_unsent(samples: &mut Vec<WorkerMetricSample>, sent: &[WorkerMetricSample]) {
-    let sent: HashSet<u64> = sent.iter().map(|sample| sample.sample_seq).collect();
+fn retain_unsent(samples: &mut Vec<WorkerMetricSample>, sent: &HashSet<u64>) {
     samples.retain(|sample| !sent.contains(&sample.sample_seq));
 }
 
@@ -254,11 +271,56 @@ mod tests {
             spool.record(sample(0)).unwrap();
         }
         let sent = spool.pending_batch(2);
-        spool.acknowledge(&sent).unwrap();
+        spool.settle(&sent, &[]).unwrap();
         assert_eq!(spool.pending_batch(10).len(), 1);
+        assert_eq!(
+            spool.rejected_samples(),
+            0,
+            "accepted samples are not rejected"
+        );
         let reopened = MetricsSpool::open(&path).unwrap();
         assert_eq!(reopened.pending_batch(10)[0].sample_seq, 3);
         assert_eq!(reopened.next_sample_seq(), 4);
+    }
+
+    #[test]
+    fn a_mixed_receipt_counts_only_conflicts_and_survives_reopen() {
+        let (_directory, path, mut spool) = spool();
+        for _ in 0..3 {
+            spool.record(sample(0)).unwrap();
+        }
+        let sent = spool.pending_batch(10);
+        // One accepted sample, one idempotent duplicate, and one conflicting sequence.
+        spool.settle(&sent, &[2]).unwrap();
+        assert!(
+            spool.pending_batch(10).is_empty(),
+            "every sent sample settled"
+        );
+        assert_eq!(spool.rejected_samples(), 1);
+        // A conflict outside the batch is ignored, not counted.
+        spool.settle(&sent, &[99]).unwrap();
+        assert_eq!(spool.rejected_samples(), 1);
+
+        // Reopening the spool observes the settled rejection and the empty pending set.
+        let reopened = MetricsSpool::open(&path).unwrap();
+        assert_eq!(reopened.rejected_samples(), 1);
+        assert!(reopened.pending_batch(10).is_empty());
+    }
+
+    #[test]
+    fn an_idempotent_duplicate_receipt_never_counts_as_rejection() {
+        let (_directory, path, mut spool) = spool();
+        for _ in 0..2 {
+            spool.record(sample(0)).unwrap();
+        }
+        let sent = spool.pending_batch(2);
+        // The Hub reports both samples as unchanged duplicates.
+        spool.settle(&sent, &[]).unwrap();
+        // A replay of the same receipt (as after a lost acknowledgement) is still not a
+        // rejection and does not double-count.
+        spool.settle(&sent, &[]).unwrap();
+        assert_eq!(spool.rejected_samples(), 0);
+        assert_eq!(MetricsSpool::open(&path).unwrap().rejected_samples(), 0);
     }
 
     #[test]

@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::dir::{Dir, Incomplete, Opened};
+use super::dir::{Dir, Opened};
 use super::search::{cwd_directory, Search, MAX_ENTRIES};
 use super::{resolve, ResolveError, SessionIoError};
 use crate::harness::{HarnessKind, Layout};
@@ -461,6 +461,74 @@ fn the_safe_open_classifies_candidates_without_following() {
     );
     assert_eq!(
         dir.open_file(std::ffi::OsStr::new("missing")),
-        Err(Incomplete)
+        Ok(Opened::Missing)
+    );
+}
+
+#[test]
+fn a_matching_unix_socket_is_never_an_unreadable_candidate() {
+    // A socket named like a Pi Session used to fail its open and be counted as an unreadable
+    // candidate, which could produce false ambiguity next to a real file. The type is now
+    // established before any open, so it is simply not a Session.
+    let temp = tempfile::tempdir().unwrap();
+    let dir = Dir::open_root(temp.path()).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(temp.path().join("sock")).unwrap();
+    assert_eq!(
+        dir.open_file(std::ffi::OsStr::new("sock")),
+        Ok(Opened::NotRegular)
+    );
+    drop(listener);
+}
+
+#[test]
+fn an_absent_direct_claude_lookup_is_not_found() {
+    let temp = tempfile::tempdir().unwrap();
+    let task = task_dir(temp.path());
+    let root = temp.path().join("projects");
+    // The cwd directory exists, so the search is complete; only the exact file is absent.
+    std::fs::create_dir_all(root.join(cwd_directory(Layout::Claude, &task).unwrap())).unwrap();
+    assert_eq!(
+        resolve(HarnessKind::Claude, &root, Some(CLAUDE_ID), &task),
+        Err(ResolveError::NotFound)
+    );
+}
+
+#[test]
+fn an_enumerated_candidate_that_vanishes_is_incomplete() {
+    // A name returned by enumeration proves the entry existed, so its later absence leaves
+    // uniqueness unproven rather than reporting a plain miss.
+    let temp = tempfile::tempdir().unwrap();
+    let dir = Dir::open_root(temp.path()).unwrap();
+    let mut search = Search::new(Layout::Pi, PI_ID);
+    assert_eq!(
+        dir.open_file(std::ffi::OsStr::new("gone")),
+        Ok(Opened::Missing)
+    );
+    search.consider(&dir, "gone", true);
+    assert_eq!(search.finish(), Err(ResolveError::Incomplete));
+}
+
+#[test]
+fn a_vanished_direct_lookup_is_a_completed_negative() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = Dir::open_root(temp.path()).unwrap();
+    let mut search = Search::new(Layout::Claude, CLAUDE_ID);
+    search.consider(&dir, "gone.jsonl", false);
+    assert_eq!(search.finish(), Err(ResolveError::NotFound));
+}
+
+#[test]
+fn a_non_regular_matching_entry_does_not_create_false_ambiguity() {
+    // One real Session file plus a directory that matches the same strict name: the real
+    // file resolves rather than the search reporting ambiguity over a non-regular entry.
+    let temp = tempfile::tempdir().unwrap();
+    let task = task_dir(temp.path());
+    let root = temp.path().join("sessions");
+    let dir = root.join(cwd_directory(Layout::Pi, &task).unwrap());
+    let mine = write(&dir, &pi_name(PI_STAMP, PI_ID));
+    std::fs::create_dir(dir.join(pi_name("2026-12-09T17-02-05-962Z", PI_ID))).unwrap();
+    assert_eq!(
+        resolve(HarnessKind::Pi, &root, Some(PI_ID), &task).unwrap(),
+        mine
     );
 }

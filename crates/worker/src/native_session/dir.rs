@@ -21,8 +21,11 @@ pub(super) struct Incomplete;
 pub(super) enum Opened {
     /// An openable regular file.
     Regular,
-    /// A directory, symlink, FIFO, device, or other non-regular entry.
+    /// A directory, symlink, FIFO, socket, device, or other non-regular entry.
     NotRegular,
+    /// Nothing at this name. Whether that is a completed negative or an unproven one
+    /// depends on where the name came from; the caller decides.
+    Missing,
     /// A regular file that exists but cannot be opened.
     Unreadable(SessionIoError),
 }
@@ -84,9 +87,25 @@ impl Dir {
 
     /// Try `name` as a regular file, without following a symlink or blocking on a FIFO. Its
     /// contents are never read.
+    ///
+    /// The entry type is established first with a no-follow `stat`, so a socket, FIFO,
+    /// directory, symlink, or device is rejected as [`Opened::NotRegular`] instead of being
+    /// opened (or mistaken for an unreadable regular candidate). Only a proven regular file
+    /// is opened.
     pub(super) fn open_file(&self, name: &OsStr) -> Result<Opened, Incomplete> {
-        use rustix::fs::{openat, Mode, OFlags};
+        use rustix::fs::{openat, statat, AtFlags, FileType, Mode, OFlags};
         use rustix::io::Errno;
+        match statat(&self.fd, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) => {
+                if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+                    return Ok(Opened::NotRegular);
+                }
+            }
+            // Nothing at this name: the caller decides whether absence proves the search.
+            Err(Errno::NOENT) => return Ok(Opened::Missing),
+            // The type cannot be established, so completeness can no longer be proven.
+            Err(_) => return Err(Incomplete),
+        }
         match openat(
             &self.fd,
             name,
@@ -94,6 +113,8 @@ impl Dir {
             Mode::empty(),
         ) {
             Ok(fd) => {
+                // Re-check the opened descriptor: a replacement between the type check and
+                // this open must not promote a non-regular entry to a Session.
                 let file = File::from(fd);
                 match file.metadata() {
                     Ok(metadata) if metadata.is_file() => Ok(Opened::Regular),
@@ -101,8 +122,7 @@ impl Dir {
                     Err(_) => Ok(Opened::Unreadable(SessionIoError::Other)),
                 }
             }
-            // Matched, then disappeared: completeness can no longer be proven.
-            Err(Errno::NOENT) => Err(Incomplete),
+            Err(Errno::NOENT) => Ok(Opened::Missing),
             Err(Errno::LOOP) | Err(Errno::NOTDIR) => Ok(Opened::NotRegular),
             Err(Errno::PERM) | Err(Errno::ACCESS) => {
                 Ok(Opened::Unreadable(SessionIoError::PermissionDenied))
