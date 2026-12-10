@@ -6,62 +6,43 @@ Myrlet is operational infrastructure for developers and operators. Its interface
 
 This document is the single source of truth for Myrlet's design principles and concrete [Web UI Design System](#web-ui-design-system). The [Product brief](PRODUCT.md) defines positioning and scope; the [architecture contract](docs/architecture/README.md) remains authoritative for all system facts, permissions, and supported operations. Design does not expand that contract.
 
+## Scope
+
+The principles below apply to graphical product surfaces. The full Web UI Design System applies to `apps/web/` and a future desktop shell hosting that UI. The public website and documentation site (`site/`) use the principles as guidance, not the Web UI's tokens, layouts, or component contracts. CLI commands, output, and exit behavior remain owned by the [CLI reference](skills/myrlet/references/cli.md) and architecture contract.
+
 ## Principles
 
-### 1. Clarity over decoration
+Apply these in decision-priority order. Truthfulness and authorization boundaries take precedence over visual simplicity.
 
-Make the primary object, its observed state, and the next useful piece of context immediately recognizable. Every visual element should help users read, understand, navigate, or operate the system. Prefer removal over adding another visual layer.
+### 1. Truthful by design
 
-### 2. Calm by default. Alive when working.
+Present observed facts, not optimistic interpretations. Distinguish missing, stale, offline, uncertain, and measured zero. Never trade accurate state or uncertainty for a cleaner appearance. Keep observation distinct from control, especially authorized administration; acknowledging a request is not confirmation of its outcome.
 
-The interface should remain visually stable during ordinary monitoring. Use restrained, localized feedback to communicate real changes and user actions. An active system does not require an animated interface; avoid competing motion, ambient loops, and visual noise.
+### 2. Clarity and density without clutter
 
-### 3. Motion carries meaning
+Optimize for frequent operational scanning. Make the primary object, its state, and the next useful context immediately recognizable. Use progressive disclosure rather than excessive whitespace, decorative cards, or hidden essential actions.
 
-Motion should explain a transition, preserve spatial continuity, or acknowledge an interaction. Keep it short, interruptible where applicable, and subordinate to direct interaction. Never delay a valid action merely to finish an animation. Respect reduced-motion preferences; the same information and actions must remain available without motion.
+### 3. Typography is the interface
 
-### 4. Typography is the interface
+Establish hierarchy through weight, alignment, spacing, and contrast before adding borders or color. Make repeated records easy to compare and long-form content comfortable to read.
 
-Use typography, alignment, spacing, and contrast to establish hierarchy before reaching for more cards, colors, or borders. Keep repeated records easy to scan and long-form content comfortable to read. Stabilize frequently changing numeric values and align comparable measurements. Follow the existing typography and spacing system rather than inventing a separate type scale.
+### 4. The operator owns the viewport
 
-### 5. Truthful by design
+Background data must not take over the user's reading position, focus, selection, expansion, or spatial context. Keep the interface stable during live updates and design for loading, empty, error, stale, and unknown states, not just the ideal screenshot.
 
-Present observed facts, not optimistic interpretations. Distinguish missing, stale, uncertain, and confirmed information. Never manufacture progress, execution activity, health, or success/failure verdicts from an unrelated state. Acknowledgment of a request is not confirmation of its outcome. Design must preserve the distinctions and authority boundaries in the architecture contract.
+### 5. Calm surface, meaningful motion
 
-### 6. Density without clutter
+Keep the surface quiet by default. Motion exists to explain observed state changes, spatial continuity, or interaction feedback; it must never block a newer action. Reduced motion must preserve information and functionality.
 
-Optimize for frequent operational use rather than marketing presentation. Keep primary information visible and secondary detail available through progressive disclosure. Preserve readable labels, useful context, and accessible controls. Density is achieved through hierarchy and alignment, not by shrinking text or hiding essential actions.
+### 6. Keyboard-first and consistent
 
-### 7. Consistency before novelty
-
-Reuse established tokens, controls, icons, interaction behavior, and terminology. Improve a shared pattern at its existing owner when multiple surfaces need the same improvement. Introduce a new pattern only when an existing one cannot adequately address a concrete need. Treat external products as references for principles, not visual templates.
-
-### 8. Details define quality
-
-Care about optical alignment, text wrapping, focus, selection, press feedback, loading, empty and error states, and the transitions between them. Preserve the user's reading position, selection, and focus during live updates when possible. Quality comes from coherent details, not from the number of visual effects.
-
-## Design practice
-
-- **Visual language:** use the established brand, semantic colors, solid surfaces, and shared typography and spacing. The [brand assets](assets/brand/README.md) own the canonical mark; any runtime expression must remain separate from the static identity and must not replace explicit state labels.
-- **Interaction:** make feedback immediate and proportionate. Use keyboard-accessible controls, visible focus, clear labels, and appropriate target sizes. Do not depend on hover or color alone.
-- **Live data:** keep stable identities and layout during updates. Do not reset views or steal focus merely because data arrived. Preserve the distinction between live and last-known information, and let users read historical activity without unsolicited scrolling.
-- **Motion:** prefer existing CSS and shared motion tokens. Add no animation framework or runtime dependency solely for decorative effects; justify any new dependency with a concrete need. Do not change backend behavior or the protocol merely to enable visual effects.
-- **Responsive design:** adapt hierarchy to available space without silently removing essential information or functionality.
-- **Accessibility:** treat keyboard interaction, readable contrast, accessible names, and reduced motion as part of the design, not an optional cleanup.
-
-Concrete Web UI values and surface-specific rules are defined in the [Web UI Design System](#web-ui-design-system) below; the shared tokens and components implement them. Do not create a second token catalog or component specification.
-
-## Design anti-patterns
-
-Avoid decorative gradients, glows, glass effects, redundant cards, arbitrary radii, excessive status colors, theatrical page entrances, and animation on every live update. Do not add a new visual vocabulary for a single component, use fake data to make a view feel active, or turn operational activity into a generic chat feed.
-
-These are defaults for product design, not a reason to rewrite a working interface without evidence of a problem.
+Treat efficient keyboard paths, deterministic focus, and predictable dismissal as first-class interaction design. Reuse established tokens, controls, terminology, and patterns; introduce a new pattern only for a concrete unmet need. Accessibility is part of the design, not a later cleanup.
 
 ## Applying these principles
 
-Before changing a user-facing interface, read this document, including its applicable design-system rules. Inspect the current implementation and, where possible, the actual rendered interface. Preserve accepted decisions unless the change explicitly proposes and justifies a revision.
+Before changing or reviewing a graphical interface, read the principles and the rules applicable to that surface. Inspect the current implementation and, where possible, the actual rendered interface. Preserve accepted decisions unless the change explicitly proposes and justifies a revision.
 
-For a design change, identify the user problem, the existing pattern, the proposed improvement, and the states affected. Prefer the smallest useful change. Review the resulting interface against these principles, including relevant keyboard, appearance, responsive, live-update, and reduced-motion behavior. Report runtime observations separately from source inspection and automated checks; do not claim checks that did not run.
+For a design change, identify the user problem, the existing pattern, the proposed improvement, and the states affected. Prefer the smallest useful change. Review the result against the principles and the applicable verification rules below.
 
 Keep unresolved explorations in their Issue or PR. Update this document when a new durable design rule is accepted, rather than duplicating it in implementation notes. Follow [documentation governance](docs/README.md) and the existing [verification process](docs/contributing/verification.md).
 
@@ -71,17 +52,12 @@ Visual and interaction principles for the Myrlet Web UI (`apps/web/`, React/Type
 
 ### 1. Design Intent — Quiet Precision
 
-Apply Quiet Precision through the following Web-specific constraints.
-
-- **Calm & precise**: restrained solid surfaces, clear labels, aligned identifiers, explicit state.
-- **Truthful**: never invent percentages, step counts, running verdicts, or success/failure from `finished`, `cancelled`, or offline Workers.
-- **Task workspace is strictly observational**: the Web UI is a fleet and Task monitor plus operator administration console, never a Task submission or live Harness control/chat surface. The workspace never creates, imports, cancels, finishes, or messages Tasks, adds subtasks, retries Executions, or changes Task status. Appended in-flight messages sent through the CLI appear passively in the Activity timeline. It may expose copy-to-CLI shortcuts, but copying a command never executes it. Worker, Prompt, capability, policy, and device administration remain separate, explicit controls in their dedicated surfaces and must use the Hub's authorization contract.
-- **Accessible without color**: give every Task status a distinct 16px icon with an accessible English name, and show the visible English label in the Inspector and status filters; keep full keyboard reachability, visible focus rings, and reduced-motion support.
-- **Avoid**: nested decorative cards, gradients/glows, ambient animation, hover-only critical actions, native `<select>` elements, or ad-hoc colors/spacing outside shared tokens.
+The following constraints define the Web UI's product boundary and fact presentation.
+- **Task workspace is strictly observational**: the Web UI is a fleet and Task monitor plus operator administration console, never a Task submission or live Harness control/chat surface. The workspace never creates, imports, cancels, finishes, or messages Tasks, adds subtasks, retries Executions, edits dependencies, or changes Task status. Appended in-flight messages sent through the CLI appear passively in the Activity timeline. It may expose copy-to-CLI shortcuts, but copying a command never executes it. Worker, Prompt, capability, policy, and device administration remain separate, explicit controls in their dedicated surfaces and must use the Hub's authorization contract.
 
 #### Reading workflow facts
 
-Explain `held` with the blocking dependency IDs and statuses, and `queued` with the Slot and capability requirements. Display a Worker assignment only for a committed Claim. Use the latest Hub Result in Task Detail, refresh it on invalidation, and remove it after a confirmed clear. A disconnected Hub leaves the last observation stale. The Web workspace remains a read-only monitor of Task lifecycle and execution data; submission, in-flight `append`, dependency edits, cancellation, and retry belong to the CLI.
+Keep Task, Claim, Execution, and Session distinct. Explain `held` with blocking dependency IDs and statuses and `queued` with Slot and capability requirements. A wakeup leaves a Task queued; display a Worker assignment only for a committed Claim. Use the latest Hub Result in Task Detail, refresh it on invalidation, and remove it after a confirmed clear. Never invent percentages, step counts, or running verdicts; `finished` and `cancelled` are not success/failure verdicts. Hub connectivity does not establish Worker health or execution termination.
 
 ### 2. Tokens and Shared Controls
 
@@ -89,8 +65,8 @@ Explain `held` with the blocking dependency IDs and statuses, and `queued` with 
 - **Brand**: `BrandMark` (the ant collaboration silhouette) paints with `currentColor`; `public/favicon.svg` mirrors the same path and swaps ink to `prefers-color-scheme`.
 - **Fact wording**: Single formatting source for Task status (`Draft`, `Held`, `Queued`, `Dispatched`, `Finished`, `Cancelled`), Claim milestones, and Progress provenance.
 - **Spacing scale**: `4px`, `8px`, `12px`, `16px`, `24px`. Compact desktop controls `28–32px`; dense rows `28–38px`.
-- **Typography**: System sans for UI, monospace only for IDs, shortcuts, and aligned numbers.
-- **Motion**: `120ms` / `180ms` for state changes; respect `prefers-reduced-motion`. No ambient animation.
+- **Typography**: System sans and monospace, with usage defined under Typography and visual craft.
+- **Motion**: `120ms` / `180ms` for ordinary state changes; see Motion below.
 - **Storage**: only non-sensitive view state is persisted — the appearance preference (`myrlet.theme`) and Board layout offsets (`myrlet.atlas.positions`). Neither the Web login credential nor its browser session is in JavaScript or web storage: the Hub keeps the credential server-side and sets only an opaque session in the HttpOnly `myrlet_admin` cookie. **Never** store bearer tokens in `localStorage`, `sessionStorage`, URLs, or packaged assets.
 - **Controls**: no native `<select>` anywhere. Segmented controls (`.mode-switch`, `.theme-segment`), pills, and buttons carry every choice.
 
@@ -100,33 +76,32 @@ These rules make Quiet Precision actionable across the Canvas, List, Inspector, 
 
 #### Information hierarchy and density
 
-- Design for operational scanning, not marketing presentation. A surface should make its primary object, current observed state, and most useful next piece of context easy to identify.
 - Keep the overview concise: identity, state, and one or two decision-relevant signals belong in the primary surface. Put secondary metadata, full Activity, raw JSON, and long Results in the appropriate Inspector or reader view.
 - Do not repeat the same fact in the Canvas, List, Inspector, and status bar without a clear difference in aggregation or interaction. Each surface should add a distinct level of detail.
-- Use aligned columns for repeated records. Use the system monospace face only for IDs, code, shortcuts, and aligned numeric values; use the system sans face for labels and explanatory text.
+- Use aligned columns for repeated records; follow the typography rules below.
 - Prefer readable rows, section headings, and subtle dividers for operational data. Use a card when it represents a meaningful object or independently grouped surface, not as a wrapper around every field. Avoid nested decorative cards.
 - Preserve the compact sizes defined in Tokens and Shared Controls. Density must come from hierarchy and alignment, not unreadably small text or undersized hit targets.
 
 #### Typography and visual craft
 
-- Use the existing semantic type roles in `styles/tokens.css` (metadata, facts, body, item title, panel title) before selecting a raw scale step. Keep heading hierarchy consistent across surfaces. Distinguish primary and secondary content with weight, contrast, and spacing rather than arbitrary size changes.
+- Use the existing semantic type roles in `apps/web/src/styles/tokens.css` (`--type-meta`, `--type-fact`, `--type-body`, `--type-item-title`, `--type-panel-title`) before selecting a raw scale step. Keep heading hierarchy consistent across surfaces. Distinguish primary and secondary content with weight, contrast, and spacing rather than arbitrary size changes.
 - Keep compact labels and single-line controls optically centered. Give multi-line explanations, Markdown, and error details enough line height to read comfortably. Avoid tight line heights that clip glyphs, blanket uppercase, and arbitrary letter spacing; tracking adjustments must suit the actual typeface and role.
-- Use tabular numerals where the current font supports them for changing durations, counts, token usage, and comparable metrics; retain monospace for technical identifiers and code. Align comparable numeric columns, keep units consistent, and reserve enough space for expected values to avoid width changes on every update.
+- Use system sans for UI labels, prose, and inline numbers; use system monospace for technical IDs, code, shortcuts, and aligned numeric readouts or metric columns. For changing numbers embedded in sans text (durations, counts, token usage), use `font-variant-numeric: tabular-nums` where supported. Align comparable numeric columns, keep units consistent, and reserve enough space for expected values; do not switch an existing aligned monospace metric to sans merely to add tabular numerals.
 - Truncate only where space is genuinely constrained. Preserve access to the full value through the existing detail or accessible disclosure path; wrap long prose and provide local overflow for long code or identifiers where appropriate.
 - Align text baselines, control edges, and repeated row content. Review the rendered result rather than relying on identical CSS dimensions alone. Keep border weight, padding, and nested corner geometry visually coherent; use the existing spacing and radius tokens.
 
 #### Iconography
 
 - Reuse the existing icon vocabulary and semantic status glyphs. A familiar action must retain the same icon across surfaces; do not introduce a competing glyph or icon family for novelty.
-- Match size, stroke weight, optical weight, and alignment to adjacent text and neighboring controls. Maintain the existing 16px Task status icon contract; compact icons must not imply compact hit targets.
-- Keep icon-only actions discoverable with accessible names and supplementary tooltips. Do not communicate selection, status, or destructive intent solely through a color or decorative symbol.
+- Match size, stroke weight, optical weight, and alignment to adjacent text and neighboring controls. Give each Task status a distinct 16px icon with an accessible English name and visible English label in the Inspector and status filters; compact icons must not imply compact hit targets.
+- Do not communicate destructive intent solely through a decorative symbol.
 
 #### Surfaces, color, and shape
 
 - Use semantic CSS custom properties from `apps/web/src/styles/tokens.css`. Do not add raw colors, one-off spacing, arbitrary radii, or local theme overrides when an existing token expresses the same role.
 - Use the accent for interactive emphasis such as primary actions, focus, and selection. Do not use the accent as a substitute for Task, Worker, or connection-state semantics.
-- Every meaningful status must remain understandable without color: pair its semantic color with the shared icon and visible label. Unknown, stale, offline, and zero are different facts.
-- Establish hierarchy primarily through surface tone, borders, typography, and spacing. Reserve shadows for overlays or an explicitly selected/elevated object; do not use shadow as the default separator between every content block.
+- Every meaningful status must remain understandable without color: pair its semantic color with the shared icon and visible label.
+- Use restrained solid surfaces; avoid decorative gradients, glows, glass effects, and excessive status colors. Reserve shadows for overlays or an explicitly selected/elevated object; do not use shadow as the default separator between every content block.
 - Use the shared radius scale consistently. Pills are for compact statuses, filters, and segmented choices; they are not a default shape for large content containers.
 
 #### Component state contract
@@ -150,18 +125,16 @@ Design and review every interactive or data-bearing component across the states 
 #### Interaction and accessibility
 
 - Every meaningful pointer interaction must have a keyboard-accessible equivalent. Keep focus order aligned with visual reading order and preserve visible focus rings.
-- Hover is transient feedback; selection is explicit state. Do not use hover styling to imply that an object is selected or that an operation has been committed.
 - Do not hide critical actions behind hover. A hover-revealed convenience action must also appear on keyboard focus and remain available through an accessible path on touch layouts.
 - Give icon-only controls an accessible name. Pair status icons with visible text wherever the surrounding layout permits; tooltips are supplementary, not the only label.
 - Overlays must define Escape behavior, focus entry, and focus restoration to the actual triggering control. Keep the existing Inspector and Workers overlay interaction contracts.
-- Task observation and operator administration are separate interaction domains. Never add Task lifecycle or live-Harness controls — create, import, append, cancel, finish, retry, or dependency edits — to the Task workspace; keep explicitly authorized administration in its dedicated surfaces.
 
 #### Micro-interactions
 
 - Give buttons and icon buttons immediate hover, focus, and pressed feedback using the shared control styles. A pressed appearance acknowledges input, not successful execution. Avoid feedback that shifts surrounding layout or moves the hit target.
 - For an accepted asynchronous operator action, show its scoped pending state and prevent accidental duplicate submission where necessary. Report success or failure only after the corresponding result is known. A copy action may briefly change its label or icon after confirmed clipboard success; failure must not appear as success.
-- Keep selection indicators for tabs, segmented controls, and filters distinct from hover. A moving indicator is optional when it clarifies selection; selected content and keyboard navigation must update without waiting for its animation.
-- Anchor popovers and menus to their trigger. Keep entry and exit consistent with the existing overlay/focus contract; expanding a section should preserve its heading and surrounding context. Never require a hover animation to reveal an essential action.
+- Apply the component state contract to tabs, segmented controls, and filters. A moving indicator is optional when it clarifies selection; selected content and keyboard navigation must update without waiting for its animation.
+- Anchor popovers and menus to their trigger. Keep entry and exit consistent with the existing overlay/focus contract; expanding a section should preserve its heading and surrounding context.
 - Prefer local inline feedback for routine actions. Use existing notifications for outcomes needing attention, and explicit confirmation for consequential operations where the existing product contract requires it. Avoid repeated toasts for passive telemetry.
 
 #### Perceived performance
@@ -172,9 +145,8 @@ Design and review every interactive or data-bearing component across the states 
 
 #### Motion
 
-- Use the shared motion tokens for ordinary state and control transitions. Keep motion short and purposeful; do not add ambient animation or decorative looping effects.
-- Motion may explain a real state change, a live relationship, or user-triggered navigation. It must not imply progress or execution activity that the Hub has not reported.
-- Use the existing fast/base durations and easing curves (`--duration-fast`, `--duration-base`, `--ease-out`, `--ease-drawer`). Prefer the fast transition for ordinary control feedback and the base transition for meaningful surface changes. Do not create per-component timing scales or add spring physics by default.
+- No ambient animation or decorative looping effects. Do not animate unreported progress or execution activity. Prefer existing CSS; do not add an animation dependency or change backend/protocol behavior for decorative effects.
+- Use the existing durations, easing curves, and composite transitions in `apps/web/src/styles/tokens.css` (`--duration-fast`, `--duration-base`, `--ease-out`, `--ease-drawer`, `--transition-colors`, `--transition-control`, `--transition-surface`). Prefer the fast transition for ordinary control feedback and the base transition for meaningful surface changes. Do not create per-component timing scales or add spring physics by default.
 - For entry/exit or expansion, keep the visual origin tied to the initiating control or existing surface. Prefer explicit property transitions (opacity, transform, colors) over `transition: all`; use layout animation only where the relationship is important and measurement cost is justified. Avoid animating size changes on high-frequency telemetry.
 - Motion must be interruptible: a second click, new state, Escape, or direct manipulation takes precedence over an unfinished transition. Retarget or cancel stale motion instead of queuing animations. Do not defer focus, action availability, or state correctness until a transition ends.
 - Limit simultaneous motion to the elements whose meaning changed. Do not stagger routine live updates, replay entry effects on re-render, or animate every numeric tick. Prefer immediate static changes when movement provides no benefit.
@@ -216,7 +188,7 @@ The workspace is a full-bleed **spatial canvas** workspace beneath a compact two
 - **Workers**: Opens a centered master–detail modal overlay with Worker inventory, approval state, and occupied or available Slots. Reported Executor entries show their kind and advisory `models` list read-only; an empty list reads as the Harness default. A unified `useEscapeLayer` stack dismisses `Pair a Worker` → Worker Detail drawer → Workers overlay in strict order, and on desktop the detail drawer sits beside the table rather than overlapping columns. The [authorization contract](docs/architecture/authorization.md) defines who can perform each action.
 - **Keyboard**: Use `⌘K` / `Ctrl+K` for the Task finder and `?` for the shortcut sheet. `Escape` dismisses the topmost active overlay layer before clearing filters or selection.
 
-**Excluded from the UI**: Task creation/import/cancel/finish/subtask/retry entry points, live Harness control/chat panels, graph canvas mutation/workflow editors, Saved Views managers, a raw SSE event browser (the former Events tab), static login topology diagrams, and production-bundled demo fixtures or component galleries (keep fixtures/galleries test-only).
+**Additional exclusions** (beyond the Task workspace boundary in Design Intent): graph canvas mutation/workflow editors, Saved Views managers, a raw SSE event browser (the former Events tab), static login topology diagrams, and production-bundled demo fixtures or component galleries (keep fixtures/galleries test-only).
 
 #### Activity timeline
 
@@ -235,6 +207,6 @@ Messages use role-aware text presentation. Adjacent reasoning blocks start colla
 
 Before shipping a UI change:
 1. Run the frontend typecheck, unit tests, and production build (`apps/web`), plus the Rust workspace checks (`hub` embeds `apps/web/dist`).
-2. Inspect the running Web UI in both resolved appearances (light and dark, including System following the OS) at desktop widths, checking keyboard focus, truncation, and reduced motion.
+2. Inspect the running Web UI in both resolved appearances (light and dark, including System following the OS) at desktop and constrained/narrow widths, checking keyboard focus, truncation, overflow, clipped controls, accessible actions, and reduced motion.
 3. Exercise the relevant state transitions, rapid repeated interactions, and live updates while reading or manipulating the view. Check typography, optical alignment, numerical stability, focus retention, and unintended layout shifts in the affected surfaces.
 4. Report automated tests and visual checks honestly as separate evidence.
