@@ -20,7 +20,7 @@ An agent should be able to discover each supported operation, see who acts on it
 
 1. **Preserve authority and truth**: Task coordination state (`held`, `queued`, `dispatched`, `finished`, `cancelled`), Claim state, and Harness-authored Progress and Result stay distinct. Never display `finished` as success or `cancelled` as system failure.
 2. **Make uncertainty visible**: Offline Workers, missing Progress, and stale reports are shown explicitly—never fabricated as zeros, running states, or outcomes.
-3. **Calm, dense UI**: The Web UI follows the [UI Design System](docs/design/ui-system.md): restrained surfaces, explicit state, accessible-without-color status labels, and no decorative animation.
+3. **Calm, dense UI**: The Web UI follows the [UI Design System](DESIGN.md#web-ui-design-system): restrained surfaces, explicit state, accessible-without-color status labels, and no decorative animation.
 4. **Keep the release focused**: Use the read-only Board, List, and Task Inspector to observe work and Deliverables, and use per-scope Prompt management and Worker management to configure the fleet. Task coordination and in-flight `myrlet append` steering belong to the CLI; graph editing, saved view managers, workflow builders, and browser-based Task or live-Harness controls are outside this scope.
 
 ## Scope
