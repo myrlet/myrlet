@@ -169,6 +169,16 @@ impl RuntimeCore {
     /// Serialize all reconciliation of one Task behind its own lock, so the poll loop, the
     /// exit handler, the reconnect flush, and a manual command never overlap for one Task.
     async fn reconcile(&self, task_id: &TaskId) {
+        self.reconcile_with(task_id, true).await;
+    }
+
+    /// Reconcile Result and Activity only; Progress has its own low-frequency fallback.
+    async fn reconcile_reports(&self, task_id: &TaskId) {
+        self.reconcile_with(task_id, false).await;
+    }
+
+    /// The shared lock, connection, and record lookup for both reconciliation paths.
+    async fn reconcile_with(&self, task_id: &TaskId, with_progress: bool) {
         // A shutdown makes no new Hub report: the drain records what it observed locally and
         // the process exits without fabricating a Finish, even if a connection token is still
         // present while the socket closes.
@@ -184,25 +194,10 @@ impl RuntimeCore {
             return;
         };
         self.reconcile_record(&entry, &record, &connection_id).await;
-        let outcome = self.reconcile_progress_locked(task_id).await;
-        outcome.log(task_id);
-        self.release_start_if_settled(&entry, task_id);
-    }
-
-    /// Reconcile Result and Activity only; Progress has its own low-frequency fallback.
-    async fn reconcile_reports(&self, task_id: &TaskId) {
-        if self.shutting_down.load(Ordering::SeqCst) {
-            return;
+        if with_progress {
+            let outcome = self.reconcile_progress_locked(task_id).await;
+            outcome.log(task_id);
         }
-        let entry = self.registry.entry(task_id);
-        let _guard = entry.reconcile.lock().await;
-        let Some(connection_id) = self.session.connection_id() else {
-            return;
-        };
-        let Some(record) = self.store.get(task_id) else {
-            return;
-        };
-        self.reconcile_record(&entry, &record, &connection_id).await;
         self.release_start_if_settled(&entry, task_id);
     }
 

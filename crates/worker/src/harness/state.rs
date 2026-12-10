@@ -32,8 +32,7 @@ pub use types::{Action, Call, Command, Native, NativeReply, Op, Profile, Timer, 
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Purpose {
-    Startup,
-    Next,
+    Prompt,
     Steer { call: Call },
     FollowUp { call: Call, text: String },
     ClearForRecovery,
@@ -42,7 +41,7 @@ enum Purpose {
 impl Purpose {
     /// Whether settlement must wait for this operation's answer before closing.
     fn may_add_work(&self) -> bool {
-        !matches!(self, Self::Startup | Self::Next)
+        !matches!(self, Self::Prompt)
     }
 }
 
@@ -69,7 +68,6 @@ pub struct Machine {
     /// Outstanding calls and the request ID each answers.
     calls: HashMap<Call, String>,
     recent: Recent,
-    now_ms: i64,
     out: Vec<Action>,
 }
 
@@ -92,7 +90,6 @@ impl Machine {
             next_op: 0,
             calls: HashMap::new(),
             recent: Recent::default(),
-            now_ms: 0,
             out: Vec::new(),
         }
     }
@@ -101,20 +98,14 @@ impl Machine {
     pub fn start(&mut self, prompt: String) -> Vec<Action> {
         if !self.started && !self.ended {
             self.started = true;
-            self.begin_turn(Purpose::Startup, prompt);
+            self.begin_turn(Purpose::Prompt, prompt);
         }
         self.take()
     }
 
     /// Apply one control request. Its answer is an [`Action::Reply`] for `call`, now or once
     /// the native outcome is observed.
-    pub fn control(
-        &mut self,
-        call: Call,
-        request: &TaskControlPayload,
-        now_ms: i64,
-    ) -> Vec<Action> {
-        self.now_ms = now_ms;
+    pub fn control(&mut self, call: Call, request: &TaskControlPayload) -> Vec<Action> {
         // An Append without a delivery is a follow-up.
         let delivery = request.delivery.or(Some(AppendDelivery::FollowUp));
         let fingerprint = Fingerprint {
@@ -147,8 +138,7 @@ impl Machine {
     }
 
     /// Apply one decoded native observation.
-    pub fn native(&mut self, event: Native, now_ms: i64) -> Vec<Action> {
-        self.now_ms = now_ms;
+    pub fn native(&mut self, event: Native) -> Vec<Action> {
         if !self.ended {
             match event {
                 Native::Response { op, result } => self.on_response(op, result),
@@ -161,16 +151,14 @@ impl Machine {
     }
 
     /// Apply the result of writing `op`'s command to stdin.
-    pub fn written(&mut self, op: Op, result: Written, now_ms: i64) -> Vec<Action> {
-        self.now_ms = now_ms;
+    pub fn written(&mut self, op: Op, result: Written) -> Vec<Action> {
         if !self.ended {
             self.on_written(op, result);
         }
         self.take()
     }
 
-    pub fn timer(&mut self, timer: Timer, now_ms: i64) -> Vec<Action> {
-        self.now_ms = now_ms;
+    pub fn timer(&mut self, timer: Timer) -> Vec<Action> {
         if !self.ended {
             self.on_timer(timer);
         }
@@ -178,11 +166,10 @@ impl Machine {
     }
 
     /// The execution is stopping: settle every outstanding answer honestly.
-    pub fn exited(&mut self, now_ms: i64) -> Vec<Action> {
+    pub fn exited(&mut self) -> Vec<Action> {
         if self.ended {
             return Vec::new();
         }
-        self.now_ms = now_ms;
         self.ended = true;
         self.closing = true;
         self.turn_active = false;
@@ -250,21 +237,6 @@ impl Machine {
             },
         );
         self.out.push(Action::Native { op, command });
-    }
-
-    /// Hold a message at the back for the next turn.
-    fn push_held_back(&mut self, text: String) {
-        self.held.push_back(text);
-    }
-
-    /// Hold a message at the front (a withdrawn natively queued message).
-    fn push_held_front(&mut self, text: String) {
-        self.held.push_front(text);
-    }
-
-    /// Remove the next message to run.
-    fn take_held_front(&mut self) -> Option<String> {
-        self.held.pop_front()
     }
 }
 
