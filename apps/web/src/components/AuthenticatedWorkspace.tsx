@@ -21,20 +21,19 @@ import { useWorkspaceShortcuts } from "../state/useWorkspaceShortcuts";
 import { useWorkspaceNavigation } from "../state/useWorkspaceNavigation";
 import { AdminAccessPanel } from "./AdminAccessPanel";
 import { CapabilitiesPanel } from "./CapabilitiesPanel";
-import { TaskHoverCard } from "./TaskHoverCard";
-import { HoverTaskDetail } from "./HoverTaskDetail";
 import { InspectorSlot } from "./InspectorSlot";
 import { PromptsModal } from "./prompts/PromptsModal";
 import { ShortcutsModal } from "./ShortcutsModal";
 
 import type { AtlasBoardMeta, TaskGraphControls } from "./TaskGraphView";
-import type { WorkspaceMode } from "../model/workspaceMode";
+import type { WorkspaceMode, WorkspaceProjection } from "../model/workspaceMode";
 import type { TaskReportView } from "./TaskReportPane";
 import { WorkersDrawer } from "./WorkersDrawer";
 import { useWorkerCommandNotices } from "./useWorkerCommandNotices";
 import { WorkspaceChrome } from "./workspace/WorkspaceChrome";
 import { WorkspaceStatusBar } from "./workspace/WorkspaceStatusBar";
 import { WorkspaceViewStack } from "./workspace/WorkspaceViewStack";
+import { useFlipProjection } from "./workspace/useFlipProjection";
 
 const INITIAL_ATLAS_META: AtlasBoardMeta = {
   zoomPercent: 100,
@@ -54,8 +53,10 @@ interface AuthenticatedWorkspaceProps {
 export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, notify }: AuthenticatedWorkspaceProps) {
   const { tasks, workers } = hub;
 
-  /* A fresh session opens on the full Board with every loaded Task in view. */
+  /* A fresh session opens on the Topology canvas with every loaded Task in view. */
   const [mode, setMode] = useState<WorkspaceMode>("board");
+  const [projection, setProjection] = useState<WorkspaceProjection>("topology");
+  const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
   const [workersOpen, setWorkersOpen] = useState(false);
   const [promptsOpen, setPromptsOpen] = useState(false);
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
@@ -66,15 +67,21 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const [reportView, setReportView] = useState<TaskReportView | null>(null);
   const [pendingReportTaskId, setPendingReportTaskId] = useState<string | null>(null);
 
-  const [previewId, setPreviewId] = useState<string | null>(null);
-  useEffect(() => {
-    hub.watchPreviewActivity?.(previewId);
-    return () => hub.watchPreviewActivity?.(null);
-  }, [hub.watchPreviewActivity, previewId]);
-  const hoverAuthFailure = useCallback((client: NonNullable<typeof hub.clientRef.current>) => {
-    if (client === hub.clientRef.current) hub.disconnect();
-  }, [hub.clientRef, hub.disconnect]);
   const workspaceRef = useRef<HTMLDivElement>(null);
+  const { prepareFlip } = useFlipProjection(workspaceRef, projection);
+  const selectProjection = useCallback(
+    (next: WorkspaceProjection) => {
+      if (next === projection) return;
+      prepareFlip();
+      setMode("board");
+      setProjection(next);
+    },
+    [prepareFlip, projection],
+  );
+  const selectedWorkerRecord = useMemo(
+    () => (selectedWorkerId === null ? null : (workers.find((w) => w.workerId === selectedWorkerId) ?? null)),
+    [selectedWorkerId, workers],
+  );
   /** Chrome and status bar join the inert background while the workbench is modal. */
   const chromeRef = useRef<HTMLElement | null>(null);
   const statusBarRef = useRef<HTMLElement | null>(null);
@@ -161,8 +168,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const {
     taskReturn,
     revealTask,
-    jumpToTask,
-    selectTaskFromList,
     openRelatedTask,
     returnToSourceTask,
     focusWorkerTasks,
@@ -427,6 +432,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           if (next === "list") inspector.close();
           setMode(next);
         }}
+        projection={projection}
+        onSelectProjection={selectProjection}
       />
 
       {hub.logoutError === null ? null : (
@@ -457,6 +464,14 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         inspector={inspector}
         mode={mode}
         boardMode={boardMode}
+        projection={projection}
+        selectedWorkerId={selectedWorkerId}
+        onSelectWorker={(workerId) => {
+          void hub.selectTask(null);
+          setSelectedWorkerId(workerId);
+          inspector.reveal();
+        }}
+        onPairWorker={hub.adminAuthorization === "confirmed" ? openWorkers : undefined}
         reportView={reportView}
         tasksTruncated={hub.snapshot?.tasksTruncated ?? false}
         workspaceRef={workspaceRef}
@@ -470,25 +485,17 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         onToggleInspector={toggleInspector}
         onFit={fitBoard}
       >
-        <TaskHoverCard key={mode} surfaceRef={workspaceRef} tasks={scopedTasks}
-          enabled={!inspector.open && !reportView && !workersOpen && !promptsOpen && !shortcutsOpen && !capabilitiesOpen && !adminAccessOpen}
-          onWatchTask={setPreviewId}>
-          {(task, dismiss) => <HoverTaskDetail key={task.id} summary={task} clientRef={hub.clientRef}
-            onAuthFailure={hoverAuthFailure} hubConnected={hub.connection === "connected"}
-            activityHint={hub.activityHint} workers={workers} taskLabels={taskLabels} workerOnline={workerOnline}
-            onCopyText={copyText} onClose={dismiss} onSelectTask={jumpToTask}
-            onToggleExpanded={() => selectTaskFromList(task.id)}
-            onOpenReport={report => { void hub.selectTask(task.id); openReport(report); }}
-            onOpenWorker={id => { dismiss(); focusWorkerTasks(id); }}
-            onExploreRelations={id => { dismiss(); setMode("board"); void hub.selectTask(id); requestAnimationFrame(() => atlasRef.current?.focusRelations(id)); }}
-            onLocateInList={id => { dismiss(); locateTaskInList(id); }} />}
-        </TaskHoverCard>
         {reportView === null && <InspectorSlot
           inspector={inspector}
           selectedTaskId={hub.selectedTaskId}
           selectedSummary={selectedSummary}
           selectedTask={hub.selectedTask}
           selectedTree={hub.selectedTree}
+          selectedWorker={selectedWorkerRecord}
+          onClearWorkerSelection={() => {
+            setSelectedWorkerId(null);
+            inspector.close();
+          }}
           loading={hub.detailLoading}
           error={hub.detailError}
           tasks={scopedTasks}

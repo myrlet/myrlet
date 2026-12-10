@@ -26,7 +26,6 @@ import {
   safeAreaCenter,
   scaleAroundPoint,
 } from "./atlasViewport";
-import { atlasAxisScales } from "./atlasProjection";
 import type { AtlasViewportSize } from "./atlasViewport";
 
 interface UseAtlasViewportArgs {
@@ -205,11 +204,10 @@ export function useAtlasViewport({
       gestureCameraRef.current = true;
       setViewState((previous) => {
         const scale = targetScale ?? previous.scale;
-        const { scaleX, scaleY } = atlasAxisScales(scale);
         return {
           scale,
-          panX: width / 2 - worldX * scaleX,
-          panY: height / 2 - worldY * scaleY,
+          panX: width / 2 - worldX * scale,
+          panY: height / 2 - worldY * scale,
         };
       });
     },

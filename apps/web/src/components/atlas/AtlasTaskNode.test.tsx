@@ -115,7 +115,7 @@ describe("Atlas Task card information allocation", () => {
     const facts = visibleFacts(unselected.container);
     expect(facts).toEqual(["Finished", "Stable card", "general · 2m 5s"]);
     expect(unselectedNode?.style.width).toBe("264px");
-    expect(unselectedNode?.style.height).toBe("66px");
+    expect(unselectedNode?.style.height).toBe("74px");
     unselected.unmount();
 
     const selected = renderCard(task, true);
@@ -123,7 +123,7 @@ describe("Atlas Task card information allocation", () => {
     expect(selectedNode?.getAttribute("data-selected")).toBe("true");
     expect(visibleFacts(selected.container)).toEqual(facts);
     expect(selectedNode?.style.width).toBe("264px");
-    expect(selectedNode?.style.height).toBe("66px");
+    expect(selectedNode?.style.height).toBe("74px");
   });
 
   it("moves from Progress counts to compact elapsed archive when the Snapshot finishes", () => {

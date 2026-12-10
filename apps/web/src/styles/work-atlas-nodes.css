@@ -794,17 +794,24 @@
   transition: opacity var(--duration-fast) var(--ease-out);
 }
 
-/* ---- L1: Macro (25%–48%) — Compact 1:1 Crisp Topology Nodes ---- */
+/* ---- Morphological Cancelled Tombstone ---- */
+.atlas-node[data-status="cancelled"] .atlas-node-title {
+  color: var(--text-muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--text-muted) 55%, transparent);
+}
+
+/* ---- L1: Macro (< 48% enter, > 54% exit) — Lightweight Topology Overview ---- */
 .atlas-stage[data-lod="macro"] .atlas-node[data-compact-card="true"] {
-  padding: 4px 8px;
+  padding: 6px 10px;
   gap: 6px;
   align-items: center;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
 }
 
 .atlas-stage[data-lod="macro"] .atlas-node:not([data-compact-card="true"]) {
-  padding: 5px 8px;
-  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
 }
 
 .atlas-stage[data-lod="macro"] .atlas-node[data-status="dispatched"] {

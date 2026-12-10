@@ -123,33 +123,12 @@ export function CenterIsland(props: CenterIslandProps) {
 
   return (
     <div className="island island-center" role="region" aria-label="Filters">
-      <div className="perspective-switch" role="group" aria-label="Task perspective">
+      <div className="perspective-switch" role="group" aria-label="Focus perspective">
         <button
           type="button"
           className="perspective-btn"
-          data-active={perspective === "active"}
-          aria-pressed={perspective === "active"}
-          onClick={() => onSelectPerspective("active")}
-          title="Held, Queued, and Dispatched Tasks"
-        >
-          <span>Active</span>
-          <span className="tabular">{formatCount(activeCount)}</span>
-        </button>
-        <button
-          type="button"
-          className="perspective-btn"
-          data-active={perspective === "recent"}
-          aria-pressed={perspective === "recent"}
-          onClick={() => onSelectPerspective("recent")}
-          title="Active and unarchived Tasks (excluding Tasks archived >24h ago)"
-        >
-          <span>Recent</span>
-        </button>
-        <button
-          type="button"
-          className="perspective-btn"
-          data-active={perspective === "all"}
-          aria-pressed={perspective === "all"}
+          data-active={perspective === "all" || perspective === "recent"}
+          aria-pressed={perspective === "all" || perspective === "recent"}
           onClick={() => onSelectPerspective("all")}
           title={
             archivedCount > 0
@@ -158,6 +137,17 @@ export function CenterIsland(props: CenterIslandProps) {
           }
         >
           <span>All</span>
+        </button>
+        <button
+          type="button"
+          className="perspective-btn"
+          data-active={perspective === "active"}
+          aria-pressed={perspective === "active"}
+          onClick={() => onSelectPerspective("active")}
+          title="Dispatched, Held, and Queued Tasks"
+        >
+          <span>Active &amp; Blocked</span>
+          <span className="tabular">{formatCount(activeCount)}</span>
         </button>
       </div>
 

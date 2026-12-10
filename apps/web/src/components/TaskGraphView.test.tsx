@@ -313,24 +313,23 @@ describe("TaskGraphView standalone columns", () => {
 
     const world = view.container.querySelector<HTMLElement>(".atlas-world") as HTMLElement;
     const node = view.container.querySelector<HTMLElement>(".atlas-node")!;
-    const stdWidth = Number.parseFloat(node.style.width);
-    const stdHeight = Number.parseFloat(node.style.height);
+    const stdWidth = node.style.width;
+    const stdHeight = node.style.height;
     expect(stage.getAttribute("data-lod")).toBe("standard");
-    expect(world.style.transform).not.toContain("scale(");
+    expect(world.style.transform).toContain("scale(");
 
-    // Zoom in past 1.25 -> micro (cards physically expand at 1:1 CSS pixels)
+    // Zoom in past 1.25 -> stays standard with fixed card geometry (no Micro resizing)
     act(() => {
       controlsRef.current?.zoomIn();
       controlsRef.current?.zoomIn();
       controlsRef.current?.zoomIn();
     });
     await settle(30);
-    expect(stage.getAttribute("data-lod")).toBe("micro");
-    expect(world.style.transform).not.toContain("scale(");
-    expect(Number.parseFloat(node.style.width)).toBeGreaterThan(stdWidth);
-    expect(Number.parseFloat(node.style.height)).toBeGreaterThan(stdHeight);
+    expect(stage.getAttribute("data-lod")).toBe("standard");
+    expect(node.style.width).toBe(stdWidth);
+    expect(node.style.height).toBe(stdHeight);
 
-    // Cancelled tasks must never render a green progress bar in Micro
+    // Cancelled tasks must never render a green progress bar
     const cancelledCard = view.container.querySelector<HTMLElement>(
       '[data-task-id="t_cancelled_steps"]',
     )!;
@@ -341,7 +340,7 @@ describe("TaskGraphView standalone columns", () => {
     await settle(30);
     expect(stage.getAttribute("data-lod")).toBe("standard");
 
-    // Zoom out past 0.48 -> macro (cards physically compact at 1:1 CSS pixels)
+    // Zoom out past 0.48 -> macro (fixed card geometry, Macro-only LOD)
     act(() => {
       for (let i = 0; i < 6; i += 1) {
         controlsRef.current?.zoomOut();
@@ -349,8 +348,7 @@ describe("TaskGraphView standalone columns", () => {
     });
     await settle(30);
     expect(stage.getAttribute("data-lod")).toBe("macro");
-    expect(world.style.transform).not.toContain("scale(");
-    expect(Number.parseFloat(node.style.width)).toBeLessThan(stdWidth);
-    expect(Number.parseFloat(node.style.height)).toBeLessThan(stdHeight);
+    expect(node.style.width).toBe(stdWidth);
+    expect(node.style.height).toBe(stdHeight);
   });
 });

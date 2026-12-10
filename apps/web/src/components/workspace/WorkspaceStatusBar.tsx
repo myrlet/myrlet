@@ -1,4 +1,4 @@
-/** The workspace footer: connection, Worker presence, and the visible counts. */
+/** The workspace footer: connection, Worker presence + slots, and visible counts. */
 
 import type { RefObject } from "react";
 
@@ -40,8 +40,17 @@ export function WorkspaceStatusBar({
   /** Wall-clock timestamp of the latest applied Snapshot. */
   readonly lastSyncedAtMs?: number | null;
 }) {
+  const onlineWorkers = workers.filter((worker) => isWorkerOnline(worker));
+  const totalSlots = onlineWorkers.reduce((sum, worker) => sum + (worker.inventory?.slots ?? 0), 0);
+  const occupiedSlots = onlineWorkers.reduce(
+    (sum, worker) => sum + worker.activeTasks,
+    0,
+  );
   const bounded = tasksTruncated && totalTasks != null;
-  const loadedLabel = bounded ? `${loadedCount} / ${totalTasks} loaded (snapshot limit)` : `${loadedCount} loaded`;
+  const partialLoad = loadedCount < matchedCount;
+  const loadedLabel = bounded
+    ? `${loadedCount} / ${totalTasks} loaded`
+    : `${loadedCount} loaded`;
   const syncedClock =
     lastSyncedAtMs === null
       ? null
@@ -50,6 +59,13 @@ export function WorkspaceStatusBar({
           minute: "2-digit",
           second: "2-digit",
         });
+
+  const rightText = boardMode
+    ? `${matchedCount} matching${
+        atlasMeta.context ? ` · ${atlasMeta.context} retained context` : ""
+      }${bounded || partialLoad ? ` · ${loadedLabel}` : ""}`
+    : `${matchedCount} matching${bounded || partialLoad ? ` · ${loadedLabel}` : ""}`;
+
   return (
     <footer
       ref={elementRef}
@@ -64,8 +80,9 @@ export function WorkspaceStatusBar({
         />
         <span className="workspace-status-label">Hub {CONNECTION_LABELS[connection]}</span>
         <span className="workspace-status-divider" aria-hidden="true" />
-        <span className="workspace-status-label">
-          Workers {workers.filter((worker) => isWorkerOnline(worker)).length}/{workers.length} online
+        <span className="workspace-status-label tabular">
+          Workers {onlineWorkers.length}/{workers.length} online
+          {totalSlots > 0 ? ` (${occupiedSlots}/${totalSlots} slots)` : ""}
           {connection === "connected" ? "" : " (last known)"}
         </span>
         {syncedClock !== null ? (
@@ -77,15 +94,7 @@ export function WorkspaceStatusBar({
           </>
         ) : null}
       </div>
-      <div className="workspace-status-right tabular">
-        {boardMode
-          ? `${Math.max(0, atlasMeta.onCanvas - atlasMeta.context)} matching${
-              atlasMeta.context ? ` · ${atlasMeta.context} retained context` : ""
-            }${bounded ? ` · ${loadedCount} / ${totalTasks} loaded` : ""}`
-          : !bounded && matchedCount === loadedCount
-            ? `${matchedCount} matching`
-            : `${matchedCount} matching · ${loadedLabel}`}
-      </div>
+      <div className="workspace-status-right tabular">{rightText}</div>
     </footer>
   );
 }

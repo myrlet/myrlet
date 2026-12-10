@@ -9,14 +9,27 @@
 import type { SnapshotTaskSummary, TaskStatus } from "../api/types";
 
 export const NODE_WIDTH = 264;
-export const NODE_HEIGHT = 148;
-export const NODE_HEIGHT_COMPACT = 66;
+/** Dispatched focal card height. */
+export const NODE_HEIGHT = 152;
+/** Held / Queued / Draft compact alert card height. */
+export const NODE_HEIGHT_ALERT = 124;
+/** Finished compact outcome chip height (inside DAG islands). */
+export const NODE_HEIGHT_COMPACT = 74;
+/** Cancelled slim muted tombstone height (inside DAG islands). */
+export const NODE_HEIGHT_CANCELLED = 62;
 
-/** Terminal archive capsules (`finished` / `cancelled`) compress to half height. */
+/** Morphological status-driven fixed card height on the Topology canvas. */
 export function nodeHeightFor(status: TaskStatus): number {
-  return status === "finished" || status === "cancelled"
-    ? NODE_HEIGHT_COMPACT
-    : NODE_HEIGHT;
+  switch (status) {
+    case "dispatched":
+      return NODE_HEIGHT;
+    case "finished":
+      return NODE_HEIGHT_COMPACT;
+    case "cancelled":
+      return NODE_HEIGHT_CANCELLED;
+    default:
+      return NODE_HEIGHT_ALERT;
+  }
 }
 
 export type AtlasEdgeKind = "parent" | "dependency" | "source";

@@ -20,9 +20,7 @@ import type {
 
 export const INSPECTOR_MIN_WIDTH = 360;
 export const INSPECTOR_MAX_WIDTH = 620;
-const DEFAULT_INSPECTOR_WIDTH = 460;
-
-const desktopPreview = () => window.matchMedia?.("(hover: hover) and (pointer: fine) and (min-width: 1025px)").matches ?? false;
+const DEFAULT_INSPECTOR_WIDTH = 420;
 
 interface UseInspectorPanelOptions {
   /** The workspace body that goes inert behind the narrow sheet. */
@@ -49,7 +47,7 @@ export function useInspectorPanel({
   const stopResizeRef = useRef<(() => void) | null>(null);
 
   const reveal = useCallback(() => {
-    setExpanded(desktopPreview());
+    setExpanded(false);
     setOpen(true);
   }, []);
   const close = useCallback(() => {
@@ -67,7 +65,6 @@ export function useInspectorPanel({
   const expand = useCallback(() => setExpanded(true), []);
   const collapse = useCallback(() => {
     setExpanded(false);
-    if (desktopPreview()) setOpen(false);
   }, []);
   const toggleExpanded = useCallback(() => setExpanded((current) => !current), []);
 
@@ -175,6 +172,7 @@ export function useInspectorPanel({
   return {
     open,
     width,
+    narrow,
     expanded,
     panelRef,
     reveal,

@@ -9,7 +9,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Archive, Braces, Check, Clock3, Copy, Server, X } from "lucide-react";
+import { Archive, Braces, Check, Clock3, Copy, Maximize2, Minimize2, Server, X } from "lucide-react";
 
 import type { TaskRecord, TaskTreeResponse, TaskStatus, WorkerRecord } from "../../api/types";
 import { formatDuration, formatRelativeTime } from "../../format";
@@ -208,6 +208,8 @@ export function LoadedDetailHeader({
   onClose,
   jsonMode,
   onToggleJson,
+  expanded,
+  onToggleExpanded,
   returnTask = null,
   onReturnTask,
   workers = [],
@@ -272,6 +274,21 @@ export function LoadedDetailHeader({
                 </nav>
               )}
               <div className="detail-header-actions" role="group" aria-label="Task detail view">
+                {onToggleExpanded ? (
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={expanded ? "Collapse Focus Reader to side workbench" : "Expand to Focus Reader"}
+                    title={expanded ? "Collapse to side workbench" : "Expand to Focus Reader (⤢)"}
+                    onClick={onToggleExpanded}
+                  >
+                    {expanded ? (
+                      <Minimize2 size={14} strokeWidth={1.75} aria-hidden="true" />
+                    ) : (
+                      <Maximize2 size={14} strokeWidth={1.75} aria-hidden="true" />
+                    )}
+                  </button>
+                ) : null}
                 <CloseButton onClose={onClose} />
               </div>
             </div>
@@ -285,6 +302,21 @@ export function LoadedDetailHeader({
               {task.task.title}
             </h2>
             <div className="detail-header-actions" role="group" aria-label="Task detail view">
+              {onToggleExpanded ? (
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label={expanded ? "Collapse Focus Reader to side workbench" : "Expand to Focus Reader"}
+                  title={expanded ? "Collapse to side workbench" : "Expand to Focus Reader (⤢)"}
+                  onClick={onToggleExpanded}
+                >
+                  {expanded ? (
+                    <Minimize2 size={14} strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <Maximize2 size={14} strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                </button>
+              ) : null}
               <CloseButton onClose={onClose} />
             </div>
           </div>

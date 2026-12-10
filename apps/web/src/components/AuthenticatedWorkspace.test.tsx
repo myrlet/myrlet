@@ -122,14 +122,12 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     const listBtn = within(listGroup).getByRole("button", { name: "List" });
     expect(listBtn.getAttribute("aria-pressed")).toBe("false");
 
-    const perspectiveSwitch = screen.getByRole("group", { name: "Task perspective" });
+    const perspectiveSwitch = screen.getByRole("group", { name: "Focus perspective" });
     const perspectiveButtons = within(perspectiveSwitch).getAllByRole("button");
-    expect(perspectiveButtons[0]?.textContent).toContain("Active");
-    expect(perspectiveButtons[1]?.textContent).toBe("Recent");
-    expect(perspectiveButtons[2]?.textContent).toBe("All");
-    expect(perspectiveButtons[0]?.getAttribute("aria-pressed")).toBe("false");
-    expect(perspectiveButtons[1]?.getAttribute("aria-pressed")).toBe("true");
-    expect(perspectiveButtons[2]?.getAttribute("aria-pressed")).toBe("false");
+    expect(perspectiveButtons[0]?.textContent).toBe("All");
+    expect(perspectiveButtons[1]?.textContent).toContain("Active");
+    expect(perspectiveButtons[0]?.getAttribute("aria-pressed")).toBe("true");
+    expect(perspectiveButtons[1]?.getAttribute("aria-pressed")).toBe("false");
 
     expect(document.querySelector(".view-body")?.getAttribute("data-view")).toBe("board");
   });
@@ -137,7 +135,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
   it("explains an empty Active scope and returns directly to the finished Tasks in All", async () => {
     render(<Harness calls={[]} tasks={[ENDED]} />);
 
-    const perspective = screen.getByRole("group", { name: "Task perspective" });
+    const perspective = screen.getByRole("group", { name: "Focus perspective" });
     fireEvent.click(within(perspective).getByRole("button", { name: /Active/ }));
     expect(within(perspective).getByRole("button", { name: /Active/ }).getAttribute("aria-pressed")).toBe("true");
 
@@ -153,7 +151,9 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     expect(
       within(perspective).getByRole("button", { name: "All" }).getAttribute("aria-pressed"),
     ).toBe("true");
-    expect(document.querySelectorAll(".atlas-node").length).toBeGreaterThan(0);
+    expect(
+      screen.getByRole("button", { name: /Standalone History/i }).textContent,
+    ).toContain("1 finished");
   });
 
   it("has no global search or palette entry and ignores the palette hotkey", () => {
@@ -183,7 +183,7 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
     const calls: (string | null)[] = [];
     render(<Harness calls={calls} />);
 
-    const perspective = screen.getByRole("group", { name: "Task perspective" });
+    const perspective = screen.getByRole("group", { name: "Focus perspective" });
     fireEvent.click(within(perspective).getByRole("button", { name: /Active/ }));
 
     fireEvent.click(screen.getByRole("button", { name: "Status" }));
@@ -197,15 +197,15 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
     fireEvent.click(queuedOption);
     expect(screen.getByRole("button", { name: "Queued" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Workers" }));
-    const panel = document.querySelector(".workers-panel");
+    fireEvent.click(screen.getByRole("button", { name: /Workers/ }));
+    const panel = document.querySelector(".worker-slots-view");
     expect(panel).not.toBeNull();
     fireEvent.click(await within(panel as HTMLElement).findByText("Filtered target"));
 
     await waitFor(() => expect(calls).toContain(TARGET.id));
     expect(screen.getByRole("button", { name: "Status" })).toBeTruthy();
     expect(
-      within(screen.getByRole("group", { name: "Task perspective" }))
+      within(screen.getByRole("group", { name: "Focus perspective" }))
         .getByRole("button", { name: "All" })
         .getAttribute("aria-pressed"),
     ).toBe("true");
@@ -218,7 +218,7 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
     const calls: (string | null)[] = [];
     render(<Harness calls={calls} />);
 
-    const perspective = screen.getByRole("group", { name: "Task perspective" });
+    const perspective = screen.getByRole("group", { name: "Focus perspective" });
     fireEvent.click(within(perspective).getByRole("button", { name: /Active/ }));
 
     fireEvent.click(screen.getByRole("button", { name: "Status" }));
@@ -228,8 +228,8 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
     );
     expect(screen.getByRole("button", { name: "Dispatched" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Workers" }));
-    const panel = document.querySelector(".workers-panel") as HTMLElement;
+    fireEvent.click(screen.getByRole("button", { name: /Workers/ }));
+    const panel = document.querySelector(".worker-slots-view") as HTMLElement;
     fireEvent.click(await within(panel).findByText("Filtered target"));
 
     await waitFor(() => expect(calls).toContain(TARGET.id));
@@ -237,7 +237,7 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
     // TARGET was visible under Active + Dispatched, so neither is cleared.
     expect(screen.getByRole("button", { name: "Dispatched" })).toBeTruthy();
     expect(
-      within(screen.getByRole("group", { name: "Task perspective" }))
+      within(screen.getByRole("group", { name: "Focus perspective" }))
         .getByRole("button", { name: /Active/ })
         .getAttribute("aria-pressed"),
     ).toBe("true");
@@ -247,7 +247,15 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
 
 describe("AuthenticatedWorkspace Worker administration", () => {
   function openWorkers(): HTMLElement {
-    fireEvent.click(screen.getByRole("button", { name: "Workers" }));
+    fireEvent.click(screen.getByRole("button", { name: /Workers/ }));
+    const laneHeader = document.querySelector(".worker-lane-header") as HTMLElement | null;
+    if (laneHeader) {
+      fireEvent.click(laneHeader);
+      const manageBtn = screen.queryByRole("button", { name: /Manage Worker/i });
+      if (manageBtn) {
+        fireEvent.click(manageBtn);
+      }
+    }
     return document.querySelector(".workers-panel") as HTMLElement;
   }
 
