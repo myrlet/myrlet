@@ -897,17 +897,15 @@ async fn a_cancel_keeps_heartbeating_while_a_progress_sync_holds_the_reconcile_l
     let pending = tokio::task::spawn_blocking(move || sync(&sync_home, "task_one"));
     assert!(matches!(hub.next_report().await, Report::Progress { .. }));
 
-    // Synchronize on the cancel frame actually reaching the Worker, then hold the lock (beyond
-    // the 1 s lease) while observing the heartbeats it forces. Because the cancel frame was
-    // already delivered before this window opens, a heartbeat observed now was sent by the
-    // shared heartbeat helper inside the waiting cancel handler, not a frame the outer loop
-    // had already queued. Keeping the lock past the lease TTL proves liveness, not mere queuing
-    // of two arbitrary frames.
+    // Wait for the cancel frame to leave the Hub, then hold the lock beyond the lease while
+    // observing heartbeats. This does not prove the Worker entered the cancel handler; it
+    // proves that, after the cancel was in flight and no answer arrived, the Worker kept
+    // stamping fresh heartbeats across the whole lease. Frames stamped before delivery are
+    // ignored below, so queued pre-cancel frames cannot satisfy the assertion.
     hub.send_frame(hub.cancel_frame("task_one"));
     hub.await_cancel_sent("task_one").await;
-    // Anything the Worker frames from here on was produced while the cancel handler runs; the
-    // elapsed-time guard proves the lock is held past the 1 s lease. A heartbeat stamped after
-    // this instant is fresh liveness, not a frame the outer loop had already queued.
+    // A heartbeat stamped after this instant was produced after the cancel frame left the Hub.
+    // It is fresh relative to the cancel, not a frame that was already queued before it.
     let cancel_delivered_ms = protocol::now_ms();
     let held_since = Instant::now();
     let held = Duration::from_millis(1_300);

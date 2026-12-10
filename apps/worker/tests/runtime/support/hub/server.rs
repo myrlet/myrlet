@@ -233,10 +233,10 @@ impl StubHub {
 
     /// Wait until a `task.cancel` frame for `task_id` has been written to the Worker's socket.
     ///
-    /// This is the deterministic "cancel is in flight" signal: the Worker may not have
-    /// reached its handler yet, but the frame is no longer queued in this process. A test
-    /// that then observes a heartbeat knows the handler is alive even though the reconcile
-    /// lock is still held elsewhere.
+    /// This proves only that the frame left the Hub; it does **not** prove the Worker entered
+    /// its cancel handler, which runs asynchronously after the socket read. A test can then
+    /// assert that the Worker keeps framing fresh heartbeats while no cancel answer arrives,
+    /// which shows the session stayed alive without claiming handler entry.
     pub async fn await_cancel_sent(&mut self, task_id: &str) {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {

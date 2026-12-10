@@ -198,3 +198,38 @@ async fn claude() {
 async fn codex() {
     accept(HarnessKind::Codex, "codex").await;
 }
+
+/// Resolve a pre-existing Session through the mounted root, without launching a Harness.
+///
+/// Used for the Docker container-recreation check: the same operator-provided directory is
+/// mounted into a fresh Worker container, and this resolves the same Session ID. It reads no
+/// record and modifies nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "container acceptance only; requires MYRLET_SESSION_* variables"]
+async fn resolve_existing() {
+    // This test is container-only; skip it in a plain `--ignored` run that does not name it.
+    let Ok(kind_name) = std::env::var("MYRLET_SESSION_KIND") else {
+        return;
+    };
+    let kind = match kind_name.as_str() {
+        "pi" => HarnessKind::Pi,
+        "claude" => HarnessKind::Claude,
+        "codex" => HarnessKind::Codex,
+        other => panic!("MYRLET_SESSION_KIND must be pi, claude or codex: {other:?}"),
+    };
+    let root = PathBuf::from(std::env::var("MYRLET_SESSION_ROOT").expect("root"));
+    let task_dir = PathBuf::from(std::env::var("MYRLET_SESSION_TASK_DIR").expect("task dir"));
+    let session_id = std::env::var("MYRLET_SESSION_ID").expect("session id");
+
+    let resolved = native_session::resolve(kind, &root, Some(&session_id), &task_dir)
+        .unwrap_or_else(|error| panic!("resolve {kind:?}: {error:?}"));
+    assert_eq!(resolved.session_id, session_id);
+    assert!(
+        resolved.path.is_file(),
+        "the resolved Session is a readable file"
+    );
+    eprintln!(
+        "[evidence] container resolve {kind:?}: {}",
+        resolved.path.display()
+    );
+}
