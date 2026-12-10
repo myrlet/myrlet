@@ -50,7 +50,7 @@ describe("UnifiedTaskPanel", () => {
     });
     const view = renderPanel(task);
     expect(screen.queryByRole("heading", { name: "Execution Summary" })).toBeNull();
-    expect(screen.queryByText("Private report heading")).toBeNull();
+    expect(screen.getByText(/Private report heading/)).toBeTruthy();
     const resources = screen.getByText("Deliverables");
     const plan = screen.getByText("Execution plan");
     expect(resources.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -79,9 +79,8 @@ describe("UnifiedTaskPanel", () => {
     expect(disclosure().open).toBe(false);
     fireEvent.click(disclosure().querySelector("summary")!);
     view.refresh({ ...task, status: "finished" });
-    expect(disclosure().open).toBe(false);
+    expect(disclosure().open).toBe(true);
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("1");
-    fireEvent.click(disclosure().querySelector("summary")!);
     expect(Array.from(view.container.querySelectorAll(".overview-plan-step"), row => row.getAttribute("data-status"))).toEqual(["done", "blocked", "pending"]);
   });
   it("shows waiting and empty states, and exposes a report with no links on its own", () => {
@@ -99,7 +98,7 @@ describe("UnifiedTaskPanel", () => {
     });
     expect(screen.getAllByRole("button", { name: "View result" })).toHaveLength(1);
     expect(screen.queryByText("None yet")).toBeNull();
-    expect(screen.queryByText("Report without links")).toBeNull();
+    expect(screen.getByText("Report without links")).toBeTruthy();
   });
 
   it("distinguishes uncertain execution from a confirmed cancellation", () => {

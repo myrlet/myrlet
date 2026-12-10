@@ -383,6 +383,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           toggleWorkers();
         }}
         workersTriggerRef={workersTriggerRef}
+        onlineWorkerCount={workers.filter((w) => w.online && !w.revoked).length}
+        totalWorkerCount={workers.length}
         pendingWorkerCount={workers.filter((w) => !w.revoked && w.approval === "pending").length}
         promptsOpen={promptsOpen}
         onTogglePrompts={() => {

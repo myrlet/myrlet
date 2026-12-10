@@ -29,7 +29,7 @@ it('automatically reveals active detail and preserves a manual collapse on refre
   expect(row.open).toBe(false);
   view.rerender(<PlanSection steps={active} status="finished" live={false}/>);
   expect(view.container.querySelector('[aria-current="step"]')).toBeNull();
-  expect(view.container.querySelector<HTMLDetailsElement>('.overview-plan-disclosure')?.open).toBe(false);
+  expect(view.container.querySelector<HTMLDetailsElement>('.overview-plan-disclosure')?.open).toBe(true);
 });
 
 it('keeps state, estimated width and resolution count independent for every ordered pair', () => {

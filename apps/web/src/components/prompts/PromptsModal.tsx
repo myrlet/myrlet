@@ -386,6 +386,12 @@ export function PromptsModal({
             <BookText size={15} strokeWidth={1.75} aria-hidden="true" />
             <h2 className="prompts-modal-title">Prompts</h2>
             <span className="prompts-modal-count tabular">{configured.size}</span>
+            <span
+              className="prompts-modal-order"
+              title="Configured Prompts are delivered together in order (Hub → Space → Worker) in each Task's immutable first-claim Context snapshot; unconfigured scopes are omitted"
+            >
+              Effective order: Hub → Space → Worker
+            </span>
           </div>
           <div className="prompts-modal-actions">
             <button

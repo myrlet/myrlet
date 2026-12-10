@@ -274,7 +274,7 @@ export function PlanSection({
           </details>
         )}
       </div>
-      <details key={status} className="overview-plan-disclosure" open={status === "dispatched"}>
+      <details key={status} className="overview-plan-disclosure" open={status === "dispatched" || steps.length <= 10}>
         <summary className="overview-plan-toggle" title="Expand or collapse step details">
           {heading}<span className="visually-hidden">Step details</span>
         </summary>

@@ -21,6 +21,8 @@ export interface WorkspaceChromeProps {
   readonly workersOpen: boolean;
   readonly onToggleWorkers: () => void;
   readonly workersTriggerRef: RefObject<HTMLButtonElement | null>;
+  readonly onlineWorkerCount?: number;
+  readonly totalWorkerCount?: number;
   readonly pendingWorkerCount?: number;
   readonly promptsOpen?: boolean;
   readonly onTogglePrompts?: () => void;
@@ -67,6 +69,8 @@ export function WorkspaceChrome({
   workersOpen,
   onToggleWorkers,
   workersTriggerRef,
+  onlineWorkerCount,
+  totalWorkerCount,
   pendingWorkerCount = 0,
   promptsOpen = false,
   onTogglePrompts,
@@ -128,6 +132,11 @@ export function WorkspaceChrome({
         >
           <Server size={13} strokeWidth={1.75} aria-hidden="true" />
           <span>Workers</span>
+          {totalWorkerCount !== undefined && totalWorkerCount > 0 ? (
+            <span className="workers-trigger-count tabular" aria-hidden="true">
+              {onlineWorkerCount ?? 0}/{totalWorkerCount}
+            </span>
+          ) : null}
           {pendingWorkerCount > 0 ? (
             <span className="workers-trigger-pending" aria-hidden="true">
               {pendingWorkerCount}
@@ -165,20 +174,6 @@ export function WorkspaceChrome({
       </div>
 
       <div className="workspace-nav workspace-nav-secondary">
-        <CenterIsland
-          perspective={perspective}
-          activeCount={activeCount}
-          onSelectPerspective={onSelectPerspective}
-          statuses={statuses}
-          statusCounts={statusCounts}
-          onToggleStatus={onToggleStatus}
-          onClearStatuses={onClearStatuses}
-          archivedCount={archivedCount}
-          workerToken={workerToken}
-          onClearWorker={onClearWorker}
-          isolated={isolated}
-          onClearIsolation={onClearIsolation}
-        />
         <div className="workspace-filter-scope">
           <SpacePicker
             spaces={spaces}
@@ -196,6 +191,21 @@ export function WorkspaceChrome({
             </span>
           ) : null}
         </div>
+        <CenterIsland
+          perspective={perspective}
+          activeCount={activeCount}
+          onSelectPerspective={onSelectPerspective}
+          statuses={statuses}
+          statusCounts={statusCounts}
+          onToggleStatus={onToggleStatus}
+          onClearStatuses={onClearStatuses}
+          archivedCount={archivedCount}
+          workerToken={workerToken}
+          onClearWorker={onClearWorker}
+          isolated={isolated}
+          onClearIsolation={onClearIsolation}
+        />
+        <span className="header-spacer" />
         <div className="mode-switch" role="group" aria-label="Task list panel">
           <button
             ref={listTriggerRef}

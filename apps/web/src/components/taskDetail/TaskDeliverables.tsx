@@ -152,6 +152,21 @@ function ArtifactList({
 }
 
 /** Outputs only: Summary, Artifacts, Links, and the Result Markdown. */
+function resultExcerpt(markdown: string): string {
+  const lines = markdown
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .replace(/^#+\s*/, "")
+        .replace(/^[-*+]\s+/, "")
+        .replace(/`([^`]+)`/g, "$1")
+        .replace(/\*\*([^*]+)\*\*/g, "$1")
+        .trim(),
+    )
+    .filter((line) => line.length > 0 && !line.startsWith("```") && !line.startsWith("|---"));
+  return lines.slice(0, 3).join(" · ");
+}
+
 export function TaskDeliverables({
   task,
   outputs,
@@ -192,21 +207,24 @@ export function TaskDeliverables({
   ].filter(Boolean);
 
   /* When a full Result exists and there are no structured links/artifacts,
-     keep Deliverables to one flat row with the View result trigger — no
-     redundant expandable summary block duplicating the report. */
+     elevate the Result preview with a clear View result trigger. */
   if (!hasItems && hasReport) {
+    const excerpt = resultExcerpt(result?.markdown ?? "");
     return (
-      <section className="task-deliverables task-deliverables-empty" aria-label="Deliverables">
-        <span className="task-inline-label">Deliverables</span>
-        <button
-          type="button"
-          className="task-section-link view-result"
-          data-report-trigger="true"
-          onClick={() => onOpenReport(result?.markdown ?? "", result?.recordedAtMs ?? null)}
-        >
-          <FileText size={13} aria-hidden="true" />
-          View result
-        </button>
+      <section className="task-deliverables task-result-callout" aria-label="Deliverables">
+        <div className="task-result-callout-head">
+          <span className="task-inline-label">Deliverables</span>
+          <button
+            type="button"
+            className="button button-sm view-result"
+            data-report-trigger="true"
+            onClick={() => onOpenReport(result?.markdown ?? "", result?.recordedAtMs ?? null)}
+          >
+            <FileText size={13} aria-hidden="true" />
+            <span>View result</span>
+          </button>
+        </div>
+        {excerpt ? <p className="task-result-excerpt">{excerpt}</p> : null}
       </section>
     );
   }

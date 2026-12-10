@@ -260,6 +260,7 @@ export function TaskListPanel({
                   ? shortId(row.task.claimedWorkerId)
                   : "";
               const indent = trimmed !== "" ? 0 : Math.min(row.depth, 5) * 14;
+              const spaceId = "spaceId" in row.task ? row.task.spaceId : row.task.task.spaceId;
               const isArchived =
                 row.task.archivedAtMs != null && Number.isFinite(row.task.archivedAtMs);
               const focusRow = (): void => {
@@ -335,6 +336,11 @@ export function TaskListPanel({
                     <span className="list-panel-row-title" title={`${row.title} (${shortId(row.id)})`}>
                       {row.title}
                     </span>
+                    {spaceId ? (
+                      <span className="list-panel-space-tag" title={`Space: ${spaceId}`}>
+                        {spaceId}
+                      </span>
+                    ) : null}
                     {isArchived ? (
                       <span
                         className="list-panel-archived-tag"

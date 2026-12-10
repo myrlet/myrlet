@@ -113,7 +113,7 @@ describe("Atlas Task card information allocation", () => {
     const unselected = renderCard(task, false);
     const unselectedNode = unselected.container.querySelector<HTMLElement>(".atlas-node");
     const facts = visibleFacts(unselected.container);
-    expect(facts).toEqual(["Finished", "Stable card", "Finished · 2m 5s"]);
+    expect(facts).toEqual(["Finished", "Stable card", "general · 2m 5s"]);
     expect(unselectedNode?.style.width).toBe("264px");
     expect(unselectedNode?.style.height).toBe("66px");
     unselected.unmount();
@@ -158,7 +158,7 @@ describe("Atlas Task card information allocation", () => {
     expect(visibleFacts(view.container)).toEqual([
       "Finished",
       "Long running",
-      "Finished · 3/5 steps · 3m 5s",
+      "general · 3/5 steps · 3m 5s",
     ]);
     // No Result excerpt or StepSegments leak back onto the card.
     expect(view.container.querySelector(".atlas-node-document")).toBeNull();
@@ -218,7 +218,7 @@ describe("Atlas Task card information allocation", () => {
     expect(visibleFacts(noRecord.container)).toEqual([
       "Cancelled",
       "Cancelled later",
-      "Cancelled",
+      "general",
     ]);
     expect(textOf(noRecord.container, ".atlas-node-signal-text")).not.toMatch(/\d/);
     noRecord.unmount();
@@ -232,7 +232,7 @@ describe("Atlas Task card information allocation", () => {
     });
     const withRecord = renderCard(finished);
     expect(textOf(withRecord.container, ".atlas-node-signal-text")).toBe(
-      `Finished · ${formatDuration(CREATED_MS, CREATED_MS + 305_000)}`,
+      `general · ${formatDuration(CREATED_MS, CREATED_MS + 305_000)}`,
     );
     expect(textOf(withRecord.container, ".atlas-node-signal-text")).toContain("5m 5s");
   });

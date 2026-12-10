@@ -573,11 +573,17 @@ export function ActivityTabView({
                 <div className="activity-toolbar-utilities">
                   <span
                     className="activity-count tabular"
-                    title={`Loaded ${activity.items.length} / ${task.activityCount} events`}
+                    title={
+                      filter !== "all" || query.trim() !== ""
+                        ? `${shownItems.length} matching in ${activity.items.length} loaded of ${task.activityCount} total events`
+                        : `Loaded ${activity.items.length} / ${task.activityCount} events`
+                    }
                   >
                     {jumpToLatest && activity.hasMore
                       ? `Loading latest (${activity.items.length}/${task.activityCount})…`
-                      : `${activity.items.length}/${task.activityCount}`}
+                      : filter !== "all" || query.trim() !== ""
+                        ? `${shownItems.length} / ${task.activityCount}`
+                        : `${activity.items.length}/${task.activityCount}`}
                   </span>
                   {offscreenNewCount > 0 ? (
                     <button

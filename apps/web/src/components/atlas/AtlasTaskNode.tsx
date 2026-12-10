@@ -383,7 +383,8 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
     const statusWord = isFinished ? "Finished" : "Cancelled";
     const isArchived = task.archivedAtMs != null && Number.isFinite(task.archivedAtMs);
     const subtitleParts = [
-      workerName ? `${statusWord} · ${workerName}` : statusWord,
+      task.spaceId || null,
+      workerName || null,
       isArchived ? "Archived" : null,
       signal.text,
     ].filter(Boolean);
