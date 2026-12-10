@@ -74,10 +74,13 @@ impl<'a> Search<'a> {
         let Some(mut entries) = self.enumerate(dir) else {
             return;
         };
-        while let Some(name) = self.next_name(&mut entries) {
+        loop {
             if self.done() {
                 return;
             }
+            let Some(name) = self.next_name(&mut entries) else {
+                return;
+            };
             if name_matches(self.layout, &name, self.session_id) {
                 self.consider(dir, &name);
             }
@@ -115,10 +118,13 @@ impl<'a> Search<'a> {
         let Some(mut entries) = self.enumerate(dir) else {
             return;
         };
-        while let Some(name) = self.next_name(&mut entries) {
+        loop {
             if self.done() {
                 return;
             }
+            let Some(name) = self.next_name(&mut entries) else {
+                return;
+            };
             if !is_component(&name, LENGTHS[depth]) {
                 continue;
             }
