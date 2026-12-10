@@ -105,15 +105,6 @@ pub struct Launch {
     pub handshake: Handshake,
 }
 
-/// A Session-open handshake a Harness needs before it accepts a prompt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Handshake {
-    /// The startup prompt is the first native record (Claude Code, Pi).
-    None,
-    /// JSON-RPC `initialize` → `initialized` → `thread/start` (Codex App Server).
-    AppServer,
-}
-
 /// How a requested model reaches the Harness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelArg {
@@ -121,6 +112,15 @@ pub enum ModelArg {
     Cli,
     /// Passed on the native session-open request instead (Codex `thread/start`).
     SessionOpen,
+}
+
+/// A Session-open handshake a Harness needs before it accepts a prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Handshake {
+    /// The startup prompt is the first native record (Claude Code, Pi).
+    None,
+    /// JSON-RPC `initialize` → `initialized` → `thread/start` (Codex App Server).
+    AppServer,
 }
 
 /// Constructor hooks for the native stream codec and the Activity parser.
@@ -238,5 +238,21 @@ mod tests {
         assert!(codex.steer && !codex.native_follow_up && codex.turn_id_required);
         let pi = HarnessKind::Pi.harness().profile;
         assert!(pi.steer && pi.native_follow_up && !pi.turn_id_required);
+    }
+
+    #[test]
+    fn every_kind_names_a_session_layout() {
+        assert!(matches!(
+            HarnessKind::Claude.harness().sessions.layout,
+            Layout::Claude
+        ));
+        assert!(matches!(
+            HarnessKind::Codex.harness().sessions.layout,
+            Layout::Codex
+        ));
+        assert!(matches!(
+            HarnessKind::Pi.harness().sessions.layout,
+            Layout::Pi
+        ));
     }
 }

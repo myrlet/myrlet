@@ -2,9 +2,9 @@
 //! ordered Executor adapters (`storage.md`).
 //!
 //! YAML only: environment variables never override it. `hub`, `hubCaFile`,
-//! `shutdownTimeoutMs`, and Executor `path` / `args` stay local and are never reported;
-//! only the derived inventory (`slots`, `capabilities`, ordered `executors` with their
-//! advisory model lists) leaves the Worker.
+//! `shutdownTimeoutMs`, and Executor `path` / `args` / `sessionDir` stay local and are never
+//! reported; only the derived inventory (`slots`, `capabilities`, ordered `executors` with
+//! their advisory model lists) leaves the Worker.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -44,7 +44,8 @@ pub struct WorkerConfig {
 }
 
 /// One configured Harness adapter: `kind`, an optional local `path`, `args` only for
-/// the plain `process` Executor, and an optional operator-maintained `models` list.
+/// the plain `process` Executor, an optional operator-maintained `models` list, and an
+/// optional operator-supplied native Session directory.
 /// There is no Executor `id` and no Executor timeout.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -61,6 +62,13 @@ pub struct ExecutorConfig {
     /// Harness default; Myrlet never probes, installs, or validates a Task value against it.
     #[serde(default)]
     pub models: Vec<String>,
+    /// Operator-supplied root of this Harness's native Session storage. Myrlet only
+    /// *locates* the single Session associated with a claimed Task and confirms it is
+    /// readable; it never reads Session records, never reports this path, never writes or
+    /// deletes native files, and does not manage Session persistence. A missing or
+    /// unreadable directory never affects execution.
+    #[serde(default)]
+    pub session_dir: Option<PathBuf>,
 }
 
 impl WorkerConfig {
@@ -121,6 +129,29 @@ impl WorkerConfig {
                 return Err(ConfigError::EmptyPath {
                     kind: executor.kind.as_str(),
                 });
+            }
+            if let Some(session_dir) = &executor.session_dir {
+                if executor.kind == ExecutorKind::Process {
+                    return Err(ConfigError::SessionDirForProcess);
+                }
+                if session_dir.as_os_str().is_empty() {
+                    return Err(ConfigError::EmptySessionDir {
+                        kind: executor.kind.as_str(),
+                    });
+                }
+                if !session_dir.is_absolute() {
+                    return Err(ConfigError::RelativeSessionDir {
+                        kind: executor.kind.as_str(),
+                    });
+                }
+                if session_dir
+                    .components()
+                    .any(|component| component == std::path::Component::ParentDir)
+                {
+                    return Err(ConfigError::SessionDirTraversal {
+                        kind: executor.kind.as_str(),
+                    });
+                }
             }
             let mut models = HashSet::with_capacity(executor.models.len());
             for model in &executor.models {
@@ -197,6 +228,15 @@ impl WorkerConfig {
             .or_else(|| self.executors.first().map(|executor| executor.kind))
     }
 
+    /// The operator-supplied native Session directory of one Executor kind, if configured.
+    /// The path stays local to the Worker; it is never part of the reported inventory.
+    pub fn session_dir(&self, kind: ExecutorKind) -> Option<&Path> {
+        self.executors
+            .iter()
+            .find(|executor| executor.kind == kind)
+            .and_then(|executor| executor.session_dir.as_deref())
+    }
+
     /// Graceful shutdown drain bound in milliseconds (default 30 s).
     pub fn shutdown_timeout_ms(&self) -> u64 {
         self.shutdown_timeout_ms
@@ -250,6 +290,16 @@ pub enum ConfigError {
     EmptyModelName { kind: &'static str },
     #[error("executor kind {kind:?} declares the model {model:?} more than once")]
     DuplicateModelName { kind: &'static str, model: String },
+    #[error("the plain process executor has no native Session and must not declare sessionDir")]
+    SessionDirForProcess,
+    #[error("executor kind {kind:?} has an empty sessionDir")]
+    EmptySessionDir { kind: &'static str },
+    #[error("executor kind {kind:?} sessionDir must be an absolute path")]
+    RelativeSessionDir { kind: &'static str },
+    #[error(
+        "executor kind {kind:?} sessionDir must not contain parent-directory (`..`) components"
+    )]
+    SessionDirTraversal { kind: &'static str },
     #[error("worker.yaml has slots but configures no executor")]
     NoExecutor,
     #[error("capability name {name:?} is not a valid capability name")]
