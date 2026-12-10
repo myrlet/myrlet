@@ -107,6 +107,20 @@ These rules make Quiet Precision actionable across the Canvas, List, Inspector, 
 - Prefer readable rows, section headings, and subtle dividers for operational data. Use a card when it represents a meaningful object or independently grouped surface, not as a wrapper around every field. Avoid nested decorative cards.
 - Preserve the compact sizes defined in Tokens and Shared Controls. Density must come from hierarchy and alignment, not unreadably small text or undersized hit targets.
 
+#### Typography and visual craft
+
+- Use the existing semantic type roles in `styles/tokens.css` (metadata, facts, body, item title, panel title) before selecting a raw scale step. Keep heading hierarchy consistent across surfaces. Distinguish primary and secondary content with weight, contrast, and spacing rather than arbitrary size changes.
+- Keep compact labels and single-line controls optically centered. Give multi-line explanations, Markdown, and error details enough line height to read comfortably. Avoid tight line heights that clip glyphs, blanket uppercase, and arbitrary letter spacing; tracking adjustments must suit the actual typeface and role.
+- Use tabular numerals where the current font supports them for changing durations, counts, token usage, and comparable metrics; retain monospace for technical identifiers and code. Align comparable numeric columns, keep units consistent, and reserve enough space for expected values to avoid width changes on every update.
+- Truncate only where space is genuinely constrained. Preserve access to the full value through the existing detail or accessible disclosure path; wrap long prose and provide local overflow for long code or identifiers where appropriate.
+- Align text baselines, control edges, and repeated row content. Review the rendered result rather than relying on identical CSS dimensions alone. Keep border weight, padding, and nested corner geometry visually coherent; use the existing spacing and radius tokens.
+
+#### Iconography
+
+- Reuse the existing icon vocabulary and semantic status glyphs. A familiar action must retain the same icon across surfaces; do not introduce a competing glyph or icon family for novelty.
+- Match size, stroke weight, optical weight, and alignment to adjacent text and neighboring controls. Maintain the existing 16px Task status icon contract; compact icons must not imply compact hit targets.
+- Keep icon-only actions discoverable with accessible names and supplementary tooltips. Do not communicate selection, status, or destructive intent solely through a color or decorative symbol.
+
 #### Surfaces, color, and shape
 
 - Use semantic CSS custom properties from `apps/web/src/styles/tokens.css`. Do not add raw colors, one-off spacing, arbitrary radii, or local theme overrides when an existing token expresses the same role.
@@ -142,11 +156,43 @@ Design and review every interactive or data-bearing component across the states 
 - Overlays must define Escape behavior, focus entry, and focus restoration to the actual triggering control. Keep the existing Inspector and Workers overlay interaction contracts.
 - Task observation and operator administration are separate interaction domains. Never add Task lifecycle or live-Harness controls — create, import, append, cancel, finish, retry, or dependency edits — to the Task workspace; keep explicitly authorized administration in its dedicated surfaces.
 
+#### Micro-interactions
+
+- Give buttons and icon buttons immediate hover, focus, and pressed feedback using the shared control styles. A pressed appearance acknowledges input, not successful execution. Avoid feedback that shifts surrounding layout or moves the hit target.
+- For an accepted asynchronous operator action, show its scoped pending state and prevent accidental duplicate submission where necessary. Report success or failure only after the corresponding result is known. A copy action may briefly change its label or icon after confirmed clipboard success; failure must not appear as success.
+- Keep selection indicators for tabs, segmented controls, and filters distinct from hover. A moving indicator is optional when it clarifies selection; selected content and keyboard navigation must update without waiting for its animation.
+- Anchor popovers and menus to their trigger. Keep entry and exit consistent with the existing overlay/focus contract; expanding a section should preserve its heading and surrounding context. Never require a hover animation to reveal an essential action.
+- Prefer local inline feedback for routine actions. Use existing notifications for outcomes needing attention, and explicit confirmation for consequential operations where the existing product contract requires it. Avoid repeated toasts for passive telemetry.
+
+#### Perceived performance
+
+- Acknowledge input immediately and render available context without waiting on unrelated requests or transitions. Keep loading and errors scoped to the affected region, rather than replacing an entire usable workspace.
+- Preserve valid last-known content during refresh with an honest freshness indicator when appropriate. Reserve stable space for initial loading content; avoid flashing skeletons for background updates or imposing artificial loading delays.
+- Keep scrolling, typing, dragging, and keyboard navigation responsive during streaming and animation. Prefer updating affected content only. Optimize demonstrable rendering problems rather than introducing speculative caching or animation infrastructure.
+
 #### Motion
 
 - Use the shared motion tokens for ordinary state and control transitions. Keep motion short and purposeful; do not add ambient animation or decorative looping effects.
 - Motion may explain a real state change, a live relationship, or user-triggered navigation. It must not imply progress or execution activity that the Hub has not reported.
+- Use the existing fast/base durations and easing curves (`--duration-fast`, `--duration-base`, `--ease-out`, `--ease-drawer`). Prefer the fast transition for ordinary control feedback and the base transition for meaningful surface changes. Do not create per-component timing scales or add spring physics by default.
+- For entry/exit or expansion, keep the visual origin tied to the initiating control or existing surface. Prefer explicit property transitions (opacity, transform, colors) over `transition: all`; use layout animation only where the relationship is important and measurement cost is justified. Avoid animating size changes on high-frequency telemetry.
+- Motion must be interruptible: a second click, new state, Escape, or direct manipulation takes precedence over an unfinished transition. Retarget or cancel stale motion instead of queuing animations. Do not defer focus, action availability, or state correctness until a transition ends.
+- Limit simultaneous motion to the elements whose meaning changed. Do not stagger routine live updates, replay entry effects on re-render, or animate every numeric tick. Prefer immediate static changes when movement provides no benefit.
 - Respect `prefers-reduced-motion`; reduce or remove non-essential movement without removing the underlying state change or information.
+
+#### Real-time presentation and spatial continuity
+
+- Preserve stable Task and Worker identities, selection, expansion, scroll position, and Canvas viewport across ordinary Snapshot and Activity updates. Update the affected fields in place; do not replay a whole view's entrance on refresh.
+- Do not automatically reorder a list solely for visual effect. Where an existing sort or filter legitimately changes membership or position, keep the selected or focused item identifiable and avoid unnecessary displacement. Animate movement only if it improves comprehension and does not conflict with direct manipulation.
+- In Activity, follow new entries only while the user is already following the live end; otherwise preserve the reading anchor and offer a non-disruptive way to return to the latest content when needed. Late updates to an existing entry must not reset its expansion or reorder the observed sequence.
+- Keep Worker connectivity, approval, Slot occupancy, and execution observation distinct. An occupied Slot or dispatched Task does not by itself prove active execution. Reflect known capacity changes without inventing activity, health, or progress; show stale or unknown facts explicitly.
+- On reconnect, reconcile to the authoritative observation without presenting an intermediate empty state as fact. Surface the connection change locally, not through repeated animation across the fleet.
+
+#### Brand expression
+
+- Keep official branding static. If a product status indicator uses the existing Status Face family, follow the [state-to-face mapping](assets/brand/expressions/README.md#state-to-face-mapping) and [motion specification](assets/brand/expressions/motion-spec.md). They own the approved geometry, expression mapping, and face-specific motion exception.
+- Scope a runtime expression to one observed resource; never let a Hub face imply Worker execution state or vice versa. Keep explicit status labels, and use the static Default mark where no supported mapping exists. Do not introduce new operational states solely for animation.
+- Runtime expressions are optional enhancements, not a requirement to animate the logo or ship a new component. Do not add independent eye loops, emotional expressions, or decorative idle motion outside the existing brand guidance.
 
 #### Responsive behavior
 
@@ -190,4 +236,5 @@ Messages use role-aware text presentation. Adjacent reasoning blocks start colla
 Before shipping a UI change:
 1. Run the frontend typecheck, unit tests, and production build (`apps/web`), plus the Rust workspace checks (`hub` embeds `apps/web/dist`).
 2. Inspect the running Web UI in both resolved appearances (light and dark, including System following the OS) at desktop widths, checking keyboard focus, truncation, and reduced motion.
-3. Report automated tests and visual checks honestly as separate evidence.
+3. Exercise the relevant state transitions, rapid repeated interactions, and live updates while reading or manipulating the view. Check typography, optical alignment, numerical stability, focus retention, and unintended layout shifts in the affected surfaces.
+4. Report automated tests and visual checks honestly as separate evidence.
