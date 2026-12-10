@@ -60,7 +60,7 @@ export function TaskListPanel({
   const { panelRef, onKeyDown: onPanelKeyDown } = useModalFocus<HTMLElement>({
     open: true,
     initialFocusRef: searchInputRef,
-    fallbackRef: returnFocusRef,
+    returnFocusRef,
   });
   const workerById = useMemo(() => {
     const map = new Map<string, WorkerRecord>();
@@ -91,26 +91,14 @@ export function TaskListPanel({
     null;
   const activeDescendantId = activeTaskId ? `${treeId}-row-${activeTaskId}` : undefined;
 
-  const moveActive = (delta: 1 | -1, focusRowElement: boolean): void => {
-    if (visibleRows.length === 0) return;
-    const current = visibleRows.findIndex((row) => row.id === activeTaskId);
-    const nextIndex =
-      current < 0
-        ? delta === 1
-          ? 0
-          : visibleRows.length - 1
-        : Math.min(visibleRows.length - 1, Math.max(0, current + delta));
-    const nextRow = visibleRows[nextIndex];
-    if (!nextRow) return;
-    setFocusedTaskId(nextRow.id);
-    const rowEl = document.querySelector<HTMLElement>(
-      `.list-panel-row[data-task-id="${nextRow.id}"]`,
-    );
-    rowEl?.scrollIntoView({ block: "nearest" });
-    if (focusRowElement) {
-      rowEl?.focus();
-    }
-  };
+  function highlight(index: number, moveFocus: boolean): void {
+    const row = visibleRows[index];
+    if (!row) return;
+    setFocusedTaskId(row.id);
+    const element = document.getElementById(`${treeId}-row-${row.id}`);
+    element?.scrollIntoView?.({ block: "nearest" });
+    if (moveFocus) element?.focus({ preventScroll: true });
+  }
 
   const activateTask = (taskId: string | null, openDetail: boolean): void => {
     if (!taskId) return;
@@ -125,22 +113,20 @@ export function TaskListPanel({
 
   const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLElement>): void => {
     onPanelKeyDown(event);
-    if (event.defaultPrevented || visibleRows.length === 0) return;
+    if (event.defaultPrevented || !visibleRows.length || event.nativeEvent.isComposing) return;
+    const target = event.target;
+    const inSearch = target === searchInputRef.current;
+    const row = target instanceof Element ? target.closest('[role="treeitem"]') : null;
+    if (!inSearch && !row) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      moveActive(event.key === "ArrowDown" ? 1 : -1, false);
-    } else if (event.key === "Home" || event.key === "End") {
-      if (event.target instanceof HTMLInputElement) return;
+      const current = visibleRows.findIndex((item) => item.id === activeTaskId);
+      const next = current + (event.key === "ArrowDown" ? 1 : -1);
+      highlight(Math.max(0, Math.min(next, visibleRows.length - 1)), !inSearch);
+    } else if (!inSearch && (event.key === "Home" || event.key === "End")) {
       event.preventDefault();
-      const edge = event.key === "Home" ? visibleRows[0] : visibleRows[visibleRows.length - 1];
-      if (edge) {
-        setFocusedTaskId(edge.id);
-        document
-          .querySelector<HTMLElement>(`.list-panel-row[data-task-id="${edge.id}"]`)
-          ?.scrollIntoView({ block: "nearest" });
-      }
-    } else if (event.key === "Enter" && activeTaskId) {
-      if (event.target instanceof HTMLButtonElement) return;
+      highlight(event.key === "Home" ? 0 : visibleRows.length - 1, true);
+    } else if ((inSearch || row === target) && (event.key === "Enter" || (!inSearch && event.key === " "))) {
       event.preventDefault();
       activateTask(activeTaskId, event.shiftKey);
     }
@@ -223,35 +209,23 @@ export function TaskListPanel({
             aria-label="Filter tasks in list"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (visibleRows.length === 0) return;
-              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                event.preventDefault();
-                moveActive(event.key === "ArrowDown" ? 1 : -1, false);
-              } else if (event.key === "Enter") {
-                if (activeTaskId) {
-                  event.preventDefault();
-                  activateTask(activeTaskId, event.shiftKey);
-                }
-              }
-            }}
           />
         </label>
       </div>
 
-      <div className="list-panel-col-head" aria-hidden="true">
-        <span>Task</span>
-        <span className="list-panel-col-head-meta">
-          <span className="list-panel-slot-worker">Worker</span>
-          <span className="list-panel-slot-avatar" />
-          <span className="list-panel-slot-steps">Steps</span>
-          <span className="list-panel-slot-duration">Duration</span>
-          <span className="list-panel-slot-time">Updated</span>
-          <span className="list-panel-slot-action" />
-        </span>
-      </div>
-
       <div className="list-panel-body">
+        <div className="list-panel-col-head" aria-hidden="true">
+          <span>Task</span>
+          <span className="list-panel-col-head-meta">
+            <span className="list-panel-slot-worker">Worker</span>
+            <span className="list-panel-slot-avatar" />
+            <span className="list-panel-slot-steps">Steps</span>
+            <span className="list-panel-slot-duration">Duration</span>
+            <span className="list-panel-slot-time">Updated</span>
+            <span className="list-panel-slot-action" />
+          </span>
+        </div>
+
         {visibleRows.length === 0 ? (
           <div className="list-panel-empty">
             <p>{trimmed !== "" ? "No matching Tasks." : "No Tasks in current scope."}</p>
@@ -310,76 +284,52 @@ export function TaskListPanel({
                     data-muted={filterActive && !row.matchesFilter ? "true" : undefined}
                     data-archived={isArchived ? "true" : undefined}
                     className="list-panel-row"
-                    style={{ paddingInlineStart: `${10 + indent}px` }}
                     tabIndex={isTabStop ? 0 : -1}
+                    onFocus={() => setFocusedTaskId(row.id)}
                     onClick={focusRow}
-                    onKeyDown={(event) => {
-                      if (event.target !== event.currentTarget) return;
-                      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                        event.preventDefault();
-                        moveActive(event.key === "ArrowDown" ? 1 : -1, true);
-                      } else if (event.key === "Home" || event.key === "End") {
-                        event.preventDefault();
-                        const edge =
-                          event.key === "Home"
-                            ? visibleRows[0]
-                            : visibleRows[visibleRows.length - 1];
-                        if (edge) {
-                          setFocusedTaskId(edge.id);
-                          const edgeEl = document.querySelector<HTMLElement>(
-                            `.list-panel-row[data-task-id="${edge.id}"]`,
-                          );
-                          edgeEl?.scrollIntoView({ block: "nearest" });
-                          edgeEl?.focus();
-                        }
-                      } else if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        setFocusedTaskId(row.id);
-                        activateTask(row.id, event.shiftKey);
-                      }
-                    }}
                   >
-                    {trimmed === "" && row.hasChildren ? (
-                      <button
-                        type="button"
-                        className="list-panel-expand"
-                        aria-expanded={row.expanded}
-                        aria-label={row.expanded ? "Collapse subtasks" : "Expand subtasks"}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onToggleExpand(row.id);
-                        }}
-                      >
-                        <ChevronRight
-                          size={12}
-                          className="list-panel-chevron"
-                          data-expanded={row.expanded ? "true" : undefined}
-                          aria-hidden="true"
-                        />
-                      </button>
-                    ) : (
-                      <span className="list-panel-expand-spacer" aria-hidden="true" />
-                    )}
+                    <span className="list-panel-task-cell" style={{ paddingInlineStart: indent }}>
+                      {trimmed === "" && row.hasChildren ? (
+                        <button
+                          type="button"
+                          className="list-panel-expand"
+                          aria-expanded={row.expanded}
+                          aria-label={row.expanded ? "Collapse subtasks" : "Expand subtasks"}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onToggleExpand(row.id);
+                          }}
+                        >
+                          <ChevronRight
+                            size={12}
+                            className="list-panel-chevron"
+                            data-expanded={row.expanded ? "true" : undefined}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      ) : (
+                        <span className="list-panel-expand-spacer" aria-hidden="true" />
+                      )}
 
-                    <TaskStatusBadge status={row.status} variant="icon" />
+                      <TaskStatusBadge status={row.status} variant="icon" />
 
-                    <span className="list-panel-row-title" title={`${row.title} (${shortId(row.id)})`}>
-                      {row.title}
+                      <span className="list-panel-row-title" title={`${row.title} (${shortId(row.id)})`}>
+                        {row.title}
+                      </span>
+                      {spaceId ? (
+                        <span className="list-panel-space-tag" title={`Space: ${spaceId}`}>
+                          {spaceId}
+                        </span>
+                      ) : null}
+                      {isArchived ? (
+                        <span
+                          className="list-panel-archived-tag"
+                          title={`Archived ${new Date(row.task.archivedAtMs!).toLocaleString()}`}
+                        >
+                          Archived
+                        </span>
+                      ) : null}
                     </span>
-                    {spaceId ? (
-                      <span className="list-panel-space-tag" title={`Space: ${spaceId}`}>
-                        {spaceId}
-                      </span>
-                    ) : null}
-                    {isArchived ? (
-                      <span
-                        className="list-panel-archived-tag"
-                        title={`Archived ${new Date(row.task.archivedAtMs!).toLocaleString()}`}
-                      >
-                        Archived
-                      </span>
-                    ) : null}
-
                     <span className="list-panel-row-meta tabular">
                       <span className="list-panel-slot-worker truncate" title={workerName || undefined}>
                         {workerName}

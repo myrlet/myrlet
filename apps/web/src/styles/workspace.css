@@ -643,7 +643,10 @@
 }
 
 .workspace-list-panel {
-  width: min(780px, 100%);
+  width: min(760px, calc(100vw - 32px));
+  max-width: 100%;
+  min-width: 0;
+  --finder-columns: minmax(0, 1fr) 96px 18px 48px 68px 72px 22px;
   max-height: min(78vh, 680px);
   min-height: 280px;
   display: flex;
@@ -753,7 +756,7 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--space-1) 6px 10px;
+  padding: 0 6px 10px;
 }
 
 .list-panel-empty {
@@ -781,7 +784,8 @@
 }
 
 .list-panel-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: var(--finder-columns);
   align-items: center;
   gap: 6px;
   min-height: 30px;
@@ -847,12 +851,15 @@
 }
 
 .list-panel-col-head {
-  display: flex;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: var(--finder-columns);
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  gap: 6px;
   flex: none;
-  padding: 5px 14px 5px 40px;
+  padding: 5px var(--space-2) 5px 10px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
   color: var(--text-muted);
@@ -862,11 +869,21 @@
   text-transform: uppercase;
 }
 
-.list-panel-col-head-meta {
-  display: inline-grid;
-  grid-template-columns: 96px 18px 52px 64px 22px;
+.list-panel-col-head-meta,
+.list-panel-row-meta {
+  display: contents;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.list-panel-col-head-meta { font-size: inherit; }
+.list-panel-task-cell {
+  display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .list-panel-slot-worker {
@@ -883,28 +900,9 @@
   width: 22px;
 }
 
-.list-panel-row-meta {
-  display: inline-grid;
-  grid-template-columns: 96px 18px 52px 64px 22px;
-  align-items: center;
-  gap: 10px;
-  flex: none;
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-}
-
-@media (max-width: 680px) {
-  .list-panel-col-head {
-    display: none;
-  }
-
-  .list-panel-slot-worker {
-    display: none;
-  }
-
-  .list-panel-row-meta {
-    grid-template-columns: 18px 36px 48px auto;
-  }
+@media (max-width: 600px) {
+  .workspace-list-panel { --finder-columns: minmax(0, 1fr) 44px 64px 22px; }
+  .workspace-list-panel :is(.list-panel-slot-worker, .list-panel-slot-avatar, .list-panel-slot-duration, .list-panel-space-tag) { display: none; }
 }
 
 .list-panel-slot-avatar {

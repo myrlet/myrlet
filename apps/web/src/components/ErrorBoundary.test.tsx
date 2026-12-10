@@ -1,6 +1,6 @@
 /** A render exception is contained with a usable fallback, not a blank page. */
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -29,5 +29,24 @@ describe("ErrorBoundary", () => {
     expect(screen.getByText("boom during render")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
     expect(consoleError).toHaveBeenCalled();
+  });
+  it("recovers by clearing only the two view preferences", () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    localStorage.setItem("myrlet.atlas.positions", "broken");
+    localStorage.setItem("myrlet.theme", "dark");
+    localStorage.setItem("unrelated", "keep");
+    function View() {
+      if (localStorage.getItem("myrlet.atlas.positions")) throw new Error("invalid saved view");
+      return <main>Workspace restored</main>;
+    }
+    try {
+      render(<ErrorBoundary><View /></ErrorBoundary>);
+      fireEvent.click(screen.getByRole("button", { name: "Reset view" }));
+      expect(screen.getByRole("main").textContent).toBe("Workspace restored");
+      expect(localStorage.getItem("myrlet.theme")).toBeNull();
+      expect(localStorage.getItem("unrelated")).toBe("keep");
+    } finally {
+      localStorage.removeItem("unrelated");
+    }
   });
 });

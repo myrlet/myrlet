@@ -7,7 +7,7 @@
  * `Cancelled` tombstone section collapsed by default) in crisp 1:1 DOM.
  */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Ban, CheckCircle2, ChevronRight, FileText } from "lucide-react";
 
 import type { SnapshotTaskSummary } from "../../api/types";
@@ -15,6 +15,8 @@ import { CANCEL_STATE_LABELS, formatDuration, formatRelativeTime } from "../../f
 import { taskDisplayTitle } from "../../model/taskDisplay";
 
 export interface StandaloneHistoryLedgerProps {
+  readonly finderTarget?: string | null;
+  readonly onFinderFocus?: () => void;
   readonly finished: readonly SnapshotTaskSummary[];
   readonly cancelled: readonly SnapshotTaskSummary[];
   readonly selectedTaskId: string | null;
@@ -40,6 +42,8 @@ export function StandaloneHistoryLedger({
   cancelled,
   selectedTaskId,
   onSelectTask,
+  finderTarget,
+  onFinderFocus,
   open: controlledOpen,
   onToggleOpen,
 }: StandaloneHistoryLedgerProps) {
@@ -56,6 +60,20 @@ export function StandaloneHistoryLedger({
     }
   };
 
+  const ledgerRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!open || !finderTarget) return;
+    if (!cancelledOpen && cancelled.some(task => task.id === finderTarget)) {
+      setCancelledOpen(true);
+      return;
+    }
+    const row = ledgerRef.current?.querySelector<HTMLElement>(`[data-task-id="${CSS.escape(finderTarget)}"]`);
+    if (row) {
+      row.focus();
+      onFinderFocus?.();
+    }
+  }, [open, finderTarget, cancelledOpen, cancelled, onFinderFocus]);
+
   const totalCount = finished.length + cancelled.length;
   if (totalCount === 0) {
     return null;
@@ -63,6 +81,7 @@ export function StandaloneHistoryLedger({
 
   return (
     <section
+      ref={ledgerRef}
       className="history-ledger"
       data-open={open}
       aria-label="Standalone history ledger"
@@ -102,6 +121,7 @@ export function StandaloneHistoryLedger({
                         <button
                           type="button"
                           className="history-ledger-row"
+                          data-task-id={task.id}
                           data-selected={selectedTaskId === task.id || undefined}
                           onClick={() => onSelectTask(task.id)}
                         >
@@ -162,6 +182,7 @@ export function StandaloneHistoryLedger({
                             <button
                               type="button"
                               className="history-ledger-row history-ledger-row-tombstone"
+                              data-task-id={task.id}
                               data-selected={selectedTaskId === task.id || undefined}
                               onClick={() => onSelectTask(task.id)}
                             >
