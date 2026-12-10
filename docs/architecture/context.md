@@ -14,7 +14,7 @@ There are exactly three independent Prompt scopes. Each scope holds **at most on
 
 - The Prompt ID is derived from the scope and the canonical resource ID; there is no separate Prompt UUID, revision, content hash, or display label in the identity. A mutable Space or Worker display `name` never appears in a Prompt ID.
 - Scopes are independent namespaces. The Hub Prompt `myrlet`, a Space `myrlet`, and a Worker whose display name is `myrlet` are all legal together. There is no inheritance, override, ordering, binding, or cross-scope deduplication: each scope contributes its own text, verbatim, in its own Context section.
-- Prompt text is UTF-8 Markdown of 1 byte to 64 KiB, not whitespace-only, and contains no NUL. Prompts must not contain credentials or secrets; they are execution context readable by the Harness. A Prompt is not a security boundary.
+- Prompt text is UTF-8 Markdown within the fixed [size bound](storage.md#fixed-constants), not whitespace-only, and contains no NUL. Prompts must not contain credentials or secrets; they are execution context readable by the Harness. A Prompt is not a security boundary.
 - An operator may keep the source files in any layout. The recommended layout is one file per scope with no manifest, front matter, or template engine:
 
 ```text
@@ -43,18 +43,13 @@ The Hub SQLite `prompts` table is the only authoritative copy of current Prompt 
 
 ### Management
 
-Reads require an Owner or Admin global reader; every write requires Admin.
-
-| Operation | CLI | Hub API |
-| --- | --- | --- |
-| List configured Prompts | `myrlet list prompts` | `GET /v1/prompts` |
-| Read one Prompt | `myrlet show prompt:hub` | `GET /v1/prompts/hub` |
-| Create or replace one Prompt | `myrlet update prompt:space:homelab --file prompts/spaces/homelab.md` | `PUT /v1/prompts/space:homelab` with `{ "text": "…" }` |
-| Delete one Prompt | `myrlet delete prompt:worker:wkr_…` | `DELETE /v1/prompts/worker:wkr_…` |
-
-- A scope has one optional Prompt slot, so setting it is one operation: `update` (`PUT`) creates the Prompt when absent and replaces it otherwise. There is no separate Prompt create command.
-- The list returns configured Prompts only, id-ordered, as metadata (`id`, `name`, UTF-8 `byteLength`, `isDefault`, timestamps). Reading or writing returns the full Prompt (`id`, `name`, `text`, `isDefault`, timestamps).
-- A malformed Prompt ID or invalid text is `400 InvalidInput`. A `space:` or `worker:` scope whose Space or Worker does not exist, reading an unconfigured Prompt, and deleting an unconfigured Prompt are `404 NotFound`.
+Reads require an Owner or Admin global reader; every write requires Admin. A scope has one
+optional Prompt slot, so `update` (`PUT /v1/prompts/{id}`) creates or replaces it, and there is no
+separate Prompt create command. The list returns configured Prompts only, id-ordered, as metadata
+(`id`, `name`, UTF-8 `byteLength`, `isDefault`, timestamps); a read returns the full text. A
+malformed Prompt ID or invalid text is `400 InvalidInput`; a missing Space or Worker scope, an
+unconfigured Prompt, and a delete of one are `404 NotFound`. Exact CLI syntax is owned by the
+[CLI reference](../../skills/myrlet/references/cli.md).
 
 ## Claim snapshot
 
@@ -97,17 +92,23 @@ The default output is Markdown with four top-level sections in this fixed order:
 - Prompt texts appear byte for byte. An absent optional Prompt renders as one line naming the scope (for example `_No Space Prompt is set for space:general._`), so every section is always present.
 - The **Task** section lists the Task ID, title, Space, claiming Worker, parent, source, dependencies, and tags when present, plus `execution.timeoutSeconds` as a `- Timeout: <seconds> s` fact line, then the original Task `prompt` verbatim, then `input`, `expectedOutput` (pretty-printed JSON), `externalReferences`, non-empty `metadata`, and non-empty `execution.parameters` (pretty-printed JSON, preserved structurally) when present. It ends with `## Execution facts`, containing only the Worker-owned Task directory and absolute Progress and Result paths. The Task section adds no behavioral policy, reporting sentence, Deliverable command, or other hidden instruction. Reusable behavior belongs exclusively to the three scoped Prompt texts.
 - `myrlet --json context <task-id>` prints one `LocalReply` whose `context` object has `taskId`, `hub`, `space`, and `worker` sections (`id`, `name`, `prompt` or `null`) and a `task` object (`definition`, `taskDirectory`, `progressFile`, `resultFile`, `runtimeFacts`). JSON carries the complete claimed `TaskDefinition` in `task.definition`; the Markdown is its Harness rendering. The Markdown includes every Harness-relevant field — relationships, classification, `title`, `prompt`, `input`, `expectedOutput`, `externalReferences`, `metadata`, `execution.timeoutSeconds`, and `execution.parameters` — and omits Hub routing/scheduling and submitter bookkeeping fields: `routing`, `execution.preferredModel` (the Worker already passes it as the native model flag), and `clientRef`. Those omitted fields remain available with `--json`.
-- There is no index, pagination, cursor, second mandatory read, or truncation. The complete serialized reply must fit the 256 KiB local reply bound; a Context that does not fit is rejected explicitly with its size and the limit, never returned in part. A Task ID the Worker never registered is rejected locally.
+- There is no index, pagination, cursor, second mandatory read, or truncation. The complete serialized reply must fit the fixed [local reply bound](storage.md#fixed-constants); a Context that does not fit is rejected explicitly with its size and the limit, never returned in part. A Task ID the Worker never registered is rejected locally.
 
 ### Inline delivery
 
-One tool call is the target. Harnesses apply their own inline limits to command output, measured on the supported versions: Claude Code shows about 30,000 characters inline and above that saves the full output to a file with a 2 KB preview; Codex keeps about 10,000 tokens and marks the elided middle; Pi shows the last 50 KB and saves the full output to a file. Each marks clipping explicitly. Keep the three Prompts and the Task concise — about 24 KiB of rendered Context in total — so all supported Harnesses receive the complete Context inline in one call. Larger Contexts up to the fixed bound remain complete and readable through the Harness's own saved output, but may cost the Harness an extra read.
+One tool call is the target. Supported Harnesses cap inline command output and mark any clipping, so
+keep the three Prompts and the Task concise — about 24 KiB of rendered Context — to receive the
+complete Context inline. A larger Context up to the fixed bound remains complete and readable
+through the Harness's saved output, at the cost of an extra read.
 
 ## Removed Catalog and Skills
 
-The named Prompt catalog, the Skill catalog, ordered bindings, and paged Context reads are removed. A redesign of reusable Catalog or Skill content is deferred; until then Myrlet stores no Skill content. Harnesses own their skills: install a skill, including the shipped [Myrlet Agent Skill](../../skills/myrlet/SKILL.md), through each Harness's native mechanism, or fold the guidance a Task needs into the relevant scoped Prompt.
-
-Operator content is never silently discarded. A Hub database created before this cutover is neither rewritten nor deleted: the Hub refuses to start on it ([Storage — Schema cutover](storage.md#schema-cutover)). Before upgrading, export the effective content with the previous CLI (`myrlet prompts read <name>`, `myrlet skills read <name>`, `myrlet bindings show <scope>`), start the new Hub from a fresh `hub.sqlite`, move each Worker's pre-cutover `worker/tasks/` aside (the Worker refuses to load old `task.json` records), and write one Prompt per scope with `myrlet update prompt:<scope> --file <path>`.
+The named Prompt catalog, the Skill catalog, ordered bindings, and paged Context reads are removed,
+with no replacement catalog. Harnesses own their skills: install the shipped
+[Myrlet Agent Skill](../../skills/myrlet/SKILL.md) through each Harness's native mechanism, or fold
+the guidance a Task needs into the relevant scoped Prompt. Operator content is never silently
+rewritten or deleted: the Hub refuses to start on a pre-cutover database
+([Storage — Schema cutover](storage.md#schema-cutover)).
 
 ## Non-goals
 

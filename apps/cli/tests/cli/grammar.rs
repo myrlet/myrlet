@@ -221,3 +221,23 @@ fn result_check_and_status_are_mutually_exclusive() {
     };
     assert_eq!(failure.error.exit_code(), 2);
 }
+
+/// Every `myrlet …` invocation in the shipped Hub Prompt must be valid CLI grammar, so a
+/// renamed command or removed flag cannot leave the runtime instruction stale.
+#[test]
+fn shipped_hub_prompt_invocations_parse() {
+    let mut checked = 0;
+    for line in protocol::DEFAULT_HUB_PROMPT.lines() {
+        let Some(invocation) = line.trim().strip_prefix("myrlet ") else {
+            continue;
+        };
+        let argv: Vec<String> = invocation.split_whitespace().map(str::to_string).collect();
+        parse_args(&argv)
+            .unwrap_or_else(|failure| panic!("prompt invocation {argv:?}: {:?}", failure.error));
+        checked += 1;
+    }
+    assert!(
+        checked > 0,
+        "the shipped Prompt must name at least one command"
+    );
+}

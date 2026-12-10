@@ -40,7 +40,7 @@ jobs:
         run: python3 .github/scripts/classify-changes.py >> "$GITHUB_OUTPUT"
 
       - name: Install Rust toolchain
-        if: steps.changes.outputs.rust == 'true'
+        if: steps.changes.outputs.rust == 'true' || steps.changes.outputs.doc_contract == 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -79,8 +79,17 @@ jobs:
         run: npm run build
 
       - name: Cache Cargo
-        if: steps.changes.outputs.rust == 'true'
+        if: steps.changes.outputs.rust == 'true' || steps.changes.outputs.doc_contract == 'true'
         uses: Swatinem/rust-cache@v2
+
+      # The CLI reference and the storage bounds table are inputs to Rust contract
+      # tests. A document-only change still runs those focused suites; a full Rust
+      # change covers them again below.
+      - name: Documentation contract tests
+        if: steps.changes.outputs.doc_contract == 'true' && steps.changes.outputs.rust != 'true'
+        run: |
+          cargo test -p myrlet --test cli
+          cargo test -p protocol storage_names_the_protocol_progress_and_result_bounds
 
       # `cargo clippy --all-targets` performs full type and borrow checking, so
       # a separate `cargo check` pass is unnecessary in CI.

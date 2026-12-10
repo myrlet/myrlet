@@ -5,7 +5,7 @@
 use protocol::{LocalCommand, ProgressStep, TaskId};
 use protocol::{
     ProgressFileDocument, ProgressReportRequest, ProgressSummary, ProgressValidationError,
-    StepStatus, MAX_PROGRESS_FILE_BYTES, MAX_PROGRESS_REPORT_BYTES,
+    StepStatus, MAX_PROGRESS_FILE_BYTES, MAX_PROGRESS_REPORT_BYTES, MAX_RESULT_BYTES,
 };
 use sha2::{Digest, Sha256};
 
@@ -423,4 +423,34 @@ fn local_progress_command_is_task_scoped() {
         .unwrap(),
         serde_json::json!({ "operation": "progress", "taskId": "task_01" })
     );
+}
+
+/// The canonical storage table names the same Progress and Result bounds the protocol enforces.
+#[test]
+fn storage_names_the_protocol_progress_and_result_bounds() {
+    let storage = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/architecture/storage.md"
+    ))
+    .expect("read storage architecture");
+
+    let row = |prefix: &str| {
+        storage
+            .lines()
+            .find(|line| line.starts_with(prefix))
+            .unwrap_or_else(|| panic!("storage.md is missing the {prefix} row"))
+    };
+    let kib = |bytes: usize| format!("{} KiB", bytes / 1024);
+
+    let progress = row("| Progress size |");
+    assert!(
+        progress.contains(&kib(MAX_PROGRESS_FILE_BYTES)),
+        "{progress}"
+    );
+    assert!(
+        progress.contains(&kib(MAX_PROGRESS_REPORT_BYTES)),
+        "{progress}"
+    );
+    let result = row("| Result text size |");
+    assert!(result.contains(&kib(MAX_RESULT_BYTES)), "{result}");
 }

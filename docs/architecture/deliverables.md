@@ -122,27 +122,16 @@ Myrlet stores the URL and optional title only. It does not fetch, proxy, mirror,
 
 ## Independent updates
 
-The four parts are updated independently. There is no whole-Deliverable replacement operation.
-
-| Part | Source | Update path |
-| --- | --- | --- |
-| Summary | Last Assistant text in native Harness output | Worker Activity reporting |
-| Result | Harness-owned result.md | Existing Worker Result reconciliation |
-| Artifacts | Explicit local file registration | Worker-mediated Hub upload |
-| Links | Explicit URL registration | Worker-mediated Hub metadata write |
-
-Updating or clearing one part never overwrites another. Deliverable updates never change Task status or Progress. Activity and the raw stdout archive remain separate.
+The four parts are updated independently; there is no whole-Deliverable replacement operation.
+Updating or clearing one part never overwrites another. Deliverable updates never change Task status
+or Progress, and Activity and the raw stdout archive remain separate.
 
 ## Harness-facing CLI
 
 Harnesses use the execution-local Myrlet CLI, which writes to the Worker's `control.sock` and takes no Hub credential; the Worker performs the Hub request. Harnesses never connect to Hub HTTP or Worker WSS directly. The credential boundary (Worker-held credentials, execution-local commands, and non-injection versus same-OS-identity file access) is owned by [Authorization — Non-Invasive Harness Boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox).
 
-The execution-local command surface is:
-
-- **myrlet attach <task-id> <path>** — explicitly register one local file.
-- **myrlet detach <task-id> <artifact-id>** — remove a pending or confirmed Artifact.
-- **myrlet link <task-id> <url> [--title <title>]** — register an external URL.
-- **myrlet unlink <task-id> <link-id>** — remove a Link.
+The execution-local command surface is `attach`, `detach`, `link`, and `unlink`; exact syntax is
+owned by the [CLI reference](../../skills/myrlet/references/cli.md#execution).
 
 These commands use the Worker's existing local control socket and LocalReply convention. They require a Task ID already registered by that Worker and never accept a Hub credential. The CLI resolves an Artifact path relative to the Harness's current working directory. The Worker stages the file and reports `hubConfirmed` only after the Hub acknowledges the operation. The same reply carries `deliverableOutcome`: `confirmed` for an acknowledged operation, `pending` for one that is not yet acknowledged but remains retryable (including while disconnected), and `rejected` when the Hub permanently refused it and the Worker discarded the local intent. `hubConfirmed` is true only for `confirmed`. Exact local transport and recovery behavior are owned by [Worker protocol](worker-protocol.md).
 

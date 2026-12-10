@@ -36,26 +36,20 @@ Rules:
 
 ### Worker — execution
 
-A `worker` principal may:
-- Read a Task it claimed (`claimedWorkerId` matches its authenticated `workerId`), including that Task's execution context, latest Progress, Result, Activity, and run record.
-- Read the direct related-Task summaries defined below.
-- Claim eligible Tasks and report Progress, Result, Finish, Activity, and Deliverable parts for Tasks it claimed.
-- Respond to cancellation for its own Tasks through the Worker protocol.
-
-It may not list or inspect unrelated Tasks, read global events or other Workers, create or coordinate Tasks, alter Task definitions or relationships, or administer Workers and Hub configuration. **A claim grants no Task authority**: the claiming Worker executes the Task and does not decompose or manage it.
+A `worker` principal executes and reports only on Tasks it claimed, reads their direct related-Task
+summaries, and answers cancellation for them. It may not list unrelated Tasks, read global events or
+other Workers, coordinate or create Tasks, alter Task definitions or relationships, or administer
+Workers and Hub configuration. **A claim grants no Task authority**: the claiming Worker executes the
+Task and does not decompose or manage it.
 
 ### Owner — global Task reads, coordination subject to ownership
 
-An `owner` principal includes all Worker permissions and may:
-- Read all Tasks, Task relationships, blockers, claims, executions, Progress, Deliverables, Activity, and run records.
-- Use Task coordination operations subject to **Task ownership**: create a Root Task; create, edit, cancel, and manually trigger a draft Task; manage a Task it effectively owns or whose ancestor it effectively owns (edit, cancel, coordination-finish, create children, in-flight Task `append`); take ownership via `POST /v1/tasks/{id}/owner`.
-- Read all Worker operational status and scheduling-relevant inventory, including connectivity, health/availability, Slots, capabilities, Executor kinds and their advisory model lists, and the Worker's `name` and `roles`.
-- Read the [Space](spaces.md) catalog and the current [scoped Prompts](context.md).
-- Read Worker and Task runtime data that the current protocol reports. No separate Agent or Session runtime-state frame or read field is defined; richer Agent telemetry is future work under #43.
-
-Owner is observational and coordinative with respect to Workers. It cannot enroll, approve, revoke, rotate, or otherwise administer a Worker; change Worker capabilities, name/roles, or inventory; issue or revoke credentials; change permission tiers; or modify Hub/system/security configuration.
-
-This tier does not add a separate dispatch or Task Assignment API. Workers still claim queued Tasks under the existing Task Model; `preferredWorkerId` remains a soft preference, not an assignment or read grant.
+An `owner` principal adds global Task and Worker operational reads, Task coordination subject to
+**Task ownership**, the Space catalog, current scoped Prompts, and Worker runtime data the current
+protocol reports; richer Agent telemetry is future work under #43. Owner is observational and
+coordinative with respect to Workers: it cannot enroll, approve, revoke, rotate, administer, change
+tiers or inventory, or modify Hub/system configuration. This tier adds no dispatch or Task Assignment
+API; Workers still claim queued Tasks, and `preferredWorkerId` remains a soft preference.
 
 ### Admin — system administration
 
@@ -81,21 +75,10 @@ Hub Local Root provides first-run bootstrap and recovery without requiring an ex
 - The Hub exposes the local-only Unix domain socket `$MYRLET_HOME/hub/admin.sock`. It is owned by the Hub service identity, has mode `0600`, is created only after `hub/hub.lock` is held, and is never exposed over TCP or HTTP. It is separate from `worker/control.sock`.
 - The CLI selects this path only through the explicit `--local` flag. These commands connect to `$MYRLET_HOME/hub/admin.sock`, ignore `MYRLET_HUB_URL` and `MYRLET_ADMIN_TOKEN`, and never fall back to HTTP. The CLI must fail clearly if the socket is unavailable or the platform lacks peer-credentialed local IPC.
 - The Hub verifies the peer identity using the platform's local peer-credential mechanism (for example, `SO_PEERCRED` on Linux or `getpeereid` on macOS/BSD) and accepts Local Root operations only from the OS administrator identity (UID 0 on supported Unix-like hosts). Socket mode is an additional filesystem boundary, not the authorization check.
-- Exact Local Root commands are:
-
-  ```bash
-  sudo env MYRLET_HOME=/var/lib/myrlet myrlet list devices --local
-  sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local
-  sudo env MYRLET_HOME=/var/lib/myrlet myrlet deny device:<request-id> --local
-  sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke credential:<credential-id> --local
-  sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
-  sudo env MYRLET_HOME=/var/lib/myrlet myrlet create webtoken --local
-  sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate webtoken --local
-  sudo env MYRLET_HOME=/var/lib/myrlet myrlet create password --local
-  sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate password --local
-  ```
-
-  For a container, run the same command inside the Hub container as UID 0, for example `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet approve device:<request-id> --local`.
+- Local Root can run only the local-only Admin commands (`list devices`, `approve`/`deny device:…`,
+  `revoke`/`revoke --all`, `create`/`rotate webtoken`, `create`/`rotate password`) with `--local`;
+  exact syntax is owned by the [CLI reference](../../skills/myrlet/references/cli.md#administration).
+  In a container, run the same command inside the Hub container as UID 0.
 - Local Root can approve or deny any pending Admin Device Authorization request, create the initial shared Web login credential (random Web Admin Token or chosen passphrase), rotate that credential in either mode, revoke an individual Admin CLI credential, and revoke all remote Admin credentials. A newly created or rotated Web token is displayed once to the operator's terminal; a chosen passphrase is read twice from the controlling terminal with echo disabled and is never displayed. Neither the passphrase nor the token is persisted by the CLI or written to logs. All mutations go through the Hub's existing single-writer path; the CLI never writes SQLite directly.
 - Local Root is never stored in the Hub database and cannot be issued, rotated, disabled, or revoked through HTTP or by a remote Admin. If the Hub-local socket is unavailable, Local Root operations fail closed; there is no HTTP fallback.
 
@@ -124,7 +107,6 @@ There is exactly one shared Web login credential per Hub, shared by every browse
 - The cookie is named `myrlet_admin`, scoped to `/`, and uses `Max-Age=31536000` (365 days), `HttpOnly`, `SameSite=Strict`, and `Secure` on HTTPS. This is browser persistence only: sessions have no application expiry and remain valid until the shared credential is rotated or cleared, or that browser logs out. Browsers may evict persistent cookies earlier under their own storage policies.
 - Rotating or clearing the shared credential writes the new verifier and deletes every browser session in the same transaction. All existing cookies are rejected on their next request and must be replaced by logging in with the new token or passphrase. The Hub cannot erase cookies from other browsers proactively.
 - Browser logout also deletes that browser's session server-side and clears its cookie with an expired `myrlet_admin` value; it does not rotate or revoke the shared credential. Deleting the session commits the existing `admin.web_token_changed` invalidation so Admin SSE streams revalidate promptly: streams authenticated by that session close, while streams of other browser sessions revalidate successfully and keep running.
-- **Upgrade from a random-token installation:** the existing `web_admin_token_hash` column already holds a legacy SHA-256 token verifier, so the same token keeps working at the login form with no migration. Cookies issued before the upgrade carried the token itself and are no longer accepted; those browsers sign in again and receive a session. `myrlet rotate password --local` then replaces the token with a chosen passphrase, and `myrlet rotate webtoken` replaces a passphrase with a fresh random token.
 - An authenticated Admin CLI credential or Local Root may rotate the shared credential; the Web session cannot invoke rotation, so the token or passphrase is never returned to frontend JavaScript.
 - The Web UI can list and approve or deny pending Admin CLI Device Authorization requests and continues to manage Workers, including Worker approval and explicit Owner promotion.
 - V1 intentionally has no per-browser Admin identity, device approval, or attribution. Every browser that logs in with the shared credential has the same Admin authority.
@@ -167,9 +149,14 @@ Owner and Admin may read all Task records and their full supported coordination/
 
 ## Worker and Agent Observability
 
-Owner and Admin may read Worker status, scheduling-relevant inventory, the latest accepted resource-metric sample with its freshness, the bounded raw metric history, and the server-assigned `permissionTier`; this tier is observational information, not a credential. Metric reads are served entirely from Hub storage and never contact the Worker. The current Worker protocol defines no separate Agent or Session runtime-state frame or read field, so no such observations are exposed today; richer Agent telemetry is future work under #43. Any future Agent runtime state would be telemetry owned by the Worker, not a separate Agent identity, and would grant no control over the Agent process.
-
-Myrlet can expose only runtime information actually reported by the Worker. The current Worker protocol does not define a separate Agent-state frame or separate Harness-private subagent/Session inventory; richer Agent telemetry requires its own approved protocol contract. Harness Sessions stay Harness-private and are never read or restored across Tasks by Myrlet. Worker-tier principals do not receive global Worker operational or reported Task runtime observability.
+Owner and Admin may read Worker status, scheduling inventory, the latest accepted resource-metric
+sample with its freshness, bounded metric history, and the server-assigned `permissionTier`
+(observational information, not a credential). Metric reads are served from Hub storage and never
+contact the Worker. The current protocol defines no separate Agent or Session runtime-state frame or
+read field, so no such observations are exposed; richer Agent telemetry requires its own approved
+contract and would remain Worker-owned telemetry granting no control over the Agent process. Harness
+Sessions stay Harness-private and are never read or restored across Tasks by Myrlet. Worker-tier
+principals do not receive global Worker or Task runtime observability.
 
 ## Pairing and Worker Credentials
 
@@ -203,14 +190,19 @@ A settings write takes effect for subsequent decisions and leaves existing decis
 
 ## Space Catalog
 
-Logical Spaces are Hub-managed Task grouping data, not Worker inventory or Harness state. Reads require the Owner/Admin global-read tier; every write requires the Admin principal. A `worker`-tier principal never lists the catalog. The model, routes, and delete protection are owned by [Spaces](spaces.md).
+Logical Spaces are Hub-managed Task grouping data; reads require the Owner/Admin global-read tier,
+every write requires Admin, and a `worker`-tier principal never lists the catalog. The model, routes,
+and delete protection are owned by [Spaces](spaces.md).
 
 ## Scoped Prompt
 
-The Hub, each Space, and each Worker have at most one optional Markdown Prompt, stored as Hub data in one `prompts` table. Prompt reads require the Owner/Admin global-read tier; every write requires Admin. A `worker`-tier principal never lists or writes Prompts. The claiming Worker receives only the snapshot captured by its own committed claim, and the Harness reads that snapshot through the local `myrlet context` command. Prompt content, management, and the claim snapshot are owned by [Scoped Prompts and Context](context.md).
+At most one optional Markdown Prompt exists per Hub, Space, or Worker scope. Reads require the
+Owner/Admin global-read tier; every write requires Admin; a `worker`-tier principal never lists or
+writes Prompts. The claiming Worker receives only the snapshot captured by its own committed claim.
+Content, management, and claim snapshots are owned by [Scoped Prompts and Context](context.md).
 
 ## Capability List
-Capabilities are Admin-managed Hub data that name environment constraints a Worker provides and a Task may require. The Hub keeps one table `capabilities(name, description, created_at_ms)`.
+Capabilities are Admin-managed Hub data that name environment constraints a Worker provides and a Task may require. The list is stored in the `capabilities` table owned by [Storage](storage.md#tables).
 
 - **Name**: `[a-z0-9][a-z0-9-]*`, at most 32 characters. **Description**: at most 256 characters; it states what the capability means and how an operator can verify it. Myrlet never executes a description.
 - **Meaning**: a capability names an environment constraint a Harness cannot remove by itself — container or virtualization support, hardware, network reachability, access granted to the host, or a platform such as `xcode`. Software a Harness can install itself (language toolchains, packages, CLIs, versions) is not a capability.

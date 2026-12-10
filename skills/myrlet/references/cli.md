@@ -123,44 +123,6 @@ These commands run inside a Harness started by a Worker. They take **no Hub cred
 | `myrlet revoke credential:<credential-id> [--local]` | Admin, or Local Root with `--local` | Revoke one Admin CLI credential; remote self-revocation is refused |
 | `myrlet revoke --all --local` | Local Root | Revoke every remote Admin credential, clear the shared Web login credential and all browser sessions, and invalidate pending requests |
 
-## Command mapping
-
-Every operation of the previous nested CLI maps to exactly one flat command. Removed operations belonged to the deleted Prompt catalog, Skill catalog, bindings, and paged Context reads.
-
-| Previous command | Command |
-| --- | --- |
-| `tasks list …` / `tasks show <id>` | `list tasks …` (`--workspace` is now `--space`) / `show <task-id>` |
-| `tasks tree` / `tasks activity` / `tasks eligibility <id>` | `tree` / `activity` / `eligibility <task-id>` |
-| `tasks submit` / `tasks import` / `tasks retry` | `submit` / `import` / `retry` |
-| `tasks update <id> …` | `update <task-id> …` (`--workspace` is now `--space`) |
-| `tasks cancel` / `tasks finish` / `tasks take <id>` | `cancel` / `finish` / `take <task-id>` |
-| `workers list` / `workers show <id>` | `list workers` / `show worker:<id>` |
-| `workers enroll` | `enroll` |
-| `workers approve` / `workers rotate` / `workers revoke <id>` | `approve` / `rotate` / `revoke worker:<id>` |
-| `workers update <id> …` | `update worker:<id> …` |
-| `workspaces list` / `show <id>` | `list spaces` / `show space:<id>` |
-| `workspaces add <id> --name` / `update <id> --name` / `remove <id>` | `create space:<id> --name` / `update space:<id> --name` / `delete space:<id>` |
-| `capabilities list` / `add <name> --description` / `remove <name>` | `list capabilities` / `create capability:<name> --description` / `delete capability:<name>` |
-| `policy show` / `policy set --auto-approve` | `show policy` / `update policy --auto-approve` |
-| `stats` / `events watch` | `stats` / `watch` |
-| `prompts list` / `prompts read <name>` / `prompts put <name> --file` | Removed with the named catalog; scoped Prompts use `list prompts` / `show prompt:<scope>` / `update prompt:<scope> --file`, plus `delete prompt:<scope>` |
-| `skills list` / `skills read` / `skills put` | Removed (Skill catalog deferred) |
-| `bindings show` / `bindings set` | Removed (no bindings; one Prompt per scope) |
-| `context show` / `context prompts read` / `context skills read` | `context <task-id>` (complete, unpaged) |
-| `progress sync <task-id>` | `progress <task-id>` |
-| `result sync` / `result check` / `result status <task-id>` | `result <task-id>` / `result <task-id> --check` / `result <task-id> --status` |
-| `deliverable artifact add` / `remove` | `attach` / `detach` |
-| `deliverable link add` / `remove` | `link` / `unlink` |
-| `done <task-id>` | `done <task-id>` |
-| `auth login` / `auth logout` / `auth status` | `login` / `logout` / `whoami` |
-| `auth devices list` / `approve` / `deny <request-id>` | `list devices` / `approve device:<request-id>` / `deny device:<request-id>` |
-| `auth devices revoke <credential-id>` | `revoke credential:<credential-id>` |
-| `auth web-token rotate` | `rotate webtoken` |
-| `auth local devices list` / `approve` / `deny` / `revoke` | `list devices --local` / `approve device:… --local` / `deny device:… --local` / `revoke credential:… --local` |
-| `auth local devices revoke-all` | `revoke --all --local` |
-| `auth local web-token create` / `rotate` | `create webtoken --local` / `rotate webtoken --local` |
-| — | `create password --local` / `rotate password --local` (new passphrase mode) |
-
 ## Watch
 
 `myrlet watch` has two modes. With no positional target it follows the Hub event log. With one or more bare Task IDs it waits for a named Task instead of streaming global traffic.
