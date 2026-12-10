@@ -9,7 +9,7 @@
  * only. Positions are presentation state: dragging a card never mutates a Task.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MutableRefObject } from "react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
@@ -252,7 +252,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
      change (the Workers rail or a window resize) is deliberately ignored, so a
      board the operator is reading is never reshaped; a new scope or a changed
      standalone count measures the grid it needs, including empty→non-empty. */
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (layoutTasks.length === 0) {
       // Reset the key so the next non-empty layout measures instead of keeping
       // a column count that belonged to a vanished board.

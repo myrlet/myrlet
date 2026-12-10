@@ -2,10 +2,17 @@
  * FLIP (First–Last–Invert–Play) shared-element morphing between the
  * `Topology` canvas and `Worker Slots` swimlanes.
  *
- * Captures bounding rects of all visible `[data-task-id]` cards before a
- * projection swap, then inverts and plays matching cards smoothly into their
- * new positions over `340ms cubic-bezier(0.22, 1, 0.36, 1)`. Under
- * `prefers-reduced-motion: reduce`, skips all transforms cleanly.
+ * Captures screen bounding rects of every visible `[data-task-id]` card before
+ * a projection swap, waits for the new grid and camera to settle, then plays a
+ * transient Web Animation for every card that exists in both projections.
+ *
+ * The animation is additive: it adds one translate/scale delta on top of the
+ * card's React-owned `transform` and fills `none`. It never writes an inline
+ * transform, so a layout update during playback composes with the motion and
+ * the resting position is always the current React value. The delta is
+ * expressed in the target's local coordinates, so a zoomed world (parent
+ * `scale`) moves by the correct screen distance. Under
+ * `prefers-reduced-motion: reduce`, it skips all transforms cleanly.
  */
 
 import { useCallback, useLayoutEffect, useRef } from "react";
@@ -15,7 +22,7 @@ import type { WorkspaceProjection } from "../../model/workspaceMode";
 
 const FLIP_DURATION_MS = 340;
 const FLIP_EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
-
+const FLIP_ANIMATION_ID = "myrlet-projection-flip";
 export interface RectSnapshot {
   readonly left: number;
   readonly top: number;
@@ -31,26 +38,40 @@ export function prefersReducedMotion(): boolean {
   );
 }
 
-/** Capture screen bounding rects of every visible `[data-task-id]` card inside `root`. */
 export function captureTaskCardRects(root: HTMLElement | null): Map<string, RectSnapshot> {
   const rects = new Map<string, RectSnapshot>();
-  if (!root || prefersReducedMotion()) {
-    return rects;
-  }
-  const elements = root.querySelectorAll<HTMLElement>("[data-task-id]");
-  for (const el of elements) {
-    const id = el.getAttribute("data-task-id");
-    if (!id) continue;
-    const r = el.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) continue;
-    rects.set(id, { left: r.left, top: r.top, width: r.width, height: r.height });
+  if (!root || prefersReducedMotion()) return rects;
+  for (const el of root.querySelectorAll<HTMLElement>("[data-task-id]")) {
+    const id = el.dataset.taskId;
+    const rect = el.getBoundingClientRect();
+    if (id && rect.width > 0 && rect.height > 0) rects.set(id, rect);
   }
   return rects;
 }
 
 /**
+ * Cumulative scale of the card's ancestors. React only ever translates the
+ * card itself, so rendered width over layout width is the camera/world zoom the
+ * screen-space displacement must be divided by.
+ */
+function worldScale(el: HTMLElement, rect: RectSnapshot): number {
+  return el.offsetWidth > 0 ? rect.width / el.offsetWidth : 1;
+}
+
+function cancelFlipAnimations(el: HTMLElement): void {
+  if (typeof el.getAnimations !== "function") return;
+  for (const animation of el.getAnimations()) {
+    if (animation.id === FLIP_ANIMATION_ID) animation.cancel();
+  }
+}
+
+/**
  * Invert and play FLIP transforms for every `[data-task-id]` element in `root`
  * that also existed in `firstRects`. Returns the count of morphed elements.
+ *
+ * The card is translated and scaled around its top-left, then the additive
+ * delta animates back to identity. The underlying React transform is never
+ * touched, and `fill: "none"` removes the transient transform at the end.
  */
 export function playFlipMorph(
   root: HTMLElement | null,
@@ -60,65 +81,66 @@ export function playFlipMorph(
     return 0;
   }
 
-  const elements = root.querySelectorAll<HTMLElement>("[data-task-id]");
   const targets: {
     el: HTMLElement;
-    baseTransform: string;
     dx: number;
     dy: number;
     sx: number;
     sy: number;
   }[] = [];
 
+  const elements = root.querySelectorAll<HTMLElement>("[data-task-id]");
   for (const el of elements) {
     const id = el.getAttribute("data-task-id");
     if (!id) continue;
     const first = firstRects.get(id);
     if (!first) continue;
+    cancelFlipAnimations(el);
     const last = el.getBoundingClientRect();
     if (last.width <= 0 || last.height <= 0) continue;
-    const dx = first.left - last.left;
-    const dy = first.top - last.top;
+
+    const screenDx = first.left - last.left;
+    const screenDy = first.top - last.top;
     const sx = first.width / last.width;
     const sy = first.height / last.height;
-    if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01) {
+    if (
+      Math.abs(screenDx) < 1 &&
+      Math.abs(screenDy) < 1 &&
+      Math.abs(sx - 1) < 0.01 &&
+      Math.abs(sy - 1) < 0.01
+    ) {
       continue;
     }
-    targets.push({ el, baseTransform: el.style.transform, dx, dy, sx, sy });
+
+    const scale = worldScale(el, last);
+    targets.push({ el, dx: screenDx / scale, dy: screenDy / scale, sx, sy });
   }
 
-  if (targets.length === 0) {
-    return 0;
+  let morphed = 0;
+  for (const { el, dx, dy, sx, sy } of targets) {
+    // A browser without WAAPI simply keeps its resting position; never fall
+    // back to writing an inline transform that a later render cannot reclaim.
+    if (typeof el.animate !== "function") continue;
+    el.animate(
+      [
+        {
+          transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
+          transformOrigin: "0 0",
+        },
+        { transform: "translate3d(0px, 0px, 0) scale(1, 1)", transformOrigin: "0 0" },
+      ],
+      {
+        id: FLIP_ANIMATION_ID,
+        duration: FLIP_DURATION_MS,
+        easing: FLIP_EASING,
+        composite: "add",
+        fill: "none",
+      },
+    );
+    morphed += 1;
   }
 
-  // Invert immediately (preserving any existing world-position transform like translate3d)
-  for (const { el, baseTransform, dx, dy, sx, sy } of targets) {
-    el.style.transformOrigin = "top left";
-    el.style.transition = "none";
-    const delta = `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`;
-    el.style.transform = baseTransform ? `${delta} ${baseTransform}` : delta;
-    el.setAttribute("data-flipping", "true");
-  }
-
-  // Force one layout flush so the inverted start state commits
-  void root.offsetWidth;
-
-  // Play back to the element's natural baseTransform
-  for (const { el, baseTransform } of targets) {
-    el.style.transition = `transform ${FLIP_DURATION_MS}ms ${FLIP_EASING}`;
-    el.style.transform = baseTransform || "none";
-    const cleanup = (): void => {
-      el.style.transition = "";
-      el.style.transform = baseTransform;
-      el.style.transformOrigin = "";
-      el.removeAttribute("data-flipping");
-      el.removeEventListener("transitionend", cleanup);
-    };
-    el.addEventListener("transitionend", cleanup, { once: true });
-    window.setTimeout(cleanup, FLIP_DURATION_MS + 60);
-  }
-
-  return targets.length;
+  return morphed;
 }
 
 /**
@@ -139,7 +161,10 @@ export function useFlipProjection(
     const captured = pendingRectsRef.current;
     if (captured.size === 0) return;
     pendingRectsRef.current = new Map();
-    playFlipMorph(containerRef.current, captured);
+    // Atlas measures its columns and camera in layout effects. Their nested
+    // commit completes before this first frame, so its destination is final.
+    const frame = requestAnimationFrame(() => playFlipMorph(containerRef.current, captured));
+    return () => cancelAnimationFrame(frame);
   }, [containerRef, projection]);
 
   return { prepareFlip };

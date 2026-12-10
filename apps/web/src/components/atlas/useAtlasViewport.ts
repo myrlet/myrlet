@@ -6,7 +6,7 @@
  * "where is the camera".
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 
 import { NODE_HEIGHT, NODE_WIDTH } from "../workAtlasLayout";
@@ -225,7 +225,7 @@ export function useAtlasViewport({
    * the camera on the previous set of cards; and it is not a gesture, so the
    * user's pan is over the moment the set changes.
    */
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (scopeKeyRef.current === scopeKey) {
       return;
     }
@@ -241,7 +241,7 @@ export function useAtlasViewport({
     framedSizeRef.current = { width, height };
     setViewState(initialAtlasView(width, height, bounds, anchors, positions));
   }, [anchors, bounds, positions, scopeKey, stageRef]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = stageRef.current;
     if (!element) return;
     const update = (): void => {
@@ -292,7 +292,7 @@ export function useAtlasViewport({
    * (a card dragged, a Snapshot refresh) must never move the camera — and a
    * camera the user owns is left alone.
    */
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (bounds === null || viewport.width <= 0 || viewport.height <= 0) return;
     const framed = framedSizeRef.current;
     const resized =
