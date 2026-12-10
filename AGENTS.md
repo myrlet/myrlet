@@ -1,6 +1,7 @@
 # Repository Agent Instructions
 
 - Read this file, `CONTRIBUTING.md`, `docs/README.md`, and `docs/architecture/README.md` before writing code.
+- Before changing or reviewing a user-facing interface, read [DESIGN.md](DESIGN.md) and the applicable design-system rules (for Web UI, [docs/design/ui-system.md](docs/design/ui-system.md)). Preserve existing design decisions and report visual verification separately from automated checks.
 - `docs/architecture/` is the **single normative contract** for Myrlet `0.1.0`. **Never** implement anything listed under Explicit Non-Goals, and **never** silently alter a contract without an approved Architecture Change Issue.
 - Each concept has one owning section listed in `docs/architecture/README.md` (Concept ownership index); change the rule only there and link to it elsewhere.
 - Documentation has two responsibilities: `docs/guides/` is the only public, website-published, task-oriented guide source; everything else is an internal constraint. Do not duplicate content between them. Follow [docs/README.md](docs/README.md) and run its documentation checks when changing docs.
