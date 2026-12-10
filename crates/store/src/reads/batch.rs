@@ -81,6 +81,7 @@ impl Derived {
             created_at_ms: row.created_at_ms,
             updated_at_ms: row.updated_at_ms,
             finished_at_ms: row.finished_at_ms,
+            archived_at_ms: row.archived_at_ms,
             claimed_worker_id: row.claimed_worker_id.clone(),
             slot_id: row.slot_id.clone(),
             executor_kind: row.executor_kind,

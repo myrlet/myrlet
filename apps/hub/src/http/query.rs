@@ -6,9 +6,9 @@
 use std::collections::HashSet;
 
 use protocol::{
-    TaskCursor, TaskListQuery, TaskStatus, TaskTreeDirection, DEFAULT_METRIC_HISTORY_LIMIT,
-    DEFAULT_METRIC_HISTORY_RANGE_MS, MAX_METRIC_HISTORY_LIMIT, MAX_METRIC_HISTORY_RANGE_MS,
-    MAX_TREE_DEPTH,
+    TaskArchiveFilter, TaskCursor, TaskListQuery, TaskStatus, TaskTreeDirection,
+    DEFAULT_METRIC_HISTORY_LIMIT, DEFAULT_METRIC_HISTORY_RANGE_MS, MAX_METRIC_HISTORY_LIMIT,
+    MAX_METRIC_HISTORY_RANGE_MS, MAX_TREE_DEPTH,
 };
 
 use crate::error::ApiError;
@@ -68,6 +68,7 @@ pub(crate) fn task_list(query: Vec<(String, String)>) -> Result<TaskListQuery, A
                 request.owner_worker_id =
                     Some(ids::worker_id(value).map_err(|error| error.with_param("ownerWorkerId"))?)
             }
+            "archived" => request.archived = parse_archive_filter(&value)?,
             "cursor" => {
                 TaskCursor::decode(&value).ok_or_else(|| {
                     ApiError::invalid_param(
@@ -240,6 +241,17 @@ fn unknown_query_parameter(name: &str) -> ApiError {
         format!("unknown query parameter: {name}"),
         "check the route documentation for accepted query parameters",
     )
+}
+
+/// Parse an `archived` filter into its include/exclude/only token.
+fn parse_archive_filter(raw: &str) -> Result<TaskArchiveFilter, ApiError> {
+    TaskArchiveFilter::parse(raw).ok_or_else(|| {
+        ApiError::invalid_param(
+            "archived",
+            format!("archived must be include, exclude, or only, got {raw}"),
+            "pass archived=include, archived=exclude, or archived=only",
+        )
+    })
 }
 
 /// Parse a `status` filter into one of the six Task states.

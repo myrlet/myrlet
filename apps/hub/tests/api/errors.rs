@@ -441,6 +441,8 @@ async fn task_list_filters_are_validated_before_lookup() {
         ("/v1/tasks?spaceId=bad%20id", "spaceId"),
         ("/v1/tasks?claimedWorkerId=not-canonical", "claimedWorkerId"),
         ("/v1/tasks?ownerWorkerId=not-canonical", "ownerWorkerId"),
+        ("/v1/tasks?archived=bogus", "archived"),
+        ("/v1/tasks?archived=include&archived=only", "archived"),
         ("/v1/tasks?limit=1&limit=2", "limit"),
     ] {
         let response = hub.get_admin(path).await;

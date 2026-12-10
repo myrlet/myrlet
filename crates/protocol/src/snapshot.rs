@@ -75,6 +75,9 @@ pub struct SnapshotTaskSummary {
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     pub finished_at_ms: Option<i64>,
+    /// The Hub's once-written archival stamp; `null` before the maintenance sweep archives
+    /// a terminal Task. Archival is a lifecycle attribute, never a seventh status.
+    pub archived_at_ms: Option<i64>,
     /// Claim summary; all three are `null` while the Task is unclaimed.
     pub claimed_worker_id: Option<WorkerId>,
     pub slot_id: Option<SlotId>,
@@ -178,6 +181,7 @@ mod tests {
             created_at_ms: 1,
             updated_at_ms: 2,
             finished_at_ms: None,
+            archived_at_ms: None,
             claimed_worker_id: Some(WorkerId::new("wkr_000000000000")),
             slot_id: Some(SlotId::new("slot-1")),
             executor_kind: Some(ExecutorKind::Claude),
@@ -192,6 +196,7 @@ mod tests {
         assert_eq!(value["executorKind"], "claude");
         assert_eq!(value["cancelState"], "uncertain");
         assert_eq!(value["activityCount"], 3);
+        assert!(value["archivedAtMs"].is_null());
     }
 
     #[test]

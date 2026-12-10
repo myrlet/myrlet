@@ -90,10 +90,10 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 
 `GET /v1/tasks` accepts optional filters and keyset pagination and keeps its bounded newest-first default:
 
-- Filters: `status` (one of the six Task states), `parentTaskId`, `spaceId`, `claimedWorkerId`, `ownerWorkerId`. Filters combine with `AND`; an absent filter is not applied. `spaceId` is an exact match against the Task's referenced [Space](spaces.md). A `status=draft` filter selects drafts explicitly; an unfiltered list and the Snapshot also include them. Only the Active/queued backlog, wakeup, and claim candidates exclude drafts, and no queued count includes them.
+- Filters: `status` (one of the six Task states), `parentTaskId`, `spaceId`, `claimedWorkerId`, `ownerWorkerId`, and `archived`. Filters combine with `AND`; an absent filter is not applied. `spaceId` is an exact match against the Task's referenced [Space](spaces.md). `archived` is `include` (default; no archive predicate), `exclude` (`archived_at_ms IS NULL`), or `only` (`archived_at_ms IS NOT NULL`). A `status=draft` filter selects drafts explicitly; an unfiltered list and the Snapshot also include them. Only the Active/queued backlog, wakeup, and claim candidates exclude drafts, and no queued count includes them.
 - Pagination: `limit` (`1..=2000`, default `500`) and `cursor`. A `limit` outside the range is `400 InvalidInput` naming `limit`; it is never clamped. The cursor is the opaque `nextCursor` a previous response returned. The page is ordered by `(createdAtMs DESC, id DESC)`; the cursor encodes the last returned `(createdAtMs, id)`, so a page continues strictly after it without offset drift as new Tasks arrive.
 - Every page reports `totalTasks` (the total matching the filters, not the page), `truncated` (whether more matches remain), `nextCursor` (`null` on the last page), and `eventCursor`. A Task summary shape is unchanged from the Snapshot summary.
-- An unknown or repeated Task list query parameter, unknown `status` value, or malformed `cursor` is a `400`; filtering never bypasses authorization (the route stays Owner/Admin).
+- An unknown or repeated Task list query parameter, unknown `status` or `archived` value, or malformed `cursor` is a `400`; filtering never bypasses authorization (the route stays Owner/Admin).
 
 ### Eligibility diagnostics
 
@@ -150,7 +150,7 @@ Local Root has no HTTP route. `myrlet --local ...` connects to `$MYRLET_HOME/hub
 | Method & Path | Authorization and purpose |
 | --- | --- |
 | `GET /v1/snapshot` | Owner/Admin. Primary global read view: cluster/Worker inventory, bounded Task summaries, current claims & Progress summaries, and current `eventCursor`. |
-| `GET /v1/tasks` | Owner/Admin. Bounded global Task summaries, newest-first by default, with optional `status`, `parentTaskId`, `spaceId`, `claimedWorkerId`, and `ownerWorkerId` filters and keyset pagination by `(?cursor=, ?limit=)`; returns `totalTasks`, `truncated`, `nextCursor`, and `eventCursor`. See [Task list filters and pagination](#task-list-filters-and-pagination). |
+| `GET /v1/tasks` | Owner/Admin. Bounded global Task summaries, newest-first by default, with optional `status`, `parentTaskId`, `spaceId`, `claimedWorkerId`, `ownerWorkerId`, and `archived` filters and keyset pagination by `(?cursor=, ?limit=)`; returns `totalTasks`, `truncated`, `nextCursor`, and `eventCursor`. See [Task list filters and pagination](#task-list-filters-and-pagination). |
 | `GET /v1/tasks/{id}` | Owner/Admin may read any Task in full. Worker may read its claimed Task in full, or a directly related Task as a limited summary. |
 | `GET /v1/tasks/{id}/tree` | Owner/Admin may read the bounded tree. Worker access is anchored to its claimed Task and returns only the anchor Task plus the fixed one-hop related-Task page. Optional `?direction=ancestors\|descendants` (default `descendants`), `?maxDepth=<1..5>` (default `5`), and `?limit=<1..500>` (default `200`) bound the global walk; an unknown or repeated parameter, an unknown direction, or an out-of-range `maxDepth` / `limit` is `400 InvalidInput` (never clamped), and `truncated` reports whether the bound clipped the tree. A Worker-scoped read rejects `direction`, `maxDepth`, and `limit` with `400 InvalidInput` because its response is always the fixed anchor page. |
 | `GET /v1/tasks/{id}/eligibility` | Owner/Admin may inspect any Task. Worker may inspect only its claimed Task or a directly related Task. Returns read-only claimability diagnostics: `claimable`, `blockedBy`, and the `diagnostics` hints below. |
@@ -539,7 +539,9 @@ The Activity model, field sources, token normalization, and the not-collected li
 
 - `schemaVersion` (`"myrlet.snapshot/v1"`), `generatedAtMs`, `eventCursor`, and `tasksTruncated` (boolean + total count when Task summaries exceed the Snapshot page bound of 500 per [Storage and configuration](storage.md#fixed-constants));
 - connected/disconnected Workers with approval status, permission tier, Hub-stored `name` and `roles`, scheduling inventory (`slots`, `capabilities`, ordered `executors` with their advisory `models`, and the derived `unknownCapabilities` list), observation timestamps, and a `metrics` projection carrying only the latest accepted resource sample plus `freshness`. The Snapshot never embeds raw metric history and never calls a Worker. The Snapshot is a bounded, potentially stale **observation** read model, not a concurrency authority;
-- Task summaries (status, hierarchy, `spaceId`, `dependencies`, `blockedBy`, claim summary, `progressSummary`, and `activityCount`). Summaries never carry Activity item bodies, Deliverable contents or metadata, or any claim-captured context.
+- Task summaries (status, hierarchy, `spaceId`, `dependencies`, `blockedBy`, claim summary, `progressSummary`, `activityCount`, and the lifecycle stamp `archivedAtMs`). Summaries never carry Activity item bodies, Deliverable contents or metadata, or any claim-captured context.
+
+The archival maintenance sweep writes only the `archivedAtMs` lifecycle stamp; it is not a Task status transition and emits no invalidation event. A long-lived client learns a newly archived stamp on its next Snapshot refresh.
 
 Snapshot is purely observational and never reserves capacity.
 

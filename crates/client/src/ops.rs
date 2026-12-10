@@ -4,10 +4,10 @@ use std::fmt;
 
 use protocol::{
     ActivityPage, CancelTaskRequest, FinishTaskRequest, GlobalSnapshot, HealthResponse,
-    PendingTaskUpdate, StatsResponse, TakeOwnershipRequest, TaskBundleImportRequest,
-    TaskBundleImportResponse, TaskDefinition, TaskEligibility, TaskId, TaskListQuery,
-    TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection, TaskTreeResponse,
-    TriggerTaskRequest, TriggerTaskResponse, SNAPSHOT_SCHEMA_VERSION,
+    PendingTaskUpdate, StatsResponse, TakeOwnershipRequest, TaskArchiveFilter,
+    TaskBundleImportRequest, TaskBundleImportResponse, TaskDefinition, TaskEligibility, TaskId,
+    TaskListQuery, TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection,
+    TaskTreeResponse, TriggerTaskRequest, TriggerTaskResponse, SNAPSHOT_SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
 use tokio::io::AsyncWriteExt;
@@ -99,6 +99,9 @@ impl Client {
             }
             if let Some(worker) = &query.owner_worker_id {
                 pairs.append_pair("ownerWorkerId", worker.as_str());
+            }
+            if query.archived != TaskArchiveFilter::Include {
+                pairs.append_pair("archived", query.archived.as_str());
             }
             if let Some(cursor) = &query.cursor {
                 pairs.append_pair("cursor", cursor);

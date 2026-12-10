@@ -1,7 +1,12 @@
 //! Task archive lifecycle: a terminal Task keeps a stable Hub `terminal_at_ms`, is marked
 //! Archived exactly 24 hours later, and is never physically deleted by Hub retention.
 
-use protocol::{CancelTaskRequest, FinishReportRequest, TaskId, TASK_ARCHIVE_AFTER_TERMINAL_MS};
+use std::collections::HashSet;
+
+use protocol::{
+    CancelTaskRequest, FinishReportRequest, TaskArchiveFilter, TaskId, TaskListQuery,
+    TASK_ARCHIVE_AFTER_TERMINAL_MS,
+};
 use store::HubStore;
 
 #[path = "common/mod.rs"]
@@ -214,4 +219,55 @@ async fn global_housekeeping_keeps_working_alongside_archival() {
         store.get_task(task_id).await.is_ok(),
         "the Task row itself is never deleted"
     );
+}
+
+/// The archive stamp reaches Snapshot and list summaries, and the list filter selects the
+/// archived subset while `totalTasks` agrees with the same predicate.
+#[tokio::test]
+async fn summaries_carry_the_archive_stamp_and_the_list_filter_selects_it() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (worker, _credential) = enrolled(&store).await;
+    let active = submit(&store, "active", definition("active")).await;
+    let terminal = finished_task(&store, &worker, "terminal").await;
+    let archived_at_ms = T0 + 100 + TASK_ARCHIVE_AFTER_TERMINAL_MS;
+
+    let sweep = store
+        .prune_retained(1_000, 0, 0, artifacts_root(), 0, archived_at_ms)
+        .await
+        .unwrap();
+    assert_eq!(sweep.archived_tasks, 1);
+
+    let snapshot = store
+        .list_snapshot(HashSet::new(), 100, archived_at_ms)
+        .await
+        .unwrap();
+    let summary = |id: &TaskId| {
+        snapshot
+            .tasks
+            .iter()
+            .find(|task| &task.id == id)
+            .expect("the Task is on the Snapshot")
+    };
+    assert_eq!(summary(&active).archived_at_ms, None);
+    assert_eq!(summary(&terminal).archived_at_ms, Some(archived_at_ms));
+
+    for (archived, expected) in [
+        (
+            TaskArchiveFilter::Include,
+            vec![active.clone(), terminal.clone()],
+        ),
+        (TaskArchiveFilter::Exclude, vec![active.clone()]),
+        (TaskArchiveFilter::Only, vec![terminal.clone()]),
+    ] {
+        let page = store
+            .list_tasks(TaskListQuery {
+                archived,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let ids: HashSet<TaskId> = page.tasks.iter().map(|task| task.id.clone()).collect();
+        assert_eq!(ids, expected.into_iter().collect::<HashSet<_>>());
+        assert_eq!(page.total_tasks, ids.len() as u64);
+    }
 }

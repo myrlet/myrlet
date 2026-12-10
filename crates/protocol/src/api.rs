@@ -276,6 +276,40 @@ pub struct TaskTreeResponse {
     pub truncated: bool,
 }
 
+/// Archive filter for `GET /v1/tasks`: include every Task (the default), exclude archived
+/// Tasks, or return archived Tasks only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TaskArchiveFilter {
+    /// No archive predicate; the default that preserves the existing list behavior.
+    #[default]
+    Include,
+    /// `archived_at_ms IS NULL`.
+    Exclude,
+    /// `archived_at_ms IS NOT NULL`.
+    Only,
+}
+
+impl TaskArchiveFilter {
+    /// Canonical wire token.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Include => "include",
+            Self::Exclude => "exclude",
+            Self::Only => "only",
+        }
+    }
+
+    /// Parse one canonical wire token; `None` for any other value.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "include" => Some(Self::Include),
+            "exclude" => Some(Self::Exclude),
+            "only" => Some(Self::Only),
+            _ => None,
+        }
+    }
+}
+
 /// `GET /v1/tasks` filters and keyset pagination.
 ///
 /// Every field is optional: an absent filter is not applied, an absent `limit` uses the
@@ -289,6 +323,7 @@ pub struct TaskListQuery {
     pub space_id: Option<SpaceId>,
     pub claimed_worker_id: Option<WorkerId>,
     pub owner_worker_id: Option<WorkerId>,
+    pub archived: TaskArchiveFilter,
     pub limit: Option<usize>,
     pub cursor: Option<String>,
 }

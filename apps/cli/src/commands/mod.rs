@@ -110,6 +110,7 @@ async fn run_hub<W: Write>(
                     owner_worker_id,
                     limit,
                     cursor,
+                    ..Default::default()
                 },
                 json,
                 stdout,

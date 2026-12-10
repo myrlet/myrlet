@@ -67,6 +67,10 @@ fn snapshot_fixtures_match_the_rust_wire_shape() {
     let summary: SnapshotTaskSummary = assert_round_trip("snapshot-task-summary.json");
     assert_eq!(summary.status, TaskStatus::Dispatched);
     assert_eq!(summary.cancel_state, Some(CancelState::Uncertain));
+    assert_eq!(
+        summary.archived_at_ms, None,
+        "the fixture summary is not archived"
+    );
     let snapshot: GlobalSnapshot = assert_round_trip("snapshot.json");
     assert_eq!(snapshot.schema_version, SNAPSHOT_SCHEMA_VERSION);
     assert_eq!(snapshot.tasks.len(), 1);

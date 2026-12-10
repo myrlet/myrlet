@@ -102,7 +102,7 @@ Archived is a lifecycle attribute, not a seventh status; the six `status` values
 
 - On the first transition into `finished` or `cancelled`, the Hub persists `terminalAtMs`. It is never derived from `updatedAtMs`, and `finishedAtMs` keeps its existing meaning (set only for `finished`).
 - After the fixed [archive delay](storage.md#fixed-constants), the Hub maintenance sweep sets `archivedAtMs` once. Repeated sweeps keep the original stamp, and a Task without `terminalAtMs` (legacy data) is never archived.
-- The Hub never physically deletes Task data through this lifecycle; the archive attribute is exposed through the ordinary Task read.
+- The Hub never physically deletes Task data through this lifecycle; the archive attribute is exposed through the ordinary Task read, the Snapshot summary, and the `archived` filter on `GET /v1/tasks` (see [Hub API — Task list filters and pagination](hub-api.md#task-list-filters-and-pagination)).
 - A Worker may remove its own `worker/tasks/<taskId>/` runtime directory only after the fixed [Worker retention period](storage.md#fixed-constants) from the Hub's `archivedAtMs`, under the safety conditions in [Storage — Worker Task-directory retention](storage.md#worker-task-directory-retention).
 
 ## Task Definition
