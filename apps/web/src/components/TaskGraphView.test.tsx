@@ -293,9 +293,17 @@ describe("TaskGraphView standalone columns", () => {
     expect(nodeXs(view.container).join(",")).toBe(beforeResize);
   });
 
-  it("propagates data-lod across macro, standard, and micro zoom tiers without changing card geometry", async () => {
+  it("propagates data-lod and adapts 1:1 screen-space card dimensions across macro, standard, and micro tiers", async () => {
     const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
-    const view = renderGraph(TASKS, controlsRef, {
+    const tasksWithCancelledSteps: SnapshotTaskSummary[] = [
+      ...TASKS,
+      makeSnapshot("t_cancelled_steps", {
+        title: "Cancelled with reported steps",
+        status: "cancelled",
+        progressSummary: { resolvedSteps: 6, totalSteps: 6, percentage: 100 },
+      }),
+    ];
+    const view = renderGraph(tasksWithCancelledSteps, controlsRef, {
       selectedTaskId: null,
       inspectorOpen: false,
     });
@@ -303,11 +311,14 @@ describe("TaskGraphView standalone columns", () => {
     stageSize(stage);
     await settle(30);
 
+    const world = view.container.querySelector<HTMLElement>(".atlas-world") as HTMLElement;
     const node = view.container.querySelector<HTMLElement>(".atlas-node")!;
-    const initialSize = `${node.style.width}x${node.style.height}`;
+    const stdWidth = Number.parseFloat(node.style.width);
+    const stdHeight = Number.parseFloat(node.style.height);
     expect(stage.getAttribute("data-lod")).toBe("standard");
+    expect(world.style.transform).not.toContain("scale(");
 
-    // Zoom in past 1.25 -> micro
+    // Zoom in past 1.25 -> micro (cards physically expand at 1:1 CSS pixels)
     act(() => {
       controlsRef.current?.zoomIn();
       controlsRef.current?.zoomIn();
@@ -315,14 +326,22 @@ describe("TaskGraphView standalone columns", () => {
     });
     await settle(30);
     expect(stage.getAttribute("data-lod")).toBe("micro");
-    expect(`${node.style.width}x${node.style.height}`).toBe(initialSize);
+    expect(world.style.transform).not.toContain("scale(");
+    expect(Number.parseFloat(node.style.width)).toBeGreaterThan(stdWidth);
+    expect(Number.parseFloat(node.style.height)).toBeGreaterThan(stdHeight);
+
+    // Cancelled tasks must never render a green progress bar in Micro
+    const cancelledCard = view.container.querySelector<HTMLElement>(
+      '[data-task-id="t_cancelled_steps"]',
+    )!;
+    expect(cancelledCard.querySelector(".atlas-node-progress")).toBeNull();
 
     // Reset to 1.0 -> standard
     act(() => controlsRef.current?.resetZoom());
     await settle(30);
     expect(stage.getAttribute("data-lod")).toBe("standard");
 
-    // Zoom out past 0.48 -> macro
+    // Zoom out past 0.48 -> macro (cards physically compact at 1:1 CSS pixels)
     act(() => {
       for (let i = 0; i < 6; i += 1) {
         controlsRef.current?.zoomOut();
@@ -330,6 +349,8 @@ describe("TaskGraphView standalone columns", () => {
     });
     await settle(30);
     expect(stage.getAttribute("data-lod")).toBe("macro");
-    expect(`${node.style.width}x${node.style.height}`).toBe(initialSize);
+    expect(world.style.transform).not.toContain("scale(");
+    expect(Number.parseFloat(node.style.width)).toBeLessThan(stdWidth);
+    expect(Number.parseFloat(node.style.height)).toBeLessThan(stdHeight);
   });
 });

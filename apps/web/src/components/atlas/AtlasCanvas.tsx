@@ -11,6 +11,7 @@ import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode, RefOb
 
 import { AtlasCardLayer } from "./AtlasCardLayer";
 import { AtlasEdgeLayer } from "./AtlasEdges";
+import type { AtlasCardMetrics } from "./atlasProjection";
 import type { AtlasDensity, AtlasLod } from "./atlasViewport";
 import type { AtlasEdge, AtlasLayout, AtlasPosition, AtlasSubgraph, AtlasView } from "../workAtlasLayout";
 import type { WorkerRecord } from "../../api/types";
@@ -32,6 +33,7 @@ interface AtlasModelView {
   readonly workerById: ReadonlyMap<string, WorkerRecord>;
   readonly taskContextById: ReadonlyMap<string, TaskWorkContext>;
   readonly density: AtlasDensity;
+  readonly cardMetrics?: AtlasCardMetrics;
   /** Cards that match no active filter, muted in place (`dim` mode). */
   readonly filteredOutIds: ReadonlySet<string> | null;
 }
@@ -76,7 +78,7 @@ export function AtlasCanvas({
   children,
 }: AtlasCanvasProps) {
   const { view, panning, animating = false, lod = "standard" } = frame;
-  const { layout, positions, edges, workerById, taskContextById, density, filteredOutIds } = model;
+  const { layout, positions, edges, workerById, taskContextById, density, cardMetrics, filteredOutIds } = model;
   return (
     <section
       ref={stageRef} className="atlas-stage" aria-label="Task graph canvas" data-panning={panning} data-lod={lod}
@@ -98,8 +100,8 @@ export function AtlasCanvas({
               width: layout.width,
               height: layout.height,
               transformOrigin: "0 0",
-              transform: `translate(${view.panX}px, ${view.panY}px) scale(${view.scale})`,
-              "--atlas-zoom": view.scale,
+              transform: `translate(${view.panX}px, ${view.panY}px)`,
+              "--atlas-zoom": 1,
             } as CSSProperties
           }
         >
@@ -116,6 +118,7 @@ export function AtlasCanvas({
             workerByWorkerId={workerById}
             taskContextById={taskContextById}
             density={density}
+            cardMetrics={cardMetrics}
             onHover={focus.onHover}
             onSelectTask={focus.onSelectTask}
           />

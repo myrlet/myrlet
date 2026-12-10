@@ -58,6 +58,8 @@ interface AtlasTaskNodeProps {
   readonly task: SnapshotTaskSummary;
   readonly x: number;
   readonly y: number;
+  readonly cardWidth?: number;
+  readonly cardHeight?: number;
   readonly selected: boolean;
   readonly hovered: boolean;
   readonly dragging: boolean;
@@ -239,13 +241,14 @@ function RunningProgressBar({
 
 function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const {
-    task, x, y, selected, hovered, dragging, dimmed, filteredOut = false, density, worker,
+    task, x, y, cardWidth, cardHeight: cardHeightProp, selected, hovered, dragging, dimmed, filteredOut = false, density, worker,
     taskContext, onHover, onSelect,
   } = props;
 
   const online = isWorkerOnline(worker);
   const compactArchive = task.status === "finished" || task.status === "cancelled";
-  const cardHeight = nodeHeightFor(task.status);
+  const resolvedWidth = cardWidth ?? NODE_WIDTH;
+  const cardHeight = cardHeightProp ?? nodeHeightFor(task.status);
 
   const progressSignature =
     task.progressSummary === null
@@ -354,7 +357,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
         ? `${title} (${task.id}) — ${cancelAnswer(task.cancelState)}`
         : `${title} (${task.id})`,
     style: {
-      width: NODE_WIDTH,
+      width: resolvedWidth,
       height: cardHeight,
       left: 0,
       top: 0,

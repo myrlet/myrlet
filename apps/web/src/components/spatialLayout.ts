@@ -389,6 +389,7 @@ export function buildSpatialLayout(
 export function computeSpatialEdges(
   tasks: readonly SnapshotTaskSummary[],
   positions: ReadonlyMap<string, AtlasPosition>,
+  options?: Parameters<typeof computeAtlasEdges>[2],
 ): AtlasEdge[] {
-  return computeAtlasEdges(tasks, positions);
+  return computeAtlasEdges(tasks, positions, options);
 }

@@ -170,24 +170,25 @@ function routeEdge(
   sourceHeight: number,
   targetHeight: number,
   gutterLane: number | null,
+  cardWidth: number = NODE_WIDTH,
 ): RoutedEdge {
   if (Math.abs(source.x - target.x) < 40) {
     if (target.y > source.y && gutterLane === null) {
-      const start = { x: source.x + NODE_WIDTH / 2, y: source.y + sourceHeight };
-      const end = { x: target.x + NODE_WIDTH / 2, y: target.y };
+      const start = { x: source.x + cardWidth / 2, y: source.y + sourceHeight };
+      const end = { x: target.x + cardWidth / 2, y: target.y };
       const lift = Math.max(24, (end.y - start.y) / 2);
       return cubicRoute(start, { x: start.x, y: start.y + lift }, { x: end.x, y: end.y - lift }, end);
     }
     const lane = gutterLane ?? 0;
-    const start = { x: source.x + NODE_WIDTH, y: source.y + sourceHeight / 2 };
-    const end = { x: target.x + NODE_WIDTH, y: target.y + targetHeight / 2 };
+    const start = { x: source.x + cardWidth, y: source.y + sourceHeight / 2 };
+    const end = { x: target.x + cardWidth, y: target.y + targetHeight / 2 };
     const bulge = Math.max(36, Math.min(92, 34 + lane * 14 + Math.abs(end.y - start.y) * 0.08));
     return cubicRoute(start, { x: start.x + bulge, y: start.y }, { x: end.x + bulge, y: end.y }, end);
   }
 
   const forward = target.x > source.x;
-  const start = { x: forward ? source.x + NODE_WIDTH : source.x, y: source.y + sourceHeight / 2 };
-  const end = { x: forward ? target.x : target.x + NODE_WIDTH, y: target.y + targetHeight / 2 };
+  const start = { x: forward ? source.x + cardWidth : source.x, y: source.y + sourceHeight / 2 };
+  const end = { x: forward ? target.x : target.x + cardWidth, y: target.y + targetHeight / 2 };
   const reach = Math.max(48, Math.abs(end.x - start.x) * 0.45);
   return cubicRoute(
     start,
@@ -199,11 +200,19 @@ function routeEdge(
 
 const EDGE_ORDER: Readonly<Record<AtlasEdgeKind, number>> = { source: 0, dependency: 1, parent: 2 };
 
+export interface ComputeAtlasEdgesOptions {
+  readonly cardWidth?: number;
+  readonly heightFor?: (status: TaskStatus) => number;
+}
+
 /** Real relationship edges only: both endpoints visible and the relation recorded. */
 export function computeAtlasEdges(
   tasks: readonly SnapshotTaskSummary[],
   positions: ReadonlyMap<string, AtlasPosition>,
+  options?: ComputeAtlasEdgesOptions,
 ): AtlasEdge[] {
+  const cardWidth = options?.cardWidth ?? NODE_WIDTH;
+  const heightFor = options?.heightFor ?? nodeHeightFor;
   const edges: AtlasEdge[] = [];
   const seen = new Set<string>();
   const statusById = new Map<string, TaskStatus>();
@@ -223,9 +232,9 @@ export function computeAtlasEdges(
     if (bottom <= top) return false;
     for (const [id, pos] of positions) {
       if (id === sourceId || id === targetId) continue;
-      if (Math.abs(pos.x - source.x) >= NODE_WIDTH * 0.8) continue;
+      if (Math.abs(pos.x - source.x) >= cardWidth * 0.8) continue;
       const status = statusById.get(id);
-      const height = status ? nodeHeightFor(status) : NODE_HEIGHT;
+      const height = status ? heightFor(status) : NODE_HEIGHT;
       if (pos.y + height > top && pos.y < bottom) {
         return true;
       }
@@ -248,8 +257,8 @@ export function computeAtlasEdges(
       return;
     }
     seen.add(key);
-    const sourceHeight = nodeHeightFor(sourceStatus);
-    const targetHeight = nodeHeightFor(targetStatus);
+    const sourceHeight = heightFor(sourceStatus);
+    const targetHeight = heightFor(targetStatus);
     const needsGutter =
       Math.abs(source.x - target.x) < 40 &&
       (target.y <= source.y || hasInterveningCard(sourceId, targetId, source, sourceHeight, target));
@@ -261,7 +270,7 @@ export function computeAtlasEdges(
       targetId,
       sourceStatus,
       targetStatus,
-      ...routeEdge(source, target, sourceHeight, targetHeight, gutterLane),
+      ...routeEdge(source, target, sourceHeight, targetHeight, gutterLane, cardWidth),
     });
   };
 

@@ -11,6 +11,7 @@ import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 
 import type { AtlasPosition, AtlasView } from "../workAtlasLayout";
 import type { AtlasOffsets } from "./atlasOffsets";
+import type { AtlasAxisScales } from "./atlasProjection";
 import { DRAG_THRESHOLD, settleOffset } from "./atlasViewport";
 
 type DragState =
@@ -30,7 +31,8 @@ type DragState =
       startX: number;
       startY: number;
       startOffset: AtlasPosition;
-      scale: number;
+      scaleX: number;
+      scaleY: number;
       active: boolean;
       latestClientX: number;
       latestClientY: number;
@@ -40,6 +42,7 @@ type DragState =
 interface UseAtlasPointerArgs {
   readonly stageRef: RefObject<HTMLElement | null>;
   readonly view: AtlasView;
+  readonly axisScales?: AtlasAxisScales;
   readonly setView: (update: (previous: AtlasView) => AtlasView) => void;
   /** Deterministic layout positions: drag settling is measured from these. */
   readonly basePositions: ReadonlyMap<string, AtlasPosition>;
@@ -62,6 +65,7 @@ interface AtlasPointerState {
 export function useAtlasPointer({
   stageRef,
   view,
+  axisScales,
   setView,
   basePositions,
   offsetsRef,
@@ -94,7 +98,8 @@ export function useAtlasPointer({
         startX: event.clientX,
         startY: event.clientY,
         startOffset: offsetsRef.current[taskId] ?? { x: 0, y: 0 },
-        scale: view.scale,
+        scaleX: axisScales?.scaleX ?? view.scale,
+        scaleY: axisScales?.scaleY ?? view.scale,
         active: false,
         latestClientX: event.clientX,
         latestClientY: event.clientY,
@@ -121,8 +126,8 @@ export function useAtlasPointer({
     setOffsets({
       ...offsetsRef.current,
       [drag.taskId]: {
-        x: drag.startOffset.x + rawX / drag.scale,
-        y: drag.startOffset.y + rawY / drag.scale,
+        x: drag.startOffset.x + rawX / drag.scaleX,
+        y: drag.startOffset.y + rawY / drag.scaleY,
       },
     });
   };

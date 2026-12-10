@@ -12,6 +12,8 @@
 
 import type { WorkerRecord } from "../../api/types";
 import { AtlasTaskNode } from "./AtlasTaskNode";
+import { projectedCardHeight } from "./atlasProjection";
+import type { AtlasCardMetrics } from "./atlasProjection";
 import type { AtlasDensity } from "./atlasViewport";
 import type { AtlasNode, AtlasPosition } from "../workAtlasLayout";
 import type { TaskWorkContext } from "../../model/taskContext";
@@ -28,6 +30,7 @@ interface AtlasCardLayerProps {
   readonly workerByWorkerId: ReadonlyMap<string, WorkerRecord>;
   readonly taskContextById: ReadonlyMap<string, TaskWorkContext>;
   readonly density: AtlasDensity;
+  readonly cardMetrics?: AtlasCardMetrics;
   readonly onHover: (taskId: string | null) => void;
   readonly onSelectTask: (taskId: string) => void;
 }
@@ -43,6 +46,7 @@ export function AtlasCardLayer({
   workerByWorkerId,
   taskContextById,
   density,
+  cardMetrics,
   onHover,
   onSelectTask,
 }: AtlasCardLayerProps) {
@@ -54,6 +58,8 @@ export function AtlasCardLayer({
         return (
           <AtlasTaskNode
             key={task.id} task={task} x={position.x} y={position.y}
+            cardWidth={cardMetrics?.width}
+            cardHeight={cardMetrics ? projectedCardHeight(task.status, cardMetrics) : undefined}
             selected={task.id === selectedTaskId} hovered={task.id === hoveredTaskId}
             dragging={task.id === draggingTaskId} density={density}
             /* A filtered-out card is muted by the filter, not doubled up with
