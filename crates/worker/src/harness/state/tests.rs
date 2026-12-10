@@ -170,7 +170,7 @@ fn a_pi_follow_up_racing_settlement_is_never_lost() {
         machine.native(Native::Response {
             op,
             result: Err("idle".into()),
-        },),
+        }),
     );
     assert_eq!(reply(&refused, 1).reason, Some(ControlReason::HeldByWorker));
     assert_eq!(commands(&refused)[0].1, Command::Prompt("more".into()));
@@ -197,7 +197,7 @@ fn pi_messages_left_queued_after_settlement_are_recovered() {
                 handled: false,
                 cleared: vec!["late".into()],
             }),
-        },),
+        }),
     );
     assert_eq!(commands(&next)[0].1, Command::Prompt("late".into()));
 }

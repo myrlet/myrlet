@@ -60,15 +60,27 @@ pub(crate) struct ControlMsg {
     pub(crate) reply: oneshot::Sender<ControlAnswer>,
 }
 
-/// The live drivers of one adapter.
+/// The live drivers of one adapter, plus a bounded memory of the executions that ended.
 #[derive(Debug, Default)]
 pub struct Registry {
-    live: Mutex<HashMap<ExecutionRef, mpsc::Sender<ControlMsg>>>,
+    state: Mutex<State>,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    /// One entry per live execution: its control channel and observed phase.
+    live: HashMap<ExecutionRef, Live>,
+    /// Ended executions remembered to answer `noLiveExecution` rather than `controlChannelLost`.
+    ended: VecDeque<ExecutionRef>,
+}
+
+#[derive(Debug)]
+struct Live {
+    commands: mpsc::Sender<ControlMsg>,
     /// The execution phase, recorded before the driver owns it. A control request can arrive
     /// after the process group ended but before the driver deregisters, so the phase tells
     /// the registry there is no live execution instead of reporting an unknown delivery.
-    phases: Mutex<HashMap<ExecutionRef, watch::Receiver<ExecutionPhase>>>,
-    ended: Mutex<VecDeque<ExecutionRef>>,
+    phase: watch::Receiver<ExecutionPhase>,
 }
 
 impl std::fmt::Debug for ControlMsg {
@@ -86,8 +98,13 @@ impl Registry {
         let (opened_tx, opened) = oneshot::channel();
         let (commands_tx, commands) = mpsc::channel(8);
         let execution_ref = launch.execution_ref.clone();
-        lock(&self.live).insert(execution_ref.clone(), commands_tx);
-        lock(&self.phases).insert(execution_ref.clone(), launch.phase.clone());
+        lock(&self.state).live.insert(
+            execution_ref.clone(),
+            Live {
+                commands: commands_tx,
+                phase: launch.phase.clone(),
+            },
+        );
         let registry = Arc::clone(self);
         tokio::spawn(async move {
             driver::run(launch, commands, opened_tx).await;
@@ -102,30 +119,28 @@ impl Registry {
         execution_ref: &ExecutionRef,
         request: &TaskControlPayload,
     ) -> ControlAnswer {
-        // The runner marks the phase ended before it reports the end of handling, so this
-        // answers `noLiveExecution` for the window before the driver deregisters instead of
-        // sending a request that can only time out as an unknown delivery.
-        let ended_phase = lock(&self.phases).get(execution_ref).is_some_and(|phase| {
-            matches!(
-                *phase.borrow(),
-                ExecutionPhase::Ended | ExecutionPhase::Unresolved
-            )
-        });
-        if ended_phase {
-            return ControlAnswer::bare(
-                ControlOutcome::Unavailable,
-                ControlReason::NoLiveExecution,
-            );
-        }
-        let sender = lock(&self.live).get(execution_ref).cloned();
-        let Some(sender) = sender else {
-            let reason = if lock(&self.ended).contains(execution_ref) {
-                ControlReason::NoLiveExecution
-            } else {
-                // Never started by this Worker process (for example before a restart).
-                ControlReason::ControlChannelLost
+        // Sample phase and driver together; the runner can observe exit before deregistration.
+        let sender = {
+            let state = lock(&self.state);
+            let Some(live) = state.live.get(execution_ref) else {
+                let reason = if state.ended.contains(execution_ref) {
+                    ControlReason::NoLiveExecution
+                } else {
+                    // Never started by this Worker process (for example before a restart).
+                    ControlReason::ControlChannelLost
+                };
+                return ControlAnswer::bare(ControlOutcome::Unavailable, reason);
             };
-            return ControlAnswer::bare(ControlOutcome::Unavailable, reason);
+            if matches!(
+                *live.phase.borrow(),
+                ExecutionPhase::Ended | ExecutionPhase::Unresolved
+            ) {
+                return ControlAnswer::bare(
+                    ControlOutcome::Unavailable,
+                    ControlReason::NoLiveExecution,
+                );
+            }
+            live.commands.clone()
         };
         let (reply, answer) = oneshot::channel();
         let message = ControlMsg {
@@ -149,13 +164,14 @@ impl Registry {
     }
 
     fn finished(&self, execution_ref: &ExecutionRef) {
-        lock(&self.live).remove(execution_ref);
-        lock(&self.phases).remove(execution_ref);
-        let mut ended = lock(&self.ended);
-        if ended.len() >= ENDED_REMEMBERED {
-            ended.pop_front();
+        // Retiring the live entry and remembering it happen together, so a concurrent request
+        // sees either the live execution or the ended history, never neither.
+        let mut state = lock(&self.state);
+        state.live.remove(execution_ref);
+        if state.ended.len() >= ENDED_REMEMBERED {
+            state.ended.pop_front();
         }
-        ended.push_back(execution_ref.clone());
+        state.ended.push_back(execution_ref.clone());
     }
 }
 
@@ -163,4 +179,55 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn phase_and_retirement_distinguish_ended_from_unknown_executions() {
+        let registry = Registry::default();
+        let id = ExecutionRef::new("exec_1");
+        let request = TaskControlPayload {
+            task_id: TaskId::new("task_1"),
+            request_id: "request_1".into(),
+            operation: protocol::ControlOperation::Append,
+            message: "follow up".into(),
+            delivery: None,
+        };
+        let control = || registry.control(&id, &request);
+        let unavailable = |reason| ControlAnswer::bare(ControlOutcome::Unavailable, reason);
+        assert_eq!(
+            control().await,
+            unavailable(ControlReason::ControlChannelLost)
+        );
+
+        let (commands, mut inbox) = mpsc::channel(1);
+        let (phase, observed) = watch::channel(ExecutionPhase::Running);
+        lock(&registry.state).live.insert(
+            id.clone(),
+            Live {
+                commands,
+                phase: observed,
+            },
+        );
+        for terminal in [ExecutionPhase::Unresolved, ExecutionPhase::Ended] {
+            phase.send_replace(terminal);
+            assert_eq!(control().await, unavailable(ControlReason::NoLiveExecution));
+            assert!(matches!(
+                inbox.try_recv(),
+                Err(mpsc::error::TryRecvError::Empty)
+            ));
+        }
+        registry.finished(&id);
+        assert_eq!(control().await, unavailable(ControlReason::NoLiveExecution));
+        for i in 0..ENDED_REMEMBERED {
+            registry.finished(&ExecutionRef::new(format!("other_{i}")));
+        }
+        assert_eq!(
+            control().await,
+            unavailable(ControlReason::ControlChannelLost)
+        );
+    }
 }
