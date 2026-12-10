@@ -7,10 +7,10 @@
  * widens an active narrowing before the hidden-selection rule can retract it.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useCallback, useState } from "react";
 import type { ComponentProps } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { makeSnapshot, makeWorker, workerDetail } from "../test/fixtures";
@@ -123,6 +123,33 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
   function perspectiveGroup(): HTMLElement {
     return screen.getByRole("group", { name: "Focus perspective" });
   }
+
+  it("keeps the measured grid after switching back from Worker Slots", async () => {
+    vi.useFakeTimers();
+    // jsdom has no layout. Give the real stage desktop dimensions and return
+    // distinct card rects so the projection morph actually runs in this test.
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1440);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(800);
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return new DOMRect(this.closest(".worker-slots-view") ? 400 : 16, 40, 260, 100);
+    });
+    try {
+      render(<Harness calls={[]} tasks={[TARGET, OTHER]} />);
+      const positions = () => Array.from(document.querySelectorAll<HTMLElement>(".atlas-node"),
+        card => card.style.transform);
+      const before = positions();
+      expect(new Set(before.map(transform => transform.split(",")[0])).size).toBe(2);
+      fireEvent.click(screen.getByRole("tab", { name: "Worker Slots" }));
+      await act(() => vi.advanceTimersByTimeAsync(600));
+      fireEvent.click(screen.getByRole("tab", { name: "Topology" }));
+      await act(() => vi.advanceTimersByTimeAsync(600));
+      expect(positions()).toEqual(before);
+    } finally {
+      cleanup();
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
 
   it("opens on Canvas with List panel closed and All selected in the Filter popover", () => {
     render(<Harness calls={[]} />);

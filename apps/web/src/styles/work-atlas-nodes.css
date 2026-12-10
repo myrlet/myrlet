@@ -27,7 +27,6 @@
   cursor: grab;
   transform: translate3d(0, 0, 0);
   transition:
-    transform 180ms var(--atlas-ease),
     border-color 180ms var(--atlas-ease),
     box-shadow 180ms var(--atlas-ease),
     opacity 180ms var(--atlas-ease),

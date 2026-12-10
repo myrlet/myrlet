@@ -352,14 +352,15 @@
 }
 
 /* ---- 4. Read-Only Worker Slots Swimlanes ---- */
+/* The projection morph scales cards about the measured top-left corner. */
+.workspace-view-layer [data-task-id] { transform-origin: top left; }
+
 @keyframes workspace-surface-enter {
   from {
     opacity: 0;
-    transform: translate3d(0, 6px, 0);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
   }
 }
 
