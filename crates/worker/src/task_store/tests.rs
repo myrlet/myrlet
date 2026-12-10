@@ -15,7 +15,7 @@ fn store(temp: &tempfile::TempDir) -> (TaskStore, TaskId, PathBuf) {
     ensure_private_dir(&temp.path().join("worker")).unwrap();
     let tasks = temp.path().join("worker/tasks");
     ensure_private_dir(&tasks).unwrap();
-    let task_id = TaskId::new("task_prune_race");
+    let task_id = TaskId::new("4QWFZ2T2MR7907R3");
     let dir = tasks.join(task_id.as_str());
     ensure_private_dir(&dir).unwrap();
     let record = LocalTaskRecord::new(
@@ -91,7 +91,7 @@ fn prune_waits_for_an_in_flight_update_to_finish_before_removing() {
 
 #[test]
 fn non_option_fields_are_required_while_option_fields_stay_optional() {
-    let value = serde_json::to_value(record("task_shape")).unwrap();
+    let value = serde_json::to_value(record("TEMN0K82QFM8W604")).unwrap();
     for field in ["groupObservedGone", "activity", "archiveConfirmed"] {
         let mut missing = value.clone();
         missing.as_object_mut().unwrap().remove(field);
@@ -142,7 +142,7 @@ fn pending_progress_stores_the_report_instead_of_a_byte_array() {
 
 #[test]
 fn finish_and_cancel_states_are_explicit_and_monotonic() {
-    let mut record = record("task_state");
+    let mut record = record("F6S5JKXKZZ2ZF5YT");
     assert!(!record.finish_pending());
     assert!(!record.finish_acked());
 
@@ -178,7 +178,7 @@ fn finish_and_cancel_states_are_explicit_and_monotonic() {
 #[test]
 fn a_required_unconfirmed_archive_keeps_the_directory_even_after_finish_is_acked() {
     let mut record = LocalTaskRecord::new(
-        TaskId::new("task_archive"),
+        TaskId::new("0SEMD2FFR0CXJFQF"),
         SlotId::new("slot-1"),
         ExecutorKind::Claude,
         PathBuf::from("/tmp/task_archive"),
@@ -198,7 +198,7 @@ fn a_required_unconfirmed_archive_keeps_the_directory_even_after_finish_is_acked
     // production Harness archive, so neither requires one.
     record.submit_error = Some("spawn failed".to_owned());
     assert!(!record.archive_required());
-    let mut process = record_with_kind("task_process", ExecutorKind::Process);
+    let mut process = record_with_kind("YZGJNN4E6SX10E40", ExecutorKind::Process);
     process.mark_finish_acked();
     assert!(!process.archive_required());
     assert!(process.archive_settled());
@@ -206,7 +206,7 @@ fn a_required_unconfirmed_archive_keeps_the_directory_even_after_finish_is_acked
 
 #[test]
 fn a_legacy_flat_processing_record_fails_closed() {
-    let mut legacy = serde_json::to_value(record("task_legacy")).unwrap();
+    let mut legacy = serde_json::to_value(record("BBJR2P2SDDGRTZB4")).unwrap();
     let object = legacy.as_object_mut().unwrap();
     object.remove("finish");
     object.insert("finishPending".to_owned(), serde_json::json!(true));
@@ -231,7 +231,7 @@ fn task_ids_and_len_do_not_clone_full_records() {
 /// never makes a directory due.
 #[test]
 fn cleanup_needs_the_hub_archive_stamp_and_the_exact_72_hour_boundary() {
-    let mut task = record("task_cleanup_boundary");
+    let mut task = record("AR4TAAW70CPZEHWG");
     task.mark_finish_acked();
     task.group_observed_gone = true;
     task.terminal_at_ms = Some(1);

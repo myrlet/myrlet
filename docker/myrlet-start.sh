@@ -330,12 +330,10 @@ if [ ! -f "$worker_credentials" ]; then
   die "no worker credentials at ${worker_credentials}; the local worker was never paired"
 fi
 local_worker_id="$(sed -n 's/.*"workerId"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$worker_credentials" | head -n 1)"
-case "$local_worker_id" in
-  wkr_*) ;;
-  *)
-    die "could not resolve the local worker identity from ${worker_credentials} (got '${local_worker_id}')"
-    ;;
-esac
+# A canonical Worker ID is exactly 16 uppercase Crockford Base32 characters.
+if ! printf '%s' "$local_worker_id" | grep -Eq '^[0-9A-HJKMNP-TV-Z]{16}$'; then
+  die "could not resolve the local worker identity from ${worker_credentials} (got '${local_worker_id}')"
+fi
 log "local worker identity ${local_worker_id}"
 
 # --- Default Worker configuration (first boot only) -------------------------

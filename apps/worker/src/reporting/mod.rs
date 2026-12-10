@@ -255,7 +255,7 @@ impl HubReporter {
     /// This is the existing Worker-scoped Task read; the Hub returns the full Task only to
     /// its claimant. `None` means the Task is outside this Worker's visibility.
     pub async fn get_task(&self, task_id: &TaskId) -> Result<Option<TaskRecord>, ReportError> {
-        if !task_id.is_valid_segment() {
+        if !task_id.is_canonical() {
             return Err(ReportError::InvalidTaskId(task_id.to_string()));
         }
         let url = format!("{}/v1/tasks/{task_id}", self.base_url());
@@ -459,7 +459,7 @@ impl HubReporter {
     }
 
     fn task_url(&self, task_id: &TaskId, action: &str) -> Result<String, ReportError> {
-        if !task_id.is_valid_segment() {
+        if !task_id.is_canonical() {
             return Err(ReportError::InvalidTaskId(task_id.to_string()));
         }
         Ok(format!(
@@ -499,7 +499,7 @@ mod tests {
         let reporter = HubReporter::new("http://localhost", "token", reqwest::Client::new());
         assert!(matches!(
             reporter.classify(
-                "task_1",
+                "BXEGG8W34WTZTRM8",
                 409,
                 br#"{"error":"StaleWrite","message":"superseded"}"#,
             ),
@@ -511,7 +511,7 @@ mod tests {
             b"invalid response".as_slice(),
         ] {
             assert!(matches!(
-                reporter.classify("task_1", 409, body),
+                reporter.classify("BXEGG8W34WTZTRM8", 409, body),
                 ReportError::Response { status: 409, .. }
             ));
         }

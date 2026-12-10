@@ -39,7 +39,7 @@ fn setup() -> (Connection, TaskId) {
         repeat: false,
         metadata: Default::default(),
     };
-    let worker_id = WorkerId::new("wkr_000000000001");
+    let worker_id = WorkerId::new("0000000000010000");
     conn.execute(
         "INSERT INTO workers (worker_id, token_sha256, approval, created_at_ms) \
          VALUES (?1, 'x', 'approved', ?2)",
@@ -78,7 +78,7 @@ fn finalize_request(raw: &[u8]) -> ArchiveFinalizeRequest {
 }
 
 fn worker() -> WorkerId {
-    WorkerId::new("wkr_000000000001")
+    WorkerId::new("0000000000010000")
 }
 
 #[test]

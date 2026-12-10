@@ -1,11 +1,11 @@
 [
   {
     "task": {
-      "id": "task_01J8Z9K4W7",
-      "rootTaskId": "task_01J8Z9K4W7",
+      "id": "ABCDEFGHJKMNPQRS",
+      "rootTaskId": "ABCDEFGHJKMNPQRS",
       "depth": 0,
       "status": "finished",
-      "ownerWorkerId": "wkr_A1B2C3D4E5F6",
+      "ownerWorkerId": "A1B2C3D4E5F60000",
       "createdAtMs": 1764000000000,
       "updatedAtMs": 1764000900000,
       "terminalAtMs": 1764000900000,
@@ -25,7 +25,7 @@
         "externalReferences": ["https://example.com/issues/97"],
         "routing": {
           "requiredCapabilities": ["shell"],
-          "preferredWorkerId": "wkr_A1B2C3D4E5F6",
+          "preferredWorkerId": "A1B2C3D4E5F60000",
           "preferredRole": "builder",
           "preferredExecutorKind": "claude"
         },
@@ -37,7 +37,7 @@
         "metadata": { "audit": "AUD-17" }
       },
       "blockedBy": [],
-      "claimedWorkerId": "wkr_A1B2C3D4E5F6",
+      "claimedWorkerId": "A1B2C3D4E5F60000",
       "slotId": "slot-1",
       "executorKind": "claude",
       "claimedAtMs": 1764000005000,
@@ -64,8 +64,8 @@
     },
     "related": [
       {
-        "id": "task_02NQ5R8T1V",
-        "parentTaskId": "task_01J8Z9K4W7",
+        "id": "ABCDEFGHJKMNPQRT",
+        "parentTaskId": "ABCDEFGHJKMNPQRS",
         "depth": 1,
         "dependencies": [],
         "blockedBy": [],
@@ -77,10 +77,10 @@
   },
   {
     "summary": {
-      "id": "task_02NQ5R8T1V",
-      "parentTaskId": "task_01J8Z9K4W7",
+      "id": "ABCDEFGHJKMNPQRT",
+      "parentTaskId": "ABCDEFGHJKMNPQRS",
       "depth": 1,
-      "dependencies": ["task_01J8Z9K4W7"],
+      "dependencies": ["ABCDEFGHJKMNPQRS"],
       "blockedBy": [],
       "title": "Related task",
       "status": "queued"

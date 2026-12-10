@@ -250,6 +250,11 @@ impl TaskDefinition {
                 return Err(TaskValidationError::PreferredRoleTooLong);
             }
         }
+        if let Some(worker_id) = &self.routing.preferred_worker_id {
+            if !worker_id.is_canonical() {
+                return Err(TaskValidationError::InvalidPreferredWorkerId);
+            }
+        }
         if let Some(model) = &self.execution.preferred_model {
             if model.len() > MAX_PREFERRED_MODEL_BYTES {
                 return Err(TaskValidationError::PreferredModelTooLong);
@@ -295,6 +300,8 @@ pub enum TaskValidationError {
     TooManyRequiredCapabilities,
     #[error("routing.preferredRole exceeds the maximum length")]
     PreferredRoleTooLong,
+    #[error("routing.preferredWorkerId must be a canonical Worker ID")]
+    InvalidPreferredWorkerId,
     #[error("execution.preferredModel exceeds the maximum size")]
     PreferredModelTooLong,
 }
@@ -576,6 +583,28 @@ mod tests {
     }
 
     #[test]
+    fn preferred_worker_ids_must_be_canonical_without_requiring_existence() {
+        let mut task = definition();
+        for invalid in ["wkr_000000000000", "task_1", "not-a-worker-id", ""] {
+            task.routing.preferred_worker_id = Some(WorkerId::new(invalid));
+            assert_eq!(
+                task.validate(),
+                Err(TaskValidationError::InvalidPreferredWorkerId),
+                "{invalid:?} must be rejected"
+            );
+            assert_eq!(
+                task.validate_draft(),
+                Err(TaskValidationError::InvalidPreferredWorkerId),
+                "{invalid:?} must be rejected for a draft too"
+            );
+        }
+        // A canonical but unregistered Worker remains a valid soft routing preference.
+        task.routing.preferred_worker_id = Some(WorkerId::new("ABCDEFGHJKMNPQRT"));
+        assert!(task.validate().is_ok());
+        assert!(task.validate_draft().is_ok());
+    }
+
+    #[test]
     fn routing_uses_executor_kind_not_executor_id() {
         let routing: TaskRouting =
             serde_json::from_str(r#"{"preferredExecutorKind":"codex"}"#).unwrap();
@@ -618,17 +647,17 @@ mod tests {
     #[test]
     fn owner_changed_event_has_the_contract_shape() {
         let payload = TaskOwnerChangedPayload {
-            task_id: TaskId::new("task_1"),
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS"),
             previous_owner_worker_id: None,
-            owner_worker_id: Some(WorkerId::new("wkr_000000000000")),
+            owner_worker_id: Some(WorkerId::new("0000000000000000")),
             by_admin: true,
         };
         assert_eq!(
             serde_json::to_value(&payload).unwrap(),
             serde_json::json!({
-                "taskId": "task_1",
+                "taskId": "ABCDEFGHJKMNPQRS",
                 "previousOwnerWorkerId": null,
-                "ownerWorkerId": "wkr_000000000000",
+                "ownerWorkerId": "0000000000000000",
                 "byAdmin": true
             })
         );

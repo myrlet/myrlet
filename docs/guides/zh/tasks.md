@@ -32,7 +32,7 @@ myrlet --json trigger '<task-id>' --idempotency-key release-A
 myrlet --json create task --space myrlet --title 'Nightly dependency audit' --repeat \
   --prompt 'Audit dependencies and open one issue if a fix is available.'
 myrlet --json trigger '<task-id>' --idempotency-key audit-2026-12-08
-# {"taskId":"task_…","status":"queued","nextDraftId":"task_…"}
+# {"taskId":"ABCDEFGHJKMNPQRS","status":"queued","nextDraftId":"ABCDEFGHJKMNPQRS"}
 ```
 
 使用 `--repeat` 时，触发会释放当前任务 ID，并在同一事务中创建一个可编辑的后继草稿。`trigger` 响应通过 `nextDraftId` 返回后继草稿的 ID；被释放的任务保留原 `taskId` 和状态。后继草稿立即可见、可编辑，也可以无限期保持草稿状态；以后触发它会释放它并创建下一个后继草稿。结束或取消已释放的任务绝不会触发后继草稿。用相同幂等键重复同一 `trigger` 请求会返回相同的回执和 `nextDraftId`。创建草稿、触发以及确切的后继字段复制规则由[任务模型 — 创建草稿、触发与重复](../../architecture/task-model.md#draft-capture-trigger-and-repeat)定义。

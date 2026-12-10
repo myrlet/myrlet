@@ -5,8 +5,8 @@ use store::{HubStore, StoreError};
 
 use super::T0;
 
-pub const WORKER: &str = "wkr_000000000000";
-pub const OTHER: &str = "wkr_111111111111";
+pub const WORKER: &str = "0000000000000000";
+pub const OTHER: &str = "1111111111110000";
 
 pub fn worker() -> WorkerId {
     WorkerId::from(WORKER)

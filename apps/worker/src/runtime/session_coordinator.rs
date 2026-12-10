@@ -322,7 +322,7 @@ mod tests {
         let coordinator = SessionCoordinator::default();
         coordinator.install(PendingClaim::new(
             ClaimTaskRequest {
-                task_id: TaskId::new("task_codex"),
+                task_id: TaskId::new("NFZEJJW4F5SCFR3B"),
                 slot_id: SlotId::new("slot-1"),
                 executor_kind: None,
             },
@@ -349,7 +349,7 @@ mod tests {
     #[test]
     fn a_missing_token_leaves_the_claim_unsent_and_droppable_by_drain() {
         let coordinator = SessionCoordinator::default();
-        coordinator.install(claim("task_token_loss"));
+        coordinator.install(claim("VDGZGACDJ5VEQG12"));
         assert_eq!(coordinator.pending_claim_sent(), Some(false));
 
         assert!(coordinator.begin_attempt().is_none());
@@ -375,7 +375,7 @@ mod tests {
     fn drain_between_selection_and_first_poll_drops_the_never_polled_claim() {
         let coordinator = SessionCoordinator::default();
         coordinator.set_connection("conn_race".to_owned());
-        coordinator.install(claim("task_race"));
+        coordinator.install(claim("3JB1SRFP1V2KYCB2"));
 
         let attempt = coordinator
             .begin_attempt()
@@ -406,7 +406,7 @@ mod tests {
     fn a_first_poll_before_drain_wins_the_claim_for_replay() {
         let coordinator = SessionCoordinator::default();
         coordinator.set_connection("conn_race".to_owned());
-        coordinator.install(claim("task_poll_first"));
+        coordinator.install(claim("EVTKJTM4XDP58DN1"));
 
         let attempt = coordinator
             .begin_attempt()
@@ -428,7 +428,7 @@ mod tests {
     fn an_attempted_unknown_claim_survives_drain_and_replays() {
         let coordinator = SessionCoordinator::default();
         coordinator.set_connection("conn_a".to_owned());
-        coordinator.install(claim("task_unknown"));
+        coordinator.install(claim("GRRCC7P34AM59F7W"));
 
         let attempt = coordinator
             .begin_attempt()
@@ -448,7 +448,7 @@ mod tests {
         let replay = coordinator
             .begin_attempt()
             .expect("an unknown claim replays even while draining");
-        assert_eq!(replay.request.task_id, TaskId::new("task_unknown"));
+        assert_eq!(replay.request.task_id, TaskId::new("GRRCC7P34AM59F7W"));
         assert_eq!(replay.connection_id, "conn_a");
     }
 }

@@ -6,7 +6,7 @@ use execution::SubmitRequest;
 use protocol::{ExecutorKind, TaskDefinition, TaskId};
 
 pub(super) fn submit_request(task_dir: &Path) -> SubmitRequest {
-    submit_request_with(task_dir, "task_01")
+    submit_request_with(task_dir, "R1DX502S605EFK24")
 }
 
 pub(super) fn submit_request_with(task_dir: &Path, task_id: &str) -> SubmitRequest {

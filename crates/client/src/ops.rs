@@ -154,8 +154,8 @@ impl Client {
         id: &TaskId,
         request: &TriggerTaskRequest,
     ) -> Result<TriggerTaskResponse, ClientError> {
-        if !id.is_valid_segment() {
-            return Err(invalid_segment());
+        if !id.is_canonical() {
+            return Err(invalid_id());
         }
         let path = format!("/v1/tasks/{id}/trigger");
         let body = self
@@ -182,8 +182,8 @@ impl Client {
     /// A global reader receives the full record; a `worker`-tier Worker may receive a
     /// one-hop related summary instead.
     pub async fn get_task(&self, id: &TaskId) -> Result<TaskReadResponse, ClientError> {
-        if !id.is_valid_segment() {
-            return Err(invalid_segment());
+        if !id.is_canonical() {
+            return Err(invalid_id());
         }
         decode_direct(&self.get(&format!("/v1/tasks/{id}")).await?)
     }
@@ -204,8 +204,8 @@ impl Client {
     where
         W: tokio::io::AsyncWrite + Unpin,
     {
-        if !id.is_valid_segment() || !protocol::is_deliverable_id(artifact_id) {
-            return Err(invalid_segment());
+        if !id.is_canonical() || !protocol::is_deliverable_id(artifact_id) {
+            return Err(invalid_id());
         }
         let url = format!(
             "{}/v1/tasks/{id}/deliverable/artifacts/{artifact_id}",
@@ -262,8 +262,8 @@ impl Client {
         max_depth: Option<u8>,
         limit: Option<usize>,
     ) -> Result<TaskTreeResponse, ClientError> {
-        if !id.is_valid_segment() {
-            return Err(invalid_segment());
+        if !id.is_canonical() {
+            return Err(invalid_id());
         }
         let direction = direction.as_str();
         let mut path = format!("/v1/tasks/{id}/tree?direction={direction}");
@@ -278,8 +278,8 @@ impl Client {
 
     /// Read one Task's claimability diagnostics (`GET /v1/tasks/{id}/eligibility`).
     pub async fn get_task_eligibility(&self, id: &TaskId) -> Result<TaskEligibility, ClientError> {
-        if !id.is_valid_segment() {
-            return Err(invalid_segment());
+        if !id.is_canonical() {
+            return Err(invalid_id());
         }
         decode_direct(&self.get(&format!("/v1/tasks/{id}/eligibility")).await?)
     }
@@ -291,8 +291,8 @@ impl Client {
         id: &TaskId,
         req: &PendingTaskUpdate,
     ) -> Result<TaskRecord, ClientError> {
-        if !id.is_valid_segment() {
-            return Err(invalid_segment());
+        if !id.is_canonical() {
+            return Err(invalid_id());
         }
         let path = format!("/v1/tasks/{id}");
         let body = self
@@ -308,8 +308,8 @@ impl Client {
         id: &TaskId,
         req: &CancelTaskRequest,
     ) -> Result<TaskRecord, ClientError> {
-        if !id.is_valid_segment() {
-            return Err(invalid_segment());
+        if !id.is_canonical() {
+            return Err(invalid_id());
         }
         let path = format!("/v1/tasks/{id}/cancel");
         let body = self
@@ -325,8 +325,8 @@ impl Client {
         id: &TaskId,
         req: &FinishTaskRequest,
     ) -> Result<TaskRecord, ClientError> {
-        if !id.is_valid_segment() {
-            return Err(invalid_segment());
+        if !id.is_canonical() {
+            return Err(invalid_id());
         }
         let path = format!("/v1/tasks/{id}/finish");
         let body = self
@@ -341,8 +341,8 @@ impl Client {
         idempotency_key: &str,
         id: &TaskId,
     ) -> Result<TaskRecord, ClientError> {
-        if !id.is_valid_segment() {
-            return Err(invalid_segment());
+        if !id.is_canonical() {
+            return Err(invalid_id());
         }
         let path = format!("/v1/tasks/{id}/owner");
         let body = self
@@ -362,8 +362,8 @@ impl Client {
         after: Option<u64>,
         limit: Option<usize>,
     ) -> Result<ActivityPage, ClientError> {
-        if !id.is_valid_segment() {
-            return Err(invalid_segment());
+        if !id.is_canonical() {
+            return Err(invalid_id());
         }
         let mut path = format!("/v1/tasks/{id}/activity");
         let mut separator = '?';
@@ -428,14 +428,10 @@ pub fn decode_direct<R: DeserializeOwned>(body: &[u8]) -> Result<R, ClientError>
 /// Reject an ID or capability name that is not one validated URL path segment.
 ///
 /// Every ID and capability route interpolates its argument into the URL path, so each
-/// value is checked against the protocol rule for its kind before that happens.
-/// Percent-encoded dot segments (`%2e`, `%2e%2e`) fail every rule because `%` is never a
-/// legal ID or capability character. The rejected value itself is never echoed.
-pub(crate) fn invalid_segment() -> ClientError {
-    ClientError::InvalidArgument(
-        "the value must be a single identifier with no '/', '?', '#', whitespace, or dot segments"
-            .to_string(),
-    )
+/// value is checked against the canonical rule for its kind before that happens.
+/// A rejected value is never echoed back.
+pub(crate) fn invalid_id() -> ClientError {
+    ClientError::InvalidArgument("the value is not a canonical identifier for its kind".to_string())
 }
 
 /// Require an absolute `http(s)` Hub URL with no query or fragment; trailing `/` is trimmed.

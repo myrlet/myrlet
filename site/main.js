@@ -4,11 +4,11 @@
      -------------------------------------------------------------------------- */
   const taskData = {
     review: {
-      id: 'task_01J9X4K2',
+      id: 'ABCDEFGHJKMNPQRS',
       title: 'Independent review of JWT rotation',
       state: 'dispatched',
       glyph: '●',
-      worker: 'wkr_9F3K2M7P1Q4X · slot-1',
+      worker: 'ABCDEFGHJKMNPQRT · slot-1',
       caps: ['docker', 'read-only'],
       progress: '3 / 4 steps done',
       run: 'claude · 4,210 tok',
@@ -20,7 +20,7 @@
       ],
     },
     xcode: {
-      id: 'task_01J9X4K9',
+      id: 'ABCDEFGHJKMNPQRT',
       title: 'Verify iOS keychain migration',
       state: 'queued',
       glyph: '◌',
@@ -36,7 +36,7 @@
       ],
     },
     merge: {
-      id: 'task_01J9X4L4',
+      id: 'ABCDEFGHJKMNPQRV',
       title: 'Summarize findings for release PR',
       state: 'held',
       glyph: '◷',
@@ -46,17 +46,17 @@
       run: 'Not started',
       traceLabel: 'Blocking dependencies (blockedBy)',
       trace: [
-        ['dep 1', 'task_01J9X4K2 (dispatched)'],
-        ['dep 2', 'task_01J9X4K9 (queued)'],
+        ['dep 1', 'ABCDEFGHJKMNPQRS (dispatched)'],
+        ['dep 2', 'ABCDEFGHJKMNPQRT (queued)'],
         ['rule', 'Moves to queued automatically when both finish'],
       ],
     },
     patch: {
-      id: 'task_01J9X4J8',
+      id: 'ABCDEFGHJKMNPQRW',
       title: 'Prepare auth rotation patch',
       state: 'finished',
       glyph: '◎',
-      worker: 'wkr_4A8N1C2D3E5F · slot-2',
+      worker: 'ABCDEFGHJKMNPQRV · slot-2',
       caps: ['mac-dev'],
       progress: '4 / 4 steps done',
       run: 'codex · 6,420 tok · 84s',
@@ -141,7 +141,7 @@
     draft: {
       title: 'Draft captures a reusable definition',
       desc: 'A draft authorizes no execution and is not claimable. An explicit manual trigger releases it under the same readiness rule and may atomically create one successor draft when repeat is set.',
-      json: { id: 'task_01J9X4M1', status: 'draft' },
+      json: { id: 'ABCDEFGHJKMNPQRX', status: 'draft' },
     },
     held: {
       title: 'Held until prerequisites finish',
@@ -172,7 +172,7 @@
     cancelled: {
       title: 'Explicitly cancelled and terminal',
       desc: 'A later finish report never overwrites cancelled. Cancellation does not fabricate proof that a remote process stopped, and dependent tasks stay held until edited or cancelled.',
-      json: { id: 'task_01J9X4M1', status: 'cancelled' },
+      json: { id: 'ABCDEFGHJKMNPQRX', status: 'cancelled' },
     },
   };
 

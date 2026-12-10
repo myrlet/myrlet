@@ -220,7 +220,7 @@ mod tests {
 
     fn record() -> LocalTaskRecord {
         LocalTaskRecord::new(
-            protocol::TaskId::new("task_cancelled"),
+            protocol::TaskId::new("XK5JMRZTKWYP6Y63"),
             protocol::SlotId::new("slot-1"),
             protocol::ExecutorKind::Process,
             std::path::PathBuf::from("/tmp/task_cancelled"),

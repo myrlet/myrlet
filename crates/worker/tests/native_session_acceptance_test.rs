@@ -125,7 +125,7 @@ async fn accept(kind: HarnessKind, name: &str) {
     adapter
         .submit(
             SubmitRequest {
-                task_id: TaskId::new("task_native_session"),
+                task_id: TaskId::new("8JTBCTR1Z9A4KJ1Z"),
                 task,
                 task_dir: task_dir.clone(),
                 executor_kind: kind.executor_kind(),

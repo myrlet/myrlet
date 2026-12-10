@@ -22,7 +22,7 @@ use store::test_support::{in_memory_connection, open_test_database};
 use store::{access, archive, task_row};
 
 const T0: i64 = 1_764_070_000_000;
-const PERF_WORKER: &str = "wkr_perf00000000";
+const PERF_WORKER: &str = "ZTE65S51F5Y1MBCG";
 
 fn average_ms(samples: usize, mut run: impl FnMut()) -> f64 {
     run(); // warm the page cache

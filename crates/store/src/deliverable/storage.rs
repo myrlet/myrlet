@@ -53,7 +53,7 @@ pub(super) fn load_artifact(
 }
 
 pub(super) fn artifact_dir(root: &Path, task_id: &TaskId) -> Result<PathBuf, StoreError> {
-    if !task_id.is_valid_segment() {
+    if !task_id.is_canonical() {
         return Err(StoreError::NotFound);
     }
     Ok(root.join(task_id.as_str()))

@@ -19,7 +19,7 @@ fn private_parent(root: &Path) -> PathBuf {
 fn write_credentials(path: &Path, mode: u32) {
     fs::write(
         path,
-        r#"{"hubId":"hub_test","workerId":"wkr_000000000000","credential":"secret-token"}"#,
+        r#"{"hubId":"hub_test","workerId":"0000000000000000","credential":"secret-token"}"#,
     )
     .expect("write credentials");
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("chmod");
@@ -33,7 +33,7 @@ fn loads_a_credential_from_a_private_parent_and_file() {
 
     let credentials = load_worker_credentials(&path).expect("private credentials load");
     assert_eq!(credentials.hub_id, "hub_test");
-    assert_eq!(credentials.worker_id.as_str(), "wkr_000000000000");
+    assert_eq!(credentials.worker_id.as_str(), "0000000000000000");
     assert_eq!(credentials.credential, "secret-token");
 }
 

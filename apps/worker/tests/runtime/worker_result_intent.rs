@@ -92,10 +92,10 @@ async fn next_result(hub: &mut support::StubHub) -> Report {
 async fn an_intent_persisted_before_send_is_replayed_after_a_crash() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
-    write_result_file(&home, "task_b", "B");
+    write_result_file(&home, "B1HVFTVC1MGC2PSK", "B");
     seed_task(
         &home,
-        "task_b",
+        "B1HVFTVC1MGC2PSK",
         Some(PendingResult::new(STAMP, Some("B".into()))),
         None,
         Some(STAMP),
@@ -114,7 +114,7 @@ async fn an_intent_persisted_before_send_is_replayed_after_a_crash() {
     let sha = result_sha256("B");
     assert!(
         eventually(
-            || stored(&home, "task_b").is_some_and(|record| {
+            || stored(&home, "B1HVFTVC1MGC2PSK").is_some_and(|record| {
                 record.result_acked_sha256.as_deref() == Some(sha.as_str())
                     && record.result_pending.is_none()
             }),
@@ -132,10 +132,10 @@ async fn an_intent_lost_in_transit_is_retried_unchanged() {
     // persisted intent must replay under its exact stamp instead of inventing a newer one.
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
-    write_result_file(&home, "task_lost_send", "B");
+    write_result_file(&home, "85V0QMH5RFRNMT23", "B");
     seed_task(
         &home,
-        "task_lost_send",
+        "85V0QMH5RFRNMT23",
         Some(PendingResult::new(STAMP, Some("B".into()))),
         Some(result_sha256("stale")),
         Some(STAMP),
@@ -154,7 +154,7 @@ async fn an_intent_lost_in_transit_is_retried_unchanged() {
     let sha = result_sha256("B");
     assert!(
         eventually(
-            || stored(&home, "task_lost_send").is_some_and(|record| {
+            || stored(&home, "85V0QMH5RFRNMT23").is_some_and(|record| {
                 record.result_acked_sha256.as_deref() == Some(sha.as_str())
                     && record.result_pending.is_none()
             }),
@@ -171,10 +171,10 @@ async fn a_hub_committed_but_locally_unacknowledged_result_replays_the_same_inte
     // The Hub already holds B under STAMP, while the local record still carries a stale ack.
     let mut hub = support::start_with_result_state("B").await;
     let (_directory, home) = temp_home();
-    write_result_file(&home, "task_diverged", "B");
+    write_result_file(&home, "959AFYE9J6R6R4MR", "B");
     seed_task(
         &home,
-        "task_diverged",
+        "959AFYE9J6R6R4MR",
         Some(PendingResult::new(STAMP, Some("B".into()))),
         Some(result_sha256("A")),
         Some(STAMP),
@@ -193,7 +193,7 @@ async fn a_hub_committed_but_locally_unacknowledged_result_replays_the_same_inte
     let sha = result_sha256("B");
     assert!(
         eventually(
-            || stored(&home, "task_diverged").is_some_and(|record| {
+            || stored(&home, "959AFYE9J6R6R4MR").is_some_and(|record| {
                 record.result_acked_sha256.as_deref() == Some(sha.as_str())
                     && record.result_pending.is_none()
             }),
@@ -209,10 +209,10 @@ async fn a_hub_committed_but_locally_unacknowledged_result_replays_the_same_inte
 async fn a_locally_acknowledged_result_sends_nothing_after_restart() {
     let mut hub = support::start_with_result_state("B").await;
     let (_directory, home) = temp_home();
-    write_result_file(&home, "task_acked", "B");
+    write_result_file(&home, "DADQ3Y1PJPS5YDBK", "B");
     seed_task(
         &home,
-        "task_acked",
+        "DADQ3Y1PJPS5YDBK",
         None,
         Some(result_sha256("B")),
         Some(STAMP),
@@ -234,7 +234,7 @@ async fn a_clear_intent_replays_and_keeps_the_hub_copy_cleared() {
     // The Harness-owned file was removed: a completed recovery found no Result.
     seed_task(
         &home,
-        "task_clear",
+        "QFHN0H3QZK1BT29X",
         Some(PendingResult::new(STAMP, None)),
         Some(result_sha256("A")),
         Some(STAMP),
@@ -255,7 +255,7 @@ async fn a_clear_intent_replays_and_keeps_the_hub_copy_cleared() {
     );
     assert!(
         eventually(
-            || stored(&home, "task_clear").is_some_and(|record| {
+            || stored(&home, "QFHN0H3QZK1BT29X").is_some_and(|record| {
                 record.result_acked_sha256.is_none() && record.result_pending.is_none()
             }),
             Duration::from_secs(10)
@@ -271,10 +271,10 @@ async fn newer_local_content_supersedes_a_stale_pending_intent() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     // The previous intent held B, but the Harness has since written C.
-    write_result_file(&home, "task_stale", "C");
+    write_result_file(&home, "C7Z53M9WYRYB2GWT", "C");
     seed_task(
         &home,
-        "task_stale",
+        "C7Z53M9WYRYB2GWT",
         Some(PendingResult::new(STAMP, Some("B".into()))),
         None,
         Some(STAMP),
@@ -302,7 +302,7 @@ async fn newer_local_content_supersedes_a_stale_pending_intent() {
     let sha = result_sha256("C");
     assert!(
         eventually(
-            || stored(&home, "task_stale").is_some_and(|record| {
+            || stored(&home, "C7Z53M9WYRYB2GWT").is_some_and(|record| {
                 record.result_acked_sha256.as_deref() == Some(sha.as_str())
                     && record.result_pending.is_none()
             }),
@@ -318,8 +318,8 @@ async fn newer_local_content_supersedes_a_stale_pending_intent() {
 async fn result_sync_names_an_exhausted_observation_stamp() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
-    write_result_file(&home, "task_exhausted", "A");
-    seed_task(&home, "task_exhausted", None, None, Some(i64::MAX));
+    write_result_file(&home, "X77YG011BAXQHVFZ", "A");
+    seed_task(&home, "X77YG011BAXQHVFZ", None, None, Some(i64::MAX));
     let (worker, shutdown) = start_worker(&mut hub, &home).await;
 
     let socket = home.worker_control_socket();
@@ -328,7 +328,7 @@ async fn result_sync_names_an_exhausted_observation_stamp() {
         let reply = match protocol::send(
             &socket,
             &protocol::LocalCommand::ResultSync {
-                task_id: TaskId::new("task_exhausted"),
+                task_id: TaskId::new("X77YG011BAXQHVFZ"),
             },
         ) {
             Ok(reply) => reply,
@@ -381,7 +381,7 @@ async fn result_sync_names_an_exhausted_observation_stamp() {
 async fn finish_is_acked_even_when_result_is_unreadable_and_result_retries_later() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
-    let task_id = "task_settled_result";
+    let task_id = "5NW1R63J4639X0YF";
     seed_task(&home, task_id, None, None, None);
     TaskStore::open(home.worker_tasks_dir())
         .expect("store")

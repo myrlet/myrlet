@@ -5,7 +5,7 @@ use protocol::{
 };
 
 use crate::error::ClientError;
-use crate::ops::{decode_direct, invalid_segment, Client};
+use crate::ops::{decode_direct, invalid_id, Client};
 use crate::wire::encode_json;
 
 impl Client {
@@ -17,7 +17,7 @@ impl Client {
     /// One Space (`GET /v1/spaces/{id}`).
     pub async fn get_space(&self, id: &SpaceId) -> Result<Space, ClientError> {
         if !id.is_canonical() {
-            return Err(invalid_segment());
+            return Err(invalid_id());
         }
         decode_direct(&self.get(&format!("/v1/spaces/{id}")).await?)
     }
@@ -34,7 +34,7 @@ impl Client {
         request: &UpdateSpaceRequest,
     ) -> Result<Space, ClientError> {
         if !id.is_canonical() {
-            return Err(invalid_segment());
+            return Err(invalid_id());
         }
         let path = format!("/v1/spaces/{id}");
         decode_direct(
@@ -47,7 +47,7 @@ impl Client {
     /// Delete one Space (`DELETE /v1/spaces/{id}`).
     pub async fn delete_space(&self, id: &SpaceId) -> Result<DeleteSpaceResponse, ClientError> {
         if !id.is_canonical() {
-            return Err(invalid_segment());
+            return Err(invalid_id());
         }
         let path = format!("/v1/spaces/{id}");
         decode_direct(&self.exchange("DELETE", &path, true, None, None).await?)

@@ -15,6 +15,7 @@ mod dispatch;
 mod drafts;
 mod errors;
 mod events;
+mod identity;
 mod metrics;
 mod reads;
 mod reports;

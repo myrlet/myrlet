@@ -121,12 +121,15 @@ async fn malformed_path_ids_are_rejected_before_lookup() {
     assert!(task.1["hint"]
         .as_str()
         .unwrap()
-        .contains("task ids are 1-128 chars"));
+        .contains("16 uppercase Crockford Base32"));
 
     let worker = hub.get_admin("/v1/workers/not-canonical").await;
     assert_eq!(worker.0, 400, "{}", worker.1);
     assert_eq!(worker.1["param"], "workerId");
-    assert!(worker.1["hint"].as_str().unwrap().contains("wkr_"));
+    assert!(worker.1["hint"]
+        .as_str()
+        .unwrap()
+        .contains("16 uppercase Crockford Base32"));
 
     let space = hub.get_admin("/v1/spaces/bad%20id").await;
     assert_eq!(space.0, 400, "{}", space.1);
@@ -138,7 +141,7 @@ async fn malformed_path_ids_are_rejected_before_lookup() {
     let hidden = hub
         .request(
             "GET",
-            "/v1/tasks/task_not_claimed",
+            "/v1/tasks/ABCDEFGHJKMNPQRV",
             Some(&credential),
             None,
             None,
@@ -268,22 +271,22 @@ async fn method_not_allowed_advertises_the_exact_allow_per_registered_route() {
         ("GET", "/v1/workers/claim".to_string(), "POST"),
         (
             "DELETE",
-            "/v1/workers/wkr_000000000000".to_string(),
+            "/v1/workers/0000000000000000".to_string(),
             "GET, HEAD, PATCH",
         ),
         (
             "GET",
-            "/v1/workers/wkr_000000000000/rotate".to_string(),
+            "/v1/workers/0000000000000000/rotate".to_string(),
             "POST",
         ),
         (
             "GET",
-            "/v1/workers/wkr_000000000000/revoke".to_string(),
+            "/v1/workers/0000000000000000/revoke".to_string(),
             "POST",
         ),
         (
             "GET",
-            "/v1/workers/wkr_000000000000/approve".to_string(),
+            "/v1/workers/0000000000000000/approve".to_string(),
             "POST",
         ),
         (

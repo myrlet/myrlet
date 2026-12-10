@@ -151,7 +151,7 @@ mod tests {
 
     fn snapshot_worker() -> SnapshotWorker {
         SnapshotWorker {
-            worker_id: WorkerId::new("wkr_000000000000"),
+            worker_id: WorkerId::new("0000000000000000"),
             online: true,
             revoked: false,
             approval: WorkerApprovalStatus::Approved,
@@ -184,7 +184,7 @@ mod tests {
             task: record(),
             context: ClaimContextSnapshot {
                 space_id: SpaceId::new("general"),
-                worker_id: crate::id::WorkerId::new("wkr_0123456789AB"),
+                worker_id: crate::id::WorkerId::new("0123456789AB0000"),
                 hub_prompt: Some("hub".into()),
                 space_prompt: None,
                 worker_prompt: None,

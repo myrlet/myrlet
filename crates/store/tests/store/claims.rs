@@ -377,8 +377,8 @@ async fn eligibility_diagnostics_cover_split_capabilities_without_a_full_match()
             .unwrap();
         store.approve_worker(WorkerId::new(id), T0).await.unwrap();
     }
-    enroll(&store, "wkr_00000000000A", "rust").await;
-    enroll(&store, "wkr_00000000000B", "docker").await;
+    enroll(&store, "00000000000A0000", "rust").await;
+    enroll(&store, "00000000000B0000", "docker").await;
 
     let mut task = definition("needs both");
     task.routing.required_capabilities = vec!["rust".into(), "docker".into()];
@@ -389,8 +389,8 @@ async fn eligibility_diagnostics_cover_split_capabilities_without_a_full_match()
         .0;
 
     let online: HashSet<WorkerId> = [
-        WorkerId::new("wkr_00000000000A"),
-        WorkerId::new("wkr_00000000000B"),
+        WorkerId::new("00000000000A0000"),
+        WorkerId::new("00000000000B0000"),
     ]
     .into_iter()
     .collect();

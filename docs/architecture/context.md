@@ -24,7 +24,7 @@ prompts/
 │   ├── general.md       # space:general
 │   └── homelab.md       # space:homelab
 └── workers/
-    └── wkr_….md         # worker:wkr_…
+    └── ABCDEFGHJKMNPQRT.md         # worker:ABCDEFGHJKMNPQRT
 ```
 
 ### Hub default and empty scopes

@@ -19,8 +19,8 @@ import { WorkersView } from "./WorkersView";
 
 afterEach(cleanup);
 
-const ALPHA = makeWorker("wkr_alpha0000001", { name: "Alpha" });
-const BRAVO = makeWorker("wkr_bravo0000001", { name: "Bravo" });
+const ALPHA = makeWorker("Z3WSN42Z2Y8RWWK1", { name: "Alpha" });
+const BRAVO = makeWorker("RYVH4HP0V2TM06NP", { name: "Bravo" });
 const ROTATED = "cred-rotated-once";
 
 function Harness({ initial }: { readonly initial: readonly WorkerRecord[] }) {
@@ -117,7 +117,7 @@ describe("WorkersView one-time credential", () => {
   });
 
   it("counts a pending Worker only under Pending, never as offline", async () => {
-    const pendingWorker = makeWorker("wkr_pending00001", {
+    const pendingWorker = makeWorker("8CTM7GV8J5F68G9W", {
       name: "Pending Box",
       approval: "pending",
       online: true,
@@ -138,7 +138,7 @@ describe("WorkersView one-time credential", () => {
   });
 
   it("closes an unrelated drawer when a manual status filter excludes it", async () => {
-    const pendingWorker = makeWorker("wkr_pending00001", {
+    const pendingWorker = makeWorker("8CTM7GV8J5F68G9W", {
       name: "Pending Box",
       approval: "pending",
       online: true,
@@ -166,12 +166,12 @@ describe("WorkersView one-time credential", () => {
 
   it("supports Overview-first rows, clickable Pending chip, Claimable Queue, and rotatedAtMs in Drawer", async () => {
     const onSelectTask = vi.fn();
-    const pendingWorker = makeWorker("wkr_pending00001", {
+    const pendingWorker = makeWorker("8CTM7GV8J5F68G9W", {
       name: "Pending Box",
       approval: "pending",
       online: true,
     });
-    const richWorker = makeWorker("wkr_rich00000001", {
+    const richWorker = makeWorker("XPK2EBP7Z90XX4RY", {
       name: "Build Host",
       roles: ["gpu", "frontend"],
       unknownCapabilities: ["custom.gpu"],

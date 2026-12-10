@@ -6,7 +6,7 @@
   "totalTasks": 1,
   "workers": [
     {
-      "workerId": "wkr_A1B2C3D4E5F6",
+      "workerId": "A1B2C3D4E5F60000",
       "online": true,
       "revoked": false,
       "approval": "approved",
@@ -58,9 +58,9 @@
   ],
   "tasks": [
     {
-      "id": "task_01J8Z9K4W7",
+      "id": "ABCDEFGHJKMNPQRS",
       "parentTaskId": null,
-      "rootTaskId": "task_01J8Z9K4W7",
+      "rootTaskId": "ABCDEFGHJKMNPQRS",
       "depth": 0,
       "sourceTaskId": null,
       "dependencies": [],
@@ -72,7 +72,7 @@
       "updatedAtMs": 1764000300000,
       "finishedAtMs": null,
       "archivedAtMs": null,
-      "claimedWorkerId": "wkr_A1B2C3D4E5F6",
+      "claimedWorkerId": "A1B2C3D4E5F60000",
       "slotId": "slot-1",
       "executorKind": "claude",
       "cancelState": "uncertain",

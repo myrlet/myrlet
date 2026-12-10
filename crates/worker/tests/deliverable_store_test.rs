@@ -60,7 +60,7 @@ fn link(id: &str, registered: bool, remove_pending: bool) -> PendingLink {
 fn a_pending_artifact_or_link_blocks_settling() {
     let temp = tempfile::tempdir().unwrap();
     let tasks = support::tasks_dir(temp.path());
-    let mut record = task_record(&tasks, "task_settle");
+    let mut record = task_record(&tasks, "1NX31PPY64ZH05E2");
     record.mark_finish_acked();
 
     assert!(
@@ -101,7 +101,7 @@ fn a_pending_artifact_or_link_blocks_settling() {
 fn recovery_releases_confirmed_copies_and_keeps_abandoned_staging() {
     let temp = tempfile::tempdir().unwrap();
     let tasks = support::tasks_dir(temp.path());
-    let mut record = task_record(&tasks, "task_recover");
+    let mut record = task_record(&tasks, "5TAK5W8A35EV69NH");
     record.mark_finish_acked();
     let staged = staged_file(&record, "art_kept", b"keep");
     record
@@ -128,7 +128,7 @@ fn recovery_releases_confirmed_copies_and_keeps_abandoned_staging() {
     let store = TaskStore::open(tasks).expect("reopen");
     store.reconcile_deliverables().expect("reconcile");
 
-    let loaded = store.get(&TaskId::new("task_recover")).expect("record");
+    let loaded = store.get(&TaskId::new("5TAK5W8A35EV69NH")).expect("record");
     assert_eq!(
         loaded
             .deliverable_artifacts
@@ -153,7 +153,7 @@ fn recovery_releases_confirmed_copies_and_keeps_abandoned_staging() {
 fn a_confirmed_only_record_can_be_pruned_after_recovery() {
     let temp = tempfile::tempdir().unwrap();
     let tasks = support::tasks_dir(temp.path());
-    let mut record = task_record(&tasks, "task_prune");
+    let mut record = task_record(&tasks, "9A6VXQSWS9MCZ1JH");
     record.mark_finish_acked();
     let staged = staged_file(&record, "art_done", b"x");
     record
@@ -164,10 +164,12 @@ fn a_confirmed_only_record_can_be_pruned_after_recovery() {
     let store = TaskStore::open(tasks).expect("reopen");
     store.reconcile_deliverables().expect("reconcile");
     assert!(store
-        .get(&TaskId::new("task_prune"))
+        .get(&TaskId::new("9A6VXQSWS9MCZ1JH"))
         .is_some_and(|record| record.settled()));
     assert!(
-        store.prune(&TaskId::new("task_prune")).expect("prune"),
+        store
+            .prune(&TaskId::new("9A6VXQSWS9MCZ1JH"))
+            .expect("prune"),
         "a settled Task directory is removable"
     );
 }

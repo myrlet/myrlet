@@ -20,7 +20,7 @@ const SPACES: readonly TaskSpaceSummary[] = [
 
 const WORKERS: readonly WorkerRecord[] = [
   {
-    workerId: "wkr_builder01",
+    workerId: "PATNDX9X4DDMN9B4",
     online: true,
     revoked: false,
     approval: "approved",

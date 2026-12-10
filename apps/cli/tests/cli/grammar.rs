@@ -99,14 +99,20 @@ fn every_command_parses_to_its_operation() {
         (&["list", "capabilities"], "list capabilities"),
         (&["list", "devices"], "list devices"),
         (&["list", "devices", "--local"], "list devices --local"),
-        (&["show", "task_01"], "show task"),
-        (&["show", "worker:wkr_000000000000"], "show worker"),
+        (&["show", "R1DX502S605EFK24"], "show task"),
+        (&["show", "worker:0000000000000000"], "show worker"),
         (&["show", "space:myrlet"], "show space"),
         (&["show", "prompt:hub"], "show prompt"),
         (&["show", "prompt:space:myrlet"], "show prompt"),
         (&["show", "policy"], "show policy"),
         (
-            &["download", "task_01", "art_1", "--output", "report.bin"],
+            &[
+                "download",
+                "R1DX502S605EFK24",
+                "art_1",
+                "--output",
+                "report.bin",
+            ],
             "download",
         ),
         (
@@ -126,9 +132,12 @@ fn every_command_parses_to_its_operation() {
             ],
             "create task",
         ),
-        (&["update", "task_01", "--title", "Renamed"], "update task"),
         (
-            &["update", "worker:wkr_000000000000", "--name", "builder"],
+            &["update", "R1DX502S605EFK24", "--title", "Renamed"],
+            "update task",
+        ),
+        (
+            &["update", "worker:0000000000000000", "--name", "builder"],
             "update worker",
         ),
         (
@@ -150,37 +159,63 @@ fn every_command_parses_to_its_operation() {
         (&["submit", "--file", "def.json"], "submit"),
         (&["import", "--file", "bundle.json"], "import"),
         (
-            &["trigger", "task_01", "--idempotency-key", "release-A"],
+            &[
+                "trigger",
+                "R1DX502S605EFK24",
+                "--idempotency-key",
+                "release-A",
+            ],
             "trigger",
         ),
-        (&["retry", "task_01"], "retry"),
-        (&["cancel", "task_01", "--reason", "stop"], "cancel"),
-        (&["finish", "task_01"], "finish"),
-        (&["take", "task_01"], "take"),
-        (&["tree", "task_01", "--direction", "ancestors"], "tree"),
-        (&["activity", "task_01", "--after", "4"], "activity"),
-        (&["eligibility", "task_01"], "eligibility"),
+        (&["retry", "R1DX502S605EFK24"], "retry"),
         (
-            &["append", "task_01", "--message", "also this", "--steer"],
+            &["cancel", "R1DX502S605EFK24", "--reason", "stop"],
+            "cancel",
+        ),
+        (&["finish", "R1DX502S605EFK24"], "finish"),
+        (&["take", "R1DX502S605EFK24"], "take"),
+        (
+            &["tree", "R1DX502S605EFK24", "--direction", "ancestors"],
+            "tree",
+        ),
+        (
+            &["activity", "R1DX502S605EFK24", "--after", "4"],
+            "activity",
+        ),
+        (&["eligibility", "R1DX502S605EFK24"], "eligibility"),
+        (
+            &[
+                "append",
+                "R1DX502S605EFK24",
+                "--message",
+                "also this",
+                "--steer",
+            ],
             "append",
         ),
         (&["watch", "--limit", "0"], "watch"),
         (&["stats"], "stats"),
-        (&["context", "task_01"], "context"),
-        (&["progress", "task_01"], "progress"),
-        (&["result", "task_01"], "result"),
-        (&["result", "task_01", "--check"], "result --check"),
-        (&["result", "task_01", "--status"], "result --status"),
-        (&["attach", "task_01", "report.pdf"], "attach"),
-        (&["detach", "task_01", "art_1"], "detach"),
-        (&["link", "task_01", "https://example.test"], "link"),
-        (&["unlink", "task_01", "link_1"], "unlink"),
-        (&["done", "task_01"], "done"),
+        (&["context", "R1DX502S605EFK24"], "context"),
+        (&["progress", "R1DX502S605EFK24"], "progress"),
+        (&["result", "R1DX502S605EFK24"], "result"),
+        (&["result", "R1DX502S605EFK24", "--check"], "result --check"),
+        (
+            &["result", "R1DX502S605EFK24", "--status"],
+            "result --status",
+        ),
+        (&["attach", "R1DX502S605EFK24", "report.pdf"], "attach"),
+        (&["detach", "R1DX502S605EFK24", "art_1"], "detach"),
+        (
+            &["link", "R1DX502S605EFK24", "https://example.test"],
+            "link",
+        ),
+        (&["unlink", "R1DX502S605EFK24", "link_1"], "unlink"),
+        (&["done", "R1DX502S605EFK24"], "done"),
         (&["login"], "login"),
         (&["logout"], "logout"),
         (&["whoami"], "whoami"),
         (&["enroll", "--ttl-seconds", "60"], "enroll"),
-        (&["approve", "worker:wkr_000000000000"], "approve worker"),
+        (&["approve", "worker:0000000000000000"], "approve worker"),
         (&["approve", "device:req_1"], "approve device"),
         (
             &["approve", "device:req_1", "--local"],
@@ -188,7 +223,7 @@ fn every_command_parses_to_its_operation() {
         ),
         (&["deny", "device:req_1"], "deny device"),
         (&["deny", "device:req_1", "--local"], "deny device --local"),
-        (&["rotate", "worker:wkr_000000000000"], "rotate worker"),
+        (&["rotate", "worker:0000000000000000"], "rotate worker"),
         (&["rotate", "webtoken"], "rotate webtoken"),
         (
             &["rotate", "webtoken", "--local"],
@@ -198,7 +233,7 @@ fn every_command_parses_to_its_operation() {
             &["rotate", "password", "--local"],
             "rotate password --local",
         ),
-        (&["revoke", "worker:wkr_000000000000"], "revoke worker"),
+        (&["revoke", "worker:0000000000000000"], "revoke worker"),
         (&["revoke", "credential:adm_1"], "revoke credential"),
         (
             &["revoke", "credential:adm_1", "--local"],
@@ -213,7 +248,7 @@ fn every_command_parses_to_its_operation() {
 
 #[test]
 fn result_check_and_status_are_mutually_exclusive() {
-    let args = ["result", "task_01", "--check", "--status"];
+    let args = ["result", "R1DX502S605EFK24", "--check", "--status"];
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
     let failure = match parse_args(&args) {
         Ok(_) => panic!("--check and --status must conflict"),

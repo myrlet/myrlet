@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::support::*;
 
-const TASK: &str = "task_01";
+const TASK: &str = "R1DX502S605EFK24";
 const ARTIFACT: &str = "art_1";
 
 fn stub(bytes: Vec<u8>, size_bytes: u64, sha256: &str, interrupted: bool) -> ArtifactStub {
@@ -67,7 +67,7 @@ async fn download_verifies_and_writes_the_confirmed_bytes() {
     assert!(
         requests.iter().any(|request| {
             request.method == "GET"
-                && request.path == "/v1/tasks/task_01/deliverable/artifacts/art_1"
+                && request.path == "/v1/tasks/R1DX502S605EFK24/deliverable/artifacts/art_1"
                 && request.authorization.as_deref() == Some("Bearer admin-token")
         }),
         "{requests:?}"
@@ -93,7 +93,7 @@ async fn download_prints_a_human_receipt_and_supports_zero_bytes() {
         &url,
     )
     .await;
-    assert!(human.contains("Task: task_01"), "{human}");
+    assert!(human.contains("Task: R1DX502S605EFK24"), "{human}");
     assert!(human.contains("Artifact: art_1"), "{human}");
     assert!(human.contains("Bytes: 0"), "{human}");
     assert!(human.contains(&format!("Sha256: {sha256}")), "{human}");
@@ -246,11 +246,11 @@ async fn download_reports_missing_and_wrong_identifiers() {
     hub.missing_tasks
         .lock()
         .unwrap()
-        .insert("task_missing".to_string());
+        .insert("JP3NNY6X99SFGSGR".to_string());
     let (code, _, stderr) = ok_err(
         &[
             "download",
-            "task_missing",
+            "JP3NNY6X99SFGSGR",
             ARTIFACT,
             "--output",
             output.to_str().unwrap(),

@@ -23,7 +23,7 @@ async fn worker_tier_commands_use_the_worker_credential_and_admin_commands_do_no
     let (code, _, err) = run_with_home(
         &[
             "update",
-            "worker:wkr_000000000000",
+            "worker:0000000000000000",
             "--permission-tier",
             "owner",
         ],
@@ -40,7 +40,7 @@ async fn worker_tier_commands_use_the_worker_credential_and_admin_commands_do_no
         &[
             "--json",
             "update",
-            "worker:wkr_000000000000",
+            "worker:0000000000000000",
             "--permission-tier",
             "owner",
         ],
@@ -54,7 +54,7 @@ async fn worker_tier_commands_use_the_worker_credential_and_admin_commands_do_no
     assert_eq!(response["permissionTier"], "owner");
     let recorded = hub.all().pop().unwrap();
     assert_eq!(recorded.method, "PATCH");
-    assert_eq!(recorded.path, "/v1/workers/wkr_000000000000");
+    assert_eq!(recorded.path, "/v1/workers/0000000000000000");
     assert_eq!(
         recorded.authorization.as_deref(),
         Some("Bearer admin-token")
@@ -82,12 +82,12 @@ async fn admin_commands_never_send_a_worker_credential() {
         vec!["update", "prompt:hub", "--file", prompt.to_str().unwrap()],
         vec!["update", "policy", "--auto-approve", "true"],
         vec!["enroll"],
-        vec!["approve", "worker:wkr_000000000000"],
+        vec!["approve", "worker:0000000000000000"],
         vec!["approve", "device:req_1"],
         vec!["deny", "device:req_1"],
-        vec!["rotate", "worker:wkr_000000000000"],
+        vec!["rotate", "worker:0000000000000000"],
         vec!["rotate", "webtoken"],
-        vec!["revoke", "worker:wkr_000000000000"],
+        vec!["revoke", "worker:0000000000000000"],
         vec!["revoke", "credential:adm_1"],
     ] {
         let (code, _, err) = run_with_home(&args, &url, None, home.path()).await;

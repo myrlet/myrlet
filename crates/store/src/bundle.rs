@@ -3,7 +3,7 @@
 //! Each Task is authorized with the same readiness rules and owned by the importer. A
 //! bundle imported under an existing parent requires authority on that parent.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rusqlite::Connection;
 
@@ -18,7 +18,7 @@ use crate::error::StoreError;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
 use crate::tasks::{
-    build_record, generate_task_id, insert_task, recompute_readiness, require_authority, NewTask,
+    allocate_task_id, build_record, insert_task, recompute_readiness, require_authority, NewTask,
 };
 use crate::BundleOutcome;
 
@@ -50,11 +50,13 @@ pub fn import_bundle(
     // `require_authority` through a parent.
     crate::access::require_coordinator(&tx, owner_worker_id)?;
 
-    // Hub owns every ID; bundle-local `clientRef` strings resolve to them.
+    // Hub owns every ID; bundle-local `clientRef` strings resolve to them. One `taken`
+    // set spans the whole import so IDs allocated in this transaction cannot collide.
     let mut ref_to_id: BTreeMap<String, TaskId> = BTreeMap::new();
+    let mut allocated: HashSet<TaskId> = HashSet::with_capacity(request.tasks.len());
     let mut ids = Vec::with_capacity(request.tasks.len());
     for task in &request.tasks {
-        let id = generate_task_id();
+        let id = allocate_task_id(&tx, &mut allocated)?;
         if let Some(client_ref) = &task.client_ref {
             ref_to_id.insert(client_ref.clone(), id.clone());
         }

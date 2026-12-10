@@ -38,7 +38,7 @@ pub(crate) async fn events_route(hub: Hub, headers: axum::http::HeaderMap) -> Re
         EventsMode::Quiet => quiet_body(),
         EventsMode::UnrelatedThenTerminal => {
             if request == 1 {
-                event_response(&[(100, "task.created", Some("task_other"))])
+                event_response(&[(100, "task.created", Some("PE2AJFQ4G14W562Z"))])
             } else {
                 terminal_event(&hub, 101)
             }
@@ -53,7 +53,7 @@ pub(crate) async fn events_route(hub: Hub, headers: axum::http::HeaderMap) -> Re
                 // The target turns terminal while the stream is open; the unrelated
                 // event still advances the cursor before the body fails.
                 finish_target(&hub);
-                transient_event(&[(100, "task.created", Some("task_other"))])
+                transient_event(&[(100, "task.created", Some("PE2AJFQ4G14W562Z"))])
             } else {
                 terminal_event(&hub, 101)
             }

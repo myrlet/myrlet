@@ -111,7 +111,7 @@ pub(crate) fn short_worker_home(credential: &str) -> tempfile::TempDir {
 pub(crate) fn save_credentials(path: &Path, credential: &str) {
     let credentials = WorkerCredentials {
         hub_id: "hub_test".into(),
-        worker_id: WorkerId::new("wkr_000000000000"),
+        worker_id: WorkerId::new("0000000000000000"),
         credential: credential.into(),
     };
     let bytes = serde_json::to_vec(&credentials).unwrap();

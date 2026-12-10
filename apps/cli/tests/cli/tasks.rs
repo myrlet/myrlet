@@ -32,7 +32,12 @@ async fn create_draft_and_trigger_it_manually() {
     assert_eq!(create.body["prompt"], "");
 
     let (human, _) = ok(
-        &["trigger", "task_01", "--idempotency-key", "release-A"],
+        &[
+            "trigger",
+            "R1DX502S605EFK24",
+            "--idempotency-key",
+            "release-A",
+        ],
         &url,
     )
     .await;
@@ -40,7 +45,7 @@ async fn create_draft_and_trigger_it_manually() {
     assert!(human.contains("NextDraft: none"), "{human}");
     let trigger = hub.all().pop().unwrap();
     assert_eq!(trigger.method, "POST");
-    assert_eq!(trigger.path, "/v1/tasks/task_01/trigger");
+    assert_eq!(trigger.path, "/v1/tasks/R1DX502S605EFK24/trigger");
     assert_eq!(trigger.key.as_deref(), Some("release-A"));
     assert_eq!(trigger.body, json!({}));
 }
@@ -153,10 +158,10 @@ async fn submit_show_and_update() {
         assert!(err.contains(needle), "{flag} {value:?}: {err}");
     }
 
-    let (human, _) = ok(&["show", "task_01"], &url).await;
-    assert!(human.contains("Root: task_01"), "{human}");
-    assert!(human.contains("Owner: wkr_000000000000"), "{human}");
-    assert!(human.contains("  Worker: wkr_000000000000"), "{human}");
+    let (human, _) = ok(&["show", "R1DX502S605EFK24"], &url).await;
+    assert!(human.contains("Root: R1DX502S605EFK24"), "{human}");
+    assert!(human.contains("Owner: 0000000000000000"), "{human}");
+    assert!(human.contains("  Worker: 0000000000000000"), "{human}");
     assert!(human.contains("  Slot: slot-1"), "{human}");
     assert!(human.contains("  ExecutorKind: claude"), "{human}");
     assert!(
@@ -171,17 +176,17 @@ async fn submit_show_and_update() {
     assert!(human.contains("  2 Run tests [running]"), "{human}");
     assert!(human.contains("  3 Review results [pending]"), "{human}");
     assert!(human.contains("ActivityCount: 3"), "{human}");
-    let (json_out, _) = ok(&["--json", "show", "task_01"], &url).await;
+    let (json_out, _) = ok(&["--json", "show", "R1DX502S605EFK24"], &url).await;
     let show: Value = serde_json::from_str(&json_out).unwrap();
-    assert_eq!(show["task"]["claimedWorkerId"], "wkr_000000000000");
+    assert_eq!(show["task"]["claimedWorkerId"], "0000000000000000");
     assert_eq!(show["task"]["deliverable"]["result"]["sha256"], "abc123");
 
     let _ = ok(
         &[
             "update",
-            "task_01",
+            "R1DX502S605EFK24",
             "--depends-on",
-            "task_a",
+            "VDEF9MW1430B91M0",
             "--idempotency-key",
             "u1",
         ],
@@ -190,11 +195,15 @@ async fn submit_show_and_update() {
     .await;
     let update = hub.all().pop().unwrap();
     assert_eq!(update.method, "POST");
-    assert_eq!(update.path, "/v1/tasks/task_01");
-    assert_eq!(update.body["dependencies"], json!(["task_a"]));
+    assert_eq!(update.path, "/v1/tasks/R1DX502S605EFK24");
+    assert_eq!(update.body["dependencies"], json!(["VDEF9MW1430B91M0"]));
 
     // `--expected-version` is gone.
-    let (code, _, err) = ok_err(&["update", "task_01", "--expected-version", "3"], &url).await;
+    let (code, _, err) = ok_err(
+        &["update", "R1DX502S605EFK24", "--expected-version", "3"],
+        &url,
+    )
+    .await;
     assert_eq!(code, ExitCode::from(2u8), "{err}");
     assert!(err.contains("--expected-version"), "{err}");
 
@@ -269,10 +278,14 @@ async fn undecodable_successful_submit_reports_the_exact_idempotency_key() {
 async fn cancel_finish_and_take_write_without_a_version_fetch() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    let _ = ok(&["cancel", "task_01", "--reason", "no longer needed"], &url).await;
+    let _ = ok(
+        &["cancel", "R1DX502S605EFK24", "--reason", "no longer needed"],
+        &url,
+    )
+    .await;
     let requests = hub.all();
     assert_eq!(requests.len(), 1, "cancel no longer pre-reads the Task");
-    assert_eq!(requests[0].path, "/v1/tasks/task_01/cancel");
+    assert_eq!(requests[0].path, "/v1/tasks/R1DX502S605EFK24/cancel");
     assert_eq!(requests[0].body["reason"], "no longer needed");
     assert!(
         requests[0]
@@ -282,19 +295,27 @@ async fn cancel_finish_and_take_write_without_a_version_fetch() {
         "a generated key is sent"
     );
 
-    let _ = ok(&["finish", "task_01", "--idempotency-key", "f1"], &url).await;
+    let _ = ok(
+        &["finish", "R1DX502S605EFK24", "--idempotency-key", "f1"],
+        &url,
+    )
+    .await;
     let requests = hub.all();
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[1].path, "/v1/tasks/task_01/finish");
+    assert_eq!(requests[1].path, "/v1/tasks/R1DX502S605EFK24/finish");
     assert_eq!(requests[1].body, json!({}));
     assert_eq!(requests[1].key.as_deref(), Some("f1"));
 
-    let (human, _) = ok(&["take", "task_01", "--idempotency-key", "t1"], &url).await;
-    assert!(human.contains("Owner: wkr_000000000000"), "{human}");
+    let (human, _) = ok(
+        &["take", "R1DX502S605EFK24", "--idempotency-key", "t1"],
+        &url,
+    )
+    .await;
+    assert!(human.contains("Owner: 0000000000000000"), "{human}");
     let requests = hub.all();
     assert_eq!(requests.len(), 3);
     assert_eq!(requests[2].method, "POST");
-    assert_eq!(requests[2].path, "/v1/tasks/task_01/owner");
+    assert_eq!(requests[2].path, "/v1/tasks/R1DX502S605EFK24/owner");
     assert_eq!(requests[2].key.as_deref(), Some("t1"));
 }
 
@@ -302,8 +323,8 @@ async fn cancel_finish_and_take_write_without_a_version_fetch() {
 async fn activity_reads_the_task_scoped_timeline() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    let (human, _) = ok(&["activity", "task_01"], &url).await;
-    assert!(human.contains("Task: task_01"), "{human}");
+    let (human, _) = ok(&["activity", "R1DX502S605EFK24"], &url).await;
+    assert!(human.contains("Task: R1DX502S605EFK24"), "{human}");
     assert!(
         human.contains("[0] message assistant completed do the thing"),
         "{human}"
@@ -312,11 +333,20 @@ async fn activity_reads_the_task_scoped_timeline() {
         human.contains("[1] toolCall completed Read error=unknown"),
         "a missing isError must not render as false: {human}"
     );
-    assert_eq!(hub.all().pop().unwrap().path, "/v1/tasks/task_01/activity");
+    assert_eq!(
+        hub.all().pop().unwrap().path,
+        "/v1/tasks/R1DX502S605EFK24/activity"
+    );
 
     let (paged, _) = ok(
         &[
-            "--json", "activity", "task_01", "--after", "4", "--limit", "10",
+            "--json",
+            "activity",
+            "R1DX502S605EFK24",
+            "--after",
+            "4",
+            "--limit",
+            "10",
         ],
         &url,
     )
@@ -330,19 +360,23 @@ async fn activity_reads_the_task_scoped_timeline() {
 async fn retry_resubmits_the_source_definition_as_a_new_linked_task() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    let (human, _) = ok(&["retry", "task_01", "--idempotency-key", "retry-1"], &url).await;
+    let (human, _) = ok(
+        &["retry", "R1DX502S605EFK24", "--idempotency-key", "retry-1"],
+        &url,
+    )
+    .await;
     assert!(human.contains("Status: queued"), "{human}");
 
     let requests = hub.all();
     assert_eq!(requests.len(), 2, "one read, one submit");
     assert_eq!(requests[0].method, "GET");
-    assert_eq!(requests[0].path, "/v1/tasks/task_01");
+    assert_eq!(requests[0].path, "/v1/tasks/R1DX502S605EFK24");
     let submit = &requests[1];
     assert_eq!(submit.method, "POST");
     assert_eq!(submit.path, "/v1/tasks", "a retry uses the submit route");
     assert_eq!(submit.key.as_deref(), Some("retry-1"));
     assert_eq!(submit.body["title"], "Verify the build");
-    assert_eq!(submit.body["sourceTaskId"], "task_01");
+    assert_eq!(submit.body["sourceTaskId"], "R1DX502S605EFK24");
     assert!(submit.body["clientRef"].is_null());
     assert_eq!(
         submit.body["execution"]["preferredModel"], "model-1",
@@ -356,7 +390,7 @@ async fn retry_resubmits_the_source_definition_as_a_new_linked_task() {
     );
 
     // A related-Task summary carries no definition, so the retry refuses locally.
-    let (code, _, err) = ok_err(&["retry", "task_related"], &url).await;
+    let (code, _, err) = ok_err(&["retry", "QD4DP96DK78W5V6Z"], &url).await;
     assert_eq!(code, ExitCode::from(1u8));
     assert!(err.contains("not readable in full"), "{err}");
 }

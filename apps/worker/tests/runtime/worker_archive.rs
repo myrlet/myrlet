@@ -30,10 +30,10 @@ const RAW: &[u8] = concat!(
 
 fn seed(home: &MyrletHome) -> TaskId {
     ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
-    let dir = home.worker_tasks_dir().join("task_archive");
+    let dir = home.worker_tasks_dir().join("0SEMD2FFR0CXJFQF");
     ensure_private_dir(&dir).expect("task dir");
     std::fs::write(dir.join("events.jsonl"), RAW).expect("events");
-    let task_id = TaskId::new("task_archive");
+    let task_id = TaskId::new("0SEMD2FFR0CXJFQF");
     let mut record = LocalTaskRecord::new(
         task_id.clone(),
         SlotId::new("slot-1"),
@@ -86,7 +86,7 @@ async fn the_worker_uploads_the_exact_stdout_archive_and_confirms_it() {
             raw_sha256,
         }) = tokio::time::timeout(Duration::from_millis(200), hub.next_report()).await
         {
-            if reported == "task_archive" {
+            if reported == "0SEMD2FFR0CXJFQF" {
                 archive = Some((compressed, raw_length, raw_sha256));
             }
         }
@@ -241,9 +241,9 @@ async fn a_failed_submission_uploads_no_archive() {
     let mut hub = support::start_with_claude_executor().await;
     let (_directory, home) = support::temp_home();
     ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
-    let dir = home.worker_tasks_dir().join("task_failed_archive");
+    let dir = home.worker_tasks_dir().join("YHXH7PY1R6EWWC18");
     ensure_private_dir(&dir).expect("task dir");
-    let task_id = TaskId::new("task_failed_archive");
+    let task_id = TaskId::new("YHXH7PY1R6EWWC18");
     let mut record = LocalTaskRecord::new(
         task_id.clone(),
         SlotId::new("slot-1"),

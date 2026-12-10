@@ -19,7 +19,7 @@ use worker::WorkerConfig;
 async fn runtime_session_claims_wakes_and_reports_progress_finish_activity_and_result() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
-    let task_dir = home.worker_tasks_dir().join("task_one");
+    let task_dir = home.worker_tasks_dir().join("CDD5NYYMD1MVK3KK");
     let progress = task_dir.join("progress.json");
     let result = task_dir.join("result.md");
     let script = format!(
@@ -47,7 +47,7 @@ async fn runtime_session_claims_wakes_and_reports_progress_finish_activity_and_r
     assert_eq!(hello["kind"], "worker.hello");
     assert_eq!(hello["payload"]["inventory"]["slots"], 1);
     hub.send_frame(support::welcome_frame());
-    hub.send_frame(support::wakeup_frame("task_one"));
+    hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
 
     let mut reports = Vec::new();
     while reports.len() < 4 {
@@ -67,7 +67,7 @@ async fn runtime_session_claims_wakes_and_reports_progress_finish_activity_and_r
         matches!(
             report,
             Report::Progress { task_id, report, connection_id }
-                if task_id == "task_one" && report.progress[0].title == "step one" && connection_id.as_deref() == Some(support::CONNECTION_ID)
+                if task_id == "CDD5NYYMD1MVK3KK" && report.progress[0].title == "step one" && connection_id.as_deref() == Some(support::CONNECTION_ID)
         )
     });
     assert!(relayed, "relayed progress carried the token: {reports:?}");
@@ -116,11 +116,11 @@ async fn a_long_cancel_keeps_heartbeating_until_the_group_is_gone() {
         100,
         1_000,
     ));
-    hub.send_frame(support::wakeup_frame("task_one"));
+    hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    hub.send_frame(hub.cancel_frame("task_one"));
+    hub.send_frame(hub.cancel_frame("CDD5NYYMD1MVK3KK"));
     let mut heartbeats = 0;
     let answer = loop {
         let frame = hub.next_frame().await;
@@ -135,7 +135,7 @@ async fn a_long_cancel_keeps_heartbeating_until_the_group_is_gone() {
         answer["payload"]["state"], "confirmed",
         "the group was killed and the answer reported: {answer}"
     );
-    assert_eq!(answer["payload"]["taskId"], "task_one");
+    assert_eq!(answer["payload"]["taskId"], "CDD5NYYMD1MVK3KK");
     assert!(
         heartbeats >= 1,
         "the lease must be refreshed during cleanup, saw {heartbeats} heartbeats"
@@ -161,7 +161,7 @@ async fn a_held_wakeup_claim_keeps_heartbeating() {
         1_000,
     ));
 
-    hub.send_frame(support::wakeup_frame("task_wakeup"));
+    hub.send_frame(support::wakeup_frame("BB1CGEAVJ9CSYVQM"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
 
     // The claim reply stays held, so only the wakeup handler keeps the lease alive.
@@ -176,7 +176,7 @@ async fn a_held_wakeup_claim_keeps_heartbeating() {
     hub.release_claim();
     assert!(
         eventually(
-            || home.worker_tasks_dir().join("task_wakeup").exists(),
+            || home.worker_tasks_dir().join("BB1CGEAVJ9CSYVQM").exists(),
             Duration::from_secs(5)
         )
         .await,
@@ -206,7 +206,7 @@ async fn a_worker_with_zero_slots_never_claims() {
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_one"));
+    hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
     let claimed = tokio::time::timeout(Duration::from_millis(500), hub.next_report()).await;
     assert!(claimed.is_err(), "no Slot means no claim: {claimed:?}");
 
@@ -227,11 +227,11 @@ async fn a_wakeup_with_no_free_slot_claims_nothing() {
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_one"));
+    hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     // The one Slot is busy, so a second hint is declined locally: no claim is posted and
-    // `task_one` keeps the Slot.
-    hub.send_frame(support::wakeup_frame("task_two"));
+    // `CDD5NYYMD1MVK3KK` keeps the Slot.
+    hub.send_frame(support::wakeup_frame("9446VAA26AB8R3V1"));
     let second_claim = tokio::time::timeout(Duration::from_millis(500), hub.next_report()).await;
     assert!(
         second_claim.is_err(),
@@ -254,11 +254,11 @@ async fn two_slots_claim_two_tasks_on_distinct_slots() {
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_one"));
+    hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
     assert!(
         matches!(hub.next_report().await, Report::Claim { slot_id, .. } if slot_id == "slot-1")
     );
-    hub.send_frame(support::wakeup_frame("task_two"));
+    hub.send_frame(support::wakeup_frame("9446VAA26AB8R3V1"));
     assert!(
         matches!(hub.next_report().await, Report::Claim { slot_id, .. } if slot_id == "slot-2")
     );
@@ -296,7 +296,7 @@ async fn activity_items_start_at_seq_zero_and_arrive_before_finish() {
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_activity"));
+    hub.send_frame(support::wakeup_frame("N5V6YEH472J59CZQ"));
 
     // Collect every upload until the Finish, which must arrive last.
     let mut uploads = Vec::new();
@@ -377,7 +377,7 @@ async fn the_process_executor_uploads_no_activity() {
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_process"));
+    hub.send_frame(support::wakeup_frame("YZGJNN4E6SX10E40"));
     let mut saw_activity = false;
     loop {
         match hub.next_report().await {
@@ -395,7 +395,10 @@ async fn the_process_executor_uploads_no_activity() {
 async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
-    let result_file = home.worker_tasks_dir().join("task_one").join("result.md");
+    let result_file = home
+        .worker_tasks_dir()
+        .join("CDD5NYYMD1MVK3KK")
+        .join("result.md");
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
     let socket_path = home.worker_control_socket();
@@ -406,7 +409,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_one"));
+    hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     tokio::time::sleep(Duration::from_millis(400)).await;
 
@@ -414,7 +417,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     let unknown = protocol::send(
         &socket_path,
         &LocalCommand::Done {
-            task_id: TaskId::new("task_missing"),
+            task_id: TaskId::new("JP3NNY6X99SFGSGR"),
         },
     )
     .expect("control socket reachable");
@@ -424,7 +427,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     let done = protocol::send(
         &socket_path,
         &LocalCommand::Done {
-            task_id: TaskId::new("task_one"),
+            task_id: TaskId::new("CDD5NYYMD1MVK3KK"),
         },
     )
     .expect("control socket reachable");
@@ -435,7 +438,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     let check = protocol::send(
         &socket_path,
         &LocalCommand::ResultCheck {
-            task_id: TaskId::new("task_one"),
+            task_id: TaskId::new("CDD5NYYMD1MVK3KK"),
         },
     )
     .expect("control socket reachable");
@@ -445,7 +448,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     let status = protocol::send(
         &socket_path,
         &LocalCommand::ResultStatus {
-            task_id: TaskId::new("task_one"),
+            task_id: TaskId::new("CDD5NYYMD1MVK3KK"),
         },
     )
     .expect("control socket reachable");
@@ -507,9 +510,9 @@ async fn a_committed_claim_replays_until_local_registration_succeeds() {
 
     // The Hub will commit the claim, but the canonical Task entry is currently a regular file,
     // so preparing the private Task directory fails after the successful Hub response.
-    let blocked = home.worker_tasks_dir().join("task_admission_retry");
+    let blocked = home.worker_tasks_dir().join("A422R9MWSRE1SNA1");
     protocol::write_private_file_atomic(&blocked, b"blocked").expect("blocker");
-    hub.send_frame(support::wakeup_frame("task_admission_retry"));
+    hub.send_frame(support::wakeup_frame("A422R9MWSRE1SNA1"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     // Local admission drops the live token; the Worker reconnects while preserving the claim.
     hub.expect_authorized().await;
@@ -519,12 +522,10 @@ async fn a_committed_claim_replays_until_local_registration_succeeds() {
 
     let replay = hub.next_report().await;
     assert!(
-        matches!(&replay, Report::Claim { task_id, .. } if task_id == "task_admission_retry"),
+        matches!(&replay, Report::Claim { task_id, .. } if task_id == "A422R9MWSRE1SNA1"),
         "the preserved pending claim is replayed: {replay:?}"
     );
-    let task_json = home
-        .worker_tasks_dir()
-        .join("task_admission_retry/task.json");
+    let task_json = home.worker_tasks_dir().join("A422R9MWSRE1SNA1/task.json");
     assert!(
         eventually(|| task_json.exists(), Duration::from_secs(5)).await,
         "the worker registers the replayed task"
@@ -573,11 +574,11 @@ async fn a_reconnect_flush_keeps_heartbeating_during_a_slow_upload() {
     // Seed one durable Task whose Result is already owed, so the session prelude must upload
     // it before entering the normal frame loop.
     protocol::ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
-    let task_dir = home.worker_tasks_dir().join("task_slow");
+    let task_dir = home.worker_tasks_dir().join("DCN1GAJSBEDGBSX8");
     protocol::ensure_private_dir(&task_dir).expect("task dir");
     protocol::write_private_file_atomic(&task_dir.join("result.md"), b"A").expect("result file");
     let mut record = execution::LocalTaskRecord::new(
-        TaskId::new("task_slow"),
+        TaskId::new("DCN1GAJSBEDGBSX8"),
         protocol::SlotId::new("slot-1"),
         protocol::ExecutorKind::Process,
         task_dir,
@@ -605,7 +606,7 @@ async fn a_reconnect_flush_keeps_heartbeating_during_a_slow_upload() {
 
     let report = hub.next_report().await;
     assert!(
-        matches!(&report, Report::Result { task_id, text, .. } if task_id == "task_slow" && text.as_deref() == Some("A")),
+        matches!(&report, Report::Result { task_id, text, .. } if task_id == "DCN1GAJSBEDGBSX8" && text.as_deref() == Some("A")),
         "the prelude uploads the owed Result: {report:?}"
     );
 
@@ -640,11 +641,11 @@ async fn a_mismatched_claim_reply_is_retried_instead_of_stranding_the_claim() {
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
     hub.complete_handshake().await;
-    hub.send_frame(support::wakeup_frame("task_mismatch"));
+    hub.send_frame(support::wakeup_frame("QZDJ6FJV8C5DX3HV"));
 
     let first = hub.next_report().await;
     assert!(
-        matches!(&first, Report::Claim { task_id, .. } if task_id == "task_mismatch"),
+        matches!(&first, Report::Claim { task_id, .. } if task_id == "QZDJ6FJV8C5DX3HV"),
         "the first claim names the wakeup Task: {first:?}"
     );
 
@@ -654,20 +655,17 @@ async fn a_mismatched_claim_reply_is_retried_instead_of_stranding_the_claim() {
     hub.send_frame(support::welcome_frame());
     let replay = hub.next_report().await;
     assert!(
-        matches!(&replay, Report::Claim { task_id, .. } if task_id == "task_mismatch"),
+        matches!(&replay, Report::Claim { task_id, .. } if task_id == "QZDJ6FJV8C5DX3HV"),
         "the pending claim is replayed after the mismatch: {replay:?}"
     );
 
-    let task_json = home.worker_tasks_dir().join("task_mismatch/task.json");
+    let task_json = home.worker_tasks_dir().join("QZDJ6FJV8C5DX3HV/task.json");
     assert!(
         eventually(|| task_json.exists(), Duration::from_secs(5)).await,
         "the committed original Task is registered after the replay"
     );
     assert!(
-        !home
-            .worker_tasks_dir()
-            .join("task_mismatched_reply")
-            .exists(),
+        !home.worker_tasks_dir().join("QWPJ9SG6W8EZNC2Y").exists(),
         "the mismatched Task ID is never registered"
     );
 

@@ -125,10 +125,10 @@ impl MyrletHome {
         worker_metrics_spool => "worker"."metrics-spool.json";
     }
 
-    /// `worker/tasks/<task_id>/` (`0700`); the Task ID must be one safe path segment.
+    /// `worker/tasks/<task_id>/` (`0700`); the Task ID must be canonical.
     pub fn worker_task_dir(&self, task_id: &TaskId) -> Result<PathBuf, PathError> {
         let path = self.worker_tasks_dir().join(task_id.as_str());
-        if !task_id.is_valid_segment() {
+        if !task_id.is_canonical() {
             return Err(PathError::InvalidSegment { path });
         }
         Ok(path)

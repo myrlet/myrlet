@@ -116,7 +116,7 @@ mod tests {
     fn target(status: TaskStatus, kind: Option<ExecutorKind>) -> ControlTarget {
         ControlTarget {
             status,
-            claimed_worker_id: Some(WorkerId::new("wkr_000000000000")),
+            claimed_worker_id: Some(WorkerId::new("0000000000000000")),
             executor_kind: kind,
         }
     }

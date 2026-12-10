@@ -322,7 +322,7 @@ mod tests {
     #[test]
     fn the_run_record_uses_the_observed_spawn_and_end_times_from_the_record() {
         let mut record = LocalTaskRecord::new(
-            protocol::TaskId::new("task_run"),
+            protocol::TaskId::new("XQT72FK80NG5SHTW"),
             protocol::SlotId::new("slot-1"),
             protocol::ExecutorKind::Claude,
             std::path::PathBuf::from("/tmp/task_run"),
@@ -471,7 +471,7 @@ mod outcome_tests {
 
     fn record(finish_pending: bool) -> LocalTaskRecord {
         let mut record = LocalTaskRecord::new(
-            TaskId::new("task_outcome"),
+            TaskId::new("PHD3KXCHQHW7159E"),
             protocol::SlotId::new("slot-1"),
             protocol::ExecutorKind::Codex,
             std::path::PathBuf::from("/tmp/task_outcome"),

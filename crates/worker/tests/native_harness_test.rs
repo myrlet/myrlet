@@ -66,7 +66,7 @@ fn request(task_dir: &Path, prompt: &str) -> SubmitRequest {
     }))
     .unwrap();
     SubmitRequest {
-        task_id: TaskId::new("task_native"),
+        task_id: TaskId::new("N4B7A84A56W85H5E"),
         task,
         task_dir: task_dir.to_path_buf(),
         executor_kind: HarnessKind::Pi.executor_kind(),
@@ -85,7 +85,7 @@ async fn launch(
         eprintln!("python3 is not on PATH; skipping the native protocol test");
         return None;
     };
-    let task_dir = support::tasks_dir(temp.path()).join("task_native");
+    let task_dir = support::tasks_dir(temp.path()).join("N4B7A84A56W85H5E");
     protocol::ensure_private_dir(&task_dir).unwrap();
     let adapter = HarnessCliAdapter::new(kind, Some(program));
     let (on_exit, exited) = mpsc::channel(4);
@@ -101,7 +101,7 @@ async fn launch(
 
 fn append(id: &str, message: &str, delivery: AppendDelivery) -> TaskControlPayload {
     TaskControlPayload {
-        task_id: TaskId::new("task_native"),
+        task_id: TaskId::new("N4B7A84A56W85H5E"),
         request_id: id.to_owned(),
         operation: ControlOperation::Append,
         message: message.to_owned(),

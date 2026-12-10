@@ -121,7 +121,7 @@ mod tests {
 
     fn worker() -> SnapshotWorker {
         SnapshotWorker {
-            worker_id: WorkerId::new("wkr_000000000000"),
+            worker_id: WorkerId::new("0000000000000000"),
             online: true,
             revoked: false,
             approval: WorkerApprovalStatus::Approved,
@@ -182,7 +182,7 @@ mod tests {
             updated_at_ms: 2,
             finished_at_ms: None,
             archived_at_ms: None,
-            claimed_worker_id: Some(WorkerId::new("wkr_000000000000")),
+            claimed_worker_id: Some(WorkerId::new("0000000000000000")),
             slot_id: Some(SlotId::new("slot-1")),
             executor_kind: Some(ExecutorKind::Claude),
             cancel_state: Some(CancelState::Uncertain),
@@ -191,7 +191,7 @@ mod tests {
             subtree: SubtreeCounts::default(),
         };
         let value = serde_json::to_value(&summary).unwrap();
-        assert_eq!(value["claimedWorkerId"], "wkr_000000000000");
+        assert_eq!(value["claimedWorkerId"], "0000000000000000");
         assert_eq!(value["slotId"], "slot-1");
         assert_eq!(value["executorKind"], "claude");
         assert_eq!(value["cancelState"], "uncertain");

@@ -205,8 +205,8 @@ mod tests {
         let space = PromptScope::parse("space:myrlet").expect("space scope");
         assert_eq!(space.id(), "space:myrlet");
         assert_eq!(space.name(), "myrlet");
-        let worker = PromptScope::parse("worker:wkr_0123456789AB").expect("worker scope");
-        assert_eq!(worker.id(), "worker:wkr_0123456789AB");
+        let worker = PromptScope::parse("worker:0123456789AB0000").expect("worker scope");
+        assert_eq!(worker.id(), "worker:0123456789AB0000");
         assert_ne!(space.id(), PromptScope::Hub.id());
         for invalid in [
             "",

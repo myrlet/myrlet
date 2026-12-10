@@ -1,4 +1,9 @@
-//! Distinct Myrlet V1 identity types.
+//! Distinct Myrlet pre-release identity types.
+//!
+//! `TaskId` and `WorkerId` share one opaque canonical format: exactly 16 uppercase
+//! Crockford Base32 characters (80 cryptographically random bits) with no prefix,
+//! separator, timestamp, or embedded metadata. Consumers must treat both as opaque
+//! values and must not derive meaning from their characters.
 
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -6,6 +11,33 @@ use std::fmt;
 
 /// Maximum Slot count per Worker. Slots are `slot-1` … `slot-N` where `N <= MAX_SLOTS`.
 pub const MAX_SLOTS: u16 = 256;
+
+/// Length of every canonical `TaskId` and `WorkerId`, in characters.
+pub const CANONICAL_ID_CHARS: usize = 16;
+
+/// Crockford Base32: digits plus the letters without `I`, `L`, `O`, or `U`.
+const CROCKFORD_BASE32: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// Generate one canonical identifier: 80 random bits encoded as 16 Crockford Base32 chars.
+fn generate_canonical_id() -> String {
+    let mut bytes = [0u8; 10];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    let mut value = 0u128;
+    for byte in bytes {
+        value = (value << 8) | u128::from(byte);
+    }
+    let mut out = String::with_capacity(CANONICAL_ID_CHARS);
+    for shift in (0..CANONICAL_ID_CHARS).rev() {
+        let index = ((value >> (shift * 5)) & 0x1f) as usize;
+        out.push(char::from(CROCKFORD_BASE32[index]));
+    }
+    out
+}
+
+/// Whether `raw` is exactly one canonical identifier.
+fn is_canonical_id(raw: &str) -> bool {
+    raw.len() == CANONICAL_ID_CHARS && raw.bytes().all(|byte| CROCKFORD_BASE32.contains(&byte))
+}
 
 macro_rules! define_id {
     ($(#[$meta:meta])* $name:ident) => {
@@ -21,17 +53,6 @@ macro_rules! define_id {
 
             pub fn as_str(&self) -> &str {
                 &self.0
-            }
-
-            pub fn is_valid_segment(&self) -> bool {
-                !self.0.is_empty()
-                    && self.0.len() <= 128
-                    && self.0 != "."
-                    && self.0 != ".."
-                    && self
-                        .0
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
             }
         }
 
@@ -61,12 +82,31 @@ macro_rules! define_id {
     };
 }
 
-define_id!(
+/// A strongly typed identifier with the shared canonical generation and validation rules.
+macro_rules! define_canonical_id {
+    ($(#[$meta:meta])* $name:ident) => {
+        define_id!($(#[$meta])* $name);
+
+        impl $name {
+            /// Generate a new random canonical identifier.
+            pub fn generate() -> Self {
+                Self(generate_canonical_id())
+            }
+
+            /// Whether this value is in the one canonical identifier format.
+            pub fn is_canonical(&self) -> bool {
+                is_canonical_id(&self.0)
+            }
+        }
+    };
+}
+
+define_canonical_id!(
     /// Durable logical unit of work owned by Hub; the single identity of a handoff.
     TaskId
 );
-define_id!(
-    /// Enrolled machine identity (`wkr_` + 12 Crockford Base32 chars).
+define_canonical_id!(
+    /// Enrolled machine identity, independent of hardware, hostname, or display name.
     WorkerId
 );
 define_id!(
@@ -124,47 +164,52 @@ impl SlotId {
     }
 }
 
-const CROCKFORD_BASE32: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-
-impl WorkerId {
-    /// Generate a random Worker ID formatted as `wkr_` + 12 Crockford Base32 chars (60 bits).
-    pub fn generate() -> Self {
-        let bits = rand::thread_rng().next_u64() >> 4; // keep 60 bits
-
-        let mut out = String::with_capacity(16);
-        out.push_str("wkr_");
-        for shift in (0..12).rev() {
-            let idx = ((bits >> (shift * 5)) & 0x1f) as usize;
-            out.push(CROCKFORD_BASE32[idx] as char);
-        }
-        Self(out)
-    }
-
-    /// Check canonical `wkr_` + 12 Crockford Base32 format.
-    pub fn is_canonical(&self) -> bool {
-        let Some(suffix) = self.0.strip_prefix("wkr_") else {
-            return false;
-        };
-        suffix.len() == 12 && suffix.bytes().all(|b| CROCKFORD_BASE32.contains(&b))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     #[test]
-    fn generated_worker_id_is_canonical() {
-        let id = WorkerId::generate();
-        assert!(id.is_canonical(), "unexpected worker id: {id}");
-        assert!(id.is_valid_segment());
+    fn generated_task_and_worker_ids_share_the_canonical_format() {
+        let mut seen = HashSet::new();
+        for _ in 0..1_000 {
+            let task = TaskId::generate();
+            let worker = WorkerId::generate();
+            for raw in [task.as_str(), worker.as_str()] {
+                assert_eq!(raw.len(), CANONICAL_ID_CHARS, "unexpected id: {raw}");
+                assert!(
+                    raw.bytes().all(|byte| CROCKFORD_BASE32.contains(&byte)),
+                    "unexpected id: {raw}"
+                );
+            }
+            assert!(task.is_canonical());
+            assert!(worker.is_canonical());
+            assert!(seen.insert(task));
+        }
     }
 
     #[test]
-    fn id_segment_validation_rejects_traversal() {
-        assert!(!TaskId::new("..").is_valid_segment());
-        assert!(!TaskId::new("a/b").is_valid_segment());
-        assert!(TaskId::new("task_01-a.b").is_valid_segment());
+    fn only_the_canonical_format_is_accepted() {
+        for raw in ["ABCDEFGHJKMNPQRS", "0000000000000000", "ABCDEFGHJKMNPQRT"] {
+            assert!(TaskId::new(raw).is_canonical(), "{raw} must be canonical");
+            assert!(WorkerId::new(raw).is_canonical(), "{raw} must be canonical");
+        }
+        for raw in [
+            "",                  // empty
+            "7K3M9X2R5T8N4Q6",   // too short
+            "7K3M9X2R5T8N4Q6PP", // too long
+            "7k3m9x2r5t8n4q6p",  // lowercase
+            "wkr_000000000000",  // legacy Worker prefix
+            "task_01J8Z9K4W7",   // legacy Task prefix
+            "7K3M9X2R5T8N4Q6I",  // Crockford excludes I
+            "7K3M9X2R5T8N4Q6L",  // Crockford excludes L
+            "000000000000000O",  // Crockford excludes O
+            "000000000000000U",  // Crockford excludes U
+            "000000000000000-",  // separator
+        ] {
+            assert!(!TaskId::new(raw).is_canonical(), "{raw} must be rejected");
+            assert!(!WorkerId::new(raw).is_canonical(), "{raw} must be rejected");
+        }
     }
 
     #[test]

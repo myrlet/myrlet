@@ -576,12 +576,12 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
 
   it("formats raw archive filename with myrlet, workerId, taskId, harnessKind, and timestamp", () => {
     const task = makeTaskRecord("task_01abc", {
-      claimedWorkerId: "wkr_01xyz",
+      claimedWorkerId: "ZRS7E5TQ09WRHEXD",
       executorKind: "codex",
     });
     const fixedMs = Date.UTC(2026, 11, 5, 4, 22, 30);
     expect(archiveDownloadFilename(task, fixedMs)).toBe(
-      "myrlet-wkr_01xyz-task_01abc-codex-20261205T042230Z.jsonl",
+      "myrlet-ZRS7E5TQ09WRHEXD-task_01abc-codex-20261205T042230Z.jsonl",
     );
   });
 });

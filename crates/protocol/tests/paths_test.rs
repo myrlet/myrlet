@@ -261,10 +261,10 @@ fn layout_and_task_directory_paths_match_contract() {
     for (actual, relative) in paths {
         assert_eq!(actual, dir.path().join(relative));
     }
-    let task = TaskId::new("task_01-abc");
+    let task = TaskId::new("ABCDEFGHJKMNPQRS");
     assert_eq!(
         home.worker_task_dir(&task).expect("safe id"),
-        dir.path().join("worker/tasks/task_01-abc")
+        dir.path().join("worker/tasks/ABCDEFGHJKMNPQRS")
     );
 }
 

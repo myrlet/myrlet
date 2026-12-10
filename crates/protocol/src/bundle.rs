@@ -46,7 +46,7 @@ impl TaskBundleImportRequest {
             if client_ref.is_empty() {
                 return Err(BundleValidationError::EmptyClientRef(index));
             }
-            if client_ref.starts_with("task_") {
+            if TaskId::new(client_ref).is_canonical() {
                 return Err(BundleValidationError::ReservedClientRef(
                     client_ref.to_owned(),
                 ));
@@ -142,7 +142,7 @@ pub enum BundleValidationError {
     InvalidTask(usize, #[source] TaskValidationError),
     #[error("task at index {0} has an empty clientRef")]
     EmptyClientRef(usize),
-    #[error("clientRef {0} uses the reserved task_ prefix")]
+    #[error("clientRef {0} is a canonical Hub Task ID")]
     ReservedClientRef(String),
     #[error("duplicate clientRef {0}")]
     DuplicateClientRef(String),
@@ -195,18 +195,15 @@ mod tests {
     }
 
     #[test]
-    fn reserves_the_hub_task_id_prefix() {
-        for client_ref in [
-            "task_",
-            "task_existing",
-            "task_0123456789abcdef0123456789abcdef",
-        ] {
+    fn reserves_client_refs_that_are_canonical_hub_task_ids() {
+        for client_ref in ["7K3M9X2R5T8N4Q6P", "0000000000000000", "ZZZZZZZZZZZZZZZZ"] {
             assert_eq!(
                 check(vec![(client_ref, None)]),
                 Err(E::ReservedClientRef(client_ref.into()))
             );
         }
         assert_eq!(check(vec![("backend", None)]), Ok(()));
+        assert_eq!(check(vec![("task_existing", None)]), Ok(()));
     }
 
     #[test]

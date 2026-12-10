@@ -188,7 +188,7 @@ This tier exposes the Task coordination operations already defined by the [Task 
 A manual trigger returns:
 
 ```json
-{ "taskId": "task_…", "status": "queued", "nextDraftId": "task_…" }
+{ "taskId": "ABCDEFGHJKMNPQRS", "status": "queued", "nextDraftId": "ABCDEFGHJKMNPQRS" }
 ```
 
 `status` is `queued` when every declared dependency was already `finished`, otherwise `held`. `nextDraftId` is the one successor draft for a repeat draft and `null` otherwise.
@@ -246,7 +246,7 @@ The Admin principal is not accepted on Worker Control & Reporting routes.
 - Returns `200 TaskControlReply`:
 
 ```json
-{ "taskId": "task_…", "requestId": "req_7f3c", "operation": "append", "outcome": "accepted", "delivery": "followUp", "reason": "heldByWorker" }
+{ "taskId": "ABCDEFGHJKMNPQRS", "requestId": "req_7f3c", "operation": "append", "outcome": "accepted", "delivery": "followUp", "reason": "heldByWorker" }
 ```
 
 - A Task that is not `dispatched` answers `rejected` (`taskNotDispatched`); a `process` Executor answers `unsupported` (`notInteractive`); an offline claiming Worker answers `unavailable` (`workerOffline`); no Worker answer within the fixed control reply timeout answers `uncertain` (`replyTimeout`). The full outcome vocabulary is owned by [Worker protocol — Live Harness Control](worker-protocol.md#live-harness-control).
@@ -257,7 +257,7 @@ The Admin principal is not accepted on Worker Control & Reporting routes.
 `POST /v1/workers/claim`
 
 ```json
-{ "taskId": "task_…", "slotId": "slot-1", "executorKind": null }
+{ "taskId": "ABCDEFGHJKMNPQRS", "slotId": "slot-1", "executorKind": null }
 ```
 
 - The Worker credential identifies the claimant, and the request must carry the current connection token (`Myrlet-Connection-Id`); a missing or superseded token returns `409 StaleWrite`. See [Worker protocol — Current Connection](worker-protocol.md#current-connection).
@@ -512,7 +512,7 @@ The exact Harness stdout bytes are preserved separately from the Activity projec
 
 ```json
 // 200 receipt
-{ "taskId": "task_…", "receivedBytes": 524288, "confirmed": false }
+{ "taskId": "ABCDEFGHJKMNPQRS", "receivedBytes": 524288, "confirmed": false }
 ```
 
 - `offset` is a byte offset in the gzip stream. A chunk at or overlapping the acknowledged prefix must match its stored bytes; it then extends the prefix or is an idempotent duplicate. An offset-zero chunk that conflicts with an unconfirmed prefix replaces it, so a changed or corrupt partial transfer converges. A gap returns `409 ArchiveOffsetGap`; a conflict above offset zero returns `409 ArchiveConflict`. A chunk may not exceed `MAX_ARCHIVE_CHUNK_BYTES`, and the total compressed stream may not exceed `MAX_ARCHIVE_COMPRESSED_BYTES` (see [Storage and configuration](storage.md#fixed-constants)); a larger decoded chunk is `400 InvalidInput` and an over-bound stream is `413 ArchiveTooLarge`.
@@ -525,7 +525,7 @@ The exact Harness stdout bytes are preserved separately from the Activity projec
 
 ```json
 // 200 receipt
-{ "taskId": "task_…", "confirmed": true }
+{ "taskId": "ABCDEFGHJKMNPQRS", "confirmed": true }
 ```
 
 - The Hub rejects a declared `rawLength` above `MAX_ARCHIVE_UNCOMPRESSED_BYTES` with `413 ArchiveTooLarge`, then decompresses its stored stream within the fixed bounds and verifies both the uncompressed length and SHA-256 **before** confirming. A mismatch is `409 ArchiveVerificationFailed` and discards the receiving bytes. A repeated finalization with the same declaration is an idempotent duplicate; a different declaration is `409 ArchiveConflict`.

@@ -18,7 +18,7 @@ import { AuthenticatedWorkspace } from "./AuthenticatedWorkspace";
 
 afterEach(cleanup);
 
-const WORKER = makeWorker("wkr_worker0000001", { name: "Builder", activeTasks: 1 });
+const WORKER = makeWorker("4TBQYXS9A7PW3C77", { name: "Builder", activeTasks: 1 });
 
 const TARGET = makeSnapshot("task-target", {
   status: "dispatched",

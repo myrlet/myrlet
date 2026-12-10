@@ -145,12 +145,12 @@ fn link_remove(task_id: &str, link_id: &str) -> LocalCommand {
 async fn artifact_add_and_remove_report_hub_confirmation() {
     let mut hub = support::start_with_deliverable_mode(DeliverableMode::Success).await;
     let (_directory, home) = support::temp_home();
-    seed_task(&home, "task_artifact", Vec::new(), Vec::new());
+    seed_task(&home, "096KQXCH8H9X1EX7", Vec::new(), Vec::new());
     let (worker, shutdown) = start_worker(&mut hub, &home, true).await;
     let socket = home.worker_control_socket();
     let source = source_file(&home, "artifact.txt", b"artifact bytes");
 
-    let added = command(&socket, &artifact_add("task_artifact", &source));
+    let added = command(&socket, &artifact_add("096KQXCH8H9X1EX7", &source));
     assert!(added.local_receipt, "{added:?}");
     assert_eq!(added.hub_confirmed, Some(true), "{added:?}");
     assert_eq!(
@@ -159,7 +159,7 @@ async fn artifact_add_and_remove_report_hub_confirmation() {
         "{added:?}"
     );
     let artifact_id = added.artifact_id.expect("artifact id");
-    let record = stored(&home, "task_artifact");
+    let record = stored(&home, "096KQXCH8H9X1EX7");
     let artifact = record
         .deliverable_artifacts
         .iter()
@@ -171,14 +171,14 @@ async fn artifact_add_and_remove_report_hub_confirmation() {
         "a confirmed Artifact releases its staged copy"
     );
 
-    let removed = command(&socket, &artifact_remove("task_artifact", &artifact_id));
+    let removed = command(&socket, &artifact_remove("096KQXCH8H9X1EX7", &artifact_id));
     assert_eq!(removed.hub_confirmed, Some(true), "{removed:?}");
     assert_eq!(
         removed.deliverable_outcome,
         Some(DeliverableOutcome::Confirmed),
         "{removed:?}"
     );
-    assert!(stored(&home, "task_artifact")
+    assert!(stored(&home, "096KQXCH8H9X1EX7")
         .deliverable_artifacts
         .iter()
         .all(|artifact| artifact.artifact_id != artifact_id));
@@ -190,11 +190,11 @@ async fn artifact_add_and_remove_report_hub_confirmation() {
 async fn link_add_and_remove_report_hub_confirmation() {
     let mut hub = support::start_with_deliverable_mode(DeliverableMode::Success).await;
     let (_directory, home) = support::temp_home();
-    seed_task(&home, "task_link", Vec::new(), Vec::new());
+    seed_task(&home, "NM1238ZKS0NX9PP9", Vec::new(), Vec::new());
     let (worker, shutdown) = start_worker(&mut hub, &home, true).await;
     let socket = home.worker_control_socket();
 
-    let added = command(&socket, &link_add("task_link"));
+    let added = command(&socket, &link_add("NM1238ZKS0NX9PP9"));
     assert_eq!(added.hub_confirmed, Some(true), "{added:?}");
     assert_eq!(
         added.deliverable_outcome,
@@ -202,19 +202,21 @@ async fn link_add_and_remove_report_hub_confirmation() {
         "{added:?}"
     );
     let link_id = added.link_id.expect("link id");
-    assert!(stored(&home, "task_link")
+    assert!(stored(&home, "NM1238ZKS0NX9PP9")
         .deliverable_links
         .iter()
         .any(|link| link.link_id == link_id && link.registered));
 
-    let removed = command(&socket, &link_remove("task_link", &link_id));
+    let removed = command(&socket, &link_remove("NM1238ZKS0NX9PP9", &link_id));
     assert_eq!(removed.hub_confirmed, Some(true), "{removed:?}");
     assert_eq!(
         removed.deliverable_outcome,
         Some(DeliverableOutcome::Confirmed),
         "{removed:?}"
     );
-    assert!(stored(&home, "task_link").deliverable_links.is_empty());
+    assert!(stored(&home, "NM1238ZKS0NX9PP9")
+        .deliverable_links
+        .is_empty());
 
     support::stop_worker(worker, shutdown).await;
 }
@@ -223,7 +225,7 @@ async fn link_add_and_remove_report_hub_confirmation() {
 async fn artifact_add_is_pending_while_disconnected() {
     let mut hub = support::start_with_deliverable_mode(DeliverableMode::Success).await;
     let (_directory, home) = support::temp_home();
-    seed_task(&home, "task_offline", Vec::new(), Vec::new());
+    seed_task(&home, "XKAW4Z9B0P8X28DE", Vec::new(), Vec::new());
     let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
     let socket = home.worker_control_socket();
     assert!(
@@ -232,7 +234,7 @@ async fn artifact_add_is_pending_while_disconnected() {
     );
     let source = source_file(&home, "offline.txt", b"offline artifact");
 
-    let reply = command(&socket, &artifact_add("task_offline", &source));
+    let reply = command(&socket, &artifact_add("XKAW4Z9B0P8X28DE", &source));
     assert_eq!(reply.hub_confirmed, Some(false), "{reply:?}");
     assert_eq!(
         reply.deliverable_outcome,
@@ -240,7 +242,7 @@ async fn artifact_add_is_pending_while_disconnected() {
         "{reply:?}"
     );
     let artifact_id = reply.artifact_id.expect("artifact id");
-    let record = stored(&home, "task_offline");
+    let record = stored(&home, "XKAW4Z9B0P8X28DE");
     let artifact = record
         .deliverable_artifacts
         .iter()
@@ -256,12 +258,12 @@ async fn artifact_add_is_pending_while_disconnected() {
 async fn artifact_add_is_pending_on_a_transient_failure() {
     let mut hub = support::start_with_deliverable_mode(DeliverableMode::Transient).await;
     let (_directory, home) = support::temp_home();
-    seed_task(&home, "task_transient", Vec::new(), Vec::new());
+    seed_task(&home, "B5457R41ES26E6GT", Vec::new(), Vec::new());
     let (worker, shutdown) = start_worker(&mut hub, &home, true).await;
     let socket = home.worker_control_socket();
     let source = source_file(&home, "transient.txt", b"transient artifact");
 
-    let reply = command(&socket, &artifact_add("task_transient", &source));
+    let reply = command(&socket, &artifact_add("B5457R41ES26E6GT", &source));
     assert_eq!(reply.hub_confirmed, Some(false), "{reply:?}");
     assert_eq!(
         reply.deliverable_outcome,
@@ -269,7 +271,7 @@ async fn artifact_add_is_pending_on_a_transient_failure() {
         "{reply:?}"
     );
     let artifact_id = reply.artifact_id.expect("artifact id");
-    let record = stored(&home, "task_transient");
+    let record = stored(&home, "B5457R41ES26E6GT");
     assert!(record
         .deliverable_artifacts
         .iter()
@@ -282,19 +284,19 @@ async fn artifact_add_is_pending_on_a_transient_failure() {
 async fn artifact_add_is_rejected_on_a_permanent_failure() {
     let mut hub = support::start_with_deliverable_mode(DeliverableMode::Reject).await;
     let (_directory, home) = support::temp_home();
-    seed_task(&home, "task_reject", Vec::new(), Vec::new());
+    seed_task(&home, "1801B4FZ6N28EER5", Vec::new(), Vec::new());
     let (worker, shutdown) = start_worker(&mut hub, &home, true).await;
     let socket = home.worker_control_socket();
     let source = source_file(&home, "reject.txt", b"rejected artifact");
 
-    let reply = command(&socket, &artifact_add("task_reject", &source));
+    let reply = command(&socket, &artifact_add("1801B4FZ6N28EER5", &source));
     assert_eq!(reply.hub_confirmed, Some(false), "{reply:?}");
     assert_eq!(
         reply.deliverable_outcome,
         Some(DeliverableOutcome::Rejected),
         "{reply:?}"
     );
-    let record = stored(&home, "task_reject");
+    let record = stored(&home, "1801B4FZ6N28EER5");
     assert!(
         record.deliverable_artifacts.is_empty(),
         "a permanent rejection discards the local intent: {record:?}"
@@ -311,24 +313,24 @@ async fn artifact_remove_is_pending_on_a_transient_failure_and_rejected_on_a_per
     ] {
         let mut hub = support::start_with_deliverable_mode(mode).await;
         let (_directory, home) = support::temp_home();
-        let dir = task_dir(&home, "task_remove");
+        let dir = task_dir(&home, "X75VGDWYHSC11X35");
         seed_task(
             &home,
-            "task_remove",
+            "X75VGDWYHSC11X35",
             vec![confirmed_artifact(&dir, "art_remove")],
             Vec::new(),
         );
         let (worker, shutdown) = start_worker(&mut hub, &home, true).await;
         let socket = home.worker_control_socket();
 
-        let reply = command(&socket, &artifact_remove("task_remove", "art_remove"));
+        let reply = command(&socket, &artifact_remove("X75VGDWYHSC11X35", "art_remove"));
         assert_eq!(
             reply.deliverable_outcome,
             Some(expected),
             "mode {mode:?}: {reply:?}"
         );
         assert_eq!(reply.hub_confirmed, Some(false), "mode {mode:?}: {reply:?}");
-        let record = stored(&home, "task_remove");
+        let record = stored(&home, "X75VGDWYHSC11X35");
         match expected {
             DeliverableOutcome::Pending => {
                 assert!(
@@ -361,21 +363,21 @@ async fn link_remove_is_pending_on_a_transient_failure_and_rejected_on_a_permane
         let (_directory, home) = support::temp_home();
         seed_task(
             &home,
-            "task_link_remove",
+            "BBMAYKC8NVVC7E71",
             Vec::new(),
             vec![registered_link("lnk_remove")],
         );
         let (worker, shutdown) = start_worker(&mut hub, &home, true).await;
         let socket = home.worker_control_socket();
 
-        let reply = command(&socket, &link_remove("task_link_remove", "lnk_remove"));
+        let reply = command(&socket, &link_remove("BBMAYKC8NVVC7E71", "lnk_remove"));
         assert_eq!(
             reply.deliverable_outcome,
             Some(expected),
             "mode {mode:?}: {reply:?}"
         );
         assert_eq!(reply.hub_confirmed, Some(false), "mode {mode:?}: {reply:?}");
-        let record = stored(&home, "task_link_remove");
+        let record = stored(&home, "BBMAYKC8NVVC7E71");
         match expected {
             DeliverableOutcome::Pending => assert!(record
                 .deliverable_links
@@ -393,27 +395,24 @@ async fn link_remove_is_pending_on_a_transient_failure_and_rejected_on_a_permane
 async fn artifact_remove_is_pending_while_disconnected() {
     let mut hub = support::start_with_deliverable_mode(DeliverableMode::Success).await;
     let (_directory, home) = support::temp_home();
-    let dir = task_dir(&home, "task_offline_remove");
+    let dir = task_dir(&home, "94N8EW0E2KQCCCY5");
     seed_task(
         &home,
-        "task_offline_remove",
+        "94N8EW0E2KQCCCY5",
         vec![confirmed_artifact(&dir, "art_offline")],
         Vec::new(),
     );
     let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
     let socket = home.worker_control_socket();
 
-    let reply = command(
-        &socket,
-        &artifact_remove("task_offline_remove", "art_offline"),
-    );
+    let reply = command(&socket, &artifact_remove("94N8EW0E2KQCCCY5", "art_offline"));
     assert_eq!(reply.hub_confirmed, Some(false), "{reply:?}");
     assert_eq!(
         reply.deliverable_outcome,
         Some(DeliverableOutcome::Pending),
         "{reply:?}"
     );
-    assert!(stored(&home, "task_offline_remove")
+    assert!(stored(&home, "94N8EW0E2KQCCCY5")
         .deliverable_artifacts
         .iter()
         .any(|artifact| artifact.artifact_id == "art_offline" && artifact.remove_pending));
@@ -425,18 +424,18 @@ async fn artifact_remove_is_pending_while_disconnected() {
 async fn link_add_is_rejected_on_a_permanent_failure() {
     let mut hub = support::start_with_deliverable_mode(DeliverableMode::Reject).await;
     let (_directory, home) = support::temp_home();
-    seed_task(&home, "task_link_reject", Vec::new(), Vec::new());
+    seed_task(&home, "BJYYXRJTCPTQ9GSP", Vec::new(), Vec::new());
     let (worker, shutdown) = start_worker(&mut hub, &home, true).await;
     let socket = home.worker_control_socket();
 
-    let reply = command(&socket, &link_add("task_link_reject"));
+    let reply = command(&socket, &link_add("BJYYXRJTCPTQ9GSP"));
     assert_eq!(reply.hub_confirmed, Some(false), "{reply:?}");
     assert_eq!(
         reply.deliverable_outcome,
         Some(DeliverableOutcome::Rejected),
         "{reply:?}"
     );
-    assert!(stored(&home, "task_link_reject")
+    assert!(stored(&home, "BJYYXRJTCPTQ9GSP")
         .deliverable_links
         .is_empty());
 

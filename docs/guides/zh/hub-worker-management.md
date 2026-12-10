@@ -129,7 +129,7 @@ prompts/
 │   ├── general.md       # space:general
 │   └── homelab.md       # space:homelab
 └── workers/
-    └── wkr_….md         # worker:wkr_…
+    └── ABCDEFGHJKMNPQRT.md         # worker:ABCDEFGHJKMNPQRT
 ```
 
 用 `update` 发布每个文件（不存在时创建 Prompt，存在时替换），然后读取或删除它：

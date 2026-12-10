@@ -98,7 +98,7 @@ mod tests {
         let tasks = worker.join("tasks");
         protocol::ensure_private_dir(&tasks).expect("tasks dir");
         let store = Arc::new(TaskStore::open(tasks.clone()).expect("store"));
-        let task_id = TaskId::new("task_offload");
+        let task_id = TaskId::new("5WQAN3BEB7S2YDP2");
         // The record's `taskDir` must be the canonical `worker/tasks/<taskId>` directory; the store
         // rejects a path outside that root.
         let dir = tasks.join(task_id.as_str());

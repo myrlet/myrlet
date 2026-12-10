@@ -400,7 +400,7 @@ mod tests {
     #[test]
     fn poisoning_the_connection_lock_does_not_disable_disconnect() {
         let (_home, state) = state();
-        let worker_id = WorkerId::new("wkr_000000000000");
+        let worker_id = WorkerId::new("0000000000000000");
         let (tx, _rx) = mpsc::channel::<Outbound>(CONNECTION_QUEUE);
         state.install_connection(
             worker_id.clone(),
@@ -428,7 +428,7 @@ mod tests {
     #[test]
     fn a_send_to_a_live_connection_keeps_it_online() {
         let (_home, state) = state();
-        let worker_id = WorkerId::new("wkr_000000000000");
+        let worker_id = WorkerId::new("0000000000000000");
         let (tx, mut rx) = mpsc::channel::<Outbound>(CONNECTION_QUEUE);
         state.install_connection(
             worker_id.clone(),
@@ -449,7 +449,7 @@ mod tests {
     #[tokio::test]
     async fn a_full_outbound_queue_forces_the_connection_to_reconnect() {
         let (_home, state) = state();
-        let worker_id = WorkerId::new("wkr_000000000000");
+        let worker_id = WorkerId::new("0000000000000000");
         let (tx, mut rx) = mpsc::channel::<Outbound>(1);
         state.install_connection(
             worker_id.clone(),

@@ -147,7 +147,7 @@ mod tests {
     ) -> TaskContext {
         let snapshot = ClaimContextSnapshot {
             space_id: SpaceId::new("myrlet"),
-            worker_id: WorkerId::new("wkr_0123456789AB"),
+            worker_id: WorkerId::new("0123456789AB0000"),
             hub_prompt: hub.map(str::to_string),
             space_prompt: space.map(str::to_string),
             worker_prompt: worker.map(str::to_string),
@@ -192,7 +192,7 @@ mod tests {
         assert!(rendered.contains("SPACE-MARKER\n"));
         assert!(rendered.contains("WORKER-MARKER\n\n# Task"));
         assert!(rendered.contains("TASK-MARKER: review the change"));
-        assert!(rendered.contains("- Worker: `wkr_0123456789AB`"));
+        assert!(rendered.contains("- Worker: `0123456789AB0000`"));
         assert!(
             rendered.contains("````json"),
             "the fence outgrows inner backticks"
@@ -209,7 +209,7 @@ mod tests {
         let rendered = context(None, None, None).to_markdown();
         assert!(rendered.contains("_No Hub Prompt is set for hub._"));
         assert!(rendered.contains("_No Space Prompt is set for space:myrlet._"));
-        assert!(rendered.contains("_No Worker Prompt is set for worker:wkr_0123456789AB._"));
+        assert!(rendered.contains("_No Worker Prompt is set for worker:0123456789AB0000._"));
         assert!(rendered.contains("Progress file: /home/w/tasks/task_1/progress.json"));
         assert!(rendered.contains("Result file: /home/w/tasks/task_1/result.md"));
         for hidden in [
@@ -304,7 +304,7 @@ mod tests {
             "clientRef": "CLIENT-REF-MARKER",
             "routing": {
                 "requiredCapabilities": ["CAP-MARKER"],
-                "preferredWorkerId": "wkr_PREFERREDMARKER",
+                "preferredWorkerId": "PREFERREDMARKER0",
                 "preferredRole": "ROLE-MARKER",
                 "preferredExecutorKind": "codex",
             },
@@ -317,7 +317,7 @@ mod tests {
         for marker in [
             "CLIENT-REF-MARKER",
             "CAP-MARKER",
-            "wkr_PREFERREDMARKER",
+            "PREFERREDMARKER0",
             "ROLE-MARKER",
             "MODEL-MARKER",
         ] {
@@ -333,7 +333,7 @@ mod tests {
         );
         assert_eq!(
             definition["routing"]["preferredWorkerId"],
-            "wkr_PREFERREDMARKER"
+            "PREFERREDMARKER0"
         );
         assert_eq!(definition["routing"]["preferredRole"], "ROLE-MARKER");
         assert_eq!(definition["routing"]["preferredExecutorKind"], "codex");

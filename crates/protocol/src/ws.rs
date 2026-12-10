@@ -181,7 +181,7 @@ mod tests {
             v: crate::WORKER_PROTOCOL_VERSION.to_string(),
             kind,
             message_id: "msg_1".into(),
-            worker_id: WorkerId::new("wkr_000000000000"),
+            worker_id: WorkerId::new("0000000000000000"),
             slot_id: None,
             sent_at_ms: 1_764_070_000_000,
             reply_to: None,
@@ -210,7 +210,7 @@ mod tests {
     fn welcome_carries_hub_worker_connection_and_timings() {
         let welcome = HubWelcomePayload {
             hub_id: "hub_1".into(),
-            worker_id: WorkerId::new("wkr_000000000000"),
+            worker_id: WorkerId::new("0000000000000000"),
             connection_id: "conn_1".into(),
             heartbeat_interval_ms: 5_000,
             lease_ttl_ms: 15_000,

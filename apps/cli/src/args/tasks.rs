@@ -292,12 +292,12 @@ fn parse_capabilities(values: Vec<String>) -> Result<Vec<String>, CliError> {
     Ok(values)
 }
 
-/// Validate a preferred Worker ID as a canonical `wkr_` identity.
+/// Validate a preferred Worker ID as a canonical identity.
 fn parse_worker_id(raw: &str) -> Result<WorkerId, CliError> {
     let worker_id = WorkerId::new(raw);
     if !worker_id.is_canonical() {
         return Err(usage(format!(
-            "--preferred-worker-id must be a canonical wkr_ identity, got {raw:?}"
+            "--preferred-worker-id must be a canonical Worker ID, got {raw:?}"
         )));
     }
     Ok(worker_id)

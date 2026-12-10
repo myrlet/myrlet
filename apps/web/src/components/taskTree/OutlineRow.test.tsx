@@ -15,7 +15,7 @@ import { OutlineRow } from "./OutlineRow";
 
 afterEach(cleanup);
 
-const WORKER_ID = "wkr_aaaaaaaaaaaa";
+const WORKER_ID = "P6T3774FDT74RT75";
 
 function snapshotRow(overrides: Partial<SnapshotTaskSummary> = {}): TreeRow {
   const task = makeSnapshot("task-progress", overrides);

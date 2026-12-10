@@ -333,7 +333,7 @@ impl TaskCursor {
         let (created, id) = raw.split_once(':')?;
         let created_at_ms = created.parse::<i64>().ok()?;
         let id = TaskId::new(id);
-        if !id.is_valid_segment() {
+        if !id.is_canonical() {
             return None;
         }
         Some(Self { created_at_ms, id })
@@ -445,7 +445,7 @@ mod tests {
     fn pair_and_rotate_responses_use_the_canonical_credentials_wire_shape() {
         let credentials = WorkerCredentials {
             hub_id: "hub_abcd".into(),
-            worker_id: WorkerId::new("wkr_000000000000"),
+            worker_id: WorkerId::new("0000000000000000"),
             credential: "bearer-plaintext".into(),
         };
         let wire = serde_json::to_value(&credentials).unwrap();
@@ -453,7 +453,7 @@ mod tests {
             wire,
             serde_json::json!({
                 "hubId": "hub_abcd",
-                "workerId": "wkr_000000000000",
+                "workerId": "0000000000000000",
                 "credential": "bearer-plaintext",
             })
         );
@@ -490,11 +490,14 @@ mod tests {
     #[test]
     fn update_request_accepts_pending_fields_and_rejects_unknown_ones() {
         let request: PendingTaskUpdate =
-            serde_json::from_str(r#"{"dependencies":["task_a"]}"#).unwrap();
-        assert_eq!(request.dependencies, Some(vec![TaskId::new("task_a")]));
+            serde_json::from_str(r#"{"dependencies":["ABCDEFGHJKMNPQRT"]}"#).unwrap();
+        assert_eq!(
+            request.dependencies,
+            Some(vec![TaskId::new("ABCDEFGHJKMNPQRT")])
+        );
         assert!(request.routing.is_none());
         assert!(serde_json::from_str::<PendingTaskUpdate>(
-            r#"{"unknownField":3,"dependencies":["task_a"]}"#
+            r#"{"unknownField":3,"dependencies":["ABCDEFGHJKMNPQRT"]}"#
         )
         .is_err());
         assert!(serde_json::from_str::<PendingTaskUpdate>(r#"{"clientRef":"no"}"#).is_err());

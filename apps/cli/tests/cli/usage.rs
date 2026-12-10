@@ -53,14 +53,14 @@ async fn json_flag_anywhere_and_usage_errors() {
     assert_eq!(before["eventCursor"], 41);
     let (after, _) = ok(&["list", "tasks", "--json"], &url).await;
     let after: Value = serde_json::from_str(&after).unwrap();
-    assert_eq!(after["tasks"][0]["id"], "task_01");
+    assert_eq!(after["tasks"][0]["id"], "R1DX502S605EFK24");
     // The global flag is also accepted between the command and its target.
     let (middle, _) = ok(&["list", "--json", "tasks"], &url).await;
     let middle: Value = serde_json::from_str(&middle).unwrap();
-    assert_eq!(middle["tasks"][0]["id"], "task_01");
+    assert_eq!(middle["tasks"][0]["id"], "R1DX502S605EFK24");
 
     // Execution-local commands need only `MYRLET_HOME`.
-    let (code, _, err) = run(&["done", "task_01"], Some(url.as_str()), None).await;
+    let (code, _, err) = run(&["done", "R1DX502S605EFK24"], Some(url.as_str()), None).await;
     assert_eq!(code, ExitCode::from(2u8));
     assert!(err.contains("MYRLET_HOME"), "{err}");
 
@@ -83,7 +83,7 @@ async fn json_flag_anywhere_and_usage_errors() {
 async fn nested_and_hyphenated_commands_are_usage_errors() {
     for args in [
         vec!["tasks", "list"],
-        vec!["workers", "revoke", "wkr_000000000000"],
+        vec!["workers", "revoke", "0000000000000000"],
         vec!["spaces", "list"],
         vec!["prompts", "list"],
         vec!["skills", "list"],
@@ -92,11 +92,11 @@ async fn nested_and_hyphenated_commands_are_usage_errors() {
         vec!["policy", "show"],
         vec!["events", "watch"],
         vec!["auth", "login"],
-        vec!["deliverable", "artifact", "add", "task_01", "x"],
-        vec!["context", "show", "task_01"],
-        vec!["context", "prompts", "read", "task_01"],
-        vec!["progress", "sync", "task_01"],
-        vec!["result", "check", "task_01"],
+        vec!["deliverable", "artifact", "add", "R1DX502S605EFK24", "x"],
+        vec!["context", "show", "R1DX502S605EFK24"],
+        vec!["context", "prompts", "read", "R1DX502S605EFK24"],
+        vec!["progress", "sync", "R1DX502S605EFK24"],
+        vec!["result", "check", "R1DX502S605EFK24"],
         vec!["set-prompt"],
     ] {
         let (code, out, err) = run(&args, None, Some("admin-token")).await;
@@ -126,7 +126,7 @@ async fn unknown_commands_and_flags_suggest_the_closest_name() {
     // `--local` on a command that is not Hub-local Root is a usage error.
     for args in [
         vec!["list", "tasks", "--local"],
-        vec!["show", "task_01", "--local"],
+        vec!["show", "R1DX502S605EFK24", "--local"],
         vec!["submit", "--title", "T", "--prompt", "P", "--local"],
     ] {
         let (code, _, err) = ok_err(&args, &url).await;
@@ -143,15 +143,15 @@ async fn locator_and_command_target_errors_are_usage_errors() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     for (args, needle) in [
-        (vec!["show", "worker:foo"], "wkr_"),
+        (vec!["show", "worker:foo"], "Crockford Base32"),
         (vec!["show", "space:"], "Space ID"),
         (vec!["show", "prompt:bogus"], "Prompt ID"),
         (vec!["create", "prompt:hub"], "update prompt:<scope>"),
-        (vec!["delete", "task_01"], "does not accept"),
-        (vec!["approve", "task_01"], "does not accept"),
+        (vec!["delete", "R1DX502S605EFK24"], "does not accept"),
+        (vec!["approve", "R1DX502S605EFK24"], "does not accept"),
         (vec!["show", "capability:docker"], "does not accept"),
         (vec!["update", "capability:docker"], "does not accept"),
-        (vec!["deny", "worker:wkr_000000000000"], "does not accept"),
+        (vec!["deny", "worker:0000000000000000"], "does not accept"),
         (vec!["create", "webtoken"], "requires --local"),
         (vec!["create", "password"], "requires --local"),
         (vec!["rotate", "password"], "requires --local"),
@@ -188,7 +188,6 @@ async fn route_identifiers_are_validated_with_the_right_kind_of_error() {
     // Non-canonical Worker IDs fail as a usage error before any network call.
     let (code, _, err) = ok_err(&["show", "worker:foo"], &url).await;
     assert_eq!(code, ExitCode::from(2u8), "{err}");
-    assert!(err.contains("wkr_"), "{err}");
     assert!(err.contains("Crockford Base32"), "{err}");
 
     assert!(hub.all().is_empty(), "validation never reaches the Hub");
@@ -215,13 +214,13 @@ async fn global_flags_parse_only_in_flag_position() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
 
-    let (out, _) = ok(&["cancel", "task_01", "--reason", "--help"], &url).await;
-    assert!(out.starts_with("Task: task_01"), "{out}");
+    let (out, _) = ok(&["cancel", "R1DX502S605EFK24", "--reason", "--help"], &url).await;
+    assert!(out.starts_with("Task: R1DX502S605EFK24"), "{out}");
     assert!(!out.contains("USAGE"), "{out}");
     assert_eq!(hub.all().pop().unwrap().body["reason"], "--help");
 
-    let (out, _) = ok(&["cancel", "task_01", "--reason", "--json"], &url).await;
-    assert!(out.starts_with("Task: task_01"), "{out}");
+    let (out, _) = ok(&["cancel", "R1DX502S605EFK24", "--reason", "--json"], &url).await;
+    assert!(out.starts_with("Task: R1DX502S605EFK24"), "{out}");
     assert!(serde_json::from_str::<Value>(&out).is_err(), "{out}");
     assert_eq!(hub.all().pop().unwrap().body["reason"], "--json");
 
@@ -234,7 +233,7 @@ async fn global_flags_parse_only_in_flag_position() {
     for (args, needle) in [
         (vec!["show", "--help"], "myrlet show"),
         (vec!["list", "tasks", "--help"], "myrlet list tasks"),
-        (vec!["show", "task_01", "--help"], "myrlet show"),
+        (vec!["show", "R1DX502S605EFK24", "--help"], "myrlet show"),
     ] {
         let (out, _) = ok(&args, &url).await;
         assert!(out.contains(needle), "{args:?}: {out}");

@@ -22,7 +22,7 @@ fn task_store_registration_is_idempotent_durable_and_write_through() {
     let store = TaskStore::open(crate::support::tasks_dir(temp.path())).unwrap();
     let first = record(
         temp.path().join("worker/tasks").as_path(),
-        "task_01",
+        "R1DX502S605EFK24",
         "slot-1",
     );
 
@@ -31,11 +31,11 @@ fn task_store_registration_is_idempotent_durable_and_write_through() {
         !store.register_if_absent(first.clone()).unwrap(),
         "a replayed claim must not re-register"
     );
-    assert!(store.get(&TaskId::new("task_01")).is_some());
-    assert!(store.get(&TaskId::new("task_missing")).is_none());
+    assert!(store.get(&TaskId::new("R1DX502S605EFK24")).is_some());
+    assert!(store.get(&TaskId::new("JP3NNY6X99SFGSGR")).is_none());
 
     store
-        .update(&TaskId::new("task_01"), |record| {
+        .update(&TaskId::new("R1DX502S605EFK24"), |record| {
             record.mark_finish_pending();
             record.executor_kind = ExecutorKind::Claude;
         })
@@ -49,7 +49,7 @@ fn task_store_registration_is_idempotent_durable_and_write_through() {
     assert_eq!(loaded[0].executor_kind, ExecutorKind::Claude);
 
     // The record lives at `worker/tasks/<taskId>/task.json`, mode `0600`.
-    let path = temp.path().join("worker/tasks/task_01/task.json");
+    let path = temp.path().join("worker/tasks/R1DX502S605EFK24/task.json");
     assert!(path.exists(), "the record sits in the per-Task directory");
     #[cfg(unix)]
     {
@@ -71,20 +71,20 @@ fn a_failed_disk_write_leaves_the_in_memory_record_unchanged() {
     let root = temp.path().join("worker/tasks").to_path_buf();
     let store = TaskStore::open(crate::support::tasks_dir(temp.path())).unwrap();
     store
-        .register_if_absent(record(&root, "task_01", "slot-1"))
+        .register_if_absent(record(&root, "R1DX502S605EFK24", "slot-1"))
         .unwrap();
-    let record_path = root.join("task_01/task.json");
+    let record_path = root.join("R1DX502S605EFK24/task.json");
     let before = std::fs::read(&record_path).unwrap();
 
     // A non-empty directory at the destination makes the atomic `rename` fail for real.
     std::fs::remove_file(&record_path).unwrap();
     std::fs::create_dir(&record_path).unwrap();
-    let result = store.update(&TaskId::new("task_01"), |record| {
+    let result = store.update(&TaskId::new("R1DX502S605EFK24"), |record| {
         record.mark_finish_pending();
         record.progress_acked_sha256 = Some("deadbeef".to_owned());
     });
     assert!(result.is_err(), "a failed write is reported, not ignored");
-    let unchanged = store.get(&TaskId::new("task_01")).unwrap();
+    let unchanged = store.get(&TaskId::new("R1DX502S605EFK24")).unwrap();
     assert!(
         !unchanged.finish_pending(),
         "memory never claims state that was not durably written"
@@ -95,14 +95,14 @@ fn a_failed_disk_write_leaves_the_in_memory_record_unchanged() {
     std::fs::remove_dir(&record_path).unwrap();
     protocol::write_private_file_atomic(&record_path, &before).unwrap();
     store
-        .update(&TaskId::new("task_01"), |record| {
+        .update(&TaskId::new("R1DX502S605EFK24"), |record| {
             record.progress_acked_sha256 = Some("cafebabe".to_owned())
         })
         .unwrap()
         .expect("registered Task");
     assert_eq!(
         store
-            .get(&TaskId::new("task_01"))
+            .get(&TaskId::new("R1DX502S605EFK24"))
             .unwrap()
             .progress_acked_sha256
             .as_deref(),
@@ -116,9 +116,9 @@ fn a_no_op_update_does_not_rewrite_task_json() {
     let root = temp.path().join("worker/tasks").to_path_buf();
     let store = TaskStore::open(crate::support::tasks_dir(temp.path())).unwrap();
     store
-        .register_if_absent(record(&root, "task_01", "slot-1"))
+        .register_if_absent(record(&root, "R1DX502S605EFK24", "slot-1"))
         .unwrap();
-    let record_path = root.join("task_01/task.json");
+    let record_path = root.join("R1DX502S605EFK24/task.json");
     let before = std::fs::read(&record_path).unwrap();
     // An atomic write replaces the file, so even a rewrite with identical bytes gets a new
     // inode on Unix. It is the strongest cheap signal that no write happened at all.
@@ -129,7 +129,7 @@ fn a_no_op_update_does_not_rewrite_task_json() {
     };
 
     let unchanged = store
-        .update(&TaskId::new("task_01"), |_record| {})
+        .update(&TaskId::new("R1DX502S605EFK24"), |_record| {})
         .unwrap()
         .expect("registered Task");
     assert!(!unchanged.finish_pending());
@@ -152,7 +152,7 @@ fn a_slot_stays_occupied_until_finish_is_acked_or_the_group_is_gone() {
     store
         .register_if_absent(record(
             temp.path().join("worker/tasks").as_path(),
-            "task_01",
+            "R1DX502S605EFK24",
             "slot-1",
         ))
         .unwrap();
@@ -160,7 +160,7 @@ fn a_slot_stays_occupied_until_finish_is_acked_or_the_group_is_gone() {
 
     // A local observation that the group is gone frees the Slot before any Finish ack.
     store
-        .update(&TaskId::new("task_01"), |record| {
+        .update(&TaskId::new("R1DX502S605EFK24"), |record| {
             record.group_observed_gone = true
         })
         .unwrap();
@@ -171,14 +171,16 @@ fn a_slot_stays_occupied_until_finish_is_acked_or_the_group_is_gone() {
 
     // An unacknowledged Finish alone does not free it.
     store
-        .update(&TaskId::new("task_01"), |record| {
+        .update(&TaskId::new("R1DX502S605EFK24"), |record| {
             record.group_observed_gone = false;
             record.mark_finish_pending();
         })
         .unwrap();
     assert_eq!(store.occupied_slots(), vec![SlotId::new("slot-1")]);
     store
-        .update(&TaskId::new("task_01"), |record| record.mark_finish_acked())
+        .update(&TaskId::new("R1DX502S605EFK24"), |record| {
+            record.mark_finish_acked()
+        })
         .unwrap();
     assert!(
         store.occupied_slots().is_empty(),

@@ -109,7 +109,7 @@ async fn expired_and_consumed_pairing_codes_are_pruned() {
     let later = T0 + 10 * 24 * 60 * 60 * 1_000;
     // A code issued just before the sweep is still live and must survive it. Its suggested
     // Worker ID lets the redemption's returned identity be checked exactly.
-    let live_worker = WorkerId::new("wkr_222222222222");
+    let live_worker = WorkerId::new("2222222222220000");
     let live = store
         .create_enrollment_code(Some(600), Some(live_worker.clone()), later)
         .await
