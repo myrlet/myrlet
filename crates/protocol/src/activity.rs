@@ -89,40 +89,19 @@ pub enum ActivityKind {
     Unknown,
 }
 
-impl ActivityKind {
-    /// Kind name as serialized on the wire (also used by the stored projection).
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ActivityKind::Lifecycle => "lifecycle",
-            ActivityKind::Message => "message",
-            ActivityKind::Reasoning => "reasoning",
-            ActivityKind::Command => "command",
-            ActivityKind::FileRead => "fileRead",
-            ActivityKind::FileChange => "fileChange",
-            ActivityKind::ToolCall => "toolCall",
-            ActivityKind::BackgroundTask => "backgroundTask",
-            ActivityKind::Notification => "notification",
-            ActivityKind::Error => "error",
-            ActivityKind::Unknown => "unknown",
-        }
-    }
-
-    /// Parse a kind name, refusing anything outside the closed vocabulary.
-    pub fn parse(raw: &str) -> Option<Self> {
-        Some(match raw {
-            "lifecycle" => ActivityKind::Lifecycle,
-            "message" => ActivityKind::Message,
-            "reasoning" => ActivityKind::Reasoning,
-            "command" => ActivityKind::Command,
-            "fileRead" => ActivityKind::FileRead,
-            "fileChange" => ActivityKind::FileChange,
-            "toolCall" => ActivityKind::ToolCall,
-            "backgroundTask" => ActivityKind::BackgroundTask,
-            "notification" => ActivityKind::Notification,
-            "error" => ActivityKind::Error,
-            "unknown" => ActivityKind::Unknown,
-            _ => return None,
-        })
+wire_tokens! {
+    ActivityKind {
+        Lifecycle => "lifecycle",
+        Message => "message",
+        Reasoning => "reasoning",
+        Command => "command",
+        FileRead => "fileRead",
+        FileChange => "fileChange",
+        ToolCall => "toolCall",
+        BackgroundTask => "backgroundTask",
+        Notification => "notification",
+        Error => "error",
+        Unknown => "unknown",
     }
 }
 
@@ -534,24 +513,11 @@ pub enum RunEndOutcome {
     Interrupted,
 }
 
-impl RunEndOutcome {
-    /// The canonical stored form.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Completed => "completed",
-            Self::Failed => "failed",
-            Self::Interrupted => "interrupted",
-        }
-    }
-
-    /// Parse a stored value; unknown text is a corrupt row, never a default.
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "completed" => Some(Self::Completed),
-            "failed" => Some(Self::Failed),
-            "interrupted" => Some(Self::Interrupted),
-            _ => None,
-        }
+wire_tokens! {
+    RunEndOutcome {
+        Completed => "completed",
+        Failed => "failed",
+        Interrupted => "interrupted",
     }
 }
 

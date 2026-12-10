@@ -228,6 +228,8 @@ async fn method_not_allowed_advertises_the_exact_allow_per_registered_route() {
         ("PATCH", "/v1/tasks/drafts".to_string(), "POST"),
         ("DELETE", format!("/v1/tasks/{task_id}"), "GET, HEAD, POST"),
         ("POST", format!("/v1/tasks/{task_id}/tree"), "GET, HEAD"),
+        // Keep the empty ID segment: Axum matched the tree route, not the Task route.
+        ("POST", "/v1/tasks//tree".to_string(), "GET, HEAD"),
         ("GET", format!("/v1/tasks/{task_id}/trigger"), "POST"),
         ("GET", format!("/v1/tasks/{task_id}/cancel"), "POST"),
         ("GET", format!("/v1/tasks/{task_id}/finish"), "POST"),

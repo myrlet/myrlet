@@ -61,8 +61,6 @@ interface RequestOptions {
   readonly query?: QueryParams;
 }
 
-const NETWORK_ERROR_CODE = "NetworkError";
-
 /** Read `HubClient` — construct one per authenticated session. */
 export class HubClient {
   /** Normalized base URL (`""` = same-origin). */
@@ -132,27 +130,12 @@ export class HubClient {
   }
 
   private async downloadBlob(path: string, signal?: AbortSignal): Promise<Blob> {
-    let response: Response;
-    try {
-      response = await fetch(buildUrl(this.baseUrl, path), {
-        method: "GET",
-        headers: {
-          Accept: "application/octet-stream, application/json",
-        },
-        signal,
-        cache: "no-store",
-        ...credentialedRequest(),
-      });
-    } catch (error) {
-      if (isAbortError(error)) {
-        throw error;
-      }
-      throw new HubApiError(
-        0,
-        NETWORK_ERROR_CODE,
-        "The Hub could not be reached. Check the Hub URL and that the Hub is running.",
-      );
-    }
+    const response = await this.send(
+      "GET",
+      path,
+      { signal },
+      "application/octet-stream, application/json",
+    );
 
     if (!response.ok) {
       const text = await response.text().catch(() => "");
@@ -380,19 +363,18 @@ export class HubClient {
 
   /* ----------------------------- Internals ----------------------------- */
 
-  private async request<T>(
+  private async send(
     method: HttpMethod,
     path: string,
-    options: RequestOptions = {},
-  ): Promise<T> {
-    const headers: Record<string, string> = { Accept: "application/json" };
+    options: RequestOptions,
+    accept = "application/json",
+  ): Promise<Response> {
+    const headers: Record<string, string> = { Accept: accept };
     if (options.body !== undefined) {
       headers["Content-Type"] = "application/json";
     }
-
-    let response: Response;
     try {
-      response = await fetch(buildUrl(this.baseUrl, path, options.query), {
+      return await fetch(buildUrl(this.baseUrl, path, options.query), {
         method,
         headers,
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -401,16 +383,21 @@ export class HubClient {
         ...credentialedRequest(),
       });
     } catch (error) {
-      if (isAbortError(error)) {
-        throw error;
-      }
+      if (isAbortError(error)) throw error;
       throw new HubApiError(
         0,
-        NETWORK_ERROR_CODE,
+        "NetworkError",
         "The Hub could not be reached. Check the Hub URL and that the Hub is running.",
       );
     }
+  }
 
+  private async request<T>(
+    method: HttpMethod,
+    path: string,
+    options: RequestOptions = {},
+  ): Promise<T> {
+    const response = await this.send(method, path, options);
     if (response.status === 204) {
       return undefined as T;
     }

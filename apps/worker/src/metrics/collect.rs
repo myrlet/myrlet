@@ -61,7 +61,10 @@ impl MetricsCollector {
         let interval_ms = interval_ms.max(1);
         self.last_collect_at = Some(now);
 
-        let counters = read_counters(&self.root, self.scope);
+        // One membership read per collection: the process may migrate between collections,
+        // so every boundary source in this sample must agree on the same cgroup.
+        let membership = membership(&self.root);
+        let counters = read_counters(&self.root, self.scope, &membership);
         let (usage_cores, read_bytes_per_second, write_bytes_per_second) = match self.previous {
             Some(previous) => (
                 delta_rate(counters.cpu_ns, previous.cpu_ns, 1e-6, interval_ms),
@@ -83,7 +86,7 @@ impl MetricsCollector {
         // A reset is a new baseline, not a fabricated zero: the next interval can rate again.
         self.previous = Some(counters);
 
-        let (memory_used, memory_capacity) = read_memory(&self.root, self.scope);
+        let (memory_used, memory_capacity) = read_memory(&self.root, self.scope, &membership);
         let (disk_total, disk_available) = disk_capacity(&self.home);
 
         WorkerMetricSample {
@@ -93,7 +96,7 @@ impl MetricsCollector {
             scope: self.scope,
             cpu: CpuMetrics {
                 usage_cores,
-                capacity_cores: read_cpu_capacity(&self.root, self.scope),
+                capacity_cores: read_cpu_capacity(&self.root, &membership),
             },
             memory: MemoryMetrics {
                 used_bytes: memory_used,
@@ -212,11 +215,10 @@ fn is_virtual_machine(root: &Path) -> bool {
     .any(|marker| product.contains(marker))
 }
 
-fn read_counters(root: &Path, scope: MetricScope) -> Counters {
-    let membership = membership(root);
-    let io = read_cgroup_io(root, &membership);
+fn read_counters(root: &Path, scope: MetricScope, membership: &CgroupMembership) -> Counters {
+    let io = read_cgroup_io(root, membership);
     Counters {
-        cpu_ns: read_cgroup_cpu_ns(root, &membership).or_else(|| {
+        cpu_ns: read_cgroup_cpu_ns(root, membership).or_else(|| {
             // A bare host or VM reports its whole /proc/stat, which is the host boundary.
             if scope == MetricScope::Container {
                 None
@@ -258,8 +260,7 @@ fn parse_cpu_stat_usec(raw: &str) -> Option<u64> {
     })
 }
 
-fn read_cpu_capacity(root: &Path, _scope: MetricScope) -> Option<f64> {
-    let membership = membership(root);
+fn read_cpu_capacity(root: &Path, membership: &CgroupMembership) -> Option<f64> {
     if let Some(path) = membership.unified.as_deref() {
         if let Some(raw) = read_text(root, &format!("sys/fs/cgroup{path}/cpu.max")) {
             if let Some(cores) = parse_cpu_max(&raw) {
@@ -309,8 +310,11 @@ fn parse_v1_quota(quota: &str, period: &str) -> Option<f64> {
     (quota > 0.0 && period > 0.0).then_some(quota / period)
 }
 
-fn read_memory(root: &Path, scope: MetricScope) -> (Option<u64>, Option<u64>) {
-    let membership = membership(root);
+fn read_memory(
+    root: &Path,
+    scope: MetricScope,
+    membership: &CgroupMembership,
+) -> (Option<u64>, Option<u64>) {
     if let Some(path) = membership.unified.as_deref() {
         if let Some(current) = read_text(root, &format!("sys/fs/cgroup{path}/memory.current"))
             .and_then(|raw| raw.trim().parse().ok())
@@ -746,6 +750,27 @@ mod tests {
     }
 
     #[test]
+    fn a_migrated_cgroup_membership_is_reread_on_the_next_collection() {
+        let directory = fixture(&[
+            (".dockerenv", ""),
+            ("proc/self/cgroup", "0::/docker/old\n"),
+            ("sys/fs/cgroup/docker/old/memory.current", "1024\n"),
+            ("sys/fs/cgroup/docker/new/memory.current", "4096\n"),
+        ]);
+        let mut collector = MetricsCollector::new(directory.path(), directory.path());
+        assert_eq!(collector.collect(1, 1_000).memory.used_bytes, Some(1_024));
+
+        // The process moved cgroups; the next collection must follow the new membership
+        // instead of reusing the membership captured with the previous sample.
+        fs::write(
+            directory.path().join("proc/self/cgroup"),
+            "0::/docker/new\n",
+        )
+        .unwrap();
+        assert_eq!(collector.collect(2, 2_000).memory.used_bytes, Some(4_096));
+    }
+
+    #[test]
     fn io_stat_sums_devices_and_ignores_unknown_fields() {
         let parsed = parse_io_stat(
             "8:0 rbytes=10 wbytes=20 rios=1 wios=2 dbytes=0 dios=0\n\
@@ -781,7 +806,8 @@ mod tests {
         ]);
         let collector = MetricsCollector::new(directory.path(), directory.path());
         assert_eq!(collector.scope(), MetricScope::Host);
-        let (used, capacity) = read_memory(directory.path(), MetricScope::Host);
+        let membership = membership(directory.path());
+        let (used, capacity) = read_memory(directory.path(), MetricScope::Host, &membership);
         assert_eq!(used, Some(750 * 1024));
         assert_eq!(capacity, Some(1000 * 1024));
     }

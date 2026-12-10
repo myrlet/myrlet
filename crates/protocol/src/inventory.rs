@@ -30,26 +30,12 @@ pub enum ExecutorKind {
     Process,
 }
 
-impl ExecutorKind {
-    /// Canonical wire token.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Claude => "claude",
-            Self::Codex => "codex",
-            Self::Pi => "pi",
-            Self::Process => "process",
-        }
-    }
-
-    /// Parse the canonical wire token; anything else is refused.
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "claude" => Some(Self::Claude),
-            "codex" => Some(Self::Codex),
-            "pi" => Some(Self::Pi),
-            "process" => Some(Self::Process),
-            _ => None,
-        }
+wire_tokens! {
+    ExecutorKind {
+        Claude => "claude",
+        Codex => "codex",
+        Pi => "pi",
+        Process => "process",
     }
 }
 

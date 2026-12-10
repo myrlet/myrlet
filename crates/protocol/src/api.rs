@@ -289,24 +289,11 @@ pub enum TaskArchiveFilter {
     Only,
 }
 
-impl TaskArchiveFilter {
-    /// Canonical wire token.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Include => "include",
-            Self::Exclude => "exclude",
-            Self::Only => "only",
-        }
-    }
-
-    /// Parse one canonical wire token; `None` for any other value.
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "include" => Some(Self::Include),
-            "exclude" => Some(Self::Exclude),
-            "only" => Some(Self::Only),
-            _ => None,
-        }
+wire_tokens! {
+    TaskArchiveFilter {
+        Include => "include",
+        Exclude => "exclude",
+        Only => "only",
     }
 }
 

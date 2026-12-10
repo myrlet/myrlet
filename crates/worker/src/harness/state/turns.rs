@@ -42,8 +42,8 @@ impl Machine {
         if busy {
             return;
         }
-        if let Some(text) = self.take_held_front() {
-            self.begin_turn(Purpose::Next, text);
+        if let Some(text) = self.held.pop_front() {
+            self.begin_turn(Purpose::Prompt, text);
         } else if self.native_queued > 0 {
             self.arm(Timer::SettleRecheck, SETTLE_RECHECK);
         } else {
@@ -62,7 +62,7 @@ impl Machine {
             );
             return;
         }
-        self.push_held_back(text);
+        self.held.push_back(text);
         self.reply(
             call,
             ControlOutcome::Accepted,

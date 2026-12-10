@@ -76,12 +76,10 @@ impl RuntimeCore {
                 return;
             }
             let batch_was_full = batch.len() == MAX_REPORT_BATCH;
-            let request = WorkerMetricsReportRequest {
-                samples: batch.clone(),
-            };
+            let request = WorkerMetricsReportRequest { samples: batch };
             match self.reporter.post_metrics(&connection_id, &request).await {
                 Ok(receipt) => {
-                    if let Err(error) = spool.acknowledge(&batch) {
+                    if let Err(error) = spool.acknowledge(&request.samples) {
                         tracing::error!(%error, "acknowledged metric samples could not be removed");
                         return;
                     }
@@ -102,10 +100,10 @@ impl RuntimeCore {
                 Err(error) if is_permanent_batch_rejection(&error) => {
                     tracing::error!(
                         %error,
-                        samples = batch.len(),
+                        samples = request.samples.len(),
                         "the Hub permanently rejected a metric batch; dropping it"
                     );
-                    if let Err(error) = spool.reject(&batch) {
+                    if let Err(error) = spool.reject(&request.samples) {
                         tracing::error!(%error, "rejected metric samples could not be removed");
                         return;
                     }

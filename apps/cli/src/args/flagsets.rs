@@ -40,7 +40,9 @@ pub(super) const SUBMIT: &[FlagDef] = &[
     flag("--timeout-seconds"),
 ];
 
-pub(super) const RETRY: &[FlagDef] = &[flag("--idempotency-key")];
+pub(super) const IDEMPOTENCY_KEY: &[FlagDef] = &[flag("--idempotency-key")];
+
+pub(super) const CANCEL: &[FlagDef] = &[flag("--idempotency-key"), flag("--reason")];
 
 pub(super) const CREATE_TASK: &[FlagDef] = &[
     flag("--idempotency-key"),
@@ -49,8 +51,6 @@ pub(super) const CREATE_TASK: &[FlagDef] = &[
     flag("--space"),
     switch("--repeat"),
 ];
-
-pub(super) const TRIGGER: &[FlagDef] = &[flag("--idempotency-key")];
 
 pub(super) const IMPORT: &[FlagDef] = &[flag("--file"), flag("--idempotency-key")];
 
@@ -70,12 +70,6 @@ pub(super) const UPDATE_TASK: &[FlagDef] = &[
     flag("--preferred-executor-kind"),
     switch("--clear-preferred-executor-kind"),
 ];
-
-pub(super) const CANCEL: &[FlagDef] = &[flag("--idempotency-key"), flag("--reason")];
-
-pub(super) const FINISH: &[FlagDef] = &[flag("--idempotency-key")];
-
-pub(super) const TAKE: &[FlagDef] = &[flag("--idempotency-key")];
 
 pub(super) const DOWNLOAD: &[FlagDef] = &[flag("--output")];
 

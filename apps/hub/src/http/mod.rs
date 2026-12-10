@@ -4,10 +4,8 @@ use std::future::Future;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::http::{header, HeaderMap, HeaderValue, Uri};
-use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post, put};
-use axum::Router;
+use axum::http::HeaderMap;
+use axum::response::Response;
 use futures::StreamExt;
 use protocol::{WorkerId, CONNECTION_ID_HEADER};
 use serde::de::DeserializeOwned;
@@ -16,7 +14,6 @@ use crate::config::REQUEST_TIMEOUT_MS;
 use crate::error::{truncate_message, ApiError};
 use crate::state::HubState;
 
-pub mod allow;
 pub mod auth;
 pub mod capabilities;
 pub mod context;
@@ -26,6 +23,7 @@ pub mod events;
 pub mod ids;
 pub mod query;
 pub mod reports;
+mod routes;
 pub mod settings;
 pub mod spaces;
 pub mod stats;
@@ -37,161 +35,7 @@ pub mod workers;
 const MAX_IDEMPOTENCY_KEY_BYTES: usize = 200;
 const IDEMPOTENCY_KEY_HEADER: &str = "Idempotency-Key";
 
-/// Build the complete V1 Hub router from the shared state.
-pub fn build_router(state: HubState) -> Router {
-    Router::new()
-        .route("/health", get(workers::health))
-        .route("/v1/health", get(workers::health))
-        .route("/v1/pair", post(workers::pair_worker))
-        .route(
-            "/v1/auth/device-requests",
-            post(auth::create_device_request),
-        )
-        .route("/v1/auth/device-token", post(auth::device_token))
-        .route("/v1/auth/web/login", post(auth::web_login))
-        .route("/v1/auth/web/logout", post(auth::web_logout))
-        .route("/v1/admin/device-requests", get(auth::list_device_requests))
-        .route(
-            "/v1/admin/device-requests/:request_id/approve",
-            post(auth::approve_device_request),
-        )
-        .route(
-            "/v1/admin/device-requests/:request_id/deny",
-            post(auth::deny_device_request),
-        )
-        .route("/v1/admin/credentials", get(auth::list_credentials))
-        .route(
-            "/v1/admin/credentials/:credential_id",
-            delete(auth::revoke_credential),
-        )
-        .route("/v1/admin/web-token/rotate", post(auth::rotate_web_token))
-        .route("/v1/snapshot", get(events::snapshot))
-        .route("/v1/stats", get(stats::stats))
-        .route("/v1/events", get(events::events))
-        .route("/v1/tasks", get(tasks::list_tasks).post(tasks::create_task))
-        .route("/v1/tasks/drafts", post(tasks::create_draft))
-        .route(
-            "/v1/tasks/:id",
-            get(tasks::get_task).post(tasks::update_task),
-        )
-        .route("/v1/tasks/:id/tree", get(tasks::get_task_tree))
-        .route("/v1/tasks/:id/trigger", post(tasks::trigger_task))
-        .route("/v1/tasks/:id/cancel", post(tasks::cancel_task))
-        .route("/v1/tasks/:id/finish", post(tasks::finish_task))
-        .route("/v1/tasks/:id/owner", post(tasks::take_ownership))
-        .route("/v1/tasks/:id/control", post(control::task_control))
-        .route("/v1/tasks/:id/eligibility", get(tasks::task_eligibility))
-        .route("/v1/tasks/:id/activity", get(tasks::task_activity))
-        .route("/v1/tasks/:id/archive", get(downloads::task_archive))
-        .route(
-            "/v1/tasks/:id/deliverable/artifacts/:artifact_id",
-            get(downloads::task_artifact),
-        )
-        .route("/v1/task-bundles/import", post(tasks::import_bundle))
-        .route(
-            "/v1/capabilities",
-            get(capabilities::list_capabilities).post(capabilities::add_capability),
-        )
-        .route(
-            "/v1/capabilities/:name",
-            delete(capabilities::remove_capability),
-        )
-        .route("/v1/prompts", get(context::list_prompts))
-        .route(
-            "/v1/prompts/:id",
-            get(context::get_prompt)
-                .put(context::put_prompt)
-                .delete(context::delete_prompt),
-        )
-        .route(
-            "/v1/spaces",
-            get(spaces::list_spaces).post(spaces::create_space),
-        )
-        .route(
-            "/v1/spaces/:id",
-            get(spaces::get_space)
-                .patch(spaces::update_space)
-                .delete(spaces::remove_space),
-        )
-        .route(
-            "/v1/enrollment-codes",
-            post(workers::create_enrollment_code),
-        )
-        .route("/v1/workers", get(workers::list_workers))
-        .route("/v1/workers/connect", get(crate::ws::connect_worker))
-        .route("/v1/workers/claim", post(workers::claim_task))
-        .route("/v1/worker/metrics", post(workers::report_metrics))
-        .route(
-            "/v1/workers/:id/metrics/history",
-            get(workers::worker_metrics_history),
-        )
-        .route(
-            "/v1/workers/:id",
-            get(workers::get_worker).patch(workers::update_worker),
-        )
-        .route("/v1/workers/:id/rotate", post(workers::rotate_worker))
-        .route("/v1/workers/:id/revoke", post(workers::revoke_worker))
-        .route("/v1/workers/:id/approve", post(workers::approve_worker))
-        .route(
-            "/v1/settings/security-trust",
-            get(settings::read_settings).patch(settings::update_settings),
-        )
-        .route(
-            "/v1/worker/tasks/:task_id/progress",
-            post(reports::report_progress),
-        )
-        .route(
-            "/v1/worker/tasks/:task_id/finish",
-            post(reports::report_finish),
-        )
-        .route(
-            "/v1/worker/tasks/:task_id/result",
-            get(reports::read_result).post(reports::report_result),
-        )
-        .route(
-            "/v1/worker/tasks/:task_id/activity",
-            post(reports::report_activity),
-        )
-        .route(
-            "/v1/worker/tasks/:task_id/archive/chunks",
-            post(reports::report_archive_chunk),
-        )
-        .route(
-            "/v1/worker/tasks/:task_id/archive/finalize",
-            post(reports::report_archive_finalize),
-        )
-        .route(
-            "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id",
-            put(reports::register_artifact).delete(reports::delete_artifact),
-        )
-        .route(
-            "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id/chunks",
-            post(reports::report_artifact_chunk),
-        )
-        .route(
-            "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id/finalize",
-            post(reports::finalize_artifact),
-        )
-        .route(
-            "/v1/worker/tasks/:task_id/deliverable/links/:link_id",
-            put(reports::register_link).delete(reports::delete_link),
-        )
-        .layer(axum::middleware::from_fn_with_state(
-            state.clone(),
-            auth::same_origin_guard,
-        ))
-        .method_not_allowed_fallback(|uri: Uri| async move {
-            let mut response = ApiError::method_not_allowed().into_response();
-            if let Some(allow) = allow::allowed_methods(uri.path()) {
-                response
-                    .headers_mut()
-                    .insert(header::ALLOW, HeaderValue::from_static(allow));
-            }
-            response
-        })
-        .fallback(ui::serve_ui)
-        .with_state(state)
-}
+pub use routes::build_router;
 
 /// Authenticate a Task command and read its required `Idempotency-Key`.
 ///

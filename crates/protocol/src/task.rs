@@ -46,31 +46,6 @@ pub enum TaskStatus {
 }
 
 impl TaskStatus {
-    /// Canonical wire token.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Draft => "draft",
-            Self::Held => "held",
-            Self::Queued => "queued",
-            Self::Dispatched => "dispatched",
-            Self::Finished => "finished",
-            Self::Cancelled => "cancelled",
-        }
-    }
-
-    /// Parse the canonical wire token; anything else is refused.
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "draft" => Some(Self::Draft),
-            "held" => Some(Self::Held),
-            "queued" => Some(Self::Queued),
-            "dispatched" => Some(Self::Dispatched),
-            "finished" => Some(Self::Finished),
-            "cancelled" => Some(Self::Cancelled),
-            _ => None,
-        }
-    }
-
     /// `finished` and `cancelled` never change again.
     ///
     /// A `draft` is not terminal: it can be edited, triggered, or cancelled.
@@ -103,6 +78,17 @@ impl TaskStatus {
     }
 }
 
+wire_tokens! {
+    TaskStatus {
+        Draft => "draft",
+        Held => "held",
+        Queued => "queued",
+        Dispatched => "dispatched",
+        Finished => "finished",
+        Cancelled => "cancelled",
+    }
+}
+
 /// Harness cancellation response relayed by a Worker; never a claim of physical termination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -113,26 +99,12 @@ pub enum CancelState {
     Unsupported,
 }
 
-impl CancelState {
-    /// Canonical wire token.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Confirmed => "confirmed",
-            Self::Failed => "failed",
-            Self::Uncertain => "uncertain",
-            Self::Unsupported => "unsupported",
-        }
-    }
-
-    /// Parse the canonical wire token; anything else is refused.
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "confirmed" => Some(Self::Confirmed),
-            "failed" => Some(Self::Failed),
-            "uncertain" => Some(Self::Uncertain),
-            "unsupported" => Some(Self::Unsupported),
-            _ => None,
-        }
+wire_tokens! {
+    CancelState {
+        Confirmed => "confirmed",
+        Failed => "failed",
+        Uncertain => "uncertain",
+        Unsupported => "unsupported",
     }
 }
 

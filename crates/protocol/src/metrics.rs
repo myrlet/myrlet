@@ -38,24 +38,11 @@ pub enum MetricScope {
     Host,
 }
 
-impl MetricScope {
-    /// Canonical wire token.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Container => "container",
-            Self::Vm => "vm",
-            Self::Host => "host",
-        }
-    }
-
-    /// Parse the canonical wire token; anything else is refused.
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "container" => Some(Self::Container),
-            "vm" => Some(Self::Vm),
-            "host" => Some(Self::Host),
-            _ => None,
-        }
+wire_tokens! {
+    MetricScope {
+        Container => "container",
+        Vm => "vm",
+        Host => "host",
     }
 }
 

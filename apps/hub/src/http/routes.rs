@@ -1,0 +1,120 @@
+//! Hub HTTP routes and the exact methods each advertises on a 405.
+
+use axum::http::{header, HeaderValue};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post, put};
+use axum::Router;
+
+use super::{
+    auth, capabilities, context, control, downloads, events, reports, settings, spaces, stats,
+    tasks, ui, workers,
+};
+use crate::{error::ApiError, state::HubState};
+
+macro_rules! method_name {
+    (get) => {
+        "GET, HEAD"
+    };
+    (post) => {
+        "POST"
+    };
+    (put) => {
+        "PUT"
+    };
+    (patch) => {
+        "PATCH"
+    };
+    (delete) => {
+        "DELETE"
+    };
+}
+
+fn method_not_allowed(allow: &'static str) -> Response {
+    (
+        [(header::ALLOW, HeaderValue::from_static(allow))],
+        ApiError::method_not_allowed(),
+    )
+        .into_response()
+}
+
+/// Register the handlers and their 405 response from the same method list. Axum's `get`
+/// also serves HEAD. As before, the cookie-write guard runs only on supported methods.
+macro_rules! routes {
+    ($guard:expr; $($path:literal => $first:ident($handler:path) $(.$more:ident($next:path))*),+ $(,)?) => {
+        Router::new()$(.route(
+            $path,
+            $first($handler)$(.$more($next))*
+                .route_layer($guard.clone())
+                .fallback(|| async {
+                    const ALLOW: &str = concat!(method_name!($first) $(, ", ", method_name!($more))*);
+                    method_not_allowed(ALLOW)
+                }),
+        ))+
+    };
+}
+
+/// Build the complete V1 Hub router from the shared state.
+pub fn build_router(state: HubState) -> Router {
+    let guard = axum::middleware::from_fn_with_state(state.clone(), auth::same_origin_guard);
+    routes! { guard;
+        "/health" => get(workers::health),
+        "/v1/health" => get(workers::health),
+        "/v1/pair" => post(workers::pair_worker),
+        "/v1/auth/device-requests" => post(auth::create_device_request),
+        "/v1/auth/device-token" => post(auth::device_token),
+        "/v1/auth/web/login" => post(auth::web_login),
+        "/v1/auth/web/logout" => post(auth::web_logout),
+        "/v1/admin/device-requests" => get(auth::list_device_requests),
+        "/v1/admin/device-requests/:request_id/approve" => post(auth::approve_device_request),
+        "/v1/admin/device-requests/:request_id/deny" => post(auth::deny_device_request),
+        "/v1/admin/credentials" => get(auth::list_credentials),
+        "/v1/admin/credentials/:credential_id" => delete(auth::revoke_credential),
+        "/v1/admin/web-token/rotate" => post(auth::rotate_web_token),
+        "/v1/snapshot" => get(events::snapshot),
+        "/v1/stats" => get(stats::stats),
+        "/v1/events" => get(events::events),
+        "/v1/tasks" => get(tasks::list_tasks).post(tasks::create_task),
+        "/v1/tasks/drafts" => post(tasks::create_draft),
+        "/v1/tasks/:id" => get(tasks::get_task).post(tasks::update_task),
+        "/v1/tasks/:id/tree" => get(tasks::get_task_tree),
+        "/v1/tasks/:id/trigger" => post(tasks::trigger_task),
+        "/v1/tasks/:id/cancel" => post(tasks::cancel_task),
+        "/v1/tasks/:id/finish" => post(tasks::finish_task),
+        "/v1/tasks/:id/owner" => post(tasks::take_ownership),
+        "/v1/tasks/:id/control" => post(control::task_control),
+        "/v1/tasks/:id/eligibility" => get(tasks::task_eligibility),
+        "/v1/tasks/:id/activity" => get(tasks::task_activity),
+        "/v1/tasks/:id/archive" => get(downloads::task_archive),
+        "/v1/tasks/:id/deliverable/artifacts/:artifact_id" => get(downloads::task_artifact),
+        "/v1/task-bundles/import" => post(tasks::import_bundle),
+        "/v1/capabilities" => get(capabilities::list_capabilities).post(capabilities::add_capability),
+        "/v1/capabilities/:name" => delete(capabilities::remove_capability),
+        "/v1/prompts" => get(context::list_prompts),
+        "/v1/prompts/:id" => get(context::get_prompt).put(context::put_prompt).delete(context::delete_prompt),
+        "/v1/spaces" => get(spaces::list_spaces).post(spaces::create_space),
+        "/v1/spaces/:id" => get(spaces::get_space).patch(spaces::update_space).delete(spaces::remove_space),
+        "/v1/enrollment-codes" => post(workers::create_enrollment_code),
+        "/v1/workers" => get(workers::list_workers),
+        "/v1/workers/connect" => get(crate::ws::connect_worker),
+        "/v1/workers/claim" => post(workers::claim_task),
+        "/v1/worker/metrics" => post(workers::report_metrics),
+        "/v1/workers/:id/metrics/history" => get(workers::worker_metrics_history),
+        "/v1/workers/:id" => get(workers::get_worker).patch(workers::update_worker),
+        "/v1/workers/:id/rotate" => post(workers::rotate_worker),
+        "/v1/workers/:id/revoke" => post(workers::revoke_worker),
+        "/v1/workers/:id/approve" => post(workers::approve_worker),
+        "/v1/settings/security-trust" => get(settings::read_settings).patch(settings::update_settings),
+        "/v1/worker/tasks/:task_id/progress" => post(reports::report_progress),
+        "/v1/worker/tasks/:task_id/finish" => post(reports::report_finish),
+        "/v1/worker/tasks/:task_id/result" => get(reports::read_result).post(reports::report_result),
+        "/v1/worker/tasks/:task_id/activity" => post(reports::report_activity),
+        "/v1/worker/tasks/:task_id/archive/chunks" => post(reports::report_archive_chunk),
+        "/v1/worker/tasks/:task_id/archive/finalize" => post(reports::report_archive_finalize),
+        "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id" => put(reports::register_artifact).delete(reports::delete_artifact),
+        "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id/chunks" => post(reports::report_artifact_chunk),
+        "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id/finalize" => post(reports::finalize_artifact),
+        "/v1/worker/tasks/:task_id/deliverable/links/:link_id" => put(reports::register_link).delete(reports::delete_link),
+    }
+    .fallback(ui::serve_ui)
+    .with_state(state)
+}
