@@ -12,6 +12,7 @@ import {
   buildSpatialLayout,
 } from "./spatialLayout";
 import {
+  computeAtlasEdges,
   NODE_HEIGHT,
   NODE_WIDTH,
   type AtlasView,
@@ -170,5 +171,23 @@ describe("clampViewToBounds", () => {
     const clamped = clampViewToBounds(offscreen, bounds, { width: 1200, height: 800 });
     const left = clamped.panX + bounds.minX * clamped.scale;
     expect(left).toBeCloseTo(1200 - ATLAS_EDGE_CLEARANCE, 5);
+  });
+});
+
+
+describe("dependency routing between rows", () => {
+  it.each([false, true])("uses the clear row gutter with the source below=%s", (reverse) => {
+    const source = reverse ? "lower" : "upper";
+    const target = reverse ? "upper" : "lower";
+    const nodes = ["upper", "middle", "lower"].map(id => makeSnapshot(id, {
+      status: "queued", dependencies: id === target ? [source] : [],
+    }));
+    const positions = new Map([
+      ["upper", { x: 600, y: 0 }], ["middle", { x: 300, y: 0 }], ["lower", { x: 0, y: 150 }],
+    ]);
+    const [edge] = computeAtlasEdges(nodes, positions, { cardWidth: 260, heightFor: () => 130 });
+    expect(edge.sourceY).toBe(reverse ? 150 : 130);
+    expect(edge.targetY).toBe(reverse ? 130 : 150);
+    expect(edge.labelY).toBe(140);
   });
 });

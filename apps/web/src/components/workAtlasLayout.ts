@@ -255,6 +255,38 @@ export function computeAtlasEdges(
     return false;
   };
 
+  // Cross-column dependencies between adjacent rows can follow their shared
+  // gutter, including when another card in the upper row is taller.
+  function rowGutter(source: AtlasPosition, target: AtlasPosition, sourceHeight: number, targetHeight: number): RoutedEdge | null {
+    if (Math.abs(source.x - target.x) < cardWidth) return null;
+    const down = source.y < target.y;
+    const upper = down ? source : target;
+    const lower = down ? target : source;
+    const upperBottom = upper.y + (down ? sourceHeight : targetHeight);
+    if (upperBottom >= lower.y) return null;
+
+    const sourceX = source.x + cardWidth / 2;
+    const targetX = target.x + cardWidth / 2;
+    const left = Math.min(sourceX, targetX);
+    const right = Math.max(sourceX, targetX);
+    let ceiling = upperBottom;
+    for (const [id, pos] of positions) {
+      if (pos.x >= right || pos.x + cardWidth <= left || pos.y >= lower.y) continue;
+      // An intervening row or manually offset card interrupts this corridor.
+      if (pos.y > upper.y) return null;
+      const status = statusById.get(id);
+      ceiling = Math.max(ceiling, pos.y + (status ? heightFor(status) : NODE_HEIGHT));
+    }
+    if (ceiling >= lower.y) return null;
+    const sourceY = down ? upperBottom : lower.y;
+    const targetY = down ? lower.y : upperBottom;
+    const labelY = round((ceiling + lower.y) / 2);
+    return {
+      path: `M ${sourceX} ${sourceY} V ${labelY} H ${targetX} V ${targetY}`,
+      labelX: (sourceX + targetX) / 2, labelY, sourceX, sourceY, targetX, targetY,
+    };
+  }
+
   let gutterCount = 0;
 
   const add = (kind: AtlasEdgeKind, sourceId: string, targetId: string): void => {
@@ -283,7 +315,8 @@ export function computeAtlasEdges(
       targetId,
       sourceStatus,
       targetStatus,
-      ...routeEdge(source, target, sourceHeight, targetHeight, gutterLane, cardWidth),
+      ...((kind === "dependency" ? rowGutter(source, target, sourceHeight, targetHeight) : null)
+        ?? routeEdge(source, target, sourceHeight, targetHeight, gutterLane, cardWidth)),
     });
   };
 
