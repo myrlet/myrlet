@@ -184,13 +184,15 @@
   min-width: 0;
 }
 
+/* Artifact rows are disclosure buttons, not links: they preview in place. */
 .artifact-row-summary {
-  list-style: none;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: start;
   cursor: pointer;
-}
-
-.artifact-row-summary::-webkit-details-marker {
-  display: none;
 }
 
 .artifact-row-chevron {
@@ -200,7 +202,7 @@
   transition: transform var(--duration-fast) var(--ease-out);
 }
 
-.artifact-row[open] .artifact-row-chevron {
+.artifact-row[data-open="true"] .artifact-row-chevron {
   transform: rotate(90deg);
 }
 
@@ -468,6 +470,26 @@ button.exec-summary-blocker:hover {
   min-width: 0;
   border-top: 1px solid var(--border-subtle);
   padding-top: 10px;
+}
+
+.overview-routing > summary {
+  list-style: none;
+}
+
+.overview-routing > summary::-webkit-details-marker {
+  display: none;
+}
+
+.overview-routing[open] .inline-task-desc-chevron {
+  transform: rotate(90deg);
+}
+
+.overview-routing .inline-task-desc-summary {
+  cursor: pointer;
+}
+
+.overview-routing .inline-task-desc-summary:hover .inline-task-desc-title {
+  color: var(--text-primary);
 }
 
 /* Expanded workbench: result text and artifacts may use the wider column. */

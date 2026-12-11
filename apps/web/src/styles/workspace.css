@@ -136,7 +136,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.workspace-root[data-hub-offline="true"] .atlas-progress-shimmer,
 .workspace-root[data-hub-offline="true"] .task-card-progress-shimmer,
 .workspace-root[data-hub-offline="true"] .task-card-step[data-state="next"],
 .workspace-root[data-hub-offline="true"] .atlas-group-segment[data-status="dispatched"],

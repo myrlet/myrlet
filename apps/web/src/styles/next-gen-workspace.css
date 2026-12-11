@@ -685,10 +685,9 @@
     opacity var(--duration-fast) var(--ease-out);
 }
 
-/* The shared content owns the left state stripe and internal gaps. */
+/* The shared content owns the 2px left state stripe (see `.task-card-content`). */
 .slot-task-card > .task-card-content {
   flex: 1 1 auto;
-  padding-left: 0;
 }
 
 .slot-task-card:hover {

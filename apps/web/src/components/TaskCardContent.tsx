@@ -218,6 +218,9 @@ function TaskCardContentView({
             />
           ) : null}
           <span className="task-card-worker-name">{workerText(presentation)}</span>
+          {worker.kind === "assigned" && worker.online === false ? (
+            <span className="task-card-worker-state">offline</span>
+          ) : null}
         </span>
       </div>
 

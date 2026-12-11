@@ -45,7 +45,7 @@ export function InlineTaskDescription({
           className="inline-task-desc-copy"
           aria-label="Copy"
           title="Copy original task instructions"
-          onClick={() => onCopyText("Task instructions", trimmed)}
+          onClick={() => onCopyText("Task instructions", prompt)}
         >
           <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
           <span>Copy</span>

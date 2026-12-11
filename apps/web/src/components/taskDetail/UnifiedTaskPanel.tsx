@@ -61,6 +61,12 @@ export interface UnifiedTaskPanelProps {
   readonly detailsTriggerRef?: RefObject<HTMLButtonElement | null>;
   /** Hide the tab row and render Overview alone (expanded workbench). */
   readonly overviewOnly?: boolean;
+  /**
+   * Leave Result & Artifacts out of Overview so a caller can render the shared
+   * module separately (the expanded workbench's Result column). Defaults to
+   * `false`; the narrow Overview always embeds it.
+   */
+  readonly omitResultArtifacts?: boolean;
 }
 
 function isTerminalStatus(status: TaskRecord["status"]): boolean {
@@ -296,6 +302,7 @@ export function UnifiedTaskPanel({
   detailsTriggerRef,
   onExploreRelations,
   overviewOnly = false,
+  omitResultArtifacts = false,
 }: UnifiedTaskPanelProps) {
   const fallbackClientRef = useRef<HubClient | null>(activityClient);
   fallbackClientRef.current = activityClient;
@@ -382,13 +389,15 @@ export function UnifiedTaskPanel({
         onSelectTask={onSelectTask}
       />
 
-      {!overviewOnly && <ResultAndArtifacts
-        task={task}
-        outputs={deliverables.outputs}
-        clientRef={effectiveClientRef}
-        onOpenReport={onOpenReport}
-        onCopyText={onCopyText}
-      />}
+      {omitResultArtifacts ? null : (
+        <ResultAndArtifacts
+          task={task}
+          outputs={deliverables.outputs}
+          clientRef={effectiveClientRef}
+          onOpenReport={onOpenReport}
+          onCopyText={onCopyText}
+        />
+      )}
 
       {planSection}
       <InlineTaskDescription prompt={task.task.prompt} onCopyText={onCopyText} />
