@@ -94,7 +94,7 @@ Every Task has one Hub-owned `status` from six values:
 - `dispatched -> finished` (Worker HTTP finish report).
 - Any non-terminal state (`draft | held | queued | dispatched`) `-> cancelled`.
 - `finished` and `cancelled` are terminal. **`cancelled` is never overwritten by a later finish report.** A `draft` is never directly finished and is never claimed.
-- Progress, Deliverable, and Activity updates never change Task status. A pending-only snapshot records that the Harness reported. Step start and end come from the [Harness-authored steps](harness-integration.md#progress-steps). Even when every step is done, the Task stays `dispatched` until Finish or cancellation. Deliverable parts are owned by [Deliverables](deliverables.md).
+- Progress, Deliverable, and Activity updates never change Task status. A settled manual execution awaiting input remains `dispatched`; `held` remains dependency-only. No new Task status. A pending-only snapshot records that the Harness reported. Step start and end come from the [Harness-authored steps](harness-integration.md#progress-steps). Even when every step is done, the Task stays `dispatched` until Finish or cancellation. Deliverable parts are owned by [Deliverables](deliverables.md).
 
 ### Archival
 
@@ -113,7 +113,7 @@ Client-supplied fields may be changed only by the pending edits above. `parentTa
 - **Classification**: `spaceId` (stable identifier of an existing [Space](spaces.md), default `"general"`, retrieval/filter and Prompt scope), `tags` (unchanged, independent free-form labels).
 - **Instruction**: `title`, `prompt`, optional `input`, `expectedOutput`, `externalReferences`, `metadata`.
 - **Routing**: `requiredCapabilities` (each must name a Hub-listed capability, see [Authorization — Capability list](authorization.md#capability-list)) and Slot choice are **hard** constraints; `preferredWorkerId`, `preferredRole`, `preferredExecutorKind` are **soft** preferences the Hub never uses to block a claim.
-- **Execution**: optional `preferredModel` (soft pass-through only; omitted when unset, and passed as the Harness's native model flag when that Harness supports one), optional `timeoutSeconds`, opaque `parameters`. A Worker's reported Executor `models` lists are advisory submitter choices; the Hub neither validates `preferredModel` against them nor uses it for routing.
+- **Execution**: optional `preferredModel` (soft pass-through only; omitted when unset, and passed as the Harness's native model flag when that Harness supports one), optional `timeoutSeconds`, optional `completionPolicy` (`auto` or `manual`, default `auto`), opaque `parameters`. A Worker's reported Executor `models` lists are advisory submitter choices; the Hub neither validates `preferredModel` against them nor uses it for routing.
 - **Drafting**: `repeat` (default `false`) is a draft-only manual-repeat setting. The Hub consults it only while the Task is a `draft`; `submit` and `import` carry the field but never act on it.
 
 Hub generates and owns: `id`, `rootTaskId`, `depth`, `status`, `ownerWorkerId`, `createdAtMs`, `updatedAtMs`, `finishedAtMs`, the lifecycle stamps `terminalAtMs` and `archivedAtMs`, the claim fields (`claimedWorkerId`, `slotId`, `executorKind`, `claimedAtMs`, `cancelState`, `cancelReason`), `blockedBy`, the latest Progress, the Task's one Deliverable, `activityCount`, the run record, and derived subtree counts. The Deliverable projection is owned by [Deliverables](deliverables.md); the run record and its fields by [Harness integration — Run record and execution outcome](harness-integration.md#run-record-and-execution-outcome). There is no Task `version`.
@@ -130,6 +130,14 @@ Task mutations (draft creation, submit, edit, manual trigger, cancel, coordinati
   "prompt": "Run the test suite and update the test steps in the Progress file."
 }
 ```
+
+### Execution completion policy
+
+- `auto` (including omission in existing definitions) preserves current automatic closing on native settlement. `manual` retains a usable live native Harness execution when no active or pending work remains, including after a native prompt rejection that leaves the control channel usable, for further explicit input until graceful Close or an existing termination condition. Idle is availability for input, not evidence of completed work.
+- The policy is a TaskDefinition execution field, accepted through the existing creation/import paths, editable only while unclaimed, and copied with the definition on retry/repeat. Unknown values are invalid input. No runtime policy switching or Web creation form.
+- Manual completion requires `claude`, `codex` or `pi`; Process-only Workers are ineligible. Filter configured Executor kinds for compatibility before applying the existing soft preference/order. A Task with no compatible online Worker remains queued; an incompatible explicit claim cannot commit. See [Wakeup and claim](worker-protocol.md#wakeup-and-claim).
+- `timeoutSeconds` remains a whole-execution wall-clock bound from execution start, including every turn, idle period and graceful drain. Append, settlement and Close never pause or reset it. On expiry reject new work and end handling through the existing timeout/ProcessRunner termination and safe cleanup path, even during drain. Without a configured timeout a usable manual execution may wait indefinitely until authorized Close or an existing termination condition; no idle TTL, inactivity detection, automatic close heuristic or new timer.
+- Graceful Close is distinct from coordination-only Finish and Cancel. Only the claiming Worker reports handling ended after existing process-group safety checks. See [Interactive execution](harness-integration.md#interactive-execution) and [Live Task control](hub-api.md#live-task-control).
 
 ## Task Bundle Import
 

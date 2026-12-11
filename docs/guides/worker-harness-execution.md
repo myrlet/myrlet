@@ -57,6 +57,7 @@ myrlet progress '<task-id>'
 
 - Send a full snapshot each time; each write replaces the previous report.
 - Step statuses are observations. Progress never changes Task status and is never a success or failure verdict.
+- For additional instructions, read existing `progress.json`, retain stable indices and completed steps with their actual timestamps, revise unfinished steps as needed, and append steps only for new work. Keep one complete Task-level snapshot, not separate Progress per message or turn.
 - `estimateMin` is a duration estimate, not a deadline; do not derive deadlines from it.
 - A local receipt does not prove Hub storage. `hubConfirmed` is true only for a confirmed write, and an absent report is only an observation.
 
@@ -78,7 +79,9 @@ myrlet result '<task-id>' --status
 myrlet done '<task-id>'
 ```
 
-`done` signals that the Harness finished its work and requests Result reconciliation. Finish is reported only when the Worker observes execution end; a missing `done` does not fabricate a Finish or block one. Result keeps its latest-value hash/stamp semantics and has no history.
+`done` reports that the Harness finished its current work and requests Result reconciliation; it is not a Close command. Finish is reported only when the Worker observes execution end; a missing `done` does not fabricate a Finish or block one. Result keeps its latest-value hash/stamp semantics and has no history.
+
+Planned manual completion ([#284](https://github.com/myrlet/myrlet/issues/284)) keeps the same Harness available after settlement; it requires no hold tool, shell wait loop or artificial Progress step. End the current turn normally. This behavior is not yet available in current binaries.
 
 ## Register Artifacts and Links
 
