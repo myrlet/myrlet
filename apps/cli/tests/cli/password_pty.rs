@@ -14,6 +14,8 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::support::{private_tempdir, serve_one_local_admin_request};
+
 /// One master/slave pseudo-terminal pair.
 struct Pty {
     master: File,
@@ -82,17 +84,31 @@ impl Pty {
 
     /// Run the real CLI with this pty as its controlling terminal.
     fn spawn_cli(&self, home: &std::path::Path) -> Child {
-        self.spawn_cli_with_env(home, &[])
+        self.spawn_cli_args(home, &["create", "password", "--local"])
     }
 
     /// Run the real CLI with additional environment variables (test-only hooks).
     fn spawn_cli_with_env(&self, home: &std::path::Path, envs: &[(&str, &str)]) -> Child {
+        self.spawn_cli_args_env(home, &["create", "password", "--local"], envs)
+    }
+
+    /// Run the real CLI with these arguments and this pty as its controlling terminal.
+    fn spawn_cli_args(&self, home: &std::path::Path, args: &[&str]) -> Child {
+        self.spawn_cli_args_env(home, args, &[])
+    }
+
+    fn spawn_cli_args_env(
+        &self,
+        home: &std::path::Path,
+        args: &[&str],
+        envs: &[(&str, &str)],
+    ) -> Child {
         let stdin = self.slave.try_clone().unwrap();
         let stdout = self.slave.try_clone().unwrap();
         let stderr = self.slave.try_clone().unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_myrlet"));
         command
-            .args(["create", "password", "--local"])
+            .args(args)
             .env("MYRLET_HOME", home)
             .env("MYRLET_HUB_URL", "http://127.0.0.1:1")
             .stdin(Stdio::from(stdin))
@@ -151,6 +167,39 @@ impl Pty {
         }
         text
     }
+
+    /// Drain the pty after the child exits, including any output buffered by the terminal.
+    fn read_to_end(&mut self, timeout: Duration) -> String {
+        let fd = self.fd();
+        // SAFETY: `fd` is the master side of this pty.
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFL);
+            libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+        }
+        let mut seen = Vec::new();
+        let deadline = Instant::now() + timeout;
+        loop {
+            let mut buffer = [0u8; 256];
+            match self.master.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => seen.extend_from_slice(&buffer[..read]),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    if Instant::now() >= deadline {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                // Linux reports EIO after the slave closes once buffered output is drained.
+                Err(_) => break,
+            }
+        }
+        // SAFETY: restore blocking mode for any later reads.
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFL);
+            libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK);
+        }
+        String::from_utf8_lossy(&seen).into_owned()
+    }
 }
 
 /// Wait for the child to exit, killing it only if the signal handler never terminated it.
@@ -172,6 +221,15 @@ fn wait_for_exit(child: &mut Child, timeout: Duration) -> std::process::ExitStat
 #[test]
 fn sigint_during_a_hidden_read_restores_terminal_echo() {
     let home = tempfile::tempdir().expect("temporary MYRLET_HOME");
+    let preflight = serve_one_local_admin_request(
+        home.path(),
+        serde_json::json!({
+            "operation": "devices_list",
+            "ok": true,
+            "message": "ok",
+            "webCredentialExists": false,
+        }),
+    );
     let mut pty = Pty::open();
     assert!(pty.echo_enabled(), "a fresh pty echoes by default");
 
@@ -198,6 +256,55 @@ fn sigint_during_a_hidden_read_restores_terminal_echo() {
         pty.echo_enabled(),
         "SIGINT left the terminal with ECHO disabled"
     );
+    let request: serde_json::Value = serde_json::from_str(&preflight.join().unwrap()).unwrap();
+    assert_eq!(request["operation"], "devices_list");
+}
+
+/// An invalid create/rotate must fail from the preflight and never read a passphrase.
+#[test]
+fn invalid_password_operations_fail_before_prompting() {
+    let cases = [
+        (
+            &["create", "password", "--local"][..],
+            true,
+            "myrlet rotate password --local",
+        ),
+        (
+            &["rotate", "password", "--local"][..],
+            false,
+            "myrlet create password --local",
+        ),
+    ];
+    for (args, web_credential_exists, expected_command) in cases {
+        let home = private_tempdir();
+        let server = serve_one_local_admin_request(
+            home.path(),
+            serde_json::json!({
+                "operation": "devices_list",
+                "ok": true,
+                "message": "ok",
+                "webCredentialExists": web_credential_exists,
+            }),
+        );
+        let mut pty = Pty::open();
+        let mut child = pty.spawn_cli_args(home.path(), args);
+        let status = wait_for_exit(&mut child, Duration::from_secs(10));
+        let text = pty.read_to_end(Duration::from_secs(1));
+
+        assert_eq!(status.code(), Some(1), "{args:?}: {text}");
+        assert!(text.contains(expected_command), "{args:?}: {text}");
+        assert!(
+            !text.contains("New Web login passphrase:"),
+            "{args:?} prompted for a passphrase: {text}"
+        );
+        assert!(
+            !text.contains("Repeat the passphrase:"),
+            "{args:?} prompted for a passphrase: {text}"
+        );
+
+        let request: serde_json::Value = serde_json::from_str(&server.join().unwrap()).unwrap();
+        assert_eq!(request["operation"], "devices_list", "{args:?}");
+    }
 }
 
 /// A signal delivered while cleanup is starting must still leave echo restored.
@@ -208,6 +315,15 @@ fn sigint_during_a_hidden_read_restores_terminal_echo() {
 #[cfg(debug_assertions)]
 fn sigint_during_cleanup_restores_terminal_echo() {
     let home = tempfile::tempdir().expect("temporary MYRLET_HOME");
+    let preflight = serve_one_local_admin_request(
+        home.path(),
+        serde_json::json!({
+            "operation": "devices_list",
+            "ok": true,
+            "message": "ok",
+            "webCredentialExists": false,
+        }),
+    );
     let mut pty = Pty::open();
     assert!(pty.echo_enabled(), "a fresh pty echoes by default");
 
@@ -248,4 +364,6 @@ fn sigint_during_cleanup_restores_terminal_echo() {
         pty.echo_enabled(),
         "SIGINT during cleanup left the terminal with ECHO disabled"
     );
+    let request: serde_json::Value = serde_json::from_str(&preflight.join().unwrap()).unwrap();
+    assert_eq!(request["operation"], "devices_list");
 }

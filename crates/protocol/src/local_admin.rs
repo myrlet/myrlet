@@ -79,6 +79,11 @@ pub struct LocalAdminReply {
     pub operation: String,
     pub ok: bool,
     pub message: String,
+    /// Whether a shared Web login credential is provisioned. `list devices --local`
+    /// carries this so the CLI can refuse an invalid password create/rotate before
+    /// reading a passphrase.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub web_credential_exists: bool,
     #[serde(default)]
     pub requests: Vec<AdminDeviceRequestSummary>,
     #[serde(default)]
@@ -95,6 +100,7 @@ impl LocalAdminReply {
             operation: command.kind().to_string(),
             ok: true,
             message: message.into(),
+            web_credential_exists: false,
             requests: Vec::new(),
             credentials: Vec::new(),
             web_admin_token: None,
@@ -121,6 +127,7 @@ impl From<RotateWebAdminTokenResponse> for LocalAdminReply {
             operation: String::new(),
             ok: true,
             message: String::new(),
+            web_credential_exists: false,
             requests: Vec::new(),
             credentials: Vec::new(),
             web_admin_token: Some(response.web_admin_token),

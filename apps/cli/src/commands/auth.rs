@@ -171,8 +171,23 @@ pub(super) fn run_web_password<W: Write>(
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
-    // Resolve the Hub data root first, so a missing MYRLET_HOME fails before prompting.
+    // Resolve the Hub data root and check the existing credential before prompting, so an
+    // invalid create/rotate fails without asking for a secret that cannot be used.
     let home = local_admin_home(env)?;
+    let status = request_local(&home, &LocalAdminCommand::DevicesList)?;
+    if create_only && status.web_credential_exists {
+        return Err(CliError::Runtime(
+            "a Web login credential already exists; use `myrlet rotate password --local` to \
+             replace it"
+                .to_string(),
+        ));
+    }
+    if !create_only && !status.web_credential_exists {
+        return Err(CliError::Runtime(
+            "no Web login credential exists; use `myrlet create password --local` to create one"
+                .to_string(),
+        ));
+    }
     let passphrase = super::password::read_confirmed_password().map_err(CliError::Runtime)?;
     let verifier = protocol::hash_password(&passphrase)
         .map_err(|error| CliError::Runtime(format!("{error}; the credential was not changed")))?;
@@ -199,8 +214,19 @@ fn send_local<W: Write>(
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
+    let reply = request_local(home, &command)?;
+    render(stdout, &LocalReplyView(&reply), json, |out| {
+        output::local_admin_reply(out, &reply)
+    })
+}
+
+/// Send one command and return its successful reply.
+fn request_local(
+    home: &MyrletHome,
+    command: &LocalAdminCommand,
+) -> Result<protocol::LocalAdminReply, CliError> {
     let socket = home.hub_admin_socket();
-    let reply = send_local_admin(&socket, &command).map_err(|error| {
+    let reply = send_local_admin(&socket, command).map_err(|error| {
         CliError::Runtime(format!(
             "{error}\nHub-local Root requires the Hub to be running on this host and the caller \
              to be the OS administrator (for example `sudo env MYRLET_HOME=… myrlet … --local`)."
@@ -212,9 +238,7 @@ fn send_local<W: Write>(
             reply.message
         )));
     }
-    render(stdout, &LocalReplyView(&reply), json, |out| {
-        output::local_admin_reply(out, &reply)
-    })
+    Ok(reply)
 }
 
 /// The local (never sent) description of the credential `whoami` reports.
