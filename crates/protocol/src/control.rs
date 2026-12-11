@@ -49,11 +49,6 @@ impl ControlOperation {
             Self::Close => "close",
         }
     }
-
-    /// Whether this operation carries a message and delivery.
-    pub fn carries_message(self) -> bool {
-        matches!(self, Self::Append)
-    }
 }
 
 /// How an appended message reaches the Harness.
@@ -223,18 +218,6 @@ pub struct TaskControlPayload {
     pub message: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<AppendDelivery>,
-}
-
-impl TaskControlPayload {
-    /// Convert an Adapter-side payload back into the validated request shape.
-    pub fn request(&self) -> TaskControlRequest {
-        TaskControlRequest {
-            request_id: self.request_id.clone(),
-            operation: self.operation,
-            message: self.message.clone(),
-            delivery: self.delivery,
-        }
-    }
 }
 
 /// The identity-free core of a control answer, produced by the Adapter.
