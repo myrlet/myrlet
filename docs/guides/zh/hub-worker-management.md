@@ -15,7 +15,7 @@ install -d -m 0700 "$MYRLET_HOME"
 myrlet login
 ```
 
-`myrlet login` 需要 `MYRLET_HOME`，因为它要写入 `$MYRLET_HOME/credentials.json`（`0600`）；没有它，命令会以用法错误退出。绝不要把该根指向 Worker 或 Harness 环境。请从现有 Admin CLI、Web UI，或（对于首个 Admin）在 Hub 主机上用 `sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local` 批准打印出的请求。凭据绑定到 Hub 的 `hubId` 和来源。要吊销丢失的设备，请从另一个 Admin 列出并吊销它：`myrlet list devices` 和 `myrlet revoke credential:<credential-id>`。
+`myrlet login` 需要 `MYRLET_HOME`，因为它要写入 `$MYRLET_HOME/credentials.json`（`0600`）；没有它，命令会以用法错误退出。绝不要把该根指向 Worker 或 Harness 环境。请从现有 Admin CLI、Web UI，或（对于首个 Admin）在 Hub 主机上用 `sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local` 批准打印出的请求。凭据绑定到 Hub 的来源。要吊销丢失的设备，请从另一个 Admin 列出并吊销它：`myrlet list devices` 和 `myrlet revoke credential:<credential-id>`。
 
 ## 配对、批准并检查 Worker
 

@@ -48,7 +48,7 @@ async fn the_hub_issues_no_admin_credential_until_a_request_is_approved() {
     assert_ne!(device_code, user_code);
     // Polling a pending request is not an error and mints nothing.
     let pending = store
-        .redeem_device_code("hub_1".into(), device_code.clone(), T0 + 1)
+        .redeem_device_code(device_code.clone(), T0 + 1)
         .await
         .unwrap();
     assert!(matches!(pending, DeviceTokenResponse::Pending { .. }));
@@ -63,18 +63,16 @@ async fn approval_redeems_exactly_one_independent_credential() {
     approve(&store, request_id, T0 + 1).await;
 
     let approved = store
-        .redeem_device_code("hub_1".into(), device_code.clone(), T0 + 2)
+        .redeem_device_code(device_code.clone(), T0 + 2)
         .await
         .unwrap();
     let DeviceTokenResponse::Approved {
-        hub_id,
         credential_id,
         credential,
     } = approved
     else {
         panic!("expected a one-time credential");
     };
-    assert_eq!(hub_id, "hub_1");
     assert!(credential.len() >= 64);
 
     // The credential authenticates, and it is the only one.
@@ -90,9 +88,7 @@ async fn approval_redeems_exactly_one_independent_credential() {
     assert_eq!(store.list_admin_credentials().await.unwrap().len(), 1);
 
     // A second redemption of the same device code is refused, not a fresh credential.
-    let again = store
-        .redeem_device_code("hub_1".into(), device_code, T0 + 3)
-        .await;
+    let again = store.redeem_device_code(device_code, T0 + 3).await;
     assert!(
         matches!(again, Err(StoreError::DeviceConsumed)),
         "{again:?}"
@@ -108,9 +104,7 @@ async fn a_denied_request_reports_denied_and_never_redeems() {
         .run_local_admin(LocalAdminCommand::DeviceRequestDeny { request_id }, T0 + 1)
         .await
         .unwrap();
-    let denied = store
-        .redeem_device_code("hub_1".into(), device_code.clone(), T0 + 2)
-        .await;
+    let denied = store.redeem_device_code(device_code.clone(), T0 + 2).await;
     assert!(
         matches!(denied, Err(StoreError::DeviceDenied)),
         "{denied:?}"
@@ -135,7 +129,7 @@ async fn an_expired_pending_request_is_terminal_and_retained_briefly() {
     let (_request_id, device_code, _) = request(&store, T0).await;
     let expired_at = T0 + DEVICE_REQUEST_LIFETIME_MS + 1;
     let expired = store
-        .redeem_device_code("hub_1".into(), device_code.clone(), expired_at)
+        .redeem_device_code(device_code.clone(), expired_at)
         .await;
     assert!(
         matches!(expired, Err(StoreError::DeviceExpired)),
@@ -148,7 +142,7 @@ async fn an_expired_pending_request_is_terminal_and_retained_briefly() {
         .await
         .unwrap();
     let still_known = store
-        .redeem_device_code("hub_1".into(), device_code.clone(), expired_at)
+        .redeem_device_code(device_code.clone(), expired_at)
         .await;
     assert!(
         matches!(still_known, Err(StoreError::DeviceExpired)),
@@ -161,9 +155,7 @@ async fn an_expired_pending_request_is_terminal_and_retained_briefly() {
         .prune_device_requests(swept_at, DEVICE_TERMINAL_RETENTION_MS)
         .await
         .unwrap();
-    let unknown = store
-        .redeem_device_code("hub_1".into(), device_code, swept_at)
-        .await;
+    let unknown = store.redeem_device_code(device_code, swept_at).await;
     assert!(
         matches!(unknown, Err(StoreError::Unauthorized)),
         "{unknown:?}"
@@ -176,9 +168,7 @@ async fn an_approved_request_past_its_expiry_cannot_be_redeemed() {
     let (request_id, device_code, _) = request(&store, T0).await;
     approve(&store, request_id, T0 + 1).await;
     let late = T0 + DEVICE_REQUEST_LIFETIME_MS + 1;
-    let expired = store
-        .redeem_device_code("hub_1".into(), device_code, late)
-        .await;
+    let expired = store.redeem_device_code(device_code, late).await;
     assert!(
         matches!(expired, Err(StoreError::DeviceExpired)),
         "{expired:?}"
@@ -189,16 +179,12 @@ async fn an_approved_request_past_its_expiry_cannot_be_redeemed() {
 #[tokio::test]
 async fn an_unknown_device_code_is_unauthorized() {
     let store = store().await;
-    let unknown = store
-        .redeem_device_code("hub_1".into(), "not-a-code".into(), T0)
-        .await;
+    let unknown = store.redeem_device_code("not-a-code".into(), T0).await;
     assert!(
         matches!(unknown, Err(StoreError::Unauthorized)),
         "{unknown:?}"
     );
-    let empty = store
-        .redeem_device_code("hub_1".into(), String::new(), T0)
-        .await;
+    let empty = store.redeem_device_code(String::new(), T0).await;
     assert!(matches!(empty, Err(StoreError::Unauthorized)), "{empty:?}");
 }
 
@@ -222,10 +208,8 @@ async fn only_local_root_can_revoke_all_and_it_clears_remote_access() {
     let store = store().await;
     let (request_id, device_code, _) = request(&store, T0).await;
     approve(&store, request_id, T0 + 1).await;
-    let DeviceTokenResponse::Approved { credential, .. } = store
-        .redeem_device_code("hub_1".into(), device_code, T0 + 2)
-        .await
-        .unwrap()
+    let DeviceTokenResponse::Approved { credential, .. } =
+        store.redeem_device_code(device_code, T0 + 2).await.unwrap()
     else {
         panic!("expected a credential");
     };
@@ -257,9 +241,7 @@ async fn only_local_root_can_revoke_all_and_it_clears_remote_access() {
     assert!(kinds.contains(&"admin.credential_revoked"), "{kinds:?}");
     assert!(kinds.contains(&"admin.web_token_changed"), "{kinds:?}");
     // An approved-but-unredeemed request cannot restore access.
-    let after = store
-        .redeem_device_code("hub_1".into(), pending_code, T0 + 7)
-        .await;
+    let after = store.redeem_device_code(pending_code, T0 + 7).await;
     assert!(matches!(after, Err(StoreError::DeviceDenied)), "{after:?}");
     assert!(!store.has_remote_admin().await.unwrap());
 }
@@ -269,10 +251,8 @@ async fn a_remote_admin_cannot_revoke_its_own_credential() {
     let store = store().await;
     let (request_id, device_code, _) = request(&store, T0).await;
     approve(&store, request_id, T0 + 1).await;
-    let DeviceTokenResponse::Approved { credential_id, .. } = store
-        .redeem_device_code("hub_1".into(), device_code, T0 + 2)
-        .await
-        .unwrap()
+    let DeviceTokenResponse::Approved { credential_id, .. } =
+        store.redeem_device_code(device_code, T0 + 2).await.unwrap()
     else {
         panic!("expected a credential");
     };
@@ -598,7 +578,7 @@ async fn issue(store: &HubStore, now: i64) -> (String, String) {
         credential,
         ..
     } = store
-        .redeem_device_code("hub_1".into(), device_code, now + 2)
+        .redeem_device_code(device_code, now + 2)
         .await
         .unwrap()
     else {
@@ -633,7 +613,7 @@ async fn a_pending_request_survives_a_hub_restart() {
 
     let restarted = file_store(&dir);
     let approved = restarted
-        .redeem_device_code("hub_1".into(), device_code, T0 + 2)
+        .redeem_device_code(device_code, T0 + 2)
         .await
         .unwrap();
     assert!(
@@ -654,9 +634,7 @@ async fn concurrent_redemption_mints_exactly_one_credential() {
         let store = store.clone();
         let device_code = device_code.clone();
         handles.push(tokio::spawn(async move {
-            store
-                .redeem_device_code("hub_1".into(), device_code, T0 + 2)
-                .await
+            store.redeem_device_code(device_code, T0 + 2).await
         }));
     }
     let mut approved = 0;

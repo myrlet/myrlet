@@ -82,7 +82,6 @@ mod tests {
                 ui_enabled: false,
             },
             std::sync::Arc::new(store::HubStore::open_in_memory().unwrap()),
-            "hub_test".to_string(),
         );
         Router::new()
             .route("/v1/auth/web/login", post(ok))

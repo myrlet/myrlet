@@ -292,7 +292,6 @@ where
         sent_at_ms: 0,
         reply_to: Some(request.message_id),
         payload: json!({
-            "hubId": "hub_tls_test",
             "workerId": request.worker_id,
             "connectionId": "conn_tls_test",
             "heartbeatIntervalMs": 5_000,

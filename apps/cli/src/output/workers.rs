@@ -140,7 +140,6 @@ pub fn enrollment<W: Write>(
 /// Print a rotated Worker credential.
 pub fn rotate<W: Write>(out: &mut W, response: &protocol::WorkerCredentials) -> io::Result<()> {
     writeln!(out, "Worker: {}", response.worker_id)?;
-    writeln!(out, "Hub: {}", response.hub_id)?;
     writeln!(out, "Credential: {}", response.credential)
 }
 

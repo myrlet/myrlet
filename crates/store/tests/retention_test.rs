@@ -101,10 +101,7 @@ async fn expired_and_consumed_pairing_codes_are_pruned() {
         "enrollmentCode": consumed.enrollment_code,
     }))
     .unwrap();
-    store
-        .redeem_pairing_code("hub_1".into(), request, T0)
-        .await
-        .unwrap();
+    store.redeem_pairing_code(request, T0).await.unwrap();
     // Long past the short retention: expired and consumed codes go.
     let later = T0 + 10 * 24 * 60 * 60 * 1_000;
     // A code issued just before the sweep is still live and must survive it. Its suggested
@@ -125,10 +122,7 @@ async fn expired_and_consumed_pairing_codes_are_pruned() {
         "enrollmentCode": live.enrollment_code,
     }))
     .unwrap();
-    let (paired, _) = store
-        .redeem_pairing_code("hub_1".into(), request, T0 + 1)
-        .await
-        .unwrap();
+    let (paired, _) = store.redeem_pairing_code(request, T0 + 1).await.unwrap();
     assert_eq!(paired.worker_id, live_worker);
     assert_eq!(
         store

@@ -52,10 +52,7 @@ pub async fn pair_as(store: &HubStore, worker_id: &str) -> (WorkerId, String) {
         "workerId": worker_id,
     }))
     .unwrap();
-    let (paired, _) = store
-        .redeem_pairing_code("hub_1".into(), request, T0)
-        .await
-        .unwrap();
+    let (paired, _) = store.redeem_pairing_code(request, T0).await.unwrap();
     (paired.worker_id, paired.credential)
 }
 

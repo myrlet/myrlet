@@ -48,8 +48,7 @@ pub async fn serve(config: HubConfig) -> Result<(), HubError> {
     store
         .reconcile_artifacts(config.home.hub_artifacts_dir(), state::now_ms())
         .await?;
-    let hub_id = store.hub_id().await?;
-    let state = HubState::new(config.clone(), Arc::new(store), hub_id);
+    let state = HubState::new(config.clone(), Arc::new(store));
     // Local Root is available only after the instance lock is held, and lives beside the
     // Hub rather than on any TCP listener.
     let _admin_socket = local_admin::spawn_admin_socket(state.clone())?;
@@ -57,7 +56,7 @@ pub async fn serve(config: HubConfig) -> Result<(), HubError> {
     // Report the address the kernel actually assigned, so tests and operators using a
     // wildcard or port-0 `bindAddr` can discover the listening endpoint from the log.
     let bound = listener.local_addr()?;
-    tracing::info!(bind = %bound, hub_id = %state.hub_id, "myrlet hub listening");
+    tracing::info!(bind = %bound, "myrlet hub listening");
     let mut wakeup = wakeup::spawn_wakeup_loop(&state);
     let mut maintenance = maintenance::spawn_maintenance(&state);
     let server = std::future::IntoFuture::into_future(

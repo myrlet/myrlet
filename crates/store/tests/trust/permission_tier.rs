@@ -56,7 +56,7 @@ async fn permission_tier_lifecycle_is_server_controlled() {
 
     // Rotation preserves the tier and fences the old credential.
     let rotated = store
-        .rotate_worker_credential("hub_1".into(), worker_id.clone(), T0)
+        .rotate_worker_credential(worker_id.clone(), T0)
         .await
         .unwrap()
         .0;

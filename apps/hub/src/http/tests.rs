@@ -18,11 +18,7 @@ fn state() -> HubState {
         shutdown_timeout_ms: 1_000,
         ui_enabled: false,
     };
-    HubState::new(
-        config,
-        Arc::new(store::HubStore::open_in_memory().unwrap()),
-        "hub_test".into(),
-    )
+    HubState::new(config, Arc::new(store::HubStore::open_in_memory().unwrap()))
 }
 
 fn live(connection_id: &str) -> LiveWorker {

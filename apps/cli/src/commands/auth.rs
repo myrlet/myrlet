@@ -5,7 +5,7 @@
 
 use std::io::Write;
 
-use client::{poll_device_token, probe_hub_identity, start_device_authorization};
+use client::{poll_device_token, start_device_authorization};
 use protocol::{
     canonical_origin, clear_admin_credentials, load_admin_credentials, save_admin_credentials,
     send_local_admin, AdminCredentials, DeviceTokenResponse, LocalAdminCommand, MyrletHome,
@@ -49,7 +49,6 @@ async fn login<W: Write>(env: &Env<'_>, json: bool, stdout: &mut W) -> Result<()
         ));
     }
     let home = myrlet_home(env)?;
-    let health = probe_hub_identity(&origin, ca).await.map_err(runtime)?;
     let request = start_device_authorization(&origin, ca)
         .await
         .map_err(runtime)?;
@@ -77,19 +76,10 @@ async fn login<W: Write>(env: &Env<'_>, json: bool, stdout: &mut W) -> Result<()
                 interval = std::time::Duration::from_secs(poll_interval_seconds.max(1));
             }
             DeviceTokenResponse::Approved {
-                hub_id,
                 credential_id,
                 credential,
             } => {
-                if hub_id != health.hub_id {
-                    return Err(CliError::Runtime(format!(
-                        "the Hub issued a credential for hubId {hub_id}, but /v1/health \
-                         reported {}; refusing to store it",
-                        health.hub_id
-                    )));
-                }
                 let stored = AdminCredentials {
-                    hub_id,
                     hub_origin: origin.clone(),
                     credential_id: credential_id.clone(),
                     token: credential,

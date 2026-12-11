@@ -16,7 +16,7 @@ The HTTP request/response shapes for claims and reporting live in [Hub API](hub-
 - **No environment probing**: The Worker reports only its configured inventory (`slots`, `capabilities`, and ordered `executors` with their kinds and advisory `models` lists); it sends no host facts. Worker Core **never** probes, installs, upgrades, or manages toolchains, SDKs, or Harness binaries/profiles.
 - **Single-step pairing**:
   1. Admin issues a short-lived one-time code via `POST /v1/enrollment-codes`.
-  2. Worker redeems it via `POST /v1/pair` and receives `{ hubId, workerId, credential }` in one step.
+  2. Worker redeems it via `POST /v1/pair` and receives `{ workerId, credential }` in one step.
   3. Hub stores only the credential's SHA-256 verifier; Worker writes `worker/credentials.json` atomically (`0600`).
   4. Worker connects over WSS and presents its inventory (`slots`, `capabilities`, ordered `executors` with their kinds and advisory `models` lists) in `worker.hello`.
 - Credential rotation (`rotate`) and revocation (`revoke`) close the Worker's active WSS session.
@@ -45,7 +45,7 @@ Slot range and Capability are hard constraints. `preferredWorkerId`, `preferredR
 - `hub.welcome` carries a random opaque `connectionId` that exists only in Hub memory: it is never persisted, never ordered, and needs no resync.
 - Every Worker HTTP write — `POST /v1/workers/claim`, `POST /v1/worker/metrics`, all `POST /v1/worker/tasks/{taskId}/progress|result|finish|activity` routes, the archive `chunks` and `finalize` routes, and every Deliverable `artifacts` and `links` route — MUST send `Myrlet-Connection-Id: <connectionId>`. The Hub accepts the write only when the value equals that Worker's current connection and otherwise returns `409 StaleWrite`. After a reconnect the Worker retries with the new token. This isolates a superseded process that shares a copied credential. `GET /v1/worker/tasks/{taskId}/result` is a read and needs no token. `observedAtMs` orders observations across connections; stale observations are rejected as described in [Hub API](hub-api.md), without forcing a reconnect.
 - **Lease**: the Hub marks a Worker offline when it receives no Worker frame within the lease TTL; the Worker reconnects when it receives no Hub frame within the lease TTL. Missing heartbeats **never prove execution stopped**. Heartbeat interval and lease TTL are fixed constants (see [Storage and configuration](storage.md#fixed-constants)); neither is configurable.
-- A Worker MUST disconnect and stop connecting with an error when `hub.welcome.hubId` or `workerId` differs from the binding in its credential. An identity mismatch is not a transient network failure.
+- A Worker MUST disconnect and stop connecting with an error when `hub.welcome.workerId` differs from the binding in its credential. A Worker identity mismatch is not a transient network failure.
 - If one credential is copied to two hosts, the newest connection wins, the Hub logs the repeated replacement, and the superseded process's writes are rejected by the connection-token check.
 
 ## Worker Resource Metrics
@@ -101,7 +101,7 @@ frame kind is accepted.
 | Kind | Direction | Purpose |
 | --- | --- | --- |
 | `worker.hello` | Worker → Hub | Present `workerId`, current inventory (`slots`, `capabilities`, ordered `executors` with kinds and advisory `models`), and locally retained non-terminal Task IDs. |
-| `hub.welcome` | Hub → Worker | Provide `hubId`, `workerId`, the in-memory `connectionId`, and heartbeat/lease timings (fixed 5 s / 15 s). |
+| `hub.welcome` | Hub → Worker | Provide `workerId`, the in-memory `connectionId`, and heartbeat/lease timings (fixed 5 s / 15 s). |
 | `worker.heartbeat` / `hub.heartbeat_ack` | Bidirectional | Connection liveness keepalive (does not resend full inventory). |
 | `hub.wakeup` | Hub → Worker | Hint that one `queued` Task may be claimable (`taskId`); reserves nothing and creates no claim. |
 | `task.cancel` | Hub → Worker | Request cancellation of a Task (`taskId`). |

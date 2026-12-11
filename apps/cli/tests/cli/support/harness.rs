@@ -214,7 +214,7 @@ pub(crate) fn router(hub: Hub) -> Router {
     Router::new()
         .route(
             "/v1/health",
-            get(|| async { Json(json!({ "status": "ok", "hubId": "hub_cli_stub" })) }),
+            get(|| async { Json(json!({ "status": "ok" })) }),
         )
         .route(
             "/v1/auth/device-requests",
@@ -242,7 +242,6 @@ pub(crate) fn router(hub: Hub) -> Router {
                             StatusCode::OK,
                             Json(json!({
                                 "status": "approved",
-                                "hubId": "hub_cli_stub",
                                 "credentialId": "adm_login",
                                 "credential": "new-admin-token",
                             })),
@@ -697,7 +696,6 @@ pub(crate) fn router(hub: Hub) -> Router {
             "/v1/workers/:id/rotate",
             post(|| async {
                 Json(json!({
-                    "hubId": "hub_cli_stub",
                     "workerId": "0000000000000000",
                     "credential": "rotated-credential",
                 }))

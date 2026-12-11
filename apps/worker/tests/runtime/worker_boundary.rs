@@ -36,7 +36,7 @@ fn run_worker(home: &Path, args: &[&str], boundary: Option<&str>) -> Output {
 fn write_startable_home(home: &MyrletHome) {
     ensure_private_dir(&home.worker_dir()).expect("worker dir");
     let credentials = format!(
-        r#"{{"hubId":"hub_stub","workerId":"{}","credential":"{}"}}"#,
+        r#"{{"workerId":"{}","credential":"{}"}}"#,
         support::WORKER_ID,
         support::CREDENTIAL
     );

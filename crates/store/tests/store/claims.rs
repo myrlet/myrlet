@@ -36,11 +36,7 @@ async fn a_claim_commits_once_and_racing_claims_yield_one_winner() {
         .await
         .unwrap();
     store
-        .redeem_pairing_code(
-            "hub_1".into(),
-            pair_request_for(issued.enrollment_code, OTHER),
-            T0,
-        )
+        .redeem_pairing_code(pair_request_for(issued.enrollment_code, OTHER), T0)
         .await
         .unwrap();
     store
@@ -361,10 +357,7 @@ async fn eligibility_diagnostics_cover_split_capabilities_without_a_full_match()
             "workerId": id,
         }))
         .unwrap();
-        store
-            .redeem_pairing_code("hub_1".into(), request, T0)
-            .await
-            .unwrap();
+        store.redeem_pairing_code(request, T0).await.unwrap();
         let inv: WorkerInventory = serde_json::from_value(serde_json::json!({
             "slots": 1,
             "capabilities": [capability],

@@ -93,11 +93,10 @@ pub async fn stop_worker(
     joined.expect("worker runtime returned Ok");
 }
 
-/// Credential document matching [`crate::support::WORKER_ID`], [`crate::support::CREDENTIAL`],
-/// and the stub's Hub ID.
+/// Credential document matching [`crate::support::WORKER_ID`] and
+/// [`crate::support::CREDENTIAL`].
 pub fn credentials() -> WorkerCredentials {
     WorkerCredentials {
-        hub_id: "hub_stub".to_owned(),
         worker_id: WorkerId::new(WORKER_ID),
         credential: CREDENTIAL.to_owned(),
     }

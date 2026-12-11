@@ -15,7 +15,7 @@ MYRLET_HOME/
 │   ├── hub.yaml             # optional Hub configuration (bindAddr, uiEnabled, shutdownTimeoutMs)
 │   ├── hub.lock             # exclusive single-instance lock (0600)
 │   ├── admin.sock           # Hub-local Admin control socket (0600)
-│   ├── hub.sqlite           # single SQLite database (0600, holds hubId)
+│   ├── hub.sqlite           # single SQLite database (0600)
 │   └── artifacts/<taskId>/  # confirmed Artifact files, keyed by opaque artifactId
 └── worker/
     ├── worker.yaml          # Worker-level Hub connection, Slots, capabilities, Executors
@@ -37,7 +37,6 @@ Hub Artifact directories and Worker staging directories are created with mode `0
 - Harness binaries, Harness configs, Provider Credentials, Sessions, and Workspaces live **outside** `MYRLET_HOME` and are owned by the Harness/operator. The Myrlet Worker identity remains in `worker/credentials.json`.
 - Default logs write to `stdout`/`stderr` for external supervisors (`systemd`, `launchd`, Docker).
 - Hub configuration is YAML at `hub/hub.yaml` and accepts only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs`; every other bound is a fixed constant. Configuration lives only in YAML; environment variables never override it. See [`hub.yaml`](#hubyaml).
-- The Hub installation ID `hubId` lives in the SQLite `hub_settings` row, not in a separate file.
 
 ## Single-Instance Locks
 
@@ -72,7 +71,7 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 | `workers` | Server-controlled `permission_tier` (`worker` or `owner`), Admin-set `name` and `roles`, approval and revoked state, latest `worker.hello` inventory, token hash, and lifecycle timestamps. |
 | `worker_metric_samples` | Append-only Worker resource history keyed by `(worker_id, sample_seq)`, storing the observation time, actual interval, scope, nullable CPU/memory/disk values, and the Hub `accepted_at_ms`. Every accepted sample is its own row; the latest view is `MAX(sample_seq)` per Worker. No latest-only cache, rollup, or downsample table exists. |
 | `capabilities` | Hub-maintained capability list (`name`, `description`, `created_at_ms`). |
-| `hub_settings` | Singleton row with `require_worker_approval`, `hub_id`, and the single shared Web login credential verifier (`web_admin_token_hash`); Local Root is an operating-system capability with no database credential row. |
+| `hub_settings` | Singleton row with `require_worker_approval` and the single shared Web login credential verifier (`web_admin_token_hash`); Local Root is an operating-system capability with no database credential row. |
 | `web_admin_sessions` | One row per successful Web login, storing only the SHA-256 verifier of that browser's opaque session credential. The plaintext session exists only in the browser cookie. Rotating or clearing the shared credential deletes every row in the same transaction; sessions have no application expiry. |
 | `enrollment_codes` | Short-lived one-time pairing codes. |
 | `hub_events` | Append-only `seq`, `kind`, `payload_json`, `created_at_ms` event log. |
@@ -124,8 +123,7 @@ Cleanup removes only that per-Task runtime directory. Confirmed Deliverables / A
 
 ## `hub.yaml`
 
-Accepts only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs`; the installation ID lives in the
-`hub_settings` row. The keys and defaults are listed under [Overridable defaults](#overridable-defaults).
+Accepts only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs`. The keys and defaults are listed under [Overridable defaults](#overridable-defaults).
 
 ## `worker.yaml`
 
@@ -163,9 +161,9 @@ executors:
 
 ## Admin CLI Credential
 
-The Admin CLI credential is stored at `$MYRLET_HOME/credentials.json` with owner-only permissions (`0600` on POSIX). It is a single-Hub record containing `hubId`, the canonical `hubOrigin` (`scheme://host[:port]`), `credentialId`, and the plaintext `token`. The Worker credential remains separate at `$MYRLET_HOME/worker/credentials.json`. This is a local credential store for the trusted operator's CLI machine; in the normal remote-admin flow, it is not the Hub/Worker service volume. Hub-local `--local` commands use the Hub's `$MYRLET_HOME` only to locate `hub/admin.sock` and do not write this Admin credential file.
+The Admin CLI credential is stored at `$MYRLET_HOME/credentials.json` with owner-only permissions (`0600` on POSIX). It is a single-Hub record containing the canonical `hubOrigin` (`scheme://host[:port]`), `credentialId`, and the plaintext `token`. The Worker credential remains separate at `$MYRLET_HOME/worker/credentials.json`. This is a local credential store for the trusted operator's CLI machine; in the normal remote-admin flow, it is not the Hub/Worker service volume. Hub-local `--local` commands use the Hub's `$MYRLET_HOME` only to locate `hub/admin.sock` and do not write this Admin credential file.
 
-Credential discovery, Hub-origin binding, the `GET /v1/health` check, and the fail-closed rules are
+Credential discovery, Hub-origin binding, and the fail-closed rules are
 owned by [Authorization — Admin CLI credentials](authorization.md#admin-cli-credentials) and the
 [CLI reference](../../skills/myrlet/references/cli.md). The CLI reads the root-level file first and
 falls back to `worker/credentials.json` only when it is absent, unsafe, or unreadable; a readable but

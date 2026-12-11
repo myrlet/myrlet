@@ -47,14 +47,11 @@ pub struct ErrorResponse {
     pub current_tier: Option<String>,
 }
 
-/// `GET /v1/health` body: process liveness plus the stable Hub installation identity.
-///
-/// `hubId` binds a stored Admin CLI credential to the Hub that issued it.
+/// `GET /v1/health` body: process liveness.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthResponse {
     pub status: String,
-    pub hub_id: String,
 }
 
 /// `POST /v1/enrollment-codes` request.
@@ -444,7 +441,6 @@ mod tests {
     #[test]
     fn pair_and_rotate_responses_use_the_canonical_credentials_wire_shape() {
         let credentials = WorkerCredentials {
-            hub_id: "hub_abcd".into(),
             worker_id: WorkerId::new("0000000000000000"),
             credential: "bearer-plaintext".into(),
         };
@@ -452,7 +448,6 @@ mod tests {
         assert_eq!(
             wire,
             serde_json::json!({
-                "hubId": "hub_abcd",
                 "workerId": "0000000000000000",
                 "credential": "bearer-plaintext",
             })

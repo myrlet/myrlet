@@ -32,25 +32,10 @@ pub fn welcome_frame_with(
     hub_frame(
         "hub.welcome",
         json!({
-            "hubId": "hub_stub",
             "workerId": WORKER_ID,
             "connectionId": connection_id,
             "heartbeatIntervalMs": heartbeat_interval_ms,
             "leaseTtlMs": lease_ttl_ms,
-        }),
-    )
-}
-
-/// A `hub.welcome` that names a different Hub, so the Worker must disconnect.
-pub fn wrong_hub_welcome() -> Value {
-    hub_frame(
-        "hub.welcome",
-        json!({
-            "hubId": "hub_other",
-            "workerId": WORKER_ID,
-            "connectionId": CONNECTION_ID,
-            "heartbeatIntervalMs": 5_000,
-            "leaseTtlMs": 20_000,
         }),
     )
 }

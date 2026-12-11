@@ -248,7 +248,6 @@ mod tests {
             "workerId": "0000000000000000",
             "sentAtMs": 1,
             "payload": {
-                "hubId": "hub_test",
                 "workerId": "0000000000000000",
                 "connectionId": "conn_test",
                 "heartbeatIntervalMs": 5_000,

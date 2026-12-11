@@ -23,11 +23,10 @@ use store::StoreError;
 /// Claimable Tasks considered per Worker detail read.
 const CLAIMABLE_LIMIT: usize = 50;
 
-/// `GET /health`, `GET /v1/health`: unauthenticated liveness plus the stable `hubId`.
-pub async fn health(State(state): State<HubState>) -> Json<HealthResponse> {
+/// `GET /health`, `GET /v1/health`: unauthenticated liveness.
+pub async fn health() -> Json<HealthResponse> {
     Json(HealthResponse {
         status: "ok".to_string(),
-        hub_id: state.hub_id.clone(),
     })
 }
 
@@ -35,10 +34,7 @@ pub async fn health(State(state): State<HubState>) -> Json<HealthResponse> {
 pub async fn pair_worker(State(state): State<HubState>, body: Body) -> Result<Response, ApiError> {
     run_bounded(state.clone(), async move {
         let request: PairWorkerRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let (paired, event) = state
-            .store
-            .redeem_pairing_code(state.hub_id.clone(), request, now_ms())
-            .await?;
+        let (paired, event) = state.store.redeem_pairing_code(request, now_ms()).await?;
         state.publish_event(Some(event));
         Ok(Json(paired).into_response())
     })
@@ -226,7 +222,7 @@ pub async fn rotate_worker(
         let fence = state.fence(&worker_id).await;
         let (rotated, event) = state
             .store
-            .rotate_worker_credential(state.hub_id.clone(), worker_id.clone(), now_ms())
+            .rotate_worker_credential(worker_id.clone(), now_ms())
             .await?;
         state.publish_event(Some(event));
         state.disconnect_worker(&worker_id);

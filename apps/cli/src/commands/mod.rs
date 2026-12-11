@@ -42,7 +42,6 @@ impl Env<'_> {
     pub(super) fn source(&self) -> CredentialSource<'_> {
         CredentialSource {
             hub_url: self.hub_url,
-            hub_ca_file: self.hub_ca_file,
             admin_token: self.admin_token,
             home: self.home,
         }

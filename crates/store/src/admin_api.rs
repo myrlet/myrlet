@@ -17,10 +17,10 @@ store_facade! {
         admin::create_device_request(conn, &verification_url, now_ms)
     }
     /// Poll or redeem one Device Authorization device code.
-    redeem_device_code(hub_id: String, device_code: String, now_ms: i64)
+    redeem_device_code(device_code: String, now_ms: i64)
         -> DeviceTokenResponse
     {
-        admin::redeem_device_code(conn, &hub_id, &device_code, now_ms)
+        admin::redeem_device_code(conn, &device_code, now_ms)
     }
     /// Pending, unexpired Device Authorization requests.
     list_pending_device_requests(now_ms: i64) -> Vec<protocol::AdminDeviceRequestSummary> {

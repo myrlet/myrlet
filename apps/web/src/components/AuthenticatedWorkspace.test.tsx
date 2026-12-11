@@ -84,7 +84,7 @@ function Harness({
     enrollmentCode: null,
     issuingCode: false,
     createEnrollmentCode: async () => undefined,
-    rotateWorker: async () => ({ hubId: "hub-test", workerId: WORKER.workerId, credential: "" }),
+    rotateWorker: async () => ({ workerId: WORKER.workerId, credential: "" }),
     revokeWorker: async () => undefined,
     approveWorker: async () => undefined,
     updateWorker: async (workerId: string) => ({

@@ -168,7 +168,6 @@ async fn run(state: HubState, worker_id: WorkerId, token: String, mut socket: We
         drop(fence);
     }
     let welcome = HubWelcomePayload {
-        hub_id: state.hub_id.clone(),
         worker_id: worker_id.clone(),
         connection_id: connection_id.clone(),
         heartbeat_interval_ms: HEARTBEAT_INTERVAL_MS,

@@ -73,11 +73,10 @@ pub struct WorkerHelloPayload {
     pub retained_task_ids: Vec<TaskId>,
 }
 
-/// `hub.welcome`: the Hub identity, the in-memory `connectionId`, and the fixed timings.
+/// `hub.welcome`: the in-memory `connectionId` and the fixed timings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HubWelcomePayload {
-    pub hub_id: String,
     pub worker_id: WorkerId,
     pub connection_id: String,
     pub heartbeat_interval_ms: u64,
@@ -207,9 +206,8 @@ mod tests {
     }
 
     #[test]
-    fn welcome_carries_hub_worker_connection_and_timings() {
+    fn welcome_carries_worker_connection_and_timings() {
         let welcome = HubWelcomePayload {
-            hub_id: "hub_1".into(),
             worker_id: WorkerId::new("0000000000000000"),
             connection_id: "conn_1".into(),
             heartbeat_interval_ms: 5_000,

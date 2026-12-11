@@ -100,7 +100,6 @@ fn match_device_code(
 /// error variants to `403` / `410` / `401`; a `pending` request is not an error.
 pub fn redeem_device_code(
     conn: &mut Connection,
-    hub_id: &str,
     device_code: &str,
     now_ms: i64,
 ) -> Result<DeviceTokenResponse, StoreError> {
@@ -139,7 +138,6 @@ pub fn redeem_device_code(
     )?;
     tx.commit()?;
     Ok(DeviceTokenResponse::Approved {
-        hub_id: hub_id.to_string(),
         credential_id,
         credential,
     })

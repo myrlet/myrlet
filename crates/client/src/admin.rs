@@ -1,13 +1,12 @@
-//! Remote Admin onboarding over the native transport: Hub identity, Device Authorization,
-//! Web login, and Admin credential management (`hub-api.md#authentication-and-admin-credential-lifecycle`).
+//! Remote Admin onboarding over the native transport: Device Authorization, Web login, and
+//! Admin credential management (`hub-api.md#authentication-and-admin-credential-lifecycle`).
 //!
 //! Every call here is credential-scoped: a `HubAdmin` is built only from an Admin bearer,
-//! and the unauthenticated probes deliberately never attach it, so a stored Admin token is
-//! never sent to a Hub it was not issued by.
+//! and is never attached to an unauthenticated request.
 
 use protocol::{
     AdminCredentialListResponse, AdminDeviceRequestListResponse, DeviceAuthorizationResponse,
-    DeviceTokenResponse, HealthResponse, RotateWebAdminTokenResponse,
+    DeviceTokenResponse, RotateWebAdminTokenResponse,
 };
 
 use crate::error::ClientError;
@@ -27,23 +26,6 @@ pub struct HubAdmin {
     base_url: String,
     bearer: String,
     http: reqwest::Client,
-}
-
-/// Read the unauthenticated Hub identity at `base_url` (`GET /v1/health`).
-///
-/// No credential is ever attached, so this is safe to call against an unverified Hub
-/// before deciding whether a stored token may be sent.
-pub async fn probe_hub_identity(
-    base_url: &str,
-    ca_file: Option<&std::path::Path>,
-) -> Result<HealthResponse, ClientError> {
-    let http = transport::client(ca_file)?;
-    let url = format!("{}/v1/health", normalize_origin(base_url)?);
-    let (status, body) = transport::send(&http, "GET", &url, None, None, None).await?;
-    if !(200..300).contains(&status) {
-        return Err(ClientError::from_http_response(status, &body));
-    }
-    decode_direct(&body)
 }
 
 /// Start one Device Authorization request (`POST /v1/auth/device-requests`).

@@ -232,7 +232,7 @@ async fn queued_coordination_with_rotated_credential_cannot_write_or_replay() {
         .unwrap()
         .0;
     let (rotated, _) = store
-        .rotate_worker_credential("hub_1".into(), worker_id.clone(), T0 + 1)
+        .rotate_worker_credential(worker_id.clone(), T0 + 1)
         .await
         .unwrap();
     let seq = store.latest_seq().await.unwrap();

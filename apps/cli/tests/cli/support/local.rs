@@ -110,7 +110,6 @@ pub(crate) fn short_worker_home(credential: &str) -> tempfile::TempDir {
 /// Store a complete Worker credential through the protocol's private atomic writer.
 pub(crate) fn save_credentials(path: &Path, credential: &str) {
     let credentials = WorkerCredentials {
-        hub_id: "hub_test".into(),
         worker_id: WorkerId::new("0000000000000000"),
         credential: credential.into(),
     };

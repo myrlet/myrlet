@@ -61,7 +61,7 @@ async fn pairing_rotation_and_revocation_fence_credentials() {
     assert_eq!(issued.expires_at_ms, T0 + 60_000);
     let request = pair_request_for(issued.enrollment_code, WORKER);
     let (paired, event) = store
-        .redeem_pairing_code("hub_1".into(), request.clone(), T0)
+        .redeem_pairing_code(request.clone(), T0)
         .await
         .unwrap();
     assert_eq!(event.kind, "worker.paired");
@@ -79,10 +79,10 @@ async fn pairing_rotation_and_revocation_fence_credentials() {
         .unwrap();
     assert_eq!(authenticated.worker_id, worker());
     assert_eq!(authenticated.permission_tier, PermissionTier::Worker);
-    let reuse = store.redeem_pairing_code("hub_1".into(), request, T0).await;
+    let reuse = store.redeem_pairing_code(request, T0).await;
     assert!(matches!(reuse, Err(StoreError::Unauthorized)));
     let rotated = store
-        .rotate_worker_credential("hub_1".into(), worker(), T0)
+        .rotate_worker_credential(worker(), T0)
         .await
         .unwrap()
         .0;

@@ -38,7 +38,7 @@ pub async fn device_token(
     run_bounded(state.clone(), async move {
         match state
             .store
-            .redeem_device_code(state.hub_id.clone(), device_code, now_ms())
+            .redeem_device_code(device_code, now_ms())
             .await?
         {
             DeviceTokenResponse::Pending {

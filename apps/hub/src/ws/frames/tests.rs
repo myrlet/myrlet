@@ -29,11 +29,7 @@ async fn hub_with_worker() -> (tempfile::TempDir, HubState, WorkerId) {
         shutdown_timeout_ms: 1_000,
         ui_enabled: false,
     };
-    let state = HubState::new(
-        config,
-        Arc::new(HubStore::open_in_memory().unwrap()),
-        "hub_test".to_string(),
-    );
+    let state = HubState::new(config, Arc::new(HubStore::open_in_memory().unwrap()));
     let worker_id = WorkerId::new(WORKER);
     state
         .store

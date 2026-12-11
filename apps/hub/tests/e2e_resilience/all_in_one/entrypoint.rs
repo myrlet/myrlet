@@ -123,8 +123,8 @@ impl Entrypoint {
         // creates the schema and the credential in one SQLite file, so it must precede the
         // Hub's first start. The entrypoint itself writes hub.yaml; create it here so the
         // seed's store opens the same file the Hub will.
-        // Seed the Hub database with the SAME writer the Hub uses, so the schema, the
-        // stable hubId, and the credential row are created together before first start.
+        // Seed the Hub database with the SAME writer the Hub uses, so the schema and the
+        // credential row are created together before first start.
         let admin_home = home.join("operator-home");
         protocol::ensure_private_dir(&admin_home).expect("admin home");
         // A deliberately hostile layout (a symlinked managed directory) is refused before any
