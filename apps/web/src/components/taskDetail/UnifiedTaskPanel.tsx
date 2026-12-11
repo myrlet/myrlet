@@ -42,7 +42,7 @@ export interface UnifiedTaskPanelProps {
   readonly activityHint?: ActivityHint | null;
   readonly progressSummary: ProgressSummary | null;
   readonly tree: TaskTreeResponse | null;
-  readonly onOpenReport: (markdown: string, recordedAtMs: number | null) => void;
+  readonly onOpenReport: (markdown: string, recordedAtMs: number | null, source?: "summary") => void;
   readonly onOpenDetails?: () => void;
   readonly onCopyText?: (label: string, text: string) => void;
   readonly onSelectTask?: (taskId: string) => void;

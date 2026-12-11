@@ -40,6 +40,21 @@ function formatPreviewBudget(): string {
   return `${Math.floor(ARTIFACT_PREVIEW_MAX_BYTES / 1024)} KiB`;
 }
 
+/**
+ * Read a Blob as text without depending on `Blob.text`, which jsdom does not
+ * implement. `FileReader` reads asynchronously and is available in every
+ * browser this UI targets.
+ */
+function readBlobText(blob: Blob): Promise<string> {
+  if (typeof blob.text === "function") return blob.text();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(reader.error ?? new Error("The Artifact could not be decoded."));
+    reader.readAsText(blob);
+  });
+}
+
 function prettyJson(text: string): string {
   try {
     return JSON.stringify(JSON.parse(text), null, 2);
@@ -80,7 +95,7 @@ export function ArtifactPreviewRenderer({
           setState({ status: "tooLarge" });
           return;
         }
-        const text = await blob.text();
+        const text = await readBlobText(blob);
         if (!cancelled) setState({ status: "ready", text });
       })
       .catch((error: unknown) => {
@@ -215,7 +230,7 @@ export function ArtifactPreviewRenderer({
   return (
     <div className="artifact-preview">
       <pre className="artifact-preview-text">
-        <code>{artifact.kind === "json" ? prettyJson(state.text) : state.text}</code>
+        <code>{artifact.extension === "json" ? prettyJson(state.text) : state.text}</code>
       </pre>
     </div>
   );

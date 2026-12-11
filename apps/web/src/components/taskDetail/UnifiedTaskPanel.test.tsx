@@ -70,7 +70,8 @@ describe("UnifiedTaskPanel", () => {
     }));
     expect(screen.getByText("Waiting for prerequisites")).toBeTruthy();
     expect(screen.getByText("Blocked by")).toBeTruthy();
-    const blocker = screen.getByRole("button", { name: /dep-draft-001 \(Draft\)/ });
+    const blocker = screen.getByRole("button", { name: /dep-draft-00 \(Draft\)/ });
+    expect(blocker.getAttribute("title")).toBe("dep-draft-001");
     fireEvent.click(blocker);
     expect(view.onSelectTask).toHaveBeenCalledWith("dep-draft-001");
   });
@@ -150,7 +151,7 @@ describe("UnifiedTaskPanel", () => {
     expect(screen.getByText("Native assistant message")).toBeTruthy();
     expect(screen.getByText(/Private report heading/)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /Open full result/ }));
+    fireEvent.click(screen.getByRole("button", { name: "View result" }));
     expect(view.onOpenReport).toHaveBeenCalledWith(task.deliverable.result?.markdown, 2100);
 
     view.refresh({
@@ -175,6 +176,7 @@ describe("UnifiedTaskPanel", () => {
         task={task}
         onOpenReport={vi.fn()}
         emptyFallback={<span>No result or artifacts yet</span>}
+        showEmptyState
       />,
     );
     expect(screen.getByRole("region", { name: "Result and artifacts" })).toBeTruthy();
@@ -248,7 +250,7 @@ describe("UnifiedTaskPanel", () => {
     const clamp = view.container.querySelector(".inline-task-desc-clamp");
     expect(clamp?.textContent).toBe(prompt);
 
-    fireEvent.click(screen.getByRole("button", { name: "Expand instructions" }));
+    fireEvent.click(screen.getByRole("button", { name: /Task instructions|Expand instructions/ }));
     expect(view.container.querySelector(".inline-task-desc-clamp")).toBeNull();
     expect(view.container.querySelector(".inline-task-desc-body")?.textContent).toContain("fourth line");
 
@@ -265,10 +267,12 @@ describe("UnifiedTaskPanel", () => {
         routing: { ...base.task.routing, requiredCapabilities: ["xcode"] },
       },
     }));
-    expect(screen.getByText("Routing")).toBeTruthy();
-    expect(screen.queryByText("Required capabilities")).toBeNull();
-    fireEvent.click(screen.getByText("Routing"));
-    expect(screen.getByText("Required capabilities")).toBeTruthy();
+    const routing = screen.getByText("Routing").closest("details");
+    expect(routing).not.toBeNull();
+    expect(routing!.open).toBe(false);
+    fireEvent.click(routing!.querySelector("summary")!);
+    expect(routing!.open).toBe(true);
+    expect(within(routing as HTMLElement).getByText("Required capabilities")).toBeTruthy();
   });
 
   it("retains uncertain execution and archived observations", () => {

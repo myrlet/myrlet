@@ -186,8 +186,9 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     }
   }, [restoreScrollTop, selectionId]);
 
-  const openReport = (markdown: string, recordedAtMs: number | null): void => {
+  const openReport = (markdown: string, recordedAtMs: number | null, source?: "summary"): void => {
     onOpenReport({
+      source,
       taskId: task?.id ?? selectionId ?? "",
       title: task?.task.title ?? summary?.title ?? "Task report",
       markdown,

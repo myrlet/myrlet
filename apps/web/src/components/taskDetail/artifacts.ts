@@ -9,14 +9,7 @@
 
 import type { ArtifactMetadata, TaskRecord } from "../../api/types";
 
-export type ArtifactKind =
-  | "markdown"
-  | "text"
-  | "code"
-  | "json"
-  | "image"
-  | "archive"
-  | "binary";
+export type ArtifactKind = "markdown" | "code" | "diff" | "image" | "html" | "file";
 
 /** One Artifact with the presentation facts derived from its name and media type. */
 export interface TaskArtifact extends ArtifactMetadata {
@@ -31,10 +24,10 @@ const JSON_EXTS = new Set(["json", "jsonl", "ndjson", "yaml", "yml", "toml", "xm
 const CODE_EXTS = new Set([
   "ts", "tsx", "js", "jsx", "mjs", "cjs", "rs", "py", "go", "java",
   "c", "cc", "cpp", "h", "hpp", "sh", "bash", "zsh", "css", "scss",
-  "html", "htm", "sql", "rb", "swift", "kt", "php", "lua", "zig",
+   "sql", "rb", "swift", "kt", "php", "lua", "zig",
 ]);
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "bmp", "avif"]);
-const ARCHIVE_EXTS = new Set(["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar"]);
+
 
 /** The name after the last dot, lowercased; query strings are ignored. */
 export function artifactExtension(name: string): string {
@@ -52,22 +45,13 @@ export function artifactKind(
   mediaType?: string | null,
 ): ArtifactKind {
   const ext = artifactExtension(name);
-  if (MARKDOWN_EXTS.has(ext)) return "markdown";
-  if (JSON_EXTS.has(ext)) return "json";
-  if (CODE_EXTS.has(ext)) return "code";
-  if (TEXT_EXTS.has(ext)) return "text";
-  if (IMAGE_EXTS.has(ext)) return "image";
-  if (ARCHIVE_EXTS.has(ext)) return "archive";
-
-  const type = mediaType?.toLowerCase() ?? "";
-  if (type === "text/markdown" || type === "text/x-markdown") return "markdown";
-  if (type === "application/json" || type.endsWith("+json")) return "json";
-  if (type.startsWith("image/")) return "image";
-  if (type.includes("zip") || type.includes("tar") || type.includes("compressed")) {
-    return "archive";
-  }
-  if (type.startsWith("text/")) return "text";
-  return "binary";
+  const type = mediaType?.split(";", 1)[0].trim().toLowerCase() ?? "";
+  if (ext === "html" || ext === "htm" || type === "text/html") return "html";
+  if (ext === "diff" || ext === "patch" || type === "text/x-diff") return "diff";
+  if (MARKDOWN_EXTS.has(ext) || type.includes("markdown")) return "markdown";
+  if (IMAGE_EXTS.has(ext) || type.startsWith("image/")) return "image";
+  if (CODE_EXTS.has(ext) || TEXT_EXTS.has(ext) || JSON_EXTS.has(ext) || type.startsWith("text/") || type.endsWith("json")) return "code";
+  return "file";
 }
 
 export function projectArtifact(artifact: ArtifactMetadata): TaskArtifact {
@@ -85,8 +69,8 @@ export function taskArtifacts(task: TaskRecord): readonly TaskArtifact[] {
 /** Kinds whose bytes render safely as bounded plain text in the browser. */
 export function isPreviewableKind(
   kind: ArtifactKind,
-): kind is "markdown" | "text" | "code" | "json" {
-  return kind === "markdown" || kind === "text" || kind === "code" || kind === "json";
+): kind is "markdown" | "code" {
+  return kind === "markdown" || kind === "code";
 }
 
 /** Hard cap on bytes decoded for an inline preview; larger files download instead. */

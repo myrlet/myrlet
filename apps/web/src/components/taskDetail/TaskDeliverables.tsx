@@ -1,17 +1,34 @@
 /**
- * Former Deliverables surface, now the shared Result & Artifacts module.
+ * Former Deliverables surface, retained as a thin compatibility wrapper.
  *
- * `ResultAndArtifacts` carries the Hub Result, the native Harness summary,
- * confirmed Artifacts, and grouped Links. It is the one presentation for both
- * the narrow Overview and the expanded workbench. This module keeps the old
- * import path for existing callers; new code should import the shared module
- * directly.
+ * New code should render `ResultAndArtifacts` directly: it carries the Result,
+ * native Harness summary, Artifacts, and grouped Links, and is usable both in
+ * the narrow Overview and the expanded workbench. This wrapper keeps the
+ * historical props (`task`, `outputs`, `loaded`) working for existing callers
+ * without duplicating the Result semantics; `loaded` only decides whether the
+ * legacy "None yet" placeholder shows.
  */
 
-export {
-  ResultAndArtifacts as TaskDeliverables,
-  ResultAndArtifacts,
-  TaskRelatedResources,
-  resultPreviewText as resultExcerpt,
-} from "./ResultAndArtifacts";
-export type { ResultAndArtifactsProps as TaskDeliverablesProps } from "./ResultAndArtifacts";
+import type { RefObject } from "react";
+
+import type { HubClient } from "../../api/client";
+import type { ArtifactMetadata, TaskRecord } from "../../api/types";
+import type { TaskDeliverable } from "../../model/taskDeliverables";
+import { ResultAndArtifacts, TaskRelatedResources } from "./ResultAndArtifacts";
+
+export { TaskRelatedResources };
+export { resultPreviewText as resultExcerpt } from "./ResultAndArtifacts";
+
+export interface TaskDeliverablesProps {
+  readonly task: TaskRecord;
+  readonly outputs: readonly TaskDeliverable[];
+  readonly loaded: boolean;
+  readonly onOpenReport: (markdown: string, recordedAtMs: number | null) => void;
+  readonly onCopyText?: (label: string, text: string) => void;
+  readonly onDownloadArtifact?: (artifact: ArtifactMetadata) => void;
+  readonly clientRef?: RefObject<HubClient | null>;
+}
+
+export function TaskDeliverables(props: TaskDeliverablesProps) {
+  return <ResultAndArtifacts {...props} showEmptyState={props.loaded} />;
+}

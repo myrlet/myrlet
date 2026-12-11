@@ -30,7 +30,6 @@ import {
   FileArchive,
   FileCode2,
   FileImage,
-  FileJson2,
   FileSpreadsheet,
   FileText,
   GitCommitHorizontal,
@@ -52,23 +51,11 @@ import "./result-artifacts.css";
 const ResultMarkdown = lazy(() => import("../ResultMarkdown"));
 
 export const ARTIFACT_KIND_LABELS: Readonly<Record<ArtifactKind, string>> = {
-  markdown: "Markdown",
-  text: "Text",
-  code: "Code",
-  json: "Data",
-  image: "Image",
-  archive: "Archive",
-  binary: "Binary",
+  markdown: "Markdown", code: "Code", diff: "Diff", image: "Image", html: "HTML", file: "File",
 };
 
 const ARTIFACT_ICONS: Readonly<Record<ArtifactKind, typeof File>> = {
-  markdown: FileText,
-  text: FileText,
-  code: FileCode2,
-  json: FileJson2,
-  image: FileImage,
-  archive: FileArchive,
-  binary: File,
+  markdown: FileText, code: FileCode2, diff: FileCode2, image: FileImage, html: FileCode2, file: File,
 };
 
 const presentation = {
@@ -178,6 +165,67 @@ function ResourceList({
   );
 }
 
+function ArtifactRow({
+  taskId,
+  artifact,
+  clientRef,
+  onDownload,
+  downloading,
+}: {
+  readonly taskId: string;
+  readonly artifact: TaskArtifact;
+  readonly clientRef: RefObject<HubClient | null> | undefined;
+  readonly onDownload: (artifact: TaskArtifact) => void;
+  readonly downloading: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const Icon = ARTIFACT_ICONS[artifact.kind];
+  return (
+    <li>
+      <div className="artifact-row" data-open={open ? "true" : undefined}>
+        <button
+          type="button"
+          className="task-deliverable artifact-row-summary"
+          aria-expanded={open}
+          title={`${open ? "Hide" : "Show"} preview of ${artifact.name}`}
+          onClick={() => setOpen((current) => !current)}
+        >
+          <Icon className="task-deliverable-icon" size={15} strokeWidth={1.75} aria-hidden="true" />
+          <span className="task-deliverable-copy">
+            <strong>{artifact.name}</strong>
+            <span>
+              {ARTIFACT_KIND_LABELS[artifact.kind]} · {formatBytes(artifact.sizeBytes)}
+              {artifact.mediaType ? ` · ${artifact.mediaType}` : ""}
+            </span>
+          </span>
+          <ChevronRight className="artifact-row-chevron" size={13} aria-hidden="true" />
+        </button>
+        {open ? (
+          <div className="artifact-row-body">
+            <ArtifactPreviewRenderer
+              taskId={taskId}
+              artifact={artifact}
+              clientRef={clientRef}
+              onDownload={onDownload}
+            />
+            {isPreviewableKind(artifact.kind) ? (
+              <button
+                type="button"
+                className="task-section-link artifact-download"
+                disabled={downloading}
+                onClick={() => onDownload(artifact)}
+              >
+                <Download size={12} strokeWidth={1.75} aria-hidden="true" />
+                {downloading ? "Downloading…" : "Download file"}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </li>
+  );
+}
+
 function ResultBlock({
   markdown,
   recordedAtMs,
@@ -186,7 +234,7 @@ function ResultBlock({
 }: {
   readonly markdown: string;
   readonly recordedAtMs: number | null;
-  readonly onOpenReport: (markdown: string, recordedAtMs: number | null) => void;
+  readonly onOpenReport: (markdown: string, recordedAtMs: number | null, source?: "summary") => void;
   readonly onCopyText?: (label: string, text: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -221,7 +269,7 @@ function ResultBlock({
             onClick={() => onOpenReport(markdown, recordedAtMs)}
           >
             <FileText size={13} aria-hidden="true" />
-            Open full result
+            View result
           </button>
         </span>
       </div>
@@ -250,9 +298,11 @@ function ResultBlock({
 
 function SummaryBlock({
   summary,
+  onOpenReport,
   onCopyText,
 }: {
   readonly summary: string;
+  readonly onOpenReport: (text: string, at: number | null, source?: "summary") => void;
   readonly onCopyText?: (label: string, text: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -262,7 +312,7 @@ function SummaryBlock({
     <div className="ra-summary">
       <div className="ra-head">
         <span className="ra-kicker">Harness summary</span>
-        <span className="ra-tag">Native Harness text · not the Hub Result</span>
+        <button type="button" className="ra-action" data-report-trigger="true" onClick={() => onOpenReport(summary, null, "summary")}>Open full summary</button>
         {onCopyText === undefined ? null : (
           <span className="ra-actions">
             <button
@@ -346,11 +396,16 @@ export interface ResultAndArtifactsProps {
   readonly task: TaskRecord;
   /** Explicit Deliverable Links, e.g. from `useTaskDeliverables`. */
   readonly outputs?: readonly TaskDeliverable[];
-  /** Kept for the former Deliverables surface; the module does no async load of its own. */
   readonly loaded?: boolean;
+  /**
+   * Render an empty-state label instead of nothing when no summary, Result,
+   * Artifact, or Link exists. `TaskDeliverables` keeps this on for its legacy
+   * callers; the Overview leaves it off.
+   */
+  readonly showEmptyState?: boolean;
   /** Live Hub client, used to preview and download Artifact bytes when no callback exists. */
   readonly clientRef?: RefObject<HubClient | null>;
-  readonly onOpenReport: (markdown: string, recordedAtMs: number | null) => void;
+  readonly onOpenReport: (markdown: string, recordedAtMs: number | null, source?: "summary") => void;
   readonly onCopyText?: (label: string, text: string) => void;
   readonly onDownloadArtifact?: (artifact: ArtifactMetadata) => void;
   /** Render this instead of nothing when no summary, Result, Artifact, or Link exists. */
@@ -365,6 +420,7 @@ export function ResultAndArtifacts({
   onCopyText,
   onDownloadArtifact,
   emptyFallback,
+  showEmptyState = false,
 }: ResultAndArtifactsProps) {
   const result = task.deliverable.result;
   const hasResult = hasResultMarkdown(result?.markdown);
@@ -382,10 +438,15 @@ export function ResultAndArtifacts({
     !hasResult && summary === null && artifacts.length === 0 && outputs.length === 0;
 
   if (isEmpty) {
-    if (emptyFallback === undefined || emptyFallback === null) return null;
+    if (!showEmptyState) return null;
     return (
       <section className="task-result-artifacts task-result-artifacts-empty" aria-label="Result and artifacts">
-        {emptyFallback}
+        {emptyFallback ?? (
+          <p className="ra-empty">
+            <span className="task-inline-label">Result &amp; artifacts</span>
+            <span className="task-inline-muted">None yet</span>
+          </p>
+        )}
       </section>
     );
   }
@@ -402,7 +463,7 @@ export function ResultAndArtifacts({
               onCopyText={onCopyText}
             />
           ) : null}
-          {summary !== null ? <SummaryBlock summary={summary} onCopyText={onCopyText} /> : null}
+          {summary !== null ? <SummaryBlock summary={summary} onOpenReport={onOpenReport} onCopyText={onCopyText} /> : null}
         </div>
       ) : null}
 
@@ -412,45 +473,16 @@ export function ResultAndArtifacts({
             Artifacts <span className="ra-count tabular">{artifacts.length}</span>
           </span>
           <ul className="task-deliverable-list" aria-label="Artifacts">
-            {artifacts.map((artifact) => {
-              const Icon = ARTIFACT_ICONS[artifact.kind];
-              return (
-                <li key={artifact.id}>
-                  <details className="artifact-row">
-                    <summary className="task-deliverable artifact-row-summary">
-                      <Icon className="task-deliverable-icon" size={15} strokeWidth={1.75} aria-hidden="true" />
-                      <span className="task-deliverable-copy">
-                        <strong>{artifact.name}</strong>
-                        <span>
-                          {ARTIFACT_KIND_LABELS[artifact.kind]} · {formatBytes(artifact.sizeBytes)}
-                          {artifact.mediaType ? ` · ${artifact.mediaType}` : ""}
-                        </span>
-                      </span>
-                      <ChevronRight className="artifact-row-chevron" size={13} aria-hidden="true" />
-                    </summary>
-                    <div className="artifact-row-body">
-                      <ArtifactPreviewRenderer
-                        taskId={task.id}
-                        artifact={artifact}
-                        clientRef={clientRef}
-                        onDownload={download}
-                      />
-                      {isPreviewableKind(artifact.kind) ? (
-                        <button
-                          type="button"
-                          className="task-section-link artifact-download"
-                          disabled={downloadingId === artifact.id}
-                          onClick={() => download(artifact)}
-                        >
-                          <Download size={12} strokeWidth={1.75} aria-hidden="true" />
-                          {downloadingId === artifact.id ? "Downloading…" : "Download file"}
-                        </button>
-                      ) : null}
-                    </div>
-                  </details>
-                </li>
-              );
-            })}
+            {artifacts.map((artifact) => (
+              <ArtifactRow
+                key={artifact.id}
+                taskId={task.id}
+                artifact={artifact}
+                clientRef={clientRef}
+                onDownload={download}
+                downloading={downloadingId === artifact.id}
+              />
+            ))}
           </ul>
         </div>
       ) : null}

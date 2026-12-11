@@ -2,8 +2,8 @@
  * Result vs Summary semantics on the Task surface.
  *
  * A Deliverable Summary is the Harness's last assistant text, explicitly not a
- * Result. The Result reader and its "view result" trigger must be driven only
- * by `deliverable.result`; a Summary never masquerades as one.
+ * Result. The Result reader and its "View result" trigger must be driven only by
+ * `deliverable.result`; a Summary never masquerades as one.
  */
 
 import { cleanup, render, screen } from "@testing-library/react";
@@ -32,7 +32,7 @@ describe("TaskDeliverables Result presence", () => {
       makeTaskRecord("result-only", { deliverable: withResult("# Result") }),
     );
     expect(screen.getByRole("button", { name: "View result" })).toBeTruthy();
-    expect(screen.queryByText("No deliverables yet.")).toBeNull();
+    expect(screen.queryByText("None yet")).toBeNull();
   });
 
   it("shows a Summary-only Task without treating it as a Result", () => {
@@ -43,10 +43,10 @@ describe("TaskDeliverables Result presence", () => {
     );
     expect(screen.queryByRole("button", { name: "View result" })).toBeNull();
     expect(screen.getByText("Interim assistant message")).toBeTruthy();
-    expect(screen.queryByText("No deliverables yet.")).toBeNull();
+    expect(screen.queryByText("None yet")).toBeNull();
   });
 
-  it("offers the reader when both are present, without confusing the sources", () => {
+  it("labels the native summary apart from the Hub Result when both exist", () => {
     renderDeliverables(
       makeTaskRecord("both", {
         deliverable: makeDeliverable({
@@ -56,6 +56,8 @@ describe("TaskDeliverables Result presence", () => {
       }),
     );
     expect(screen.getByRole("button", { name: "View result" })).toBeTruthy();
+    expect(screen.getByText("Hub Result")).toBeTruthy();
+    expect(screen.getByText("Harness summary")).toBeTruthy();
   });
 
   it("states the empty case when no part is present", () => {

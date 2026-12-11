@@ -58,10 +58,10 @@ describe("TaskDetailPanel unified task view", () => {
   it("renders Overview and Activity tabs with Overview active by default", () => {
     const view = renderPanel();
     const tabs = view.container.querySelectorAll('[role="tab"]');
-    expect(tabs).toHaveLength(3);
-    expect(screen.getByRole("tab", { name: "Result" }).getAttribute("aria-selected")).toBe("false");
+    expect(tabs).toHaveLength(2);
     expect(screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("tab", { name: /Activity/ }).getAttribute("aria-selected")).toBe("false");
+    expect(screen.queryByRole("tab", { name: "Result" })).toBeNull();
     expect(screen.getByRole("button", { name: "View result" })).toBeTruthy();
   });
 
@@ -115,16 +115,17 @@ describe("TaskDetailPanel unified task view", () => {
     await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
   });
 
-  it("shows the exact original prompt inline as Markdown and copies it", async () => {
+  it("shows the exact original prompt inline as Markdown, clamped to three lines, and copies it", async () => {
     const prompt = "Original request\n\nKeep this text exact.";
     const view = renderPanel(makeTaskRecord("requirements", {
       status: "finished",
       task: { ...makeTaskRecord("template").task, prompt },
     }));
-    const disclosure = view.container.querySelector<HTMLDetailsElement>(".inline-task-desc");
+    const disclosure = view.container.querySelector<HTMLElement>(".inline-task-desc");
     expect(disclosure).not.toBeNull();
     expect(screen.getByText("Task instructions")).toBeTruthy();
-    fireEvent.click(disclosure!.querySelector("summary")!);
+    expect(view.container.querySelector(".inline-task-desc-clamp")?.textContent).toBe(prompt);
+    fireEvent.click(screen.getByRole("button", { name: /Task instructions|Expand instructions/ }));
     await waitFor(() => {
       expect(disclosure!.querySelector(".inline-task-desc-body")?.textContent).toContain("Original request");
       expect(disclosure!.querySelector(".inline-task-desc-body")?.textContent).toContain("Keep this text exact.");
@@ -187,8 +188,9 @@ describe("TaskDetailPanel unified task view", () => {
       task: { ...base.task, dependencies: ["dep-draft-001"] },
       blockedBy: [{ taskId: "dep-draft-001", status: "draft" }],
     }));
-    expect(screen.getByText(/Blocked by .*Draft/)).toBeTruthy();
-    expect(screen.getByText("Draft")).toBeTruthy();
+    expect(screen.getByText("Blocked by")).toBeTruthy();
+    const blocker = screen.getByRole("button", { name: /dep-draft-00 \(Draft\)/ });
+    expect(blocker.getAttribute("title")).toBe("dep-draft-001");
   });
 
   it("shows required capabilities on queued tasks (UX-002)", () => {
@@ -205,7 +207,7 @@ describe("TaskDetailPanel unified task view", () => {
     expect(screen.getByText("gpu")).toBeTruthy();
   });
 
-  it("states unrecorded cancel answer and draft release path honestly (UX-012)", () => {
+  it("states unrecorded cancel answer honestly and never offers lifecycle commands", () => {
     renderPanel(makeTaskRecord("cancelled-task", {
       status: "cancelled",
       cancelState: null,
@@ -217,7 +219,7 @@ describe("TaskDetailPanel unified task view", () => {
     cleanup();
     renderPanel(makeTaskRecord("draft-task", { status: "draft" }));
     expect(screen.getByText("Draft · not released for execution")).toBeTruthy();
-    expect(screen.getByText(/myrlet trigger draft-task/)).toBeTruthy();
+    expect(screen.queryByText(/myrlet trigger draft-task/)).toBeNull();
   });
 
   it("switches Overview and Activity tabs with ArrowRight and exposes tabpanel ARIA (UX-006)", () => {

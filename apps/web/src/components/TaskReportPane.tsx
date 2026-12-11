@@ -16,6 +16,7 @@ import { useModalFocus } from "../state/useModalFocus";
 const ResultMarkdown = lazy(() => import("./ResultMarkdown"));
 
 export interface TaskReportView {
+  readonly source?: "summary";
   readonly taskId: string;
   readonly title: string;
   readonly markdown: string;
@@ -44,8 +45,9 @@ export function TaskReportPane({
   });
   const live = liveTask !== null && liveTask.id === report.taskId ? liveTask : null;
   const liveResult = live?.deliverable.result ?? null;
-  const markdown = liveResult !== null ? liveResult.markdown : report.markdown;
-  const recordedAtMs = liveResult !== null ? liveResult.recordedAtMs : report.recordedAtMs;
+  const summary = report.source === "summary";
+  const markdown = live ? (summary ? live.deliverable.summary : liveResult?.markdown) ?? "" : report.markdown;
+  const recordedAtMs = summary ? null : liveResult?.recordedAtMs ?? report.recordedAtMs;
   const title = live?.task.title || report.title;
 
   useEscapeLayer(true, onClose);
@@ -62,7 +64,7 @@ export function TaskReportPane({
         className="task-report-pane"
         role="dialog"
         aria-modal="true"
-        aria-label={`Result report — ${title}`}
+        aria-label={`${summary ? "Harness summary" : "Result report"} — ${title}`}
         tabIndex={-1}
         onKeyDown={onDialogKeyDown}
       >
@@ -87,10 +89,10 @@ export function TaskReportPane({
           <button
             type="button"
             className="button button-sm button-ghost"
-            onClick={() => onCopyText("Full result", markdown)}
+            onClick={() => onCopyText(summary ? "Harness summary" : "Full result", markdown)}
           >
             <Copy size={13} strokeWidth={1.75} aria-hidden="true" />
-            <span>Copy result</span>
+            <span>{summary ? "Copy summary" : "Copy result"}</span>
           </button>
           <button
             ref={closeRef}
@@ -107,7 +109,7 @@ export function TaskReportPane({
           <Suspense
             fallback={<p className="task-report-loading">Loading result…</p>}
           >
-            <ResultMarkdown markdown={markdown} />
+            {summary ? <p className="ra-summary-text" data-expanded="true">{markdown}</p> : <ResultMarkdown markdown={markdown} />}
           </Suspense>
         </div>
       </section>
