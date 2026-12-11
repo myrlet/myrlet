@@ -3,7 +3,7 @@
  * Slot swimlanes.
  *
  * It renders only what the shared presentation model selected: the 22px state
- * anchor with its 14px status label, the assigned Worker or the
+ * anchor with its compact status label, the assigned Worker or the
  * preference/Unclaimed fact, the two-line title, one single-line signal, a
  * segmented progress bar only when the Harness reported a plan, and the
  * executor glyph plus relative time.
@@ -14,10 +14,11 @@
  * change.
  */
 
+import { TriangleAlert } from "lucide-react";
 import { memo } from "react";
 
 import { TaskCardStatus } from "./StatusBadge";
-import { HarnessGlyph } from "./workers/WorkerInventory";
+import { HarnessGlyph, harnessName } from "./workers/WorkerInventory";
 import { formatCount, TASK_STATUS_META } from "../format";
 import type {
   TaskPresentation,
@@ -26,7 +27,8 @@ import type {
 
 export interface TaskCardContentProps {
   readonly presentation: TaskPresentation;
-  readonly showSpace: boolean;
+  /** The surrounding worker lane already names its claimant. */
+  readonly inWorkerLane?: boolean;
   /** The live step frontier only animates while the Task is dispatched. */
   readonly animated?: boolean;
   /** Step index that just resolved, for a one-shot highlight. */
@@ -170,7 +172,7 @@ function workerDotState(presentation: TaskPresentation): "online" | "offline" | 
 
 function TaskCardContentView({
   presentation,
-  showSpace,
+  inWorkerLane = false,
   animated = true,
   changedStepIndex = null,
   muted = false,
@@ -179,7 +181,6 @@ function TaskCardContentView({
 }: TaskCardContentProps) {
   const { signal, progress, worker } = presentation;
   const hasProgress = progress.kind === "steps" || progress.kind === "indeterminate";
-  const showSpaceToken = showSpace && presentation.spaceId !== "";
   const relativeTime = presentation.relativeTime;
   const statusMeta = TASK_STATUS_META[presentation.status];
 
@@ -204,7 +205,7 @@ function TaskCardContentView({
             {slot}
           </span>
         ) : null}
-        <span
+        {!inWorkerLane && <span
           className="task-card-worker"
           data-kind={worker.kind}
           data-online={worker.online === null ? undefined : worker.online ? "true" : "false"}
@@ -221,7 +222,7 @@ function TaskCardContentView({
           {worker.kind === "assigned" && worker.online === false ? (
             <span className="task-card-worker-state">offline</span>
           ) : null}
-        </span>
+        </span>}
       </div>
 
       <div className="task-card-title" title={presentation.title}>
@@ -229,7 +230,8 @@ function TaskCardContentView({
       </div>
 
       <div className="task-card-signal" data-tone={signal.tone} title={signal.ariaText}>
-        {signal.text}
+        {signal.tone === "missing-capability" && <TriangleAlert size={12} aria-hidden="true" />}
+        <span>{signal.text}</span>
       </div>
 
       <div className="task-card-footer">
@@ -244,12 +246,12 @@ function TaskCardContentView({
           {presentation.executorKind !== null ? (
             <span
               className="task-card-harness"
-              title={presentation.executorKind === null ? undefined : presentation.executorKind}
+              title={harnessName(presentation.executorKind)}
             >
               <HarnessGlyph kind={presentation.executorKind} />
+              {harnessName(presentation.executorKind)}
             </span>
           ) : null}
-          {showSpaceToken ? <span className="task-card-space">{presentation.spaceId}</span> : null}
           <span className="task-card-time tabular" title={`Updated ${relativeTime}`}>
             {relativeTime}
           </span>

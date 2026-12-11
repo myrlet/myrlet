@@ -35,7 +35,6 @@ interface AtlasModelView {
   /** Cards that match no active filter, muted in place (`dim` mode). */
   readonly filteredOutIds: ReadonlySet<string> | null;
   /** Hide the Space token while every card belongs to the same Space. */
-  readonly showSpaceToken?: boolean;
   /** The selected Task's one-hop related ids; unrelated cards dim to 55%. */
   readonly relationTaskIds: ReadonlySet<string>;
   readonly selectedTaskId: string | null;
@@ -81,7 +80,7 @@ export function AtlasCanvas({
   children,
 }: AtlasCanvasProps) {
   const { view, panning, animating = false, lod = "standard" } = frame;
-  const { layout, positions, edges, workerById, density, cardMetrics, filteredOutIds, showSpaceToken = true, relationTaskIds, selectedTaskId } = model;
+  const { layout, positions, edges, workerById, density, cardMetrics, filteredOutIds, relationTaskIds, selectedTaskId } = model;
   return (
     <section
       ref={stageRef} className="atlas-stage" aria-label="Dependency graph canvas" data-panning={panning} data-lod={lod} data-low-zoom={view.scale < 0.75 || undefined}
@@ -122,7 +121,6 @@ export function AtlasCanvas({
             focusedTaskId={selectedTaskId}
             density={density}
             cardMetrics={cardMetrics}
-            showSpaceToken={showSpaceToken}
             onHover={focus.onHover}
             onSelectTask={focus.onSelectTask}
           />

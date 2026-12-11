@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { TaskStatus } from "../../api/types";
 import { makeTaskRecord } from "../../test/fixtures";
-import { LoadedDetailHeader } from "./DetailHeader";
+import { LoadedDetailHeader, PendingDetailHeader } from "./DetailHeader";
 
 afterEach(cleanup);
 
@@ -48,20 +48,25 @@ function renderHeader(expanded = false, status: TaskStatus = "finished") {
 }
 
 describe("LoadedDetailHeader", () => {
-  it("keeps Task ID copy, JSON, Focus Reader and close in one utility row", () => {
+  it("pins JSON, Focus Reader and close to the top-right and keeps copy ID with actions", () => {
     const { container } = renderHeader();
 
-    const utility = screen.getByRole("group", { name: "Task detail tools" });
-    expect(within(utility).getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual([
-      "Copy Task ID",
-      "Retry",
+    const tools = screen.getByRole("group", { name: "Task view controls" });
+    expect(within(tools).getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual([
       "Show Task JSON",
       "Expand to Focus Reader",
       "Close task detail",
     ]);
 
-    // The close control lives once, inside that row.
+    const utility = screen.getByRole("group", { name: "Task detail tools" });
+    expect(within(utility).getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual([
+      "Copy Task ID",
+      "Retry",
+    ]);
+
+    // The close control lives once, pinned in the top-right tools.
     expect(screen.getAllByRole("button", { name: "Close task detail" })).toHaveLength(1);
+    expect(container.querySelector(".detail-header-tools")?.contains(tools)).toBe(true);
     expect(container.querySelector(".detail-utility-row")?.textContent).toContain("task_heade");
   });
 
@@ -113,6 +118,71 @@ describe("LoadedDetailHeader", () => {
     expect(metadata.children).toHaveLength(3);
     expect(metadata.textContent).not.toContain("space-alpha");
     expect(metadata.querySelector(".detail-header-time")).not.toBeNull();
+  });
+
+  it("keeps the same top-right controls while the Task record is pending", () => {
+    render(
+      <PendingDetailHeader
+        title="Loading Task"
+        status="queued"
+        taskId="task_pending_header_001"
+        loading
+        onClose={vi.fn()}
+        expanded={false}
+        onToggleExpanded={vi.fn()}
+      />,
+    );
+    const tools = screen.getByRole("group", { name: "Task view controls" });
+    const buttons = within(tools).getAllByRole("button");
+    expect(buttons.map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual([
+      "JSON",
+      "Expand to Focus Reader",
+      "Close task detail",
+    ]);
+    const json = within(tools).getByRole("button", { name: "JSON" });
+    expect(json.getAttribute("aria-disabled")).toBe("true");
+    expect(json.getAttribute("aria-description")).toContain("once the Task record loads");
+    expect(screen.getByText("task_pendi…_001")).toBeTruthy();
+  });
+
+  it("styles lifecycle controls by meaning while keeping them read-only", () => {
+    const { rerender } = renderHeader(false, "draft");
+    expect(screen.getByRole("button", { name: "Dispatch" }).className).toContain("task-action-primary");
+    rerender(
+      <LoadedDetailHeader
+        task={makeTaskRecord("task_header_wrap", { status: "held" })}
+        tree={null}
+        loading={false}
+        copyId={vi.fn()}
+        onCopyText={vi.fn()}
+        onSelectTask={vi.fn()}
+        onClose={vi.fn()}
+        jsonMode={false}
+        onToggleJson={vi.fn()}
+        expanded={false}
+        onToggleExpanded={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Release" }).className).toContain("task-action-primary");
+    rerender(
+      <LoadedDetailHeader
+        task={makeTaskRecord("task_header_wrap", { status: "finished" })}
+        tree={null}
+        loading={false}
+        copyId={vi.fn()}
+        onCopyText={vi.fn()}
+        onSelectTask={vi.fn()}
+        onClose={vi.fn()}
+        jsonMode={false}
+        onToggleJson={vi.fn()}
+        expanded={false}
+        onToggleExpanded={vi.fn()}
+      />,
+    );
+    const retry = screen.getByRole("button", { name: "Retry" });
+    expect(retry.className).toContain("task-action-outline");
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    expect(retry.getAttribute("aria-description")).toContain("read-only");
   });
 
 });

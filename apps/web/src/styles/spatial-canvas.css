@@ -137,7 +137,7 @@
   height: 24px;
   padding: 0 var(--space-1) 0 var(--space-2);
   border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   color: var(--text-primary);
   font-size: var(--text-xs);
@@ -337,7 +337,7 @@
   height: 30px;
   padding: 0 var(--space-3);
   border: 1px solid var(--island-border);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--island-bg);
   box-shadow: var(--island-shadow);
   backdrop-filter: blur(14px) saturate(140%);
@@ -380,7 +380,7 @@
      Offset from the trigger bottom so the menu clears the island by 7px. */
   top: calc(100% + 18px);
   z-index: calc(var(--z-inspector) + 1);
-  background: color-mix(in srgb, var(--bg-surface) 98%, transparent);
+  background: var(--bg-raised);
   backdrop-filter: blur(18px) saturate(130%);
   -webkit-backdrop-filter: blur(18px) saturate(130%);
 }
@@ -418,7 +418,7 @@
   height: 36px;
   padding: 3px 4px;
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-lg);
   background: var(--bg-surface);
   box-shadow: 0 2px 6px -3px rgba(17, 24, 39, 0.18), var(--shadow-card);
 }
@@ -435,7 +435,7 @@
   height: 28px;
   padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-lg);
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--text-xs);
@@ -495,7 +495,7 @@
   padding: 5px;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--bg-surface) 97%, transparent);
+  background: var(--bg-raised);
   box-shadow: var(--shadow-popover);
   transform: translateX(-50%);
   backdrop-filter: blur(14px);
@@ -658,7 +658,7 @@
 .atlas-standalone-zone {
   position: absolute;
   z-index: 1;
-  border: 1.5px dashed color-mix(in srgb, var(--border-strong) 72%, transparent);
+  border: 1px dashed var(--border-subtle);
   border-radius: var(--radius-xl);
   background: color-mix(in srgb, var(--bg-surface) 24%, transparent);
   pointer-events: none;
@@ -683,14 +683,9 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-default);
-  background: var(--bg-surface);
   color: var(--text-secondary);
   font-size: var(--text-2xs);
   font-weight: 600;
-  letter-spacing: 0.02em;
 }
 
 .detail-relations-standalone {
@@ -790,3 +785,5 @@
     bottom: 8px;
   }
 }
+
+.atlas-cluster-left:has(.atlas-minimap) .atlas-more-menu { left: max(0px, calc(100% - 24px)); transform: none; }

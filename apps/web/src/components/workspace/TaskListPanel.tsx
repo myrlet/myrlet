@@ -4,12 +4,12 @@
  * and smoothly flies the Canvas camera to focus that Task's card.
  */
 
-import { useId, useMemo, useRef, useState } from "react";
+import { Fragment, useId, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { ArrowUpRight, ChevronRight, ChevronsUpDown, Search, X } from "lucide-react";
 
 import type { WorkerRecord } from "../../api/types";
-import { formatDuration, formatProgressCounts, formatRelativeTime } from "../../format";
+import { formatDuration, formatProgressCounts, formatRelativeTime, TASK_STATUS_META, TASK_STATUSES } from "../../format";
 import { shortId } from "../../model/shortId";
 import type { TreeRow } from "../../model/taskTree";
 import { workerLabel } from "../../model/workerPresence";
@@ -70,8 +70,7 @@ export function TaskListPanel({
 
   const trimmed = query.trim().toLowerCase();
   const visibleRows = useMemo(() => {
-    if (trimmed === "") return rows;
-    return rows.filter((row) => {
+    const matches = !trimmed ? rows : rows.filter((row) => {
       const worker = row.task.claimedWorkerId ? workerById.get(row.task.claimedWorkerId) : undefined;
       const haystack = [
         row.title,
@@ -83,6 +82,7 @@ export function TaskListPanel({
         .toLowerCase();
       return haystack.includes(trimmed);
     });
+    return TASK_STATUSES.flatMap(status => matches.filter(row => row.status === status));
   }, [rows, trimmed, workerById]);
 
   const activeTaskId =
@@ -241,7 +241,7 @@ export function TaskListPanel({
           </div>
         ) : (
           <ul id={treeId} className="list-panel-rows" role="tree" aria-label="Task list">
-            {visibleRows.map((row) => {
+            {visibleRows.map((row, index) => {
               const selected = row.id === activeTaskId;
               const isTabStop = row.id === activeTaskId;
               const progressSummary =
@@ -264,7 +264,6 @@ export function TaskListPanel({
                   ? shortId(row.task.claimedWorkerId)
                   : "";
               const indent = trimmed !== "" ? 0 : Math.min(row.depth, 5) * 14;
-              const spaceId = "spaceId" in row.task ? row.task.spaceId : row.task.task.spaceId;
               const isArchived =
                 row.task.archivedAtMs != null && Number.isFinite(row.task.archivedAtMs);
               const focusRow = (): void => {
@@ -272,7 +271,9 @@ export function TaskListPanel({
                 onSelectTask(row.id);
               };
               return (
-                <li key={row.id} role="none">
+                <Fragment key={row.id}>
+                {visibleRows[index - 1]?.status !== row.status && <li className="list-panel-status-heading" role="presentation">{TASK_STATUS_META[row.status].label}</li>}
+                <li role="none">
                   <div
                     id={`${treeId}-row-${row.id}`}
                     role="treeitem"
@@ -316,11 +317,6 @@ export function TaskListPanel({
                       <span className="list-panel-row-title" title={`${row.title} (${shortId(row.id)})`}>
                         {row.title}
                       </span>
-                      {spaceId ? (
-                        <span className="list-panel-space-tag" title={`Space: ${spaceId}`}>
-                          {spaceId}
-                        </span>
-                      ) : null}
                       {isArchived ? (
                         <span
                           className="list-panel-archived-tag"
@@ -368,11 +364,13 @@ export function TaskListPanel({
                     </span>
                   </div>
                 </li>
+                </Fragment>
               );
             })}
           </ul>
         )}
       </div>
+      <footer className="list-panel-keyboard">↑↓ Navigate <span>·</span> ↵ Open <span>·</span> Esc Close</footer>
       </section>
     </div>
   );

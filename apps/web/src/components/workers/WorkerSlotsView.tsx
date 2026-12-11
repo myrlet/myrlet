@@ -143,7 +143,7 @@ export function WorkerSlotsView({
                   aria-label={taskCardAriaParts(presentation).join(" — ")}
                   onClick={() => onSelectTask(task.id)}
                 >
-                  <TaskCardContent presentation={presentation} showSpace={false} animated={false} />
+                  <TaskCardContent presentation={presentation} animated={false} />
                 </button>
               );
             })}
@@ -281,7 +281,7 @@ export function WorkerSlotsView({
                           >
                             <TaskCardContent
                               presentation={presentation}
-                              showSpace={false}
+                              inWorkerLane
                               slot={slot}
                               animated={presentation.worker.online !== false}
                             />

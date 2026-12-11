@@ -9,6 +9,7 @@
  * Every value is a Hub fact; nothing here infers health, progress, or a verdict.
  */
 
+import { Kbd } from "./Kbd";
 import { useEffect, useId, useRef, useState } from "react";
 import type { RefObject } from "react";
 import {
@@ -350,7 +351,7 @@ export function RightIsland(props: RightIslandProps) {
             items[next]?.focus();
           }}
         >
-          <div className="settings-section-label">APPEARANCE</div>
+          <div className="settings-section-label">Appearance</div>
           <div className="theme-segment" role="group" aria-label="Appearance">
             {THEMES.map((option) => {
               const Icon = THEME_ICONS[option.id];
@@ -374,7 +375,7 @@ export function RightIsland(props: RightIslandProps) {
 
           <div className="settings-divider" role="separator" />
 
-          <div className="settings-section-label">SECURITY &amp; TRUST</div>
+          <div className="settings-section-label">Security &amp; trust</div>
           <div className="settings-trust" role="group" aria-label="Security and trust">
             <button
               type="button"
@@ -444,7 +445,7 @@ export function RightIsland(props: RightIslandProps) {
           >
             <Keyboard size={14} strokeWidth={1.75} aria-hidden="true" />
             <span className="settings-menu-item-label">Keyboard shortcuts</span>
-            <kbd className="kbd mono">?</kbd>
+            <Kbd>?</Kbd>
           </button>
           <button
             type="button"

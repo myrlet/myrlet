@@ -32,7 +32,6 @@ interface AtlasCardLayerProps {
   readonly density: AtlasDensity;
   readonly cardMetrics?: AtlasCardMetrics;
   /** Hide the Space token while every card belongs to the same Space. */
-  readonly showSpaceToken?: boolean;
   readonly onHover: (taskId: string | null) => void;
   readonly onSelectTask: (taskId: string) => void;
 }
@@ -49,7 +48,6 @@ export function AtlasCardLayer({
   focusedTaskId,
   density,
   cardMetrics,
-  showSpaceToken = true,
   onHover,
   onSelectTask,
 }: AtlasCardLayerProps) {
@@ -77,7 +75,6 @@ export function AtlasCardLayer({
             }
             filteredOut={filteredOutIds !== null && filteredOutIds.has(task.id)}
             worker={task.claimedWorkerId ? workerByWorkerId.get(task.claimedWorkerId) : undefined}
-            showSpace={showSpaceToken}
             onHover={onHover} onSelect={onSelectTask}
           />
         );

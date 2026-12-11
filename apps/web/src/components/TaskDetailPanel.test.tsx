@@ -116,6 +116,9 @@ describe("TaskDetailPanel unified task view", () => {
   });
 
   it("shows the exact original prompt inline as Markdown, clamped to three lines, and copies it", async () => {
+    // jsdom reports zero heights; make the clamp measurement deterministic.
+    const clampHeight = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(54);
+    const contentHeight = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(72);
     const prompt = "Original request\n\nKeep this text exact.";
     const view = renderPanel(makeTaskRecord("requirements", {
       status: "finished",
@@ -125,11 +128,14 @@ describe("TaskDetailPanel unified task view", () => {
     expect(disclosure).not.toBeNull();
     expect(screen.getByText("Task instructions")).toBeTruthy();
     expect(view.container.querySelector(".inline-task-desc-clamp")?.textContent).toBe(prompt);
-    fireEvent.click(screen.getByRole("button", { name: /Task instructions|Expand instructions/ }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
     await waitFor(() => {
       expect(disclosure!.querySelector(".inline-task-desc-body")?.textContent).toContain("Original request");
       expect(disclosure!.querySelector(".inline-task-desc-body")?.textContent).toContain("Keep this text exact.");
     });
+    clampHeight.mockRestore();
+    contentHeight.mockRestore();
 
     fireEvent.click(screen.getByRole("button", { name: "Copy" }));
     expect(view.onCopyText).toHaveBeenCalledWith("Task instructions", prompt);
@@ -218,7 +224,7 @@ describe("TaskDetailPanel unified task view", () => {
 
     cleanup();
     renderPanel(makeTaskRecord("draft-task", { status: "draft" }));
-    expect(screen.getByText("Draft · not released for execution")).toBeTruthy();
+    expect(screen.getByText("Not released for execution")).toBeTruthy();
     expect(screen.queryByText(/myrlet trigger draft-task/)).toBeNull();
   });
 

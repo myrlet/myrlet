@@ -23,7 +23,7 @@
   overflow: hidden;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
-  background: var(--bg-surface);
+  background: var(--bg-raised);
   box-shadow: var(--shadow-overlay);
   animation: dialog-enter 150ms var(--ease-out);
 }

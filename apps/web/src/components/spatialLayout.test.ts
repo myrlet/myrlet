@@ -20,6 +20,8 @@ import {
 import {
   ATLAS_EDGE_CLEARANCE,
   MIN_FIT_SCALE,
+  MINIMAP_WIDTH, MINIMAP_HEIGHT,
+  minimapPointFor, minimapRectFor, minimapScaleFor, worldPointFromMinimap,
   MIN_SCALE,
   clampViewToBounds,
   fitWholeAtlas,
@@ -187,7 +189,25 @@ describe("dependency routing between rows", () => {
     ]);
     const [edge] = computeAtlasEdges(nodes, positions, { cardWidth: 260, heightFor: () => 130 });
     expect(edge.sourceY).toBe(reverse ? 150 : 130);
-    expect(edge.targetY).toBe(reverse ? 130 : 150);
+    expect(edge.targetY).toBe(reverse ? 134 : 146);
     expect(edge.labelY).toBe(140);
+  });
+});
+
+
+describe("minimap coordinates", () => {
+  it.each([[1500, 152], [264, 1600]])("centers a %d × %d layout and maps clicks back to the same world point", (width, height) => {
+    const bounds = { minX: -80, minY: 32, width, height };
+    const scale = minimapScaleFor(bounds);
+    const center = { x: bounds.minX + width / 2, y: bounds.minY + height / 2 };
+    const point = minimapPointFor(bounds, scale, center);
+    expect(point.x).toBeCloseTo(MINIMAP_WIDTH / 2);
+    expect(point.y).toBeCloseTo(MINIMAP_HEIGHT / 2);
+    const restored = worldPointFromMinimap(bounds, scale, point.x, point.y);
+    expect(restored.x).toBeCloseTo(center.x);
+    expect(restored.y).toBeCloseTo(center.y);
+    const frame = minimapRectFor(bounds, scale, { ...center, width: 40, height: 20 });
+    expect(frame.left).toBeCloseTo(point.x);
+    expect(frame.top).toBeCloseTo(point.y);
   });
 });

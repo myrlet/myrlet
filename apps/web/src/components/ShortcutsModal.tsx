@@ -5,6 +5,7 @@
  * entry points to list because this UI never creates or mutates Tasks.
  */
 
+import { Kbd } from "./Kbd";
 import { useId, useRef } from "react";
 import type { RefObject } from "react";
 import { X } from "lucide-react";
@@ -88,7 +89,7 @@ export function ShortcutsModal({ open, onClose, returnFocusRef }: ShortcutsModal
             {SHORTCUTS.map((shortcut) => (
               <div className="shortcut-row" key={shortcut.keys}>
                 <dt>
-                  <kbd className="kbd mono">{shortcut.keys}</kbd>
+                  <Kbd>{shortcut.keys}</Kbd>
                 </dt>
                 <dd>{shortcut.label}</dd>
               </div>

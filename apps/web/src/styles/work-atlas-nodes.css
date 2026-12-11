@@ -2,7 +2,7 @@
 /* Work Atlas Task Cards — one shared presentation                        */
 /*                                                                        */
 /* Every status shares one solid neutral surface and a 2px left state     */
-/* stripe, in both themes. The 22px anchor, 14px status label, assigned   */
+
 /* Worker or preference fact, two-line title, one single-line signal,     */
 /* segmented progress (only from a reported plan), and executor +        */
 /* relative time come from `model/taskPresentation.ts` through            */
@@ -20,8 +20,8 @@
   min-width: 0;
   padding: 9px var(--space-3) 8px;
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  /* Solid neutral surface; the state stripe carries the only hue. */
+  border-radius: var(--radius-xl);
+
   background: var(--bg-surface);
   /* A card is a content surface, not an overlay: no drop shadow. */
   box-shadow: none;
@@ -45,7 +45,7 @@
   flex-direction: row;
   align-items: stretch;
   padding: 8px var(--space-3) 7px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
 }
 
 /* At the half-height terminal footprint the capsule is one readable row:
@@ -80,7 +80,7 @@
 }
 
 .atlas-node[data-status="cancelled"] {
-  /* Quiet slate tombstone; the red state stripe and glyph carry the state. */
+
   background: color-mix(in srgb, var(--bg-well) 72%, var(--bg-surface));
 }
 
@@ -91,8 +91,8 @@
 }
 
 .atlas-node[data-selected="true"] {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
+  border-color: var(--selection-ring);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--selection-ring) 45%, transparent);
   z-index: 5;
 }
 
@@ -117,16 +117,15 @@
   box-shadow: none;
 }
 
-/* Unrelated to the selection: opaque, neutral, quieter but readable. The
-   content keeps its own state stripe at this opacity. */
+
+.atlas-node[data-dimmed="true"] > .task-card-content { opacity: 0.55; }
 .atlas-node[data-dimmed="true"] {
-  opacity: 0.55;
   border-color: var(--border-subtle);
   box-shadow: none;
 }
 
-.atlas-node[data-dimmed="true"]:hover,
-.atlas-node[data-dimmed="true"][data-hovered="true"] {
+.atlas-node[data-dimmed="true"]:hover > .task-card-content,
+.atlas-node[data-dimmed="true"][data-hovered="true"] > .task-card-content {
   opacity: 0.75;
 }
 
@@ -164,7 +163,7 @@
   flex: none;
   padding: 1px 5px;
   border: 1px solid var(--status-cancelled-border);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--status-cancelled-bg);
   color: var(--status-cancelled-fg);
   font-size: var(--text-2xs);
@@ -176,26 +175,15 @@
 /* ===================================================================== */
 
 .task-card-content {
-  --task-card-stripe: var(--border-default);
   display: flex;
   flex-direction: column;
   gap: 6px;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
-  /* 2px left state stripe: the only card-wide state colour. */
-  padding-left: var(--space-2);
-  box-shadow: inset 2px 0 0 var(--task-card-stripe);
 }
 
-.task-card-content[data-status="draft"] { --task-card-stripe: var(--status-draft-fg); }
-.task-card-content[data-status="held"] { --task-card-stripe: var(--status-held-fg); }
-.task-card-content[data-status="queued"] { --task-card-stripe: var(--status-queued-fg); }
-.task-card-content[data-status="dispatched"] { --task-card-stripe: var(--status-dispatched-fg); }
-.task-card-content[data-status="finished"] { --task-card-stripe: var(--status-finished-fg); }
-.task-card-content[data-status="cancelled"] { --task-card-stripe: var(--status-cancelled-fg); }
-
-/* ---- Header: 22px state anchor, 14px label, Worker/preference fact ---- */
+/* ---- Header: 22px state anchor, compact label, Worker/preference fact ---- */
 .task-card-head {
   flex: none;
   display: flex;
@@ -214,9 +202,8 @@
   height: 22px;
   min-width: 22px;
   min-height: 22px;
-  /* Circular neutral anchor with a 14px state mark; the tinted square badge
-     that used to vary per status is gone (the stripe and label carry state). */
-  border-radius: var(--radius-pill);
+
+  border-radius: var(--radius-md);
   background: var(--bg-well);
 }
 
@@ -234,8 +221,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-secondary);
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 5px;
+  border-radius: var(--radius-md);
+  background: var(--bg-well);
   letter-spacing: 0;
 }
 
@@ -247,7 +237,7 @@
   flex: none;
   padding: 1px 5px;
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   color: var(--text-muted);
   font-size: var(--text-2xs);
   font-weight: 600;
@@ -276,7 +266,7 @@
 .task-card-worker-state {
   flex: none;
   padding: 0 4px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--status-cancelled-bg);
   color: var(--status-cancelled-fg);
   font-size: 10px;
@@ -295,8 +285,8 @@
   flex: none;
   min-width: 0;
   margin-top: 2px;
-  font-size: var(--text-md);
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 550;
   line-height: 1.35;
   color: var(--text-primary);
   display: -webkit-box;
@@ -323,7 +313,17 @@
   color: var(--text-secondary);
 }
 
-.task-card-signal[data-tone="missing-capability"] { color: var(--status-cancelled-fg); }
+.task-card-signal[data-tone="missing-capability"] {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border-radius: var(--radius-md);
+  color: var(--status-queued-fg);
+  background: var(--status-queued-bg);
+}
+.task-card-signal svg { flex: none; }
+.task-card-signal > span { overflow: hidden; text-overflow: ellipsis; }
 .task-card-signal[data-tone="blocked"] { color: var(--status-held-fg); }
 .task-card-signal[data-tone="slot"] { color: var(--status-queued-fg); }
 .task-card-signal[data-tone="worker"] { color: var(--text-muted); }
@@ -359,6 +359,7 @@
 }
 
 .task-card-harness {
+  gap: 4px;
   display: inline-flex;
   align-items: center;
   flex: none;
@@ -372,11 +373,6 @@
   height: 13px;
 }
 
-.task-card-space {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 
 .task-card-time {
   margin-left: auto;
@@ -394,7 +390,7 @@
 
 .task-card-steps[data-empty="true"] {
   display: block;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--border-subtle);
 }
 
@@ -402,7 +398,7 @@
   position: relative;
   flex: 1 1 0;
   min-width: 2px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--atlas-running-blue) 16%, var(--bg-well));
   overflow: hidden;
   transition: background-color 180ms var(--ease-out), opacity 180ms var(--ease-out);
@@ -430,7 +426,7 @@
   display: block;
   width: 100%;
   height: 5px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--atlas-running-blue) 16%, var(--bg-well));
   overflow: hidden;
 }
@@ -439,7 +435,7 @@
   position: absolute;
   inset: 0;
   width: 42%;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: linear-gradient(90deg, transparent 0%, var(--atlas-running-blue) 50%, transparent 100%);
   animation: atlas-progress-shimmer 1.8s linear infinite;
 }

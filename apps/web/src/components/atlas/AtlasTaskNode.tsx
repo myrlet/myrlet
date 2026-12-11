@@ -28,7 +28,6 @@ interface AtlasTaskNodeProps {
   /** This card is directly related to the selected Task (arrow title only). */
   readonly relatedToSelection?: boolean;
   /** False while every Task belongs to one Space, so cards omit the token. */
-  readonly showSpace?: boolean;
   readonly onHover: (taskId: string | null) => void;
   readonly onSelect: (taskId: string) => void;
 }
@@ -43,7 +42,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const {
     task, x, y, cardWidth, cardHeight: cardHeightProp, selected, hovered, dragging,
     dimmed, filteredOut = false, density, worker, relatedToSelection = false,
-    showSpace = true, onHover, onSelect,
+    onHover, onSelect,
   } = props;
 
   const resolvedWidth = cardWidth ?? NODE_WIDTH;
@@ -141,7 +140,6 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
     <div {...commonProps}>
       <TaskCardContent
         presentation={presentation}
-        showSpace={showSpace}
         density={density === "compact" ? "compact" : "regular"}
         animated={!workerOfflineDispatched}
         changedStepIndex={changedStepIndex}

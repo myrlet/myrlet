@@ -226,6 +226,8 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
           taskId={selectionId}
           loading={false}
           onClose={onClose}
+          expanded={expanded}
+          onToggleExpanded={onToggleExpanded ?? (() => undefined)}
         />
         <div className="detail-body">
           {error === null ? (

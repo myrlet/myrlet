@@ -1,6 +1,7 @@
 /** Workspace navigation chrome: one 48px row with brand, Space scope, projection switcher, filters, fleet, Prompts, List, and Settings. */
 
-import { BookText, GitBranch, Layers, ListTree } from "lucide-react";
+import { Kbd } from "../Kbd";
+import { BookText, GitBranch, Layers, ListTree, SlidersHorizontal } from "lucide-react";
 import type { RefObject } from "react";
 
 import type { SecurityTrustSettings, TaskStatus, UpdateSecurityTrustRequest } from "../../api/types";
@@ -206,7 +207,12 @@ export function WorkspaceChrome({
         </div>
 
         <div className="workspace-bar-right">
-          {workerSlotsActive ? null : (
+          {workerSlotsActive ? (
+            <span className="workspace-filter-slot workspace-filter-trigger workspace-bar-action" aria-hidden="true">
+              <SlidersHorizontal size={14} /><span>Filter</span>
+              {(statuses.size > 0 || perspective === "active") && <span className="workspace-filter-count">{statuses.size + Number(perspective === "active")}</span>}
+            </span>
+          ) : (
             <FilterPopover
               perspective={perspective}
               activeCount={activeCount}
@@ -289,9 +295,9 @@ export function WorkspaceChrome({
             >
               <ListTree size={14} strokeWidth={1.9} aria-hidden="true" />
               <span>List</span>
-              <kbd className="kbd mono" aria-hidden="true">
+              <Kbd decorative>
                 ⌘K
-              </kbd>
+              </Kbd>
             </button>
           </div>
 

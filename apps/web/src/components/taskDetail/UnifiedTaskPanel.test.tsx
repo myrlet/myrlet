@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { HubClient } from "../../api/client";
 import type { ArtifactMetadata, TaskRecord } from "../../api/types";
-import { makeTaskRecord } from "../../test/fixtures";
+import { makeTaskRecord, makeTree } from "../../test/fixtures";
 import { ResultAndArtifacts } from "./ResultAndArtifacts";
 import { UnifiedTaskPanel } from "./UnifiedTaskPanel";
 
@@ -68,12 +68,29 @@ describe("UnifiedTaskPanel", () => {
         { taskId: "dep-held-002", status: "held" },
       ],
     }));
-    expect(screen.getByText(/^Blocked by dep-draft/)).toBeTruthy();
-    expect(screen.getByText("Blocked by")).toBeTruthy();
-    const blocker = screen.getByRole("button", { name: /dep-draft-.*\(Draft\)/ });
+    expect(screen.getByText(/^Blocked by/)).toBeTruthy();
+    expect(screen.getByText("Held")).toBeTruthy();
+    const blocker = screen.getByRole("button", { name: /dep-draft-00.*\(Draft\)/ });
     expect(blocker.getAttribute("title")).toBe("dep-draft-001");
     fireEvent.click(blocker);
     expect(view.onSelectTask).toHaveBeenCalledWith("dep-draft-001");
+  });
+
+  it("states held blockers once, not again as standalone upstream rows", () => {
+    const held = makeTaskRecord("held-once", {
+      status: "held",
+      blockedBy: [{ taskId: "dep-draft-001", status: "draft" }],
+      task: { ...makeTaskRecord("template").task, dependencies: ["dep-draft-001"] },
+    });
+    const blocker = makeTaskRecord("dep-draft-001", { status: "draft" });
+    renderPanel(held, {
+      tree: makeTree("held-once", [held, blocker]),
+    });
+    expect(screen.getByText(/^Blocked by/)).toBeTruthy();
+    // The banner owns the single clickable upstream reference.
+    expect(screen.getAllByText(/dep-draft-00/)).toHaveLength(1);
+    expect(screen.queryByText("Upstream dependencies")).toBeNull();
+    expect(screen.queryByText(/Standalone task/)).toBeNull();
   });
 
   it("calls out a queued Task whose required capabilities no online Worker reports", () => {
@@ -105,7 +122,8 @@ describe("UnifiedTaskPanel", () => {
 
   it("never offers lifecycle commands in the Web UI", () => {
     renderPanel(makeTaskRecord("draft", { status: "draft" }));
-    expect(screen.getByText("Draft · not released for execution")).toBeTruthy();
+    expect(screen.getByText("Not released for execution")).toBeTruthy();
+    expect(screen.getByText("Draft")).toBeTruthy();
     expect(screen.queryByText(/myrlet trigger/)).toBeNull();
   });
 
@@ -119,7 +137,7 @@ describe("UnifiedTaskPanel", () => {
   });
 
   it("keeps a final reported running step static for a terminal Task", () => {
-    const view = renderPanel(makeTaskRecord("terminal-step", {
+    renderPanel(makeTaskRecord("terminal-step", {
       status: "finished",
       progress: [{ index: 1, title: "Publish", status: "running", estimateMin: 2 }],
     }));
@@ -127,7 +145,8 @@ describe("UnifiedTaskPanel", () => {
     expect(plan.getAttribute("data-historical")).toBe("true");
     expect(within(plan).getByText("Publish")).toBeTruthy();
     expect(plan.querySelector("[data-current]")).toBeNull();
-    expect(view.container.querySelector(".overview-plan-running")).toBeTruthy();
+    // A finished Task must not show a terminal spinner for its last step.
+    expect(plan.querySelector(".overview-plan-running")).toBeNull();
   });
 
   it("shows Result and native summary only when present, clearly labeled apart", () => {
@@ -241,7 +260,9 @@ describe("UnifiedTaskPanel", () => {
     expect(view.container.querySelector(".detail-relations")).toBeTruthy();
   });
 
-  it("clamps instructions to three lines and copies the exact prompt", () => {
+  it("shows the expand control only when the three-line clamp actually overflows", () => {
+    const clampHeight = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(54);
+    const contentHeight = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(72);
     const prompt = "Original request\nsecond line\nthird line\nfourth line";
     const view = renderPanel(makeTaskRecord("instructions", {
       status: "finished",
@@ -250,12 +271,23 @@ describe("UnifiedTaskPanel", () => {
     const clamp = view.container.querySelector(".inline-task-desc-clamp");
     expect(clamp?.textContent).toBe(prompt);
 
-    fireEvent.click(screen.getByRole("button", { name: /Task instructions|Expand instructions/ }));
+    clampHeight.mockRestore();
+    contentHeight.mockRestore();
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
     expect(view.container.querySelector(".inline-task-desc-clamp")).toBeNull();
     expect(view.container.querySelector(".inline-task-desc-body")?.textContent).toContain("fourth line");
 
     fireEvent.click(screen.getByRole("button", { name: "Copy" }));
     expect(view.onCopyText).toHaveBeenCalledWith("Task instructions", prompt);
+  });
+
+  it("hides Show more for instructions that fit inside three lines", () => {
+    const view = renderPanel(makeTaskRecord("instructions-short", {
+      status: "finished",
+      task: { ...makeTaskRecord("template").task, prompt: "Short request" },
+    }));
+    expect(view.container.querySelector(".inline-task-desc-clamp")?.textContent).toBe("Short request");
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   });
 
   it("collapses routing metadata until opened", () => {

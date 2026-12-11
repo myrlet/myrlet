@@ -12,6 +12,50 @@
   background: var(--bg-surface);
 }
 
+/* View controls are pinned to the header's top-right corner in the pending,
+   loaded, and JSON states, so loading or extra facts never move them. */
+.detail-header-tools {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Reserve the pinned tools' ink width so a long title never slides under
+   them. Every header state shows JSON, Focus Reader, and Close. */
+.detail-header > .detail-heading {
+  padding-right: 118px;
+}
+
+.detail-header-tools .icon-button {
+  width: 24px;
+  height: 24px;
+}
+
+/* In dark mode the Well and Surface are nearly the same tone, so an executor
+   or ID pill reads as a dark blob; a raised surface and visible edge keep the
+   pill legible around its Harness mark. */
+:root[data-theme="dark"] .detail-meta-tag,
+:root[data-theme="dark"] .detail-id-chip {
+  border-color: var(--border-default);
+  background: var(--bg-raised);
+}
+
+:root[data-theme="dark"] .detail-meta-tag {
+  color: var(--text-secondary);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .detail-meta-tag,
+  :root:not([data-theme="light"]) .detail-id-chip {
+    border-color: var(--border-default);
+    background: var(--bg-raised);
+  }
+}
+
 .detail-heading {
   display: flex;
   flex-direction: column;
@@ -78,7 +122,7 @@
   height: 22px;
   padding: 0 7px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-canvas);
   color: var(--text-secondary);
   font-size: var(--text-2xs);
@@ -95,7 +139,7 @@
   height: 22px;
   padding: 0 7px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-lg);
   background: var(--bg-canvas);
   color: var(--text-secondary);
   font-size: var(--text-2xs);
@@ -112,7 +156,7 @@
   height: 24px;
   padding: 0 var(--space-2);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-surface);
   color: var(--text-secondary);
   font-size: var(--text-2xs);
@@ -238,7 +282,7 @@
   min-height: 20px;
   padding: 1px 7px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-well);
   color: var(--text-secondary);
   font-size: var(--text-2xs);
@@ -343,6 +387,53 @@
 }
 .task-actions-menu small { color: var(--text-secondary); }
 .task-action-unavailable[aria-disabled="true"] { color: var(--text-muted); cursor: not-allowed; }
+
+/* Lifecycle controls keep their meaning read-only but still look like the
+   action they describe: primary Dispatch/Release, outlined Retry, muted danger
+   Cancel. All remain `aria-disabled` with the reason in the title. */
+.task-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: not-allowed;
+}
+
+.task-action[aria-disabled="true"] {
+  opacity: 0.85;
+}
+
+.task-action-primary {
+  border-color: var(--control-primary-bg);
+  background: var(--control-primary-bg);
+  color: var(--control-primary-fg);
+}
+
+.task-action-outline {
+  border-color: var(--border-default);
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.task-action-danger {
+  border-color: var(--status-cancelled-border);
+  background: color-mix(in srgb, var(--status-cancelled-bg) 55%, transparent);
+  color: var(--status-cancelled-fg);
+}
+
+.detail-header-tools .detail-header-tool-btn[aria-disabled="true"] {
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
 
 .detail-tabs {
   position: relative;
@@ -482,10 +573,10 @@
 
 .meta-label {
   color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .meta-value {
@@ -549,7 +640,7 @@
 
 .inspector-skeleton-line {
   height: 9px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: linear-gradient(
     90deg,
     var(--bg-well) 0%,
@@ -1020,10 +1111,10 @@
 .activity-io-label {
   flex: none;
   color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .activity-io-copy {
@@ -1172,7 +1263,7 @@
 .worker-quick-presence {
   margin-left: auto;
   padding: 2px 7px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-well);
   color: var(--text-muted);
   font-size: var(--text-2xs);
@@ -1206,10 +1297,10 @@
 
 .worker-quick-facts dt {
   color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 650;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .worker-quick-facts dd {
@@ -1324,10 +1415,10 @@
 
 .overview-stepper-kicker {
   color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 650;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .overview-stepper-counts {
@@ -1461,10 +1552,10 @@
 .overview-stepper-index {
   flex: none;
   color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .overview-stepper-active-title {
@@ -1801,10 +1892,10 @@
 .overview-capability-row > span:first-child {
   margin-right: 2px;
   color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .overview-subtasks {
@@ -1951,10 +2042,10 @@
 .detail-relation-title {
   margin: 0;
   color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .dep-card[data-current="true"] {
@@ -2190,7 +2281,7 @@
   gap: 4px;
   padding: 1px 7px;
   border: 1px dashed var(--border-default);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-well);
   color: var(--text-muted);
   font-size: var(--text-xs);

@@ -127,7 +127,7 @@
   min-width: 16px;
   height: 16px;
   padding: 0 5px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-lg);
   background: var(--status-pending-bg);
   border: 1px solid var(--status-pending-border);
   color: var(--status-pending-fg);
@@ -160,7 +160,7 @@
   height: 22px;
   padding: 0 8px;
   border: 1px solid var(--status-pending-border);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--status-pending-bg);
   color: var(--status-pending-fg);
   font-size: var(--text-2xs);
@@ -183,7 +183,7 @@
   height: 30px;
   padding: 0 10px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-lg);
   background: var(--bg-canvas);
   color: var(--text-secondary);
   font-size: var(--text-xs);
@@ -217,7 +217,7 @@
   height: 30px;
   padding: 0 10px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-lg);
   background: var(--bg-canvas);
   color: var(--text-secondary);
   font-size: var(--text-xs);
@@ -262,7 +262,7 @@
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--accent);
   color: var(--accent-fg);
   font-size: var(--text-2xs);
@@ -294,10 +294,10 @@
 
 .workspace-filter-label {
   color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .workspace-filter-popover .perspective-switch {
@@ -393,50 +393,18 @@
 }
 
 .workspace-bar .mode-switch-list {
-  border: 1px solid transparent;
-  background: var(--control-primary-bg);
-  color: var(--control-primary-fg);
-  font-weight: 600;
-}
-
-.workspace-bar .mode-switch-list:hover {
-  background: var(--control-primary-bg-hover);
-  color: var(--control-primary-fg);
-}
-
-[data-theme="dark"] .workspace-bar .mode-switch-list {
-  border-color: var(--border-default);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
   background: var(--bg-well);
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.workspace-bar .mode-switch-list:is(:hover, [data-active="true"]) {
+  background: var(--bg-active);
   color: var(--text-primary);
+  border-color: var(--border-strong);
 }
-
-[data-theme="dark"] .workspace-bar .mode-switch-list:hover {
-  background: var(--bg-hover);
-}
-
-[data-theme="dark"] .workspace-bar .mode-switch-list[data-active="true"] {
-  border-color: var(--accent);
-  background: var(--bg-selected);
-  color: var(--accent-hover);
-}
-
-.workspace-bar .mode-switch-list[data-active="true"] {
-  background: var(--accent);
-  color: var(--accent-fg);
-}
-
-.workspace-bar .mode-switch-list[data-active="true"] svg {
-  color: inherit;
-}
-
-.workspace-bar .mode-switch-list .kbd {
-  min-width: 0;
-  height: 18px;
-  padding: 0 5px;
-  border-color: color-mix(in srgb, currentColor 28%, transparent);
-  background: color-mix(in srgb, currentColor 14%, transparent);
-  color: inherit;
-}
+.workspace-filter-slot { visibility: hidden; pointer-events: none; }
 
 .workspace-bar .workspace-settings-trigger {
   width: 30px;
@@ -741,8 +709,7 @@
   display: grid;
   place-items: center;
   padding: var(--space-6) var(--space-4);
-  background: color-mix(in srgb, var(--bg-canvas) 48%, transparent);
-  backdrop-filter: blur(4px);
+  background: var(--bg-overlay);
 }
 
 .workspace-list-panel {
@@ -966,10 +933,10 @@
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
   color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .list-panel-col-head-meta,
@@ -991,7 +958,7 @@
 
 .list-panel-slot-worker {
   color: var(--text-muted);
-  text-align: right;
+  text-align: left;
   font-size: var(--text-xs);
 }
 
@@ -1005,7 +972,7 @@
 
 @media (max-width: 600px) {
   .workspace-list-panel { --finder-columns: minmax(0, 1fr) 44px 64px 22px; }
-  .workspace-list-panel :is(.list-panel-slot-worker, .list-panel-slot-avatar, .list-panel-slot-duration, .list-panel-space-tag) { display: none; }
+  .workspace-list-panel :is(.list-panel-slot-worker, .list-panel-slot-avatar, .list-panel-slot-duration) { display: none; }
 }
 
 .list-panel-slot-avatar {
@@ -1070,12 +1037,13 @@
   display: flex;
   flex-direction: column;
   width: min(860px, 100%);
+  height: auto;
   max-height: min(86dvh, 840px);
   min-width: 0;
   min-height: 0;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
-  background: var(--bg-surface);
+  background: var(--bg-raised);
   box-shadow: var(--shadow-overlay);
   overflow: hidden;
 }
@@ -1090,6 +1058,15 @@
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-surface);
 }
+
+.task-report-pane[data-source="summary"] {
+  width: fit-content;
+  min-width: min(340px, 100%);
+  max-width: min(64ch, 100%);
+  align-self: center;
+}
+.task-report-pane[data-source="summary"] .task-report-scroll { flex: 0 1 auto; padding: 14px 18px 18px; }
+.task-report-pane[data-source="summary"] .ra-summary-text { margin: 0; }
 
 .task-report-heading {
   display: flex;
@@ -1240,22 +1217,12 @@
   font-weight: 500;
 }
 
-.list-panel-space-tag {
-  flex: none;
-  padding: 1px 6px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-xs);
-  background: var(--bg-well);
-  color: var(--text-muted);
-  font-size: var(--text-2xs);
-  line-height: 1.4;
-}
 
 .list-panel-archived-tag {
   flex: none;
   padding: 1px 6px;
   border: 1px dashed var(--border-default);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-well);
   color: var(--text-muted);
   font-size: var(--text-2xs);
@@ -1266,3 +1233,7 @@
 .list-panel-row[data-archived="true"] .list-panel-row-title {
   color: var(--text-secondary);
 }
+
+.list-panel-status-heading { padding: 12px 12px 4px; color: var(--text-muted); font-size: var(--text-sm); font-weight: 500; list-style: none; }
+.list-panel-keyboard { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 9px 16px; color: var(--text-secondary); font-size: var(--text-xs); border-top: 1px solid var(--border-subtle); }
+.workspace-list-panel { background: var(--bg-raised); }

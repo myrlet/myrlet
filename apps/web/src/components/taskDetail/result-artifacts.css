@@ -38,10 +38,10 @@
 
 .ra-kicker {
   flex: none;
-  font-size: var(--type-meta);
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
   color: var(--text-secondary);
 }
 
@@ -69,6 +69,56 @@
   align-items: center;
   gap: var(--space-1);
   margin-inline-start: auto;
+}
+
+/* One quiet icon+text action shared by Copy, Show more/less, and Open full. */
+.quiet-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  min-height: 22px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--type-meta);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: var(--transition-colors);
+}
+
+.quiet-link:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.quiet-link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.quiet-link > svg {
+  flex: none;
+  color: currentColor;
+}
+
+.inline-task-desc > .quiet-link,
+.inline-task-desc-body > .quiet-link {
+  align-self: flex-start;
+}
+
+.quiet-link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.ra-expand > svg,
+.inline-task-desc > .quiet-link {
+  align-self: flex-start;
 }
 
 .ra-action {
@@ -127,14 +177,12 @@
   margin-top: var(--space-1);
 }
 
-/* ---- Native Harness summary ---- */
+/* ---- Native Harness summary — no decorative side stripe ---- */
 .ra-summary {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
-  padding-left: var(--space-3);
-  border-left: 2px solid var(--border-subtle);
 }
 
 .ra-summary-text {
@@ -167,10 +215,10 @@
   align-items: baseline;
   gap: var(--space-1);
   color: var(--text-secondary);
-  font-size: var(--type-meta);
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .ra-count {
@@ -307,8 +355,6 @@
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
-  border-top: 1px solid var(--border-subtle);
-  padding-top: 10px;
 }
 
 .inline-task-desc-head {
@@ -316,6 +362,10 @@
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
+}
+
+.inline-task-desc-head > .quiet-link {
+  margin-inline-start: auto;
 }
 
 .inline-task-desc-toggle {
@@ -448,7 +498,7 @@
   min-height: 22px;
   padding: 0 6px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-well);
   color: var(--text-secondary);
   font: inherit;
@@ -468,8 +518,6 @@ button.exec-summary-blocker:hover {
 
 .overview-routing {
   min-width: 0;
-  border-top: 1px solid var(--border-subtle);
-  padding-top: 10px;
 }
 
 .overview-routing > summary {

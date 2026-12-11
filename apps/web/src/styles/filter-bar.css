@@ -149,7 +149,7 @@
   padding: 5px;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
-  background: var(--bg-surface);
+  background: var(--bg-raised);
   box-shadow: var(--shadow-popover);
   animation: popover-enter 140ms var(--ease-out);
 }
@@ -247,7 +247,7 @@
   height: 24px;
   padding: 0 var(--space-1) 0 7px;
   border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-selected);
   color: var(--text-primary);
   font-size: var(--text-xs);

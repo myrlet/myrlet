@@ -5,7 +5,7 @@
  */
 
 import { lazy, Suspense, useRef } from "react";
-import { ArrowLeft, Copy, X } from "lucide-react";
+import { Copy, X } from "lucide-react";
 
 import { formatRelativeTime } from "../format";
 import type { TaskRecord } from "../api/types";
@@ -62,6 +62,7 @@ export function TaskReportPane({
       <section
         ref={panelRef}
         className="task-report-pane"
+        data-source={summary ? "summary" : "result"}
         role="dialog"
         aria-modal="true"
         aria-label={`${summary ? "Harness summary" : "Result report"} — ${title}`}
@@ -69,14 +70,6 @@ export function TaskReportPane({
         onKeyDown={onDialogKeyDown}
       >
         <header className="task-report-header">
-          <button
-            type="button"
-            className="button button-sm button-ghost task-report-back"
-            onClick={onClose}
-          >
-            <ArrowLeft size={13} strokeWidth={1.75} aria-hidden="true" />
-            <span>Back to task</span>
-          </button>
           <div className="task-report-heading">
             <h2 title={title}>{title}</h2>
             {recordedAtMs === null ? null : (

@@ -84,13 +84,18 @@ a:hover {
   height: 6px;
 }
 
+@supports selector(::-webkit-scrollbar) {
+  * { scrollbar-width: auto; scrollbar-color: auto; }
+  ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+}
+
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
   border: 1px solid transparent;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--border-strong) 78%, transparent);
   background-clip: padding-box;
 }

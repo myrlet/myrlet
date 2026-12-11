@@ -109,12 +109,14 @@ interface IoBlockProps {
   readonly copyName: string;
   readonly onCopy: () => void;
   readonly onOpenWide?: () => void;
+  /** `command` is the invocation; `output` is what it printed. */
+  readonly tone?: "command" | "output" | "input";
 }
 
 /** One complete stored value, wrapped for narrow panes and scrollable when tall. */
-export function IoBlock({ label, text, copyName, onCopy, onOpenWide }: IoBlockProps) {
+export function IoBlock({ label, text, copyName, onCopy, onOpenWide, tone = "output" }: IoBlockProps) {
   return (
-    <div className="activity-io">
+    <div className="activity-io" data-io={tone}>
       <div className="activity-io-head">
         <span className="activity-io-label">{label}</span>
         <button

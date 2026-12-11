@@ -184,7 +184,7 @@ function routeEdge(
   if (Math.abs(source.x - target.x) < 40) {
     if (target.y > source.y && gutterLane === null) {
       const start = { x: source.x + cardWidth / 2, y: source.y + sourceHeight };
-      const end = { x: target.x + cardWidth / 2, y: target.y };
+      const end = { x: target.x + cardWidth / 2, y: target.y - 4 };
       const lift = Math.max(24, (end.y - start.y) / 2);
       return cubicRoute(start, { x: start.x, y: start.y + lift }, { x: end.x, y: end.y - lift }, end);
     }
@@ -275,7 +275,7 @@ export function computeAtlasEdges(
     }
     if (ceiling >= lower.y) return null;
     const sourceY = down ? upperBottom : lower.y;
-    const targetY = down ? lower.y : upperBottom;
+    const targetY = down ? lower.y - 4 : upperBottom + 4;
     const labelY = round((ceiling + lower.y) / 2);
     return {
       path: `M ${sourceX} ${sourceY} V ${labelY} H ${targetX} V ${targetY}`,

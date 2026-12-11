@@ -211,7 +211,7 @@
   height: 22px;
   padding: 0 7px 0 6px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-well);
   color: var(--text-secondary);
   font-size: var(--text-xs);
@@ -474,7 +474,7 @@
   display: block;
   width: 32px;
   height: 4px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: var(--bg-well);
   border: 1px solid var(--border-subtle);
   overflow: hidden;
@@ -484,7 +484,7 @@
 .worker-exec-progress-fill {
   display: block;
   height: 100%;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: var(--text-primary);
   opacity: 0.72;
 }
@@ -724,7 +724,7 @@
   align-items: center;
   height: 18px;
   padding: 0 6px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   font-size: var(--text-2xs);
   font-weight: 500;
 }
@@ -829,7 +829,7 @@
   height: 20px;
   padding: 0 7px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-well);
   color: var(--text-secondary);
   font-size: var(--text-2xs);
@@ -1027,7 +1027,7 @@
   height: 22px;
   padding: 0 3px 0 var(--space-2);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-surface);
   color: var(--text-primary);
   font-size: var(--text-xs);
@@ -1073,10 +1073,10 @@
 
 .worker-section-title {
   color: var(--text-secondary);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1179,7 +1179,7 @@
   height: 6px;
   width: 100%;
   margin-bottom: 10px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: var(--bg-well);
   border: 1px solid var(--border-subtle);
   overflow: hidden;
@@ -1188,7 +1188,7 @@
 .worker-capacity-bar-fill {
   display: block;
   height: 100%;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: var(--text-primary);
   opacity: 0.78;
   transition: width 200ms ease;

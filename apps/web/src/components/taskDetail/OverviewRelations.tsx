@@ -184,6 +184,8 @@ export function Relations({
     !bounded &&
     groups.every((group) => group.rows.length === 0)
   ) {
+    // Held blockers are already linked in the status banner.
+    if (excludeTaskIds?.size) return null;
     return (
       <section className="detail-section detail-relations" aria-label="Relations">
         <h3 className="detail-section-title">Relations</h3>

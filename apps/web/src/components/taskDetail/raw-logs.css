@@ -296,6 +296,8 @@ li.raw-logs.activity-row[data-kind="toolCall"] .activity-chevron {
   border-left: 1px solid var(--border-subtle);
 }
 
+.raw-logs[data-kind="command"] .activity-row-body { border-left: 0; }
+
 .raw-logs .activity-tool-target {
   display: flex;
   align-items: baseline;
@@ -354,6 +356,23 @@ li.raw-logs.activity-row[data-kind="toolCall"] .activity-chevron {
   color: var(--text-primary);
 }
 
+/* The invocation and its output are different things: the command sits on a
+   quiet inset surface, while output keeps the plain well and scrolls in both
+   directions instead of reflowing every long code line. */
+.raw-logs .activity-io[data-io="command"] .activity-io-value {
+  background: color-mix(in srgb, var(--bg-well) 40%, transparent);
+  color: var(--text-primary);
+}
+
+.raw-logs .activity-io[data-io="command"] .activity-io-value,
+.raw-logs .activity-io[data-io="stderr"] .activity-io-value,
+.raw-logs .activity-io[data-io="output"] .activity-io-value,
+.raw-logs .activity-io[data-io="input"] .activity-io-value {
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}
+
 .raw-logs .activity-io-value {
   margin: 0;
   padding: 5px var(--space-2);
@@ -373,7 +392,6 @@ li.raw-logs.activity-row[data-kind="toolCall"] .activity-chevron {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
-
 .raw-logs .activity-io-missing {
   margin: 0;
   color: var(--text-muted);
@@ -434,6 +452,8 @@ li.raw-logs.activity-row[data-kind="toolCall"] .activity-chevron {
   border-left: 1px solid var(--border-subtle);
 }
 
+/* A message is prose: sans-serif, no monospace log texture. Command input and
+   output stay monospace so tool I/O reads apart from conversation. */
 .raw-logs .raw-logs-message-text {
   margin: 0;
   padding: 2px 0;
@@ -441,9 +461,9 @@ li.raw-logs.activity-row[data-kind="toolCall"] .activity-chevron {
   border-radius: 0;
   background: transparent;
   color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  line-height: 1.5;
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   overflow: auto;
@@ -463,9 +483,11 @@ li.raw-logs.activity-group-item {
   min-width: 0;
 }
 
+/* Nested disclosures reuse the row body's single rail instead of drawing a
+   second parallel line. */
 .raw-logs .activity-tool-group {
   border: 0;
-  border-left: 2px solid var(--raw-logs-line);
+  border-left: 0;
   border-radius: 0;
   background: transparent;
   overflow: visible;
@@ -642,8 +664,8 @@ li.raw-logs.activity-group-item {
 .raw-logs .activity-reasoning-text {
   margin: var(--space-1) 0 0;
   padding: 6px 10px;
-  border-inline-start: 2px solid var(--border-strong);
-  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  border-inline-start: 0;
+  border-radius: var(--radius-xs);
   background: var(--bg-well);
   color: var(--text-secondary);
   font-size: var(--text-xs);
@@ -661,7 +683,7 @@ li.raw-logs.activity-group-item {
   margin: var(--space-1) 0 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-sans);
   font-size: var(--text-xs);
 }
 

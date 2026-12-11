@@ -23,6 +23,8 @@ import type { ReactNode, RefObject } from "react";
 import {
   ArrowUpRight,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   CircleDot,
   Copy,
   Download,
@@ -35,6 +37,7 @@ import {
   GitCommitHorizontal,
   GitPullRequest,
   Link2,
+  Maximize2,
   RotateCcw,
 } from "lucide-react";
 
@@ -44,6 +47,7 @@ import type { ArtifactMetadata, TaskRecord } from "../../api/types";
 import type { TaskDeliverable } from "../../model/taskDeliverables";
 import { hasResultMarkdown } from "../../model/taskResult";
 import { ArtifactPreviewRenderer } from "./ArtifactPreviewRenderer";
+import { QuietLink } from "./QuietLink";
 import { isPreviewableKind, taskArtifacts } from "./artifacts";
 import type { ArtifactKind, TaskArtifact } from "./artifacts";
 import "./result-artifacts.css";
@@ -252,25 +256,22 @@ function ResultBlock({
         ) : null}
         <span className="ra-actions">
           {onCopyText === undefined ? null : (
-            <button
-              type="button"
-              className="ra-action"
+            <QuietLink
+              icon={Copy}
               title="Copy the exact Result Markdown"
               onClick={() => onCopyText("Result", markdown)}
             >
-              <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
-              <span>Copy</span>
-            </button>
+              Copy
+            </QuietLink>
           )}
-          <button
-            type="button"
-            className="task-section-link ra-open"
-            data-report-trigger="true"
+          <QuietLink
+            icon={Maximize2}
+            title="Open the full Result in the reader"
+            reportTrigger
             onClick={() => onOpenReport(markdown, recordedAtMs)}
           >
-            <FileText size={13} aria-hidden="true" />
             View result
-          </button>
+          </QuietLink>
         </span>
       </div>
       {expanded ? (
@@ -283,14 +284,13 @@ function ResultBlock({
         <p className="ra-clamp">{preview || "The Result has no readable text."}</p>
       )}
       {hasMore || expanded ? (
-        <button
-          type="button"
-          className="task-section-link ra-expand"
-          aria-expanded={expanded}
+        <QuietLink
+          icon={expanded ? ChevronsDownUp : ChevronsUpDown}
+          expanded={expanded}
           onClick={() => setExpanded((current) => !current)}
         >
-          {expanded ? "Collapse result" : "Show full result"}
-        </button>
+          {expanded ? "Show less" : "Show full result"}
+        </QuietLink>
       ) : null}
     </div>
   );
@@ -312,33 +312,37 @@ function SummaryBlock({
     <div className="ra-summary">
       <div className="ra-head">
         <span className="ra-kicker">Harness summary</span>
-        <button type="button" className="ra-action" data-report-trigger="true" onClick={() => onOpenReport(summary, null, "summary")}>Open full summary</button>
-        {onCopyText === undefined ? null : (
-          <span className="ra-actions">
-            <button
-              type="button"
-              className="ra-action"
+        <span className="ra-actions">
+          {onCopyText === undefined ? null : (
+            <QuietLink
+              icon={Copy}
               title="Copy the native Harness summary"
               onClick={() => onCopyText("Harness summary", summary)}
             >
-              <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
-              <span>Copy</span>
-            </button>
-          </span>
-        )}
+              Copy
+            </QuietLink>
+          )}
+          <QuietLink
+            icon={Maximize2}
+            title="Open the full native summary in the reader"
+            reportTrigger
+            onClick={() => onOpenReport(summary, null, "summary")}
+          >
+            Open full summary
+          </QuietLink>
+        </span>
       </div>
       <p className="ra-summary-text" data-expanded={expanded ? "true" : undefined}>
         {summary}
       </p>
       {hasMore ? (
-        <button
-          type="button"
-          className="task-section-link ra-expand"
-          aria-expanded={expanded}
+        <QuietLink
+          icon={expanded ? ChevronsDownUp : ChevronsUpDown}
+          expanded={expanded}
           onClick={() => setExpanded((current) => !current)}
         >
           {expanded ? "Show less" : "Show more"}
-        </button>
+        </QuietLink>
       ) : null}
     </div>
   );

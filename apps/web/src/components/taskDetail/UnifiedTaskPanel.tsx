@@ -13,7 +13,7 @@
  * Task and never offers lifecycle commands.
  */
 
-import { useId, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 import { ChevronRight } from "lucide-react";
 
@@ -111,11 +111,7 @@ function StatusContextNote({
         : "Cancellation answer not recorded"
       : task.status === "dispatched" && online === false && task.claimedWorkerId
         ? "Worker offline · last observed"
-        : task.status === "draft"
-          ? signal.text
-          : task.status === "held" || task.status === "queued"
-            ? signal.text
-            : null;
+        : null;
 
   const endOutcome = task.run?.endOutcome ?? null;
   const endOutcomeNote =
@@ -126,55 +122,86 @@ function StatusContextNote({
         : null;
 
   const isArchived = task.archivedAtMs != null && Number.isFinite(task.archivedAtMs);
+  /* Held blockers are stated once, here as clickable upstream Tasks; the
+     Relations section omits the same upstream rows instead of repeating them.
+     Downstream stays visible even when it shares an ID with a blocker. */
   const heldBlockers = task.status === "held" ? task.blockedBy : [];
+
+  const hasBanner =
+    task.status === "draft" || task.status === "queued" || task.status === "held";
 
   if (
     note === null &&
     endOutcomeNote === null &&
     heldBlockers.length === 0 &&
+    !hasBanner &&
     !(task.status === "cancelled" && task.cancelReason) &&
     !isArchived
   ) {
     return null;
   }
 
+  const bannerText =
+    task.status === "draft"
+      ? "Not released for execution"
+      : task.status === "queued"
+        ? signal.text
+        : null;
+  const bannerTone = signal.tone === "missing-capability" ? "warn" : "neutral";
+
   return (
     <div className="exec-summary" aria-label="Execution Summary">
+      {bannerText !== null ? (
+        <div className="status-banner" data-banner={task.status} data-tone={bannerTone}>
+          <span className="status-banner-label">
+            {task.status === "draft" ? "Draft" : "Queued"}
+          </span>
+          <span className="status-banner-text">{bannerText}</span>
+        </div>
+      ) : null}
+      {task.status === "held" ? (
+        <div className="status-banner" data-banner="held" data-tone="neutral">
+          <span className="status-banner-label">Held</span>
+          <span className="status-banner-text">
+            <span className="status-banner-blockers-label">
+              {heldBlockers.length > 0 ? "Blocked by" : signal.text}
+            </span>
+            {heldBlockers.length > 0 ? (
+              <span className="status-banner-blockers">
+                {heldBlockers.map((dep, index) => {
+                  const label = `${shortId(dep.taskId)} (${TASK_STATUS_META[dep.status].label})`;
+                  return (
+                    <span key={dep.taskId}>
+                      {index > 0 ? ", " : " "}
+                      {onSelectTask ? (
+                        <button
+                          type="button"
+                          className="status-banner-blocker"
+                          title={dep.taskId}
+                          onClick={() => onSelectTask(dep.taskId)}
+                        >
+                          {label}
+                        </button>
+                      ) : (
+                        <span className="status-banner-blocker" title={dep.taskId}>{label}</span>
+                      )}
+                    </span>
+                  );
+                })}
+              </span>
+            ) : null}
+          </span>
+        </div>
+      ) : null}
       {endOutcomeNote !== null ? (
         <span className="exec-summary-status" data-tone="warn">
           {endOutcomeNote}
         </span>
       ) : null}
       {note !== null ? (
-        <span className="exec-summary-status" data-tone={isWarn || signal.tone === "missing-capability" ? "warn" : "neutral"}>
+        <span className="exec-summary-status" data-tone={isWarn ? "warn" : "neutral"}>
           {note}
         </span>
-      ) : null}
-      {heldBlockers.length > 0 ? (
-        <div className="exec-summary-blockers">
-          <span className="exec-summary-blockers-label">Blocked by</span>
-          <ul className="exec-summary-blocker-list">
-            {heldBlockers.map((dep) => {
-              const label = `${shortId(dep.taskId)} (${TASK_STATUS_META[dep.status].label})`;
-              return (
-                <li key={dep.taskId}>
-                  {onSelectTask ? (
-                    <button
-                      type="button"
-                      className="exec-summary-blocker"
-                      title={dep.taskId}
-                      onClick={() => onSelectTask(dep.taskId)}
-                    >
-                      {label}
-                    </button>
-                  ) : (
-                    <span className="exec-summary-blocker">{label}</span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
       ) : null}
       {task.status === "cancelled" && task.cancelReason ? (
         <p className="exec-summary-note">Reason: {task.cancelReason}</p>
@@ -234,7 +261,7 @@ function RoutingFacts({
       </summary>
       <dl className="task-routing-list">
         {claimant && <div className="task-routing-row">
-          <dt>Claimed Worker</dt>
+          <dt>Claimed worker</dt>
           <dd>{claimedWorker && onOpenWorker ? (
             <button type="button" className="detail-header-worker-btn" onClick={() => onOpenWorker(claimant)}>{workerLabel(claimedWorker)}</button>
           ) : claimedWorker ? workerLabel(claimedWorker) : claimant}</dd>
@@ -253,7 +280,7 @@ function RoutingFacts({
         ) : null}
         {preferredWorkerId !== null ? (
           <div className="task-routing-row">
-            <dt>Preferred Worker</dt>
+            <dt>Preferred worker</dt>
             <dd className="mono">
               {preferredWorker ? workerLabel(preferredWorker) || preferredWorkerId : preferredWorkerId}
             </dd>
@@ -342,9 +369,16 @@ export function UnifiedTaskPanel({
       steps={task.progress}
       summary={progressSummary}
       live={running && hubConnected && online !== false}
-      signalText={selectTaskPresentation(task, { workers: workerRecords }).signal.text}
     />
   ) : null;
+
+  /* Held blockers are rendered once, as clickable upstream Tasks in the
+     status banner. Relations must not repeat those same upstream rows, but a
+     downstream Task keeps its row even when it shares an ID. */
+  const blockerIds = useMemo(
+    () => new Set(task.status === "held" ? task.blockedBy.map((dep) => dep.taskId) : []),
+    [task.status, task.blockedBy],
+  );
 
   const tabBaseId = useId();
   const overviewTabId = `${tabBaseId}-tab-overview`;
@@ -408,7 +442,7 @@ export function UnifiedTaskPanel({
       <InlineTaskDescription prompt={task.task.prompt} onCopyText={onCopyText} />
       <TaskRelatedResources related={deliverables.related} />
 
-      {task.blockedBy.length > 0 && onExploreRelations ? (
+      {task.status !== "held" && task.blockedBy.length > 0 && onExploreRelations ? (
         <button
           className="task-section-link"
           type="button"
@@ -426,6 +460,7 @@ export function UnifiedTaskPanel({
         loading={refreshing}
         error={relationError}
         taskLabels={taskLabels}
+        excludeTaskIds={blockerIds}
         onSelectTask={onSelectTask}
       />
 

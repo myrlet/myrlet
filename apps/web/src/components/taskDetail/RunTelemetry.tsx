@@ -206,7 +206,7 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
                 {run?.model ?? <span className="cell-empty">— (not emitted)</span>}
               </span>
             </span>
-            <span className="run-telemetry-detail">
+            <span className="run-telemetry-detail run-telemetry-session">
               <span className="run-telemetry-label">Harness session ID</span>
               <span className="run-telemetry-value mono">
                 {run?.sessionId ?? <span className="cell-empty">— (not emitted)</span>}
@@ -222,10 +222,10 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
                 )}
               </span>
             </span>
-            <span className="run-telemetry-detail">
+            <span className="run-telemetry-detail run-telemetry-tokens">
               <span className="run-telemetry-label">Tokens</span>
               <span className="run-telemetry-value mono tabular">
-                {run?.usage != null ? (
+                {run?.usage != null && Object.values(run.usage).some(value => value != null) ? (
                   [
                     run.usage.inputTokens !== null ? `in ${NUMBER_FMT.format(run.usage.inputTokens)}` : null,
                     run.usage.outputTokens !== null ? `out ${NUMBER_FMT.format(run.usage.outputTokens)}` : null,
@@ -234,7 +234,7 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
                     run.usage.reasoningTokens !== null ? `reasoning ${NUMBER_FMT.format(run.usage.reasoningTokens)}` : null,
                   ]
                     .filter((part): part is string => part !== null)
-                    .join(" · ") || "—"
+                    .map(part => <span key={part}>{part}</span>)
                 ) : (
                   <span className="cell-empty">— (not emitted)</span>
                 )}

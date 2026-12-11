@@ -86,7 +86,6 @@ export interface TaskGraphViewProps {
   readonly activeStatusLabel: string | null;
   /** Everything that should re-frame the camera: scope, mode, and narrowing. */
   readonly scopeKey: string;
-  readonly showSpaceToken?: boolean;
   /** A Task the workspace wants the camera to fly to (slots or relations). */
   readonly returnView?: AtlasView | null;
   readonly onViewRestored?: () => void;
@@ -123,7 +122,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     inspectorOpen,
     activeStatusLabel,
     scopeKey,
-    showSpaceToken = true,
     flyToTaskId = null,
     returnView,
     onViewRestored,
@@ -537,7 +535,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
           workerById,
           density,
           filteredOutIds,
-          showSpaceToken,
           relationTaskIds: relatedIds,
           selectedTaskId,
         }}

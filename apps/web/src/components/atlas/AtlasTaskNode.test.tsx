@@ -243,9 +243,10 @@ describe("Atlas Task card information allocation", () => {
     expect(textOf(withRecord.container, ".task-card-signal")).toContain("5m 5s");
   });
 
-  it("omits the Space token when every card belongs to one Space", () => {
+  it("shows the executor name beside its glyph without a duplicate space label", () => {
     const task = makeSnapshot("task-compact-tokens", {
       title: "Compact metadata",
+      executorKind: "claude",
       status: "finished",
       spaceId: "general",
       claimedWorkerId: "wkr_meta",
@@ -265,12 +266,12 @@ describe("Atlas Task card information allocation", () => {
         dimmed={false}
         density="regular"
         worker={makeWorker("wkr_meta", { name: "local" })}
-        showSpace={false}
         onHover={NOOP}
         onSelect={NOOP}
       />,
     );
 
+    expect(container.querySelector(".task-card-harness")?.textContent).toBe("Claude");
     expect(container.querySelector(".task-card-space")).toBeNull();
     // Archived stays a quiet data flag instead of a visible token.
     expect(container.querySelector(".atlas-node")?.getAttribute("data-archived")).toBe("true");

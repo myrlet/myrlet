@@ -23,7 +23,13 @@ function stepStatusLabel(status: StepStatus): string {
   }
 }
 
-function StepMark({ status }: { readonly status: StepStatus }) {
+function StepMark({
+  status,
+  historical,
+}: {
+  readonly status: StepStatus;
+  readonly historical: boolean;
+}) {
   switch (status) {
     case "done":
       return <Check size={12} strokeWidth={2.25} aria-hidden="true" />;
@@ -32,7 +38,13 @@ function StepMark({ status }: { readonly status: StepStatus }) {
     case "blocked":
       return <AlertTriangle size={12} strokeWidth={1.75} aria-hidden="true" />;
     case "running":
-      return <LoaderCircle className="overview-plan-running" size={13} strokeWidth={2.25} aria-hidden="true" />;
+      /* A terminal Task cannot still be running; keep the last reported mark
+         static instead of showing a spinner that implies live work. */
+      return historical ? (
+        <Circle size={12} strokeWidth={1.75} aria-hidden="true" />
+      ) : (
+        <LoaderCircle className="overview-plan-running" size={13} strokeWidth={2.25} aria-hidden="true" />
+      );
     case "pending":
       return <Circle size={12} strokeWidth={1.75} aria-hidden="true" />;
   }
@@ -57,7 +69,7 @@ function formatClock(ms: number): string {
   });
 }
 
-function StepCells({ step }: { readonly step: ProgressStep }) {
+function StepCells({ step, historical }: { readonly step: ProgressStep; readonly historical: boolean }) {
   const hasEstimate = hasStepEstimate(step);
   const actual = stepDuration(step);
   const startedClock =
@@ -88,7 +100,7 @@ function StepCells({ step }: { readonly step: ProgressStep }) {
   return (
     <>
       <span className="overview-plan-mark" aria-hidden="true" title={stepStatusLabel(step.status)}>
-        <StepMark status={step.status} />
+        <StepMark status={step.status} historical={historical} />
       </span>
       <span className="overview-plan-title">
         {step.title}
@@ -124,7 +136,7 @@ function StepRow({
   const duration = stepDuration(step);
   const status = step.status;
   const active = !historical && (status === "running" || status === "blocked");
-  const cells = <StepCells step={step} />;
+  const cells = <StepCells step={step} historical={historical} />;
   return <li className="overview-plan-step" tabIndex={-1} data-step-index={step.index} data-status={status} data-current={active || undefined}
     aria-label={`Step ${step.index}, ${step.title}, ${historical ? "last reported as " : ""}${stepStatusLabel(status)}`}>
     {note ? <details className="overview-plan-item" open={active}>

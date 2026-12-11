@@ -33,7 +33,7 @@ export const ZONE_GAP_Y = 44;
 export const STANDALONE_HEADER_HEIGHT = 38;
 /** Gutter between standalone columns and rows. */
 const STANDALONE_GAP_X = 14;
-const STANDALONE_GAP_Y = 14;
+const STANDALONE_GAP_Y = 24;
 /** Vertical gap between sibling cards inside a DAG tree. */
 const TREE_GAP_Y = 22;
 /** Horizontal gap between tree depth columns. */

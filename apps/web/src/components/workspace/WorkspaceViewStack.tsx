@@ -11,7 +11,6 @@ import type { WorkspaceMode, WorkspaceProjection } from "../../model/workspaceMo
 import type { TaskStatus } from "../../api/types";
 import type { SnapshotTaskSummary } from "../../api/types";
 import { TASK_STATUS_META } from "../../format";
-import { ALL_TASKS } from "../../model/taskSpaces";
 import { partitionTopologyTasks } from "../../model/topologyPartition";
 import { workerLabel } from "../../model/workerPresence";
 import { TaskGraphView } from "../TaskGraphView";
@@ -178,7 +177,6 @@ export function WorkspaceViewStack({
                     returnView={nav.returnView}
                     onViewRestored={() => nav.setReturnView(null)}
                     inspectorOpen={splitOpen}
-                    showSpaceToken={currentSpace === ALL_TASKS}
                     activeStatusLabel={activeStatusLabel}
                     scopeKey={`${currentSpace ?? "none"}::${perspective}::${
                       activeStatusLabel ?? "all"
@@ -206,6 +204,7 @@ export function WorkspaceViewStack({
                   />
                 </div>
                 <StandaloneHistoryLedger
+                  workers={workers}
                   finished={filteredPartition.standaloneFinished}
                   cancelled={filteredPartition.standaloneCancelled}
                   selectedTaskId={hub.selectedTaskId}

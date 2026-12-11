@@ -31,7 +31,7 @@
   height: 24px;
   padding: 0 10px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-well);
   color: var(--text-secondary);
   font-size: var(--text-xs);
@@ -79,7 +79,7 @@
   height: 22px;
   padding: 0 9px;
   border: 1px solid var(--status-pending-border);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--status-pending-bg);
   color: var(--status-pending-fg);
   font: inherit;
@@ -140,10 +140,10 @@
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
   color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .workers-overview-scroll {
@@ -350,10 +350,10 @@
 
 .capability-flag {
   font-family: var(--font-sans);
-  font-size: var(--text-2xs);
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .worker-edit-actions {

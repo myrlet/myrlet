@@ -40,10 +40,19 @@ const readOnlyReason = "Task lifecycle actions are unavailable in this read-only
 function TaskActions({ status }: { readonly status: TaskStatus }) {
   const terminal = status === "finished" || status === "cancelled";
   const primary = status === "draft" ? "Dispatch" : status === "held" ? "Release" : terminal ? "Retry" : "Cancel";
+  const variant = status === "draft" || status === "held" ? "primary" : terminal ? "outline" : "danger";
   const reason = status === "held" ? "The Hub releases this Task automatically when its prerequisites finish." : readOnlyReason;
   const secondary = status === "draft" ? "Delete" : status === "held" ? "Cancel" : null;
   return <>
-    <button type="button" className="detail-header-tool-btn task-action-unavailable" aria-disabled="true" aria-description={reason} title={reason}>{primary}</button>
+    <button
+      type="button"
+      className={`task-action task-action-${variant}`}
+      aria-disabled="true"
+      aria-description={reason}
+      title={reason}
+    >
+      {primary}
+    </button>
     {secondary && <DetailActionMenu label="More Task actions" variant="task">
       <button type="button" role="menuitem" aria-disabled="true" className="activity-overflow-item task-action-unavailable">
         {secondary}
@@ -166,12 +175,16 @@ export interface PendingDetailHeaderProps {
   /** A first read is in flight. */
   readonly loading: boolean;
   readonly onClose: () => void;
+  readonly expanded?: boolean;
+  readonly onToggleExpanded?: () => void;
 }
 
 /**
  * Header used while no full Task record exists yet. Ancestry is unknown here,
  * so it states only the facts it has and keeps the loaded header's geometry:
  * title, one metadata row, and the utility row, with no breadcrumb eyebrow.
+ * The view controls keep the loaded header's top-right position; JSON stays
+ * disabled until the authoritative record arrives.
  */
 export function PendingDetailHeader({
   title,
@@ -180,9 +193,40 @@ export function PendingDetailHeader({
   taskId,
   loading,
   onClose,
+  expanded = false,
+  onToggleExpanded,
 }: PendingDetailHeaderProps) {
+  const jsonReason = "Task JSON is available once the Task record loads.";
   return (
     <header className="detail-header detail-header-pending">
+      <div className="detail-header-tools" role="group" aria-label="Task view controls">
+        <button
+          type="button"
+          className="detail-header-tool-btn"
+          aria-disabled="true"
+          aria-description={jsonReason}
+          title={jsonReason}
+        >
+          <Braces size={12} strokeWidth={1.75} aria-hidden="true" />
+          <span>JSON</span>
+        </button>
+        {onToggleExpanded ? (
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={expanded ? "Collapse Focus Reader to side workbench" : "Expand to Focus Reader"}
+            title={expanded ? "Collapse to side workbench" : "Expand to Focus Reader (⤢)"}
+            onClick={onToggleExpanded}
+          >
+            {expanded ? (
+              <Minimize2 size={14} strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Maximize2 size={14} strokeWidth={1.75} aria-hidden="true" />
+            )}
+          </button>
+        ) : null}
+        <CloseButton onClose={onClose} />
+      </div>
       <div className="detail-heading">
         {historyLabel && <span className="detail-breadcrumb-current">{historyLabel}</span>}
         <h2 className="detail-title detail-title-clamp" title={title}>
@@ -198,8 +242,6 @@ export function PendingDetailHeader({
         </div>
         <div className="detail-utility-row">
           <span className="detail-id-chip mono">{middleTruncateId(taskId)}</span>
-          <span className="header-spacer" />
-          <CloseButton onClose={onClose} />
         </div>
       </div>
     </header>
@@ -285,6 +327,37 @@ export function LoadedDetailHeader({
 
   return (
     <header className="detail-header">
+      {/* View controls stay pinned to the top-right corner in every header
+          state, so loading, title wrapping, and extra facts never move them. */}
+      <div className="detail-header-tools" role="group" aria-label="Task view controls">
+        <button
+          type="button"
+          className="detail-header-tool-btn"
+          data-active={jsonMode ? "true" : undefined}
+          aria-label={jsonMode ? "Hide Task JSON" : "Show Task JSON"}
+          title={jsonMode ? "Back to Task details" : "View raw Task JSON"}
+          onClick={onToggleJson}
+        >
+          <Braces size={12} strokeWidth={1.75} aria-hidden="true" />
+          <span>{jsonMode ? "Details" : "JSON"}</span>
+        </button>
+        {onToggleExpanded ? (
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={expanded ? "Collapse Focus Reader to side workbench" : "Expand to Focus Reader"}
+            title={expanded ? "Collapse to side workbench" : "Expand to Focus Reader (⤢)"}
+            onClick={onToggleExpanded}
+          >
+            {expanded ? (
+              <Minimize2 size={14} strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Maximize2 size={14} strokeWidth={1.75} aria-hidden="true" />
+            )}
+          </button>
+        ) : null}
+        <CloseButton onClose={onClose} />
+      </div>
       <div className="detail-heading">
         {historyLabel && <span className="detail-breadcrumb-current">{historyLabel}</span>}
         <h2 className="detail-title detail-title-clamp" title={task.task.title}>
@@ -304,33 +377,6 @@ export function LoadedDetailHeader({
           <CopyIdChip key={taskId} taskId={taskId} copyId={copyId} />
           <span className="header-spacer" />
           <TaskActions status={status} />
-          <button
-            type="button"
-            className="detail-header-tool-btn"
-            data-active={jsonMode ? "true" : undefined}
-            aria-label={jsonMode ? "Hide Task JSON" : "Show Task JSON"}
-            title={jsonMode ? "Back to Task details" : "View raw Task JSON"}
-            onClick={onToggleJson}
-          >
-            <Braces size={12} strokeWidth={1.75} aria-hidden="true" />
-            <span>{jsonMode ? "Details" : "JSON"}</span>
-          </button>
-          {onToggleExpanded ? (
-            <button
-              type="button"
-              className="icon-button"
-              aria-label={expanded ? "Collapse Focus Reader to side workbench" : "Expand to Focus Reader"}
-              title={expanded ? "Collapse to side workbench" : "Expand to Focus Reader (⤢)"}
-              onClick={onToggleExpanded}
-            >
-              {expanded ? (
-                <Minimize2 size={14} strokeWidth={1.75} aria-hidden="true" />
-              ) : (
-                <Maximize2 size={14} strokeWidth={1.75} aria-hidden="true" />
-              )}
-            </button>
-          ) : null}
-          <CloseButton onClose={onClose} />
         </div>
         {(task.archivedAtMs != null || endOutcomeFact) && <div className="detail-subtitle">
           {task.archivedAtMs != null ? (
