@@ -99,10 +99,11 @@ describe("UnifiedTaskPanel", () => {
     expect(screen.queryByText(/Standalone task/)).toBeNull();
   });
 
-  it("calls out a queued Task whose required capabilities no online Worker reports", () => {
-    const base = makeTaskRecord("queued");
-    renderPanel(makeTaskRecord("queued", {
-      status: "queued",
+  it.each(["queued", "held"] as const)("prioritizes the capability gap for a %s Task", (status) => {
+    const base = makeTaskRecord(status);
+    renderPanel(makeTaskRecord(status, {
+      status,
+      blockedBy: status === "held" ? [{ taskId: "upstream", status: "draft" }] : [],
       task: {
         ...base.task,
         routing: { ...base.task.routing, requiredCapabilities: ["gpu"] },

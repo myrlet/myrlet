@@ -130,7 +130,7 @@ function StatusContextNote({
   }
 
   const bannerText = task.status === "draft" ? "Not released for execution"
-    : task.status === "held" ? "Waiting on prerequisite Tasks"
+    : task.status === "held" && signal.tone === "blocked" ? "Waiting on prerequisite Tasks"
     : task.status === "cancelled" ? note : signal.text;
   const bannerLabel = TASK_STATUS_META[task.status].label;
   const bannerTone = isWarn || signal.tone === "missing-capability" ? "warn" : "neutral";
