@@ -133,10 +133,10 @@ Task mutations (draft creation, submit, edit, manual trigger, cancel, coordinati
 
 ### Execution completion policy
 
-- `auto` (including omission in existing definitions) preserves current automatic closing on native settlement. `manual` retains an ordinarily settled live native Harness execution for further explicit input until graceful Close or an existing termination condition.
+- `auto` (including omission in existing definitions) preserves current automatic closing on native settlement. `manual` retains a usable live native Harness execution when no active or pending work remains, including after a native prompt rejection that leaves the control channel usable, for further explicit input until graceful Close or an existing termination condition. Idle is availability for input, not evidence of completed work.
 - The policy is a TaskDefinition execution field, accepted through the existing creation/import paths, editable only while unclaimed, and copied with the definition on retry/repeat. Unknown values are invalid input. No runtime policy switching or Web creation form.
 - Manual completion requires `claude`, `codex` or `pi`; Process-only Workers are ineligible. Filter configured Executor kinds for compatibility before applying the existing soft preference/order. A Task with no compatible online Worker remains queued; an incompatible explicit claim cannot commit. See [Wakeup and claim](worker-protocol.md#wakeup-and-claim).
-- `timeoutSeconds` remains a whole-execution wall-clock bound including idle; no paused timeout or separate idle timer.
+- `timeoutSeconds` remains a whole-execution wall-clock bound from execution start, including every turn, idle period and graceful drain. Append, settlement and Close never pause or reset it. On expiry reject new work and end handling through the existing timeout/ProcessRunner termination and safe cleanup path, even during drain. Without a configured timeout a usable manual execution may wait indefinitely until authorized Close or an existing termination condition; no idle TTL, inactivity detection, automatic close heuristic or new timer.
 - Graceful Close is distinct from coordination-only Finish and Cancel. Only the claiming Worker reports handling ended after existing process-group safety checks. See [Interactive execution](harness-integration.md#interactive-execution) and [Live Task control](hub-api.md#live-task-control).
 
 ## Task Bundle Import

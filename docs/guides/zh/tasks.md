@@ -183,7 +183,7 @@ myrlet --json append '<task-id>' --message 'Stop editing integration tests and f
 
 没有 pause 或 resume：实时执行要么继续，要么被取消。当总体方向正确、只想添加约束或缩减范围时，使用 `append`。当长时间运行的任务走错方向或你需要时间重新思考时，立即 `cancel` 它以释放 Slot，用 `show` 和 `activity` 检查已捕获的发现，并用 `--source-task-id` 提交干净的后续任务。新的 Harness 支持的任务总是启动全新 Session；追加绝不恢复另一个任务的 Session。词汇和规则由 [Worker 协议 — 实时 Harness 控制](../../architecture/worker-protocol.md#live-harness-control)和 [Harness 集成 — 交互式执行](../../architecture/harness-integration.md#interactive-execution)定义。
 
-> **规划中，当前版本尚未提供：** [手动结束 Task（#284）](https://github.com/myrlet/myrlet/issues/284) 将允许 Task 在一轮执行结束后保留原 Harness 和 Slot，通过 Append 在同一个原生 Session 中继续执行。显式 Graceful Close 会处理已接受的工作后正常结束；Cancel 和整个执行的 Timeout 保持有效。不增加 Task 创建 UI。参见[结束策略契约](../../architecture/task-model.md#execution-completion-policy)。
+> **规划中，当前版本尚未提供：** [手动结束 Task（#284）](https://github.com/myrlet/myrlet/issues/284) 将允许 Task 在一轮执行结束后保留原 Harness 和 Slot，通过 Append 在同一个原生 Session 中继续执行。显式 Graceful Close 会处理已接受的工作后正常结束；Cancel 保持有效；整个执行的 Timeout 包含 Idle 和 Graceful Close 的等待时间，不因 Append 重置。未配置 Timeout 时，没有额外的 Idle 截止时间。不增加 Task 创建 UI。参见[结束策略契约](../../architecture/task-model.md#execution-completion-policy)。
 
 ## 读取 Progress、Result 和 Activity
 
