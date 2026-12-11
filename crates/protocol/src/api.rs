@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::id::{SpaceId, TaskId, WorkerId};
 use crate::snapshot::{SnapshotTaskSummary, SnapshotWorker};
 use crate::task::{RelatedTaskSummary, TaskExecution, TaskRecord, TaskRouting, TaskStatus};
+use crate::ws::ExecutionState;
 
 /// Maximum accepted JSON request body for Hub HTTP writes.
 ///
@@ -252,6 +253,10 @@ pub enum TaskReadResponse {
         /// `true` when more related Tasks exist than the bounded response carries.
         #[serde(default)]
         related_truncated: bool,
+        /// The Worker's latest ephemeral observation of this Task's live manual execution.
+        /// Absent means unknown or not applicable; never exposed on a related summary.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        execution_state: Option<ExecutionState>,
     },
     /// The caller may read only a directly related Task's limited summary.
     Related { summary: RelatedTaskSummary },
@@ -565,6 +570,7 @@ mod tests {
         assert_eq!(value["summary"]["id"], "task_2");
         assert!(value.get("task").is_none());
         assert!(value.get("related").is_none());
+        assert!(value.get("executionState").is_none());
         assert_eq!(
             match serde_json::from_value::<TaskReadResponse>(value).unwrap() {
                 TaskReadResponse::Related { summary } => summary,

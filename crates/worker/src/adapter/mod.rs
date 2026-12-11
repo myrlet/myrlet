@@ -70,6 +70,18 @@ pub trait ExecutorAdapter: Send + Sync {
     ) -> ControlAnswer {
         ControlAnswer::bare(ControlOutcome::Unsupported, ControlReason::NotInteractive)
     }
+
+    /// The latest observation of each live manual execution, sampled by the Worker heartbeat.
+    ///
+    /// `control_lost` reports Tasks whose native control pipe was lost (a restart), so they
+    /// are never observed as available. An Executor without a native interactive interface
+    /// has no live execution to observe. Sampling must not block on native I/O.
+    fn execution_states(
+        &self,
+        _control_lost: &dyn Fn(&TaskId) -> bool,
+    ) -> Vec<(TaskId, protocol::ExecutionState)> {
+        Vec::new()
+    }
 }
 
 /// Sent when the Adapter observes end of handling, so the Worker can post `/finish`.

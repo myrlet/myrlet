@@ -29,6 +29,10 @@ pub struct ClaimFixture {
     pub task_prompt: String,
     /// A retry-lineage link the claimed Task definition carries, if any.
     pub source_task_id: Option<String>,
+    /// The claimed definition's execution completion policy, when a test needs `manual`.
+    pub completion_policy: Option<protocol::CompletionPolicy>,
+    /// The claimed definition's whole-execution timeout, when a test needs one.
+    pub timeout_seconds: Option<u64>,
 }
 
 impl ClaimFixture {
@@ -65,6 +69,12 @@ impl ClaimFixture {
             .as_ref()
             .filter(|source| source.as_str() != task.id.as_str())
             .map(|id| protocol::TaskId::new(id.clone()));
+        if let Some(policy) = self.completion_policy {
+            task.task.execution.completion_policy = policy;
+        }
+        if let Some(timeout) = self.timeout_seconds {
+            task.task.execution.timeout_seconds = Some(timeout);
+        }
     }
 }
 

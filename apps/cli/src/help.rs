@@ -43,6 +43,7 @@ TASK COORDINATION
   activity    The Task's ordered Activity timeline
   eligibility Whether a Task is claimable now and which prerequisites block it
   append      Hand a follow-up (or --steer) message to the live execution
+  close       Gracefully close a live execution, draining accepted work first
   watch       Follow the Hub event stream, or wait for named Tasks to finish
   stats       Read-only Hub operations overview
 
@@ -238,6 +239,15 @@ pub(crate) const APPEND: &str = "\
 myrlet append <task-id> --message <text> [--steer] [--request-id <id>]
 
 Hand a follow-up message (default) or native steering (--steer) to the live execution; accepted never means consumed.
+A manual Task that is idle accepts a follow-up as the next turn in the same native Session.
+Credential: Owner or Admin.
+";
+pub(crate) const CLOSE: &str = "\
+myrlet close <task-id> [--request-id <id>]
+
+Gracefully close a live dispatched interactive execution: it finishes the current turn and
+any accepted follow-ups, then closes. Accepted means the drain request was latched, not
+Finish. Exits 1 unless accepted; repeat an uncertain request with the same --request-id.
 Credential: Owner or Admin.
 ";
 pub(crate) const WATCH: &str = "\

@@ -1,4 +1,4 @@
-//! Transition rules of [`Machine`] for Append requests.
+//! Transition rules of [`Machine`] for Append and Close requests.
 
 use protocol::{AppendDelivery, ControlOutcome, ControlReason};
 
@@ -27,7 +27,7 @@ impl Machine {
             );
             return;
         }
-        if self.closing {
+        if self.close_requested || self.closing {
             self.reply(
                 call,
                 ControlOutcome::Rejected,
@@ -36,7 +36,7 @@ impl Machine {
             );
             return;
         }
-        if !self.turn_active || (steer && !self.turn_ready) {
+        if !self.turn_active {
             if steer {
                 self.reply(
                     call,
@@ -45,10 +45,21 @@ impl Machine {
                     Some(ControlReason::NoActiveTurn),
                 );
             } else {
-                // Held for the next turn of this active execution.
-                self.hold(call, text);
+                // The execution is settled and live: the appended message starts the next
+                // turn in the same native Session, so a follow-up from idle is delivered to
+                // the Harness just as a held message would be once a turn ends.
+                self.start_idle_append(call, text);
                 self.advance();
             }
+            return;
+        }
+        if steer && !self.turn_ready {
+            self.reply(
+                call,
+                ControlOutcome::Rejected,
+                None,
+                Some(ControlReason::NoActiveTurn),
+            );
             return;
         }
         if steer {
@@ -62,5 +73,26 @@ impl Machine {
         } else {
             self.hold(call, text);
         }
+    }
+
+    /// Latch a graceful Close and stop accepting new Appends.
+    ///
+    /// The answer acknowledges the request, never Finish. An idle execution with nothing
+    /// accepted begins closing immediately; a running one drains its current turn and any
+    /// already accepted follow-ups through the ordinary `advance` path. A repeated Close is
+    /// idempotent: it never reopens or interrupts the execution.
+    pub(super) fn on_close(&mut self, call: Call) {
+        if self.ended {
+            self.reply(
+                call,
+                ControlOutcome::Unavailable,
+                None,
+                Some(ControlReason::NoLiveExecution),
+            );
+            return;
+        }
+        self.close_requested = true;
+        self.reply(call, ControlOutcome::Accepted, None, None);
+        self.advance();
     }
 }

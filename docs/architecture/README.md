@@ -2,7 +2,6 @@
 
 This directory is the **single normative contract** for Myrlet's first release (`0.1.0`).
 
-> Implementation pending: [#284 — Manual Task completion](https://github.com/myrlet/myrlet/issues/284) defines the target contract for completion policy, idle continuation and graceful close. Existing binaries do not yet implement this feature.
 Myrlet is a self-hosted, single-Hub, cross-host Task Broker connecting Humans, Owner Agents, and enrolled Workers across machines.
 
 > **Core boundary:** Hub owns Task and Worker facts. Owner Agents make decisions.

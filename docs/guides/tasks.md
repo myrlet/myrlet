@@ -183,7 +183,17 @@ myrlet --json append '<task-id>' --message 'Stop editing integration tests and f
 
 There is no pause or resume: a live execution either continues or is cancelled. Use `append` when the overall direction is sound and you only want to add a constraint or trim scope. When a long-running Task has taken the wrong direction or you need time to rethink, `cancel` it immediately to free the Slot, inspect the already-captured findings with `show` and `activity`, and submit a clean follow-up Task with `--source-task-id`. A new Harness-backed Task always starts a fresh Session; append never restores another Task's Session. Vocabulary and rules are owned by [Worker protocol — Live Harness Control](../architecture/worker-protocol.md#live-harness-control) and [Harness integration — Interactive execution](../architecture/harness-integration.md#interactive-execution).
 
-> **Planned, not available in current binaries:** [manual completion (#284)](https://github.com/myrlet/myrlet/issues/284) will retain a Task's original Harness and Slot after settlement, accept further Append messages in the same native Session, and drain accepted work on explicit graceful Close before normal Finish. Cancel remains available. The configured whole-execution timeout includes idle and drain and is never reset by Append; if omitted, there is no idle deadline. No Task creation UI is planned. See the [completion policy contract](../architecture/task-model.md#execution-completion-policy).
+### Manual completion and graceful Close
+
+```bash
+# Run a further instruction in the same native Session of an idle manual Task
+myrlet --json append '<task-id>' --message 'Address the review comments.'
+
+# Gracefully drain accepted work, then close the live execution
+myrlet --json close '<task-id>'
+```
+
+A Task created with `execution.completionPolicy: "manual"` (supported by `claude`, `codex`, and `pi`; omitted means `auto`) keeps its live Harness and Slot after each settled turn. Append a further instruction to run it as the next turn in the same native Session, then leave it idle again. An authorized `myrlet close '<task-id>'` latches a graceful close: the current turn and already accepted follow-ups finish, new appends are rejected, and the Worker performs its normal cleanup and Finish. Cancel stays immediate; the configured whole-execution timeout includes idle and drain and is never reset by Append. No Task creation UI exists. See the [completion policy contract](../architecture/task-model.md#execution-completion-policy).
 
 ## Read Progress, Result, and Activity
 

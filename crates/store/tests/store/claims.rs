@@ -401,3 +401,133 @@ async fn eligibility_diagnostics_cover_split_capabilities_without_a_full_match()
         "no single Worker satisfies both required capabilities"
     );
 }
+
+/// Manual completion filters the configured Executor kinds before any preference, so a
+/// `process`-only Worker is ineligible, a mixed Worker is eligible through its interactive
+/// kind, and an incompatible explicit claim never commits.
+#[tokio::test]
+async fn manual_completion_requires_a_compatible_executor_kind() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (worker_id, _credential) = enrolled(&store).await;
+
+    let process_only: WorkerInventory = serde_json::from_value(serde_json::json!({
+        "slots": 1,
+        "capabilities": [],
+        "executors": [{"kind": "process", "models": []}],
+    }))
+    .unwrap();
+    store
+        .record_inventory(worker_id.clone(), process_only, T0)
+        .await
+        .unwrap();
+    store.approve_worker(worker_id.clone(), T0).await.unwrap();
+
+    let manual = submit(&store, "manual", manual_definition("manual")).await;
+    let approval = store
+        .claim_task(worker_id.clone(), claim(&manual.id), T0)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(approval, StoreError::InvalidTransition),
+        "a process-only Worker cannot claim a manual Task: {approval:?}"
+    );
+    assert_eq!(
+        store.get_task(manual.id.clone()).await.unwrap().status,
+        TaskStatus::Queued
+    );
+
+    // A mixed inventory becomes eligible through its Pi kind.
+    let mixed: WorkerInventory = serde_json::from_value(serde_json::json!({
+        "slots": 1,
+        "capabilities": [],
+        "executors": [{"kind": "process", "models": []}, {"kind": "pi", "models": []}],
+    }))
+    .unwrap();
+    store
+        .record_inventory(worker_id.clone(), mixed, T0)
+        .await
+        .unwrap();
+    let (committed, _) = store
+        .claim_task(worker_id.clone(), claim(&manual.id), T0)
+        .await
+        .unwrap();
+    assert_eq!(
+        committed.task.executor_kind,
+        Some(protocol::ExecutorKind::Pi),
+        "the incompatible process kind is never resolved"
+    );
+
+    // An explicit process claim for a manual Task is refused without committing.
+    let explicit = submit(&store, "manual-2", manual_definition("manual two")).await;
+    let mut request = claim(&explicit.id);
+    request.executor_kind = Some(protocol::ExecutorKind::Process);
+    let refused = store.claim_task(worker_id, request, T0).await.unwrap_err();
+    assert!(
+        matches!(refused, StoreError::InvalidTransition),
+        "{refused:?}"
+    );
+    assert_eq!(
+        store.get_task(explicit.id).await.unwrap().status,
+        TaskStatus::Queued
+    );
+}
+
+/// Auto Tasks keep their existing eligibility: a process-only Worker still claims them, and
+/// the diagnostics and the Admin claimable list agree with the claim admission.
+#[tokio::test]
+async fn auto_completion_keeps_process_eligibility_and_diagnostics_agree() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (worker_id, _credential) = enrolled(&store).await;
+    let process_only: WorkerInventory = serde_json::from_value(serde_json::json!({
+        "slots": 1,
+        "capabilities": [],
+        "executors": [{"kind": "process", "models": []}],
+    }))
+    .unwrap();
+    store
+        .record_inventory(worker_id.clone(), process_only, T0)
+        .await
+        .unwrap();
+    store.approve_worker(worker_id.clone(), T0).await.unwrap();
+
+    let auto = submit(&store, "auto", definition("auto")).await.id;
+    let manual = submit(&store, "manual", manual_definition("manual"))
+        .await
+        .id;
+    let online: HashSet<WorkerId> = [worker_id.clone()].into_iter().collect();
+
+    let claimable = store
+        .worker_detail(worker_id.clone(), online.clone(), None, 16)
+        .await
+        .unwrap()
+        .claimable_task_ids;
+    assert!(
+        claimable.contains(&auto),
+        "auto stays claimable: {claimable:?}"
+    );
+    assert!(
+        !claimable.contains(&manual),
+        "manual is ineligible here: {claimable:?}"
+    );
+
+    let auto_eligibility = store
+        .task_eligibility_diagnostics(auto.clone(), online.clone(), T0)
+        .await
+        .unwrap();
+    assert_eq!(auto_eligibility.diagnostics.online_eligible_worker_count, 1);
+    let manual_eligibility = store
+        .task_eligibility_diagnostics(manual, online, T0)
+        .await
+        .unwrap();
+    assert_eq!(
+        manual_eligibility.diagnostics.online_eligible_worker_count, 0,
+        "diagnostics use the same completion-policy predicate as admission"
+    );
+
+    // The auto Task still claims onto the process Executor.
+    let (committed, _) = store.claim_task(worker_id, claim(&auto), T0).await.unwrap();
+    assert_eq!(
+        committed.task.executor_kind,
+        Some(protocol::ExecutorKind::Process)
+    );
+}

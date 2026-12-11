@@ -18,6 +18,17 @@ impl Machine {
                     // Claude acknowledges no user message: the handover is the acceptance.
                     self.on_response(op, Ok(NativeReply::default()));
                 }
+                Purpose::IdleAppend { call } if !self.profile.acks_prompt => {
+                    // The user message is on the native pipe; only the next settlement
+                    // proves the turn ran. Delivery is the honest acceptance here.
+                    self.reply(
+                        call,
+                        ControlOutcome::Accepted,
+                        Some(AppendDelivery::FollowUp),
+                        None,
+                    );
+                    self.on_response(op, Ok(NativeReply::default()));
+                }
                 _ => self.arm(Timer::Response(op), RESPONSE_BOUND),
             }
             return;
@@ -33,6 +44,19 @@ impl Machine {
                 );
             }
             Purpose::Steer { call } | Purpose::FollowUp { call, .. } => {
+                self.reply(
+                    call,
+                    ControlOutcome::Uncertain,
+                    None,
+                    Some(ControlReason::NativeDeliveryUnknown),
+                );
+            }
+            Purpose::IdleAppend { call } => {
+                // The prompt never reached the Harness, so no turn started. Roll the turn
+                // bookkeeping back and leave the usable execution available for the next
+                // Append; nothing was applied.
+                self.turn_active = false;
+                self.turn_ready = false;
                 self.reply(
                     call,
                     ControlOutcome::Uncertain,
@@ -58,6 +82,53 @@ impl Machine {
                     self.on_settled();
                 }
             },
+            // A prompt from settled manual idle is a new turn, not a settlement. A native
+            // acceptance proves the turn started; a rejection that started no turn is not
+            // a completed turn and must not manufacture one, but the still-usable execution
+            // remains available for the next Append.
+            Purpose::IdleAppend { call } if !timed_out => match result {
+                Ok(reply) if !reply.handled => {
+                    // The Harness acknowledged but started nothing (Pi `disposition: handled`).
+                    self.reply(
+                        call,
+                        ControlOutcome::Accepted,
+                        Some(AppendDelivery::FollowUp),
+                        None,
+                    );
+                    self.advance();
+                }
+                Ok(_) => {
+                    self.reply(
+                        call,
+                        ControlOutcome::Accepted,
+                        Some(AppendDelivery::FollowUp),
+                        None,
+                    );
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "the Harness rejected an idle append; no turn started");
+                    self.turn_active = false;
+                    self.turn_ready = false;
+                    self.reply(
+                        call,
+                        ControlOutcome::Uncertain,
+                        None,
+                        Some(ControlReason::NativeRejected),
+                    );
+                    self.advance();
+                }
+            },
+            Purpose::IdleAppend { call } => {
+                // Timed out waiting for acceptance: the turn may or may not have started.
+                self.turn_active = false;
+                self.turn_ready = false;
+                self.reply(
+                    call,
+                    ControlOutcome::Uncertain,
+                    None,
+                    Some(ControlReason::NativeDeliveryUnknown),
+                );
+            }
             Purpose::Steer { call } if !timed_out => match result {
                 Ok(_) => self.reply(
                     call,
@@ -105,6 +176,8 @@ impl Machine {
     pub(super) fn on_settled(&mut self) {
         self.turn_active = false;
         self.turn_ready = false;
+        // Only the turn-starting prompt is cleared here. An idle Append's prompt stays until
+        // its own answer arrives, so settlement can never look like an acknowledged append.
         self.inflight
             .retain(|_, flight| !matches!(flight.purpose, Purpose::Prompt));
         self.advance();
@@ -141,6 +214,14 @@ impl Machine {
         flight.timed_out = true;
         match flight.purpose.clone() {
             Purpose::Steer { call } | Purpose::FollowUp { call, .. } => {
+                self.reply(
+                    call,
+                    ControlOutcome::Uncertain,
+                    None,
+                    Some(ControlReason::NativeDeliveryUnknown),
+                );
+            }
+            Purpose::IdleAppend { call } => {
                 self.reply(
                     call,
                     ControlOutcome::Uncertain,

@@ -1,10 +1,11 @@
-//! Live Harness append control: the one shared request/reply envelope relayed
+//! Live Harness control: the one shared request/reply envelope relayed
 //! Client → Hub → Worker → Adapter (`worker-protocol.md#live-harness-control`).
 //!
 //! Nothing here is persisted by the Hub. A control request is correlated end to end by its
 //! Client-chosen `requestId`; the Hub keeps the waiting reply only in memory and the Worker
 //! remembers a bounded window of recent request IDs for the life of the native execution,
 //! so an ambiguous delivery is never replayed blindly and a repeated ID never applies twice.
+//! `append` and graceful `close` share the same envelope, correlation and authorization.
 
 use serde::{Deserialize, Serialize};
 
@@ -29,19 +30,29 @@ pub const NATIVE_CONTROL_BOUND_MS: u64 = 10_000;
 /// per Task.
 pub const MAX_PENDING_CONTROLS_PER_WORKER: usize = 16;
 
-/// The one live operation: append a message to the active execution. Pause, resume, and the
-/// live status read are not part of the `0.1.0` contract.
+/// The live operations of the shared control envelope.
+///
+/// `append` hands one message to the live execution; `close` latches a graceful drain so the
+/// Worker finishes accepted work and then closes. Pause, resume, and a live status read are
+/// not part of the `0.1.0` contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ControlOperation {
     Append,
+    Close,
 }
 
 impl ControlOperation {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Append => "append",
+            Self::Close => "close",
         }
+    }
+
+    /// Whether this operation carries a message and delivery.
+    pub fn carries_message(self) -> bool {
+        matches!(self, Self::Append)
     }
 }
 
@@ -123,9 +134,10 @@ pub struct TaskControlRequest {
     /// request with the same ID returns the recorded answer instead of applying twice.
     pub request_id: String,
     pub operation: ControlOperation,
-    /// The message appended to the active execution. Required.
-    pub message: String,
-    /// Defaults to `followUp`.
+    /// The message appended to the active execution. Present exactly for `append`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// Defaults to `followUp`. Present only for `append`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<AppendDelivery>,
 }
@@ -135,10 +147,12 @@ pub struct TaskControlRequest {
 pub enum ControlRequestError {
     #[error("requestId must be 1..=64 characters of [A-Za-z0-9_-]")]
     RequestId,
-    #[error("message must be nonblank")]
+    #[error("an append request must carry a nonblank message")]
     BlankMessage,
     #[error("message exceeds {MAX_CONTROL_MESSAGE_BYTES} bytes")]
     MessageTooLarge,
+    #[error("a close request must not carry a message or delivery")]
+    UnexpectedMessage,
 }
 
 /// Whether `id` is a valid Client-chosen control request ID.
@@ -156,13 +170,32 @@ impl TaskControlRequest {
         if !valid_control_request_id(&self.request_id) {
             return Err(ControlRequestError::RequestId);
         }
-        if self.message.len() > MAX_CONTROL_MESSAGE_BYTES {
-            return Err(ControlRequestError::MessageTooLarge);
+        self.validate_operation()
+    }
+
+    fn validate_operation(&self) -> Result<(), ControlRequestError> {
+        match self.operation {
+            ControlOperation::Close => {
+                // A close names only the Task and its request ID.
+                if self.message.is_some() || self.delivery.is_some() {
+                    return Err(ControlRequestError::UnexpectedMessage);
+                }
+                Ok(())
+            }
+            ControlOperation::Append => {
+                let message = self
+                    .message
+                    .as_deref()
+                    .ok_or(ControlRequestError::BlankMessage)?;
+                if message.len() > MAX_CONTROL_MESSAGE_BYTES {
+                    return Err(ControlRequestError::MessageTooLarge);
+                }
+                if message.trim().is_empty() {
+                    return Err(ControlRequestError::BlankMessage);
+                }
+                Ok(())
+            }
         }
-        if self.message.trim().is_empty() {
-            return Err(ControlRequestError::BlankMessage);
-        }
-        Ok(())
     }
 
     /// The Hub → Worker payload for this request on `task_id`.
@@ -185,10 +218,23 @@ pub struct TaskControlPayload {
     pub task_id: TaskId,
     pub request_id: String,
     pub operation: ControlOperation,
-    /// The append message. Required: a relayed append always carries one.
-    pub message: String,
+    /// The append message. A relayed `append` always carries one; `close` carries none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<AppendDelivery>,
+}
+
+impl TaskControlPayload {
+    /// Convert an Adapter-side payload back into the validated request shape.
+    pub fn request(&self) -> TaskControlRequest {
+        TaskControlRequest {
+            request_id: self.request_id.clone(),
+            operation: self.operation,
+            message: self.message.clone(),
+            delivery: self.delivery,
+        }
+    }
 }
 
 /// The identity-free core of a control answer, produced by the Adapter.
@@ -250,7 +296,16 @@ mod tests {
         TaskControlRequest {
             request_id: "req_1".into(),
             operation: ControlOperation::Append,
-            message: "continue".into(),
+            message: Some("continue".into()),
+            delivery: None,
+        }
+    }
+
+    fn close() -> TaskControlRequest {
+        TaskControlRequest {
+            request_id: "req_close".into(),
+            operation: ControlOperation::Close,
+            message: None,
             delivery: None,
         }
     }
@@ -278,6 +333,17 @@ mod tests {
             value,
             serde_json::json!({"requestId":"req_1","operation":"append","message":"continue","delivery":"steer"})
         );
+        let value = serde_json::to_value(close()).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({"requestId":"req_close","operation":"close"}),
+            "a close carries neither a message nor a delivery"
+        );
+        let decoded: TaskControlRequest =
+            serde_json::from_str(r#"{"requestId":"r","operation":"close"}"#).unwrap();
+        assert_eq!(decoded.operation, ControlOperation::Close);
+        assert_eq!(decoded.message, None);
+        assert_eq!(decoded.delivery, None);
         assert!(serde_json::from_str::<TaskControlRequest>(
             r#"{"requestId":"r","operation":"append","message":"x","extra":1}"#
         )
@@ -289,16 +355,38 @@ mod tests {
     fn validation_rejects_malformed_requests() {
         assert!(request().validate().is_ok());
         let mut blank = request();
-        blank.message = "  \n".into();
+        blank.message = Some("  \n".into());
         assert_eq!(blank.validate(), Err(ControlRequestError::BlankMessage));
+        let mut missing = request();
+        missing.message = None;
+        assert_eq!(
+            missing.validate(),
+            Err(ControlRequestError::BlankMessage),
+            "an append always carries a message"
+        );
         let mut bad = request();
         bad.request_id = "has space".into();
         assert_eq!(bad.validate(), Err(ControlRequestError::RequestId));
         bad.request_id = "x".repeat(65);
         assert_eq!(bad.validate(), Err(ControlRequestError::RequestId));
         let mut big = request();
-        big.message = "x".repeat(MAX_CONTROL_MESSAGE_BYTES + 1);
+        big.message = Some("x".repeat(MAX_CONTROL_MESSAGE_BYTES + 1));
         assert_eq!(big.validate(), Err(ControlRequestError::MessageTooLarge));
+
+        // A close carries only its request ID and operation.
+        assert!(close().validate().is_ok());
+        let mut speaking = close();
+        speaking.message = Some("not a close".into());
+        assert_eq!(
+            speaking.validate(),
+            Err(ControlRequestError::UnexpectedMessage)
+        );
+        let mut steering = close();
+        steering.delivery = Some(AppendDelivery::Steer);
+        assert_eq!(
+            steering.validate(),
+            Err(ControlRequestError::UnexpectedMessage)
+        );
     }
 
     #[test]
@@ -315,33 +403,24 @@ mod tests {
     }
 
     #[test]
-    fn payload_requires_a_message() {
+    fn payload_carries_a_message_only_for_append() {
         let payload = request().into_payload(TaskId::new("task_1"));
-        assert_eq!(payload.message, "continue");
+        assert_eq!(payload.message.as_deref(), Some("continue"));
         let value = serde_json::to_value(&payload).unwrap();
         assert_eq!(value["message"], "continue");
 
-        // `None` is no longer representable: both a missing field and explicit null fail.
-        assert!(
-            serde_json::from_value::<TaskControlPayload>(serde_json::json!({
-                "taskId": "task_1",
-                "requestId": "req_1",
-                "operation": "append"
-            }))
-            .is_err()
-        );
-        assert!(
-            serde_json::from_value::<TaskControlPayload>(serde_json::json!({
-                "taskId": "task_1",
-                "requestId": "req_1",
-                "operation": "append",
-                "message": null
-            }))
-            .is_err()
-        );
-
         let decoded: TaskControlPayload = serde_json::from_value(value).unwrap();
         assert_eq!(decoded, payload);
+
+        // A close payload omits the message and delivery entirely.
+        let close = close().into_payload(TaskId::new("task_1"));
+        assert_eq!(close.message, None);
+        let value = serde_json::to_value(&close).unwrap();
+        assert!(value.get("message").is_none());
+        assert!(value.get("delivery").is_none());
+        assert_eq!(value["operation"], "close");
+        let decoded: TaskControlPayload = serde_json::from_value(value).unwrap();
+        assert_eq!(decoded, close);
     }
 
     #[test]

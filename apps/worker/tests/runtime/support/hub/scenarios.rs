@@ -133,6 +133,31 @@ pub async fn start_with_held_codex_claim() -> StubHub {
     .await
 }
 
+/// A stub Hub that resolves claims as `manual` interactive executions.
+pub async fn start_with_manual_executor(kind: ExecutorKind) -> StubHub {
+    start_with_claim_fixture(
+        kind,
+        ClaimFixture {
+            completion_policy: Some(protocol::CompletionPolicy::Manual),
+            ..ClaimFixture::default()
+        },
+    )
+    .await
+}
+
+/// A stub Hub that resolves claims as `manual` executions under a whole-execution timeout.
+pub async fn start_with_manual_timeout(kind: ExecutorKind, seconds: u64) -> StubHub {
+    start_with_claim_fixture(
+        kind,
+        ClaimFixture {
+            completion_policy: Some(protocol::CompletionPolicy::Manual),
+            timeout_seconds: Some(seconds),
+            ..ClaimFixture::default()
+        },
+    )
+    .await
+}
+
 pub async fn start_with_claim_fixture(kind: ExecutorKind, fixture: ClaimFixture) -> StubHub {
     launch(Options {
         executor_kind: Some(kind),

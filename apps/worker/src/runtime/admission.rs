@@ -77,6 +77,18 @@ impl RuntimeCore {
             let state = self.state();
             (state.config.hub.clone(), state.config.hub_ca_file.clone())
         };
+        // Persist the claimed definition so a restart recovery and the execution-local CLI
+        // can read the immutable completion policy without the Hub. This never changes the
+        // definition; a failure is logged and leaves the claim and its execution untouched.
+        let recorded_task = task.clone();
+        if let Err(error) =
+            blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
+                record.task_definition = Some(recorded_task.clone())
+            })
+            .await
+        {
+            tracing::warn!(task = %task_id, %error, "claimed definition was not saved locally");
+        }
         let request = SubmitRequest {
             task_id: task_id.clone(),
             task,

@@ -91,6 +91,30 @@ impl RuntimeCore {
 }
 
 /// One adapter control call within the native bound plus the runtime's margin.
+/// The latest observation of each live manual execution, across every configured Executor.
+///
+/// This is in-memory only and never waits on native I/O, so it is safe to sample while the
+/// session keeps its lease. An execution whose control was lost reports nothing.
+pub(super) fn execution_states(core: &RuntimeCore) -> Vec<protocol::ExecutionStateSample> {
+    let adapters: Vec<Arc<dyn ExecutorAdapter>> = {
+        let state = core.state();
+        state.adapters.values().cloned().collect()
+    };
+    let registry = &core.registry;
+    let mut samples = Vec::new();
+    for adapter in adapters {
+        let control_lost = |task_id: &protocol::TaskId| {
+            registry
+                .get(task_id)
+                .is_some_and(|entry| entry.control_lost())
+        };
+        for (task_id, state) in adapter.execution_states(&control_lost) {
+            samples.push(protocol::ExecutionStateSample { task_id, state });
+        }
+    }
+    samples
+}
+
 async fn bounded_control(
     adapter: &dyn ExecutorAdapter,
     execution_ref: &protocol::ExecutionRef,

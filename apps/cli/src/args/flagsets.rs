@@ -38,6 +38,7 @@ pub(super) const SUBMIT: &[FlagDef] = &[
     flag("--preferred-executor-kind"),
     flag("--preferred-model"),
     flag("--timeout-seconds"),
+    flag("--completion-policy"),
 ];
 
 pub(super) const IDEMPOTENCY_KEY: &[FlagDef] = &[flag("--idempotency-key")];
@@ -72,6 +73,7 @@ pub(super) const UPDATE_TASK: &[FlagDef] = &[
     switch("--clear-preferred-role"),
     flag("--preferred-executor-kind"),
     switch("--clear-preferred-executor-kind"),
+    flag("--completion-policy"),
 ];
 
 pub(super) const DOWNLOAD: &[FlagDef] = &[flag("--output")];
@@ -100,3 +102,5 @@ pub(super) const LOCAL_SWITCH: &[FlagDef] = &[switch("--local")];
 pub(super) const REVOKE: &[FlagDef] = &[switch("--all"), switch("--local")];
 
 pub(super) const APPEND: &[FlagDef] = &[flag("--request-id"), flag("--message"), switch("--steer")];
+
+pub(super) const CLOSE: &[FlagDef] = &[flag("--request-id")];

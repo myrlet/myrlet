@@ -14,7 +14,7 @@ fn request(task: &str, request_id: &str) -> TaskControlPayload {
         task_id: TaskId::new(task),
         request_id: request_id.to_owned(),
         operation: ControlOperation::Append,
-        message: "more".into(),
+        message: Some("more".into()),
         delivery: None,
     }
 }

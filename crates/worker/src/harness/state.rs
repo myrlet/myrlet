@@ -9,8 +9,8 @@ use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
 use protocol::{
-    AppendDelivery, ControlAnswer, ControlOutcome, ControlReason, TaskControlPayload,
-    NATIVE_CONTROL_BOUND_MS,
+    AppendDelivery, CompletionPolicy, ControlAnswer, ControlOperation, ControlOutcome,
+    ControlReason, ExecutionState, TaskControlPayload, NATIVE_CONTROL_BOUND_MS,
 };
 
 use super::recent::{Fingerprint, Recent, Registered};
@@ -32,16 +32,27 @@ pub use types::{Action, Call, Command, Native, NativeReply, Op, Profile, Timer, 
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Purpose {
+    /// The startup prompt or a Worker-held follow-up; no control request awaits it.
     Prompt,
-    Steer { call: Call },
-    FollowUp { call: Call, text: String },
+    /// An Append from settled manual idle that starts the next native turn. Its control
+    /// request is answered from the native prompt outcome.
+    IdleAppend {
+        call: Call,
+    },
+    Steer {
+        call: Call,
+    },
+    FollowUp {
+        call: Call,
+        text: String,
+    },
     ClearForRecovery,
 }
 
 impl Purpose {
     /// Whether settlement must wait for this operation's answer before closing.
     fn may_add_work(&self) -> bool {
-        !matches!(self, Self::Prompt)
+        !matches!(self, Self::Prompt | Self::IdleAppend { .. })
     }
 }
 
@@ -56,11 +67,16 @@ struct InFlight {
 #[derive(Debug)]
 pub struct Machine {
     profile: Profile,
+    /// The immutable Task completion policy captured at claim time.
+    completion_policy: CompletionPolicy,
     started: bool,
     turn_active: bool,
     turn_ready: bool,
     held: VecDeque<String>,
     native_queued: u32,
+    /// A graceful Close was accepted; no new native closing may start until accepted work
+    /// has drained, and every later Append is rejected.
+    close_requested: bool,
     closing: bool,
     ended: bool,
     inflight: HashMap<Op, InFlight>,
@@ -76,14 +92,16 @@ mod handlers;
 mod turns;
 
 impl Machine {
-    pub fn new(profile: Profile) -> Self {
+    pub fn new(profile: Profile, completion_policy: CompletionPolicy) -> Self {
         Self {
             profile,
+            completion_policy,
             started: false,
             turn_active: false,
             turn_ready: false,
             held: VecDeque::new(),
             native_queued: 0,
+            close_requested: false,
             closing: false,
             ended: false,
             inflight: HashMap::new(),
@@ -108,9 +126,11 @@ impl Machine {
     pub fn control(&mut self, call: Call, request: &TaskControlPayload) -> Vec<Action> {
         // An Append without a delivery is a follow-up.
         let delivery = request.delivery.or(Some(AppendDelivery::FollowUp));
+        // A close carries no message or delivery; its empty fingerprint can never match an
+        // append, so reusing an ID across operations is detected as a reused request.
         let fingerprint = Fingerprint {
             operation: request.operation,
-            message: request.message.clone(),
+            message: request.message.clone().unwrap_or_default(),
             delivery,
         };
         // Registered before any native write, so a repeat can never apply twice.
@@ -133,7 +153,16 @@ impl Machine {
             return self.take();
         }
         self.calls.insert(call, request.request_id.clone());
-        self.on_append(call, request.message.clone(), request.delivery);
+        match request.operation {
+            ControlOperation::Append => {
+                self.on_append(
+                    call,
+                    request.message.clone().unwrap_or_default(),
+                    request.delivery,
+                );
+            }
+            ControlOperation::Close => self.on_close(call),
+        }
         self.take()
     }
 
@@ -195,6 +224,32 @@ impl Machine {
 
     fn take(&mut self) -> Vec<Action> {
         std::mem::take(&mut self.out)
+    }
+
+    /// The Worker-observed execution availability, derived only from serialized facts.
+    ///
+    /// `None` means the execution has not started or has ended, so no observation exists.
+    /// A rejected native prompt that never started a turn leaves no active turn and no
+    /// pending work, which reads as `idle` exactly as an ordinary settled turn does.
+    pub fn execution_state(&self) -> Option<ExecutionState> {
+        if self.ended || !self.started {
+            return None;
+        }
+        if self.closing || self.close_requested {
+            return Some(ExecutionState::Closing);
+        }
+        if self.turn_active {
+            return Some(ExecutionState::Running);
+        }
+        let busy = self
+            .inflight
+            .values()
+            .any(|flight| !flight.timed_out && flight.purpose.may_add_work());
+        if !self.held.is_empty() || self.native_queued > 0 || busy {
+            Some(ExecutionState::Running)
+        } else {
+            Some(ExecutionState::Idle)
+        }
     }
 
     fn answer(

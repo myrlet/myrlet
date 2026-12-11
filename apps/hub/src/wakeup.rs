@@ -237,13 +237,18 @@ fn first_choice(eligible: &[&SnapshotWorker], definition: &TaskDefinition) -> us
         }
     }
     if let Some(kind) = routing.preferred_executor_kind {
-        if let Some(index) = eligible.iter().position(|worker| {
-            worker
-                .inventory
-                .as_ref()
-                .is_some_and(|inventory| inventory.has_executor(kind))
-        }) {
-            return index;
+        // Only a compatible kind can earn the preference: an incompatible `process`
+        // preference never promotes a Worker that merely reports it.
+        let policy = definition.execution.completion_policy;
+        if policy.supports_executor(kind) {
+            if let Some(index) = eligible.iter().position(|worker| {
+                worker
+                    .inventory
+                    .as_ref()
+                    .is_some_and(|inventory| inventory.has_executor(kind))
+            }) {
+                return index;
+            }
         }
     }
     0
@@ -305,7 +310,7 @@ fn can_run(worker: &SnapshotWorker, definition: &TaskDefinition) -> bool {
     worker
         .inventory
         .as_ref()
-        .is_some_and(|inventory| definition.routing.is_supported_by(inventory))
+        .is_some_and(|inventory| definition.is_supported_by(inventory))
 }
 
 #[cfg(test)]
@@ -448,6 +453,37 @@ mod tests {
         let mut def = definition();
         def.routing.preferred_worker_id = Some(WorkerId::new("1111111111110000"));
         assert_eq!(first_choice(&eligible, &def), 0);
+    }
+
+    /// A manual Task's incompatible `process` preference never promotes a mixed Worker over
+    /// a Codex-only one: preference is only evaluated against compatible configured kinds.
+    #[test]
+    fn an_incompatible_preference_does_not_rank_a_manual_task() {
+        let mut a = worker("00000000000A0000");
+        a.inventory = Some(WorkerInventory {
+            slots: 1,
+            capabilities: Vec::new(),
+            executors: vec![ExecutorKind::Process.into(), ExecutorKind::Pi.into()],
+        });
+        let b = worker("00000000000B0000");
+        let mut manual = definition();
+        manual.execution.completion_policy = protocol::CompletionPolicy::Manual;
+        manual.routing.preferred_executor_kind = Some(ExecutorKind::Process);
+        {
+            let eligible = [&a, &b];
+            // The raw inventory contains `process`, but the manual preference is ignored, so
+            // the first eligible Worker in ID order is chosen.
+            assert_eq!(first_choice(&eligible, &manual), 0);
+        }
+        // With a compatible preference, Pi earns the preference as usual.
+        a.inventory = Some(WorkerInventory {
+            slots: 1,
+            capabilities: Vec::new(),
+            executors: vec![ExecutorKind::Pi.into()],
+        });
+        manual.routing.preferred_executor_kind = Some(ExecutorKind::Pi);
+        let eligible = [&a, &b];
+        assert_eq!(first_choice(&eligible, &manual), 0);
     }
 
     /// Later hints continue in ID order and wrap, so a silent preference never blocks work.

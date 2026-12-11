@@ -57,7 +57,8 @@ fn label(command: &Command) -> &'static str {
         Command::Tasks(TasksCommand::Tree { .. }) => "tree",
         Command::Tasks(TasksCommand::Activity { .. }) => "activity",
         Command::Tasks(TasksCommand::Eligibility { .. }) => "eligibility",
-        Command::Tasks(TasksCommand::Append { request, .. }) => request.operation.as_str(),
+        Command::Tasks(TasksCommand::Append { request, .. })
+        | Command::Tasks(TasksCommand::Close { request, .. }) => request.operation.as_str(),
         Command::Watch { .. } => "watch",
         Command::Stats => "stats",
         Command::Auth(AuthCommand::Login) => "login",
@@ -211,6 +212,11 @@ fn every_command_parses_to_its_operation() {
                 "--steer",
             ],
             "append",
+        ),
+        (&["close", "R1DX502S605EFK24"], "close"),
+        (
+            &["close", "R1DX502S605EFK24", "--request-id", "req_1"],
+            "close",
         ),
         (&["watch", "--limit", "0"], "watch"),
         (&["stats"], "stats"),

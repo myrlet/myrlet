@@ -53,6 +53,7 @@ pub mod eligibility;
 pub mod enrollment;
 pub mod error;
 pub mod events;
+pub mod execution_state;
 pub mod fleet;
 pub mod idempotency;
 pub mod inventory;

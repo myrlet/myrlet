@@ -5,8 +5,8 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use protocol::{
-    ControlAnswer, ControlOutcome, ControlReason, TaskControlPayload, WorkerId,
-    CONTROL_REPLY_TIMEOUT_MS,
+    ControlAnswer, ControlOutcome, ControlReason, ExecutionState, ExecutionStateSample,
+    TaskControlPayload, TaskId, WorkerId, CONTROL_REPLY_TIMEOUT_MS,
 };
 use store::HubStore;
 use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Notify, Semaphore};
@@ -96,6 +96,16 @@ pub struct HubState {
     pub(crate) wakeup_notify: Arc<Notify>,
     /// Outstanding live control requests; in memory only, never persisted.
     pub control: Arc<ControlRelay>,
+    /// Latest connection-local execution observation per Worker; operation-scoped (never
+    /// persisted) and cleared when the connection is replaced or lost.
+    execution_states: Arc<RwLock<HashMap<WorkerId, ConnectionExecutionStates>>>,
+}
+
+/// One connection's execution-state sample, tagged with the connection that supplied it so
+/// a superseded connection's sample can never be read.
+pub struct ConnectionExecutionStates {
+    pub connection_id: String,
+    pub states: Vec<ExecutionStateSample>,
 }
 
 impl HubState {
@@ -120,6 +130,7 @@ impl HubState {
             control: Arc::new(ControlRelay::new(std::time::Duration::from_millis(
                 CONTROL_REPLY_TIMEOUT_MS,
             ))),
+            execution_states: Arc::default(),
         }
     }
 
@@ -199,6 +210,65 @@ impl HubState {
         self.install_connection(worker_id, live);
     }
 
+    /// Replace one connection's execution-state sample; `None` drops it (connection lost,
+    /// replaced, or any entry the Worker stopped reporting).
+    pub fn set_execution_states(
+        &self,
+        worker_id: &WorkerId,
+        connection_id: &str,
+        states: Option<Vec<ExecutionStateSample>>,
+    ) {
+        let mut guard = self
+            .execution_states
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        match states {
+            Some(states) => {
+                guard.insert(
+                    worker_id.clone(),
+                    ConnectionExecutionStates {
+                        connection_id: connection_id.to_owned(),
+                        states,
+                    },
+                );
+            }
+            None => {
+                // Only remove the exact connection's entry, never a replacement's.
+                if guard
+                    .get(worker_id)
+                    .is_some_and(|sample| sample.connection_id == connection_id)
+                {
+                    guard.remove(worker_id);
+                }
+            }
+        }
+    }
+
+    /// The latest observation for `task_id` from the named connection, when it still holds
+    /// one. A superseded connection's sample is never returned.
+    pub fn execution_state(
+        &self,
+        worker_id: &WorkerId,
+        connection_id: &str,
+        task_id: &TaskId,
+    ) -> Option<ExecutionState> {
+        let guard = self
+            .execution_states
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.get(worker_id).and_then(|sample| {
+            (sample.connection_id == connection_id)
+                .then(|| {
+                    sample
+                        .states
+                        .iter()
+                        .find(|entry| &entry.task_id == task_id)
+                        .map(|entry| entry.state)
+                })
+                .flatten()
+        })
+    }
+
     /// Install a session for a Worker; the caller must already hold the per-Worker fence.
     ///
     /// A handshake uses this after re-authenticating and storing the reported inventory
@@ -215,6 +285,7 @@ impl HubState {
         if let Some(replaced) = replaced {
             self.control
                 .connection_ended(&worker_id, &replaced.connection_id);
+            self.set_execution_states(&worker_id, &replaced.connection_id, None);
         }
     }
 
@@ -272,6 +343,7 @@ impl HubState {
         if let Some(removed) = removed {
             self.control
                 .connection_ended(worker_id, &removed.connection_id);
+            self.set_execution_states(worker_id, &removed.connection_id, None);
         }
     }
 
@@ -313,6 +385,7 @@ impl HubState {
         if let Some(removed) = removed {
             self.control
                 .connection_ended(worker_id, &removed.connection_id);
+            self.set_execution_states(worker_id, &removed.connection_id, None);
         }
         false
     }
@@ -464,7 +537,7 @@ mod tests {
                     task_id: TaskId::new("task_1"),
                     request_id: "req_1".to_string(),
                     operation: ControlOperation::Append,
-                    message: "more".into(),
+                    message: Some("more".into()),
                     delivery: None,
                 },
                 "msg_control",

@@ -81,6 +81,7 @@ async fn one_hop_visibility_covers_all_four_directions() {
         task,
         related,
         related_truncated,
+        ..
     } = &assigned
     else {
         panic!("the claimed Task reads in full");

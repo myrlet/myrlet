@@ -29,6 +29,8 @@ const TASK_PROMPT: &str =
 
 fn fixture() -> ClaimFixture {
     ClaimFixture {
+        completion_policy: None,
+        timeout_seconds: None,
         space_id: SPACE_ID.to_owned(),
         hub_prompt: Some(HUB_PROMPT.to_owned()),
         space_prompt: Some(SPACE_PROMPT.to_owned()),
@@ -174,6 +176,8 @@ async fn absent_optional_prompts_render_every_section() {
     let mut hub = support::start_with_claim_fixture(
         ExecutorKind::Process,
         ClaimFixture {
+            completion_policy: None,
+            timeout_seconds: None,
             space_id: SPACE_ID.to_owned(),
             task_prompt: "TASK-200: minimal.".to_owned(),
             ..ClaimFixture::default()
@@ -292,6 +296,8 @@ async fn an_oversized_context_is_rejected_explicitly_and_never_started() {
     let mut hub = support::start_with_claim_fixture(
         ExecutorKind::Process,
         ClaimFixture {
+            completion_policy: None,
+            timeout_seconds: None,
             space_id: SPACE_ID.to_owned(),
             hub_prompt: Some(prompt.clone()),
             space_prompt: Some(prompt.clone()),

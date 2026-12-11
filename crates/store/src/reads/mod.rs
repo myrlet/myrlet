@@ -276,7 +276,7 @@ pub fn claimable_for_worker(
         for (id, created_at_ms, definition_json) in rows {
             let definition: protocol::TaskDefinition = serde_json::from_str(&definition_json)?;
             let task_id = TaskId::new(id);
-            if definition.routing.is_supported_by(inventory) {
+            if definition.is_supported_by(inventory) {
                 claimable.push(task_id.clone());
                 if claimable.len() >= limit {
                     return Ok(claimable);

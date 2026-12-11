@@ -147,11 +147,11 @@ pub(super) async fn dispatch(
             // The envelope carries `payload` as a generic value, so the typed payload's own
             // `deny_unknown_fields` only applies once it is decoded here. An unrecognized
             // heartbeat must not extend the lease.
-            if decode::<WorkerHeartbeatPayload>(payload).is_none() {
+            let Some(payload) = decode::<WorkerHeartbeatPayload>(payload) else {
                 tracing::warn!(%worker_id, "worker.heartbeat payload is invalid");
                 return Dispatched::ProtocolError("worker.heartbeat payload is invalid");
-            }
-            heartbeat(state, worker_id, connection_id, now).await
+            };
+            heartbeat(state, worker_id, connection_id, payload, now).await
         }
         WorkerWireKind::TaskCancelled => {
             cancelled(state, worker_id, connection_id, payload, now).await
@@ -172,18 +172,45 @@ async fn heartbeat(
     state: &HubState,
     worker_id: &WorkerId,
     connection_id: &str,
+    payload: WorkerHeartbeatPayload,
     now: i64,
 ) -> Dispatched {
     let worker = worker_id.clone();
+    let samples = payload.execution_states;
+    // The observation replacement and the liveness write share the per-Worker fence, so a
+    // superseded session can neither extend the lease nor publish a stale sample. An
+    // oversized or malformed observation is a protocol error and refreshes nothing.
     let recorded = state
         .fenced(worker_id, connection_id, || async move {
-            state.store.touch_worker_seen(worker, now).await
+            let filtered = state
+                .store
+                .validate_execution_states(worker.clone(), samples)
+                .await?;
+            state.store.touch_worker_seen(worker, now).await?;
+            Ok::<_, StoreError>(filtered)
         })
         .await;
     let Some(recorded) = recorded else {
         return Dispatched::Superseded;
     };
-    heartbeat_outcome(recorded, worker_id, now)
+    match recorded {
+        Ok(sample) => {
+            // Every heartbeat replaces the sample, so an entry the Worker stopped reporting
+            // is cleared rather than left as a stale `idle`.
+            state.set_execution_states(worker_id, connection_id, Some(sample));
+            heartbeat_ack(now)
+        }
+        Err(error) => heartbeat_outcome(Err(error), worker_id, now),
+    }
+}
+
+fn heartbeat_ack(now: i64) -> Dispatched {
+    Dispatched::Reply {
+        kind: WorkerWireKind::HubHeartbeatAck,
+        payload: to_value(HubHeartbeatAckPayload {
+            server_time_ms: now,
+        }),
+    }
 }
 
 /// Translate one liveness write result without claiming an uncommitted observation.

@@ -51,6 +51,16 @@ Create Progress and Result files with private mode 0600. For atomic replacement,
 temporary file with mode 0600 before writing and renaming it. Do not change the umask of unrelated
 workspace operations.
 
+When additional instructions require more work, read the existing Progress before updating it.
+Keep a single cumulative Task-level plan: preserve existing steps and their stable indices,
+especially completed steps and their actual timestamps. Revise unfinished steps and append new
+steps only when the new work requires them. Do not reset or split Progress because a new native
+turn begins.
+
+Progress is observational only. Complete the current work normally. Do not keep a shell command,
+tool call, or artificial agent loop running while waiting for further instructions. The Worker
+owns execution completion and idle continuation.
+
 ## Delivery
 
 When useful, write the final Markdown Result to the Result file named by the Task Context. Keep it
@@ -66,6 +76,9 @@ Register an external URL as a Deliverable Link with:
 Before exiting, run:
 
   myrlet done <task-id>
+
+`done` requests Result reconciliation. It does not close the Task, authorize Finish, or prove the
+native turn or the process ended; the Worker decides when handling ends.
 "#;
 
 /// Whether `text` is the shipped Hub Prompt for `id`.
@@ -262,6 +275,25 @@ mod tests {
         ] {
             assert!(
                 prompt.contains(&expected),
+                "the shipped Prompt must state {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn shipped_hub_default_guides_cumulative_progress_and_done_semantics() {
+        let prompt = DEFAULT_HUB_PROMPT
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        for expected in [
+            "Keep a single cumulative Task-level plan",
+            "Progress is observational only",
+            "The Worker owns execution completion and idle continuation",
+            "`done` requests Result reconciliation",
+        ] {
+            assert!(
+                prompt.contains(expected),
                 "the shipped Prompt must state {expected}"
             );
         }
