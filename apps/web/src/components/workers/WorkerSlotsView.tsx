@@ -12,7 +12,7 @@
  */
 
 import { useMemo } from "react";
-import { Clock, Cpu, Lock, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import {
@@ -24,6 +24,7 @@ import {
 import { shortId } from "../../model/shortId";
 import { taskDisplayTitle } from "../../model/taskDisplay";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
+import { TaskCardStatus } from "../StatusBadge";
 
 export interface WorkerSlotsViewProps {
   readonly tasks: readonly SnapshotTaskSummary[];
@@ -33,6 +34,13 @@ export interface WorkerSlotsViewProps {
   readonly onSelectTask: (taskId: string) => void;
   readonly onSelectWorker: (workerId: string) => void;
   readonly onPairWorker?: () => void;
+}
+
+const slotOrder = new Intl.Collator("en", { numeric: true });
+
+function compareSlots(a: SnapshotTaskSummary, b: SnapshotTaskSummary): number {
+  if ((a.slotId === null) !== (b.slotId === null)) return a.slotId === null ? 1 : -1;
+  return slotOrder.compare(a.slotId ?? "", b.slotId ?? "") || a.id.localeCompare(b.id);
 }
 
 function relatedTaskIdsFor(
@@ -77,14 +85,16 @@ export function WorkerSlotsView({
   );
 
   const dispatchedByWorker = useMemo(() => {
-    const map = new Map<string, SnapshotTaskSummary[]>();
+    const grouped = new Map<string, SnapshotTaskSummary[]>();
     for (const task of tasks) {
       if (task.status !== "dispatched" || !task.claimedWorkerId) continue;
-      const list = map.get(task.claimedWorkerId) ?? [];
+      const list = grouped.get(task.claimedWorkerId) ?? [];
       list.push(task);
-      map.set(task.claimedWorkerId, list);
+      grouped.set(task.claimedWorkerId, list);
     }
-    return map;
+    /* Numeric Slot order is a Worker fact, not the Snapshot's wire order. */
+    for (const slots of grouped.values()) slots.sort(compareSlots);
+    return grouped;
   }, [tasks]);
 
   const sortedWorkers = useMemo(
@@ -149,19 +159,17 @@ export function WorkerSlotsView({
                   onClick={() => onSelectTask(task.id)}
                 >
                   <div className="slot-task-head">
+                    <TaskCardStatus status={task.status} />
                     <span className="slot-task-chip" data-status={task.status}>
-                      {isHeld ? (
-                        <Lock size={11} strokeWidth={1.85} aria-hidden="true" />
-                      ) : (
-                        <Clock size={11} strokeWidth={1.85} aria-hidden="true" />
-                      )}
                       <span>{isHeld ? "Held" : "Queued"}</span>
                     </span>
                     <span className="slot-task-space">{task.spaceId}</span>
                   </div>
                   <div className="slot-task-title">{taskDisplayTitle(task)}</div>
-                  <div className="slot-task-banner" data-status={task.status}>
-                    {reason}
+                  <div className="slot-task-footer">
+                    <div className="slot-task-banner" data-status={task.status}>
+                      {reason}
+                    </div>
                   </div>
                 </button>
               );
@@ -273,7 +281,7 @@ export function WorkerSlotsView({
                     </div>
                   ) : (
                     <div className="worker-lane-slots">
-                      {liveTasks.map((task, idx) => {
+                      {liveTasks.map((task) => {
                         const isSelected = selectedTaskId === task.id;
                         const isRelated = relatedIds.has(task.id);
                         const summary = task.progressSummary;
@@ -303,41 +311,41 @@ export function WorkerSlotsView({
                             onClick={() => onSelectTask(task.id)}
                           >
                             <div className="slot-task-head">
+                              <TaskCardStatus status="dispatched" />
                               <span className="slot-task-chip" data-status="dispatched">
-                                <Cpu size={11} strokeWidth={1.85} aria-hidden="true" />
-                                <span>
-                                  Slot {task.slotId?.replace(/^slot-/, "") ?? idx + 1} · Dispatched
-                                </span>
+                                <span>{task.slotId ? `Slot ${task.slotId.replace(/^slot-/, "")} · ` : ""}Dispatched</span>
                               </span>
                               <span className="slot-task-space">{task.spaceId}</span>
                             </div>
                             <div className="slot-task-title">{taskDisplayTitle(task)}</div>
-                            <div className="slot-task-meta tabular">
-                              {task.executorKind ? (
+                            <div className="slot-task-footer">
+                              <div className="slot-task-meta tabular">
+                                {task.executorKind ? (
+                                  <span className="atlas-meta-token">
+                                    {EXECUTOR_KIND_LABELS[task.executorKind]}
+                                  </span>
+                                ) : null}
+                                {summary && summary.totalSteps > 0 ? (
+                                  <span className="atlas-meta-token">
+                                    {formatProgressCounts(summary)} steps
+                                  </span>
+                                ) : null}
+                                {elapsed ? (
+                                  <span className="atlas-meta-token">{elapsed}</span>
+                                ) : null}
                                 <span className="atlas-meta-token">
-                                  {EXECUTOR_KIND_LABELS[task.executorKind]}
+                                  {formatRelativeTime(task.updatedAtMs)}
                                 </span>
-                              ) : null}
-                              {summary && summary.totalSteps > 0 ? (
-                                <span className="atlas-meta-token">
-                                  {formatProgressCounts(summary)} steps
-                                </span>
-                              ) : null}
-                              {elapsed ? (
-                                <span className="atlas-meta-token">{elapsed}</span>
-                              ) : null}
-                              <span className="atlas-meta-token">
-                                {formatRelativeTime(task.updatedAtMs)}
-                              </span>
-                            </div>
-                            {pct !== null ? (
-                              <div className="slot-task-progress" aria-hidden="true">
-                                <span
-                                  className="slot-task-progress-fill"
-                                  style={{ width: `${pct}%` }}
-                                />
                               </div>
-                            ) : null}
+                              {pct !== null ? (
+                                <div className="slot-task-progress" aria-hidden="true">
+                                  <span
+                                    className="slot-task-progress-fill"
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                              ) : null}
+                            </div>
                           </button>
                         );
                       })}

@@ -234,6 +234,8 @@
   --atlas-queued-amber-border: rgba(245, 158, 11, 0.42);
   --atlas-hatch-stripe: rgba(255, 255, 255, 0.08); --atlas-held-border: #64748b;
 
+  --status-draft-fg: #b7a9f0; --status-draft-bg: #1a1730; --status-draft-border: #383060;
+
   --status-held-fg: #aeb8c6; --status-held-bg: #171b23; --status-held-border: #2b3342;
 
   --status-queued-fg: #e4b85e; --status-queued-bg: #2a2313; --status-queued-border: #4a3e1f;

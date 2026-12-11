@@ -87,8 +87,8 @@ describe("Atlas Task card information allocation", () => {
     const { container } = renderCard(task);
 
     // Draft gets its own captured marker; the Held lock and tooltip never appear.
-    expect(container.querySelector(".atlas-draft-marker")).not.toBeNull();
-    expect(container.querySelector(".atlas-held-lock")).toBeNull();
+    expect(container.querySelector('.task-card-status[data-status="draft"]')).not.toBeNull();
+    expect(container.querySelector('.task-card-status[data-status="held"]')).toBeNull();
     expect(statusName(container)).toBe("Draft");
     expect(textOf(container, ".atlas-node-signal-text")).toBe(
       "Draft · not released for execution",

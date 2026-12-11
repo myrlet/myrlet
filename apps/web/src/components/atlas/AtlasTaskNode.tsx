@@ -1,35 +1,14 @@
-/**
- * One Canvas Task card: six orthogonal visual states distinguishable even in
- * grayscale at 50% zoom.
- *
- * - `dispatched` (standard 136px): 1px soft blue border + top blue wash + outer
- *   glow; Worker/Agent avatar with pulsing blue dot; unified blue progress bar
- *   with subtle shimmer (the ONLY state with live motion).
- * - `queued` (standard 136px): solid ready surface + soft amber border + 1.5px
- *   amber dashed empty circular avatar slot ("awaiting Worker").
- * - `draft` (standard 136px): captured but not released; neutral surface with a
- *   dashed draft mark and a "Not released" footer — never the Held lock.
- * - `held` (standard 136px): fully transparent blueprint (`bg-transparent`)
- *   showing the canvas dot grid + 1.5px crisp dashed border + lock badge.
- * - `finished` (compact 66px): half-height quiet archive capsule, neutral check
- *   badge, single-line title + compact metadata tokens.
- * - `cancelled` (compact 66px): half-height slate card, muted `⊘` glyph in the
- *   cancelled red, strikethrough title + compact metadata tokens.
- *
- * Snapshot-only: selecting a card never swaps in Detail content or changes its
- * footprint.
- */
+/** Snapshot-only Task cards retain their footprint during selection and detail reads. */
 
 import {
   ArrowRight,
   Bot,
   GitBranch,
-  Lock,
   RotateCcw,
 } from "lucide-react";
 import { Fragment, memo, useEffect, useRef, useState } from "react";
 
-import { TaskStatusIcon } from "../StatusBadge";
+import { TaskCardStatus, TaskStatusIcon } from "../StatusBadge";
 
 import { shortId } from "../../model/shortId";
 import { taskDisplayTitle } from "../../model/taskDisplay";
@@ -431,7 +410,6 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   /* ---- Compact half-height archive capsules: Finished & Cancelled ---- */
   if (compactArchive) {
     const isFinished = task.status === "finished";
-    const statusWord = isFinished ? "Finished" : "Cancelled";
     const isArchived = task.archivedAtMs != null && Number.isFinite(task.archivedAtMs);
     const hasException = task.status === "cancelled" && task.cancelState === "uncertain";
     /* Archived history stays quiet: the dashed data flag and tooltip carry the
@@ -452,13 +430,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
 
     return (
       <div {...commonProps} data-archived={isArchived ? "true" : undefined}>
-        <span
-          className="atlas-archive-icon"
-          data-status={task.status}
-          aria-label={statusWord}
-        >
-          <TaskStatusIcon status={task.status} size={20} />
-        </span>
+        <TaskCardStatus status={task.status} className="atlas-archive-icon" />
         <div className="atlas-archive-body">
           <div className="atlas-archive-top">
             <div className="atlas-node-title" title={title}>{title}</div>
@@ -517,57 +489,12 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
     <div {...commonProps}>
       {/* 1 — Header: orthogonal avatar/slot/lock anchor + explicit status pill */}
       <div className="atlas-node-meta-row">
-        {task.status === "dispatched" ? (
-          <span className="atlas-avatar-slot" data-state="running" title={workerTitle || "Running"}>
-            {task.executorKind !== null ? (
-              <HarnessGlyph kind={task.executorKind} />
-            ) : (
-              <Bot size={13} strokeWidth={1.85} aria-hidden="true" />
-            )}
-            <span
-              className="atlas-avatar-pulse"
-              data-static={workerOfflineDispatched ? "true" : undefined}
-              aria-hidden="true"
-            />
-          </span>
-        ) : task.status === "queued" ? (
-          <span
-            className="atlas-avatar-slot"
-            data-state="empty"
-            title="Awaiting a Worker to claim"
-            aria-hidden="true"
-          >
-            <svg className="atlas-avatar-dashed-ring" viewBox="0 0 24 24" aria-hidden="true">
-              <circle
-                cx="12"
-                cy="12"
-                r="10.75"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeDasharray="3.2 2.4"
-              />
-            </svg>
-            <span className="atlas-avatar-empty-dot" aria-hidden="true" />
-          </span>
-        ) : task.status === "draft" ? (
-          <span
-            className="atlas-draft-marker"
-            title="Draft · not released for execution"
-            aria-hidden="true"
-          >
-            <TaskStatusIcon status="draft" size={14} />
-          </span>
-        ) : (
-          <span
-            className="atlas-held-lock"
-            title="Held on prerequisites"
-            aria-hidden="true"
-          >
-            <Lock size={13} strokeWidth={1.75} />
-          </span>
-        )}
-
+        <TaskCardStatus status={task.status} className="atlas-avatar-slot">
+          {task.status === "dispatched" ? <>
+            {task.executorKind ? <HarnessGlyph kind={task.executorKind} /> : <Bot size={14} aria-hidden="true" />}
+            <span className="atlas-avatar-pulse" data-static={workerOfflineDispatched || undefined} aria-hidden="true" />
+          </> : undefined}
+        </TaskCardStatus>
         {filteredOut ? (
           <span className="atlas-node-related-context" title="Muted by active filter">
             Muted
@@ -614,7 +541,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
             data-status={task.status}
             aria-label={meta.label}
           >
-            <TaskStatusIcon status={task.status} size={11} />
+            <TaskStatusIcon status={task.status} size={14} />
             <span>{meta.label}</span>
           </span>
         </span>

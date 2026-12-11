@@ -64,6 +64,18 @@ const marks = {
   ),
 } satisfies Record<TaskStatus, React.ReactElement>;
 
+/** Fixed status anchor shared by the Atlas and the Slot grid. */
+export function TaskCardStatus({ status, className = "", children }: {
+  readonly status: TaskStatus;
+  readonly className?: string;
+  readonly children?: React.ReactNode;
+}) {
+  const label = TASK_STATUS_META[status].label;
+  return <span className={`task-card-status ${className}`} data-status={status} aria-label={label} title={label}>
+    {children ?? <TaskStatusIcon status={status} size={14} />}
+  </span>;
+}
+
 export function TaskStatusIcon({
   status,
   size = 15,

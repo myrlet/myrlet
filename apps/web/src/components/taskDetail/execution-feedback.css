@@ -791,6 +791,90 @@
   padding-right: 2px;
 }
 
+/* One non-wrapping telemetry line at workbench widths: identity and counters
+   always fit; Duration and the long identifiers stay behind Details. */
+.run-telemetry-bar {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.run-telemetry-bar .run-telemetry-fact {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.run-telemetry-bar .run-telemetry-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-telemetry-bar .header-spacer {
+  margin-left: auto;
+}
+
+/* Activity overflow menu: the less-frequent archive and Top/Latest actions. */
+.activity-overflow {
+  position: relative;
+  flex: none;
+}
+
+.activity-overflow-trigger {
+  list-style: none;
+  cursor: pointer;
+}
+
+.activity-overflow-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.activity-overflow-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  min-width: 190px;
+  padding: 4px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-popover);
+}
+
+.activity-overflow-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.activity-overflow-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.activity-overflow-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.activity-overflow-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .activity-util-btn {
   display: inline-flex;
   align-items: center;

@@ -561,6 +561,7 @@
 
 .atlas-group-frame {
   position: absolute;
+  z-index: 1;
   border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--border-default));
   border-radius: var(--radius-xl);
   background: color-mix(in srgb, var(--accent) 7%, transparent);
@@ -656,6 +657,7 @@
 /* Standalone Tasks Zone (dashed container below workflow trees) */
 .atlas-standalone-zone {
   position: absolute;
+  z-index: 1;
   border: 1.5px dashed color-mix(in srgb, var(--border-strong) 72%, transparent);
   border-radius: var(--radius-xl);
   background: color-mix(in srgb, var(--bg-surface) 24%, transparent);

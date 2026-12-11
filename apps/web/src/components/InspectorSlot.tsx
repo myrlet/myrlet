@@ -41,6 +41,9 @@ export interface InspectorSlotProps {
   readonly loading: boolean;
   readonly error: string | null;
   readonly tasks: readonly SnapshotTaskSummary[];
+  readonly tasksTruncated?: boolean;
+  /** Every loaded Task, not just the current Space; relations may cross Spaces. */
+  readonly relationTasks?: readonly SnapshotTaskSummary[];
   readonly workers: readonly WorkerRecord[];
   readonly onSelectTask: (taskId: string) => void;
   readonly onClearSelection: () => void;
@@ -79,6 +82,8 @@ export function InspectorSlot({
   loading,
   error,
   tasks,
+  tasksTruncated = false,
+  relationTasks,
   workers,
   onSelectTask,
   onClearSelection,
@@ -201,6 +206,8 @@ export function InspectorSlot({
             onReturnTask={onReturnTask}
             onExploreRelations={onExploreRelations}
             onLocateInList={onLocateInList}
+            snapshotTasks={relationTasks ?? tasks}
+            snapshotTruncated={tasksTruncated}
             expanded={expanded}
             onToggleExpanded={expanded ? inspector.collapse : inspector.expand}
             restoreScrollTop={readingScrollRef.current}

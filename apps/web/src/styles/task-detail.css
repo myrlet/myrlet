@@ -222,9 +222,10 @@
   color: var(--text-muted);
 }
 
-/* Metadata tags wrap on their own; no separator glyphs means a wrapped row
-   never starts with an orphan dot. */
+/* Reserve one metadata line in both the pending and loaded headers. */
 .detail-meta-tags {
+  min-height: 22px;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px 10px;
 }
@@ -254,10 +255,40 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The Worker tag already names the claimant; its Harness glyph keeps the
+   executor in the same tag instead of a second, duplicated fact. */
+.detail-header-worker {
+  min-width: 0;
+}
+
+.detail-header-executor {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  padding-left: 5px;
+  border-left: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+}
+
+.detail-header-executor :is(img, svg) {
+  flex: none;
+  width: 11px;
+  height: 11px;
+}
+
+/* Relative age and run duration never break mid-value. */
+.detail-header-time,
+.detail-header-time-value {
+  white-space: nowrap;
 }
 
 /* One utility row: copy Task ID on the left; JSON, Focus Reader, close right. */
 .detail-utility-row {
+  position: relative;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -352,8 +383,51 @@
 }
 
 .detail-cli-menu {
-  position: relative;
+  position: static;
   flex: none;
+}
+
+.detail-cli-menu .detail-cli-menu-list {
+  right: 0;
+  left: auto;
+  width: min(260px, 100%);
+  min-width: 0;
+}
+
+.detail-cli-menu-note {
+  margin: 0;
+  padding: 5px 9px 6px;
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  line-height: 1.45;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.detail-cli-menu-label {
+  display: block;
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  font-weight: 550;
+}
+
+.detail-cli-menu-command {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  overflow-wrap: anywhere;
+}
+
+.detail-cli-menu-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  white-space: normal;
+}
+
+.detail-cli-menu-item:hover .detail-cli-menu-command {
+  color: var(--text-secondary);
 }
 
 .detail-cli-summary {
@@ -2270,4 +2344,20 @@
   font-weight: 500;
   line-height: 1.5;
   white-space: nowrap;
+}
+
+.detail-meta-tags > .detail-header-time { flex: none; margin-left: auto; white-space: nowrap; }
+
+.task-detail-skeleton-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 34px;
+  margin: -4px 0 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.inspector-skeleton-line[data-width="tab"] {
+  width: 54px;
+  height: 9px;
 }

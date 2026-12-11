@@ -1,13 +1,15 @@
 /**
- * Activity's run telemetry bar: the claim and run facts merged into one line
- * (`Executor · Tokens · Duration · Slot`), with a `Details` reveal for Model,
- * Session ID, and Claimed At.
+ * Activity's run telemetry bar: the claim and run facts merged into one
+ * non-wrapping line (`Executor · Tokens · Slot`), with a `Details` reveal for
+ * Duration, Model, Session ID, Claimed At, and the token breakdown.
  *
  * Every value is a Hub fact; a missing claim or run record is stated in one
- * sentence instead of empty rows, and an unfinished duration stays `—`.
+ * sentence instead of empty rows, and an unfinished duration stays `—`. The Hub
+ * records no separate run identifier, so nothing invents one: the Harness
+ * session ID is the only run-scoped identity and it stays labelled as such.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
 
 import type { RunEndOutcome, TaskRecord } from "../../api/types";
@@ -53,6 +55,16 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
   const run = task.run;
   const executorKind = run?.executorKind ?? task.executorKind ?? null;
 
+  const isLiveRunning =
+    task.status === "dispatched" && run?.startedAtMs != null && run.endedAtMs == null;
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!isLiveRunning) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [isLiveRunning, task.id]);
+
   if (run === null && task.claimedWorkerId === null) {
     return (
       <section className="run-telemetry" data-empty="true" aria-label="Run telemetry">
@@ -64,12 +76,18 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
     );
   }
 
+  const duration =
+    isLiveRunning && run.startedAtMs != null
+      ? formatDuration(run.startedAtMs, nowMs)
+      : run === null
+        ? "—"
+        : formatDuration(run.startedAtMs, run.endedAtMs);
+
+  // One non-wrapping line: the identity and the two compact counters. Duration
+  // and the rest live behind Details so the bar never wraps in the 380–420px
+  // workbench column.
   const facts: readonly { label: string; value: string }[] = [
     { label: "Tokens", value: tokenTotal(task) },
-    {
-      label: "Duration",
-      value: run === null ? "—" : formatDuration(run.startedAtMs, run.endedAtMs),
-    },
     { label: "Slot", value: task.slotId ?? "—" },
   ];
 
@@ -84,9 +102,8 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
   return (
     <section className="run-telemetry" aria-label="Run telemetry">
       <div className="run-telemetry-bar">
-        <span className="run-telemetry-kicker">RUN</span>
         <span className="run-telemetry-fact run-telemetry-executor">
-          <span className="run-telemetry-label">Executor</span>
+          <span className="visually-hidden">Executor</span>
           <span className="run-telemetry-value">
             {executorKind === null ? (
               "Unknown"
@@ -100,20 +117,10 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
             )}
           </span>
         </span>
-        {endFact === null ? null : (
-          <span
-            className="run-telemetry-fact run-telemetry-end"
-            data-tone={endFact.tone}
-            title="How the final native Harness turn ended; not a Task success verdict"
-          >
-            <span className="run-telemetry-label">{endFact.label}</span>
-            <span className="run-telemetry-value run-telemetry-end-value">{endFact.value}</span>
-          </span>
-        )}
         {facts.map((fact) => (
           <span className="run-telemetry-fact" key={fact.label}>
-            <span className="run-telemetry-label">{fact.label}</span>
-            <span className="run-telemetry-value tabular">{fact.value}</span>
+            <span className="visually-hidden">{fact.label}</span>
+            <span className="run-telemetry-value tabular">{fact.value}{fact.label === "Tokens" && fact.value !== "—" ? " tok" : ""}</span>
           </span>
         ))}
         <span className="header-spacer" />
@@ -136,6 +143,20 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
       </div>
       {open ? (
         <div className="run-telemetry-details" id="run-telemetry-details">
+        {endFact === null ? null : (
+          <span
+            className="run-telemetry-fact run-telemetry-end"
+            data-tone={endFact.tone}
+            title="How the final native Harness turn ended; not a Task success verdict"
+          >
+            <span className="run-telemetry-label">{endFact.label}</span>
+            <span className="run-telemetry-value run-telemetry-end-value">{endFact.value}</span>
+          </span>
+        )}
+          <span className="run-telemetry-detail">
+            <span className="run-telemetry-label">Duration</span>
+            <span className="run-telemetry-value tabular">{duration}</span>
+          </span>
           <span className="run-telemetry-detail">
             <span className="run-telemetry-label">Model</span>
             <span className="run-telemetry-value mono">
@@ -143,7 +164,7 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
             </span>
           </span>
           <span className="run-telemetry-detail">
-            <span className="run-telemetry-label">Session ID</span>
+            <span className="run-telemetry-label">Harness session ID</span>
             <span className="run-telemetry-value mono">
               {run?.sessionId ?? <span className="cell-empty">— (not emitted)</span>}
             </span>

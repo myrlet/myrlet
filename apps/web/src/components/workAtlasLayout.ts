@@ -9,10 +9,8 @@
 import type { SnapshotTaskSummary, TaskStatus } from "../api/types";
 
 export const NODE_WIDTH = 264;
-/** Dispatched focal card height. */
+/** Shared height for active and staging cards. */
 export const NODE_HEIGHT = 152;
-/** Held / Queued / Draft compact alert card height. */
-export const NODE_HEIGHT_ALERT = 124;
 /** Finished compact outcome chip height (inside DAG islands). */
 export const NODE_HEIGHT_COMPACT = 74;
 /** Cancelled slim muted tombstone height (inside DAG islands). */
@@ -21,14 +19,12 @@ export const NODE_HEIGHT_CANCELLED = 62;
 /** Morphological status-driven fixed card height on the Topology canvas. */
 export function nodeHeightFor(status: TaskStatus): number {
   switch (status) {
-    case "dispatched":
-      return NODE_HEIGHT;
     case "finished":
       return NODE_HEIGHT_COMPACT;
     case "cancelled":
       return NODE_HEIGHT_CANCELLED;
     default:
-      return NODE_HEIGHT_ALERT;
+      return NODE_HEIGHT;
   }
 }
 

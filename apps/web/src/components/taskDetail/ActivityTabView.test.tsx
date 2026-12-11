@@ -350,7 +350,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     ).toEqual(["0", "1", "2", "3", "4", "5", "6"]);
   });
 
-  it("exposes compact icon actions with accessible names", () => {
+  it("exposes compact primary actions; the raw archive and jumps sit in the overflow menu", () => {
     const task = makeTaskRecord("task-icon-actions", {
       status: "finished",
       activityCount: allKinds.length,
@@ -368,16 +368,23 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       />,
     );
 
-    for (const name of ["Search Activity", "Last message", "Raw logs", "Top", "Latest"]) {
+    for (const name of ["Search Activity", "Last message", "More Activity actions"]) {
       const button = screen.getByRole("button", { name });
       expect(button.classList.contains("activity-util-icon")).toBe(true);
       expect(button.querySelector("svg")).not.toBeNull();
     }
     expect(container.querySelector(".activity-toolbar-utilities")).not.toBeNull();
+    // Top/Latest no longer occupy their own hit targets on the toolbar.
+    expect(screen.queryByRole("button", { name: "Top" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Latest" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Last message" }));
     expect(onOpenLastMessage).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "Raw logs" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "More Activity actions" }));
+    expect(screen.getByRole("menuitem", { name: /Jump to first event/ })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: /Jump to latest event/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: /Download raw logs/ }));
     expect(onDownloadArchive).toHaveBeenCalledTimes(1);
   });
 
@@ -568,8 +575,9 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       />,
     );
 
-    const button = screen.getByRole("button", { name: /Raw logs/ });
-    fireEvent.click(button);
+    const trigger = screen.getByRole("button", { name: "More Activity actions" });
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: /Download raw logs/ }));
     expect(onDownloadArchive).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("status").textContent).toContain("No raw log archive is available");
   });

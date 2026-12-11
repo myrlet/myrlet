@@ -1,0 +1,64 @@
+/**
+ * Edge emphasis: the board is quiet by default, the selected Task's lineage is
+ * emphasized, and unrelated edges recede while a selection is held.
+ */
+
+import { cleanup, render } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+
+import type { AtlasEdge } from "../workAtlasLayout";
+import { AtlasEdgeLayer } from "./AtlasEdges";
+
+afterEach(cleanup);
+
+function edge(key: string, sourceId: string, targetId: string): AtlasEdge {
+  return {
+    key,
+    kind: "dependency",
+    sourceId,
+    targetId,
+    sourceStatus: "queued",
+    targetStatus: "queued",
+    path: "M 0 0 L 10 10",
+    labelX: 5,
+    labelY: 5,
+    sourceX: 0,
+    sourceY: 0,
+    targetX: 10,
+    targetY: 10,
+  };
+}
+
+const EDGES = [edge("dependency:a->b", "a", "b"), edge("dependency:c->d", "c", "d")];
+
+function edgePaths(container: HTMLElement): SVGPathElement[] {
+  return Array.from(container.querySelectorAll<SVGPathElement>("path.atlas-edge"));
+}
+
+describe("AtlasEdgeLayer emphasis", () => {
+  it("keeps every unselected edge quiet by default", () => {
+    const { container } = render(
+      <AtlasEdgeLayer width={100} height={100} edges={EDGES} subgraph={null} />,
+    );
+    for (const path of edgePaths(container)) {
+      expect(Number(path.getAttribute("opacity"))).toBeCloseTo(0.35, 2);
+      expect(path.getAttribute("data-dimmed")).toBeNull();
+    }
+  });
+
+  it("emphasizes the selected lineage and recedes unrelated edges", () => {
+    const { container } = render(
+      <AtlasEdgeLayer
+        width={100}
+        height={100}
+        edges={EDGES}
+        subgraph={{ nodeIds: new Set(["a", "b"]), edgeKeys: new Set(["dependency:a->b"]) }}
+      />,
+    );
+    const [selected, unrelated] = edgePaths(container);
+    expect(selected?.getAttribute("data-highlighted")).toBe("true");
+    expect(Number(selected?.getAttribute("opacity"))).toBe(1);
+    expect(unrelated?.getAttribute("data-dimmed")).toBe("true");
+    expect(Number(unrelated?.getAttribute("opacity"))).toBeCloseTo(0.14, 2);
+  });
+});

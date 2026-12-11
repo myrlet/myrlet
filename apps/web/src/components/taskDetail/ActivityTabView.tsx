@@ -15,13 +15,23 @@
  */
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowDownToLine, ArrowUpToLine, Brain, ChevronRight, Download, FileText, Search, X } from "lucide-react";
+import {
+  ArrowDownToLine,
+  ArrowUpToLine,
+  Brain,
+  ChevronRight,
+  Download,
+  FileText,
+  Search,
+  X,
+} from "lucide-react";
 
 import type { ActivityItem, TaskRecord } from "../../api/types";
 import { isOmitted } from "../../api/types";
 import type { ActivityFilter } from "../../model/activityFilters";
 import { toggleIn } from "../../model/taskFilters";
 import { useActivityUiCache } from "../../state/ActivityUiCacheContext";
+import { DetailActionMenu } from "./DetailActionMenu";
 import type { TaskActivityState } from "../../state/useTaskActivity";
 import { ActivityRow } from "./ActivityRow";
 import { RunTelemetry } from "./RunTelemetry";
@@ -43,6 +53,64 @@ function isEmptyReasoning(item: ActivityItem): boolean {
     !isOmitted(item.data) &&
     reasoningSummary(item.data) === null &&
     reasoningText(item.data) === null
+  );
+}
+
+/**
+ * Less-frequent Activity actions in one quiet menu: the raw archive download and
+ * the Top/Latest jumps. The trigger stays a real button so keyboard and touch
+ * reach the same actions that the old icon row exposed.
+ */
+function ActivityOverflowMenu({
+  hasRows,
+  archiveDownloading,
+  onDownloadArchive,
+  onTop,
+  onLatest,
+}: {
+  readonly hasRows: boolean;
+  readonly archiveDownloading: boolean;
+  readonly onDownloadArchive?: () => void;
+  readonly onTop: () => void;
+  readonly onLatest: () => void;
+}) {
+  return (
+    <DetailActionMenu label="More Activity actions" variant="activity">
+          {onDownloadArchive === undefined ? null : (
+            <button
+              type="button"
+              role="menuitem"
+              className="activity-overflow-item"
+              disabled={archiveDownloading}
+              onClick={onDownloadArchive}
+            >
+              <Download size={12} strokeWidth={1.75} aria-hidden="true" />
+              <span>{archiveDownloading ? "Downloading raw logs…" : "Download raw logs"}</span>
+            </button>
+          )}
+          {hasRows ? (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className="activity-overflow-item"
+                onClick={onTop}
+              >
+                <ArrowUpToLine size={12} strokeWidth={1.75} aria-hidden="true" />
+                <span>Jump to first event</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="activity-overflow-item"
+                onClick={onLatest}
+              >
+                <ArrowDownToLine size={12} strokeWidth={1.75} aria-hidden="true" />
+                <span>Jump to latest event</span>
+              </button>
+            </>
+          ) : null}
+    </DetailActionMenu>
   );
 }
 
@@ -632,18 +700,6 @@ export function ActivityTabView({
                       <FileText size={12} strokeWidth={1.75} aria-hidden="true" />
                     </button>
                   ) : null}
-                  {onDownloadArchive !== undefined ? (
-                    <button
-                      type="button"
-                      className="activity-util-btn activity-util-icon"
-                      disabled={archiveDownloading}
-                      onClick={onDownloadArchive}
-                      aria-label={archiveDownloading ? "Downloading Raw logs" : "Raw logs"}
-                      title="Download raw Harness log archive (events.jsonl)"
-                    >
-                      <Download size={12} strokeWidth={1.75} aria-hidden="true" />
-                    </button>
-                  ) : null}
                   {task.status === "dispatched" ? (
                     <button
                       type="button"
@@ -657,37 +713,24 @@ export function ActivityTabView({
                       <span>{followLive ? "Following" : "Follow"}</span>
                     </button>
                   ) : null}
-                  {shownItems.length > 0 ? (
-                    <>
-                      <button
-                        type="button"
-                        className="activity-util-btn activity-util-icon"
-                        onClick={() => {
-                          setJumpToLatest(false);
-                          scrollToTop();
-                        }}
-                        aria-label="Top"
-                        title="Jump to first event"
-                      >
-                        <ArrowUpToLine size={12} strokeWidth={1.75} aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        className="activity-util-btn activity-util-icon"
-                        onClick={() => {
-                          if (activity.hasMore) {
-                            setJumpToLatest(true);
-                          } else {
-                            scrollToBottom("auto");
-                          }
-                        }}
-                        aria-label="Latest"
-                        title="Jump to latest event"
-                      >
-                        <ArrowDownToLine size={12} strokeWidth={1.75} aria-hidden="true" />
-                      </button>
-                    </>
-                  ) : null}
+                  {shownItems.length === 0 && onDownloadArchive === undefined ? null : (
+                    <ActivityOverflowMenu
+                      hasRows={shownItems.length > 0}
+                      archiveDownloading={archiveDownloading}
+                      onDownloadArchive={onDownloadArchive}
+                      onTop={() => {
+                        setJumpToLatest(false);
+                        scrollToTop();
+                      }}
+                      onLatest={() => {
+                        if (activity.hasMore) {
+                          setJumpToLatest(true);
+                        } else {
+                          scrollToBottom("auto");
+                        }
+                      }}
+                    />
+                  )}
                 </div>
               ) : null}
               {hideTelemetry && searchOpen ? (

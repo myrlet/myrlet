@@ -126,13 +126,10 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
 
   it("keeps the measured grid after switching back from Worker Slots", async () => {
     vi.useFakeTimers();
-    // jsdom has no layout. Give the real stage desktop dimensions and return
-    // distinct card rects so the projection morph actually runs in this test.
+    // jsdom has no layout. Give the real stage desktop dimensions so the
+    // topology camera has something to frame.
     vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1440);
     vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(800);
-    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-      return new DOMRect(this.closest(".worker-slots-view") ? 400 : 16, 40, 260, 100);
-    });
     try {
       render(<Harness calls={[]} tasks={[TARGET, OTHER]} />);
       const positions = () => Array.from(document.querySelectorAll<HTMLElement>(".atlas-node"),
@@ -148,6 +145,48 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
       cleanup();
       vi.restoreAllMocks();
       vi.useRealTimers();
+    }
+  });
+
+  it("never overlaps two slot cards on the first paint of a repeated view flip", async () => {
+    const dispatched = ["slot-3", "slot-1", "slot-4", "slot-2"].map((slotId, index) =>
+      makeSnapshot(`task-slot-${index}`, {
+        status: "dispatched",
+        title: `Slot card ${index}`,
+        claimedWorkerId: WORKER.workerId,
+        slotId,
+      }),
+    );
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1440);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(800);
+    try {
+      render(<Harness calls={[]} tasks={dispatched} />);
+      for (let flip = 0; flip < 3; flip += 1) {
+        fireEvent.click(screen.getByRole("tab", { name: "Worker Slots" }));
+        const cards = Array.from(
+          document.querySelectorAll<HTMLElement>(".worker-slots-view [data-task-id]"),
+        );
+        expect(cards.length).toBe(dispatched.length);
+        // First paint: no transient projection transform may be in flight.
+        for (const card of cards) {
+          expect(card.style.transform).toBe("");
+          expect(card.getAnimations?.() ?? []).toHaveLength(0);
+        }
+        // One card per Task: nothing is duplicated into an overlap.
+        const ids = new Set(cards.map((card) => card.dataset.taskId));
+        expect(ids.size).toBe(cards.length);
+        // Numeric Slot order, independent of the Snapshot's arbitrary order.
+        expect(cards.map((card) => card.textContent?.match(/Slot (\d+)/)?.[1])).toEqual([
+          "1",
+          "2",
+          "3",
+          "4",
+        ]);
+        fireEvent.click(screen.getByRole("tab", { name: "Topology" }));
+      }
+    } finally {
+      cleanup();
+      vi.restoreAllMocks();
     }
   });
 

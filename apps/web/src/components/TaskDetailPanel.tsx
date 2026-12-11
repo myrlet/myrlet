@@ -117,6 +117,10 @@ export interface TaskDetailPanelProps {
   readonly onOpenWorker?: (workerId: string) => void;
   readonly onExploreRelations?: (taskId: string) => void;
   readonly onLocateInList?: (taskId: string) => void;
+  /** Loaded Snapshot summaries; relations also index these dependency facts. */
+  readonly snapshotTasks?: readonly SnapshotTaskSummary[];
+  /** The Snapshot page is bounded and may omit an older related Task. */
+  readonly snapshotTruncated?: boolean;
   /** Workbench mode: render the unified Task workspace wider. */
   readonly expanded?: boolean;
   /** Toggles workbench mode; the header's `⤢` button calls it. */
@@ -150,6 +154,8 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     onOpenWorker,
     onExploreRelations,
     onLocateInList,
+    snapshotTasks = [],
+    snapshotTruncated = false,
     expanded = false,
     onToggleExpanded,
     restoreScrollTop,
@@ -216,8 +222,20 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
         <div className="detail-body">
           {error === null ? (
             loading ? (
-              <div className="inspector-pending-skeleton" role="status" aria-label="Loading Task">
-                <span className="inspector-skeleton-line" data-width="short" />
+              <div
+                className="inspector-pending-skeleton task-detail-skeleton"
+                role="status"
+                aria-label="Loading Task"
+              >
+                {/* The loaded panel opens with its tab row, so the skeleton
+                    reserves that exact 34px row and the first content blocks.
+                    No eyebrow or title line: the header already shows the real
+                    Snapshot title, and the record must not shift it. */}
+                <div className="task-detail-skeleton-tabs" aria-hidden="true">
+                  <span className="inspector-skeleton-line" data-width="tab" />
+                  <span className="inspector-skeleton-line" data-width="tab" />
+                  <span className="inspector-skeleton-line" data-width="tab" />
+                </div>
                 <div className="inspector-source-skeleton">
                   {Array.from({ length: 3 }, (_, index) => (
                     <div key={index}>
@@ -267,7 +285,6 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
         onLocateInList={onLocateInList}
         workers={workers}
         workerOnline={workerOnline}
-        onOpenWorker={setWorkerQuickId}
       />
   );
 
@@ -345,6 +362,9 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
           onExploreRelations={onExploreRelations}
           onSelectTask={onSelectTask}
           taskLabels={taskLabels}
+          snapshotTasks={snapshotTasks}
+          snapshotTruncated={snapshotTruncated}
+          relationError={error}
           workerOnline={workerOnline}
           workerRecords={workers}
           refreshing={loading}

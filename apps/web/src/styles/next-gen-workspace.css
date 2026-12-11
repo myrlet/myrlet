@@ -361,8 +361,6 @@
 }
 
 /* ---- 4. Read-Only Worker Slots Swimlanes ---- */
-/* The projection morph scales cards about the measured top-left corner. */
-.workspace-view-layer [data-task-id] { transform-origin: top left; }
 
 @keyframes workspace-surface-enter {
   from {
@@ -372,6 +370,8 @@
     opacity: 1;
   }
 }
+
+.workspace-view-layer:has(> .worker-slots-view) { container-type: inline-size; }
 
 .worker-slots-view {
   display: grid;
@@ -404,11 +404,15 @@
   border-bottom: 0;
 }
 
-@media (max-width: 680px) {
+@container (max-width: 680px) {
   .worker-slots-view {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: max-content;
+    align-content: start;
     overflow-y: auto;
   }
+  .worker-slots-view > :is(.worker-slots-staging, .worker-slots-lanes) { overflow: visible; }
+  .worker-slots-staging-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
 }
 
 .worker-slots-staging {
@@ -654,7 +658,11 @@
 
 .worker-lane-slots {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  /* `min(100%, …)` keeps a single card inside a narrow lane instead of
+     overflowing it; `auto-fill` still fits as many readable cards as the
+     measured lane width admits. */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  align-items: stretch;
   gap: var(--space-3);
   padding: var(--space-3);
 }
@@ -663,6 +671,8 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+  min-height: 102px;
   padding: 10px 12px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-default);
@@ -670,6 +680,7 @@
   color: var(--text-primary);
   text-align: left;
   cursor: pointer;
+  overflow: hidden;
   transition: border-color var(--duration-fast) var(--ease-out),
     box-shadow var(--duration-fast) var(--ease-out),
     opacity var(--duration-fast) var(--ease-out);
@@ -680,9 +691,11 @@
   box-shadow: var(--shadow-card);
 }
 
+/* Selection is a persistent 2px ring, distinct from the transient hover. */
 .slot-task-card[data-selected="true"] {
   border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 72%, transparent);
+  cursor: default;
 }
 
 .slot-task-card[data-related="true"] {
@@ -690,25 +703,32 @@
 }
 
 .slot-task-card[data-dimmed="true"] {
-  opacity: 0.48;
+  opacity: 0.45;
 }
 
 .slot-task-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 8px;
+  min-width: 0;
 }
 
+/* One 22px status glyph box with a 14px mark, shared with the Canvas cards. */
 .slot-task-chip {
+  flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 1px 6px;
+  min-width: 0;
+  max-width: 100%;
+  height: 20px;
+  padding: 0 7px;
   border-radius: var(--radius-pill);
   font-size: var(--text-2xs);
   font-weight: 600;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .slot-task-chip[data-status="dispatched"] {
@@ -727,6 +747,10 @@
 }
 
 .slot-task-space {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--text-2xs);
   color: var(--text-muted);
   white-space: nowrap;
@@ -735,27 +759,52 @@
 .slot-task-title {
   font-size: var(--text-md);
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1.35;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* The footer carries the remaining height so every card aligns bottom-out,
+   while a long meta row truncates instead of pushing the card taller. */
+.slot-task-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin-top: auto;
 }
 
 .slot-task-banner {
+  min-width: 0;
   padding: 4px 8px;
   border-radius: var(--radius-xs);
   background: var(--bg-well);
   color: var(--text-secondary);
   font-size: var(--text-xs);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .slot-task-meta {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 8px;
+  min-width: 0;
+  overflow: hidden;
   font-size: var(--text-xs);
   color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.slot-task-meta .atlas-meta-token {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .slot-task-progress {

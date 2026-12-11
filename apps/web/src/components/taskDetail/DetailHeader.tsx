@@ -9,19 +9,62 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Archive, Braces, Check, Clock3, Copy, Maximize2, Minimize2, Server, X } from "lucide-react";
+import {
+  Archive,
+  Braces,
+  Check,
+  Copy,
+  Maximize2,
+  Minimize2,
+  X,
+} from "lucide-react";
 
 import type { TaskRecord, TaskTreeResponse, TaskStatus, WorkerRecord } from "../../api/types";
 import { formatDuration, formatRelativeTime } from "../../format";
-import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
+import { isWorkerOnline } from "../../model/workerPresence";
+import { DetailActionMenu } from "./DetailActionMenu";
 import { TaskStatusBadge } from "../StatusBadge";
 import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
-import { shortId } from "../../model/shortId";
 import { taskDisplayTitle } from "../../model/taskDisplay";
+import { lifecycleCommands } from "./lifecycleCommands";
 import { buildAncestry } from "./projections";
 
 function middleTruncateId(id: string): string {
   return id.length > 18 ? `${id.slice(0, 10)}…${id.slice(-4)}` : id;
+}
+
+/** Copy-only lifecycle shortcuts; the Web UI never executes a command. */
+function LifecycleMenu({
+  task,
+  onCopyText,
+}: {
+  readonly task: TaskRecord;
+  readonly onCopyText: (label: string, text: string) => void;
+}) {
+  const { commands, note } = useMemo(() => lifecycleCommands(task), [task]);
+  return (
+    <DetailActionMenu label="Lifecycle CLI shortcuts" variant="cli">
+          {note !== null ? (
+            <p className="detail-cli-menu-note" role="note">
+              {note}
+            </p>
+          ) : null}
+          {commands.map((entry) => (
+            <button
+              key={entry.key}
+              type="button"
+              role="menuitem"
+              className="detail-cli-menu-item"
+              data-kind={entry.key}
+              title={`${entry.detail}\n\n${entry.command}`}
+              onClick={() => onCopyText(`CLI ${entry.label}`, entry.command)}
+            >
+              <span className="detail-cli-menu-label">{entry.label}</span>
+              <code className="detail-cli-menu-command mono">{entry.command}</code>
+            </button>
+          ))}
+    </DetailActionMenu>
+  );
 }
 
 /** How long the copied chip shows its confirmation check. */
@@ -143,7 +186,8 @@ export interface PendingDetailHeaderProps {
 
 /**
  * Header used while no full Task record exists yet. Ancestry is unknown here,
- * so it states the section rather than naming relationships it cannot see.
+ * so it states only the facts it has and keeps the loaded header's geometry:
+ * title, one metadata row, and the utility row, with no breadcrumb eyebrow.
  */
 export function PendingDetailHeader({
   title,
@@ -153,25 +197,25 @@ export function PendingDetailHeader({
   onClose,
 }: PendingDetailHeaderProps) {
   return (
-    <header className="detail-header">
+    <header className="detail-header detail-header-pending">
       <div className="detail-heading">
-        <nav className="detail-breadcrumb" aria-label="Task ancestry">
-          <span className="detail-breadcrumb-current">Task</span>
-        </nav>
-        <h2 className="detail-title detail-title-clamp">{title}</h2>
-        <div className="detail-subtitle detail-meta-tags">
+        <h2 className="detail-title detail-title-clamp" title={title}>
+          {title}
+        </h2>
+        <div className="detail-subtitle detail-meta-tags" aria-label="Task metadata">
           {status === null ? null : <TaskStatusBadge status={status} />}
-          <span className="detail-meta-tag detail-id-short mono" title={taskId}>
-            {middleTruncateId(taskId)}
-          </span>
           {loading ? (
             <span className="detail-refreshing" role="status">
               Loading…
             </span>
           ) : null}
         </div>
+        <div className="detail-utility-row">
+          <span className="detail-id-chip mono">{middleTruncateId(taskId)}</span>
+          <span className="header-spacer" />
+          <CloseButton onClose={onClose} />
+        </div>
       </div>
-      <CloseButton onClose={onClose} />
     </header>
   );
 }
@@ -195,7 +239,6 @@ export interface LoadedDetailHeaderProps {
   readonly onLocateInList?: (taskId: string) => void;
   readonly workers?: readonly WorkerRecord[];
   readonly workerOnline?: ReadonlyMap<string, boolean>;
-  readonly onOpenWorker?: (workerId: string) => void;
 }
 
 /** Header for the authoritative Task record. */
@@ -204,6 +247,7 @@ export function LoadedDetailHeader({
   tree,
   loading,
   copyId,
+  onCopyText,
   onSelectTask,
   onClose,
   jsonMode,
@@ -214,7 +258,6 @@ export function LoadedDetailHeader({
   onReturnTask,
   workers = [],
   workerOnline,
-  onOpenWorker,
 }: LoadedDetailHeaderProps) {
   const ancestry = useMemo(() => buildAncestry(task, tree), [task, tree]);
   const { id: taskId, status } = task;
@@ -239,6 +282,7 @@ export function LoadedDetailHeader({
     const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, [isLiveRunning, taskId]);
+  const timeLabel = duration !== "—" ? duration : isLiveRunning ? formatDuration(startedAt, nowMs) : null;
   const updatedText = formatRelativeTime(task.updatedAtMs);
   // Only a non-ordinary native ending gets a header fact: `completed` is not a success
   // stamp, and absence is unknown. Neither changes the Task status.
@@ -255,111 +299,24 @@ export function LoadedDetailHeader({
   return (
     <header className="detail-header">
       <div className="detail-heading">
-        {hasTopBar ? (
-          <div className="detail-header-top">
-            {returnTask === null ? null : (
-              <button
-                type="button"
-                className="detail-return-task"
-                onClick={onReturnTask}
-                title={`Back to ${returnTask.title}`}
-              >
-                ← Back to original Task
-              </button>
-            )}
-            {ancestry.length > 1 && (
-              <nav className="detail-breadcrumb" aria-label="Task ancestry">
-                <AncestryBreadcrumb ancestry={ancestry} onSelectTask={onSelectTask} />
-              </nav>
-            )}
-          </div>
-        ) : null}
         <h2 className="detail-title detail-title-clamp" title={task.task.title}>
           {task.task.title}
         </h2>
-        {/* Metadata wraps as compact tags. No separator glyphs, so a wrapped
-            row never leaves an orphan dot at the start of a line. */}
         <div className="detail-subtitle detail-meta-tags" aria-label="Task metadata">
           <TaskStatusBadge status={status} />
-          {task.archivedAtMs != null ? (
-            <span
-              className="detail-archived-badge"
-              title={`Archived ${new Date(task.archivedAtMs).toLocaleString()} · Hub retains full record; Worker may prune its local directory only after 72h and safety checks (cleanup is not observed by the Hub)`}
-            >
-              <Archive size={11} strokeWidth={1.75} aria-hidden="true" />
-              <span>Archived</span>
-            </span>
-          ) : null}
-          {task.task.spaceId ? (
-            <span className="detail-meta-tag detail-header-space" title="Space">
-              {task.task.spaceId}
-            </span>
-          ) : null}
-          {executorKind !== null ? (
-            <span className="detail-meta-tag detail-header-fact" title="Executor">
-              <HarnessGlyph kind={executorKind} />
-              <span>{harnessName(executorKind)}</span>
-            </span>
-          ) : null}
-          {endOutcomeFact === null ? null : (
-            <span
-              className="detail-meta-tag detail-header-fact detail-header-outcome"
-              data-tone={endOutcome}
-              title="How the Harness's final native turn ended; not a Task success verdict"
-            >
-              <span>{endOutcomeFact}</span>
-            </span>
-          )}
-          {task.claimedWorkerId !== null ? (
-            <span
-              className="detail-meta-tag detail-header-fact"
-              title={
-                worker === null
-                  ? task.claimedWorkerId
-                  : `${workerLabel(worker)} · ${online ? "online" : "offline"}${task.slotId ? ` · ${task.slotId}` : ""}`
-              }
-            >
-              <Server size={11} strokeWidth={1.75} aria-hidden="true" />
-              {worker !== null && onOpenWorker ? (
-                <button
-                  type="button"
-                  className="detail-header-worker-btn"
-                  onClick={() => onOpenWorker(worker.workerId)}
-                >
-                  {workerLabel(worker)}
-                </button>
-              ) : (
-                <span>{worker ? workerLabel(worker) : shortId(task.claimedWorkerId)}</span>
-              )}
-            </span>
-          ) : null}
-          {duration !== "—" || startedAt != null ? (
-            <span
-              className="detail-meta-tag detail-header-fact tabular"
-              title={duration === "—" ? "Execution start time" : "Execution duration"}
-            >
-              <Clock3 size={11} strokeWidth={1.75} aria-hidden="true" />
-              <span>
-                {duration === "—" && startedAt != null
-                  ? isLiveRunning
-                    ? `Running ${formatDuration(startedAt, nowMs)}`
-                    : `Started ${new Date(startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
-                  : duration}
-              </span>
-            </span>
-          ) : null}
-          <span
-            className="detail-meta-tag detail-header-fact detail-header-updated tabular"
-            title={`Updated ${new Date(task.updatedAtMs).toLocaleString()}`}
-          >
-            {updatedText}
+          {executorKind && <span className="detail-meta-tag detail-header-fact" title="Executor">
+            <HarnessGlyph kind={executorKind} /><span>{harnessName(executorKind)}</span>
+          </span>}
+          <span className="detail-header-time tabular" title={`Updated ${new Date(task.updatedAtMs).toLocaleString()}`}>
+            {timeLabel && <>{timeLabel} · </>}{updatedText}
           </span>
           {loading && <span className="detail-refreshing" role="status">Updating…</span>}
         </div>
-        {/* One utility row: copy Task ID, raw JSON, Focus Reader, close. */}
+        {/* One utility row: copy Task ID, lifecycle CLI, raw JSON, Focus Reader, close. */}
         <div className="detail-utility-row" role="group" aria-label="Task detail tools">
           <CopyIdChip key={taskId} taskId={taskId} copyId={copyId} />
           <span className="header-spacer" />
+          <LifecycleMenu task={task} onCopyText={onCopyText} />
           <button
             type="button"
             className="detail-header-tool-btn"
@@ -388,6 +345,45 @@ export function LoadedDetailHeader({
           ) : null}
           <CloseButton onClose={onClose} />
         </div>
+        {(task.archivedAtMs != null || endOutcomeFact) && <div className="detail-subtitle">
+          {task.archivedAtMs != null ? (
+            <span
+              className="detail-archived-badge"
+              title={`Archived ${new Date(task.archivedAtMs).toLocaleString()} · Hub retains full record; Worker may prune its local directory only after 72h and safety checks (cleanup is not observed by the Hub)`}
+            >
+              <Archive size={11} strokeWidth={1.75} aria-hidden="true" />
+              <span>Archived</span>
+            </span>
+          ) : null}
+          {endOutcomeFact === null ? null : (
+            <span
+              className="detail-meta-tag detail-header-fact detail-header-outcome"
+              data-tone={endOutcome}
+              title="How the Harness's final native turn ended; not a Task success verdict"
+            >
+              <span>{endOutcomeFact}</span>
+            </span>
+          )}
+        </div>}
+        {hasTopBar ? (
+          <div className="detail-header-top">
+            {returnTask === null ? null : (
+              <button
+                type="button"
+                className="detail-return-task"
+                onClick={onReturnTask}
+                title={`Back to ${returnTask.title}`}
+              >
+                ← Back to original Task
+              </button>
+            )}
+            {ancestry.length > 1 && (
+              <nav className="detail-breadcrumb" aria-label="Task ancestry">
+                <AncestryBreadcrumb ancestry={ancestry} onSelectTask={onSelectTask} />
+              </nav>
+            )}
+          </div>
+        ) : null}
       </div>
     </header>
   );

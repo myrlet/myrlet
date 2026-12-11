@@ -112,4 +112,31 @@ describe("WorkerSlotsView", () => {
       expect(segment.dataset.state).toBe("free");
     }
   });
+
+  it("orders Active Slots numerically by Slot ID, independent of Snapshot order", () => {
+    const worker = makeWorker("w_multi", { name: "multi", online: true, activeTasks: 4 });
+    // Snapshot order that an unordered wire payload can legitimately produce.
+    const tasks = ["slot-3", "slot-1", "slot-4", "slot-2"].map((slotId, index) =>
+      makeSnapshot(`t_${index}`, {
+        title: `Task in ${slotId}`,
+        status: "dispatched",
+        claimedWorkerId: "w_multi",
+        slotId,
+      }),
+    );
+
+    const { container } = render(
+      <WorkerSlotsView
+        tasks={tasks}
+        workers={[worker]}
+        selectedTaskId={null}
+        selectedWorkerId={null}
+        onSelectTask={() => undefined}
+        onSelectWorker={() => undefined}
+      />,
+    );
+
+    const labels = () => Array.from(container.querySelectorAll(".slot-task-card-live .slot-task-chip"), card => card.textContent);
+    expect(labels()).toEqual([1, 2, 3, 4].map(slot => `Slot ${slot} · Dispatched`));
+  });
 });

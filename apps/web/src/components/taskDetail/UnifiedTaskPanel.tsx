@@ -2,7 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from 
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
 import type { HubClient } from "../../api/client";
-import type { ArtifactMetadata, ProgressSummary, TaskRecord, TaskTreeResponse, WorkerRecord } from "../../api/types";
+import type { ArtifactMetadata, ProgressSummary, SnapshotTaskSummary, TaskRecord, TaskTreeResponse, WorkerRecord } from "../../api/types";
 import { EXECUTOR_KIND_LABELS, formatRelativeTime, TASK_STATUS_META } from "../../format";
 import { shortId } from "../../model/shortId";
 import { hasResultMarkdown } from "../../model/taskResult";
@@ -31,6 +31,12 @@ export interface UnifiedTaskPanelProps {
   readonly onCopyText?: (label: string, text: string) => void;
   readonly onSelectTask?: (taskId: string) => void;
   readonly taskLabels?: ReadonlyMap<string, string>;
+  /** Loaded Snapshot summaries, so relations include sibling roots. */
+  readonly snapshotTasks?: readonly SnapshotTaskSummary[];
+  /** The loaded Snapshot page omits older Tasks that may carry a relation. */
+  readonly snapshotTruncated?: boolean;
+  /** The last detail read failed; relations may be incomplete. */
+  readonly relationError?: string | null;
   readonly workerOnline?: ReadonlyMap<string, boolean>;
   readonly workerRecords?: readonly WorkerRecord[];
   readonly onOpenWorker?: (workerId: string) => void;
@@ -128,13 +134,14 @@ function workerSatisfiesCapabilities(
 function RoutingFacts({
   task,
   workerRecords,
+  onOpenWorker,
 }: {
+  readonly onOpenWorker?: (workerId: string) => void;
   readonly task: TaskRecord;
   readonly workerRecords: readonly WorkerRecord[];
 }) {
-  if (task.status === "finished" || task.status === "cancelled") {
-    return null;
-  }
+  const claimant = task.claimedWorkerId;
+  const claimedWorker = workerRecords.find(worker => worker.workerId === claimant);
   const required = task.task.routing.requiredCapabilities ?? [];
   const preferredWorkerId = task.task.routing.preferredWorkerId ?? null;
   const preferredRole = task.task.routing.preferredRole ?? null;
@@ -147,7 +154,7 @@ function RoutingFacts({
     preferredRole !== null ||
     preferredExecutor !== null ||
     preferredModel !== null;
-  if (!hasAny) {
+  if (!claimant && (!hasAny || task.status === "finished" || task.status === "cancelled")) {
     return null;
   }
 
@@ -165,6 +172,12 @@ function RoutingFacts({
     <section className="detail-section task-routing-facts" aria-label="Routing requirements">
       <h3 className="detail-section-title">Routing</h3>
       <dl className="task-routing-list">
+        {claimant && <div className="task-routing-row">
+          <dt>Claimed Worker</dt>
+          <dd>{claimedWorker && onOpenWorker ? (
+            <button type="button" className="detail-header-worker-btn" onClick={() => onOpenWorker(claimant)}>{workerLabel(claimedWorker)}</button>
+          ) : claimedWorker ? workerLabel(claimedWorker) : claimant}</dd>
+        </div>}
         {required.length > 0 ? (
           <div className="task-routing-row">
             <dt>Required capabilities</dt>
@@ -228,8 +241,13 @@ export function UnifiedTaskPanel({
   onCopyText = () => undefined,
   onSelectTask,
   taskLabels,
+  snapshotTasks = [],
+  snapshotTruncated = false,
+  relationError = null,
+  refreshing = false,
   workerOnline,
   workerRecords = [],
+  onOpenWorker,
   detailsTriggerRef,
   onExploreRelations,
 }: UnifiedTaskPanelProps) {
@@ -339,7 +357,7 @@ export function UnifiedTaskPanel({
   const overviewTabRef = useRef<HTMLButtonElement | null>(null);
 
   const hasResult = hasResultMarkdown(task.deliverable.result?.markdown);
-  const tabOrder = ["result", "overview", "activity"] as const;
+  const tabOrder = ["overview", "activity", "result"] as const;
 
   const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (
@@ -354,19 +372,19 @@ export function UnifiedTaskPanel({
     const currentIndex = tabOrder.indexOf(activeTab);
     const nextTab =
       event.key === "Home"
-        ? "result"
+        ? "overview"
         : event.key === "End"
-          ? "activity"
+          ? "result"
           : event.key === "ArrowRight"
             ? tabOrder[(currentIndex + 1) % tabOrder.length]
             : tabOrder[(currentIndex - 1 + tabOrder.length) % tabOrder.length];
     setActiveTab(nextTab);
-    if (nextTab === "result") {
-      resultTabRef.current?.focus();
-    } else if (nextTab === "overview") {
+    if (nextTab === "overview") {
       overviewTabRef.current?.focus();
-    } else {
+    } else if (nextTab === "activity") {
       detailsTriggerRef?.current?.focus();
+    } else {
+      resultTabRef.current?.focus();
     }
   };
 
@@ -378,21 +396,6 @@ export function UnifiedTaskPanel({
         aria-label="Task detail sections"
         onKeyDown={handleTabKeyDown}
       >
-        <button
-          ref={resultTabRef}
-          id={resultTabId}
-          type="button"
-          role="tab"
-          className="task-detail-tab"
-          aria-selected={activeTab === "result"}
-          aria-controls={resultPanelId}
-          tabIndex={activeTab === "result" ? 0 : -1}
-          data-active={activeTab === "result" ? "true" : undefined}
-          onClick={() => setActiveTab("result")}
-        >
-          <span>Result</span>
-          {hasResult ? <span className="task-detail-tab-dot" aria-hidden="true" /> : null}
-        </button>
         <button
           ref={overviewTabRef}
           id={overviewTabId}
@@ -424,6 +427,21 @@ export function UnifiedTaskPanel({
             <span className="recent-live-dot" aria-hidden="true" />
           ) : null}
           <span className="task-detail-tab-count tabular">{task.activityCount}</span>
+        </button>
+        <button
+          ref={resultTabRef}
+          id={resultTabId}
+          type="button"
+          role="tab"
+          className="task-detail-tab"
+          aria-selected={activeTab === "result"}
+          aria-controls={resultPanelId}
+          tabIndex={activeTab === "result" ? 0 : -1}
+          data-active={activeTab === "result" ? "true" : undefined}
+          onClick={() => setActiveTab("result")}
+        >
+          <span>Result</span>
+          {hasResult ? <span className="task-detail-tab-dot" aria-hidden="true" /> : null}
         </button>
       </div>
 
@@ -469,7 +487,7 @@ export function UnifiedTaskPanel({
           className="task-detail-tabpanel task-detail-overview-panel"
         >
           <StatusContextNote task={task} online={online} />
-          <RoutingFacts task={task} workerRecords={workerRecords} />
+          <RoutingFacts task={task} workerRecords={workerRecords} onOpenWorker={onOpenWorker} />
 
           {deliverablesFirst ? deliverablesSection : planSection}
           {deliverablesFirst ? planSection : deliverablesSection}
@@ -490,6 +508,10 @@ export function UnifiedTaskPanel({
           <Relations
             task={task}
             tree={tree}
+            snapshotTasks={snapshotTasks}
+            snapshotTruncated={snapshotTruncated}
+            loading={refreshing}
+            error={relationError}
             taskLabels={taskLabels}
             onSelectTask={onSelectTask}
           />

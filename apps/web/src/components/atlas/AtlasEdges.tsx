@@ -121,16 +121,16 @@ export function AtlasEdgeLayer({ width, height, edges, subgraph }: AtlasEdgeLaye
 
         const baseOpacity =
           dimmed
-            ? 0.22
+            ? 0.14
             : highlighted
               ? 1
               : tone === "running"
-                ? 0.95
+                ? 0.6
                 : tone === "blocked"
-                  ? 0.9
+                  ? 0.55
                   : tone === "terminal"
-                    ? 0.42
-                    : 0.78;
+                    ? 0.26
+                    : 0.35;
 
         return (
           <g key={edge.key} data-edge-tone={tone}>

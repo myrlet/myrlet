@@ -32,7 +32,6 @@ import { WorkersDrawer } from "./WorkersDrawer";
 import { useWorkerCommandNotices } from "./useWorkerCommandNotices";
 import { WorkspaceChrome } from "./workspace/WorkspaceChrome";
 import { WorkspaceViewStack } from "./workspace/WorkspaceViewStack";
-import { useFlipProjection } from "./workspace/useFlipProjection";
 
 const INITIAL_ATLAS_META: AtlasBoardMeta = {
   zoomPercent: 100,
@@ -67,15 +66,13 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const [pendingReportTaskId, setPendingReportTaskId] = useState<string | null>(null);
 
   const workspaceRef = useRef<HTMLDivElement>(null);
-  const { prepareFlip } = useFlipProjection(workspaceRef, projection);
   const selectProjection = useCallback(
     (next: WorkspaceProjection) => {
       if (next === projection) return;
-      prepareFlip();
       setMode("board");
       setProjection(next);
     },
-    [prepareFlip, projection],
+    [projection],
   );
   const selectedWorkerRecord = useMemo(
     () => (selectedWorkerId === null ? null : (workers.find((w) => w.workerId === selectedWorkerId) ?? null)),
@@ -508,6 +505,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           loading={hub.detailLoading}
           error={hub.detailError}
           tasks={scopedTasks}
+          tasksTruncated={hub.snapshot?.tasksTruncated ?? false}
+          relationTasks={tasks}
           workers={workers}
           onSelectTask={openRelatedTask}
           onClearSelection={clearSelection}
