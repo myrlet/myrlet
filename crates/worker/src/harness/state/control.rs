@@ -44,11 +44,17 @@ impl Machine {
                     None,
                     Some(ControlReason::NoActiveTurn),
                 );
-            } else {
-                // The execution is settled and live: the appended message starts the next
-                // turn in the same native Session, so a follow-up from idle is delivered to
-                // the Harness just as a held message would be once a turn ends.
+                return;
+            }
+            // A settled manual execution starts the next turn directly. While the execution
+            // is not yet genuinely idle (a natively queued message or a pending recovery),
+            // hold the message and let `advance` drain that work first, preserving the
+            // existing queue/recovery ordering for both policies.
+            if self.is_usable_idle() {
                 self.start_idle_append(call, text);
+                self.advance();
+            } else {
+                self.hold(call, text);
                 self.advance();
             }
             return;

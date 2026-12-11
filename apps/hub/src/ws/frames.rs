@@ -178,8 +178,9 @@ async fn heartbeat(
     let worker = worker_id.clone();
     let samples = payload.execution_states;
     // The observation replacement and the liveness write share the per-Worker fence, so a
-    // superseded session can neither extend the lease nor publish a stale sample. An
-    // oversized or malformed observation is a protocol error and refreshes nothing.
+    // superseded session can neither extend the lease nor publish a stale sample: the
+    // sample is stored inside the fence, after the current-connection re-check. An oversized
+    // or malformed observation refreshes neither.
     let recorded = state
         .fenced(worker_id, connection_id, || async move {
             let filtered = state
@@ -187,19 +188,17 @@ async fn heartbeat(
                 .validate_execution_states(worker.clone(), samples)
                 .await?;
             state.store.touch_worker_seen(worker, now).await?;
-            Ok::<_, StoreError>(filtered)
+            // Every heartbeat replaces the sample, so an entry the Worker stopped reporting
+            // is cleared rather than left as a stale `idle`.
+            state.set_execution_states(worker_id, connection_id, Some(filtered));
+            Ok::<_, StoreError>(())
         })
         .await;
     let Some(recorded) = recorded else {
         return Dispatched::Superseded;
     };
     match recorded {
-        Ok(sample) => {
-            // Every heartbeat replaces the sample, so an entry the Worker stopped reporting
-            // is cleared rather than left as a stale `idle`.
-            state.set_execution_states(worker_id, connection_id, Some(sample));
-            heartbeat_ack(now)
-        }
+        Ok(()) => heartbeat_ack(now),
         Err(error) => heartbeat_outcome(Err(error), worker_id, now),
     }
 }

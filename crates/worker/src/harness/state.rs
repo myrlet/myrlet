@@ -72,6 +72,9 @@ pub struct Machine {
     started: bool,
     turn_active: bool,
     turn_ready: bool,
+    /// Count of native turn-start records observed. A late response for a timed-out idle
+    /// append can tell whether a turn started after the write from this evidence.
+    turn_starts: u64,
     held: VecDeque<String>,
     native_queued: u32,
     /// A graceful Close was accepted; no new native closing may start until accepted work
@@ -99,6 +102,7 @@ impl Machine {
             started: false,
             turn_active: false,
             turn_ready: false,
+            turn_starts: 0,
             held: VecDeque::new(),
             native_queued: 0,
             close_requested: false,
@@ -190,6 +194,20 @@ impl Machine {
     pub fn timer(&mut self, timer: Timer) -> Vec<Action> {
         if !self.ended {
             self.on_timer(timer);
+        }
+        self.take()
+    }
+
+    /// The native control channel is unusable (a reply or auxiliary write failed, or stdin was
+    /// closed outside an owned operation). The execution is not available for input any more:
+    /// enter the ordinary bounded close path immediately instead of reporting a usable idle.
+    ///
+    /// Delivery uncertainty of any outstanding request is preserved; the answer paths treat
+    /// it exactly like a failed prompt write.
+    pub fn control_lost(&mut self) -> Vec<Action> {
+        if !self.ended && !self.closing {
+            self.start_closing();
+            self.advance();
         }
         self.take()
     }

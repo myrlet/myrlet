@@ -77,6 +77,23 @@ impl Machine {
         );
     }
 
+    /// Whether the execution is genuinely settled and available for a new turn: no active
+    /// turn, no natively queued or Worker-held message, and no in-flight operation that may
+    /// still add work. A merely inactive turn is not enough; `advance` is the single place
+    /// that drains that state first.
+    pub(super) fn is_usable_idle(&self) -> bool {
+        if !self.started || self.closing || self.close_requested || self.ended || self.turn_active {
+            return false;
+        }
+        if !self.held.is_empty() || self.native_queued > 0 {
+            return false;
+        }
+        !self
+            .inflight
+            .values()
+            .any(|flight| !flight.timed_out && flight.purpose.may_add_work())
+    }
+
     /// Start the next native turn from a settled manual idle with an appended message.
     ///
     /// The same process, native Session and execution are reused: the codec frames this as an

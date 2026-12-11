@@ -180,9 +180,17 @@ impl Driver {
 
     pub(super) async fn on_record(&mut self, record: &[u8]) {
         let decoded = self.codec.decode(record);
+        let mut reply_lost = false;
         for reply in decoded.replies {
-            // Best effort: a broken pipe also surfaces as the execution ending.
-            let _ = self.write(&reply).await;
+            // A broken pipe also surfaces as the execution ending; a failed reply means the
+            // native control channel is gone, so the execution is no longer usable.
+            if !self.write(&reply).await {
+                reply_lost = self.stdin.is_none();
+            }
+        }
+        if reply_lost {
+            let actions = self.machine.control_lost();
+            self.perform(actions).await;
         }
         for event in decoded.events {
             let actions = self.machine.native(event);

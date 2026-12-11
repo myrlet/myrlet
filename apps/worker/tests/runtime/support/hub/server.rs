@@ -156,6 +156,8 @@ pub(super) struct HubState {
     /// Declared size and acknowledged prefix per stub Artifact.
     pub(super) deliverable_artifacts:
         Arc<std::sync::Mutex<std::collections::HashMap<String, (u64, u64)>>>,
+    /// Tear the current Worker socket down without stopping the stub Hub.
+    pub(super) disconnect: tokio::sync::broadcast::Sender<()>,
 }
 
 /// A running stub Hub with channels for observing and driving one Worker.
@@ -173,6 +175,8 @@ pub struct StubHub {
     archive_attempts: Arc<AtomicUsize>,
     /// Hub-authoritative archive stamps returned to the Worker's Task read.
     archived_at_ms: Arc<std::sync::Mutex<std::collections::HashMap<String, i64>>>,
+    /// Tear down the current Worker socket without stopping the stub Hub.
+    disconnect: tokio::sync::broadcast::Sender<()>,
     /// Keep at most a small number of stub-Hub scenarios alive at once. The suite spawns many
     /// real Worker runtimes and processes; without a cap, a highly parallel test runner starves
     /// them and unrelated report/claim waits time out.
@@ -180,6 +184,12 @@ pub struct StubHub {
 }
 
 impl StubHub {
+    /// Drop the Worker's current WSS connection while the stub Hub keeps serving, so the
+    /// Worker reconnects as it would after a temporary Hub or network disconnect.
+    pub fn disconnect_worker(&self) {
+        let _ = self.disconnect.send(());
+    }
+
     /// The Worker's WSS upgrade presented the expected bearer credential.
     pub async fn expect_authorized(&mut self) {
         let authorized = tokio::time::timeout(Duration::from_secs(5), self.authorized.recv())
@@ -388,6 +398,7 @@ pub(super) async fn launch(options: Options) -> StubHub {
         .acquire_owned()
         .await
         .expect("stub-Hub test slot");
+    let (disconnect_tx, _) = tokio::sync::broadcast::channel(4);
     let (reports_tx, reports) = mpsc::unbounded_channel();
     let (frames_tx, frames) = mpsc::unbounded_channel();
     let (cancel_tx, cancel_sent) = mpsc::unbounded_channel();
@@ -436,6 +447,7 @@ pub(super) async fn launch(options: Options) -> StubHub {
         archives: Arc::default(),
         initial_archive: options.initial_archive.map(Arc::new),
         archive_fails: Arc::clone(&archive_fails),
+        disconnect: disconnect_tx.clone(),
         archive_attempts: Arc::clone(&archive_attempts),
         archived_at_ms: Arc::clone(&archived_at_ms),
         deliverable_mode: options.deliverable_mode,
@@ -498,6 +510,7 @@ pub(super) async fn launch(options: Options) -> StubHub {
         archive_fails,
         archive_attempts,
         archived_at_ms,
+        disconnect: disconnect_tx,
         _serial: serial,
     }
 }

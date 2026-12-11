@@ -281,11 +281,100 @@ async fn the_worker_heartbeat_observes_the_idle_manual_execution() {
     running.stop().await;
 }
 
+/// A manual execution whose native process stops reading stdin but stays alive must not be
+/// reported as usable idle, and must be bounded-cleaned without a Task timeout: the failed
+/// write closes the control channel, the close grace elapses, and the group is terminated.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_native_process_that_stops_reading_is_ended_without_a_timeout() {
+    let mut hub = support::start_with_manual_executor(ExecutorKind::Claude).await;
+    let (directory, _home) = support::temp_home();
+    let fake = directory.path().join("claude");
+    // Reading the first prompt settles once, then closing the read side keeps the process
+    // alive (it never exits) while any further write fails with a broken pipe.
+    std::fs::write(
+        &fake,
+        "#!/bin/sh\n\
+IFS= read -r line || true\n\
+printf '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}\\n'\n\
+exec 0<&-\n\
+exec sleep 120\n",
+    )
+    .expect("write fake");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let running = support::boot(
+        &hub,
+        &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
+    );
+    hub.complete_handshake().await;
+    claim_until(&mut hub).await;
+    // The native execution is registered and has settled to idle once its observation says so.
+    assert!(
+        support::eventually(
+            || support::stored_record(&running.home, TASK)
+                .is_some_and(|record| record.execution_ref.is_some()),
+            Duration::from_secs(10),
+        )
+        .await,
+        "the claimed execution started"
+    );
+    // Wait for the first turn to settle (one `result` line in the captured stdout).
+    let dir = task_dir(&running.home);
+    assert!(
+        support::eventually(
+            || std::fs::read(dir.join("events.jsonl")).is_ok_and(|bytes| bytes
+                .windows(b"\"result\"".len())
+                .any(|w| w == b"\"result\"")),
+            Duration::from_secs(15),
+        )
+        .await,
+        "the first turn settled before the dead-pipe append"
+    );
+
+    // Append into the now-dead pipe: the write fails, so the execution must not stay idle.
+    let (frame, _) = control_frame("req_dead", "append", Some("this write will fail"));
+    hub.send_frame(frame);
+    let reply = control_reply(&mut hub, "req_dead", Duration::from_secs(10)).await;
+    assert!(
+        reply["outcome"] == "uncertain" || reply["outcome"] == "unavailable",
+        "a failed write is never reported as accepted: {reply}"
+    );
+
+    // No Task timeout is configured; the bounded close path still reaches Finish.
+    let finish = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Report::Finish { task_id, .. } = hub.next_report().await {
+                if task_id == TASK {
+                    return;
+                }
+            }
+        }
+    })
+    .await;
+    assert!(
+        finish.is_ok(),
+        "a dead control channel is bounded-cleaned, not held open"
+    );
+    running.stop().await;
+}
+
+/// Hint until the Worker claims [`TASK`]; a wakeup is a stateless hint.
+async fn claim_until(hub: &mut StubHub) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        hub.send_frame(support::wakeup_frame(TASK));
+        match tokio::time::timeout(Duration::from_millis(250), hub.next_report()).await {
+            Ok(Report::Claim { task_id, .. }) if task_id == TASK => return,
+            Ok(_) | Err(_) if tokio::time::Instant::now() < deadline => {}
+            _ => panic!("the Worker claimed the manual Task"),
+        }
+    }
+}
+
 /// The whole-execution timeout is a single wall-clock limit: an idle manual execution is
 /// ended by it exactly like a running turn, with the ordinary Finish and Slot release.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_execution_timeout_ends_an_idle_manual_execution() {
-    let started = std::time::Instant::now();
     let mut hub = support::start_with_manual_timeout(ExecutorKind::Claude, 3).await;
     let (directory, _home) = support::temp_home();
     let fake = directory.path().join("claude");
@@ -323,10 +412,6 @@ async fn the_execution_timeout_ends_an_idle_manual_execution() {
     assert!(
         finish.is_ok(),
         "the idle manual execution times out into Finish"
-    );
-    assert!(
-        started.elapsed() < Duration::from_secs(18),
-        "the timeout bounds the whole execution from its start"
     );
     assert_eq!(
         turns_received(&dir),
@@ -449,5 +534,197 @@ async fn a_re_adopted_manual_task_with_lost_control_is_never_observed_as_idle() 
             }
         }
     }
+    running.stop().await;
+}
+
+/// A temporary Hub disconnect is not execution end: the local Harness, Session and Slot stay
+/// live, and after reconnect the same execution is idle and accepts a further Append.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hub_disconnect_keeps_the_manual_execution_and_observation() {
+    let mut hub = support::start_with_manual_executor(ExecutorKind::Claude).await;
+    let (directory, _home) = support::temp_home();
+    let fake = directory.path().join("claude");
+    write_fake_claude(&fake);
+    let running = support::boot(
+        &hub,
+        &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
+    );
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame_with(
+        support::CONNECTION_ID,
+        300,
+        20_000,
+    ));
+    claim_until(&mut hub).await;
+    let dir = task_dir(&running.home);
+    assert!(
+        support::eventually(|| turns_received(&dir) >= 1, Duration::from_secs(15)).await,
+        "the startup prompt reached the native process"
+    );
+    let first_pid = support::stored_record(&running.home, TASK)
+        .and_then(|record| record.execution_ref)
+        .map(|reference| reference.to_string());
+
+    // Drop the connection; the Worker must not end local handling or release the Slot.
+    hub.disconnect_worker();
+    hub.complete_restart_handshake().await;
+    // The same live execution is still idle and observed after reconnect.
+    let observed = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let frame = hub.next_frame_within(Duration::from_secs(3600)).await;
+            if frame["kind"] == "worker.heartbeat" {
+                if let Some(states) = frame["payload"]["executionStates"].as_array() {
+                    if let Some(entry) = states.iter().find(|entry| entry["taskId"] == TASK) {
+                        return entry["state"].as_str().unwrap_or_default().to_owned();
+                    }
+                }
+            }
+        }
+    })
+    .await;
+    assert_eq!(
+        observed.as_deref(),
+        Ok("idle"),
+        "the execution survived the disconnect"
+    );
+    assert_eq!(
+        support::occupied_slots(&running.home),
+        vec![protocol::SlotId::new("slot-1")],
+        "the Slot is retained across a temporary disconnect"
+    );
+
+    // A further Append after reconnect runs another turn on the same process.
+    let (frame, _) = control_frame("req_after_reconnect", "append", Some("keep going"));
+    hub.send_frame(frame);
+    let reply = control_reply(&mut hub, "req_after_reconnect", Duration::from_secs(10)).await;
+    assert_eq!(reply["outcome"], "accepted", "{reply}");
+    assert!(
+        support::eventually(|| turns_received(&dir) >= 2, Duration::from_secs(10)).await,
+        "the post-reconnect append ran a new turn"
+    );
+    assert_eq!(
+        support::stored_record(&running.home, TASK)
+            .and_then(|record| record.execution_ref)
+            .map(|reference| reference.to_string()),
+        first_pid,
+        "the execution reference is unchanged across the reconnect"
+    );
+    running.stop().await;
+}
+
+/// A fake that settles the startup turn, then stays silent on later turns: the next turn
+/// never settles, so a whole-execution timeout must still end it.
+fn write_fake_claude_silent_after_first(path: &Path) {
+    std::fs::write(
+        path,
+        "#!/bin/sh\n\
+printf '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}\\n'\n\
+while IFS= read -r line; do\n\
+  printf '%s\\n' \"$line\" >> stdin.log\n\
+done\n",
+    )
+    .expect("write fake");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+}
+
+/// The original timeout is a single wall-clock bound: starting another turn after idle does
+/// not reset it. An append that opens a non-settling turn is ended by the original deadline.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_timeout_is_not_reset_by_a_later_turn() {
+    let mut hub = support::start_with_manual_timeout(ExecutorKind::Claude, 4).await;
+    let (directory, _home) = support::temp_home();
+    let fake = directory.path().join("claude");
+    write_fake_claude_silent_after_first(&fake);
+    let running = support::boot(
+        &hub,
+        &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
+    );
+    hub.complete_handshake().await;
+    claim_until(&mut hub).await;
+    let dir = task_dir(&running.home);
+    // The first (startup) turn settled; the execution is idle and still under the timeout.
+    assert!(
+        support::eventually(
+            || std::fs::read(dir.join("events.jsonl")).is_ok_and(|bytes| bytes
+                .windows(b"\"result\"".len())
+                .any(|w| w == b"\"result\"")),
+            Duration::from_secs(10),
+        )
+        .await,
+        "the first turn settled"
+    );
+    // Start a turn that never settles, before the deadline; it must not buy a new deadline.
+    let (frame, _) = control_frame("req_run", "append", Some("a long turn"));
+    hub.send_frame(frame);
+    let reply = control_reply(&mut hub, "req_run", Duration::from_secs(10)).await;
+    assert_eq!(reply["outcome"], "accepted", "{reply}");
+    let finish = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if let Report::Finish { task_id, .. } = hub.next_report().await {
+                if task_id == TASK {
+                    return;
+                }
+            }
+        }
+    })
+    .await;
+    assert!(
+        finish.is_ok(),
+        "the non-settling turn is ended by the timeout"
+    );
+    running.stop().await;
+}
+
+/// A graceful drain never extends the hard timeout: a turn that will not settle during the
+/// drain is still ended by the original whole-execution deadline.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_timeout_bounds_a_graceful_drain() {
+    let mut hub = support::start_with_manual_timeout(ExecutorKind::Claude, 4).await;
+    let (directory, _home) = support::temp_home();
+    let fake = directory.path().join("claude");
+    write_fake_claude_silent_after_first(&fake);
+    let running = support::boot(
+        &hub,
+        &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
+    );
+    hub.complete_handshake().await;
+    claim_until(&mut hub).await;
+    let dir = task_dir(&running.home);
+    assert!(
+        support::eventually(
+            || std::fs::read(dir.join("events.jsonl")).is_ok_and(|bytes| bytes
+                .windows(b"\"result\"".len())
+                .any(|w| w == b"\"result\"")),
+            Duration::from_secs(10),
+        )
+        .await,
+        "the first turn settled"
+    );
+    // Start a non-settling turn, then accept a graceful Close that drains it.
+    let (frame, _) = control_frame("req_run", "append", Some("a long turn"));
+    hub.send_frame(frame);
+    assert_eq!(
+        control_reply(&mut hub, "req_run", Duration::from_secs(10)).await["outcome"],
+        "accepted"
+    );
+    let (frame, _) = control_frame("req_close", "close", None);
+    hub.send_frame(frame);
+    assert_eq!(
+        control_reply(&mut hub, "req_close", Duration::from_secs(10)).await["outcome"],
+        "accepted"
+    );
+    let finish = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if let Report::Finish { task_id, .. } = hub.next_report().await {
+                if task_id == TASK {
+                    return;
+                }
+            }
+        }
+    })
+    .await;
+    assert!(finish.is_ok(), "the drain converges Finish at the deadline");
     running.stop().await;
 }

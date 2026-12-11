@@ -191,8 +191,9 @@ async fn wait_idle(adapter: &HarnessCliAdapter, what: &str) {
     }
 }
 
-/// Manual completion on a real Harness: settle, idle, delayed Appends run in the same native
-/// process, and only Close ends the execution.
+/// Manual completion on a real Harness: settle, idle, delayed Appends run further turns in
+/// the same native Session and process, and only Close ends the execution.
+#[allow(clippy::too_many_lines)]
 async fn manual_idle(kind: HarnessKind) {
     let temp = tempfile::tempdir().unwrap();
     let task_id = TaskId::new("32YQH2PWA21JHMMV");
@@ -209,6 +210,8 @@ async fn manual_idle(kind: HarnessKind) {
     let adapter = HarnessCliAdapter::new(kind, None);
     let (on_exit, mut exited) = mpsc::channel::<HandlingEnded>(4);
     let started = Instant::now();
+    // A fixed token lets a later turn prove it read the earlier native conversation.
+    let token = "PINEAPPLE42";
     let execution_ref = adapter
         .submit(
             SubmitRequest {
@@ -216,7 +219,9 @@ async fn manual_idle(kind: HarnessKind) {
                 task,
                 task_dir: task_dir.clone(),
                 executor_kind: kind.executor_kind(),
-                startup_prompt: "Reply with one short sentence. Do not use any tools.".to_owned(),
+                startup_prompt: format!(
+                    "Remember the token {token}. Reply with one short sentence. Do not use any tools."
+                ),
                 hub_url: None,
                 hub_ca_file: None,
             },
@@ -227,29 +232,71 @@ async fn manual_idle(kind: HarnessKind) {
     eprintln!("[{kind:?}] manual submit in {:?}", started.elapsed());
 
     wait_idle(&adapter, "the first turn").await;
-    eprintln!("[{kind:?}] first turn idle at {:?}", started.elapsed());
-    for (index, instruction) in ["Now say the word SECOND.", "Now say the word THIRD."]
-        .iter()
-        .enumerate()
-    {
-        let reply = adapter
-            .control(
-                &execution_ref,
-                &manual_append(&format!("smoke-{index}"), instruction),
-            )
-            .await;
-        assert_eq!(
-            reply.outcome,
-            ControlOutcome::Accepted,
-            "{kind:?}: {reply:?}"
-        );
-        wait_idle(&adapter, &format!("turn {}", index + 2)).await;
-        eprintln!(
-            "[{kind:?}] turn {} idle at {:?}",
-            index + 2,
-            started.elapsed()
-        );
-    }
+    let session = native_session(&task_dir);
+    eprintln!(
+        "[{kind:?}] first turn idle at {:?}; native session {session:?}",
+        started.elapsed()
+    );
+
+    // Turn two reads the earlier conversation back: it must return the startup token.
+    let reply = adapter
+        .control(
+            &execution_ref,
+            &manual_append("smoke-recall", "Reply with only the token I gave you."),
+        )
+        .await;
+    assert_eq!(
+        reply.outcome,
+        ControlOutcome::Accepted,
+        "{kind:?}: {reply:?}"
+    );
+    wait_idle(&adapter, "turn two").await;
+    let events = std::fs::read_to_string(task_dir.join("events.jsonl")).unwrap_or_default();
+    assert!(
+        events.contains(token),
+        "{kind:?}: the second turn recalled the earlier native conversation"
+    );
+    eprintln!("[{kind:?}] turn 2 (recall) idle at {:?}", started.elapsed());
+
+    // A deliberate idle interval: no turn runs and no keepalive work appears.
+    let before = events.len();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(
+        std::fs::read_to_string(task_dir.join("events.jsonl"))
+            .map(|text| text.len())
+            .unwrap_or(before),
+        before,
+        "{kind:?}: an idle interval starts no new native work"
+    );
+
+    // Turn three on the same native Session and process.
+    let reply = adapter
+        .control(
+            &execution_ref,
+            &manual_append("smoke-third", "Now say the word THIRD."),
+        )
+        .await;
+    assert_eq!(
+        reply.outcome,
+        ControlOutcome::Accepted,
+        "{kind:?}: {reply:?}"
+    );
+    wait_idle(&adapter, "turn three").await;
+    eprintln!("[{kind:?}] turn 3 idle at {:?}", started.elapsed());
+
+    // Exactly one bootstrap: the startup prompt appears once and the later turns are the
+    // only other prompts, all on the same native Session observed earlier.
+    assert_eq!(
+        native_session(&task_dir),
+        session,
+        "{kind:?}: the native Session identity is unchanged across all turns"
+    );
+    assert_eq!(
+        executions_settled(&task_dir, kind),
+        3,
+        "{kind:?}: three distinct native turns settled in one Session"
+    );
+
     // The native process is still the submitted one until Close.
     let closed = adapter.control(&execution_ref, &close(&task_id)).await;
     assert_eq!(
@@ -269,6 +316,36 @@ async fn manual_idle(kind: HarnessKind) {
         events.len(),
         events.lines().count()
     );
+}
+
+/// The native Session ID the Activity parser observed from the captured stdout, once known.
+///
+/// The parser is Harness-specific; probe each kind and take the first that names a Session.
+fn native_session(task_dir: &Path) -> Option<String> {
+    for kind in [
+        execution::HarnessKind::Claude,
+        execution::HarnessKind::Codex,
+        execution::HarnessKind::Pi,
+    ] {
+        let mut tailer =
+            execution::ActivityTailer::new(kind, execution::ActivityCheckpoint::fresh());
+        tailer.poll(&task_dir.join("events.jsonl"));
+        if let Some(session) = tailer.facts().session_id.clone() {
+            return Some(session);
+        }
+    }
+    None
+}
+
+/// Count the native terminal records that settled a turn for `kind`.
+fn executions_settled(task_dir: &Path, kind: HarnessKind) -> usize {
+    let events = std::fs::read_to_string(task_dir.join("events.jsonl")).unwrap_or_default();
+    let marker = match kind {
+        HarnessKind::Pi => "\"agent_settled\"",
+        HarnessKind::Claude => "\"type\":\"result\"",
+        HarnessKind::Codex => "\"turn/completed\"",
+    };
+    events.matches(marker).count()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

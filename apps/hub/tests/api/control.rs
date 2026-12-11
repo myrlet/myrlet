@@ -559,3 +559,73 @@ async fn a_close_reply_on_a_superseded_connection_does_not_acknowledge() {
         0
     );
 }
+
+/// A heartbeat from a superseded connection is fenced out: it neither refreshes the lease nor
+/// replaces the current connection's execution-state sample, even though both fenced writes
+/// race the replacement.
+#[tokio::test]
+async fn a_superseded_connection_cannot_publish_an_execution_sample() {
+    let hub = start().await;
+    let (worker_id, credential, mut old_socket, task_id) = claimed_policy(&hub, "manual").await;
+    let worker = WorkerId::new(&worker_id);
+
+    // The current connection reports `running`.
+    let old_connection = hub
+        .state()
+        .current_connection(&worker)
+        .expect("a live connection");
+    send_json(
+        &mut old_socket,
+        json!({
+            "v": WORKER_PROTOCOL_VERSION, "kind": "worker.heartbeat",
+            "messageId": "msg_first", "workerId": worker_id, "sentAtMs": 1,
+            "payload": { "executionStates": [{ "taskId": task_id, "state": "running" }] },
+        }),
+    )
+    .await;
+    assert_eq!(
+        hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["executionState"],
+        "running"
+    );
+
+    // A newer connection supersedes it and reports `idle`.
+    let (mut new_socket, new_connection) = hub.connect(&worker_id, &credential).await;
+    send_json(
+        &mut new_socket,
+        json!({
+            "v": WORKER_PROTOCOL_VERSION, "kind": "worker.heartbeat",
+            "messageId": "msg_second", "workerId": worker_id, "sentAtMs": 1,
+            "payload": { "executionStates": [{ "taskId": task_id, "state": "idle" }] },
+        }),
+    )
+    .await;
+    assert_eq!(
+        hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["executionState"],
+        "idle"
+    );
+
+    // The stale connection's late heartbeat cannot overwrite the replacement's sample.
+    send_json(
+        &mut old_socket,
+        json!({
+            "v": WORKER_PROTOCOL_VERSION, "kind": "worker.heartbeat",
+            "messageId": "msg_third", "workerId": worker_id, "sentAtMs": 1,
+            "payload": { "executionStates": [{ "taskId": task_id, "state": "closing" }] },
+        }),
+    )
+    .await;
+    assert_eq!(
+        hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["executionState"],
+        "idle",
+        "a superseded connection's sample is never written"
+    );
+    assert!(hub
+        .state()
+        .execution_state(&worker, &old_connection, &TaskId::new(&task_id))
+        .is_none());
+    assert_eq!(
+        hub.state()
+            .execution_state(&worker, &new_connection, &TaskId::new(&task_id)),
+        Some(protocol::ExecutionState::Idle)
+    );
+}

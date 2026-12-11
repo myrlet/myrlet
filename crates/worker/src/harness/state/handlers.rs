@@ -34,6 +34,10 @@ impl Machine {
             return;
         }
         self.inflight.remove(&op);
+        // A failed or timed-out write closed the control pipe (see `Driver::write`), so the
+        // native channel is lost: nothing more can be delivered or observed over it. This is
+        // control loss, not a definitive native rejection on an intact pipe, so the execution
+        // must enter the existing safe termination path rather than linger as usable idle.
         match purpose {
             Purpose::Steer { call } if result == Written::NoActiveTurn => {
                 self.reply(
@@ -52,9 +56,8 @@ impl Machine {
                 );
             }
             Purpose::IdleAppend { call } => {
-                // The prompt never reached the Harness, so no turn started. Roll the turn
-                // bookkeeping back and leave the usable execution available for the next
-                // Append; nothing was applied.
+                // The prompt never reached the Harness, so no turn started. Preserve the
+                // uncertain delivery, roll the turn bookkeeping back, and end the execution.
                 self.turn_active = false;
                 self.turn_ready = false;
                 self.reply(
@@ -65,6 +68,11 @@ impl Machine {
                 );
             }
             _ => {}
+        }
+        // Only a failed write means the pipe is gone; `NoActiveTurn` is a codec refusal with
+        // the channel intact, so it must not force closing.
+        if result == Written::Failed {
+            self.start_closing();
         }
         self.advance();
     }
@@ -85,10 +93,14 @@ impl Machine {
             // A prompt from settled manual idle is a new turn, not a settlement. A native
             // acceptance proves the turn started; a rejection that started no turn is not
             // a completed turn and must not manufacture one, but the still-usable execution
-            // remains available for the next Append.
+            // remains available for the next Append. Pi's `handled` disposition means the
+            // Harness processed the command without starting a run (a slash or extension
+            // command), so that prompt's turn never became active and must not leave the
+            // machine stuck as `running`.
             Purpose::IdleAppend { call } if !timed_out => match result {
-                Ok(reply) if !reply.handled => {
-                    // The Harness acknowledged but started nothing (Pi `disposition: handled`).
+                Ok(reply) if reply.handled => {
+                    self.turn_active = false;
+                    self.turn_ready = false;
                     self.reply(
                         call,
                         ControlOutcome::Accepted,
@@ -118,16 +130,12 @@ impl Machine {
                     self.advance();
                 }
             },
-            Purpose::IdleAppend { call } => {
-                // Timed out waiting for acceptance: the turn may or may not have started.
-                self.turn_active = false;
-                self.turn_ready = false;
-                self.reply(
-                    call,
-                    ControlOutcome::Uncertain,
-                    None,
-                    Some(ControlReason::NativeDeliveryUnknown),
-                );
+            Purpose::IdleAppend { .. } => {
+                // Timed out waiting for acceptance: the request was already answered
+                // `uncertain`, so a late response only reconciles its own prompt. It never
+                // erases later native turn evidence or a turn that has already started, and
+                // the message is never replayed. Native `TurnStarted`/`Settled` records are
+                // the authoritative evidence for the turn itself.
             }
             Purpose::Steer { call } if !timed_out => match result {
                 Ok(_) => self.reply(
@@ -171,6 +179,7 @@ impl Machine {
     pub(super) fn on_turn_started(&mut self) {
         self.turn_active = true;
         self.turn_ready = true;
+        self.turn_starts += 1;
     }
 
     pub(super) fn on_settled(&mut self) {
@@ -211,6 +220,7 @@ impl Machine {
         if flight.timed_out {
             return;
         }
+        let starts_at_timeout = self.turn_starts;
         flight.timed_out = true;
         match flight.purpose.clone() {
             Purpose::Steer { call } | Purpose::FollowUp { call, .. } => {
@@ -222,6 +232,13 @@ impl Machine {
                 );
             }
             Purpose::IdleAppend { call } => {
+                // Release the optimistic turn only when no native turn-start record has been
+                // observed; otherwise the turn is genuinely running and must settle normally.
+                // A latched Close still drains that running turn.
+                if self.turn_starts == starts_at_timeout && !self.close_requested {
+                    self.turn_active = false;
+                    self.turn_ready = false;
+                }
                 self.reply(
                     call,
                     ControlOutcome::Uncertain,
