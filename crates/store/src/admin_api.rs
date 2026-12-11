@@ -67,15 +67,7 @@ impl crate::HubStore {
         self.db
             .call(move |conn| {
                 let tx = conn.transaction()?;
-                let target = if approve { "approved" } else { "denied" };
-                let changed = tx.execute(
-                    "UPDATE admin_device_requests SET status = ?1 \
-                     WHERE request_id = ?2 AND status = 'pending' AND expires_at_ms > ?3",
-                    rusqlite::params![target, request_id, now_ms],
-                )?;
-                if changed == 0 {
-                    return Err(StoreError::NotFound);
-                }
+                admin::decide_device_request(&tx, &request_id, approve, now_ms)?;
                 tx.commit()?;
                 Ok(())
             })
