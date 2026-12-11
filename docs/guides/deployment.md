@@ -86,7 +86,7 @@ Then redeem the code. Pairing prints the new Worker ID; keep it for approval.
 export MYRLET_HOME=/var/lib/myrlet
 export MYRLET_HUB_URL='https://hub.example.invalid'
 read -rs -p 'Enrollment code: ' code; printf '\n'
-printf '%s\n' "$code" | worker pair --hub-url "$MYRLET_HUB_URL"
+printf '%s\n' "$code" | myrlet pair --hub-url "$MYRLET_HUB_URL"
 unset code
 ```
 
@@ -94,7 +94,7 @@ After pairing, validate and start the Worker as the Worker service account:
 
 ```bash
 chmod 600 "$MYRLET_HOME/worker/worker.yaml"
-worker check-config
+myrlet check config
 worker
 ```
 
@@ -201,6 +201,7 @@ Replace the URL with the reachable HTTPS address of the Hub. Add `hubCaFile` to 
 read -rs -p 'Enrollment code: ' code
 printf '\n'
 printf '%s\n' "$code" | docker run --rm -i \
+  --entrypoint /usr/local/bin/myrlet \
   -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge pair
 unset code
 ```
@@ -208,7 +209,8 @@ unset code
 Pairing writes `worker/credentials.json` alongside `worker.yaml`. Reuse the mount on every start to preserve the Worker identity and Task records. For an already paired Worker, skip pairing:
 
 ```bash
-docker run --rm -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge check-config
+docker run --rm --entrypoint /usr/local/bin/myrlet \
+  -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge check config
 docker run -d --name myrlet-worker --restart unless-stopped \
   -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge
 ```

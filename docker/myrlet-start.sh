@@ -312,10 +312,10 @@ if [ ! -f "$worker_credentials" ]; then
   if [ -z "$code" ]; then
     die "could not extract an enrollmentCode from the Hub response: ${enroll_json}"
   fi
-  # `worker pair` writes the Hub-assigned identity to credentials.json.
+  # `myrlet pair` writes the Hub-assigned identity to credentials.json.
   refuse_symlinked_dir "$worker_dir"
 as_service install -d -m 0700 "$worker_dir"
-  if ! pair_out="$(printf '%s\n' "$code" | as_service "$WORKER_BIN" pair --hub-url "$local_hub_url" 2>&1)"; then
+  if ! pair_out="$(printf '%s\n' "$code" | as_service "$CLI_BIN" pair --hub-url "$local_hub_url" 2>&1)"; then
     die "pairing the local worker failed: ${pair_out}"
   fi
   log "$pair_out"
@@ -337,7 +337,7 @@ fi
 log "local worker identity ${local_worker_id}"
 
 # --- Default Worker configuration (first boot only) -------------------------
-# Field names mirror `apps/worker/src/config.rs` (`hub`, `slots`, `capabilities`,
+# Field names mirror `crates/worker/src/config.rs` (`hub`, `slots`, `capabilities`,
 # `executors`, `kind`, `path`, `args`). `worker.yaml` must stay owner-only
 # (`0600`), hence the explicit `umask 077` around the write.
 if [ ! -f "$worker_config" ]; then
@@ -386,7 +386,7 @@ fi
 # Fail fast on a user-mounted, invalid `worker.yaml` instead of crash-looping
 # the daemon after the Hub is already up.
 log "validating worker configuration"
-as_service "$WORKER_BIN" check-config
+as_service "$CLI_BIN" check config
 
 # --- Worker -----------------------------------------------------------------
 log "starting worker"

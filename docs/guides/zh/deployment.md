@@ -86,7 +86,7 @@ myrlet --json enroll
 export MYRLET_HOME=/var/lib/myrlet
 export MYRLET_HUB_URL='https://hub.example.invalid'
 read -rs -p 'Enrollment code: ' code; printf '\n'
-printf '%s\n' "$code" | worker pair --hub-url "$MYRLET_HUB_URL"
+printf '%s\n' "$code" | myrlet pair --hub-url "$MYRLET_HUB_URL"
 unset code
 ```
 
@@ -94,7 +94,7 @@ unset code
 
 ```bash
 chmod 600 "$MYRLET_HOME/worker/worker.yaml"
-worker check-config
+myrlet check config
 worker
 ```
 
@@ -201,6 +201,7 @@ YAML
 read -rs -p 'Enrollment code: ' code
 printf '\n'
 printf '%s\n' "$code" | docker run --rm -i \
+  --entrypoint /usr/local/bin/myrlet \
   -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge pair
 unset code
 ```
@@ -208,7 +209,8 @@ unset code
 配对会把 `worker/credentials.json` 写到 `worker.yaml` 旁边。每次启动都复用该挂载，以保留 Worker 身份和任务记录。对于已配对的 Worker，跳过配对：
 
 ```bash
-docker run --rm -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge check-config
+docker run --rm --entrypoint /usr/local/bin/myrlet \
+  -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge check config
 docker run -d --name myrlet-worker --restart unless-stopped \
   -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge
 ```

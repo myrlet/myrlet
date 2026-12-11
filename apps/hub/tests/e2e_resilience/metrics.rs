@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 
 use crate::fixtures::clear_trust_gates;
 use crate::harness::{
-    binaries, cli, enroll_and_pair, free_port, hub_url, poll, run_worker, shutdown, spawn_daemon,
+    binaries, cli, enroll_and_pair, free_port, hub_url, poll, run_cli_once, shutdown, spawn_daemon,
     start_hub_on_port, worker_json, ChildGuard, Cli, ADMIN_TOKEN, SHARED_BOUNDARY,
 };
 
@@ -83,7 +83,7 @@ async fn a_real_worker_samples_under_load_and_replays_across_restarts() {
         worker_yaml(&url).as_bytes(),
     )
     .expect("write worker.yaml");
-    run_worker(&worker_bin, &home, &["check-config"]);
+    run_cli_once(&cli_bin, &home, &["check", "config"]);
     let mut worker = spawn_daemon(&worker_bin, &[("MYRLET_HOME", home_env), SHARED_BOUNDARY]);
     poll("the worker to come online", Duration::from_secs(15), || {
         (worker_json(&admin)["online"] == json!(true)).then_some(())

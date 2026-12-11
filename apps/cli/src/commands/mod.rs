@@ -24,6 +24,7 @@ mod setup;
 mod spaces;
 mod tasks;
 mod watch;
+mod worker_setup;
 mod workers;
 
 use credential::{CredentialSource, SelectedCredential};
@@ -63,6 +64,13 @@ pub async fn execute<W: Write>(
     }
     match command {
         Command::Help(_) => Ok(()),
+        Command::CheckConfig => worker_setup::check_config(env, json, stdout),
+        Command::Pair { hub_url, worker_id } => {
+            worker_setup::pair(env, hub_url, worker_id, json, stdout).await
+        }
+        Command::ImportWorker { file, stdin } => {
+            worker_setup::import(env, file, stdin, json, stdout)
+        }
         Command::Local(command) => local::execute(env, command, json, stdout),
         Command::Auth(command) => match command {
             AuthCommand::Login | AuthCommand::Logout | AuthCommand::Whoami => {
@@ -141,6 +149,9 @@ async fn run_hub<W: Write>(
         Command::Create(CreateCommand::WebToken) => Err(CliError::Runtime(
             "local webtoken creation was not dispatched".into(),
         )),
+        Command::CheckConfig | Command::Pair { .. } | Command::ImportWorker { .. } => Err(
+            CliError::Runtime("Worker setup command was not dispatched".into()),
+        ),
         Command::Update(update @ UpdateCommand::Task { .. }) => {
             tasks::update(client, update, json, stdout).await
         }

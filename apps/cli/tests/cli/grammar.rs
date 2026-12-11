@@ -18,6 +18,9 @@ fn parsed(argv: &[&str]) -> Command {
 fn label(command: &Command) -> &'static str {
     match command {
         Command::Help(_) => "help",
+        Command::CheckConfig => "check config",
+        Command::Pair { .. } => "pair",
+        Command::ImportWorker { .. } => "import worker",
         Command::List(ListCommand::Tasks { .. }) => "list tasks",
         Command::List(ListCommand::Workers) => "list workers",
         Command::List(ListCommand::Spaces) => "list spaces",
@@ -158,6 +161,22 @@ fn every_command_parses_to_its_operation() {
         (&["submit", "--title", "T", "--prompt", "P"], "submit"),
         (&["submit", "--file", "def.json"], "submit"),
         (&["import", "--file", "bundle.json"], "import"),
+        (
+            &["import", "worker", "--file", "credentials.json"],
+            "import worker",
+        ),
+        (&["import", "worker", "--stdin"], "import worker"),
+        (&["check", "config"], "check config"),
+        (
+            &[
+                "pair",
+                "--hub-url",
+                "https://hub.test",
+                "--worker-id",
+                "0000000000000000",
+            ],
+            "pair",
+        ),
         (
             &[
                 "trigger",

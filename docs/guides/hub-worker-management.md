@@ -24,7 +24,7 @@ myrlet login
 myrlet --json enroll
 
 # On the Worker host
-printf '%s\n' "$code" | worker pair --hub-url "$MYRLET_HUB_URL"
+printf '%s\n' "$code" | myrlet pair --hub-url "$MYRLET_HUB_URL"
 
 # Approve the pending Worker
 myrlet --json list workers
@@ -60,7 +60,7 @@ Rotation invalidates the previous credential immediately and closes active WSS s
 
 ### Rotate a credential
 
-1. Stop the Worker service and confirm it is no longer running. `credential-import` fails closed while the Worker holds `worker/worker.lock`.
+1. Stop the Worker service and confirm it is no longer running. `myrlet import worker` fails closed while the Worker holds `worker/worker.lock`.
 2. On the Admin host, write the rotated credential to a private file. The `umask` keeps it owner-only:
    ```bash
    umask 077
@@ -69,10 +69,10 @@ Rotation invalidates the previous credential immediately and closes active WSS s
 3. Transfer that file to the Worker host over an authenticated private channel.
 4. Import it while the Worker is stopped:
    ```bash
-   worker credential-import --file /secure/worker-credentials.json
+   myrlet import worker --file /secure/worker-credentials.json
    rm /secure/worker-credentials.json
    ```
-   `credential-import --stdin` is also accepted. Never put the credential in command arguments, shell history, logs, Task data, or chat.
+   `myrlet import worker --stdin` is also accepted. Never put the credential in command arguments, shell history, logs, Task data, or chat.
 5. Restart the Worker and verify it reconnects:
    ```bash
    myrlet --json show worker:<worker-id>
@@ -153,4 +153,4 @@ The first committed claim snapshots the three Prompt texts together with the Tas
 
 ## Worker configuration
 
-Scheduling inventory (`slots`, `capabilities`, `executors`, and each Executor's advisory `models`) lives in `worker.yaml`, not in the Hub. Validate changes with `worker check-config`; a valid scheduling change reconnects the Worker and applies immediately. See [`worker.yaml`](../architecture/storage.md#workeryaml) and [Scheduling-change reload](../architecture/worker-protocol.md#scheduling-change-reload).
+Scheduling inventory (`slots`, `capabilities`, `executors`, and each Executor's advisory `models`) lives in `worker.yaml`, not in the Hub. Validate changes with `myrlet check config`; a valid scheduling change reconnects the Worker and applies immediately. See [`worker.yaml`](../architecture/storage.md#workeryaml) and [Scheduling-change reload](../architecture/worker-protocol.md#scheduling-change-reload).

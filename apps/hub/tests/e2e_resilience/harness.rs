@@ -134,17 +134,17 @@ impl Cli<'_> {
     }
 }
 
-/// Run a foreground `worker` subcommand, asserting a clean exit.
-pub(crate) fn run_worker(worker: &Path, home: &Path, args: &[&str]) {
-    let output = Command::new(worker)
+/// Run a foreground `myrlet` command, asserting a clean exit.
+pub(crate) fn run_cli_once(cli: &Path, home: &Path, args: &[&str]) {
+    let output = Command::new(cli)
         .args(args)
         .env("MYRLET_HOME", home)
         .stdout(Stdio::null())
         .output()
-        .expect("run worker");
+        .expect("run myrlet");
     assert!(
         output.status.success(),
-        "worker {args:?} failed: {}",
+        "myrlet {args:?} failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
 }
@@ -492,22 +492,22 @@ pub(crate) fn register_capability(cli: &Cli<'_>, name: &str) {
 }
 
 /// Enroll a fresh Worker and pair the real binary with its one-shot code.
-pub(crate) fn enroll_and_pair(cli: &Cli<'_>, worker: &Path, home: &Path, hub_url: &str) {
+pub(crate) fn enroll_and_pair(cli: &Cli<'_>, _worker: &Path, home: &Path, hub_url: &str) {
     let enrolled = cli.run(&["--json", "enroll"]);
     let code = enrolled["enrollmentCode"].as_str().expect("code");
-    let mut child = Command::new(worker)
+    let mut child = Command::new(cli.bin)
         .args(["pair", "--hub-url", hub_url])
         .env("MYRLET_HOME", home)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("run worker pair");
+        .expect("run myrlet pair");
     writeln!(child.stdin.take().expect("pair stdin"), "{code}").expect("write pairing code");
-    let output = child.wait_with_output().expect("wait for worker pair");
+    let output = child.wait_with_output().expect("wait for myrlet pair");
     assert!(
         output.status.success(),
-        "worker pair failed: {}",
+        "myrlet pair failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
 }

@@ -1,7 +1,6 @@
 //! One Worker integration-test binary. The modules group scenarios by topic, so each file
 //! reads on its own while sharing the stub Hub and home fixtures in `support`.
 
-mod credential_import;
 mod shutdown_drain;
 mod support;
 mod worker_activity_budget;

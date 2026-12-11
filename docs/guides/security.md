@@ -30,7 +30,7 @@ What the guard does and does not do:
 - It runs before the Worker connects and again in each WSS session before the connection is used, so a Hub created under the same root after startup still refuses the session with a fatal error rather than a retried connection.
 - `shared` records that the operator accepts this deployment. It creates no sandbox, changes no file ownership, and gives the Worker no additional isolation; the Harness can still reach whatever the Worker user can.
 - Setting `shared` on a standalone Worker with no Hub footprint changes nothing: it starts silently and prints no warning.
-- `worker pair`, `worker check-config`, and the `myrlet` CLI are unaffected, so setup and diagnostics keep working before the daemon starts.
+- `myrlet pair`, `myrlet check config`, and the rest of the `myrlet` CLI are unaffected, so setup and diagnostics keep working before the daemon starts.
 
 The all-in-one image (`ghcr.io/myrlet/myrlet`) always shares one data root, so its entrypoint refuses to start unless the service environment sets exactly `MYRLET_WORKER_EXECUTION_BOUNDARY=shared`. See [Deployment — Containers](deployment.md#containers). The rule is owned by [Authorization — Non-Invasive Harness Boundary](../architecture/authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox).
 

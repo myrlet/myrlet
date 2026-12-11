@@ -12,7 +12,10 @@ mod progress_watch;
 mod result_watch;
 mod task_store;
 
+pub mod config;
+pub mod credentials;
 pub mod native_session;
+pub mod tls;
 
 pub use activity::tail::{ActivityBatch, ActivityCheckpoint, ActivityTailer, PendingCorrelation};
 pub use activity::{
@@ -26,6 +29,8 @@ pub use adapter::{
     SubmitRequest, EXIT_CHANNEL_CAPACITY,
 };
 pub use archive::{chunk_at, compress_events, CompressedArchive};
+pub use config::{ConfigError, ExecutorConfig, WorkerConfig};
+pub use credentials::{CredentialsError, WorkerCredentials};
 pub use deliverable::{stage_artifact, StagedArtifact, StagingError};
 pub use harness::{launch_args, HarnessKind};
 pub use process_group::*;
@@ -35,3 +40,4 @@ pub use task_store::{
     CancelReport, FinishState, LocalTaskRecord, PendingArtifact, PendingLink, PendingProgress,
     PendingResult, StoreError, TaskStore,
 };
+pub use tls::{build_http_client, build_tls_config, hub_ws_url, warn_plaintext_hub, TlsError};

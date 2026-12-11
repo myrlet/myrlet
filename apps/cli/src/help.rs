@@ -32,7 +32,8 @@ RESOURCE MANAGEMENT
 
 TASK COORDINATION
   submit      Submit inline (--title/--prompt) or from a full TaskDefinition (--file)
-  import      Atomically submit up to 100 Tasks from a --file Bundle
+  import      Atomically submit up to 100 Tasks from a --file Bundle, or
+              import worker --file <path> / --stdin to store a Worker credential
   trigger     Manually release an existing draft Task under the same ID
   cancel      Cancel a non-terminal Task
   retry       Submit a new Task with the same definition and sourceTaskId
@@ -55,6 +56,10 @@ EXECUTION (no Hub credential; Worker control socket)
   unlink      Remove one Link
   done        Harness finished; request Result reconciliation (not Finish)
 
+WORKER SETUP (before the daemon runs)
+  check       Validate worker.yaml offline: check config
+  pair        Redeem an enrollment code from stdin and store the Worker credential
+
 ADMINISTRATION
   login       Device Authorization; store the Admin credential
   logout      Clear the local Admin credential (no server-side revoke)
@@ -74,6 +79,8 @@ EXAMPLES
   myrlet update prompt:space:myrlet --file prompts/spaces/myrlet.md
   myrlet context <task-id>
   myrlet attach <task-id> report.pdf
+  myrlet check config
+  printf '%s\\n' \"$code\" | myrlet pair --hub-url https://myrlet.example.com
   myrlet done <task-id>
 
 env: MYRLET_HUB_URL (default http://127.0.0.1:4140),
@@ -155,9 +162,29 @@ Credential: Owner or Admin.
 ";
 pub(crate) const IMPORT: &str = "\
 myrlet import --file <bundle> [--idempotency-key <key>]
+myrlet import worker --file <path>
+myrlet import worker --stdin
 
-Atomically submit up to 100 Tasks from a Bundle.
-Credential: Owner or Admin.
+Submit up to 100 Tasks from a Bundle atomically, or store a complete Worker credential document.
+Worker credential import takes exactly one source, validates the document, takes the Worker's
+Instance Lock, and writes worker/credentials.json atomically with owner-only permissions.
+Credential: Owner or Admin for a Bundle; none for import worker.
+";
+pub(crate) const CHECK: &str = "\
+myrlet check config
+
+Validate $MYRLET_HOME/worker/worker.yaml with the same schema and rules as Worker startup.
+The check is read-only and offline: it does not read credentials, take the Worker lock, resolve
+executor binaries or Session directories, or contact the Hub.
+Credential: none.
+";
+pub(crate) const PAIR: &str = "\
+myrlet pair [--hub-url <url>] [--worker-id <worker-id>]
+
+Pair this Worker with a one-time enrollment code read from stdin. When worker.yaml exists it
+supplies the default Hub URL and private-CA bundle; --hub-url supplies the Hub before the file
+exists. The Worker Instance Lock is held while pairing, so a running daemon refuses the write.
+Credential: none; the enrollment code is never accepted as a command argument or printed.
 ";
 pub(crate) const RETRY: &str = "\
 myrlet retry <task-id> [--idempotency-key <key>]

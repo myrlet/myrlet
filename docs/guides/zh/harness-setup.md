@@ -2,7 +2,7 @@
 
 **可选的操作指导，不属于 Worker Core 契约。**
 
-完成本清单后，Worker 能启动你选择的 Harness，`worker check-config` 通过，并且一次真实调用已经产生响应。Myrlet 不安装、配置、更新或认证 Harness；使用哪个可执行文件以及如何获取它，由你和你的 Agent 决定。
+完成本清单后，Worker 能启动你选择的 Harness，`myrlet check config` 通过，并且一次真实调用已经产生响应。Myrlet 不安装、配置、更新或认证 Harness；使用哪个可执行文件以及如何获取它，由你和你的 Agent 决定。
 
 适配器契约和启动行为由 [Harness 集成](../../architecture/harness-integration.md)定义；`worker.yaml` 字段结构由 [`worker.yaml`](../../architecture/storage.md#workeryaml)定义。
 
@@ -12,7 +12,7 @@
 2. 该可执行文件可通过 Worker 进程的 `PATH` 访问，或在 `worker.yaml` 中给出绝对 `path`。
 3. 该 Harness 可用的模型或服务配置。
 4. `worker.yaml` 中一个 `kind` 匹配的 `executors` 条目。
-5. 成功的 `worker check-config`。
+5. 成功的 `myrlet check config`。
 6. 从 Worker 环境发起一次真实调用，并返回 Harness 自己的输出。
 
 只配置你打算使用的 Harness 类型。Worker 可以暴露受支持 Executor 类型的任意非空子集。第一个配置的 Executor 是默认值。
@@ -32,7 +32,7 @@ executors:
     models: [gpt-5-codex]
 ```
 
-把占位 Hub URL 替换为 Worker 的真实 Hub。示例随后符合要求的 `worker.yaml` 结构，并且在具名可执行文件存在后即可运行 `worker check-config`。
+把占位 Hub URL 替换为 Worker 的真实 Hub。示例随后符合要求的 `worker.yaml` 结构，并且在具名可执行文件存在后即可运行 `myrlet check config`。
 
 每种 kind 最多出现一次。`process` kind 用于测试、演示和自定义桥接；它不捕获 Activity，也没有 session。
 
@@ -98,7 +98,7 @@ Harness 必须在运行 Worker 的同一操作系统账户以及同一容器或 
 完成后：
 1. 告诉我每个已配置 Harness 的可执行文件路径。
 2. 展示我应该添加到 worker.yaml 的确切 executor 条目。
-3. 运行 worker check-config。
+3. 运行 `myrlet check config`。
 4. 通过该 Harness 发起一次真实调用。
 5. 报告已验证的内容以及仍然不可用的部分。
 
@@ -109,7 +109,7 @@ Harness 必须在运行 Worker 的同一操作系统账户以及同一容器或 
 
 - Worker 运行时找到的命令就是预期的可执行文件。
 - `worker.yaml` 命名了受支持的 `kind`，并在需要时给出可执行文件的 `path`。
-- `worker check-config` 成功，且不暴露凭据。
+- `myrlet check config` 成功，且不暴露凭据。
 - 所选 Harness 能从 Worker 环境产生一次真实响应。
 - 重启 Worker 后，可执行文件和配置仍保留在预期持久化的位置。
 

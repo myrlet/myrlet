@@ -1,6 +1,5 @@
 //! Worker execution-boundary guard at the process boundary: a Worker whose `MYRLET_HOME` also
-//! holds Hub state refuses to start without the explicit `shared` opt-in, and the setup and
-//! diagnostic subcommands stay available
+//! holds Hub state refuses to start without the explicit `shared` opt-in
 //! (`authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox`).
 #![cfg(unix)]
 
@@ -300,41 +299,24 @@ fn an_unsupported_value_is_a_configuration_error() {
 }
 
 #[test]
-fn setup_and_diagnostic_commands_ignore_the_shared_data_root() {
+fn worker_binary_rejects_setup_subcommands() {
     let directory = tempfile::tempdir().expect("temp dir");
-    let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
-    write_startable_home(&home);
-    write_private_file_atomic(
-        &home.worker_config(),
-        config_for("http://127.0.0.1:1").as_bytes(),
-    )
-    .expect("worker.yaml");
-    seed_hub_marker(&home, MyrletHome::hub_database);
+    for command in ["check-config", "pair", "credential-import"] {
+        let output = run_worker(directory.path(), &[command], None);
+        assert!(!output.status.success(), "worker {command} must fail");
+        let message = combined(&output);
+        assert!(message.contains("unknown command"), "{command}: {message}");
+        assert!(
+            message.contains("usage: worker [run]"),
+            "{command}: {message}"
+        );
+    }
 
-    // `check-config` validates the file and never reaches the guard.
-    let checked = run_worker(directory.path(), &["check-config"], None);
-    assert!(
-        checked.status.success(),
-        "check-config must stay available: {}",
-        combined(&checked)
-    );
-
-    // `pair` keeps its own behavior: it advances to the pairing stage instead of refusing on
-    // the shared data root, and fails only for its own reason (no enrollment code).
-    let paired = run_worker(
-        directory.path(),
-        &["pair", "--hub-url", "http://127.0.0.1:1"],
-        None,
-    );
-    assert!(
-        !paired.status.success(),
-        "pair fails without an enrollment code"
-    );
-    let message = combined(&paired);
-    assert!(
-        !message.contains("Co-located Hub"),
-        "pair is unaffected by the execution-boundary guard: {message}"
-    );
+    let output = run_worker(directory.path(), &["run", "extra"], None);
+    assert!(!output.status.success(), "worker run extra must fail");
+    let message = combined(&output);
+    assert!(message.contains("run takes no options"), "{message}");
+    assert!(message.contains("usage: worker [run]"), "{message}");
 }
 
 /// A data root that gains a Hub footprint while the Worker is connecting must still refuse

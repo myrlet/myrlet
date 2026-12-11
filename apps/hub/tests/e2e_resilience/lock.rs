@@ -1,7 +1,7 @@
 //! Single-instance locks across real `hub`, `worker`, and `myrlet` processes.
 //!
 //! A second process on the same `MYRLET_HOME` must exit non-zero naming the holder PID,
-//! `worker pair` must refuse while a Worker runs, and the kernel must release the lock
+//! `myrlet pair` must refuse while a Worker runs, and the kernel must release the lock
 //! after the holder is `SIGKILL`-ed so a fresh process starts. Process helpers come from
 //! the shared harness; only lock-specific assertions live here.
 
@@ -10,19 +10,9 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::harness::{
-    binaries, cli, enroll_and_pair, free_port, hub_url, spawn_daemon, start_hub_on_port,
-    ADMIN_TOKEN, SHARED_BOUNDARY,
+    binaries, cli, enroll_and_pair, free_port, hub_url, run_cli_once, spawn_daemon,
+    start_hub_on_port, ADMIN_TOKEN, SHARED_BOUNDARY,
 };
-
-/// Run a command to completion with captured output.
-fn run(bin: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
-    let mut command = Command::new(bin);
-    command.args(args).stdin(Stdio::null());
-    for (key, value) in envs {
-        command.env(key, value);
-    }
-    command.output().expect("run the binary")
-}
 
 /// Run a command that must exit on its own within [`BOUND`], so a regression fails
 /// instead of hanging the suite on a daemon that acquired a lock it should have refused.
@@ -164,19 +154,14 @@ async fn a_second_worker_and_worker_pair_fail_closed_while_a_worker_runs() {
     assert_held_by(&second, holder, "a second worker");
 
     let paired = run_bounded(
-        &worker_bin,
+        &cli_bin,
         &["pair", "--hub-url", "http://127.0.0.1:1"],
         &[("MYRLET_HOME", home_env), SHARED_BOUNDARY],
     );
-    assert_held_by(&paired, holder, "worker pair");
+    assert_held_by(&paired, holder, "myrlet pair");
 
-    // `check-config` never locks: it validates the file while the Worker runs.
-    let checked = run(&worker_bin, &["check-config"], &[("MYRLET_HOME", home_env)]);
-    assert!(
-        checked.status.success(),
-        "check-config must not lock: {}",
-        String::from_utf8_lossy(&checked.stderr)
-    );
+    // `check config` never locks: it validates the file while the Worker runs.
+    run_cli_once(&cli_bin, &home, &["check", "config"]);
 
     wait_exit(&mut first.0);
     wait_exit(&mut hub.0);

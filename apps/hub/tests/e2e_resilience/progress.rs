@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 
 use crate::fixtures::{clear_trust_gates, create_task, show, show_status, summary_of};
 use crate::harness::{
-    binaries, cli, enroll_and_pair, online, poll, record, register_capability, run_worker,
+    binaries, cli, enroll_and_pair, online, poll, record, register_capability, run_cli_once,
     shutdown, spawn_daemon, start_hub, write_script, Cli, ADMIN_TOKEN, SHARED_BOUNDARY,
 };
 
@@ -190,7 +190,7 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
         progress_yaml(&hub_url, &script).as_bytes(),
     )
     .expect("write worker.yaml");
-    run_worker(&worker_bin, &home, &["check-config"]);
+    run_cli_once(&cli_bin, &home, &["check", "config"]);
     let cli_path = cli_bin.to_str().expect("cli path").to_owned();
     let mut worker_guard = spawn_daemon(
         &worker_bin,

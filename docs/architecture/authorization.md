@@ -115,7 +115,7 @@ There is exactly one shared Web login credential per Hub, shared by every browse
 
 - Every remote Admin request is authenticated against the current Hub credential state. Revoking a CLI credential or rotating/clearing the shared Web login credential rejects subsequent requests. The Hub emits a post-commit Admin credential-change event; every Admin SSE stream consumes it and revalidates its original credential before emitting another protected frame. A 60-second safety revalidation remains in place; if a stream misses or lags the invalidation signal, it is closed rather than continuing with uncertain authorization.
 - Local Root revoke-all removes all remote Admin CLI credentials, clears the shared Web login credential and every browser session, and invalidates pending Device Authorization requests. It does not affect Worker credentials or the Local Root operating-system boundary.
-- Worker enrollment remains separate from Admin Device Authorization: an Admin issues a one-time Worker enrollment code; `worker pair` reads it from standard input and receives a Worker credential. A newly paired Worker defaults to `permissionTier: worker` and, with the default trust policy, remains pending until explicitly approved.
+- Worker enrollment remains separate from Admin Device Authorization: an Admin issues a one-time Worker enrollment code; `myrlet pair` reads it from standard input and receives a Worker credential. A newly paired Worker defaults to `permissionTier: worker` and, with the default trust policy, remains pending until explicitly approved.
 - Worker approval and Owner promotion remain separate Admin actions. Only Admin can promote a Worker to `owner`; pairing never grants Owner.
 - The Worker does not inject Admin credentials, the shared Web login credential or its browser session, or Local Root authority into Harness environments. Harnesses act under their Worker's identity and use the Worker-local CLI/control socket; they never run Admin Device Authorization. This is a non-injection guarantee, not filesystem isolation: a Harness running under the same OS identity can read any file that identity can read, including `$MYRLET_HOME/credentials.json`. The shared-`MYRLET_HOME` deployment is an explicit operator opt-in, never an isolation boundary.
 
@@ -161,7 +161,7 @@ principals do not receive global Worker or Task runtime observability.
 ## Pairing and Worker Credentials
 
 - Pairing codes are one-time, short-lived, and issued only by an authenticated Admin.
-- The `worker pair` command reads the enrollment code from standard input, never from command arguments.
+- The `myrlet pair` command reads the enrollment code from standard input, never from command arguments.
 - Redeeming a valid code via `POST /v1/pair` immediately issues a Worker bearer credential bound to `(hubId, workerId)` and consumes the code. A newly paired Worker starts at `permissionTier: worker`.
 - `suggestedWorkerId` on an enrollment code is only a default identity, never a binding requirement: redemption may omit `workerId` to use it, or supply any canonical `workerId` to choose another identity. Re-pairing the same Worker ID after revocation is allowed and follows the re-pairing rules below; pairing an already-enrolled, unrevoked Worker is refused.
 - Only Admin may change the server-stored Worker permission tier to `worker` or `owner`; a Worker cannot elevate itself through pairing, inventory, or API payloads.

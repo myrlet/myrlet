@@ -2,7 +2,7 @@
 
 **Optional operational guidance, not part of the Worker Core contract.**
 
-By the end of this checklist, the Worker can launch the Harness you choose, `worker check-config` passes, and one real invocation has produced a response. Myrlet does not install, configure, update, or authenticate a Harness; you and your Agent decide which executable to use and how it is obtained.
+By the end of this checklist, the Worker can launch the Harness you choose, `myrlet check config` passes, and one real invocation has produced a response. Myrlet does not install, configure, update, or authenticate a Harness; you and your Agent decide which executable to use and how it is obtained.
 
 The adapter contract and launch behavior are owned by [Harness integration](../architecture/harness-integration.md); the `worker.yaml` field shape by [`worker.yaml`](../architecture/storage.md#workeryaml).
 
@@ -12,7 +12,7 @@ The adapter contract and launch behavior are owned by [Harness integration](../a
 2. The executable reachable through the Worker process's `PATH`, or an absolute `path` in `worker.yaml`.
 3. A usable model or service configuration for that Harness.
 4. An `executors` entry with the matching `kind` in `worker.yaml`.
-5. A successful `worker check-config`.
+5. A successful `myrlet check config`.
 6. One real invocation from the Worker environment that returns the Harness's own output.
 
 Only configure the Harness types you intend to use. A Worker can expose any nonempty subset of the supported Executor kinds. The first configured Executor is the default.
@@ -32,7 +32,7 @@ executors:
     models: [gpt-5-codex]
 ```
 
-Replace the placeholder Hub URL with the Worker's real Hub. The example then matches the required `worker.yaml` shape and is ready for `worker check-config` once the named executables exist.
+Replace the placeholder Hub URL with the Worker's real Hub. The example then matches the required `worker.yaml` shape and is ready for `myrlet check config` once the named executables exist.
 
 Each kind appears at most once. The `process` kind is for tests, demos, and custom bridges; it captures no Activity and has no session.
 
@@ -98,7 +98,7 @@ First inspect the Worker runtime, its PATH, and the current worker.yaml. Determi
 When finished:
 1. Tell me the executable path for each configured Harness.
 2. Show the exact executor entries I should add to worker.yaml.
-3. Run worker check-config.
+3. Run `myrlet check config`.
 4. Make one real invocation through the Harness.
 5. Report what was verified and anything that remains unavailable.
 
@@ -109,7 +109,7 @@ Do not modify Myrlet source code or treat a Harness installation as part of Work
 
 - The command found by the Worker runtime is the intended executable.
 - `worker.yaml` names the supported `kind` and, when needed, the executable `path`.
-- `worker check-config` succeeds without exposing credentials.
+- `myrlet check config` succeeds without exposing credentials.
 - The chosen Harness produces one real response from the Worker environment.
 - Restarting the Worker preserves the executable and configuration where they are expected to persist.
 

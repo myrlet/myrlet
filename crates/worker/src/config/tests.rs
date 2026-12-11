@@ -78,7 +78,7 @@ fn validate_rejects_blank_and_duplicate_models() {
     assert!(config.validate().is_err());
 }
 
-/// `worker check-config` loads the same `WorkerConfig::validate` path, so the derived
+/// `myrlet check config` loads the same `WorkerConfig::validate` path, so the derived
 /// inventory must refuse the same model-count and model-name bounds the Hub enforces.
 #[test]
 fn validate_applies_the_inventory_model_bounds() {

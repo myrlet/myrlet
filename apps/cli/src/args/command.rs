@@ -8,6 +8,18 @@ use super::TaskRoutingUpdate;
 pub enum Command {
     /// Help was requested; the payload names the command whose usage to print, if any.
     Help(Option<&'static str>),
+    /// Validate `$MYRLET_HOME/worker/worker.yaml` without credentials or network access.
+    CheckConfig,
+    /// Redeem an enrollment code from standard input and persist the Worker credential.
+    Pair {
+        hub_url: Option<String>,
+        worker_id: Option<String>,
+    },
+    /// Import a complete Worker credential document from a file or standard input.
+    ImportWorker {
+        file: Option<String>,
+        stdin: bool,
+    },
     List(ListCommand),
     Show(ShowCommand),
     Download(DownloadCommand),
@@ -45,6 +57,7 @@ impl Command {
             Self::Update(_) | Self::Delete(_) => true,
             Self::Tasks(_) => false,
             Self::Auth(command) => command.requires_admin(),
+            Self::CheckConfig | Self::Pair { .. } | Self::ImportWorker { .. } => false,
             Self::Local(_) | Self::Help(_) => false,
         }
     }

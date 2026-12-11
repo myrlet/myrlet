@@ -14,6 +14,8 @@ const COMMANDS: &[&str] = &[
     "delete",
     "submit",
     "import",
+    "check",
+    "pair",
     "trigger",
     "cancel",
     "retry",

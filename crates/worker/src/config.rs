@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use execution::{ExecutorAdapter, HarnessCliAdapter, HarnessKind, ProcessAdapter};
+use crate::{ExecutorAdapter, HarnessCliAdapter, HarnessKind, ProcessAdapter};
 use protocol::open_private_read;
 use protocol::{
     is_capability_name, ExecutorInventory, ExecutorKind, InventoryValidationError, WorkerInventory,

@@ -17,6 +17,7 @@ export function summaryCommandWords(source) {
     'RESOURCE MANAGEMENT',
     'TASK COORDINATION',
     'EXECUTION',
+    'WORKER SETUP',
     'ADMINISTRATION',
   ]);
   const words = new Set();
@@ -121,6 +122,8 @@ test('the command allowlist is parsed from the CLI help summary', () => {
     'show',
     'submit',
     'append',
+    'check',
+    'pair',
     'context',
     'done',
     'revoke',

@@ -16,7 +16,7 @@ export interface PairingCardProps {
 
 /**
  * One-step pairing: a native modal `<dialog>` that issues a single-use
- * enrollment code and shows the copy-ready `worker pair` command once.
+ * enrollment code and shows the copy-ready `myrlet pair` command once.
  * The issued code is session state owned above, so the form locks while it is
  * live; the card owns only the lifetime and suggested-ID inputs.
  */
@@ -59,7 +59,7 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
     return () => window.clearInterval(timer);
   }, [issued]);
   const seconds = issued ? Math.max(0, Math.ceil((issued.expiresAtMs - now) / 1000)) : 0;
-  const command = issued && buildPairCommand(baseUrl, issued.enrollmentCode);
+  const command = issued && buildPairCommand(baseUrl);
   const showCode = Boolean(command && seconds > 0);
   useLayoutEffect(() => {
     const control = showCode ? copyRef : lifetimeRef;

@@ -8,8 +8,8 @@ use serde_json::json;
 
 use crate::fixtures::{clear_trust_gates, show_status, status, submit_task};
 use crate::harness::{
-    binaries, cli, enroll_and_pair, poll, register_capability, run_worker, shutdown, spawn_daemon,
-    start_hub, write_script, SHARED_BOUNDARY,
+    binaries, cli, enroll_and_pair, poll, register_capability, run_cli_once, shutdown,
+    spawn_daemon, start_hub, write_script, SHARED_BOUNDARY,
 };
 
 /// Quote a path for a single-quoted shell word, escaping any embedded `'`.
@@ -92,7 +92,7 @@ async fn cross_process_hub_worker_cli_end_to_end() {
         worker_yaml(&hub_url, &sleep_script, &cli_bin, &home, &context_path).as_bytes(),
     )
     .expect("write worker.yaml");
-    run_worker(&worker_bin, &home, &["check-config"]);
+    run_cli_once(&cli_bin, &home, &["check", "config"]);
 
     // 5. Start the daemon and wait until the hub reports it online.
     let mut worker_guard = spawn_daemon(
@@ -330,7 +330,7 @@ async fn harness_cli_registers_an_artifact_and_link() {
     );
     protocol::write_private_file_atomic(&home.join("worker/worker.yaml"), worker_yaml.as_bytes())
         .expect("write worker.yaml");
-    run_worker(&worker_bin, &home, &["check-config"]);
+    run_cli_once(&cli_bin, &home, &["check", "config"]);
 
     let mut worker_guard = spawn_daemon(
         &worker_bin,

@@ -8,8 +8,8 @@ use serde_json::json;
 
 use crate::fixtures::{clear_trust_gates, show, show_status, submit_task};
 use crate::harness::{
-    binaries, cli, enroll_and_pair, poll, register_capability, run_worker, spawn_daemon, start_hub,
-    write_script, ADMIN_TOKEN, SHARED_BOUNDARY,
+    binaries, cli, enroll_and_pair, poll, register_capability, run_cli_once, spawn_daemon,
+    start_hub, write_script, ADMIN_TOKEN, SHARED_BOUNDARY,
 };
 
 const THINKING_SENTINEL: &str = "LIVE-THINKING-SENTINEL-236";
@@ -60,7 +60,7 @@ async fn live_claude_thinking_reaches_activity_before_finish_and_archive() {
     );
     protocol::write_private_file_atomic(&home.join("worker/worker.yaml"), worker_yaml.as_bytes())
         .expect("write worker.yaml");
-    run_worker(&worker_bin, &home, &["check-config"]);
+    run_cli_once(&cli_bin, &home, &["check", "config"]);
 
     let mut worker_guard = spawn_daemon(
         &worker_bin,

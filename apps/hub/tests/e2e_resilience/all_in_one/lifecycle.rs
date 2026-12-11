@@ -176,7 +176,7 @@ async fn a_separately_enrolled_worker_connects_but_stays_pending() {
     // Pair a second Worker into its own home and actually run its daemon.
     let other_home = fixture.path("other-home");
     ensure_private_dir(&other_home).expect("create other home");
-    let other_id = enroll_extra_worker(&entry, &cli_bin, &worker_bin, &other_home);
+    let other_id = enroll_extra_worker(&entry, &cli_bin, &other_home);
     assert_ne!(other_id, local_id);
     let worker_yaml = format!(
         "hub: '{}'\nslots: 1\ncapabilities: [shell]\nexecutors:\n  - {{kind: process, path: /bin/sh, args: ['-c', 'true']}}\n",

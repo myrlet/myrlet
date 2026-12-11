@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use crate::fixtures::{clear_trust_gates, create_task, show, show_status};
 use crate::harness::{
-    binaries, cli, enroll_and_pair, online, poll, record, register_capability, run_worker,
+    binaries, cli, enroll_and_pair, online, poll, record, register_capability, run_cli_once,
     shutdown, spawn_daemon, start_hub, write_script, SHARED_BOUNDARY,
 };
 
@@ -71,7 +71,7 @@ async fn an_unreadable_result_file_never_clears_the_hub_copy() {
     let yaml = boundary_yaml(&hub_url, &script);
     protocol::write_private_file_atomic(&home.join("worker/worker.yaml"), yaml.as_bytes())
         .expect("write worker.yaml");
-    run_worker(&worker_bin, &home, &["check-config"]);
+    run_cli_once(&cli_bin, &home, &["check", "config"]);
     let cli_path = cli_bin.to_str().expect("cli path").to_owned();
     let mut worker_guard = spawn_daemon(
         &worker_bin,

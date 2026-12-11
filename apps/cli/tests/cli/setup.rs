@@ -1,0 +1,407 @@
+//! Worker-local setup commands: offline validation, pairing, and credential import.
+
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::extract::State;
+use axum::routing::post;
+use axum::{Json, Router};
+use protocol::{ensure_private_dir, write_private_file_atomic, InstanceLock, MyrletHome};
+use protocol::{load_worker_credentials, WorkerCredentials, WorkerId};
+use rustls_pki_types::pem::PemObject;
+use rustls_pki_types::{CertificateDer, PrivateKeyDer};
+use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+use tokio_rustls::TlsAcceptor;
+
+use crate::support::private_tempdir;
+
+const CREDENTIAL: &str = "pair-bearer-secret";
+const IMPORTED: &str = "imported-bearer-secret";
+
+fn worker_home() -> (tempfile::TempDir, MyrletHome) {
+    let directory = private_tempdir();
+    let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
+    ensure_private_dir(&home.worker_dir()).expect("worker dir");
+    (directory, home)
+}
+
+fn config_file(home: &MyrletHome, text: &str) {
+    write_private_file_atomic(&home.worker_config(), text.as_bytes()).expect("worker.yaml");
+}
+
+fn credentials(worker_id: &str, credential: &str) -> WorkerCredentials {
+    WorkerCredentials {
+        hub_id: "hub_test".into(),
+        worker_id: WorkerId::new(worker_id),
+        credential: credential.into(),
+    }
+}
+
+fn run_cli(home: &Path, args: &[&str], stdin: Option<&str>) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_myrlet"));
+    command
+        .args(args)
+        .env("MYRLET_HOME", home)
+        .env_remove("MYRLET_HUB_URL")
+        .env_remove("MYRLET_ADMIN_TOKEN")
+        .env_remove("MYRLET_HUB_CA_FILE");
+    if stdin.is_some() {
+        command.stdin(Stdio::piped());
+    } else {
+        command.stdin(Stdio::null());
+    }
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn().expect("run myrlet");
+    if let Some(stdin) = stdin {
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(stdin.as_bytes())
+            .expect("write stdin");
+    }
+    child.wait_with_output().expect("wait for myrlet")
+}
+
+fn text(output: &Output) -> (String, String) {
+    (
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn check_config_is_offline_read_only_and_never_locks() {
+    let (directory, home) = worker_home();
+    config_file(&home, "hub: http://127.0.0.1:4140\nslots: 0\n");
+    let lock = InstanceLock::acquire(&home.worker_lock()).expect("hold worker lock");
+
+    let output = run_cli(directory.path(), &["check", "config"], None);
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stdout.contains("Worker config OK"), "{stdout}");
+    assert!(
+        !home.worker_credentials().exists(),
+        "validation read credentials"
+    );
+
+    let output = run_cli(directory.path(), &["--json", "check", "config"], None);
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    let receipt: Value = serde_json::from_str(&stdout).expect("check config json");
+    assert_eq!(receipt["ok"], true);
+    assert_eq!(receipt["slots"], 0);
+
+    config_file(
+        &home,
+        "hub: http://127.0.0.1:4140\nslots: 0\nunknownKey: true\n",
+    );
+    let output = run_cli(directory.path(), &["check", "config"], None);
+    let (stdout, stderr) = text(&output);
+    assert!(!output.status.success(), "invalid YAML must fail");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains("not valid YAML"), "{stderr}");
+    drop(lock);
+}
+
+#[test]
+fn worker_credential_import_supports_file_and_stdin_without_leaking_secrets() {
+    let (directory, home) = worker_home();
+    let original = credentials("0000000000000000", "sentinel-bearer-secret");
+    let original_bytes = serde_json::to_vec(&original).expect("serialize");
+    write_private_file_atomic(&home.worker_credentials(), &original_bytes)
+        .expect("seed credentials");
+
+    let imported = credentials("0000000000000001", IMPORTED);
+    let import_path = home.worker_dir().join("import.json");
+    write_private_file_atomic(
+        &import_path,
+        &serde_json::to_vec(&imported).expect("serialize"),
+    )
+    .expect("import file");
+
+    let lock = InstanceLock::acquire(&home.worker_lock()).expect("hold worker lock");
+    let output = run_cli(
+        directory.path(),
+        &["import", "worker", "--file", import_path.to_str().unwrap()],
+        None,
+    );
+    let (stdout, stderr) = text(&output);
+    assert!(
+        !output.status.success(),
+        "a running Worker must refuse import"
+    );
+    assert!(stderr.contains("already held"), "{stderr}");
+    assert!(!stdout.contains(IMPORTED) && !stderr.contains(IMPORTED));
+    assert_eq!(
+        std::fs::read(home.worker_credentials()).expect("unchanged credential"),
+        original_bytes
+    );
+
+    let output = run_cli(
+        directory.path(),
+        &["pair", "--hub-url", "http://127.0.0.1:1"],
+        Some("one-time-code\n"),
+    );
+    let (stdout, stderr) = text(&output);
+    assert!(
+        !output.status.success(),
+        "a running Worker must refuse pairing"
+    );
+    assert!(stderr.contains("already held"), "{stderr}");
+    assert!(!stdout.contains("one-time-code") && !stderr.contains("one-time-code"));
+    drop(lock);
+
+    let output = run_cli(
+        directory.path(),
+        &["import", "worker", "--file", import_path.to_str().unwrap()],
+        None,
+    );
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stdout.contains(imported.worker_id.as_str()), "{stdout}");
+    assert!(!stdout.contains(IMPORTED) && !stderr.contains(IMPORTED));
+    assert_eq!(
+        load_worker_credentials(&home.worker_credentials()).expect("stored import"),
+        imported
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(home.worker_credentials())
+            .expect("credential metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    let stdin_credentials = credentials("0000000000000002", "stdin-bearer-secret");
+    let stdin_json = serde_json::to_string(&stdin_credentials).expect("serialize");
+    let output = run_cli(
+        directory.path(),
+        &["import", "worker", "--stdin"],
+        Some(&stdin_json),
+    );
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stdout.contains(stdin_credentials.worker_id.as_str()),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("stdin-bearer-secret") && !stderr.contains("stdin-bearer-secret"));
+    assert_eq!(
+        load_worker_credentials(&home.worker_credentials()).expect("stored stdin import"),
+        stdin_credentials
+    );
+
+    let before = std::fs::read(home.worker_credentials()).expect("read before malformed");
+    let output = run_cli(
+        directory.path(),
+        &["import", "worker", "--stdin"],
+        Some("{\"hubId\":\"hub_test\"}"),
+    );
+    let (stdout, stderr) = text(&output);
+    assert!(!output.status.success(), "malformed credential must fail");
+    assert!(stderr.contains("invalid credential document"), "{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert_eq!(
+        std::fs::read(home.worker_credentials()).expect("read after malformed"),
+        before
+    );
+
+    for args in [
+        vec!["import", "worker"],
+        vec!["import", "worker", "--file", "x", "--stdin"],
+        vec!["import", "other", "--file", "x"],
+    ] {
+        let output = run_cli(directory.path(), &args, None);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+    }
+}
+
+async fn start_pair_hub() -> (
+    String,
+    oneshot::Receiver<Value>,
+    tokio::task::JoinHandle<()>,
+) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind Hub");
+    let address = listener.local_addr().expect("Hub address");
+    let (sender, receiver) = oneshot::channel();
+    let state = Arc::new(Mutex::new(Some(sender)));
+    let app = Router::new()
+        .route("/v1/pair", post(pair_handler))
+        .with_state(state);
+    let handle = tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("serve pair Hub");
+    });
+    (format!("http://{address}"), receiver, handle)
+}
+
+async fn pair_handler(
+    State(sender): State<Arc<Mutex<Option<oneshot::Sender<Value>>>>>,
+    Json(request): Json<Value>,
+) -> Json<Value> {
+    if let Some(sender) = sender.lock().expect("pair state").take() {
+        let _ = sender.send(request);
+    }
+    Json(json!({
+        "hubId": "hub_test",
+        "workerId": "0000000000000000",
+        "credential": CREDENTIAL,
+    }))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pair_without_config_uses_hub_url_and_stdin_only() {
+    let (directory, home) = worker_home();
+    let (url, configured, server) = start_pair_hub().await;
+    let output = run_cli(
+        directory.path(),
+        &["pair", "--hub-url", &url, "--worker-id", "0000000000000000"],
+        Some("one-time-code\n"),
+    );
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stdout.contains("0000000000000000"), "{stdout}");
+    assert!(!stdout.contains("one-time-code"), "{stdout}");
+    assert!(!stdout.contains(CREDENTIAL) && !stderr.contains(CREDENTIAL));
+
+    let request = tokio::time::timeout(Duration::from_secs(5), configured)
+        .await
+        .expect("pair request")
+        .expect("pair body");
+    assert_eq!(request["enrollmentCode"], "one-time-code");
+    assert_eq!(request["workerId"], "0000000000000000");
+    let stored = load_worker_credentials(&home.worker_credentials()).expect("paired credential");
+    assert_eq!(stored.credential, CREDENTIAL);
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pair_with_existing_config_uses_its_hub_and_private_ca() {
+    let (directory, home) = worker_home();
+    let cert = directory.path().join("cert.pem");
+    let key = directory.path().join("key.pem");
+    let generated = Command::new("openssl")
+        .current_dir(directory.path())
+        .args([
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            "key.pem",
+            "-out",
+            "cert.pem",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=127.0.0.1",
+            "-addext",
+            "subjectAltName=IP:127.0.0.1",
+            "-addext",
+            "basicConstraints=critical,CA:FALSE",
+        ])
+        .output()
+        .expect("openssl");
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .expect("TLS versions")
+    .with_no_client_auth()
+    .with_single_cert(
+        vec![CertificateDer::from_pem_file(&cert).expect("certificate")],
+        PrivateKeyDer::from_pem_file(&key).expect("private key"),
+    )
+    .expect("TLS server config");
+    let acceptor = TlsAcceptor::from(Arc::new(config));
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("TLS listener");
+    let address = listener.local_addr().expect("TLS address");
+    let (sender, receiver) = oneshot::channel();
+    let server = tokio::spawn(async move {
+        let (tcp, _) = listener.accept().await.expect("TLS connection");
+        let mut tls = acceptor.accept(tcp).await.expect("TLS accept");
+        let request = read_request(&mut tls).await;
+        let body = request
+            .split_once("\r\n\r\n")
+            .map(|(_, body)| body)
+            .unwrap_or_default();
+        let body: Value = serde_json::from_str(body).expect("pair request JSON");
+        sender.send(body).expect("report request");
+        let response = "{\"hubId\":\"hub_test\",\"workerId\":\"0000000000000000\",\"credential\":\"pair-bearer-secret\"}";
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+            response.len()
+        );
+        tls.write_all(response.as_bytes())
+            .await
+            .expect("write response");
+        tls.shutdown().await.expect("close TLS");
+    });
+
+    config_file(
+        &home,
+        &format!(
+            "hub: https://{address}\nhubCaFile: {}\nslots: 0\n",
+            cert.display()
+        ),
+    );
+    let output = run_cli(directory.path(), &["pair"], Some("private-ca-code\n"));
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert!(!stdout.contains("private-ca-code"), "{stdout}");
+    assert!(!stdout.contains(CREDENTIAL) && !stderr.contains(CREDENTIAL));
+    let request = tokio::time::timeout(Duration::from_secs(5), receiver)
+        .await
+        .expect("pair request")
+        .expect("pair body");
+    assert_eq!(request["enrollmentCode"], "private-ca-code");
+    assert!(request["workerId"].is_null(), "{request}");
+    server.await.expect("TLS pair server");
+}
+
+async fn read_request(
+    stream: &mut tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
+) -> String {
+    let mut request = Vec::new();
+    let mut chunk = [0u8; 1024];
+    loop {
+        let read = stream.read(&mut chunk).await.expect("read request");
+        if read == 0 {
+            break;
+        }
+        request.extend_from_slice(&chunk[..read]);
+        if let Some(end) = request.windows(4).position(|window| window == b"\r\n\r\n") {
+            let headers = String::from_utf8_lossy(&request[..end]);
+            let length = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            if request.len() >= end + 4 + length {
+                break;
+            }
+        }
+    }
+    String::from_utf8(request).expect("UTF-8 request")
+}

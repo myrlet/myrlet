@@ -19,6 +19,7 @@ mod flagsets;
 mod local;
 mod locator;
 mod resources;
+mod setup;
 mod tasks;
 
 use flags::suggest;
@@ -51,6 +52,8 @@ const COMMANDS: &[(&str, CommandParser, &str)] = &[
     ("delete", resources::parse_delete, help::DELETE),
     ("submit", tasks::parse_submit, help::SUBMIT),
     ("import", tasks::parse_import, help::IMPORT),
+    ("check", setup::parse_check, help::CHECK),
+    ("pair", setup::parse_pair, help::PAIR),
     ("trigger", tasks::parse_trigger, help::TRIGGER),
     ("cancel", tasks::parse_cancel, help::CANCEL),
     ("retry", tasks::parse_retry, help::RETRY),
