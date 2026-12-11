@@ -68,9 +68,9 @@ describe("UnifiedTaskPanel", () => {
         { taskId: "dep-held-002", status: "held" },
       ],
     }));
-    expect(screen.getByText("Waiting for prerequisites")).toBeTruthy();
+    expect(screen.getByText(/^Blocked by dep-draft/)).toBeTruthy();
     expect(screen.getByText("Blocked by")).toBeTruthy();
-    const blocker = screen.getByRole("button", { name: /dep-draft-00 \(Draft\)/ });
+    const blocker = screen.getByRole("button", { name: /dep-draft-.*\(Draft\)/ });
     expect(blocker.getAttribute("title")).toBe("dep-draft-001");
     fireEvent.click(blocker);
     expect(view.onSelectTask).toHaveBeenCalledWith("dep-draft-001");
@@ -100,7 +100,7 @@ describe("UnifiedTaskPanel", () => {
         metrics: { latest: null, freshness: "neverReported" },
       }],
     });
-    expect(screen.getByText(/no online approved Worker currently reports all required capabilities/)).toBeTruthy();
+    expect(screen.getByText(/^Missing capability · /)).toBeTruthy();
   });
 
   it("never offers lifecycle commands in the Web UI", () => {
@@ -147,7 +147,7 @@ describe("UnifiedTaskPanel", () => {
     const view = renderPanel(task);
     expect(screen.getByText("Hub Result")).toBeTruthy();
     expect(screen.getByText("Harness summary")).toBeTruthy();
-    expect(screen.getByText(/not the Hub Result/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open full summary" })).toBeTruthy();
     expect(screen.getByText("Native assistant message")).toBeTruthy();
     expect(screen.getByText(/Private report heading/)).toBeTruthy();
 

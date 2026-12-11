@@ -9,10 +9,11 @@
  * session ID is the only run-scoped identity and it stays labelled as such.
  */
 
-import { useEffect, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { ChevronDown, X } from "lucide-react";
 
 import type { RunEndOutcome, TaskRecord } from "../../api/types";
+import { useEscapeLayer } from "../../state/useEscapeLayer";
 import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
 import {
   CANCEL_STATE_LABELS,

@@ -46,7 +46,7 @@ export function TaskReportPane({
   const live = liveTask !== null && liveTask.id === report.taskId ? liveTask : null;
   const liveResult = live?.deliverable.result ?? null;
   const summary = report.source === "summary";
-  const markdown = live ? (summary ? live.deliverable.summary : liveResult?.markdown) ?? "" : report.markdown;
+  const markdown = (summary ? live?.deliverable.summary : liveResult?.markdown) ?? report.markdown;
   const recordedAtMs = summary ? null : liveResult?.recordedAtMs ?? report.recordedAtMs;
   const title = live?.task.title || report.title;
 

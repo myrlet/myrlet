@@ -57,9 +57,9 @@ function isEmptyReasoning(item: ActivityItem): boolean {
 }
 
 /**
- * Less-frequent Activity actions in one quiet menu: the raw archive download and
- * the Top/Latest jumps. The trigger stays a real button so keyboard and touch
- * reach the same actions that the old icon row exposed.
+ * Less-frequent Activity actions in one quiet menu: the raw archive download,
+ * the last message, and the Top/Latest jumps. The trigger stays a real button
+ * so keyboard and touch reach the same actions that the old icon row exposed.
  */
 function ActivityOverflowMenu({
   hasRows,
@@ -67,49 +67,62 @@ function ActivityOverflowMenu({
   onDownloadArchive,
   onTop,
   onLatest,
+  onOpenLastMessage,
 }: {
   readonly hasRows: boolean;
   readonly archiveDownloading: boolean;
   readonly onDownloadArchive?: () => void;
   readonly onTop: () => void;
   readonly onLatest: () => void;
+  readonly onOpenLastMessage?: () => void;
 }) {
   return (
     <DetailActionMenu label="More Activity actions" variant="activity">
-          {onDownloadArchive === undefined ? null : (
-            <button
-              type="button"
-              role="menuitem"
-              className="activity-overflow-item"
-              disabled={archiveDownloading}
-              onClick={onDownloadArchive}
-            >
-              <Download size={12} strokeWidth={1.75} aria-hidden="true" />
-              <span>{archiveDownloading ? "Downloading raw logs…" : "Download raw logs"}</span>
-            </button>
-          )}
-          {hasRows ? (
-            <>
-              <button
-                type="button"
-                role="menuitem"
-                className="activity-overflow-item"
-                onClick={onTop}
-              >
-                <ArrowUpToLine size={12} strokeWidth={1.75} aria-hidden="true" />
-                <span>Jump to first event</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="activity-overflow-item"
-                onClick={onLatest}
-              >
-                <ArrowDownToLine size={12} strokeWidth={1.75} aria-hidden="true" />
-                <span>Jump to latest event</span>
-              </button>
-            </>
-          ) : null}
+      {onOpenLastMessage === undefined ? null : (
+        <button
+          type="button"
+          role="menuitem"
+          className="activity-overflow-item"
+          onClick={onOpenLastMessage}
+        >
+          <FileText size={12} strokeWidth={1.75} aria-hidden="true" />
+          <span>Last message</span>
+        </button>
+      )}
+      {onDownloadArchive === undefined ? null : (
+        <button
+          type="button"
+          role="menuitem"
+          className="activity-overflow-item"
+          disabled={archiveDownloading}
+          onClick={onDownloadArchive}
+        >
+          <Download size={12} strokeWidth={1.75} aria-hidden="true" />
+          <span>{archiveDownloading ? "Downloading raw logs…" : "Download raw logs"}</span>
+        </button>
+      )}
+      {hasRows ? (
+        <>
+          <button
+            type="button"
+            role="menuitem"
+            className="activity-overflow-item"
+            onClick={onTop}
+          >
+            <ArrowUpToLine size={12} strokeWidth={1.75} aria-hidden="true" />
+            <span>Jump to first event</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="activity-overflow-item"
+            onClick={onLatest}
+          >
+            <ArrowDownToLine size={12} strokeWidth={1.75} aria-hidden="true" />
+            <span>Jump to latest event</span>
+          </button>
+        </>
+      ) : null}
     </DetailActionMenu>
   );
 }
@@ -128,6 +141,8 @@ export interface ActivityTabViewProps {
   readonly focusSeq?: number | null;
   /** Hide RunTelemetry when Execution Summary is already rendered above in the Unified Task Panel. */
   readonly hideTelemetry?: boolean;
+  /** Expanded workbench width: the compact toolbar shows every action inline. */
+  readonly wide?: boolean;
 }
 
 /** Per-Task Activity scroll position preserved across Overview ↔ Activity tab switches. */
@@ -145,6 +160,7 @@ export function ActivityTabView({
   focusSeq = null,
   initialErrors = false,
   hideTelemetry = false,
+  wide = false,
 }: ActivityTabViewProps) {
   const hasTimeline = task.activityCount > 0 || activity.items.length > 0;
   /*

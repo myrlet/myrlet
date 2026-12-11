@@ -1,11 +1,12 @@
 import { MoreHorizontal } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { useEscapeLayer } from "../../state/useEscapeLayer";
 
-export function DetailActionMenu({ label, variant, children }: {
+export function DetailActionMenu({ label, variant, triggerRef, children }: {
   readonly label: string;
   readonly variant: "activity" | "task";
+  readonly triggerRef?: RefObject<HTMLButtonElement | null>;
   readonly children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -30,7 +31,10 @@ export function DetailActionMenu({ label, variant, children }: {
   const task = variant === "task";
   return <div className={task ? "task-actions" : "activity-overflow"} ref={root}
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
-    <button ref={trigger} type="button" aria-label={label} title={label} aria-haspopup="menu"
+    <button ref={(node) => {
+      trigger.current = node;
+      if (triggerRef !== undefined) triggerRef.current = node;
+    }} type="button" aria-label={label} title={label} aria-haspopup="menu"
       aria-expanded={open} aria-controls={open ? menuId : undefined}
       className={task ? "detail-header-tool-btn" : "activity-util-btn activity-util-icon"}
       onClick={() => setOpen(!open)} onKeyDown={event => {
