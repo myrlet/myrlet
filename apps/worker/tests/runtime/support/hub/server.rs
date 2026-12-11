@@ -104,6 +104,11 @@ pub(super) struct HubState {
     pub(super) progress_gate: Option<Arc<tokio::sync::Notify>>,
     /// Hold a successful metrics response after its batch has been observed.
     pub(super) metrics_gate: Option<Arc<tokio::sync::Notify>>,
+    /// The one metrics response the gate holds has already been consumed.
+    pub(super) metrics_gate_used: Arc<AtomicBool>,
+    /// Answer each `worker.heartbeat` with `hub.heartbeat_ack`. A short-lease scenario needs
+    /// inbound frames to keep the Worker session inside its TTL.
+    pub(super) ack_heartbeats: bool,
     /// Gate only the first Progress request; later reports answer immediately so a fallback
     /// poll cannot silently take the hold meant for one explicit `progress sync`.
     pub(super) progress_gate_once: bool,
@@ -354,6 +359,8 @@ pub(super) struct Options {
     pub(super) progress_gate_once: bool,
     /// Hold the first metrics response after its batch has been observed.
     pub(super) metrics_gate: Option<Arc<tokio::sync::Notify>>,
+    /// Acknowledge Worker heartbeats so a short-lease scenario keeps its session.
+    pub(super) ack_heartbeats: bool,
     pub(super) lose_first_claim_reply: bool,
     pub(super) mismatch_first_claim: bool,
     pub(super) oversize_first_claim: bool,
@@ -402,6 +409,8 @@ pub(super) async fn launch(options: Options) -> StubHub {
         result_gate_used: Arc::new(AtomicBool::new(false)),
         progress_gate: options.progress_gate,
         metrics_gate: options.metrics_gate,
+        metrics_gate_used: Arc::new(AtomicBool::new(false)),
+        ack_heartbeats: options.ack_heartbeats,
         progress_gate_once: options.progress_gate_once,
         progress_gate_used: Arc::new(AtomicBool::new(false)),
         lose_first_claim_reply: Arc::new(Mutex::new(options.lose_first_claim_reply)),

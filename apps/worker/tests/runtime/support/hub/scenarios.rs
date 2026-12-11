@@ -192,11 +192,14 @@ pub async fn start_with_activity_failure(attempt: usize, status: StatusCode) -> 
     .await
 }
 
-/// Hold the first metrics response after its batch has been observed, so a test can
-/// exercise a stalled metrics-reporting endpoint while Task coordination continues.
+/// Hold only the first metrics response after its batch has been observed, so a test can
+/// exercise a stalled metrics-reporting endpoint and then verify normal reporting resumes.
 pub async fn start_with_metrics_gate(gate: Arc<tokio::sync::Notify>) -> StubHub {
     launch(Options {
         metrics_gate: Some(gate),
+        // The scenario uses a short lease; answer heartbeats so the session stays open while
+        // the metrics response is deliberately stalled.
+        ack_heartbeats: true,
         ..Options::default()
     })
     .await

@@ -72,8 +72,9 @@ pub(super) async fn progress(
     )
 }
 
-/// `POST /v1/worker/metrics`. The stub accepts every sample and, when a gate is armed,
-/// holds the successful response so a test can observe a stalled reporting channel.
+/// `POST /v1/worker/metrics`. The stub accepts every sample and, when a one-shot gate is
+/// armed, holds only the first successful response so a test can observe a stalled reporting
+/// channel and then verify normal reporting resumes.
 pub(super) async fn metrics(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -98,7 +99,11 @@ pub(super) async fn metrics(
         });
     }
     if let Some(gate) = &state.metrics_gate {
-        gate.notified().await;
+        // Only the first response is held; every later batch answers immediately so the
+        // test can observe genuine recovery rather than another stall.
+        if !state.metrics_gate_used.swap(true, Ordering::SeqCst) {
+            gate.notified().await;
+        }
     }
     let receipt = WorkerMetricsReportReceipt {
         accepted: samples.len() as u64,
