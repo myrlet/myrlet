@@ -258,7 +258,15 @@ async fn cancelled(
     let Some(record) = record else {
         return Dispatched::Superseded;
     };
-    let (recorded, event) = record.unwrap_or((false, None));
+    // A store failure means the answer was not recorded; the Worker's durable report stays
+    // unacked and replays. Log the cause so a revoked or failing Worker is not silent.
+    let (recorded, event) = match record {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            tracing::warn!(%worker_id, %error, "task.cancelled was not recorded");
+            (false, None)
+        }
+    };
     state.publish_event(event);
     Dispatched::Reply {
         kind: WorkerWireKind::TaskCancelledAck,
