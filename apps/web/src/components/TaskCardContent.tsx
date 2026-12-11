@@ -33,6 +33,8 @@ export interface TaskCardContentProps {
   readonly changedStepIndex?: number | null;
   /** The card is muted by an active filter; surface it in the header. */
   readonly muted?: boolean;
+  /** A known Slot id, shown as one compact token (Worker Slots lanes only). */
+  readonly slot?: string | null;
   /** Presentational distribution; the surface owns fonts and card height. */
   readonly density?: "compact" | "regular";
 }
@@ -172,6 +174,7 @@ function TaskCardContentView({
   animated = true,
   changedStepIndex = null,
   muted = false,
+  slot = null,
   density = "regular",
 }: TaskCardContentProps) {
   const { signal, progress, worker } = presentation;
@@ -194,6 +197,11 @@ function TaskCardContentView({
         {muted ? (
           <span className="task-card-muted" title="Muted by active filter">
             Muted
+          </span>
+        ) : null}
+        {slot !== null ? (
+          <span className="slot-task-chip" data-status={presentation.status}>
+            {slot}
           </span>
         ) : null}
         <span

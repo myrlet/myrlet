@@ -66,7 +66,6 @@ function renderGraphElement(
       onClearSelection={NOOP}
       onBoardMetaChange={NOOP}
       controlsRef={controlsRef}
-      taskContextById={new Map()}
     />
   );
 }
@@ -139,7 +138,6 @@ describe("TaskGraphView relation framing", () => {
         onClearSelection={NOOP}
         onBoardMetaChange={NOOP}
         controlsRef={controlsRef}
-        taskContextById={new Map()}
       />,
     );
     await settle(40);
@@ -242,7 +240,6 @@ describe("TaskGraphView fly-to", () => {
         onClearSelection={NOOP}
         onBoardMetaChange={NOOP}
         controlsRef={controlsRef}
-        taskContextById={new Map()}
       />,
     );
     await settle(30);

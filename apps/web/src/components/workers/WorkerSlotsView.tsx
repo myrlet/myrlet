@@ -282,6 +282,7 @@ export function WorkerSlotsView({
                             <TaskCardContent
                               presentation={presentation}
                               showSpace={false}
+                              slot={slot}
                               animated={presentation.worker.online !== false}
                             />
                           </button>

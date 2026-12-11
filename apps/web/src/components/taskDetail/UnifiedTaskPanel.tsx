@@ -79,9 +79,11 @@ function StatusContextNote({
         : "Cancellation answer not recorded"
       : task.status === "dispatched" && online === false && task.claimedWorkerId
         ? "Worker offline · last observed"
-        : ["draft", "held", "queued"].includes(task.status)
-          ? signal.ariaText
-          : null;
+        : task.status === "draft"
+          ? signal.text
+          : task.status === "held" || task.status === "queued"
+            ? signal.ariaText
+            : null;
 
   const heldDetail =
     task.status === "held" && task.blockedBy.length > 0

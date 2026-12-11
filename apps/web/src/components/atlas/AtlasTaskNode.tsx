@@ -150,9 +150,9 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
       <span className="atlas-node-arrow" aria-hidden="true">
         <ArrowRight size={13} strokeWidth={1.75} />
       </span>
-      <span className="visually-hidden">
-        {relatedToSelection ? "Related to the selected Task" : ""}
-      </span>
+      {relatedToSelection ? (
+        <span className="visually-hidden">Related to the selected Task</span>
+      ) : null}
       {task.status === "cancelled" ? (
         <span className="atlas-cancel-label visually-hidden">
           {task.cancelState === "uncertain" ? "Uncertain" : "Cancelled"}

@@ -61,7 +61,6 @@ function renderCard(task: SnapshotTaskSummary): HTMLElement {
       dimmed={false}
       density="regular"
       worker={undefined}
-      taskContext={null}
       onHover={() => undefined}
       onSelect={() => undefined}
     />,
@@ -88,7 +87,7 @@ describe("terminal Task markers use the neutral icon set", () => {
     const node = renderCard(
       summary({ id: "f1", title: "Ended", status: "finished", cancelState: null }),
     );
-    const icon = node.querySelector(".atlas-archive-icon[data-status=\"finished\"]");
+    const icon = node.querySelector(".task-card-status-anchor[data-status=\"finished\"]");
 
     expect(node.getAttribute("data-compact-card")).toBe("true");
     expect(icon?.getAttribute("aria-label")).toBe("Finished");
@@ -99,7 +98,7 @@ describe("terminal Task markers use the neutral icon set", () => {
     const node = renderCard(
       summary({ id: "c1", title: "Cancelled", status: "cancelled", cancelState: "confirmed" }),
     );
-    const icon = node.querySelector(".atlas-archive-icon[data-status=\"cancelled\"]");
+    const icon = node.querySelector(".task-card-status-anchor[data-status=\"cancelled\"]");
 
     expect(node.getAttribute("data-compact-card")).toBe("true");
     expect(icon?.getAttribute("aria-label")).toBe("Cancelled");

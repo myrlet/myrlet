@@ -670,10 +670,9 @@
 .slot-task-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
   min-width: 0;
-  min-height: 102px;
-  padding: 10px 12px;
+  min-height: 116px;
+  padding: 9px 12px 8px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-default);
   background: var(--bg-surface);
@@ -684,6 +683,12 @@
   transition: border-color var(--duration-fast) var(--ease-out),
     box-shadow var(--duration-fast) var(--ease-out),
     opacity var(--duration-fast) var(--ease-out);
+}
+
+/* The shared content owns the left state stripe and internal gaps. */
+.slot-task-card > .task-card-content {
+  flex: 1 1 auto;
+  padding-left: 0;
 }
 
 .slot-task-card:hover {
@@ -703,7 +708,8 @@
 }
 
 .slot-task-card[data-dimmed="true"] {
-  opacity: 0.45;
+  /* Unrelated to the selection: opaque, neutral, quieter but still readable. */
+  opacity: 0.55;
 }
 
 .slot-task-head {

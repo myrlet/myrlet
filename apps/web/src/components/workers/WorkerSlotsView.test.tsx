@@ -136,7 +136,7 @@ describe("WorkerSlotsView", () => {
       />,
     );
 
-    const labels = () => Array.from(container.querySelectorAll(".slot-task-card-live .slot-task-chip"), card => card.textContent);
-    expect(labels()).toEqual([1, 2, 3, 4].map(slot => `Slot ${slot} · Dispatched`));
+    const labels = () => Array.from(container.querySelectorAll(".slot-task-chip"), card => card.textContent);
+    expect(labels()).toEqual([1, 2, 3, 4].map(slot => `Slot ${slot}`));
   });
 });

@@ -137,8 +137,8 @@
 }
 
 .workspace-root[data-hub-offline="true"] .atlas-progress-shimmer,
-.workspace-root[data-hub-offline="true"] .atlas-node-step[data-state="next"],
-.workspace-root[data-hub-offline="true"] .atlas-avatar-pulse,
+.workspace-root[data-hub-offline="true"] .task-card-progress-shimmer,
+.workspace-root[data-hub-offline="true"] .task-card-step[data-state="next"],
 .workspace-root[data-hub-offline="true"] .atlas-group-segment[data-status="dispatched"],
 .workspace-root[data-hub-offline="true"] .atlas-edge[data-live="true"],
 .workspace-root[data-hub-offline="true"] .overview-plan-running,
