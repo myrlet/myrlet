@@ -53,6 +53,7 @@ interface AtlasViewport {
   readonly cancelCameraAnimation: () => void;
   readonly fit: () => void;
   readonly focusSelected: () => void;
+  readonly restoreCamera: (saved: AtlasView) => void;
   readonly resetZoom: () => void;
   readonly zoomTo: (resolve: (scale: number) => number) => void;
   /** Smoothly pan/zoom so one world point is centered at `scale`. */
@@ -135,6 +136,12 @@ export function useAtlasViewport({
     },
     [bounds, cancelCameraAnimation, viewport],
   );
+
+  const restoreCamera = useCallback((saved: AtlasView) => {
+    animateCamera();
+    gestureCameraRef.current = true;
+    setViewState(saved);
+  }, [animateCamera]);
 
   const fit = useCallback(() => {
     const element = stageRef.current;
@@ -328,6 +335,7 @@ export function useAtlasViewport({
       cancelCameraAnimation,
       fit,
       focusSelected,
+    restoreCamera,
       resetZoom,
       zoomTo,
       flyTo,

@@ -303,7 +303,8 @@ function buildSignal(
   const onlineWorkers = workers.filter(isWorkerOnline);
   const eligible = required.length ? onlineWorkers.filter(worker => workerMeetsCapabilities(worker, required)) : onlineWorkers;
   if ((task.status === "queued" || task.status === "held") && required.length && workers.length && eligible.length === 0) {
-    const text = `Missing capability · ${required.join(", ")}`;
+    const missing = required.filter(cap => !onlineWorkers.some(worker => workerMeetsCapabilities(worker, [cap])));
+    const text = missing.length ? `Missing capability · ${missing.join(", ")}` : "No Worker matches all required capabilities";
     return simpleSignal(text, `No online approved Worker reports all required capabilities: ${required.join(", ")}`, "missing-capability");
   }
 

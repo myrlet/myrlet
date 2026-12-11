@@ -244,7 +244,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     focusSelected,
     resetZoom,
     zoomTo,
-    flyTo,
+    flyTo, restoreCamera,
   } = useAtlasViewport({
     stageRef,
     bounds,
@@ -433,10 +433,10 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   useLayoutEffect(() => {
     if (!returnView || !viewport.width || !viewport.height) return;
     pendingFlyToRef.current = null;
-    flyTo((viewport.width / 2 - returnView.panX) / returnView.scale,
-      (viewport.height / 2 - returnView.panY) / returnView.scale, returnView.scale);
+    lastRevealKeyRef.current = `${selectedTaskId}:${inspectorOpen}`;
+    restoreCamera(returnView);
     onViewRestored?.();
-  }, [flyTo, returnView, onViewRestored, viewport.width, viewport.height]);
+  }, [restoreCamera, returnView, onViewRestored, selectedTaskId, inspectorOpen, viewport.width, viewport.height]);
 
   /* Complete a flight that was deferred by a collapsed group or a hidden stage
      once the layout and stage geometry catch up. */
