@@ -57,27 +57,40 @@ function isEmptyReasoning(item: ActivityItem): boolean {
 }
 
 /**
- * Less-frequent Activity actions in one quiet menu: the raw archive download,
- * the last message, and the Top/Latest jumps. The trigger stays a real button
- * so keyboard and touch reach the same actions that the old icon row exposed.
+ * Less-frequent Activity actions in one quiet menu: on-demand search, the last
+ * message, the raw archive download, and the Top/Latest jumps. The trigger is a
+ * real button, so keyboard and touch reach every action the old icon row had.
  */
 function ActivityOverflowMenu({
   hasRows,
   archiveDownloading,
   onDownloadArchive,
+  onSearch,
+  triggerRef,
+  onOpenLastMessage,
   onTop,
   onLatest,
-  onOpenLastMessage,
 }: {
   readonly hasRows: boolean;
   readonly archiveDownloading: boolean;
   readonly onDownloadArchive?: () => void;
+  readonly onSearch: () => void;
+  readonly triggerRef: React.RefObject<HTMLButtonElement | null>;
+  readonly onOpenLastMessage?: () => void;
   readonly onTop: () => void;
   readonly onLatest: () => void;
-  readonly onOpenLastMessage?: () => void;
 }) {
   return (
-    <DetailActionMenu label="More Activity actions" variant="activity">
+    <DetailActionMenu label="More Activity actions" variant="activity" triggerRef={triggerRef}>
+      <button
+        type="button"
+        role="menuitem"
+        className="activity-overflow-item"
+        onClick={onSearch}
+      >
+        <Search size={12} strokeWidth={1.75} aria-hidden="true" />
+        <span>Search Activity</span>
+      </button>
       {onOpenLastMessage === undefined ? null : (
         <button
           type="button"
@@ -141,8 +154,6 @@ export interface ActivityTabViewProps {
   readonly focusSeq?: number | null;
   /** Hide RunTelemetry when Execution Summary is already rendered above in the Unified Task Panel. */
   readonly hideTelemetry?: boolean;
-  /** Expanded workbench width: the compact toolbar shows every action inline. */
-  readonly wide?: boolean;
 }
 
 /** Per-Task Activity scroll position preserved across Overview ↔ Activity tab switches. */
@@ -160,7 +171,6 @@ export function ActivityTabView({
   focusSeq = null,
   initialErrors = false,
   hideTelemetry = false,
-  wide = false,
 }: ActivityTabViewProps) {
   const hasTimeline = task.activityCount > 0 || activity.items.length > 0;
   /*
@@ -650,19 +660,6 @@ export function ActivityTabView({
                   </button>
                 ))}
               </div>
-              {hideTelemetry && !searchOpen ? (
-                <button
-                  ref={searchTriggerRef}
-                  type="button"
-                  className="activity-util-btn activity-util-icon activity-search-trigger"
-                  aria-label="Search Activity"
-                  aria-expanded="false"
-                  title="Search Activity"
-                  onClick={() => setSearchOpen(true)}
-                >
-                  <Search size={13} strokeWidth={1.75} aria-hidden="true" />
-                </button>
-              ) : null}
               {hideTelemetry ? null : (
                 <label className="activity-search">
                   <Search size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -705,17 +702,6 @@ export function ActivityTabView({
                       {offscreenNewCount} new {offscreenNewCount === 1 ? "event" : "events"} ↓
                     </button>
                   ) : null}
-                  {onOpenLastMessage !== undefined ? (
-                    <button
-                      type="button"
-                      className="activity-util-btn activity-util-icon"
-                      onClick={onOpenLastMessage}
-                      aria-label="Last message"
-                      title="View last assistant message as Markdown"
-                    >
-                      <FileText size={12} strokeWidth={1.75} aria-hidden="true" />
-                    </button>
-                  ) : null}
                   {task.status === "dispatched" ? (
                     <button
                       type="button"
@@ -729,8 +715,10 @@ export function ActivityTabView({
                       <span>{followLive ? "Following" : "Follow"}</span>
                     </button>
                   ) : null}
-                  {shownItems.length === 0 && onDownloadArchive === undefined ? null : (
-                    <ActivityOverflowMenu
+                  {<ActivityOverflowMenu
+                      triggerRef={searchTriggerRef}
+                      onSearch={() => setSearchOpen(true)}
+                      onOpenLastMessage={onOpenLastMessage}
                       hasRows={shownItems.length > 0}
                       archiveDownloading={archiveDownloading}
                       onDownloadArchive={onDownloadArchive}
@@ -745,8 +733,7 @@ export function ActivityTabView({
                           scrollToBottom("auto");
                         }
                       }}
-                    />
-                  )}
+                    />}
                 </div>
               ) : null}
               {hideTelemetry && searchOpen ? (

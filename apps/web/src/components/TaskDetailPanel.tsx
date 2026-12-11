@@ -15,6 +15,7 @@ import {
   LoadedDetailHeader,
   PendingDetailHeader,
 } from "./taskDetail/DetailHeader";
+import { ExpandedTaskReading, type ReadingMode } from "./taskDetail/ExpandedTaskReading";
 import { JsonViewer } from "./taskDetail/JsonViewer";
 import { UnifiedTaskPanel } from "./taskDetail/UnifiedTaskPanel";
 
@@ -163,6 +164,8 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     onScrollPositionChange,
   } = props;
 
+  const [tab, setTab] = useState<"overview" | "activity">("overview");
+  const [readingMode, setReadingMode] = useState<ReadingMode>("Activity");
   const [jsonMode, setJsonMode] = useState(false);
   const detailsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const mainScrollRef = useRef(0);
@@ -175,6 +178,8 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
   // worker drill-down.
   useEffect(() => {
     setJsonMode(false);
+    setReadingMode("Activity");
+    setTab("overview");
     setWorkerQuickId(null);
     mainScrollRef.current = 0;
   }, [selectionId]);
@@ -280,8 +285,8 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
         onCopyText={onCopyText}
         onSelectTask={onSelectTask}
         onClose={onClose}
-        jsonMode={jsonMode}
-        onToggleJson={() => setJsonMode(!jsonMode)}
+        jsonMode={expanded ? readingMode === "JSON" : jsonMode}
+        onToggleJson={() => expanded ? setReadingMode(readingMode === "JSON" ? "Activity" : "JSON") : setJsonMode(!jsonMode)}
         expanded={expanded}
         onToggleExpanded={onToggleExpanded ?? (() => undefined)}
         returnTask={returnTask}
@@ -292,7 +297,7 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
       />
   );
 
-  if (jsonMode) {
+  if (jsonMode && !expanded) {
     return (
       <aside className="detail-pane" aria-label="Task detail">
         {header}
@@ -332,8 +337,8 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     );
   }
 
-  return (
-    <aside className="detail-pane" aria-label="Task detail">
+  const context = (
+    <>
       {header}
 
       <div
@@ -353,6 +358,10 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
           />
         )}
         <UnifiedTaskPanel
+          tab={tab}
+          onTabChange={setTab}
+          overviewOnly={expanded}
+          omitResultArtifacts={expanded}
           hubConnected={hubConnected}
           activityClient={clientRef.current}
           clientRef={clientRef}
@@ -375,6 +384,13 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
           detailsTriggerRef={detailsTriggerRef}
         />
       </div>
-    </aside>
+    </>
   );
+  return <aside className={expanded ? "detail-pane expanded-task-pane" : "detail-pane"} aria-label="Task detail">
+    {expanded ? <>
+      <section className="workbench-context" aria-label="Task context">{context}</section>
+      <ExpandedTaskReading task={task} clientRef={clientRef} activityHint={activityHint} mode={readingMode}
+        onMode={setReadingMode} onCopyText={onCopyText} onOpenReport={openReport} />
+    </> : context}
+  </aside>;
 }

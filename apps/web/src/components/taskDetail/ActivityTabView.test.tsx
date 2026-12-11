@@ -185,8 +185,9 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     );
 
     expect(screen.queryByRole("searchbox", { name: "Search Activity" })).toBeNull();
-    const trigger = screen.getByRole("button", { name: "Search Activity" });
+    const trigger = screen.getByRole("button", { name: "More Activity actions" });
     fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Search Activity" }));
     const search = screen.getByRole("searchbox", { name: "Search Activity" });
     expect(document.activeElement).toBe(search);
     expect(search.closest(".activity-search-full")).not.toBeNull();
@@ -201,7 +202,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Close search" }));
     expect(screen.queryByRole("searchbox", { name: "Search Activity" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Search Activity" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "More Activity actions" })).toBeTruthy();
   });
 
   it("searches typed fields such as command text, file paths, and background task names", () => {
@@ -217,7 +218,8 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
         hideTelemetry
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
+    fireEvent.click(screen.getByRole("button", { name: "More Activity actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Search Activity" }));
     const search = screen.getByRole("searchbox", { name: "Search Activity" });
     const shownSeqs = (): string[] =>
       Array.from(
@@ -368,7 +370,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       />,
     );
 
-    for (const name of ["Search Activity", "Last message", "More Activity actions"]) {
+    for (const name of ["More Activity actions"]) {
       const button = screen.getByRole("button", { name });
       expect(button.classList.contains("activity-util-icon")).toBe(true);
       expect(button.querySelector("svg")).not.toBeNull();
@@ -378,7 +380,8 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     expect(screen.queryByRole("button", { name: "Top" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Latest" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Last message" }));
+    fireEvent.click(screen.getByRole("button", { name: "More Activity actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Last message" }));
     expect(onOpenLastMessage).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: "More Activity actions" }));

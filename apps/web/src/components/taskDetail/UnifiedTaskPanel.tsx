@@ -61,6 +61,8 @@ export interface UnifiedTaskPanelProps {
   readonly detailsTriggerRef?: RefObject<HTMLButtonElement | null>;
   /** Hide the tab row and render Overview alone (expanded workbench). */
   readonly overviewOnly?: boolean;
+  readonly tab?: "overview" | "activity";
+  readonly onTabChange?: (tab: "overview" | "activity") => void;
   /**
    * Leave Result & Artifacts out of Overview so a caller can render the shared
    * module separately (the expanded workbench's Result column). Defaults to
@@ -302,13 +304,16 @@ export function UnifiedTaskPanel({
   detailsTriggerRef,
   onExploreRelations,
   overviewOnly = false,
+  tab, onTabChange,
   omitResultArtifacts = false,
 }: UnifiedTaskPanelProps) {
   const fallbackClientRef = useRef<HubClient | null>(activityClient);
   fallbackClientRef.current = activityClient;
   const effectiveClientRef = clientRef ?? fallbackClientRef;
 
-  const [activeTab, setActiveTab] = useState<"overview" | "activity">("overview");
+  const [localTab, setLocalTab] = useState<"overview" | "activity">("overview");
+  const activeTab = tab ?? localTab;
+  const setActiveTab = onTabChange ?? setLocalTab;
 
   const worker =
     task.claimedWorkerId === null

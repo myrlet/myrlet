@@ -935,3 +935,33 @@
     animation: none !important;
   }
 }
+
+.inspector-slot.inspector-slot-workbench {
+  width: min(92vw, 1440px);
+  height: 88dvh;
+  max-height: 88dvh;
+}
+.inspector-slot-workbench > .expanded-task-pane {
+  display: grid;
+  grid-template-columns: minmax(320px, 380px) minmax(0, 1fr);
+  height: 100%;
+  max-height: none;
+}
+.workbench-context, .workbench-reading { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.workbench-context { border-right: 1px solid var(--border-subtle); }
+.workbench-reading > .task-detail-tabs { margin: 0; padding: 0 var(--space-4); flex: none; }
+.workbench-reading-body { overflow: auto; min-height: 0; padding: var(--space-4); }
+.run-telemetry { position: relative; }
+.run-telemetry .run-telemetry-popover {
+  position: absolute; z-index: 4; top: calc(100% + 4px); right: 0;
+  width: min(320px, 100%); max-height: min(360px, 50dvh); overflow: auto;
+  padding: var(--space-3); background: var(--bg-surface); border: 1px solid var(--border-default);
+  border-radius: var(--radius-md); box-shadow: var(--shadow-popover); display: block;
+}
+.run-telemetry-popover-head { display: flex; align-items: center; justify-content: space-between; }
+.run-telemetry-popover-grid { display: grid; gap: var(--space-2); }
+@media (max-width: 800px) {
+  .inspector-slot-workbench > .expanded-task-pane { display: block; overflow-y: auto; }
+  .workbench-context { border-right: 0; }
+  .workbench-reading-body { overflow: visible; }
+}

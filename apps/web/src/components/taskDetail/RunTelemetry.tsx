@@ -1,7 +1,12 @@
 /**
- * Activity's run telemetry bar: the claim and run facts merged into one
- * non-wrapping line (`Executor · Tokens · Slot`), with a `Details` reveal for
- * Duration, Model, Session ID, Claimed At, and the token breakdown.
+ * Activity's run telemetry: one non-wrapping summary line (`Executor · Tokens ·
+ * Slot`) and a `Details` overlay for the rest (Duration, Model, Harness session
+ * ID, Claimed At, token breakdown, Outcome, Cancel).
+ *
+ * The overlay is positioned out of flow and is opened on demand, so the Activity
+ * list never changes height when the reader inspects the run. It is a labelled
+ * `role="dialog"` layer: focus moves into it, Escape or the close button
+ * dismisses it, and focus returns to the `Details` trigger.
  *
  * Every value is a Hub fact; a missing claim or run record is stated in one
  * sentence instead of empty rows, and an unfinished duration stays `—`. The Hub
@@ -53,8 +58,33 @@ function tokenTotal(task: TaskRecord): string {
 
 export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
   const [open, setOpen] = useState(false);
+  const detailsId = useId();
+  const rootRef = useRef<HTMLElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const closeRef = useRef<HTMLButtonElement | null>(null);
   const run = task.run;
   const executorKind = run?.executorKind ?? task.executorKind ?? null;
+
+  const close = (): void => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+  useEscapeLayer(open, close);
+
+  // Move focus into the overlay when it opens, and dismiss it on an outside press.
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    closeRef.current?.focus();
+    const outside = (event: PointerEvent): void => {
+      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [open]);
 
   const isLiveRunning =
     task.status === "dispatched" && run?.startedAtMs != null && run.endedAtMs == null;
@@ -84,9 +114,9 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
         ? "—"
         : formatDuration(run.startedAtMs, run.endedAtMs);
 
-  // One non-wrapping line: the identity and the two compact counters. Duration
-  // and the rest live behind Details so the bar never wraps in the 380–420px
-  // workbench column.
+  // One non-wrapping line: the identity and the compact counters. Duration and
+  // the long identifiers stay in the overlay, so the bar never wraps and the
+  // Activity list never moves when Details opens.
   const facts: readonly { label: string; value: string }[] = [
     { label: "Tokens", value: tokenTotal(task) },
     { label: "Slot", value: task.slotId ?? "—" },
@@ -101,7 +131,7 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
       : { label: "Outcome", value: RUN_END_OUTCOME_LABELS[endOutcome], tone: endOutcome };
 
   return (
-    <section className="run-telemetry" aria-label="Run telemetry">
+    <section className="run-telemetry" aria-label="Run telemetry" ref={rootRef}>
       <div className="run-telemetry-bar">
         <span className="run-telemetry-fact run-telemetry-executor">
           <span className="visually-hidden">Executor</span>
@@ -126,10 +156,12 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
         ))}
         <span className="header-spacer" />
         <button
+          ref={triggerRef}
           type="button"
           className="run-telemetry-toggle"
           aria-expanded={open}
-          aria-controls="run-telemetry-details"
+          aria-controls={open ? detailsId : undefined}
+          aria-haspopup="dialog"
           onClick={() => setOpen((current) => !current)}
         >
           Details
@@ -143,75 +175,98 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
         </button>
       </div>
       {open ? (
-        <div className="run-telemetry-details" id="run-telemetry-details">
-        {endFact === null ? null : (
-          <span
-            className="run-telemetry-fact run-telemetry-end"
-            data-tone={endFact.tone}
-            title="How the final native Harness turn ended; not a Task success verdict"
-          >
-            <span className="run-telemetry-label">{endFact.label}</span>
-            <span className="run-telemetry-value run-telemetry-end-value">{endFact.value}</span>
-          </span>
-        )}
-          <span className="run-telemetry-detail">
-            <span className="run-telemetry-label">Duration</span>
-            <span className="run-telemetry-value tabular">{duration}</span>
-          </span>
-          <span className="run-telemetry-detail">
-            <span className="run-telemetry-label">Model</span>
-            <span className="run-telemetry-value mono">
-              {run?.model ?? <span className="cell-empty">— (not emitted)</span>}
-            </span>
-          </span>
-          <span className="run-telemetry-detail">
-            <span className="run-telemetry-label">Harness session ID</span>
-            <span className="run-telemetry-value mono">
-              {run?.sessionId ?? <span className="cell-empty">— (not emitted)</span>}
-            </span>
-          </span>
-          <span className="run-telemetry-detail">
-            <span className="run-telemetry-label">Claimed At</span>
-            <span className="run-telemetry-value mono">
-              {task.claimedAtMs === null ? (
-                <span className="cell-empty">—</span>
-              ) : (
-                formatTimestamp(task.claimedAtMs)
-              )}
-            </span>
-          </span>
-          {run?.usage != null ? (
+        <div
+          className="run-telemetry-details run-telemetry-popover"
+          id={detailsId}
+          role="dialog"
+          aria-modal="false"
+          aria-label="Run details"
+        >
+          <div className="run-telemetry-popover-head">
+            <span className="run-telemetry-popover-title">Run details</span>
+            <button
+              ref={closeRef}
+              type="button"
+              className="run-telemetry-close"
+              aria-label="Close run details"
+              title="Close run details"
+              onClick={close}
+            >
+              <X size={12} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="run-telemetry-popover-grid">
             <span className="run-telemetry-detail">
-              <span className="run-telemetry-label">Token breakdown</span>
+              <span className="run-telemetry-label">Duration</span>
+              <span className="run-telemetry-value tabular">{duration}</span>
+            </span>
+            <span className="run-telemetry-detail">
+              <span className="run-telemetry-label">Model</span>
+              <span className="run-telemetry-value mono">
+                {run?.model ?? <span className="cell-empty">— (not emitted)</span>}
+              </span>
+            </span>
+            <span className="run-telemetry-detail">
+              <span className="run-telemetry-label">Harness session ID</span>
+              <span className="run-telemetry-value mono">
+                {run?.sessionId ?? <span className="cell-empty">— (not emitted)</span>}
+              </span>
+            </span>
+            <span className="run-telemetry-detail">
+              <span className="run-telemetry-label">Claimed At</span>
+              <span className="run-telemetry-value mono">
+                {task.claimedAtMs === null ? (
+                  <span className="cell-empty">—</span>
+                ) : (
+                  formatTimestamp(task.claimedAtMs)
+                )}
+              </span>
+            </span>
+            <span className="run-telemetry-detail">
+              <span className="run-telemetry-label">Tokens</span>
               <span className="run-telemetry-value mono tabular">
-                {[
-                  run.usage.inputTokens !== null ? `in ${NUMBER_FMT.format(run.usage.inputTokens)}` : null,
-                  run.usage.outputTokens !== null ? `out ${NUMBER_FMT.format(run.usage.outputTokens)}` : null,
-                  run.usage.cacheReadTokens !== null ? `cache read ${NUMBER_FMT.format(run.usage.cacheReadTokens)}` : null,
-                  run.usage.cacheWriteTokens !== null ? `cache write ${NUMBER_FMT.format(run.usage.cacheWriteTokens)}` : null,
-                  run.usage.reasoningTokens !== null ? `reasoning ${NUMBER_FMT.format(run.usage.reasoningTokens)}` : null,
-                ]
-                  .filter((part): part is string => part !== null)
-                  .join(" · ") || "—"}
+                {run?.usage != null ? (
+                  [
+                    run.usage.inputTokens !== null ? `in ${NUMBER_FMT.format(run.usage.inputTokens)}` : null,
+                    run.usage.outputTokens !== null ? `out ${NUMBER_FMT.format(run.usage.outputTokens)}` : null,
+                    run.usage.cacheReadTokens !== null ? `cache read ${NUMBER_FMT.format(run.usage.cacheReadTokens)}` : null,
+                    run.usage.cacheWriteTokens !== null ? `cache write ${NUMBER_FMT.format(run.usage.cacheWriteTokens)}` : null,
+                    run.usage.reasoningTokens !== null ? `reasoning ${NUMBER_FMT.format(run.usage.reasoningTokens)}` : null,
+                  ]
+                    .filter((part): part is string => part !== null)
+                    .join(" · ") || "—"
+                ) : (
+                  <span className="cell-empty">— (not emitted)</span>
+                )}
               </span>
             </span>
-          ) : null}
-          {task.cancelState == null && task.status !== "cancelled" ? null : (
-            <span className="run-telemetry-detail">
-              <span className="run-telemetry-label">Cancel</span>
-              <span className="run-telemetry-value">
-                {task.cancelState == null
-                  ? "Answer not recorded"
-                  : CANCEL_STATE_LABELS[task.cancelState]}
+            {endFact === null ? null : (
+              <span
+                className="run-telemetry-detail run-telemetry-end"
+                data-tone={endFact.tone}
+                title="How the final native Harness turn ended; not a Task success verdict"
+              >
+                <span className="run-telemetry-label">{endFact.label}</span>
+                <span className="run-telemetry-value run-telemetry-end-value">{endFact.value}</span>
               </span>
-            </span>
-          )}
-          {task.cancelReason == null || task.cancelReason === "" ? null : (
-            <span className="run-telemetry-detail">
-              <span className="run-telemetry-label">Cancel reason</span>
-              <span className="run-telemetry-value">{task.cancelReason}</span>
-            </span>
-          )}
+            )}
+            {task.cancelState == null && task.status !== "cancelled" ? null : (
+              <span className="run-telemetry-detail">
+                <span className="run-telemetry-label">Cancel</span>
+                <span className="run-telemetry-value">
+                  {task.cancelState == null
+                    ? "Answer not recorded"
+                    : CANCEL_STATE_LABELS[task.cancelState]}
+                </span>
+              </span>
+            )}
+            {task.cancelReason == null || task.cancelReason === "" ? null : (
+              <span className="run-telemetry-detail">
+                <span className="run-telemetry-label">Cancel reason</span>
+                <span className="run-telemetry-value">{task.cancelReason}</span>
+              </span>
+            )}
+          </div>
         </div>
       ) : null}
     </section>
