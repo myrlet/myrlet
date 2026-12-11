@@ -218,7 +218,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
   it("hides the Filter popover in Worker Slots and states Hub, Worker, and slot facts", () => {
     render(<Harness calls={[]} />);
 
-    const workers = screen.getByRole("button", { name: /Workers online/ });
+    const workers = screen.getByRole("tab", { name: "Worker Slots" });
     expect(workers.getAttribute("title")).toContain("Hub live");
     expect(workers.getAttribute("title")).toContain("1/1 Workers online");
     expect(workers.getAttribute("title")).toContain("1/2 slots occupied");
@@ -319,7 +319,7 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
       screen.getByRole("button", { name: "Filter, 2 non-default filters" }),
     ).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /Workers/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "Worker Slots" }));
     const panel = document.querySelector(".worker-slots-view");
     expect(panel).not.toBeNull();
     // Worker Slots has no status narrowing of its own.
@@ -359,7 +359,7 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
     );
     expect(screen.getByRole("button", { name: "Dispatched" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /Workers/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "Worker Slots" }));
     const panel = document.querySelector(".worker-slots-view") as HTMLElement;
     fireEvent.click(await within(panel).findByText("Filtered target"));
 
@@ -380,15 +380,8 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
 
 describe("AuthenticatedWorkspace Worker administration", () => {
   function openWorkers(): HTMLElement {
-    fireEvent.click(screen.getByRole("button", { name: /Workers/ }));
-    const laneHeader = document.querySelector(".worker-lane-header") as HTMLElement | null;
-    if (laneHeader) {
-      fireEvent.click(laneHeader);
-      const manageBtn = screen.queryByRole("button", { name: /Manage Worker/i });
-      if (manageBtn) {
-        fireEvent.click(manageBtn);
-      }
-    }
+    fireEvent.click(screen.getByRole("button", { name: "Settings and theme" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Manage workers" }));
     return document.querySelector(".workers-panel") as HTMLElement;
   }
 

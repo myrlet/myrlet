@@ -218,7 +218,6 @@ export function TaskListPanel({
           <span>Task</span>
           <span className="list-panel-col-head-meta">
             <span className="list-panel-slot-worker">Worker</span>
-            <span className="list-panel-slot-avatar" />
             <span className="list-panel-slot-steps">Steps</span>
             <span className="list-panel-slot-duration">Duration</span>
             <span className="list-panel-slot-time">Updated</span>
@@ -327,21 +326,17 @@ export function TaskListPanel({
                       ) : null}
                     </span>
                     <span className="list-panel-row-meta tabular">
-                      <span className="list-panel-slot-worker truncate" title={workerName || undefined}>
-                        {workerName}
-                      </span>
-                      <span className="list-panel-slot-avatar" aria-hidden="true">
-                        {executorKind ? (
-                          <span className="worker-harness-pill-icon" data-kind={executorKind}>
-                            <HarnessGlyph kind={executorKind} />
-                          </span>
-                        ) : null}
+                      <span className="list-panel-slot-worker" title={workerName || undefined}>
+                        {executorKind && <span className="worker-harness-pill-icon" data-kind={executorKind} aria-hidden="true">
+                          <HarnessGlyph kind={executorKind} />
+                        </span>}
+                        <span className="truncate">{workerName || "—"}</span>
                       </span>
                       <span className="list-panel-slot-steps">
-                        {progress ?? ""}
+                        {progress ?? "—"}
                       </span>
                       <span className="list-panel-slot-duration">
-                        {duration}
+                        {duration || "—"}
                       </span>
                       <span className="list-panel-slot-time">
                         {formatRelativeTime(row.task.updatedAtMs)}

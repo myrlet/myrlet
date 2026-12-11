@@ -23,9 +23,7 @@ const CONNECTION_LABELS: Readonly<Record<ConnectionStatus, string>> = {
 export interface WorkspaceChromeProps {
   readonly elementRef?: RefObject<HTMLElement | null>;
   readonly connection: ConnectionStatus;
-  readonly workersOpen: boolean;
   readonly onToggleWorkers: () => void;
-  readonly workersTriggerRef: RefObject<HTMLButtonElement | null>;
   readonly onlineWorkerCount?: number;
   readonly totalWorkerCount?: number;
   readonly occupiedSlotCount?: number;
@@ -76,9 +74,7 @@ export interface WorkspaceChromeProps {
 export function WorkspaceChrome({
   elementRef,
   connection,
-  workersOpen,
   onToggleWorkers,
-  workersTriggerRef,
   onlineWorkerCount = 0,
   totalWorkerCount = 0,
   occupiedSlotCount = 0,
@@ -125,14 +121,6 @@ export function WorkspaceChrome({
   onSelectProjection,
 }: WorkspaceChromeProps) {
   const workerSlotsActive = projection === "workers";
-  const handleWorkersPillClick = (): void => {
-    if (onSelectProjection) {
-      onSelectProjection("workers");
-    } else {
-      onToggleWorkers();
-    }
-  };
-
   const workerTotalLabel = `${onlineWorkerCount}/${totalWorkerCount}`;
   const slotLabel = `${occupiedSlotCount}/${totalSlotCount} slots occupied`;
   const pendingLabel =
@@ -195,12 +183,14 @@ export function WorkspaceChrome({
                 aria-label="Worker Slots"
                 aria-selected={projection === "workers"}
                 className="projection-switch-btn"
-                title="Worker Slots"
+                title={workerTooltip}
+                aria-description={workerTooltip}
                 data-active={projection === "workers"}
                 onClick={() => onSelectProjection("workers")}
               >
                 <Layers size={13} strokeWidth={1.75} aria-hidden="true" />
                 <span>Worker Slots</span>
+                <span className="workers-trigger-count tabular" aria-hidden="true">{workerTotalLabel}</span>
               </button>
             </div>
           ) : null}
@@ -239,32 +229,6 @@ export function WorkspaceChrome({
               {CONNECTION_LABELS[connection]}
             </span>
           ) : null}
-
-          <button
-            ref={workersTriggerRef}
-            type="button"
-            className="workspace-workers-trigger workspace-bar-action"
-            data-open={workerSlotsActive || workersOpen}
-            aria-pressed={workerSlotsActive}
-            aria-label={`${workerTooltip}. Show Worker Slots.`}
-            title={workerTooltip}
-            onClick={handleWorkersPillClick}
-          >
-            <span
-              className="connection-dot"
-              data-state={connection === "connected" ? "online" : "offline"}
-              aria-hidden="true"
-            />
-            <span className="workspace-workers-label">Workers</span>
-            <span className="workers-trigger-count tabular" aria-hidden="true">
-              {workerTotalLabel}
-            </span>
-            {pendingWorkerCount > 0 ? (
-              <span className="workers-trigger-pending" aria-hidden="true">
-                {pendingWorkerCount}
-              </span>
-            ) : null}
-          </button>
 
           {onTogglePrompts ? (
             <button
@@ -307,6 +271,7 @@ export function WorkspaceChrome({
             onDisconnect={onDisconnect}
             disconnectPending={disconnectPending}
             onOpenShortcuts={onOpenShortcuts}
+            onOpenWorkers={onToggleWorkers}
             onOpenCapabilities={onOpenCapabilities}
             onOpenAdminAccess={onOpenAdminAccess}
             settings={settings}

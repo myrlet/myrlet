@@ -93,9 +93,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     [],
   );
   const atlasRef = useRef<TaskGraphControls | null>(null);
-  /* The real Workers trigger, so a drawer opened from the Inspector still
-     returns focus to a mounted control rather than a vanished row. */
-  const workersTriggerRef = useRef<HTMLButtonElement | null>(null);
   const settingsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const listTriggerRef = useRef<HTMLButtonElement | null>(null);
   const inspector = useInspectorPanel({
@@ -341,7 +338,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
          credential can hold a read-only session, and a transient policy-read
          failure proves nothing: fail closed until the Admin-only read succeeds. */
       canManage={hub.adminAuthorization === "confirmed"}
-      returnFocusRef={workersTriggerRef}
+      returnFocusRef={settingsTriggerRef}
       baseUrl={baseUrl}
       workers={workers}
       tasks={tasks}
@@ -387,12 +384,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         <WorkspaceChrome
           elementRef={chromeRef}
           connection={hub.connection}
-          workersOpen={workersOpen}
           onToggleWorkers={() => {
             setPromptsOpen(false);
             toggleWorkers();
           }}
-          workersTriggerRef={workersTriggerRef}
           onlineWorkerCount={onlineWorkers.length}
           totalWorkerCount={workers.length}
           occupiedSlotCount={occupiedSlotCount}

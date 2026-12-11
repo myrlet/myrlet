@@ -147,6 +147,7 @@
 .history-ledger {
   position: relative;
   container-type: inline-size;
+  --history-reading-width: 760px;
   --history-columns: 20px minmax(0, 1fr) minmax(56px, 96px) 52px 66px 68px;
   flex: none;
   border-top: 1px solid var(--border-default);
@@ -220,8 +221,9 @@
   overflow-anchor: none;
 }
 
-.history-ledger-tools { position: absolute; top: 0; right: var(--space-3); display: flex; align-items: center; gap: 4px; height: 32px; }
+.history-ledger-tools { position: absolute; top: 0; right: max(var(--space-3), calc(100% - var(--history-reading-width) + var(--space-3))); display: flex; align-items: center; gap: 4px; height: 32px; }
 .history-ledger-tools input { width: min(180px, 32cqw); height: 24px; padding: 2px 6px; }
+.history-ledger-columns, .history-ledger-row { max-width: var(--history-reading-width); }
 .history-ledger-columns { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: var(--history-columns); gap: 8px; padding: 6px var(--space-4); background: var(--bg-surface); color: var(--text-muted); font-size: var(--text-sm); font-weight: 500; }
 .history-ledger-columns > :nth-child(n+4) { text-align: right; }
 .history-ledger-worker { color: var(--text-secondary); font-size: var(--text-xs); }
@@ -991,7 +993,4 @@
   .inspector-slot-workbench > .expanded-task-pane { display: block; overflow-y: auto; }
   .workbench-context { border-right: 0; }
   .workbench-reading-body { overflow: visible; }
-  /* Keep an in-section popover inside the phone column. */
-  .run-telemetry .run-telemetry-popover { position: static; width: 100%; max-height: none; margin-top: var(--space-2); }
-
 }

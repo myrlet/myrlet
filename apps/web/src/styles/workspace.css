@@ -120,22 +120,6 @@
   white-space: normal;
 }
 
-.workspace-workers-trigger .workers-trigger-pending {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 5px;
-  border-radius: var(--radius-lg);
-  background: var(--status-pending-bg);
-  border: 1px solid var(--status-pending-border);
-  color: var(--status-pending-fg);
-  font-size: 10px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-}
-
 .workspace-root[data-hub-offline="true"] .task-card-progress-shimmer,
 .workspace-root[data-hub-offline="true"] .task-card-step[data-state="next"],
 .workspace-root[data-hub-offline="true"] .atlas-group-segment[data-status="dispatched"],
@@ -207,45 +191,6 @@
 .workspace-bar-action[data-active="true"] {
   border-color: color-mix(in srgb, var(--accent) 42%, transparent);
   background: var(--bg-selected);
-}
-
-.workspace-workers-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-  height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--bg-canvas);
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  font-weight: 550;
-  white-space: nowrap;
-  transition: var(--transition-control);
-}
-
-.workspace-workers-trigger:hover,
-.workspace-workers-trigger[data-open="true"] {
-  border-color: var(--border-strong);
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.workspace-workers-trigger .connection-dot {
-  width: 7px;
-  height: 7px;
-}
-
-.workspace-workers-label {
-  font-weight: 600;
-}
-
-.workspace-workers-trigger .workers-trigger-count {
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
 }
 
 /* Filter popover: perspective, status multi-select, and active tokens. */
@@ -618,8 +563,7 @@
   }
 
   .workspace-bar-action-label,
-  .workspace-filter-trigger > span:not(.workspace-filter-count),
-  .workspace-workers-label {
+  .workspace-filter-trigger > span:not(.workspace-filter-count) {
     display: none;
   }
 
@@ -665,7 +609,6 @@
   .workspace-chrome .projection-switch-btn { width: 28px; padding: 0; }
   .workspace-chrome .projection-switch-btn span,
   .workspace-bar .mode-switch-btn .kbd,
-  .workspace-workers-trigger .workers-trigger-pending,
   .workspace-nav-slash { display: none; }
   .workspace-bar-action, .workspace-bar .mode-switch-btn { gap: 3px; padding: 0 5px; }
   .workspace-chrome .workspace-health { position: absolute; top: calc(100% + 4px); right: 8px; }
@@ -716,7 +659,7 @@
   width: min(760px, calc(100vw - 32px));
   max-width: 100%;
   min-width: 0;
-  --finder-columns: minmax(0, 1fr) 96px 18px 48px 68px 72px 22px;
+  --finder-columns: minmax(0, 1fr) 110px 48px 68px 72px 22px;
   max-height: min(78vh, 680px);
   min-height: 280px;
   display: flex;
@@ -957,6 +900,10 @@
 }
 
 .list-panel-slot-worker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   color: var(--text-muted);
   text-align: left;
   font-size: var(--text-xs);
@@ -972,15 +919,7 @@
 
 @media (max-width: 600px) {
   .workspace-list-panel { --finder-columns: minmax(0, 1fr) 44px 64px 22px; }
-  .workspace-list-panel :is(.list-panel-slot-worker, .list-panel-slot-avatar, .list-panel-slot-duration) { display: none; }
-}
-
-.list-panel-slot-avatar {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
+  .workspace-list-panel :is(.list-panel-slot-worker, .list-panel-slot-duration) { display: none; }
 }
 
 .list-panel-slot-steps {
@@ -1235,5 +1174,5 @@
 }
 
 .list-panel-status-heading { padding: 12px 12px 4px; color: var(--text-muted); font-size: var(--text-sm); font-weight: 500; list-style: none; }
-.list-panel-keyboard { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 9px 16px; color: var(--text-secondary); font-size: var(--text-xs); border-top: 1px solid var(--border-subtle); }
+.list-panel-keyboard { flex: none; display: flex; align-items: center; justify-content: flex-start; gap: 8px; padding: 9px 16px; color: var(--text-secondary); font-size: var(--text-xs); border-top: 1px solid var(--border-subtle); }
 .workspace-list-panel { background: var(--bg-raised); }

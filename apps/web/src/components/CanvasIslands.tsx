@@ -14,6 +14,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { RefObject } from "react";
 import {
   Cpu,
+  ChevronRight,
+  Layers,
   KeyRound,
   Keyboard,
   Monitor,
@@ -250,6 +252,7 @@ export interface RightIslandProps {
   /** A logout request is outstanding; the disconnect action stays disabled. */
   readonly disconnectPending?: boolean;
   readonly onOpenShortcuts: () => void;
+  readonly onOpenWorkers: () => void;
   readonly onOpenCapabilities: () => void;
   readonly onOpenAdminAccess: () => void;
   readonly settings: SecurityTrustSettings | null;
@@ -266,6 +269,7 @@ export function RightIsland(props: RightIslandProps) {
     onDisconnect,
     disconnectPending,
     onOpenShortcuts,
+    onOpenWorkers,
     onOpenCapabilities,
     onOpenAdminAccess,
     settings,
@@ -406,6 +410,15 @@ export function RightIsland(props: RightIslandProps) {
 
           <div className="settings-divider" role="separator" />
 
+          <button type="button" className="settings-menu-item" role="menuitem" onClick={() => {
+            setMenuOpen(false);
+            onOpenWorkers();
+          }}>
+            <Layers size={14} aria-hidden="true" />
+            <span className="settings-menu-item-label">Manage workers</span>
+            <ChevronRight size={13} aria-hidden="true" />
+          </button>
+
           <button
             type="button"
             className="settings-menu-item"
@@ -417,6 +430,7 @@ export function RightIsland(props: RightIslandProps) {
           >
             <SlidersHorizontal size={14} strokeWidth={1.75} aria-hidden="true" />
             <span className="settings-menu-item-label">Capabilities</span>
+            <ChevronRight size={13} aria-hidden="true" />
           </button>
 
           <button
@@ -430,6 +444,7 @@ export function RightIsland(props: RightIslandProps) {
           >
             <KeyRound size={14} strokeWidth={1.75} aria-hidden="true" />
             <span className="settings-menu-item-label">Admin access</span>
+            <ChevronRight size={13} aria-hidden="true" />
           </button>
 
           <div className="settings-divider" role="separator" />
