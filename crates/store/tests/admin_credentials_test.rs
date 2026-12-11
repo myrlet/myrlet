@@ -569,6 +569,26 @@ async fn the_local_credential_list_never_carries_token_material() {
     );
 }
 
+#[tokio::test]
+async fn devices_list_reports_whether_the_web_login_credential_exists() {
+    let store = store().await;
+    let (reply, _) = store
+        .run_local_admin(LocalAdminCommand::DevicesList, T0)
+        .await
+        .unwrap();
+    assert!(!reply.web_credential_exists);
+
+    store
+        .run_local_admin(LocalAdminCommand::WebTokenCreate, T0 + 1)
+        .await
+        .unwrap();
+    let (reply, _) = store
+        .run_local_admin(LocalAdminCommand::DevicesList, T0 + 2)
+        .await
+        .unwrap();
+    assert!(reply.web_credential_exists);
+}
+
 /// Issue one approved credential and return `(credentialId, token)`.
 async fn issue(store: &HubStore, now: i64) -> (String, String) {
     let (request_id, device_code, _) = request(store, now).await;

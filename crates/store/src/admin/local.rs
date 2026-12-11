@@ -6,6 +6,7 @@ use protocol::{HubEventEnvelope, LocalAdminCommand, LocalAdminReply};
 
 use crate::error::StoreError;
 
+use super::auth::web_credential_verifier;
 use super::credentials::{
     delete_credential, list_admin_credentials, revoke_all_admin_credentials,
     set_web_admin_password, set_web_admin_token,
@@ -23,6 +24,7 @@ pub fn run_local_admin(
     match command {
         LocalAdminCommand::DeviceRequestsList | LocalAdminCommand::DevicesList => {
             reply.requests = list_pending_device_requests(conn, now_ms)?;
+            reply.web_credential_exists = web_credential_verifier(conn)?.is_some();
             if matches!(command, LocalAdminCommand::DevicesList) {
                 reply.credentials = list_admin_credentials(conn)?;
             }
