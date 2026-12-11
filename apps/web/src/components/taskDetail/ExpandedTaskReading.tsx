@@ -36,11 +36,13 @@ export function ExpandedTaskReading({ task, clientRef, activityHint, mode, onMod
         onClick={() => onMode(item)}>{item}</button>)}
     </div>
     <div className="workbench-reading-body" role="tabpanel" aria-label={mode} key={mode}>
-      {mode === "Activity" && <InlineExecutionDetails task={task} clientRef={clientRef} activityHint={activityHint}
-        expanded standalone onToggleExpanded={() => {}} onOpenReport={onOpenReport} onCopyText={onCopyText} />}
-      {mode === "Result & Artifacts" && <ResultAndArtifacts task={task} outputs={outputs} clientRef={clientRef}
-        onOpenReport={onOpenReport} onCopyText={onCopyText} emptyFallback={<p className="detail-empty">No result or artifacts yet.</p>} />}
-      {mode === "JSON" && <JsonViewer value={task} onCopyText={onCopyText} />}
+      <div className="workbench-reading-content">
+        {mode === "Activity" && <InlineExecutionDetails task={task} clientRef={clientRef} activityHint={activityHint}
+          expanded standalone onToggleExpanded={() => {}} onOpenReport={onOpenReport} onCopyText={onCopyText} />}
+        {mode === "Result & Artifacts" && <ResultAndArtifacts key={task.id} initiallyExpanded={task.status === "finished"} task={task} outputs={outputs} clientRef={clientRef}
+          onOpenReport={onOpenReport} onCopyText={onCopyText} emptyFallback={<p className="reading-empty" role="status">No result or artifacts yet.</p>} />}
+        {mode === "JSON" && <JsonViewer value={task} onCopyText={onCopyText} />}
+      </div>
     </div>
   </section>;
 }

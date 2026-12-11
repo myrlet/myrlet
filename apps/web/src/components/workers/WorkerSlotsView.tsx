@@ -211,6 +211,24 @@ export function WorkerSlotsView({
                         aria-hidden="true"
                       />
                       <span className="worker-lane-name">{workerLabel(worker)}</span>
+
+                    </div>
+                    <div className="worker-lane-capacity">
+                      <span className="worker-lane-running tabular">
+                        {occupiedCount}/{totalSlots} running
+                      </span>
+                      <span className="worker-lane-free tabular">{freeCount} free</span>
+                      <span className="worker-slot-bar" aria-hidden="true">
+                        {Array.from({ length: totalSlots }, (_, index) => (
+                          <span
+                            key={`segment-${worker.workerId}-${index}`}
+                            className="worker-slot-segment"
+                            data-state={index < occupiedCount ? "busy" : "free"}
+                          />
+                        ))}
+                      </span>
+                    </div>
+                    <div className="worker-lane-metadata">
                       <span className="worker-lane-host">
                         <span className="worker-lane-field-label">Host</span>
                         <span className="mono">{worker.workerId}</span>
@@ -228,21 +246,6 @@ export function WorkerSlotsView({
                         </span>
                       ) : null}
                     </div>
-                    <div className="worker-lane-capacity">
-                      <span className="worker-lane-running tabular">
-                        {occupiedCount}/{totalSlots} running
-                      </span>
-                      <span className="worker-lane-free tabular">{freeCount} free</span>
-                      <span className="worker-slot-bar" aria-hidden="true">
-                        {Array.from({ length: totalSlots }, (_, index) => (
-                          <span
-                            key={`segment-${worker.workerId}-${index}`}
-                            className="worker-slot-segment"
-                            data-state={index < occupiedCount ? "busy" : "free"}
-                          />
-                        ))}
-                      </span>
-                    </div>
                   </button>
 
                   {liveTasks.length === 0 ? (
@@ -253,7 +256,7 @@ export function WorkerSlotsView({
                         : `All ${totalSlots} ${totalSlots === 1 ? "slot" : "slots"} idle`}
                     </div>
                   ) : (
-                    <div className="worker-lane-slots">
+                    <div className="worker-lane-slots" data-four-slots={liveTasks.length === 4 || undefined}>
                       {liveTasks.map((task) => {
                         const isSelected = selectedTaskId === task.id;
                         const isRelated = relatedIds.has(task.id);

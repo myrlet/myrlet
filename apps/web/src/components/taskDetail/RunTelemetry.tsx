@@ -97,14 +97,7 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
   }, [isLiveRunning, task.id]);
 
   if (run === null && task.claimedWorkerId === null) {
-    return (
-      <section className="run-telemetry" data-empty="true" aria-label="Run telemetry">
-        <p className="run-telemetry-empty">
-          No claim or run record. The Process executor reports none, and a Harness that
-          emits no structured output leaves this empty.
-        </p>
-      </section>
-    );
+    return null;
   }
 
   const duration =
@@ -213,7 +206,7 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
               </span>
             </span>
             <span className="run-telemetry-detail">
-              <span className="run-telemetry-label">Claimed At</span>
+              <span className="run-telemetry-label">Claimed at</span>
               <span className="run-telemetry-value mono">
                 {task.claimedAtMs === null ? (
                   <span className="cell-empty">—</span>

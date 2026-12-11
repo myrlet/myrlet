@@ -246,6 +246,8 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   } = useAtlasViewport({
     stageRef,
     bounds,
+    inspectorOpen,
+    layoutReady: standaloneColumns !== null,
     anchors: spatial.groups.map((group) => ({ rootId: group.rootId, x: group.x, y: group.y })),
     positions,
     selectedTaskId,
@@ -329,6 +331,12 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     }
     const key = `${selectedTaskId}:${inspectorOpen}`;
     if (lastRevealKeyRef.current === key) return;
+    // The opening fit owns this frame. A pan derived from the previous render
+    // would overwrite that fit and bring back the old zoom.
+    if (lastRevealKeyRef.current === null) {
+      lastRevealKeyRef.current = key;
+      return;
+    }
     const element = stageRef.current;
     const position = positions.get(selectedTaskId);
     if (!element || position === undefined) return;
@@ -515,7 +523,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     setCollapsedGroups((current) => toggleIn(current, rootId));
   }, []);
 
-  const viewWorld = visibleWorldRect(view, viewport, inspectorOpen ? 20 : 0);
+  const viewWorld = visibleWorldRect(view, viewport);
   const density = densityFor(view.scale);
   const empty = layoutTasks.length === 0;
 

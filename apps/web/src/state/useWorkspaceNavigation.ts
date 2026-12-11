@@ -96,7 +96,7 @@ export function useWorkspaceNavigation({
    * operator's filters; otherwise widen the scope first so it cannot open hidden.
    */
   const jumpToTask = useCallback(
-    (taskId: string) => {
+    (taskId: string, flyToCanvas = true) => {
       if (!visibleTaskIds.has(taskId)) {
         const spaceId = spaceIdByTaskId.get(taskId);
         if (spaceId !== undefined && currentSpace !== ALL_TASKS && spaceId !== currentSpace) {
@@ -111,7 +111,7 @@ export function useWorkspaceNavigation({
       }
       revealTask(taskId);
       /* The canvas consumes this once and animates the camera to the card. */
-      setFlyToTaskId(taskId);
+      setFlyToTaskId(flyToCanvas ? taskId : null);
     },
     [
       clearStatuses,

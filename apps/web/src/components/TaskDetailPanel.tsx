@@ -220,6 +220,7 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     return (
       <aside className="detail-pane" aria-label="Task detail">
         <PendingDetailHeader
+          copyId={() => onCopyText("Task ID", selectionId)}
           historyLabel={props.fromHistory ? (summary?.archivedAtMs != null ? "History · Archived" : "History") : undefined}
           title={summary?.title || summary?.id || selectionId}
           status={summary?.status ?? null}
@@ -287,8 +288,8 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
         onCopyText={onCopyText}
         onSelectTask={onSelectTask}
         onClose={onClose}
-        jsonMode={expanded ? readingMode === "JSON" : jsonMode}
-        onToggleJson={() => expanded ? setReadingMode(readingMode === "JSON" ? "Activity" : "JSON") : setJsonMode(!jsonMode)}
+        jsonMode={jsonMode}
+        onToggleJson={() => setJsonMode(!jsonMode)}
         expanded={expanded}
         onToggleExpanded={onToggleExpanded ?? (() => undefined)}
         returnTask={returnTask}

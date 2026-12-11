@@ -3,11 +3,10 @@
  * read loads or after it failed) and the loaded header.
  *
  * The loaded header shows task identity, ancestry when available, and view
- * controls. Secondary actions live in the task tools disclosure. Neither header decides
- * anything about the Task; they only present the facts the panel was handed,
- * and every chip only copies text — the Web UI never writes.
+ * controls. Both headers share the same rows while the detail read settles.
  */
 
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
@@ -166,6 +165,48 @@ function AncestryBreadcrumb({
   );
 }
 
+function TaskHeader({ title, context, metadata, actions, id, onClose, expanded, onToggleExpanded, jsonMode, onToggleJson }: {
+  readonly title: string;
+  readonly context?: ReactNode;
+  readonly metadata: ReactNode;
+  readonly actions?: ReactNode;
+  readonly id: ReactNode;
+  readonly onClose: () => void;
+  readonly expanded: boolean;
+  readonly onToggleExpanded?: () => void;
+  readonly jsonMode?: boolean;
+  readonly onToggleJson?: () => void;
+}) {
+  const jsonReason = "Task JSON is available once the Task record loads.";
+  return (
+    <header className="detail-header task-header">
+      <div className="task-header-topline">
+        <div className="task-header-context">{context}</div>
+        <div className="detail-header-tools" role="group" aria-label="Task view controls">
+          {!expanded && <button type="button" className="detail-header-tool-btn" data-active={jsonMode || undefined}
+            aria-label={onToggleJson ? (jsonMode ? "Hide Task JSON" : "Show Task JSON") : "JSON"}
+            aria-disabled={!onToggleJson || undefined} aria-description={onToggleJson ? undefined : jsonReason}
+            title={onToggleJson ? (jsonMode ? "Back to Task details" : "View raw Task JSON") : jsonReason} onClick={onToggleJson}>
+            <Braces size={12} aria-hidden="true" /><span>{jsonMode ? "Details" : "JSON"}</span>
+          </button>}
+          {onToggleExpanded && <button type="button" className="icon-button" onClick={onToggleExpanded}
+            aria-label={expanded ? "Collapse Focus Reader to side workbench" : "Expand to Focus Reader"}
+            title={expanded ? "Collapse to side workbench" : "Expand to Focus Reader (⤢)"}>
+            {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+          </button>}
+          <CloseButton onClose={onClose} />
+        </div>
+      </div>
+      <h2 className="detail-title detail-title-clamp" title={title}>{title}</h2>
+      <div className="task-header-facts">
+        <div className="detail-meta-tags" aria-label="Task metadata">{metadata}</div>
+        <div className="task-header-actions" role="group" aria-label="Task actions">{actions}</div>
+      </div>
+      <div className="task-header-id">{id}</div>
+    </header>
+  );
+}
+
 export interface PendingDetailHeaderProps {
   /** Snapshot title, or the Task ID when the Snapshot has no row for it. */
   readonly title: string;
@@ -174,78 +215,29 @@ export interface PendingDetailHeaderProps {
   readonly taskId: string;
   /** A first read is in flight. */
   readonly loading: boolean;
+  readonly copyId?: () => void;
   readonly onClose: () => void;
   readonly expanded?: boolean;
   readonly onToggleExpanded?: () => void;
 }
 
-/**
- * Header used while no full Task record exists yet. Ancestry is unknown here,
- * so it states only the facts it has and keeps the loaded header's geometry:
- * title, one metadata row, and the utility row, with no breadcrumb eyebrow.
- * The view controls keep the loaded header's top-right position; JSON stays
- * disabled until the authoritative record arrives.
- */
+/** Snapshot facts keep the pending header aligned with the authoritative record. */
 export function PendingDetailHeader({
   title,
   historyLabel,
   status,
   taskId,
   loading,
+  copyId,
   onClose,
   expanded = false,
   onToggleExpanded,
 }: PendingDetailHeaderProps) {
-  const jsonReason = "Task JSON is available once the Task record loads.";
-  return (
-    <header className="detail-header detail-header-pending">
-      <div className="detail-header-tools" role="group" aria-label="Task view controls">
-        <button
-          type="button"
-          className="detail-header-tool-btn"
-          aria-disabled="true"
-          aria-description={jsonReason}
-          title={jsonReason}
-        >
-          <Braces size={12} strokeWidth={1.75} aria-hidden="true" />
-          <span>JSON</span>
-        </button>
-        {onToggleExpanded ? (
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={expanded ? "Collapse Focus Reader to side workbench" : "Expand to Focus Reader"}
-            title={expanded ? "Collapse to side workbench" : "Expand to Focus Reader (⤢)"}
-            onClick={onToggleExpanded}
-          >
-            {expanded ? (
-              <Minimize2 size={14} strokeWidth={1.75} aria-hidden="true" />
-            ) : (
-              <Maximize2 size={14} strokeWidth={1.75} aria-hidden="true" />
-            )}
-          </button>
-        ) : null}
-        <CloseButton onClose={onClose} />
-      </div>
-      <div className="detail-heading">
-        {historyLabel && <span className="detail-breadcrumb-current">{historyLabel}</span>}
-        <h2 className="detail-title detail-title-clamp" title={title}>
-          {title}
-        </h2>
-        <div className="detail-subtitle detail-meta-tags" aria-label="Task metadata">
-          {status === null ? null : <TaskStatusBadge status={status} />}
-          {loading ? (
-            <span className="detail-refreshing" role="status">
-              Loading…
-            </span>
-          ) : null}
-        </div>
-        <div className="detail-utility-row">
-          <span className="detail-id-chip mono">{middleTruncateId(taskId)}</span>
-        </div>
-      </div>
-    </header>
-  );
+  return <TaskHeader title={title} context={historyLabel} onClose={onClose} expanded={expanded}
+    onToggleExpanded={onToggleExpanded} metadata={<>
+      {status && <TaskStatusBadge status={status} />}
+      {loading && <span className="visually-hidden" role="status">Loading…</span>}
+    </>} id={copyId ? <CopyIdChip taskId={taskId} copyId={copyId} /> : <span className="detail-id-chip mono">{middleTruncateId(taskId)}</span>} />;
 }
 
 export interface LoadedDetailHeaderProps {
@@ -323,101 +315,29 @@ export function LoadedDetailHeader({
         ? "Harness interrupted"
         : null;
 
-  const hasTopBar = returnTask !== null || ancestry.length > 1;
-
-  return (
-    <header className="detail-header">
-      {/* View controls stay pinned to the top-right corner in every header
-          state, so loading, title wrapping, and extra facts never move them. */}
-      <div className="detail-header-tools" role="group" aria-label="Task view controls">
-        <button
-          type="button"
-          className="detail-header-tool-btn"
-          data-active={jsonMode ? "true" : undefined}
-          aria-label={jsonMode ? "Hide Task JSON" : "Show Task JSON"}
-          title={jsonMode ? "Back to Task details" : "View raw Task JSON"}
-          onClick={onToggleJson}
-        >
-          <Braces size={12} strokeWidth={1.75} aria-hidden="true" />
-          <span>{jsonMode ? "Details" : "JSON"}</span>
-        </button>
-        {onToggleExpanded ? (
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={expanded ? "Collapse Focus Reader to side workbench" : "Expand to Focus Reader"}
-            title={expanded ? "Collapse to side workbench" : "Expand to Focus Reader (⤢)"}
-            onClick={onToggleExpanded}
-          >
-            {expanded ? (
-              <Minimize2 size={14} strokeWidth={1.75} aria-hidden="true" />
-            ) : (
-              <Maximize2 size={14} strokeWidth={1.75} aria-hidden="true" />
-            )}
-          </button>
-        ) : null}
-        <CloseButton onClose={onClose} />
-      </div>
-      <div className="detail-heading">
-        {historyLabel && <span className="detail-breadcrumb-current">{historyLabel}</span>}
-        <h2 className="detail-title detail-title-clamp" title={task.task.title}>
-          {task.task.title}
-        </h2>
-        <div className="detail-subtitle detail-meta-tags" aria-label="Task metadata">
-          <TaskStatusBadge status={status} />
-          {executorKind && <span className="detail-meta-tag detail-header-fact" title="Executor">
-            <HarnessGlyph kind={executorKind} /><span>{harnessName(executorKind)}</span>
-          </span>}
-          <span className="detail-header-time tabular" title={`Updated ${new Date(task.updatedAtMs).toLocaleString()}`}>
-            {timeLabel && <>{timeLabel} · </>}{updatedText}
-          </span>
-          {loading && <span className="detail-refreshing" role="status">Updating…</span>}
-        </div>
-        <div className="detail-utility-row" role="group" aria-label="Task detail tools">
-          <CopyIdChip key={taskId} taskId={taskId} copyId={copyId} />
-          <span className="header-spacer" />
-          <TaskActions status={status} />
-        </div>
-        {(task.archivedAtMs != null || endOutcomeFact) && <div className="detail-subtitle">
-          {task.archivedAtMs != null ? (
-            <span
-              className="detail-archived-badge"
-              title={`Archived ${new Date(task.archivedAtMs).toLocaleString()} · Hub retains full record; Worker may prune its local directory only after 72h and safety checks (cleanup is not observed by the Hub)`}
-            >
-              <Archive size={11} strokeWidth={1.75} aria-hidden="true" />
-              <span>Archived</span>
-            </span>
-          ) : null}
-          {endOutcomeFact === null ? null : (
-            <span
-              className="detail-meta-tag detail-header-fact detail-header-outcome"
-              data-tone={endOutcome}
-              title="How the Harness's final native turn ended; not a Task success verdict"
-            >
-              <span>{endOutcomeFact}</span>
-            </span>
-          )}
-        </div>}
-        {hasTopBar ? (
-          <div className="detail-header-top">
-            {returnTask === null ? null : (
-              <button
-                type="button"
-                className="detail-return-task"
-                onClick={onReturnTask}
-                title={`Back to ${returnTask.title}`}
-              >
-                ← Back to original Task
-              </button>
-            )}
-            {ancestry.length > 1 && (
-              <nav className="detail-breadcrumb" aria-label="Task ancestry">
-                <AncestryBreadcrumb ancestry={ancestry} onSelectTask={onSelectTask} />
-              </nav>
-            )}
-          </div>
-        ) : null}
-      </div>
-    </header>
-  );
+  return <TaskHeader title={task.task.title} onClose={onClose} expanded={expanded} onToggleExpanded={onToggleExpanded}
+    jsonMode={jsonMode} onToggleJson={onToggleJson} context={<>
+      {returnTask ? <button type="button" className="detail-return-task" onClick={onReturnTask} title={`Back to ${returnTask.title}`}>
+        ← Back to original Task
+      </button> : historyLabel ? <span>{historyLabel}</span> : ancestry.length > 1 ? (
+        <nav className="detail-breadcrumb" aria-label="Task ancestry"><AncestryBreadcrumb ancestry={ancestry} onSelectTask={onSelectTask} /></nav>
+      ) : null}
+      {task.archivedAtMs != null && !historyLabel?.includes("Archived") && (
+        <span className="detail-archived-badge" title={`Archived ${new Date(task.archivedAtMs).toLocaleString()} · Hub retains full record; Worker may prune its local directory only after 72h and safety checks (cleanup is not observed by the Hub)`}>
+          <Archive size={11} aria-hidden="true" /> Archived
+        </span>
+      )}
+      {endOutcomeFact && <span className="detail-header-outcome" data-tone={endOutcome}>{endOutcomeFact}</span>}
+    </>} metadata={<>
+      <TaskStatusBadge status={status} />
+      {executorKind && <span className="detail-meta-tag detail-header-fact" title="Executor" aria-label={harnessName(executorKind)}>
+        <HarnessGlyph kind={executorKind} /><span>{harnessName(executorKind)}</span>
+      </span>}
+      <span className="detail-header-time tabular" title={`Updated ${new Date(task.updatedAtMs).toLocaleString()}`}>
+        {timeLabel && <>{timeLabel} · </>}{updatedText}
+      </span>
+    </>} actions={<TaskActions status={status} />} id={<>
+      <CopyIdChip key={taskId} taskId={taskId} copyId={copyId} />
+      {loading && <span className="detail-refreshing" role="status">Updating…</span>}
+    </>} />;
 }

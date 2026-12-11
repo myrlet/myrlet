@@ -100,6 +100,20 @@ const allKinds: readonly ActivityItem[] = [
 ];
 
 describe("ActivityTabView typed-kind support and raw archive download", () => {
+  it("shows a single loading, empty or error message before a Task has a run", () => {
+    const task = makeTaskRecord("draft-empty", { status: "draft", activityCount: 0 });
+    const state = makeActivityState([]);
+    const timeline = (activity: typeof state) => <ActivityTabView task={task} activity={activity} onCopyText={vi.fn()} hideTelemetry />;
+    const view = render(timeline({ ...state, awaitingFirstPage: true }));
+    expect(screen.getByRole("status").textContent).toBe("Loading Activity…");
+    expect(screen.queryByText(/No Activity captured|No claim or run/)).toBeNull();
+    view.rerender(timeline(state));
+    expect(screen.getByRole("status").textContent).toBe("No Activity captured yet.");
+    view.rerender(timeline({ ...state, error: "Timeline read failed" }));
+    expect(screen.getByRole("alert").textContent).toContain("Timeline read failed");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it("renders every Activity kind, counts Harness and tool errors, and filters the shared buckets", () => {
     const task = makeTaskRecord("task-kinds", {
       status: "finished",
@@ -148,6 +162,8 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
 
     // Errors keeps the failed command and the Harness error.
     fireEvent.click(filters.getByRole("button", { name: /^Errors/ }));
+    expect(filters.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("false");
+    expect(filters.getAllByRole("button", { pressed: true })).toEqual([filters.getByRole("button", { name: /^Errors/ })]);
     expect(shownSeqs()).toEqual(["1", "2"]);
 
     // Tools is the shared command/fileRead/fileChange/toolCall bucket.

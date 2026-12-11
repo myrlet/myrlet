@@ -19,11 +19,13 @@ import type {
   TaskStatus,
   TaskTreeResponse,
 } from "../../api/types";
+import { TASK_STATUS_META } from "../../format";
 import { shortId } from "../../model/shortId";
 import { taskDisplayTitle } from "../../model/taskDisplay";
 import { buildTaskRelationIndex } from "../../model/taskPresentation";
 import type { TaskRelationIndex } from "../../model/taskPresentation";
 import { TaskStatusBadge } from "../StatusBadge";
+import { DetailSection } from "./DetailSection";
 
 /* --------------------------------------------------------------------- */
 /* 5. Inline relations                                                    */
@@ -77,13 +79,15 @@ function RelationGroup({
                 className="dep-card-main"
                 onClick={() => onSelectTask?.(row.id)}
                 disabled={onSelectTask === undefined}
-                aria-label={`Open ${title.toLowerCase()} Task ${row.id}`}
+                aria-label={`Open ${title.toLowerCase()} Task ${row.id}${
+                  row.status === null ? "" : ` (${TASK_STATUS_META[row.status].label})`
+                }`}
                 title={row.id}
               >
                 <span className="dep-card-title truncate">
                   {taskDisplayTitle(row)}
                 </span>
-                <span className="dep-card-id mono">{shortId(row.id)}</span>
+                {row.title.trim() && <span className="dep-card-id mono">{shortId(row.id)}</span>}
               </button>
               {row.status === null ? (
                 <span className="cell-empty">—</span>
@@ -119,7 +123,6 @@ export function Relations({
   loading = false,
   error = null,
   taskLabels,
-  excludeTaskIds,
   onSelectTask,
 }: {
   readonly task: TaskRecord;
@@ -133,7 +136,6 @@ export function Relations({
   /** The last relation read failed; rows may be missing. */
   readonly error?: string | null;
   readonly taskLabels?: ReadonlyMap<string, string>;
-  readonly excludeTaskIds?: ReadonlySet<string>;
   readonly onSelectTask?: (taskId: string) => void;
 }) {
   const { byId, childrenByParent, dependedOnBy } = relationIndex(tree, snapshotTasks);
@@ -153,13 +155,27 @@ export function Relations({
     };
   };
 
+  /* A held Task names its blockers here, once each, with their reported
+     status. The status banner only says a prerequisite blocks the Task, so the
+     IDs never repeat; other upstream rows stay visible. */
+  const heldBlockers: readonly RelationRow[] =
+    task.status === "held"
+      ? uniqueRows(
+          task.blockedBy.map((dep) => ({
+            ...resolve(dep.taskId),
+            status: dep.status,
+          })),
+          task.id,
+        )
+      : [];
   const groups: readonly { title: string; rows: readonly RelationRow[] }[] = [
     { title: "Parent", rows: parentId === null ? [] : [resolve(parentId)] },
+    { title: "Blocked by", rows: heldBlockers },
     {
       title: "Upstream dependencies",
       rows: uniqueRows(
         task.task.dependencies
-          .filter((taskId) => !excludeTaskIds?.has(taskId))
+          .filter((id) => task.status !== "held" || !blockedStatusById.has(id))
           .map(resolve),
         task.id,
       ),
@@ -184,21 +200,17 @@ export function Relations({
     !bounded &&
     groups.every((group) => group.rows.length === 0)
   ) {
-    // Held blockers are already linked in the status banner.
-    if (excludeTaskIds?.size) return null;
     return (
-      <section className="detail-section detail-relations" aria-label="Relations">
-        <h3 className="detail-section-title">Relations</h3>
+      <DetailSection title="Relations" className="detail-relations">
         <p className="detail-relations-standalone">
           Standalone task · no upstream or downstream dependencies
         </p>
-      </section>
+      </DetailSection>
     );
   }
 
   return (
-    <section className="detail-section detail-relations" aria-label="Relations">
-      <h3 className="detail-section-title">Relations</h3>
+    <DetailSection title="Relations" className="detail-relations">
       {relationReadPending ? (
         <p className="detail-empty relation-truncated" role="status">
           Loading related Tasks…
@@ -220,16 +232,18 @@ export function Relations({
         </p>
       ) : null}
       {relationReadPending && groups.every((group) => group.rows.length === 0) ? null : (
-        groups.map((group) => (
-          <RelationGroup
-            key={group.title}
-            title={group.title}
-            rows={group.rows}
-            currentId={task.id}
-            onSelectTask={onSelectTask}
-          />
-        ))
+        groups
+          .filter((group) => group.rows.length > 0)
+          .map((group) => (
+            <RelationGroup
+              key={group.title}
+              title={group.title}
+              rows={group.rows}
+              currentId={task.id}
+              onSelectTask={onSelectTask}
+            />
+          ))
       )}
-    </section>
+    </DetailSection>
   );
 }

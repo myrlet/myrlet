@@ -120,7 +120,9 @@
 /* Unified Task Panel: one task narrative, with source boundaries stated. */
 .detail-body:has(.unified-task-panel) {
   gap: 0;
-  padding: 14px 18px 18px;
+  /* Tabs and every Overview section share one 20px inset; the panel owns the
+     bottom space so no section doubles it. */
+  padding: var(--space-4) var(--space-5) 0;
 }
 .unified-task-panel {
   display: flex;
@@ -192,7 +194,9 @@
   font-size: var(--type-meta);
 }
 .task-runtime-outcome[data-tone="warn"] { color: var(--status-cancelled-fg); }
-.unified-task-panel > :is(.task-deliverables, .task-result-artifacts, .overview-plan-section, .overview-prompt, .detail-relations, .inspector-metadata) { padding-block: var(--space-3); }
+.unified-task-panel .task-detail-overview-panel {
+  padding-bottom: var(--space-6);
+}
 .task-section-head h3 {
   margin: 0;
   color: var(--text-primary);
@@ -280,6 +284,6 @@
 .task-details-back:hover { background: var(--bg-hover); color: var(--text-primary); }
 
 @media (max-width: 760px) {
-  .detail-body:has(.unified-task-panel) { padding-inline: 14px; }
+  .detail-body:has(.unified-task-panel) { padding-inline: var(--space-4); }
   .task-runtime-outcome { margin-inline-start: 0; }
 }

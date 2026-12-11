@@ -13,19 +13,18 @@
  * Task and never offers lifecycle commands.
  */
 
-import { useId, useMemo, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
-import { ChevronRight } from "lucide-react";
 
 import type { HubClient } from "../../api/client";
 import type { ProgressSummary, SnapshotTaskSummary, TaskRecord, TaskTreeResponse, WorkerRecord } from "../../api/types";
 import { EXECUTOR_KIND_LABELS, formatRelativeTime, TASK_STATUS_META } from "../../format";
-import { shortId } from "../../model/shortId";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
 import {
   selectTaskPresentation,
 } from "../../model/taskPresentation";
 import type { ActivityHint } from "../../state/useTaskActivity";
+import { DetailSection } from "./DetailSection";
 import { PlanSection } from "./ExecutionPlan";
 import { InlineExecutionDetails } from "./InlineExecutionDetails";
 import { InlineTaskDescription } from "./InlineTaskDescription";
@@ -71,10 +70,6 @@ export interface UnifiedTaskPanelProps {
   readonly omitResultArtifacts?: boolean;
 }
 
-function isTerminalStatus(status: TaskRecord["status"]): boolean {
-  return status === "finished" || status === "cancelled";
-}
-
 function isPreRunStatus(status: TaskRecord["status"]): boolean {
   return status === "draft" || status === "queued" || status === "held";
 }
@@ -83,11 +78,9 @@ function StatusContextNote({
   task,
   online,
   workers,
-  onSelectTask,
 }: {
   readonly task: TaskRecord;
   readonly online: boolean | undefined;
-  readonly onSelectTask?: (taskId: string) => void;
   readonly workers: readonly WorkerRecord[];
 }) {
   const cancelLabels = {
@@ -122,89 +115,43 @@ function StatusContextNote({
         : null;
 
   const isArchived = task.archivedAtMs != null && Number.isFinite(task.archivedAtMs);
-  /* Held blockers are stated once, here as clickable upstream Tasks; the
-     Relations section omits the same upstream rows instead of repeating them.
-     Downstream stays visible even when it shares an ID with a blocker. */
-  const heldBlockers = task.status === "held" ? task.blockedBy : [];
-
+  /* Held blockers are named once, in Relations. The banner states the process
+     fact, so a blocker ID never appears in two sections. */
   const hasBanner =
-    task.status === "draft" || task.status === "queued" || task.status === "held";
+    task.status === "draft" || task.status === "queued" || task.status === "held" || task.status === "cancelled";
 
   if (
     note === null &&
     endOutcomeNote === null &&
-    heldBlockers.length === 0 &&
     !hasBanner &&
-    !(task.status === "cancelled" && task.cancelReason) &&
     !isArchived
   ) {
     return null;
   }
 
-  const bannerText =
-    task.status === "draft"
-      ? "Not released for execution"
-      : task.status === "queued"
-        ? signal.text
-        : null;
-  const bannerTone = signal.tone === "missing-capability" ? "warn" : "neutral";
-
+  const bannerText = task.status === "draft" ? "Not released for execution"
+    : task.status === "held" ? "Waiting on prerequisite Tasks"
+    : task.status === "cancelled" ? note : signal.text;
+  const bannerLabel = TASK_STATUS_META[task.status].label;
+  const bannerTone = isWarn || signal.tone === "missing-capability" ? "warn" : "neutral";
   return (
     <div className="exec-summary" aria-label="Execution Summary">
-      {bannerText !== null ? (
+      {hasBanner && bannerText !== null ? (
         <div className="status-banner" data-banner={task.status} data-tone={bannerTone}>
-          <span className="status-banner-label">
-            {task.status === "draft" ? "Draft" : "Queued"}
-          </span>
+          <span className="status-banner-label">{bannerLabel}</span>
           <span className="status-banner-text">{bannerText}</span>
         </div>
       ) : null}
-      {task.status === "held" ? (
-        <div className="status-banner" data-banner="held" data-tone="neutral">
-          <span className="status-banner-label">Held</span>
-          <span className="status-banner-text">
-            <span className="status-banner-blockers-label">
-              {heldBlockers.length > 0 ? "Blocked by" : signal.text}
-            </span>
-            {heldBlockers.length > 0 ? (
-              <span className="status-banner-blockers">
-                {heldBlockers.map((dep, index) => {
-                  const label = `${shortId(dep.taskId)} (${TASK_STATUS_META[dep.status].label})`;
-                  return (
-                    <span key={dep.taskId}>
-                      {index > 0 ? ", " : " "}
-                      {onSelectTask ? (
-                        <button
-                          type="button"
-                          className="status-banner-blocker"
-                          title={dep.taskId}
-                          onClick={() => onSelectTask(dep.taskId)}
-                        >
-                          {label}
-                        </button>
-                      ) : (
-                        <span className="status-banner-blocker" title={dep.taskId}>{label}</span>
-                      )}
-                    </span>
-                  );
-                })}
-              </span>
-            ) : null}
-          </span>
-        </div>
-      ) : null}
+      {task.status === "cancelled" && task.cancelReason && <p className="exec-summary-note">Reason: {task.cancelReason}</p>}
       {endOutcomeNote !== null ? (
         <span className="exec-summary-status" data-tone="warn">
           {endOutcomeNote}
         </span>
       ) : null}
-      {note !== null ? (
+      {note !== null && task.status !== "cancelled" ? (
         <span className="exec-summary-status" data-tone={isWarn ? "warn" : "neutral"}>
           {note}
         </span>
-      ) : null}
-      {task.status === "cancelled" && task.cancelReason ? (
-        <p className="exec-summary-note">Reason: {task.cancelReason}</p>
       ) : null}
       {isArchived ? (
         <p
@@ -235,77 +182,97 @@ function RoutingFacts({
   const preferredExecutor = task.task.routing.preferredExecutorKind ?? null;
   const preferredModel = task.task.execution.preferredModel ?? null;
 
-  const hasAny =
-    required.length > 0 ||
-    preferredWorkerId !== null ||
-    preferredRole !== null ||
-    preferredExecutor !== null ||
-    preferredModel !== null;
-  if (!claimant && (!hasAny || isTerminalStatus(task.status))) {
-    return null;
-  }
+  /* A queued capability mismatch is the reason the Task is waiting, so its
+     Routing starts open; every other state starts collapsed. A manual choice
+     wins for the life of this Task selection. */
+  const signal = selectTaskPresentation(task, { workers: workerRecords }).signal;
+  const defaultOpen = task.status === "queued" && signal.tone === "missing-capability";
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+  const expanded = manualOpen ?? defaultOpen;
 
   const preferredWorker =
     preferredWorkerId === null
       ? null
       : (workerRecords.find((item) => item.workerId === preferredWorkerId) ?? null);
 
+  const hasPreferences =
+    required.length > 0 ||
+    preferredWorkerId !== null ||
+    preferredRole !== null ||
+    preferredExecutor !== null ||
+    preferredModel !== null;
+
+  const preview = claimant && claimedWorker
+    ? workerLabel(claimedWorker)
+    : hasPreferences
+      ? "Requirements & preferences"
+      : "No routing preferences";
+
   return (
-    <details className="overview-routing">
-      <summary className="inline-task-desc-summary">
-        <ChevronRight size={13} className="inline-task-desc-chevron" aria-hidden="true" />
-        <span className="inline-task-desc-title">Routing</span>
-        <span className="inline-task-desc-preview tabular">
-          {claimant && claimedWorker ? workerLabel(claimedWorker) : "Requirements & preferences"}
-        </span>
-      </summary>
-      <dl className="task-routing-list">
-        {claimant && <div className="task-routing-row">
-          <dt>Claimed worker</dt>
-          <dd>{claimedWorker && onOpenWorker ? (
-            <button type="button" className="detail-header-worker-btn" onClick={() => onOpenWorker(claimant)}>{workerLabel(claimedWorker)}</button>
-          ) : claimedWorker ? workerLabel(claimedWorker) : claimant}</dd>
-        </div>}
-        {required.length > 0 ? (
-          <div className="task-routing-row">
-            <dt>Required capabilities</dt>
-            <dd className="task-routing-caps">
-              {required.map((capability) => (
-                <span key={capability} className="capability-chip">
-                  {capability}
-                </span>
-              ))}
-            </dd>
-          </div>
-        ) : null}
-        {preferredWorkerId !== null ? (
-          <div className="task-routing-row">
-            <dt>Preferred worker</dt>
-            <dd className="mono">
-              {preferredWorker ? workerLabel(preferredWorker) || preferredWorkerId : preferredWorkerId}
-            </dd>
-          </div>
-        ) : null}
-        {preferredRole !== null ? (
-          <div className="task-routing-row">
-            <dt>Preferred role</dt>
-            <dd>{preferredRole}</dd>
-          </div>
-        ) : null}
-        {preferredExecutor !== null ? (
-          <div className="task-routing-row">
-            <dt>Preferred executor</dt>
-            <dd>{EXECUTOR_KIND_LABELS[preferredExecutor]}</dd>
-          </div>
-        ) : null}
-        {preferredModel !== null ? (
-          <div className="task-routing-row">
-            <dt>Preferred model</dt>
-            <dd className="mono">{preferredModel}</dd>
-          </div>
-        ) : null}
-      </dl>
-    </details>
+    <DetailSection
+      title="Routing"
+      className="overview-routing"
+      disclosure={{
+        expanded,
+        onToggle: (event) => {
+          if (event.currentTarget.open !== expanded) setManualOpen(event.currentTarget.open);
+        },
+        preview,
+      }}
+    >
+      {hasPreferences || claimant !== null ? (
+        <dl className="task-routing-list">
+          {claimant && <div className="task-routing-row">
+            <dt>Claimed worker</dt>
+            <dd>{claimedWorker && onOpenWorker ? (
+              <button type="button" className="detail-header-worker-btn" onClick={() => onOpenWorker(claimant)}>{workerLabel(claimedWorker)}</button>
+            ) : claimedWorker ? workerLabel(claimedWorker) : claimant}</dd>
+          </div>}
+          {required.length > 0 ? (
+            <div className="task-routing-row">
+              <dt>Required capabilities</dt>
+              <dd className="task-routing-caps">
+                {required.map((capability) => (
+                  <span key={capability} className="capability-chip">
+                    {capability}
+                  </span>
+                ))}
+              </dd>
+            </div>
+          ) : null}
+          {preferredWorkerId !== null ? (
+            <div className="task-routing-row">
+              <dt>Preferred worker</dt>
+              <dd className="mono">
+                {preferredWorker ? workerLabel(preferredWorker) || preferredWorkerId : preferredWorkerId}
+              </dd>
+            </div>
+          ) : null}
+          {preferredRole !== null ? (
+            <div className="task-routing-row">
+              <dt>Preferred role</dt>
+              <dd>{preferredRole}</dd>
+            </div>
+          ) : null}
+          {preferredExecutor !== null ? (
+            <div className="task-routing-row">
+              <dt>Preferred executor</dt>
+              <dd>{EXECUTOR_KIND_LABELS[preferredExecutor]}</dd>
+            </div>
+          ) : null}
+          {preferredModel !== null ? (
+            <div className="task-routing-row">
+              <dt>Preferred model</dt>
+              <dd className="mono">{preferredModel}</dd>
+            </div>
+          ) : null}
+        </dl>
+      ) : (
+        <p className="detail-empty overview-routing-empty">
+          No routing preferences · any matching Worker may claim
+        </p>
+      )}
+    </DetailSection>
   );
 }
 
@@ -359,7 +326,7 @@ export function UnifiedTaskPanel({
      bundle: the Markdown extractor is loaded on demand. */
   const deliverables = useTaskDeliverables(task);
   const showPlan = !(
-    isPreRunStatus(task.status) &&
+    (isPreRunStatus(task.status) || task.status === "cancelled") &&
     (task.progress === null || task.progress.length === 0)
   );
   const planSection = showPlan ? (
@@ -371,14 +338,6 @@ export function UnifiedTaskPanel({
       live={running && hubConnected && online !== false}
     />
   ) : null;
-
-  /* Held blockers are rendered once, as clickable upstream Tasks in the
-     status banner. Relations must not repeat those same upstream rows, but a
-     downstream Task keeps its row even when it shares an ID. */
-  const blockerIds = useMemo(
-    () => new Set(task.status === "held" ? task.blockedBy.map((dep) => dep.taskId) : []),
-    [task.status, task.blockedBy],
-  );
 
   const tabBaseId = useId();
   const overviewTabId = `${tabBaseId}-tab-overview`;
@@ -425,7 +384,6 @@ export function UnifiedTaskPanel({
         task={task}
         online={online}
         workers={workerRecords}
-        onSelectTask={onSelectTask}
       />
 
       {omitResultArtifacts ? null : (
@@ -440,6 +398,7 @@ export function UnifiedTaskPanel({
 
       {planSection}
       <InlineTaskDescription prompt={task.task.prompt} onCopyText={onCopyText} />
+
       <TaskRelatedResources related={deliverables.related} />
 
       {task.status !== "held" && task.blockedBy.length > 0 && onExploreRelations ? (
@@ -460,11 +419,10 @@ export function UnifiedTaskPanel({
         loading={refreshing}
         error={relationError}
         taskLabels={taskLabels}
-        excludeTaskIds={blockerIds}
         onSelectTask={onSelectTask}
       />
 
-      <RoutingFacts task={task} workerRecords={workerRecords} onOpenWorker={onOpenWorker} />
+      <RoutingFacts key={task.id} task={task} workerRecords={workerRecords} onOpenWorker={onOpenWorker} />
     </div>
   );
 

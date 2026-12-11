@@ -12,6 +12,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ChevronsDownUp, ChevronsUpDown, Copy } from "lucide-react";
 
+import { DetailSection } from "./DetailSection";
 import { QuietLink } from "./QuietLink";
 
 const ResultMarkdown = lazy(() => import("../ResultMarkdown"));
@@ -58,13 +59,11 @@ export function InlineTaskDescription({
   if (!trimmed) return null;
 
   return (
-    <section
+    <DetailSection
+      title="Task instructions"
+      label="Task instructions"
       className="inline-task-desc"
-      data-expanded={open ? "true" : undefined}
-      aria-label="Task instructions"
-    >
-      <div className="inline-task-desc-head">
-        <h3 className="inline-task-desc-title">Task instructions</h3>
+      actions={
         <QuietLink
           icon={Copy}
           title="Copy original task instructions"
@@ -72,7 +71,8 @@ export function InlineTaskDescription({
         >
           Copy
         </QuietLink>
-      </div>
+      }
+    >
       {open ? (
         <div className="inline-task-desc-body">
           <Suspense fallback={<p className="inline-task-desc-fallback">{trimmed}</p>}>
@@ -98,6 +98,6 @@ export function InlineTaskDescription({
           ) : null}
         </>
       )}
-    </section>
+    </DetailSection>
   );
 }

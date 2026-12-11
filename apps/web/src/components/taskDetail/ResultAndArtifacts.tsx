@@ -44,9 +44,11 @@ import {
 import type { HubClient } from "../../api/client";
 import { HubApiError } from "../../api/http";
 import type { ArtifactMetadata, TaskRecord } from "../../api/types";
+import { formatRelativeTime } from "../../format";
 import type { TaskDeliverable } from "../../model/taskDeliverables";
 import { hasResultMarkdown } from "../../model/taskResult";
 import { ArtifactPreviewRenderer } from "./ArtifactPreviewRenderer";
+import { DetailSection } from "./DetailSection";
 import { QuietLink } from "./QuietLink";
 import { isPreviewableKind, taskArtifacts } from "./artifacts";
 import type { ArtifactKind, TaskArtifact } from "./artifacts";
@@ -235,26 +237,34 @@ function ResultBlock({
   recordedAtMs,
   onOpenReport,
   onCopyText,
+  initiallyExpanded,
 }: {
   readonly markdown: string;
   readonly recordedAtMs: number | null;
   readonly onOpenReport: (markdown: string, recordedAtMs: number | null, source?: "summary") => void;
+  readonly initiallyExpanded: boolean;
   readonly onCopyText?: (label: string, text: string) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(initiallyExpanded);
   const preview = resultPreviewText(markdown);
   const hasMore = preview.length < markdown.trim().length;
 
   return (
-    <div className="ra-result">
-      <div className="ra-head">
-        <span className="ra-kicker">Hub Result</span>
-        {recordedAtMs !== null ? (
-          <span className="ra-meta tabular">
-            Recorded {new Date(recordedAtMs).toLocaleString()}
+    <DetailSection
+      title="Hub result"
+      className="ra-result"
+      meta={
+        recordedAtMs !== null ? (
+          <span
+            className="ra-meta tabular"
+            title={new Date(recordedAtMs).toLocaleString()}
+          >
+            Recorded {formatRelativeTime(recordedAtMs)}
           </span>
-        ) : null}
-        <span className="ra-actions">
+        ) : null
+      }
+      actions={
+        <>
           {onCopyText === undefined ? null : (
             <QuietLink
               icon={Copy}
@@ -272,27 +282,30 @@ function ResultBlock({
           >
             View result
           </QuietLink>
-        </span>
+        </>
+      }
+    >
+      <div className="ra-body">
+        {expanded ? (
+          <div className="ra-markdown">
+            <Suspense fallback={<p className="ra-clamp">{preview}</p>}>
+              <ResultMarkdown markdown={markdown} />
+            </Suspense>
+          </div>
+        ) : (
+          <p className="ra-clamp">{preview || "The Result has no readable text."}</p>
+        )}
+        {hasMore ? (
+          <QuietLink
+            icon={expanded ? ChevronsDownUp : ChevronsUpDown}
+            expanded={expanded}
+            onClick={() => setExpanded((current) => !current)}
+          >
+            {expanded ? "Show less" : "Show full result"}
+          </QuietLink>
+        ) : null}
       </div>
-      {expanded ? (
-        <div className="ra-markdown">
-          <Suspense fallback={<p className="ra-clamp">{preview}</p>}>
-            <ResultMarkdown markdown={markdown} />
-          </Suspense>
-        </div>
-      ) : (
-        <p className="ra-clamp">{preview || "The Result has no readable text."}</p>
-      )}
-      {hasMore || expanded ? (
-        <QuietLink
-          icon={expanded ? ChevronsDownUp : ChevronsUpDown}
-          expanded={expanded}
-          onClick={() => setExpanded((current) => !current)}
-        >
-          {expanded ? "Show less" : "Show full result"}
-        </QuietLink>
-      ) : null}
-    </div>
+    </DetailSection>
   );
 }
 
@@ -300,19 +313,22 @@ function SummaryBlock({
   summary,
   onOpenReport,
   onCopyText,
+  initiallyExpanded,
 }: {
   readonly summary: string;
   readonly onOpenReport: (text: string, at: number | null, source?: "summary") => void;
+  readonly initiallyExpanded: boolean;
   readonly onCopyText?: (label: string, text: string) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(initiallyExpanded);
   const hasMore = summary.length > 220 || summary.split(/\r?\n/).length > 3;
 
   return (
-    <div className="ra-summary">
-      <div className="ra-head">
-        <span className="ra-kicker">Harness summary</span>
-        <span className="ra-actions">
+    <DetailSection
+      title="Harness summary"
+      className="ra-summary"
+      actions={
+        <>
           {onCopyText === undefined ? null : (
             <QuietLink
               icon={Copy}
@@ -330,11 +346,14 @@ function SummaryBlock({
           >
             Open full summary
           </QuietLink>
-        </span>
+        </>
+      }
+    >
+      <div className="ra-summary-view" data-collapsed={expanded ? undefined : "true"}>
+        <Suspense fallback={<p className="ra-summary-text">{summary}</p>}>
+          <ResultMarkdown markdown={summary} />
+        </Suspense>
       </div>
-      <p className="ra-summary-text" data-expanded={expanded ? "true" : undefined}>
-        {summary}
-      </p>
       {hasMore ? (
         <QuietLink
           icon={expanded ? ChevronsDownUp : ChevronsUpDown}
@@ -344,7 +363,7 @@ function SummaryBlock({
           {expanded ? "Show less" : "Show more"}
         </QuietLink>
       ) : null}
-    </div>
+    </DetailSection>
   );
 }
 
@@ -397,6 +416,7 @@ function useArtifactDownload(
 }
 
 export interface ResultAndArtifactsProps {
+  readonly initiallyExpanded?: boolean;
   readonly task: TaskRecord;
   /** Explicit Deliverable Links, e.g. from `useTaskDeliverables`. */
   readonly outputs?: readonly TaskDeliverable[];
@@ -425,6 +445,7 @@ export function ResultAndArtifacts({
   onDownloadArtifact,
   emptyFallback,
   showEmptyState = false,
+  initiallyExpanded = false,
 }: ResultAndArtifactsProps) {
   const result = task.deliverable.result;
   const hasResult = hasResultMarkdown(result?.markdown);
@@ -438,11 +459,11 @@ export function ResultAndArtifacts({
     onDownloadArtifact,
   );
 
-  const isEmpty =
-    !hasResult && summary === null && artifacts.length === 0 && outputs.length === 0;
+  const hasArtifacts = artifacts.length > 0 || outputs.length > 0;
+  const isEmpty = !hasResult && summary === null && !hasArtifacts;
 
   if (isEmpty) {
-    if (!showEmptyState) return null;
+    if (!showEmptyState && !emptyFallback) return null;
     return (
       <section className="task-result-artifacts task-result-artifacts-empty" aria-label="Result and artifacts">
         {emptyFallback ?? (
@@ -457,52 +478,58 @@ export function ResultAndArtifacts({
 
   return (
     <section className="task-result-artifacts" aria-label="Result and artifacts">
-      {hasResult || summary !== null ? (
-        <div className="ra-text">
-          {hasResult && result !== null ? (
-            <ResultBlock
-              markdown={result.markdown}
-              recordedAtMs={result.recordedAtMs ?? null}
-              onOpenReport={onOpenReport}
-              onCopyText={onCopyText}
-            />
+      {hasResult && result !== null ? (
+        <ResultBlock
+          initiallyExpanded={initiallyExpanded}
+          markdown={result.markdown}
+          recordedAtMs={result.recordedAtMs ?? null}
+          onOpenReport={onOpenReport}
+          onCopyText={onCopyText}
+        />
+      ) : null}
+      {summary !== null ? (
+        <SummaryBlock initiallyExpanded={initiallyExpanded} summary={summary} onOpenReport={onOpenReport} onCopyText={onCopyText} />
+      ) : null}
+
+      {hasArtifacts ? (
+        <DetailSection
+          title="Artifacts"
+          className="ra-artifacts"
+          meta={
+            artifacts.length > 0 ? (
+              <span className="ra-count tabular">{artifacts.length}</span>
+            ) : null
+          }
+        >
+          {artifacts.length > 0 ? (
+            <ul className="task-deliverable-list" aria-label="Artifacts">
+              {artifacts.map((artifact) => (
+                <ArtifactRow
+                  key={artifact.id}
+                  taskId={task.id}
+                  artifact={artifact}
+                  clientRef={clientRef}
+                  onDownload={download}
+                  downloading={downloadingId === artifact.id}
+                />
+              ))}
+            </ul>
           ) : null}
-          {summary !== null ? <SummaryBlock summary={summary} onOpenReport={onOpenReport} onCopyText={onCopyText} /> : null}
-        </div>
-      ) : null}
 
-      {artifacts.length > 0 ? (
-        <div className="ra-group" role="group" aria-label="Artifacts">
-          <span className="ra-group-title">
-            Artifacts <span className="ra-count tabular">{artifacts.length}</span>
-          </span>
-          <ul className="task-deliverable-list" aria-label="Artifacts">
-            {artifacts.map((artifact) => (
-              <ArtifactRow
-                key={artifact.id}
-                taskId={task.id}
-                artifact={artifact}
-                clientRef={clientRef}
-                onDownload={download}
-                downloading={downloadingId === artifact.id}
-              />
-            ))}
-          </ul>
-        </div>
-      ) : null}
+          {fileLinks.length > 0 ? (
+            <div className="ra-group" role="group" aria-label="Deliverable files">
+              <span className="ra-group-title">Files</span>
+              <ResourceList resources={fileLinks} ariaLabel="Deliverable files" />
+            </div>
+          ) : null}
 
-      {fileLinks.length > 0 ? (
-        <div className="ra-group" role="group" aria-label="Deliverable files">
-          <span className="ra-group-title">Files</span>
-          <ResourceList resources={fileLinks} ariaLabel="Deliverable files" />
-        </div>
-      ) : null}
-
-      {externalLinks.length > 0 ? (
-        <div className="ra-group" role="group" aria-label="Deliverable links">
-          <span className="ra-group-title">Links</span>
-          <ResourceList resources={externalLinks} ariaLabel="Deliverable links" />
-        </div>
+          {externalLinks.length > 0 ? (
+            <div className="ra-group" role="group" aria-label="Deliverable links">
+              <span className="ra-group-title">Links</span>
+              <ResourceList resources={externalLinks} ariaLabel="Deliverable links" />
+            </div>
+          ) : null}
+        </DetailSection>
       ) : null}
 
       {error !== null ? (
@@ -522,7 +549,6 @@ export function ResultAndArtifacts({
   );
 }
 
-/** Related references (e.g. linked Issues), kept cleanly separate from Deliverables. */
 export function TaskRelatedResources({ related }: { readonly related: readonly TaskDeliverable[] }) {
   if (related.length === 0) return null;
 

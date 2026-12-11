@@ -1,8 +1,6 @@
 /**
- * Camera stability on the Canvas: opening the Inspector must not recompose the
- * board. Selecting a Task opens detail in place; a later Snapshot refresh keeps
- * the operator's pan; and the explicit relationship focus stays a one-shot that
- * a user gesture retires.
+ * The split refits the existing layout on open. Snapshot refreshes keep the
+ * operator's camera, and explicit relationship focus is a one-shot move.
  */
 
 import { act, cleanup, render } from "@testing-library/react";
@@ -84,23 +82,30 @@ function wheel(stage: HTMLElement): void {
 }
 
 describe("TaskGraphView relation framing", () => {
-  it("opens detail in place without changing the camera zoom", async () => {
-    const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
-    const closed = renderGraph(TASKS, controlsRef, { selectedTaskId: null, inspectorOpen: false });
-    const stage = closed.container.querySelector<HTMLElement>(".atlas-stage");
-    expect(stage).not.toBeNull();
-    stageSize(stage as HTMLElement);
-    await settle(30);
-    const cameraBefore = transformOf(closed.container);
-
-    closed.rerender(renderGraphElement(TASKS, controlsRef, { selectedTaskId: "task-a", inspectorOpen: true }));
-    await settle(60);
-
-    /* Selecting a Task must not move or zoom the board: the same camera that
-       shows the overview still shows the selected card's neighbours. */
-    expect(transformOf(closed.container)).toBe(cameraBefore);
-    const card = closed.container.querySelector<HTMLElement>('.atlas-node[data-task-id="task-a"]');
-    expect(card?.getAttribute("data-selected")).toBe("true");
+  it("fits the narrowed stage when detail opens after manual zoom", async () => {
+    let width = 1500;
+    const widthSpy = vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(() => width);
+    const heightSpy = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+    try {
+      const tasks = Array.from({ length: 8 }, (_, index) => makeSnapshot(`task-${index}`));
+      const controls: MutableRefObject<TaskGraphControls | null> = { current: null };
+      const board = renderGraph(tasks, controls, { selectedTaskId: null, inspectorOpen: false });
+      act(() => controls.current?.resetZoom());
+      expect(controls.current?.getCamera().scale).toBe(1);
+      width = 860;
+      board.rerender(renderGraphElement(tasks, controls, { selectedTaskId: "task-3", inspectorOpen: true }));
+      await settle(30);
+      const camera = controls.current!.getCamera();
+      const frame = board.container.querySelector<HTMLElement>(".atlas-standalone-zone")!;
+      const right = parseFloat(frame.style.left) + parseFloat(frame.style.width);
+      const bottom = parseFloat(frame.style.top) + parseFloat(frame.style.height);
+      expect(camera.scale).toBeLessThan(1);
+      expect(camera.panX + right * camera.scale).toBeLessThanOrEqual(width - 19);
+      expect(camera.panY + bottom * camera.scale).toBeLessThanOrEqual(600 - 71);
+    } finally {
+      widthSpy.mockRestore();
+      heightSpy.mockRestore();
+    }
   });
 
   it("keeps the card, its position and the operator pan when the selected task finishes", async () => {

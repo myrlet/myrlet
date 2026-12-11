@@ -11,14 +11,17 @@
 .resource-group:not([data-related]) .task-deliverable-icon {color:var(--text-secondary)}
 .resource-status {max-width:30%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary);font-size:var(--type-meta)}
 .unified-task-panel .overview-plan-step {position:relative;border:0;isolation:isolate}
-.unified-task-panel .overview-plan-row {grid-template-columns:16px minmax(0,1fr) auto 12px;gap:var(--space-2);padding:var(--space-1) var(--space-2);border-radius:var(--radius-sm);align-items:start}
+.unified-task-panel .overview-plan-row {grid-template-columns:16px minmax(0,1fr) 12px;gap:2px var(--space-2);padding:var(--space-1) var(--space-2);border-radius:var(--radius-sm);align-items:start}
 .unified-task-panel .overview-plan-mark {background:var(--bg-surface);z-index:1;align-self:start;margin-top:2px;height:16px}
 .unified-task-panel .overview-plan-title {padding-top:1px}
 .unified-task-panel .overview-plan-duration {padding-top:1px}
 .unified-task-panel .overview-plan-chevron {margin-top:2px}
 .unified-task-panel .overview-plan-step:not(:last-child)::after {content:"";position:absolute;inset-block:16px -12px;inset-inline-start:15.5px;width:1px;background:var(--border-default);z-index:-1}
-.unified-task-panel .overview-plan-duration {grid-column:3}
-.unified-task-panel .overview-plan-chevron {grid-column:4}
+.unified-task-panel .overview-plan-duration {grid-column:2;grid-row:2;justify-self:start;text-align:left;font-size:11px;min-width:0}
+.unified-task-panel .overview-plan-duration:empty {display:none}
+.unified-task-panel .overview-plan-title {grid-column:2;grid-row:1}
+.unified-task-panel .overview-plan-mark {grid-row:1}
+.unified-task-panel .overview-plan-chevron {grid-column:3;grid-row:1}
 .unified-task-panel .overview-plan-step[data-current] {background:transparent}
 .unified-task-panel .overview-plan-step[data-current] .overview-plan-title {font-weight:600;color:var(--text-primary)}
 .unified-task-panel .overview-plan-step[data-current] .overview-plan-mark {background:var(--bg-surface)}
@@ -42,11 +45,10 @@
 .plan-step-picker button span { flex: none; }
 .plan-step-picker button strong { font-weight: 500; overflow-wrap: anywhere; }
 
-.plan-scan-head, .plan-finished-prefix > summary { display: flex; align-items: center; gap: var(--space-2); }
-.plan-scan-head { justify-content: space-between; font-size: var(--type-fact); color: var(--text-secondary); position: relative; }
-.plan-scan-head h3 { margin: 0; color: var(--text-primary); }
-.plan-scan-head .plan-step-picker[open] { background:var(--bg-surface); position:absolute; top:0; right:0; max-width:100%; max-height: min(45vh, 300px); overflow:auto; z-index:2; padding-inline:var(--space-2); border:1px solid var(--border-default); border-radius:var(--radius-sm); }
-.plan-scan-head .plan-step-picker summary { padding-block:var(--space-1); }
+.plan-finished-prefix > summary { display: flex; align-items: center; gap: var(--space-2); }
+.detail-section-meta:has(.plan-step-picker) { position: relative; font-size: var(--type-fact); color: var(--text-secondary); }
+.detail-section-actions .plan-step-picker[open] { background:var(--bg-surface); position:absolute; top:0; right:0; max-width:100%; max-height: min(45vh, 300px); overflow:auto; z-index:2; padding-inline:var(--space-2); border:1px solid var(--border-default); border-radius:var(--radius-sm); }
+.detail-section-actions .plan-step-picker summary { padding-block:var(--space-1); }
 .overview-plan-section-counts { margin-inline-end:auto; }
 .plan-finished-prefix > summary { min-height:30px; cursor:pointer; padding-inline:var(--space-2); list-style:none; color:var(--text-secondary); font-size:var(--type-fact); }
 .plan-finished-prefix > summary::-webkit-details-marker { display:none; }
@@ -136,6 +138,16 @@
   border-top: 0;
 }
 
+/* The plan keeps its internal spacing; the section frame supplies the rest. */
+.unified-task-panel .task-detail-overview-panel > .overview-plan-section {
+  padding-block: 0;
+}
+
+/* The plan heading now lives in the shared section frame. */
+.overview-plan-section .detail-section-head h3 {
+  color: var(--text-muted);
+}
+
 /* Nested disclosure sections reuse the parent rhythm instead of stacking
    their own top border and padding. */
 .unified-task-panel .task-detail-overview-panel > .inline-task-desc,
@@ -181,6 +193,11 @@
 .status-banner[data-banner="held"] {
   border-color: var(--status-held-border);
   background: color-mix(in srgb, var(--status-held-bg) 55%, transparent);
+}
+
+.status-banner[data-banner="cancelled"] {
+  border-color: var(--status-cancelled-border);
+  background: color-mix(in srgb, var(--status-cancelled-bg) 55%, transparent);
 }
 
 .status-banner[data-tone="warn"] {
@@ -375,6 +392,9 @@ button.status-banner-blocker:hover {
   margin: -4px 0 6px;
 }
 
+.unified-task-panel > .task-detail-tabs { margin-bottom: 0; }
+.unified-task-panel > .task-detail-tabs + .task-detail-overview-panel { padding-top: var(--space-4); }
+
 .unified-task-panel > .task-detail-tabs + * {
   border-top: 0;
 }
@@ -429,6 +449,26 @@ button.status-banner-blocker:hover {
   flex-direction: column;
   gap: 10px;
 }
+
+/* Give the empty timeline the same space as a filled reading pane. */
+.unified-task-panel:has(.activity-empty),
+.task-activity-tab-pane:has(.activity-empty),
+.task-activity-tab-pane .detail-section:has(.activity-empty) {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+.activity-empty {
+  flex: 1;
+  min-height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: var(--space-2);
+  color: var(--text-muted);
+}
+.activity-empty p { max-width: 260px; margin: 0; text-align: center; font-size: var(--type-body); }
 
 /* Inline collapsible Task Description */
 .inline-task-desc {

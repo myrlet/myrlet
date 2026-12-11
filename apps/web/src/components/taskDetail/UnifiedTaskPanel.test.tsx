@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { HubClient } from "../../api/client";
-import type { ArtifactMetadata, TaskRecord } from "../../api/types";
+import type { ArtifactMetadata, TaskRecord, WorkerRecord } from "../../api/types";
 import { makeTaskRecord, makeTree } from "../../test/fixtures";
 import { ResultAndArtifacts } from "./ResultAndArtifacts";
 import { UnifiedTaskPanel } from "./UnifiedTaskPanel";
@@ -60,7 +60,7 @@ describe("UnifiedTaskPanel", () => {
     expect(view.container.querySelector(".unified-task-panel")?.getAttribute("data-overview-only")).toBe("true");
   });
 
-  it("leads with lifecycle signals and makes held blockers clickable", () => {
+  it("leads with lifecycle signals and names held blockers in Relations", () => {
     const view = renderPanel(makeTaskRecord("held", {
       status: "held",
       blockedBy: [
@@ -68,9 +68,14 @@ describe("UnifiedTaskPanel", () => {
         { taskId: "dep-held-002", status: "held" },
       ],
     }));
-    expect(screen.getByText(/^Blocked by/)).toBeTruthy();
-    expect(screen.getByText("Held")).toBeTruthy();
-    const blocker = screen.getByRole("button", { name: /dep-draft-00.*\(Draft\)/ });
+    const banner = view.container.querySelector('.status-banner[data-banner="held"]');
+    expect(banner?.textContent).toContain("Held");
+    expect(banner?.textContent).toContain("Waiting on prerequisite Tasks");
+    const relations = screen.getByRole("region", { name: "Relations" });
+    expect(within(relations).getByText("Blocked by")).toBeTruthy();
+    const blocker = within(relations).getByRole("button", {
+      name: /blocked by Task dep-draft-001 \(Draft\)/,
+    });
     expect(blocker.getAttribute("title")).toBe("dep-draft-001");
     fireEvent.click(blocker);
     expect(view.onSelectTask).toHaveBeenCalledWith("dep-draft-001");
@@ -86,9 +91,10 @@ describe("UnifiedTaskPanel", () => {
     renderPanel(held, {
       tree: makeTree("held-once", [held, blocker]),
     });
-    expect(screen.getByText(/^Blocked by/)).toBeTruthy();
-    // The banner owns the single clickable upstream reference.
-    expect(screen.getAllByText(/dep-draft-00/)).toHaveLength(1);
+    const relations = screen.getByRole("region", { name: "Relations" });
+    // Relations names the blocker; the banner states the fact without the ID.
+    expect(within(relations).getByText("Blocked by")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /Task dep-draft-001/ })).toHaveLength(1);
     expect(screen.queryByText("Upstream dependencies")).toBeNull();
     expect(screen.queryByText(/Standalone task/)).toBeNull();
   });
@@ -164,7 +170,7 @@ describe("UnifiedTaskPanel", () => {
       },
     });
     const view = renderPanel(task);
-    expect(screen.getByText("Hub Result")).toBeTruthy();
+    expect(screen.getByText("Hub result")).toBeTruthy();
     expect(screen.getByText("Harness summary")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Open full summary" })).toBeTruthy();
     expect(screen.getByText("Native assistant message")).toBeTruthy();
@@ -177,7 +183,7 @@ describe("UnifiedTaskPanel", () => {
       ...task,
       deliverable: { ...task.deliverable, summary: null, result: null },
     });
-    expect(screen.queryByText("Hub Result")).toBeNull();
+    expect(screen.queryByText("Hub result")).toBeNull();
     expect(screen.queryByText("Harness summary")).toBeNull();
     expect(screen.queryByRole("region", { name: "Result and artifacts" })).toBeNull();
   });
@@ -290,6 +296,48 @@ describe("UnifiedTaskPanel", () => {
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   });
 
+  it("always renders Routing read-only and says when no preference is set", () => {
+    renderPanel(makeTaskRecord("routing-empty", { status: "finished" }));
+    const routing = screen.getByText("Routing").closest("details");
+    expect(routing).not.toBeNull();
+    expect(routing!.className).toContain("overview-routing");
+    expect(within(routing as HTMLElement).getByText("No routing preferences · any matching Worker may claim")).toBeTruthy();
+    expect(routing!.open).toBe(false);
+  });
+
+  it("expands Routing for a queued missing capability and respects manual disclosure", () => {
+    const base = makeTaskRecord("routing-gap");
+    const worker: WorkerRecord = {
+      workerId: "worker-a",
+      online: true,
+      revoked: false,
+      approval: "approved",
+      permissionTier: "worker",
+      activeTasks: 0,
+      name: null,
+      roles: [],
+      inventory: { slots: 2, capabilities: ["xcode"], executors: [{ kind: "claude", models: [] }] },
+      unknownCapabilities: [],
+      lastSeenAtMs: 1,
+      metrics: { latest: null, freshness: "neverReported" },
+    };
+    renderPanel(makeTaskRecord("routing-gap", {
+      status: "queued",
+      task: {
+        ...base.task,
+        routing: { ...base.task.routing, requiredCapabilities: ["gpu"] },
+      },
+    }), { workerRecords: [worker] });
+
+    const routing = screen.getByText("Routing").closest("details");
+    expect(routing).not.toBeNull();
+    expect(routing!.open).toBe(true);
+    fireEvent.click(routing!.querySelector("summary")!);
+    expect(routing!.open).toBe(false);
+    fireEvent.click(routing!.querySelector("summary")!);
+    expect(routing!.open).toBe(true);
+  });
+
   it("collapses routing metadata until opened", () => {
     const base = makeTaskRecord("routing");
     renderPanel(makeTaskRecord("routing", {
@@ -307,6 +355,57 @@ describe("UnifiedTaskPanel", () => {
     expect(within(routing as HTMLElement).getByText("Required capabilities")).toBeTruthy();
   });
 
+  it("states a confirmed cancellation once in a subtle structured banner", () => {
+    const view = renderPanel(makeTaskRecord("cancelled-confirmed", {
+      status: "cancelled",
+      cancelState: "confirmed",
+      cancelReason: "Superseded by a newer Task",
+    }));
+    const banner = view.container.querySelector('.status-banner[data-banner="cancelled"]');
+    expect(banner?.textContent).toContain("Cancelled");
+    expect(screen.getByText("Reason: Superseded by a newer Task")).toBeTruthy();
+    expect(banner?.textContent).toContain("Cancel confirmed");
+    // A cancelled Task with no reported plan renders no empty plan block.
+    expect(screen.queryByRole("region", { name: "Execution plan" })).toBeNull();
+  });
+
+  it("renders the Harness summary as safe Markdown in the Overview section", async () => {
+    const summary = "## Native summary\n\n**Bold** finding, <script>alert(1)</script>";
+    const view = renderPanel(makeTaskRecord("summary-markdown", {
+      status: "finished",
+      deliverable: {
+        summary,
+        result: null,
+        artifacts: [],
+        links: [],
+      },
+    }));
+    const summarySection = view.container.querySelector(".ra-summary") as HTMLElement;
+    expect(await within(summarySection).findByRole("heading", { level: 2, name: "Native summary" })).toBeTruthy();
+    expect(within(summarySection).getByText("Bold")).toBeTruthy();
+    expect(view.container.querySelector("script")).toBeNull();
+    // Raw HTML is dropped, not executed; its text stays inert and visible.
+    expect(within(summarySection).getByText(/alert\(1\)/)).toBeTruthy();
+  });
+
+  it("renders one semantic level-3 heading for every real Overview section", () => {
+    const task = makeTaskRecord("headings", {
+      status: "finished",
+      deliverable: {
+        summary: "Native summary",
+        result: { markdown: "# Result", sha256: "a".repeat(64), recordedAtMs: 1 },
+        artifacts: [{ id: "art_1", name: "log.txt", mediaType: "text/plain", sizeBytes: 3, sha256: "b".repeat(64) }],
+        links: [],
+      },
+      progress: [{ index: 1, title: "Step", status: "done", estimateMin: 1 }],
+      task: { ...makeTaskRecord("template").task, prompt: "Do the work" },
+    });
+    renderPanel(task);
+    for (const name of ["Hub result", "Harness summary", "Artifacts", "Execution plan", "Task instructions", "Relations", "Routing"]) {
+      expect(screen.getByRole("heading", { level: 3, name: new RegExp(`^${name}`) })).toBeTruthy();
+    }
+  });
+
   it("retains uncertain execution and archived observations", () => {
     const view = renderPanel(makeTaskRecord("uncertain", {
       status: "cancelled",
@@ -314,7 +413,7 @@ describe("UnifiedTaskPanel", () => {
       cancelReason: "Worker did not report a process outcome.",
     }));
     expect(view.container.textContent).toContain("Result unconfirmed");
-    expect(view.container.querySelector(".exec-summary-status")?.getAttribute("data-tone")).toBe("warn");
+    expect(view.container.querySelector(".status-banner")?.getAttribute("data-tone")).toBe("warn");
     expect(view.container.textContent).toContain("Worker did not report a process outcome.");
   });
 });

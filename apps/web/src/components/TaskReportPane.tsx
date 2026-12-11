@@ -74,7 +74,9 @@ export function TaskReportPane({
             <h2 title={title}>{title}</h2>
             {recordedAtMs === null ? null : (
               <span className="task-report-recorded">
-                Result recorded {formatRelativeTime(recordedAtMs)}
+                {summary
+                  ? "Native assistant text · not the Hub Result"
+                  : `Result recorded ${formatRelativeTime(recordedAtMs)}`}
               </span>
             )}
           </div>
@@ -102,7 +104,7 @@ export function TaskReportPane({
           <Suspense
             fallback={<p className="task-report-loading">Loading result…</p>}
           >
-            {summary ? <p className="ra-summary-text" data-expanded="true">{markdown}</p> : <ResultMarkdown markdown={markdown} />}
+            <ResultMarkdown markdown={markdown} />
           </Suspense>
         </div>
       </section>

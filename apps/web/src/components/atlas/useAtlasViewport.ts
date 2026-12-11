@@ -31,6 +31,8 @@ import {
 import type { AtlasViewportSize } from "./atlasViewport";
 
 interface UseAtlasViewportArgs {
+  readonly inspectorOpen: boolean;
+  readonly layoutReady: boolean;
   readonly stageRef: RefObject<HTMLElement | null>;
   readonly bounds: AtlasFramingBounds | null;
   readonly anchors: readonly AtlasTreeAnchor[];
@@ -71,6 +73,7 @@ function reducedMotion(): boolean {
 }
 
 export function useAtlasViewport({
+  inspectorOpen, layoutReady,
   stageRef,
   bounds,
   anchors,
@@ -86,6 +89,7 @@ export function useAtlasViewport({
   const framedSizeRef = useRef<AtlasViewportSize | null>(null);
   /** Set once a gesture owns the camera, so a resize cannot take it back. */
   const gestureCameraRef = useRef(false);
+  const previousSplit = useRef(false);
   const scopeKeyRef = useRef(scopeKey);
 
   const cancelCameraAnimation = useCallback(() => {
@@ -241,13 +245,13 @@ export function useAtlasViewport({
     const element = stageRef.current;
     const width = element?.clientWidth ?? 0;
     const height = element?.clientHeight ?? 0;
-    if (bounds === null || width <= 0 || height <= 0) {
+    if (!layoutReady || bounds === null || width <= 0 || height <= 0) {
       framedSizeRef.current = null;
       return;
     }
     framedSizeRef.current = { width, height };
-    setViewState(initialAtlasView(width, height, bounds, anchors, positions));
-  }, [anchors, bounds, positions, scopeKey, stageRef]);
+    setViewState(inspectorOpen ? fitWholeAtlas(width, height, bounds) : initialAtlasView(width, height, bounds, anchors, positions));
+  }, [anchors, bounds, positions, scopeKey, stageRef, inspectorOpen, layoutReady]);
   useLayoutEffect(() => {
     const element = stageRef.current;
     if (!element) return;
@@ -291,37 +295,27 @@ export function useAtlasViewport({
     return () => element.removeEventListener("wheel", onWheel);
   }, [setView, stageRef]);
 
-  /*
-   * First frame, then any stage resize. The docked Workers rail narrows the
-   * stage by up to 536px without touching the window, so the frame has to come
-   * from the stage size itself: a camera framed for a wider board leaves cards
-   * sitting underneath the rail. Only a size change re-frames — a layout change
-   * (a card dragged, a Snapshot refresh) must never move the camera — and a
-   * camera the user owns is left alone.
-   */
+  // A desktop split owns its opening frame. Read the actual stage here so the
+  // first paint does not use the old width while ResizeObserver catches up.
   useLayoutEffect(() => {
-    if (bounds === null || viewport.width <= 0 || viewport.height <= 0) return;
-    const framed = framedSizeRef.current;
-    const resized =
-      framed !== null && (framed.width !== viewport.width || framed.height !== viewport.height);
-    if (framed !== null && !resized) return;
-    framedSizeRef.current = { width: viewport.width, height: viewport.height };
-    if (framed !== null && gestureCameraRef.current) {
-      /* An operator-owned camera survives a stage resize, but a shrinking stage
-         (split Workbench or expanded History) must not strand the board off
-         screen. Nudge pan only; the chosen zoom is left alone. */
-      setViewState((previous) =>
-        clampViewToBounds(
-          previous,
-          bounds,
-          { width: viewport.width, height: viewport.height },
-          ATLAS_EDGE_CLEARANCE,
-        ),
-      );
-      return;
+    if (!layoutReady || !bounds) return;
+    const width = stageRef.current?.clientWidth ?? 0;
+    const height = stageRef.current?.clientHeight ?? 0;
+    if (!width || !height) return;
+    const previous = framedSizeRef.current;
+    const opening = inspectorOpen && !previousSplit.current;
+    previousSplit.current = inspectorOpen;
+    if (!opening && previous?.width === width && previous.height === height) return;
+    framedSizeRef.current = { width, height };
+    if (inspectorOpen) {
+      gestureCameraRef.current = false;
+      setViewState(fitWholeAtlas(width, height, bounds));
+    } else if (previous && gestureCameraRef.current) {
+      setViewState(view => clampViewToBounds(view, bounds, { width, height }, ATLAS_EDGE_CLEARANCE));
+    } else {
+      setViewState(initialAtlasView(width, height, bounds, anchors, positions));
     }
-    setViewState(initialAtlasView(viewport.width, viewport.height, bounds, anchors, positions));
-  }, [anchors, bounds, positions, viewport.height, viewport.width]);
+  }, [anchors, bounds, positions, inspectorOpen, layoutReady, stageRef, viewport]);
 
   const zoomPercent = Math.round(view.scale * 100);
 
@@ -335,11 +329,11 @@ export function useAtlasViewport({
       cancelCameraAnimation,
       fit,
       focusSelected,
-    restoreCamera,
+      restoreCamera,
       resetZoom,
       zoomTo,
       flyTo,
     }),
-    [animating, cancelCameraAnimation, fit, flyTo, focusSelected, resetZoom, setView, view, viewport, zoomPercent, zoomTo],
+    [animating, cancelCameraAnimation, fit, flyTo, focusSelected, restoreCamera, resetZoom, setView, view, viewport, zoomPercent, zoomTo],
   );
 }

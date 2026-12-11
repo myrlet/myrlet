@@ -67,7 +67,7 @@
   grid-column: 1;
 }
 
-.atlas-node[data-compact-card="true"] .task-card-signal {
+.atlas-node[data-compact-card="true"] .task-card-progress-group {
   grid-column: 1;
 }
 
@@ -331,7 +331,9 @@
 .task-card-signal[data-tone="missing-progress"] { color: var(--text-muted); }
 .task-card-signal[data-tone="cancel"] { color: var(--text-muted); }
 
-/* ---- Footer: optional progress + executor glyph, Space, relative time ---- */
+.task-card-progress-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+
+/* Footer stays on the baseline when cards in a row stretch. */
 .task-card-footer {
   flex: none;
   display: flex;
@@ -553,7 +555,7 @@
   }
 }
 
-.atlas-stage[data-low-zoom="true"] .task-card-signal,
+.atlas-stage[data-low-zoom="true"] .task-card-progress-group,
 .atlas-stage[data-low-zoom="true"] .task-card-footer,
 .atlas-stage[data-low-zoom="true"] .task-card-worker { display: none; }
 .atlas-stage[data-low-zoom="true"] .task-card-title { font-size: 17px; line-height: 1.25; }

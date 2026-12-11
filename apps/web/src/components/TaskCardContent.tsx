@@ -229,12 +229,11 @@ function TaskCardContentView({
         {presentation.title}
       </div>
 
-      <div className="task-card-signal" data-tone={signal.tone} title={signal.ariaText}>
-        {signal.tone === "missing-capability" && <TriangleAlert size={12} aria-hidden="true" />}
-        <span>{signal.text}</span>
-      </div>
-
-      <div className="task-card-footer">
+      <div className="task-card-progress-group">
+        <div className="task-card-signal" data-tone={signal.tone} title={signal.ariaText}>
+          {signal.tone === "missing-capability" && <TriangleAlert size={12} aria-hidden="true" />}
+          <span>{signal.text}</span>
+        </div>
         {hasProgress ? (
           <ProgressSegments
             progress={progress}
@@ -242,6 +241,9 @@ function TaskCardContentView({
             changedStepIndex={changedStepIndex}
           />
         ) : null}
+      </div>
+
+      <div className="task-card-footer">
         <span className="task-card-meta">
           {presentation.executorKind !== null ? (
             <span

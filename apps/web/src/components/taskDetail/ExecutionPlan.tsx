@@ -5,6 +5,7 @@ import { AlertTriangle, Check, ChevronRight, Circle, LoaderCircle, Minus } from 
 
 import type { ProgressStep, StepStatus, TaskStatus, ProgressSummary } from "../../api/types";
 import { formatCount, formatDuration } from "../../format";
+import { DetailSection } from "./DetailSection";
 import { hasStepEstimate, reportedStepDurationMs } from "./planSegments";
 
 
@@ -199,29 +200,34 @@ export function PlanSection({
     const aggregate = reportedSteps === null && summary && summary.totalSteps > 0 ? summary : null;
     if (aggregate) {
       return (
-        <section className="overview-plan-section" aria-label="Execution plan">
-          <div className="plan-scan-head">
-            <h3>Execution plan</h3>
+        <DetailSection
+          title="Execution plan"
+          className="overview-plan-section"
+          meta={
             <span className="overview-plan-section-counts tabular">
               {aggregate.resolvedSteps}/{aggregate.totalSteps} completed
             </span>
-          </div>
+          }
+        >
           <progress
             className="inspector-plan-meter"
             aria-label="Harness-reported step progress"
             max={aggregate.totalSteps}
             value={aggregate.resolvedSteps}
           />
-        </section>
+        </DetailSection>
       );
     }
     return (
-      <section className="overview-plan-section overview-plan-section-empty" aria-label="Execution plan">
-        <span className="task-inline-label">Execution plan</span>
-        <span className="task-inline-muted">
-          {reportedSteps === null ? "Not reported" : "Empty plan"}
-        </span>
-      </section>
+      <DetailSection
+        title="Execution plan"
+        className="overview-plan-section overview-plan-section-empty"
+        meta={
+          <span className="task-inline-muted">
+            {reportedSteps === null ? "Not reported" : "Empty plan"}
+          </span>
+        }
+      />
     );
   }
   const steps = [...reportedSteps].sort((a, b) => a.index - b.index);
@@ -270,31 +276,35 @@ export function PlanSection({
   }
   const list = <PlanStepList steps={steps} historical={historical} foldPrefix={long && status === "dispatched"} />;
   return (
-    <section className="overview-plan-section" data-historical={historical || undefined} aria-label="Execution plan">
-      {waiting && <p className="overview-plan-empty">{waiting}</p>}
-      <div className="plan-scan-head">
-        <h3>Execution plan</h3>
-        {statusText && !long && <span>{statusText}</span>}
-        {long && targets.length === 1 && (
+    <DetailSection
+      title="Execution plan"
+      className="overview-plan-section"
+      dataHistorical={historical}
+      meta={
+        statusText && !long ? <span>{statusText}</span> : undefined
+      }
+      actions={long && targets.length > 0 ? (
+        targets.length === 1 ? (
           <button type="button" className="task-section-link current-step-jump" onClick={event => jumpToStep(event, targets[0].index)}>
             {statusText}
           </button>
-        )}
-        {long && targets.length > 1 && (
+        ) : (
           <details className="plan-step-picker">
             <summary>{statusText}</summary>
             {targets.map(step => <button key={step.index} type="button" onClick={event => jumpToStep(event, step.index)}>
               <span>Step {step.index} · {stepStatusLabel(step.status)}</span><strong>{step.title}</strong>
             </button>)}
           </details>
-        )}
-      </div>
+        )
+      ) : undefined}
+    >
+      {waiting && <p className="overview-plan-empty">{waiting}</p>}
       <details key={status} className="overview-plan-disclosure" open={status === "dispatched" || steps.length <= 10}>
         <summary className="overview-plan-toggle" title="Expand or collapse step details">
           {heading}<span className="visually-hidden">Step details</span>
         </summary>
         {list}
       </details>
-    </section>
+    </DetailSection>
   );
 }

@@ -18,6 +18,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import {
   ArrowDownToLine,
   ArrowUpToLine,
+  Activity,
   Brain,
   ChevronRight,
   Download,
@@ -625,16 +626,11 @@ export function ActivityTabView({
           </div>
         ) : null}
 
-        {!hasTimeline ? (
-          <p className="detail-empty">
-            {pending
-              ? "Loading Activity…"
-              : "No Activity captured. The Process executor captures none, and a Harness that emits no structured output leaves this empty."}
-          </p>
-        ) : activity.items.length === 0 ? (
-          <p className="detail-empty">
-            {pending ? "Loading Activity…" : "Activity is not loaded yet."}
-          </p>
+        {activity.items.length === 0 ? (
+          activity.error ? null : <div className="activity-empty" role="status">
+            <Activity size={20} aria-hidden="true" />
+            <p>{pending ? "Loading Activity…" : hasTimeline ? "Activity is not loaded yet." : "No Activity captured yet."}</p>
+          </div>
         ) : (
           <>
             <div className={hideTelemetry ? "activity-controls activity-controls-unified" : "activity-controls"}>
@@ -644,7 +640,6 @@ export function ActivityTabView({
                     key={entry.id}
                     type="button"
                     className="activity-filter-btn"
-                    data-active={filter === entry.id}
                     aria-pressed={filter === entry.id}
                     onClick={() => setFilter(entry.id)}
                   >
@@ -775,7 +770,9 @@ export function ActivityTabView({
               ) : null}
             </div>
             {shownItems.length === 0 ? (
-              <p className="detail-empty">
+              <div className="activity-empty" role="status">
+                <Search size={20} aria-hidden="true" />
+                <p>
                 {trimmedQuery !== ""
                   ? (() => {
                       const loaded = activity.items.length;
@@ -788,11 +785,12 @@ export function ActivityTabView({
                   : filter === "errors"
                     ? activity.items.length < task.activityCount
                       ? `No reported errors in the loaded ${activity.items.length} of ${task.activityCount} entries.`
-                      : "No tool call was reported as an error."
+                      : "No reported errors."
                     : activity.items.length < task.activityCount
                       ? `No Activity of this kind in the loaded ${activity.items.length} of ${task.activityCount} entries.`
                       : "No Activity of this kind was captured."}
-              </p>
+                </p>
+              </div>
             ) : (
               <ul ref={listRef} className="activity-list" aria-label="Harness Activity timeline">
                 {timelineEntries.map((entry) =>

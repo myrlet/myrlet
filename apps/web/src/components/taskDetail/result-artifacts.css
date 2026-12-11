@@ -21,30 +21,6 @@
   gap: 0;
 }
 
-.ra-text {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  min-width: 0;
-}
-
-.ra-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-2);
-  min-width: 0;
-}
-
-.ra-kicker {
-  flex: none;
-  font-size: var(--text-sm);
-  font-weight: 500;
-  letter-spacing: normal;
-  text-transform: none;
-  color: var(--text-secondary);
-}
-
 .ra-meta {
   min-width: 0;
   overflow: hidden;
@@ -52,23 +28,6 @@
   white-space: nowrap;
   color: var(--text-muted);
   font-size: var(--type-meta);
-}
-
-.ra-tag {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-muted);
-  font-size: var(--type-meta);
-}
-
-.ra-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  margin-inline-start: auto;
 }
 
 /* One quiet icon+text action shared by Copy, Show more/less, and Open full. */
@@ -185,28 +144,51 @@
   min-width: 0;
 }
 
-.ra-summary-text {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--type-fact);
-  line-height: 1.5;
+.ra-summary-provenance {
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--type-meta);
+}
+
+/* The Harness summary is Markdown from the native turn; clamp it while
+   collapsed and let the explicit Show more control release it. */
+.ra-summary .ra-summary-view {
+  min-width: 0;
   overflow-wrap: anywhere;
-  white-space: pre-wrap;
+}
+
+.ra-summary .ra-summary-view[data-collapsed="true"] {
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 
-.ra-summary-text[data-expanded="true"] {
-  display: block;
-  overflow: visible;
+.ra-summary .ra-summary-view > .result-markdown {
+  font-size: var(--type-fact);
+  line-height: 1.5;
+}
+
+.ra-summary .ra-summary-view > .result-markdown > :first-child {
+  margin-top: 0;
+}
+
+.ra-summary .ra-summary-view > .result-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.ra-result .ra-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
 }
 
 /* ---- Artifact groups ---- */
 .ra-group {
   display: flex;
   flex-direction: column;
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -214,8 +196,8 @@
   display: inline-flex;
   align-items: baseline;
   gap: var(--space-1);
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
+  color: var(--text-muted);
+  font-size: var(--type-meta);
   font-weight: 500;
   letter-spacing: normal;
   text-transform: none;
@@ -357,51 +339,6 @@
   min-width: 0;
 }
 
-.inline-task-desc-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.inline-task-desc-head > .quiet-link {
-  margin-inline-start: auto;
-}
-
-.inline-task-desc-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding: 2px 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: var(--type-fact);
-  cursor: pointer;
-}
-
-.inline-task-desc-toggle:hover .inline-task-desc-title {
-  color: var(--text-primary);
-}
-
-.inline-task-desc-chevron {
-  flex: none;
-  color: var(--text-muted);
-  transition: transform var(--duration-fast) var(--ease-out);
-}
-
-.inline-task-desc[data-expanded="true"] .inline-task-desc-chevron {
-  transform: rotate(90deg);
-}
-
-.inline-task-desc-title {
-  flex: none;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
 .inline-task-desc-copy {
   flex: none;
   margin-inline-start: auto;
@@ -538,14 +475,4 @@ button.exec-summary-blocker:hover {
 
 .overview-routing .inline-task-desc-summary:hover .inline-task-desc-title {
   color: var(--text-primary);
-}
-
-/* Expanded workbench: result text and artifacts may use the wider column. */
-.detail-body-workbench .task-result-artifacts {
-  max-width: 100%;
-}
-
-.detail-body-workbench .task-result-artifacts .ra-text,
-.detail-body-workbench .task-result-artifacts .ra-group {
-  max-width: 100%;
 }

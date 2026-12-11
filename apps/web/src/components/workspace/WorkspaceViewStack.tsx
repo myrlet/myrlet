@@ -222,7 +222,7 @@ export function WorkspaceViewStack({
                 relationTasks={relationTasks}
                 selectedTaskId={hub.selectedTaskId}
                 selectedWorkerId={selectedWorkerId}
-                onSelectTask={(taskId) => nav.selectWorkerTask(taskId)}
+                onSelectTask={(taskId) => nav.jumpToTask(taskId, false)}
                 onSelectWorker={(workerId) => onSelectWorker?.(workerId)}
                 onPairWorker={onPairWorker}
               />

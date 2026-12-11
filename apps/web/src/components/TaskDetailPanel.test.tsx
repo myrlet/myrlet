@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { HubClient } from "../api/client";
@@ -194,8 +194,11 @@ describe("TaskDetailPanel unified task view", () => {
       task: { ...base.task, dependencies: ["dep-draft-001"] },
       blockedBy: [{ taskId: "dep-draft-001", status: "draft" }],
     }));
-    expect(screen.getByText("Blocked by")).toBeTruthy();
-    const blocker = screen.getByRole("button", { name: /dep-draft-00 \(Draft\)/ });
+    const relations = screen.getByRole("region", { name: "Relations" });
+    expect(within(relations).getByText("Blocked by")).toBeTruthy();
+    const blocker = within(relations).getByRole("button", {
+      name: /blocked by Task dep-draft-001 \(Draft\)/,
+    });
     expect(blocker.getAttribute("title")).toBe("dep-draft-001");
   });
 

@@ -12,22 +12,21 @@
   background: var(--bg-surface);
 }
 
-/* View controls are pinned to the header's top-right corner in the pending,
-   loaded, and JSON states, so loading or extra facts never move them. */
-.detail-header-tools {
-  position: absolute;
-  top: var(--space-3);
-  right: var(--space-3);
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-/* Reserve the pinned tools' ink width so a long title never slides under
-   them. Every header state shows JSON, Focus Reader, and Close. */
-.detail-header > .detail-heading {
-  padding-right: 118px;
+.detail-header.task-header { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 4px; container-type: inline-size; }
+.task-header-topline, .task-header-facts, .task-header-id, .detail-header-tools, .task-header-actions, .task-header-context { display: flex; align-items: center; min-width: 0; gap: 6px; }
+.task-header-topline { height: 36px; justify-content: space-between; }
+.task-header-context { flex: 1; overflow: hidden; white-space: nowrap; font-size: var(--text-xs); color: var(--text-secondary); }
+.task-header-context .detail-breadcrumb { flex-wrap: nowrap; overflow: hidden; }
+.detail-header-tools, .task-header-actions { flex: none; gap: 2px; }
+.task-header .detail-title { margin: 0; min-height: 2.8em; text-wrap: pretty; }
+.task-header-facts { justify-content: space-between; min-height: 26px; }
+.task-header-facts .detail-meta-tags { display: flex; flex: 1; min-width: 0; gap: 5px; }
+.task-header-facts .detail-header-time { margin-inline-start: auto; font-size: var(--text-xs); color: var(--text-secondary); }
+.task-header-actions { position: relative; }
+.task-header-id { height: 24px; }
+.task-header-id .detail-id-chip { height: 22px; }
+@container (max-width: 335px) {
+  .task-header .detail-header-fact > span:not(.worker-brand-mark) { display: none; }
 }
 
 .detail-header-tools .icon-button {
@@ -110,12 +109,6 @@
 }
 
 /* Row 1: ancestry breadcrumb, the copyable Task ID, and the view controls. */
-.detail-header-top {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
 
 .detail-return-task {
   flex: none;
@@ -167,20 +160,6 @@
 .detail-return-peek:hover {
   border-color: var(--accent);
   color: var(--accent);
-}
-
-.detail-header-top .detail-breadcrumb {
-  flex: 0 1 auto;
-  flex-wrap: nowrap;
-  overflow: hidden;
-}
-
-.detail-header-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  flex: none;
-  margin-left: auto;
 }
 
 .icon-button[data-active="true"] {
@@ -330,34 +309,6 @@
   white-space: nowrap;
 }
 
-/* One utility row: copy Task ID on the left; JSON, Focus Reader, close right. */
-.detail-utility-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-
-.detail-utility-row .header-spacer {
-  flex: 1 1 auto;
-  min-width: 8px;
-}
-
-.detail-utility-row .detail-id-chip {
-  height: 24px;
-}
-
-.detail-utility-row .detail-header-tool-btn {
-  height: 24px;
-}
-
-.detail-utility-row .icon-button {
-  width: 24px;
-  height: 24px;
-}
-
 .detail-id-short {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -378,7 +329,7 @@
   inset: calc(100% + 4px) 0 auto auto;
   display: grid;
   gap: var(--space-1);
-  width: min(230px, 100%);
+  width: 200px;
   padding: var(--space-2);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
@@ -748,7 +699,7 @@
   transition: var(--transition-colors);
 }
 
-.activity-filter-btn:hover {
+.activity-filter-btn[aria-pressed="false"]:hover {
   background: var(--bg-hover);
   color: var(--text-secondary);
 }
@@ -758,7 +709,7 @@
   outline-offset: 1px;
 }
 
-.activity-filter-btn[data-active="true"] {
+.activity-filter-btn[aria-pressed="true"] {
   background: var(--bg-surface);
   color: var(--text-primary);
   box-shadow: var(--shadow-card);

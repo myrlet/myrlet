@@ -58,16 +58,15 @@ describe("LoadedDetailHeader", () => {
       "Close task detail",
     ]);
 
-    const utility = screen.getByRole("group", { name: "Task detail tools" });
+    const utility = screen.getByRole("group", { name: "Task actions" });
     expect(within(utility).getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual([
-      "Copy Task ID",
       "Retry",
     ]);
 
     // The close control lives once, pinned in the top-right tools.
     expect(screen.getAllByRole("button", { name: "Close task detail" })).toHaveLength(1);
     expect(container.querySelector(".detail-header-tools")?.contains(tools)).toBe(true);
-    expect(container.querySelector(".detail-utility-row")?.textContent).toContain("task_heade");
+    expect(container.querySelector(".task-header-id")?.textContent).toContain("task_heade");
   });
 
   it.each([

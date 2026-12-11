@@ -46,7 +46,7 @@ describe("TaskDeliverables Result presence", () => {
     expect(screen.queryByText("None yet")).toBeNull();
   });
 
-  it("labels the native summary apart from the Hub Result when both exist", () => {
+  it("labels the native summary apart from the Hub result when both exist", () => {
     renderDeliverables(
       makeTaskRecord("both", {
         deliverable: makeDeliverable({
@@ -56,7 +56,7 @@ describe("TaskDeliverables Result presence", () => {
       }),
     );
     expect(screen.getByRole("button", { name: "View result" })).toBeTruthy();
-    expect(screen.getByText("Hub Result")).toBeTruthy();
+    expect(screen.getByText("Hub result")).toBeTruthy();
     expect(screen.getByText("Harness summary")).toBeTruthy();
   });
 
