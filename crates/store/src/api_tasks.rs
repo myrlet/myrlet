@@ -94,6 +94,9 @@ store_facade! {
     }
 
     // Reads.
+    dispatched_worker(task_id: TaskId) -> Option<WorkerId> {
+        crate::execution_state::dispatched_worker(conn, &task_id)
+    }
     get_task(task_id: TaskId) -> TaskRecord { reads::get_task(conn, &task_id) }
     get_task_tree(task_id: TaskId, direction: TaskTreeDirection, max_depth: u8, limit: usize)
         -> TaskTreeResponse

@@ -160,6 +160,7 @@ pub enum UpdateCommand {
         title: Option<String>,
         prompt: Option<String>,
         routing: TaskRoutingUpdate,
+        completion_policy: Option<protocol::CompletionPolicy>,
         file: Option<String>,
     },
     Worker {
@@ -237,6 +238,11 @@ pub enum TasksCommand {
     },
     /// Live append of one message to a dispatched Task.
     Append {
+        id: String,
+        request: protocol::TaskControlRequest,
+    },
+    /// Graceful close of a live dispatched Task.
+    Close {
         id: String,
         request: protocol::TaskControlRequest,
     },

@@ -14,7 +14,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use protocol::{CancelState, ControlAnswer, ExecutionRef, TaskControlPayload};
+use protocol::{
+    CancelState, ControlAnswer, ExecutionRef, ExecutionState, TaskControlPayload, TaskId,
+};
 use tokio::sync::mpsc::Sender;
 
 use super::runner::ProcessRunner;
@@ -61,6 +63,7 @@ impl ExecutorAdapter for HarnessCliAdapter {
     ) -> Result<ExecutionRef, AdapterError> {
         let harness = self.kind.harness();
         let model = req.task.execution.preferred_model.clone();
+        let completion_policy = req.task.execution.completion_policy;
         let args = harness::launch_args_for(&harness, model.as_deref());
         let paths = TaskPaths::new(&req.task_dir);
         let events = paths.events_path();
@@ -97,6 +100,7 @@ impl ExecutorAdapter for HarnessCliAdapter {
             start_offset,
             startup_prompt: req.startup_prompt,
             model,
+            completion_policy,
             task_dir: req.task_dir,
             runner: self.runner.clone(),
         });
@@ -120,5 +124,18 @@ impl ExecutorAdapter for HarnessCliAdapter {
         request: &TaskControlPayload,
     ) -> ControlAnswer {
         self.sessions.control(execution_ref, request).await
+    }
+
+    fn execution_states(
+        &self,
+        control_lost: &dyn Fn(&TaskId) -> bool,
+    ) -> Vec<(TaskId, ExecutionState)> {
+        self.sessions
+            .execution_states()
+            .into_iter()
+            // A restarted Worker whose native control pipe was lost cannot report the Task
+            // as idle: it is not available for input, and its execution is being ended.
+            .filter(|(task_id, _)| !control_lost(task_id))
+            .collect()
     }
 }

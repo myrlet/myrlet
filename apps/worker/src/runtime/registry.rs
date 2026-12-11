@@ -204,6 +204,30 @@ impl ActiveTaskRegistry {
             _ => false,
         }
     }
+
+    /// The distinct adapter `Arc`s this process currently holds, one per Task entry, so an
+    /// execution is sampled through the adapter actually pinned to it even after a
+    /// `worker.yaml` reload replaced the configured adapter map. Entries are deduplicated by
+    /// pointer identity, so two Tasks sharing one adapter are sampled once.
+    pub(super) fn pinned_adapters(&self) -> Vec<Arc<dyn ExecutorAdapter>> {
+        let entries: Vec<Arc<TaskEntry>> = {
+            let entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+            entries.values().cloned().collect()
+        };
+        let mut adapters: Vec<Arc<dyn ExecutorAdapter>> = Vec::new();
+        for entry in entries {
+            let Some(adapter) = entry.adapter() else {
+                continue;
+            };
+            if adapters
+                .iter()
+                .all(|existing| !Arc::ptr_eq(existing, &adapter))
+            {
+                adapters.push(adapter);
+            }
+        }
+        adapters
+    }
 }
 
 #[cfg(test)]
@@ -236,6 +260,36 @@ mod tests {
             entry.reconcile.try_lock().is_err(),
             "a second reconciliation of the same Task waits"
         );
+    }
+
+    /// The heartbeat samples the adapters pinned to live Tasks, deduplicated by identity, so a
+    /// `worker.yaml` reload that replaces the configured adapter map cannot hide an ongoing
+    /// execution from the observation.
+    #[tokio::test]
+    async fn pinned_adapters_are_deduplicated_and_survive_a_config_reload() {
+        let registry = ActiveTaskRegistry::default();
+        let shared: Arc<dyn ExecutorAdapter> = Arc::new(ProcessAdapter::new(None, Vec::new()));
+        let first = registry.entry(&TaskId::new("VDEF9MW1430B91M0"));
+        let second = registry.entry(&TaskId::new("B1HVFTVC1MGC2PSK"));
+        let unpinned = registry.entry(&TaskId::new("GRRCC7P34AM59F7W"));
+        first.pin_adapter(Arc::clone(&shared));
+        second.pin_adapter(Arc::clone(&shared));
+        assert!(
+            !unpinned.has_adapter(),
+            "an entry without a pinned adapter adds nothing"
+        );
+
+        let adapters = registry.pinned_adapters();
+        assert_eq!(adapters.len(), 1, "the shared adapter is sampled once");
+        assert!(Arc::ptr_eq(&adapters[0], &shared));
+
+        // Simulate a config reload replacing the configured adapter map: the pinned adapter is
+        // untouched, so it is still sampled.
+        let replacement: Arc<dyn ExecutorAdapter> = Arc::new(ProcessAdapter::new(None, Vec::new()));
+        assert!(!Arc::ptr_eq(&replacement, &shared));
+        let adapters = registry.pinned_adapters();
+        assert_eq!(adapters.len(), 1);
+        assert!(Arc::ptr_eq(&adapters[0], &shared));
     }
 
     /// Adapter, Activity, and start stamp are released independently and prune becomes

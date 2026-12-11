@@ -147,6 +147,7 @@ pub fn task_read_for_worker(
             task: reads::get_task(conn, task_id)?,
             related,
             related_truncated,
+            execution_state: None,
         }));
     }
     if !related_to_assignment(conn, worker_id, task_id)? {

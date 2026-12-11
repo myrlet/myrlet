@@ -308,3 +308,37 @@ async fn bundle_rejects_a_client_ref_that_shadows_a_stored_task_id() {
     assert_eq!(store.latest_seq().await.unwrap(), before);
     assert!(store.get_task(existing.id).await.is_ok());
 }
+
+/// Bundle import carries the completion policy of each Task definition.
+#[tokio::test]
+async fn bundle_import_preserves_the_completion_policy() {
+    let store = HubStore::open_in_memory().unwrap();
+    let request: TaskBundleImportRequest = serde_json::from_value(serde_json::json!({
+        "tasks": [
+            { "clientRef": "auto", "title": "auto", "prompt": "p" },
+            { "clientRef": "manual", "title": "manual", "prompt": "p",
+              "execution": { "completionPolicy": "manual" } },
+        ]
+    }))
+    .unwrap();
+    let (response, _, _) = store
+        .import_bundle("bundle".into(), request, None, T0)
+        .await
+        .unwrap();
+    let auto = store
+        .get_task(response.client_ref_to_task_id["auto"].clone())
+        .await
+        .unwrap();
+    let manual = store
+        .get_task(response.client_ref_to_task_id["manual"].clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        auto.task.execution.completion_policy,
+        protocol::CompletionPolicy::Auto
+    );
+    assert_eq!(
+        manual.task.execution.completion_policy,
+        protocol::CompletionPolicy::Manual
+    );
+}

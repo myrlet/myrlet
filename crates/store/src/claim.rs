@@ -8,7 +8,7 @@ use rusqlite::{params, Connection};
 
 use protocol::{
     ClaimTaskRequest, ClaimTaskResponse, ExecutorKind, HubEventEnvelope, SlotId, TaskDefinition,
-    TaskRouting, TaskStatus, WorkerId, WorkerInventory,
+    TaskStatus, WorkerId, WorkerInventory,
 };
 
 use crate::context::{load_claimed_context, resolve_context_snapshot};
@@ -18,31 +18,34 @@ use crate::task_row::load_task;
 use crate::tasks::{are_dependencies_satisfied, EVENT_TASK_DISPATCHED};
 use crate::workers::load_worker;
 
-/// Whether a Worker with this inventory supports the Task's hard routing constraints.
-///
-/// Only `requiredCapabilities` is hard: every name must be reported. The soft
-/// `preferredExecutorKind` never blocks a claim; it only picks the Executor when the
-/// Worker reports that kind. The Hub never rejects a report for an unknown capability name.
-pub fn supports(routing: &TaskRouting, inventory: &WorkerInventory) -> bool {
-    routing.is_supported_by(inventory)
+/// Whether a Worker with this inventory supports the definition's configured eligibility:
+/// every required capability, configured Slot capacity, and a completion-policy-compatible
+/// Executor kind. The soft `preferredExecutorKind` never blocks a claim. The Hub never
+/// rejects a report for an unknown capability name.
+pub fn supports(definition: &TaskDefinition, inventory: &WorkerInventory) -> bool {
+    definition.is_supported_by(inventory)
 }
 
-/// Resolve the Executor kind a claim runs: the request's kind, else the Task's soft
-/// preference when the Worker reports it, else the Worker's first configured kind.
+/// Resolve the Executor kind a claim runs: the requested kind (when compatible), else the
+/// Task's soft preference among compatible kinds, else the Worker's first compatible kind.
+///
+/// Compatibility is applied before every preference decision, so a `manual` Task can never
+/// resolve to the plain `process` executor merely because the preference or inventory order
+/// names it first.
 fn resolve_executor_kind(
     request: &ClaimTaskRequest,
     definition: &TaskDefinition,
     inventory: &WorkerInventory,
 ) -> Option<ExecutorKind> {
-    request
-        .executor_kind
-        .or_else(|| {
-            definition
-                .routing
-                .preferred_executor_kind
-                .filter(|kind| inventory.has_executor(*kind))
-        })
-        .or_else(|| inventory.default_executor_kind())
+    let policy = definition.execution.completion_policy;
+    if let Some(kind) = request.executor_kind {
+        return policy.supports_executor(kind).then_some(kind);
+    }
+    definition
+        .routing
+        .preferred_executor_kind
+        .filter(|kind| policy.supports_executor(*kind) && inventory.has_executor(*kind))
+        .or_else(|| policy.compatible_kinds(inventory).next())
 }
 
 /// Whether `slot_id` names one of the Worker's latest reported `slot-1` … `slot-N`.
@@ -97,7 +100,7 @@ pub fn claim_task(
     // Slot range, capability fit, and Executor kind are conflicts with the Task's current
     // eligibility, not malformed input, so the Hub reports `409 InvalidTransition`.
     if !slot_in_range(&request.slot_id, &inventory)
-        || !supports(&definition.routing, &inventory)
+        || !supports(&definition, &inventory)
         || !inventory.has_executor(executor_kind)
     {
         return Err(StoreError::InvalidTransition);

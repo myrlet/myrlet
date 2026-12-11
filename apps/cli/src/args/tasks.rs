@@ -9,8 +9,8 @@ use protocol::{
 use crate::CliError;
 
 use super::{
-    flagsets, parse_executor_kind, take_target, task_target, usage, Command, RawArgs, Scanner,
-    TasksCommand, UpdateCommand,
+    flagsets, parse_completion_policy, parse_executor_kind, take_target, task_target, usage,
+    Command, RawArgs, Scanner, TasksCommand, UpdateCommand,
 };
 
 /// A partial edit to one `TaskRouting`, distinguishing "leave unchanged" from "clear".
@@ -151,6 +151,11 @@ pub(super) fn parse_submit(scanner: &mut Scanner) -> Result<Command, CliError> {
                 execution: TaskExecution {
                     preferred_model: raw.single("--preferred-model")?,
                     timeout_seconds: raw.number::<u64>("--timeout-seconds")?,
+                    completion_policy: raw
+                        .single("--completion-policy")?
+                        .map(|policy| parse_completion_policy(&policy))
+                        .transpose()?
+                        .unwrap_or_default(),
                     parameters: serde_json::Map::new(),
                 },
                 repeat: false,
@@ -216,6 +221,10 @@ pub(super) fn parse_update(scanner: &mut Scanner, id: String) -> Result<UpdateCo
     let prompt = raw.single("--prompt")?;
     let space_id = raw.single("--space")?.map(SpaceId::new);
     let routing = parse_routing_update(&mut raw)?;
+    let completion_policy = raw
+        .single("--completion-policy")?
+        .map(|policy| parse_completion_policy(&policy))
+        .transpose()?;
     let file = raw.single("--file")?;
     raw.finish("update task")?;
     if dependencies.is_none()
@@ -223,11 +232,12 @@ pub(super) fn parse_update(scanner: &mut Scanner, id: String) -> Result<UpdateCo
         && prompt.is_none()
         && space_id.is_none()
         && routing.is_empty()
+        && completion_policy.is_none()
         && file.is_none()
     {
         return Err(usage(
             "update <task-id> requires at least one of --title, --prompt, --space, \
-             --depends-on, --file, or a routing flag (see `myrlet --help`)",
+             --depends-on, --completion-policy, --file, or a routing flag (see `myrlet --help`)",
         ));
     }
     Ok(UpdateCommand::Task {
@@ -238,6 +248,7 @@ pub(super) fn parse_update(scanner: &mut Scanner, id: String) -> Result<UpdateCo
         title,
         prompt,
         routing,
+        completion_policy,
         file,
     })
 }

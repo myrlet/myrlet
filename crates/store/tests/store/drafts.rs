@@ -598,3 +598,95 @@ async fn direct_submit_still_authorizes_execution_and_never_creates_a_draft() {
     assert_eq!(stats.tasks.draft, 0);
     assert_eq!(stats.tasks.queued, 1);
 }
+
+/// The completion policy is part of the definition: a repeat trigger copies it to the
+/// successor, and an unclaimed Task's policy can be edited through the ordinary path.
+#[tokio::test]
+async fn the_completion_policy_survives_repeat_and_pending_edits() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (_, token) = enrolled(&store).await;
+    promote(&store, worker()).await;
+    let owner = Some(CoordinationCredential::new(worker(), &token));
+
+    let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "repeat manual",
+        "prompt": "carry this prompt",
+        "execution": { "completionPolicy": "manual" },
+        "repeat": true,
+    }))
+    .unwrap();
+    let (created, _, _) = store
+        .create_draft("draft".into(), definition, owner.clone(), T0)
+        .await
+        .unwrap();
+    assert_eq!(
+        created.task.execution.completion_policy,
+        protocol::CompletionPolicy::Manual
+    );
+    let response = store
+        .trigger_task(
+            "release".into(),
+            created.id.clone(),
+            protocol::TriggerTaskRequest {},
+            owner,
+            T0,
+        )
+        .await
+        .unwrap()
+        .0;
+    let successor = store
+        .get_task(response.next_draft_id.expect("a successor"))
+        .await
+        .unwrap();
+    assert_eq!(
+        successor.task.execution.completion_policy,
+        protocol::CompletionPolicy::Manual,
+        "the successor copies the completion policy"
+    );
+
+    // An unclaimed Task accepts a pending edit that switches the policy back to auto.
+    let queued = submit(&store, "queued", manual_definition("manual on the wire")).await;
+    let request: PendingTaskUpdate = serde_json::from_value(serde_json::json!({
+        "execution": { "completionPolicy": "auto" },
+    }))
+    .unwrap();
+    store
+        .update_task("edit".into(), queued.id.clone(), request, None, T0)
+        .await
+        .unwrap();
+    let edited = store.get_task(queued.id).await.unwrap();
+    assert_eq!(
+        edited.task.execution.completion_policy,
+        protocol::CompletionPolicy::Auto
+    );
+
+    // Once claimed, the policy is immutable.
+    let claimed = submit(&store, "claimed", manual_definition("claimed")).await;
+    let (dispatched, _) = store
+        .claim_task(worker(), claim(&claimed.id), T0)
+        .await
+        .unwrap();
+    assert_eq!(
+        dispatched.task.task.execution.completion_policy,
+        protocol::CompletionPolicy::Manual
+    );
+    let request: PendingTaskUpdate = serde_json::from_value(serde_json::json!({
+        "execution": { "completionPolicy": "auto" },
+    }))
+    .unwrap();
+    let refused = store
+        .update_task("edit-2".into(), claimed.id.clone(), request, None, T0)
+        .await;
+    assert!(matches!(refused, Err(StoreError::InvalidTransition)));
+    assert_eq!(
+        store
+            .get_task(claimed.id)
+            .await
+            .unwrap()
+            .task
+            .execution
+            .completion_policy,
+        protocol::CompletionPolicy::Manual,
+        "a committed claim freezes the policy"
+    );
+}

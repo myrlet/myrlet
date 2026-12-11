@@ -4,7 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
-use protocol::{ControlAnswer, ExecutionRef, TaskId};
+use protocol::{ControlAnswer, ExecutionRef, ExecutionState, TaskId};
 use tokio::io::AsyncWriteExt;
 use tokio::process::ChildStdin;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -17,7 +17,24 @@ use crate::adapter::runner::{ExecutionPhase, ProcessRunner};
 use crate::harness::control::{ControlMsg, NativeLaunch, Opened};
 use crate::harness::Harness;
 
+/// Publish the machine's observation only when it changed, so a heartbeat never sees a
+/// transient value and an ended execution stops reporting. The watch channel is in memory
+/// only; the driver's locked mirror backs the periodic heartbeat sample.
+fn publish(machine: &Machine, published: &watch::Sender<Option<ExecutionState>>) {
+    let next = machine.execution_state();
+    published.send_if_modified(|current| {
+        if *current == next {
+            false
+        } else {
+            *current = next;
+            true
+        }
+    });
+}
+
 pub(crate) struct Driver {
+    /// The latest execution observation, published after every state-changing input.
+    pub(super) published: watch::Sender<Option<ExecutionState>>,
     pub(super) task_id: TaskId,
     pub(super) execution_ref: ExecutionRef,
     pub(super) codec: Codec,
@@ -41,6 +58,7 @@ pub(crate) async fn run(
     launch: NativeLaunch,
     mut commands: mpsc::Receiver<ControlMsg>,
     opened: oneshot::Sender<Opened>,
+    published: watch::Sender<Option<ExecutionState>>,
 ) {
     let NativeLaunch {
         harness,
@@ -52,11 +70,13 @@ pub(crate) async fn run(
         start_offset,
         startup_prompt,
         model,
+        completion_policy,
         task_dir,
         runner,
     } = launch;
     let codec = (harness.events.codec)();
     let mut driver = Driver {
+        published,
         task_id,
         execution_ref,
         codec,
@@ -64,7 +84,7 @@ pub(crate) async fn run(
         lines: follow::follow(events_path, start_offset),
         phase,
         runner,
-        machine: Machine::new(harness.profile),
+        machine: Machine::new(harness.profile, completion_policy),
         replies: HashMap::new(),
         timers: Vec::new(),
         next_call: 0,
@@ -89,6 +109,8 @@ pub(crate) async fn run(
         return;
     }
     driver.write_bound = RESPONSE_BOUND;
+    // The first real observation is available as soon as the startup prompt was handed over.
+    publish(&driver.machine, &driver.published);
     let _ = opened.send(Opened::Ready);
     driver.serve(&mut commands).await;
 }
@@ -158,9 +180,17 @@ impl Driver {
 
     pub(super) async fn on_record(&mut self, record: &[u8]) {
         let decoded = self.codec.decode(record);
+        let mut reply_lost = false;
         for reply in decoded.replies {
-            // Best effort: a broken pipe also surfaces as the execution ending.
-            let _ = self.write(&reply).await;
+            // A broken pipe also surfaces as the execution ending; a failed reply means the
+            // native control channel is gone, so the execution is no longer usable.
+            if !self.write(&reply).await {
+                reply_lost = self.stdin.is_none();
+            }
+        }
+        if reply_lost {
+            let actions = self.machine.control_lost();
+            self.perform(actions).await;
         }
         for event in decoded.events {
             let actions = self.machine.native(event);
@@ -204,6 +234,7 @@ impl Driver {
                 Action::Arm { timer, after } => self.timers.push((Instant::now() + after, timer)),
             }
         }
+        publish(&self.machine, &self.published);
     }
 
     /// Write one framed record within the response bound.
@@ -262,7 +293,7 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
-    use protocol::{ExecutionRef, TaskId};
+    use protocol::{CompletionPolicy, ExecutionRef, TaskId};
     use tokio::sync::mpsc;
 
     use crate::adapter::runner::ProcessRunner;
@@ -304,6 +335,7 @@ mod tests {
             start_offset: 0,
             startup_prompt: "go".into(),
             model: None,
+            completion_policy: CompletionPolicy::Auto,
             task_dir: dir.clone(),
             runner,
         });

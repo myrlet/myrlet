@@ -384,9 +384,14 @@ pub(crate) fn router(hub: Hub) -> Router {
                  Json(body): Json<Value>| async move {
                     let request_id = body["requestId"].as_str().unwrap_or_default().to_owned();
                     let operation = body["operation"].as_str().unwrap_or_default().to_owned();
-                    // One message value exercises a non-accepted outcome.
-                    let (outcome, reason) = if body["message"] == "REJECT" {
+                    // One message value (or a close for a named request) exercises a
+                    // non-accepted outcome.
+                    let rejected = body["message"] == "REJECT"
+                        || (operation == "close" && request_id == "req_reject");
+                    let (outcome, reason) = if rejected {
                         ("rejected", Some("closing"))
+                    } else if operation == "close" {
+                        ("accepted", None)
                     } else {
                         ("accepted", Some("heldByWorker"))
                     };

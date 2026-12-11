@@ -217,6 +217,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "title",
     ]);
     expect(keysOf(taskRecord.task.execution)).toEqual([
+      "completionPolicy",
       "parameters",
       "preferredModel",
       "timeoutSeconds",

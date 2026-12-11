@@ -22,6 +22,7 @@ pub(super) async fn ws_handler(
 pub(super) async fn pump(socket: WebSocket, state: HubState) {
     let (mut sink, mut source) = socket.split();
     let mut outbound = state.outbound.lock().await;
+    let mut disconnect = state.disconnect.subscribe();
     loop {
         tokio::select! {
             incoming = source.next() => match incoming {
@@ -46,6 +47,7 @@ pub(super) async fn pump(socket: WebSocket, state: HubState) {
                 Some(Ok(_)) => {}
                 Some(Err(_)) | None => break,
             },
+            _ = disconnect.recv() => break,
             outgoing = outbound.recv() => {
                 let Some(value) = outgoing else { break };
                 let Ok(text) = serde_json::to_string(&value) else { break };

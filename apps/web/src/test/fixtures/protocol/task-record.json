@@ -30,6 +30,7 @@
     "execution": {
       "preferredModel": "claude-sonnet-5-5",
       "timeoutSeconds": 900,
+      "completionPolicy": "manual",
       "parameters": { "temperature": 0.2 }
     },
     "metadata": { "audit": "AUD-17" }

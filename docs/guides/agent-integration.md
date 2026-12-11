@@ -60,7 +60,7 @@ While a Task is `dispatched` on a Harness Executor:
 
 ### 7. Evaluate outside the Hub
 
-Planned manual completion ([#284](https://github.com/myrlet/myrlet/issues/284)) will retain the original Harness and Slot after settlement for further Append messages, with explicit graceful Close when work is accepted. It is not available in current binaries. See [Task completion policy](../architecture/task-model.md#execution-completion-policy).
+A `manual` completion Task retains the original Harness and Slot after settlement for further Append messages, with explicit graceful Close when the work is accepted. See [Task completion policy](../architecture/task-model.md#execution-completion-policy).
 
 Read the latest Harness-authored Progress, the Task's one Deliverable (`deliverable` on Task detail: Summary, Result Markdown, Artifact metadata, and Links), the Activity timeline and run record (`myrlet --json activity <task-id>`), and the `finished` status. The run record's optional `endOutcome` reports how the Harness's final native turn ended (`completed`, `failed`, or `interrupted`); absent means unknown and it is never a Task success or quality verdict. The Summary never replaces a Result, and Activity is not a verdict. The Hub never judges success or failure. The models are owned by [Harness integration](../architecture/harness-integration.md) and [Deliverables](../architecture/deliverables.md).
 

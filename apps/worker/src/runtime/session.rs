@@ -335,13 +335,13 @@ impl RuntimeCore {
     }
 
     pub(super) async fn send_heartbeat(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
-        self.send_frame(
-            sink,
-            WorkerWireKind::WorkerHeartbeat,
-            None,
-            WorkerHeartbeatPayload {},
-        )
-        .await
+        // Sample the live manual executions from in-memory state only, so a heartbeat never
+        // waits on a native acknowledgement or another Task's work.
+        let payload = WorkerHeartbeatPayload {
+            execution_states: super::control::execution_states(self),
+        };
+        self.send_frame(sink, WorkerWireKind::WorkerHeartbeat, None, payload)
+            .await
     }
 
     /// Write one control answer on the session its request arrived on.

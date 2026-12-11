@@ -51,6 +51,11 @@ pub(super) fn markdown(context: &TaskContext) -> String {
     if let Some(timeout) = definition.execution.timeout_seconds {
         let _ = writeln!(out, "- Timeout: {timeout} s");
     }
+    let _ = writeln!(
+        out,
+        "- Completion policy: {}",
+        definition.execution.completion_policy.as_str()
+    );
     out.push_str("\n## Prompt\n\n");
     push_text(&mut out, &definition.prompt);
     if let Some(input) = &definition.input {
@@ -276,6 +281,27 @@ mod tests {
         let rendered = context(None, None, None).to_markdown();
         assert!(!rendered.contains("## Execution parameters"));
         assert!(rendered.contains("## Execution facts"));
+    }
+
+    #[test]
+    fn the_effective_completion_policy_is_a_header_fact() {
+        let rendered = context(None, None, None).to_markdown();
+        assert!(
+            rendered.contains("- Completion policy: auto\n"),
+            "an omitted policy renders the effective auto: {rendered}"
+        );
+        let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+            "title": "Review PR",
+            "prompt": "TASK-MARKER",
+            "spaceId": "myrlet",
+            "execution": {"completionPolicy": "manual"},
+        }))
+        .expect("definition");
+        let rendered = context_with_definition(None, None, None, definition).to_markdown();
+        let policy = rendered
+            .find("- Completion policy: manual\n")
+            .expect("completion policy line");
+        assert!(policy < rendered.find("## Prompt").expect("prompt heading"));
     }
 
     #[test]

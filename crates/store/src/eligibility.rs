@@ -30,7 +30,7 @@ fn is_fully_eligible(worker: &SnapshotWorker, definition: &TaskDefinition) -> bo
         && worker
             .inventory
             .as_ref()
-            .is_some_and(|inventory| definition.routing.is_supported_by(inventory))
+            .is_some_and(|inventory| definition.is_supported_by(inventory))
 }
 
 /// The base eligibility plus read-only diagnostics for one Task.
@@ -87,14 +87,16 @@ fn diagnostics(
                 .iter()
                 .any(|worker| worker.roles.iter().any(|stored| stored == role))
         });
+    let policy = definition.execution.completion_policy;
     let worker_with_preferred_executor_kind_online =
         definition.routing.preferred_executor_kind.map(|kind| {
-            online.iter().any(|worker| {
-                worker
-                    .inventory
-                    .as_ref()
-                    .is_some_and(|inventory| inventory.has_executor(kind))
-            })
+            policy.supports_executor(kind)
+                && online.iter().any(|worker| {
+                    worker
+                        .inventory
+                        .as_ref()
+                        .is_some_and(|inventory| inventory.has_executor(kind))
+                })
         });
     let queued_for_ms = (row.status == TaskStatus::Queued)
         .then(|| u64::try_from(now_ms.saturating_sub(row.created_at_ms).max(0)).unwrap_or(0));

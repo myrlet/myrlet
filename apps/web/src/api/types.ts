@@ -67,10 +67,21 @@ export interface TaskRoutingHints {
 export interface TaskExecutionHints {
   preferredModel?: string | null;
   timeoutSeconds?: number | null;
+  /**
+   * When the Worker begins closing the live native execution (`auto` or `manual`).
+   * Omitted means `auto`, the backward-compatible automatic closing on settlement.
+   */
+  completionPolicy?: ExecutionCompletionPolicy;
   parameters?: Record<string, unknown>;
 }
 
 /** Immutable client-supplied Task fields as serialized by Hub on Task reads. */
+/** Execution completion policy; omitted `completionPolicy` means `auto`. */
+export type ExecutionCompletionPolicy = "auto" | "manual";
+
+/** Worker-observed availability of a live manual execution; ephemeral, not a Task status. */
+export type ExecutionState = "running" | "idle" | "closing";
+
 export interface TaskDefinition {
   clientRef: string | null;
   parentTaskId: TaskId | null;
@@ -468,6 +479,8 @@ export type TaskReadResponse =
       related: RelatedTaskSummary[];
       /** `true` when more related Tasks exist than the bounded response carries. */
       relatedTruncated: boolean;
+      /** Latest observed live-execution state; absent when unknown or not applicable. */
+      executionState?: ExecutionState;
     }
   | {
       /** Present only when the caller may read just a limited related summary. */

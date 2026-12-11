@@ -28,8 +28,12 @@ pub fn task_read<W: Write>(out: &mut W, read: &TaskReadResponse) -> io::Result<(
             task,
             related,
             related_truncated,
+            execution_state,
         } => {
             task_record(out, task)?;
+            if let Some(state) = execution_state {
+                writeln!(out, "ExecutionState: {}", label(state))?;
+            }
             if !related.is_empty() {
                 writeln!(out, "RelatedTasks:")?;
                 for related in related {

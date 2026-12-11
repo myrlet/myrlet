@@ -12,7 +12,8 @@ use protocol::{
 };
 
 use crate::{
-    enrollment, fleet, inventory, metrics, progress, reports, result, settings, AuthenticatedWorker,
+    enrollment, execution_state, fleet, inventory, metrics, progress, reports, result, settings,
+    AuthenticatedWorker,
 };
 
 store_facade! {
@@ -64,6 +65,13 @@ store_facade! {
     }
     touch_worker_seen(worker_id: WorkerId, now_ms: i64) -> () {
         inventory::touch_worker_seen(conn, &worker_id, now_ms)
+    }
+    validate_execution_states(
+        worker_id: WorkerId,
+        samples: Vec<protocol::ExecutionStateSample>,
+    ) -> Vec<protocol::ExecutionStateSample>
+    {
+        execution_state::validate_execution_states(conn, &worker_id, samples)
     }
     update_worker_attributes(worker_id: WorkerId, request: WorkerUpdateRequest, now_ms: i64)
         -> (WorkerUpdateResponse, Option<HubEventEnvelope>)
