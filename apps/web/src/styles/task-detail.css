@@ -417,16 +417,6 @@
   color: var(--status-cancelled-fg);
 }
 
-/* A progress meter inside a card keeps the block's own gap, no local margin. */
-.progress-block-meter {
-  margin: 0;
-}
-
-/* List column: resolved counts, optional percentage, and reported estimate. */
-.list-progress-percent {
-  color: var(--text-muted);
-}
-
 .detail-tabs {
   position: relative;
   display: flex;

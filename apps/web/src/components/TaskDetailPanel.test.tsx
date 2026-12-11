@@ -238,8 +238,9 @@ describe("TaskDetailPanel unified task view", () => {
       archivedAtMs: Date.now() - 3_600_000,
     }));
     expect(screen.getByText("Archived")).toBeTruthy();
-    const archivedNote = screen.getByText(/Hub retains full record; Worker local directory cleans up 72h after archival/);
+    const archivedNote = screen.getByText(/Hub retains full record; Worker may prune its local directory only after 72h and safety checks; the Hub does not observe that cleanup/);
     expect(archivedNote.classList.contains("exec-summary-archived")).toBe(true);
+    expect(archivedNote.textContent).not.toContain("cleans up");
   });
 
   it("never fabricates 0/0 or an empty progress bar when a dispatched Task has no reported plan", () => {

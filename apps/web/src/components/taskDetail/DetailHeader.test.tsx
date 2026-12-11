@@ -63,6 +63,35 @@ describe("LoadedDetailHeader", () => {
     expect(container.querySelector(".detail-utility-row")?.textContent).toContain("task_heade");
   });
 
+  it("describes archive cleanup as an eligibility rule the Hub does not observe", () => {
+    const task = makeTaskRecord("task_archived", {
+      status: "finished",
+      archivedAtMs: Date.UTC(2026, 11, 1),
+    });
+    render(
+      <LoadedDetailHeader
+        task={task}
+        tree={null}
+        loading={false}
+        copyId={vi.fn()}
+        onCopyText={vi.fn()}
+        onSelectTask={vi.fn()}
+        onClose={vi.fn()}
+        jsonMode={false}
+        onToggleJson={vi.fn()}
+        expanded={false}
+        onToggleExpanded={vi.fn()}
+      />,
+    );
+
+    const title =
+      screen.getByText("Archived").closest(".detail-archived-badge")?.getAttribute("title") ?? "";
+    expect(title).toContain("may prune");
+    expect(title).toContain("72h");
+    expect(title).toContain("not observed");
+    expect(title).not.toContain("cleans up");
+  });
+
   it("wraps metadata as tags without separator dots", () => {
     const { container } = renderHeader();
 

@@ -7,6 +7,7 @@ use axum::response::Response;
 use futures::{SinkExt, StreamExt};
 
 use super::auth::bearer_ok;
+use super::frames::hub_frame;
 use super::server::HubState;
 
 pub(super) async fn ws_handler(
@@ -26,6 +27,19 @@ pub(super) async fn pump(socket: WebSocket, state: HubState) {
             incoming = source.next() => match incoming {
                 Some(Ok(Message::Text(text))) => {
                     if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                        // A short-lease scenario needs an inbound frame per heartbeat so the
+                        // Worker's lease does not expire while the test observes isolation.
+                        if state.ack_heartbeats && value["kind"] == "worker.heartbeat" {
+                            let ack = hub_frame(
+                                "hub.heartbeat_ack",
+                                serde_json::json!({ "serverTimeMs": protocol::now_ms() }),
+                            );
+                            if let Ok(text) = serde_json::to_string(&ack) {
+                                if sink.send(Message::Text(text)).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
                         let _ = state.frames.send(value);
                     }
                 }

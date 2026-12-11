@@ -169,13 +169,6 @@
   text-align: center;
 }
 
-.list-inline-scope {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
 @media (max-width: 820px) {
   .space-picker-trigger {
     height: 30px;
@@ -191,10 +184,5 @@
 
   .space-picker-value {
     max-width: 92px;
-  }
-
-  .list-inline-scope {
-    flex: 1 1 100%;
-    flex-wrap: wrap;
   }
 }

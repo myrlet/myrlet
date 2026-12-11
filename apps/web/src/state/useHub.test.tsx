@@ -586,6 +586,67 @@ describe("useHub SSE invalidation scope", () => {
     expect(control.tree).not.toHaveBeenCalled();
   });
 
+  it("advances the cursor for a metrics hint without a Snapshot read when no view renders metrics", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    control.snapshot.mockClear();
+
+    act(() => {
+      streamHandlers?.onEvent(envelope(40, "worker.metrics_reported"));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150);
+    });
+
+    expect(control.snapshot).not.toHaveBeenCalled();
+    expect(result.current.eventCursor).toBe(40);
+  });
+
+  it("reads the current Snapshot as soon as a metrics view opens", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    control.snapshot.mockResolvedValue(snapshot(41));
+    control.snapshot.mockClear();
+
+    await act(async () => {
+      result.current.setMetricsVisible(true);
+      await vi.advanceTimersByTimeAsync(150);
+    });
+
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the Snapshot for metrics while a view renders them", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    await act(async () => {
+      result.current.setMetricsVisible(true);
+      await vi.advanceTimersByTimeAsync(150);
+    });
+    control.snapshot.mockClear();
+
+    await emitEvent(envelope(42, "worker.metrics_reported"));
+
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a coalesced Snapshot read when a skipped metrics hint shares the window", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    control.snapshot.mockResolvedValue(snapshot(10));
+    control.snapshot.mockClear();
+
+    act(() => {
+      streamHandlers?.onEvent(envelope(43, "worker.metrics_reported"));
+      streamHandlers?.onEvent(envelope(44, "worker.approved"));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150);
+    });
+
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+  });
+
   it("reads the Snapshot and the selected detail for a Progress hint", async () => {
     const { result } = renderHook(() => useHub());
     await connect(result);

@@ -36,7 +36,7 @@ import { defaultBaseUrl, describeConnectionError } from "./sessionHelpers";
 import { useSecurityTrust } from "./useSecurityTrust";
 import { useSnapshotRefresh } from "./useSnapshotRefresh";
 import type { RefreshOptions } from "./useSnapshotRefresh";
-import { mergeIntent, NO_REFRESH, refreshIntentFor } from "./refreshIntent";
+import { mergeIntent, NO_REFRESH, refreshIntentFor, SNAPSHOT_ONLY } from "./refreshIntent";
 import { useTaskDetail } from "./useTaskDetail";
 import { useWorkerCommands } from "./useWorkerCommands";
 
@@ -93,6 +93,8 @@ export function useHub() {
   const cursorRef = useRef(0);
   /** Accumulated invalidation scope for the debounced Snapshot refresh. */
   const refreshIntentRef = useRef<Required<RefreshOptions>>(NO_REFRESH);
+  /** Whether a mounted view currently renders latest Worker metrics. */
+  const metricsVisibleRef = useRef(false);
   /** Whether the SSE stream is open, so a recovered read can restore `connected`. */
   const streamOpenRef = useRef(false);
   /** Unmount fences the SSE loop, whose `finally` runs after cleanup refs clear. */
@@ -112,6 +114,7 @@ export function useHub() {
     streamOpenRef.current = false;
     cursorRef.current = 0;
     refreshIntentRef.current = NO_REFRESH;
+    metricsVisibleRef.current = false;
     setSnapshot(null);
     setLastSyncedAtMs(null);
     setEventCursor(0);
@@ -216,6 +219,47 @@ export function useHub() {
   });
   cancelRefreshRetryRef.current = clearRetry;
 
+  /**
+   * Queue the accumulated invalidation behind the debounce. A neutral intent
+   * (only hints no mounted view consumes) leaves the cursor advanced and reads
+   * nothing.
+   */
+  const scheduleRefresh = useCallback(() => {
+    const intent = refreshIntentRef.current;
+    if (intent.selected === "none" && !intent.settings && !intent.snapshot) {
+      return;
+    }
+    if (refreshTimerRef.current !== null) {
+      window.clearTimeout(refreshTimerRef.current);
+    }
+    refreshTimerRef.current = window.setTimeout(() => {
+      refreshTimerRef.current = null;
+      const pending = refreshIntentRef.current;
+      refreshIntentRef.current = NO_REFRESH;
+      void refreshAll(pending);
+    }, REFRESH_DEBOUNCE_MS);
+  }, [refreshAll]);
+
+  /**
+   * Tell `useHub` whether a mounted view renders latest Worker metrics.
+   * Opening one reads the Snapshot immediately because metrics-only hints were
+   * settled without a read while it was closed.
+   */
+  const setMetricsVisible = useCallback(
+    (visible: boolean) => {
+      if (metricsVisibleRef.current === visible) {
+        return;
+      }
+      metricsVisibleRef.current = visible;
+      if (!visible) {
+        return;
+      }
+      refreshIntentRef.current = mergeIntent(refreshIntentRef.current, SNAPSHOT_ONLY);
+      scheduleRefresh();
+    },
+    [scheduleRefresh],
+  );
+
   const handleEvent = useCallback(
     (envelope: HubEventEnvelope) => {
       if (envelope.seq > cursorRef.current) {
@@ -239,19 +283,13 @@ export function useHub() {
       // bursts merge into one debounced refresh with the widest scope seen.
       refreshIntentRef.current = mergeIntent(
         refreshIntentRef.current,
-        refreshIntentFor(envelope.kind),
+        refreshIntentFor(envelope.kind, {
+          metricsVisible: metricsVisibleRef.current,
+        }),
       );
-      if (refreshTimerRef.current !== null) {
-        window.clearTimeout(refreshTimerRef.current);
-      }
-      refreshTimerRef.current = window.setTimeout(() => {
-        refreshTimerRef.current = null;
-        const intent = refreshIntentRef.current;
-        refreshIntentRef.current = NO_REFRESH;
-        void refreshAll(intent);
-      }, REFRESH_DEBOUNCE_MS);
+      scheduleRefresh();
     },
-    [noteActivityHint, refreshAll],
+    [noteActivityHint, scheduleRefresh],
   );
 
   const startEventStream = useCallback(
@@ -554,6 +592,8 @@ export function useHub() {
     workers,
     eventCursor,
     refresh,
+    /** Whether a mounted view renders latest Worker metrics; opening one reads the Snapshot. */
+    setMetricsVisible,
 
     /** Latest Activity invalidation hint; `null` until the first one arrives. */
     activityHint,

@@ -106,7 +106,7 @@ function StatusContextNote({
           className="exec-summary-note exec-summary-archived"
           title={`Archived ${new Date(task.archivedAtMs!).toLocaleString()}`}
         >
-          Archived {formatRelativeTime(task.archivedAtMs!)} · Hub retains full record; Worker local directory cleans up 72h after archival.
+          Archived {formatRelativeTime(task.archivedAtMs!)} · Hub retains full record; Worker may prune its local directory only after 72h and safety checks; the Hub does not observe that cleanup.
         </p>
       ) : null}
     </div>

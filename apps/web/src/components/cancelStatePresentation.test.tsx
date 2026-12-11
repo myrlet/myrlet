@@ -16,8 +16,6 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { SnapshotTaskSummary } from "../api/types";
 import { AtlasTaskNode } from "./atlas/AtlasTaskNode";
-import { OutlineRow } from "./taskTree/OutlineRow";
-import { buildTaskTreeRows } from "../model/taskTree";
 
 const CREATED_MS = 1_700_000_000_000;
 
@@ -81,27 +79,6 @@ describe("cancellation answer stays visible", () => {
     const signal = node.querySelector(".atlas-cancel-label")?.textContent ?? "";
     expect(signal).toBe("Uncertain");
     expect(node.getAttribute("aria-label")).toContain("Cancel uncertain");
-  });
-
-  it("names the cancellation answer in the List status cell", () => {
-    const rows = buildTaskTreeRows(
-      [summary({ id: "l1", title: "List cancelled", cancelState: "failed" })],
-      new Set(),
-    );
-    const { container } = render(
-      <OutlineRow
-        row={rows[0]}
-        selected={false}
-        workerById={new Map()}
-        onSelectTask={() => undefined}
-        onToggleExpand={() => undefined}
-        onCopyId={() => undefined}
-        compact={false}
-      />,
-    );
-    expect(container.querySelector(".list-cell-status")?.textContent).toContain(
-      "Cancel failed",
-    );
   });
 
 });

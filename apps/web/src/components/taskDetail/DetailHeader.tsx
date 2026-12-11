@@ -284,7 +284,7 @@ export function LoadedDetailHeader({
           {task.archivedAtMs != null ? (
             <span
               className="detail-archived-badge"
-              title={`Archived ${new Date(task.archivedAtMs).toLocaleString()} · Hub retains full record; Worker local directory cleans up 72h after archival`}
+              title={`Archived ${new Date(task.archivedAtMs).toLocaleString()} · Hub retains full record; Worker may prune its local directory only after 72h and safety checks (cleanup is not observed by the Hub)`}
             >
               <Archive size={11} strokeWidth={1.75} aria-hidden="true" />
               <span>Archived</span>

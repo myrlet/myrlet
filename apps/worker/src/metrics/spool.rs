@@ -154,7 +154,9 @@ impl MetricsSpool {
     /// Every sent sample is removed. Accepted and idempotent-duplicate samples are not
     /// counted; only sequences the Hub rejected because their stored content conflicts are
     /// added to `rejected_samples`. Counting happens in the same persisted commit that drops
-    /// the samples, so a reopen observes both effects together.
+    /// the samples, so a reopen observes both effects together. A conflicting sequence is
+    /// counted at most once, and only while it is still pending, so duplicate conflict IDs
+    /// and a replayed settlement of an already-removed batch cannot inflate the counter.
     pub fn settle(
         &mut self,
         sent: &[WorkerMetricSample],
@@ -164,9 +166,17 @@ impl MetricsSpool {
         let sent_seqs: HashSet<u64> = sent.iter().map(|sample| sample.sample_seq).collect();
         // The receipt only names sequences from this batch; ignore anything else so a
         // malformed receipt can never inflate the rejection count.
-        let rejected = conflicts
+        let conflict_seqs: HashSet<u64> = conflicts
             .iter()
+            .copied()
             .filter(|sequence| sent_seqs.contains(sequence))
+            .collect();
+        // Count the pending samples this settlement actually removes. A repeated conflict ID
+        // or a replay after removal finds nothing to count.
+        let rejected = next
+            .samples
+            .iter()
+            .filter(|sample| conflict_seqs.contains(&sample.sample_seq))
             .count() as u64;
         next.rejected_samples = next.rejected_samples.saturating_add(rejected);
         retain_unsent(&mut next.samples, &sent_seqs);
@@ -321,6 +331,35 @@ mod tests {
         spool.settle(&sent, &[]).unwrap();
         assert_eq!(spool.rejected_samples(), 0);
         assert_eq!(MetricsSpool::open(&path).unwrap().rejected_samples(), 0);
+    }
+
+    #[test]
+    fn duplicate_conflict_ids_are_counted_once() {
+        let (_directory, path, mut spool) = spool();
+        for _ in 0..2 {
+            spool.record(sample(0)).unwrap();
+        }
+        let sent = spool.pending_batch(2);
+        // The same conflicting sequence named three times is one rejected sample.
+        spool.settle(&sent, &[2, 2, 2]).unwrap();
+        assert!(spool.pending_batch(10).is_empty());
+        assert_eq!(spool.rejected_samples(), 1);
+        assert_eq!(MetricsSpool::open(&path).unwrap().rejected_samples(), 1);
+    }
+
+    #[test]
+    fn replaying_a_conflicting_settlement_does_not_count_again() {
+        let (_directory, path, mut spool) = spool();
+        for _ in 0..2 {
+            spool.record(sample(0)).unwrap();
+        }
+        let sent = spool.pending_batch(2);
+        spool.settle(&sent, &[1]).unwrap();
+        assert_eq!(spool.rejected_samples(), 1);
+        // A lost acknowledgement replays the same receipt after the sample was removed.
+        spool.settle(&sent, &[1]).unwrap();
+        assert_eq!(spool.rejected_samples(), 1);
+        assert_eq!(MetricsSpool::open(&path).unwrap().rejected_samples(), 1);
     }
 
     #[test]

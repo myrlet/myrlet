@@ -30,6 +30,21 @@ it("navigates from search and rows, scrolls the highlight and distinguishes Ente
   expect(inspect.mock.calls).toEqual([[rows[0].id]]);
 });
 
+it("expands and collapses a subtree from the row control", () => {
+  const parent = makeSnapshot("parent");
+  const child = makeSnapshot("child", { parentTaskId: parent.id, rootTaskId: parent.id, depth: 1 });
+  const treeRows = buildTaskTreeRows([parent, child], new Set([parent.id]));
+  const toggle = vi.fn();
+  render(<TaskListPanel rows={treeRows} workers={[]} selectedTaskId={null} allExpanded={false}
+    hasTreeRows filterActive={false} onSelectTask={vi.fn()} onToggleExpand={toggle}
+    onToggleExpandAll={vi.fn()} onClearFilters={vi.fn()} onClose={vi.fn()} />);
+  const rows = screen.getAllByRole("treeitem");
+  expect(rows[0].getAttribute("aria-expanded")).toBe("true");
+  expect(rows).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: "Collapse subtasks" }));
+  expect(toggle).toHaveBeenCalledWith(parent.id);
+});
+
 it("returns Escape to the List trigger even when a shortcut opened the finder from another control", () => {
   function Harness() {
     const [open, setOpen] = useState(false);

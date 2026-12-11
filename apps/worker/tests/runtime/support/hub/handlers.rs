@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use protocol::{
     ActivityUploadReceipt, ActivityUploadRequest, FinishReceipt, FinishReportRequest,
     ProgressReceipt, ProgressReportRequest, ResultReceipt, ResultReportRequest, SlotId, TaskId,
-    TaskStatus, WorkerResultView,
+    TaskStatus, WorkerMetricsReportReceipt, WorkerMetricsReportRequest, WorkerResultView,
 };
 
 use super::auth::{bearer_ok, connection_of, connection_ok, stale_write, unauthorized};
@@ -69,6 +69,51 @@ pub(super) async fn progress(
     (
         StatusCode::OK,
         Json(serde_json::to_value(receipt).expect("progress receipt json")),
+    )
+}
+
+/// `POST /v1/worker/metrics`. The stub accepts every sample and, when a one-shot gate is
+/// armed, holds only the first successful response so a test can observe a stalled reporting
+/// channel and then verify normal reporting resumes.
+pub(super) async fn metrics(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Json(body): Json<WorkerMetricsReportRequest>,
+) -> (StatusCode, Json<Value>) {
+    if !bearer_ok(&headers) {
+        return unauthorized();
+    }
+    if !connection_ok(&state, &headers) {
+        return stale_write();
+    }
+    let samples: Vec<u64> = body
+        .samples
+        .iter()
+        .map(|sample| sample.sample_seq)
+        .collect();
+    // Only the stall scenario drains metrics reports; other scenarios must not see a new
+    // report kind interleaved with the Progress/Finish/Result writes they wait for.
+    if state.metrics_gate.is_some() {
+        let _ = state.reports.send(Report::Metrics {
+            samples: samples.clone(),
+        });
+    }
+    if let Some(gate) = &state.metrics_gate {
+        // Only the first response is held; every later batch answers immediately so the
+        // test can observe genuine recovery rather than another stall.
+        if !state.metrics_gate_used.swap(true, Ordering::SeqCst) {
+            gate.notified().await;
+        }
+    }
+    let receipt = WorkerMetricsReportReceipt {
+        accepted: samples.len() as u64,
+        duplicates: 0,
+        conflicts: Vec::new(),
+        latest_sample_seq: samples.iter().copied().max(),
+    };
+    (
+        StatusCode::OK,
+        Json(serde_json::to_value(receipt).expect("metrics receipt json")),
     )
 }
 
