@@ -84,7 +84,7 @@ export function AtlasCanvas({
   const { layout, positions, edges, workerById, density, cardMetrics, filteredOutIds, showSpaceToken = true, relationTaskIds, selectedTaskId } = model;
   return (
     <section
-      ref={stageRef} className="atlas-stage" aria-label="Dependency graph canvas" data-panning={panning} data-lod={lod}
+      ref={stageRef} className="atlas-stage" aria-label="Dependency graph canvas" data-panning={panning} data-lod={lod} data-low-zoom={view.scale < 0.75 || undefined}
       onPointerDown={interaction.onPointerDown} onPointerMove={interaction.onPointerMove}
       onPointerUp={(event) => interaction.onPointerUp(event, true)}
       onPointerCancel={(event) => interaction.onPointerUp(event, false)}

@@ -1,9 +1,10 @@
 /**
- * Lightweight, collapsible inline Task Instructions section (collapsed by default).
+ * Inline Task Instructions section.
  *
- * Shows a single-line excerpt of the original instructions when collapsed,
- * expands inline as normal Markdown (never a code block, never truncated), and
- * keeps a quiet Copy action that always copies the exact original text.
+ * The instructions body stays visible, clamped to three lines, so the Overview
+ * keeps showing what the Task actually asks without dominating the column.
+ * Expanding renders the exact text as HTML-disabled Markdown; Copy always
+ * copies the original string, never the rendered form.
  */
 
 import { lazy, Suspense, useState } from "react";
@@ -22,43 +23,43 @@ export function InlineTaskDescription({
   const trimmed = prompt.trim();
   if (!trimmed) return null;
 
-  const preview = trimmed
-    .split(/\r?\n/)
-    .map((line) => line.replace(/^#+\s*/, "").trim())
-    .find((line) => line.length > 0) ?? trimmed;
-
   return (
-    <details
+    <section
       className="inline-task-desc"
-      open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      data-expanded={open ? "true" : undefined}
+      aria-label="Task instructions"
     >
-      <summary className="inline-task-desc-summary">
-        <ChevronRight size={13} className="inline-task-desc-chevron" aria-hidden="true" />
-        <span className="inline-task-desc-title">Task instructions</span>
-        <span className="inline-task-desc-preview">{preview}</span>
+      <div className="inline-task-desc-head">
+        <button
+          type="button"
+          className="inline-task-desc-toggle"
+          aria-expanded={open}
+          title={open ? "Collapse instructions" : "Expand instructions"}
+          onClick={() => setOpen((current) => !current)}
+        >
+          <ChevronRight size={13} className="inline-task-desc-chevron" aria-hidden="true" />
+          <span className="inline-task-desc-title">Task instructions</span>
+        </button>
         <button
           type="button"
           className="inline-task-desc-copy"
           aria-label="Copy"
           title="Copy original task instructions"
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            onCopyText("Task instructions", trimmed);
-          }}
+          onClick={() => onCopyText("Task instructions", trimmed)}
         >
           <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
           <span>Copy</span>
         </button>
-      </summary>
+      </div>
       {open ? (
         <div className="inline-task-desc-body">
           <Suspense fallback={<p className="inline-task-desc-fallback">{trimmed}</p>}>
             <ResultMarkdown markdown={trimmed} />
           </Suspense>
         </div>
-      ) : null}
-    </details>
+      ) : (
+        <p className="inline-task-desc-clamp">{trimmed}</p>
+      )}
+    </section>
   );
 }

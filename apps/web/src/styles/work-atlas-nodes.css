@@ -1290,3 +1290,8 @@
     animation: none !important;
   }
 }
+
+.atlas-stage[data-low-zoom="true"] .task-card-signal,
+.atlas-stage[data-low-zoom="true"] .task-card-footer,
+.atlas-stage[data-low-zoom="true"] .task-card-worker { display: none; }
+.atlas-stage[data-low-zoom="true"] .task-card-title { font-size: 17px; line-height: 1.25; }

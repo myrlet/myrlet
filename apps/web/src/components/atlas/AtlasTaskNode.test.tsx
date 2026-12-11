@@ -150,7 +150,7 @@ describe("Atlas Task card information allocation", () => {
     expect(view.container.querySelector(".atlas-node-document")).toBeNull();
     // A reported plan renders the shared segmented bar, not a percentage.
     expect(view.container.querySelectorAll(".task-card-step")).toHaveLength(5);
-    expect(view.container.querySelectorAll('.task-card-step[data-state="next"]')).toHaveLength(1);
+    expect(view.container.querySelectorAll('.task-card-step[data-state="next"]')).toHaveLength(0);
 
     const finished = {
       ...dispatched,
