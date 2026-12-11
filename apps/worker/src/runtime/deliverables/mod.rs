@@ -83,7 +83,7 @@ impl RuntimeCore {
                     Flow::Confirmed
                 }
                 Err(error) => {
-                    let flow = self.failure_flow(task_id, &error);
+                    let flow = self.failure_flow(task_id, connection_id, &error);
                     if matches!(flow, Flow::Discard) {
                         self.drop_artifact(task_id, &artifact.artifact_id).await;
                     }
@@ -109,7 +109,7 @@ impl RuntimeCore {
         {
             Ok(receipt) => receipt,
             Err(error) => {
-                let flow = self.failure_flow(task_id, &error);
+                let flow = self.failure_flow(task_id, connection_id, &error);
                 if matches!(flow, Flow::Discard) {
                     self.drop_artifact(task_id, &artifact.artifact_id).await;
                 }
@@ -138,13 +138,21 @@ impl RuntimeCore {
             let path = staged.to_path_buf();
             let chunk = match read_chunk(path, offset, length).await {
                 Ok(chunk) if !chunk.is_empty() => chunk,
+                // A short read means the staged file no longer holds the declared bytes, so
+                // the Artifact can never be published; drop it rather than retry forever.
                 Ok(_) => {
                     self.drop_artifact(task_id, &artifact.artifact_id).await;
                     return Flow::Discard;
                 }
-                Err(_) => {
-                    self.drop_artifact(task_id, &artifact.artifact_id).await;
-                    return Flow::Discard;
+                // A transient local read or join failure must not destroy the intent: keep it
+                // for a later poll, exactly as a transport or server failure would.
+                Err(error) => {
+                    tracing::warn!(
+                        task = %task_id,
+                        %error,
+                        "Artifact chunk read failed; retrying on the next poll"
+                    );
+                    return Flow::Retry;
                 }
             };
             let request = ArtifactChunkRequest {
@@ -172,7 +180,7 @@ impl RuntimeCore {
                     }
                 }
                 Err(error) => {
-                    let flow = self.failure_flow(task_id, &error);
+                    let flow = self.failure_flow(task_id, connection_id, &error);
                     if matches!(flow, Flow::Discard) {
                         self.drop_artifact(task_id, &artifact.artifact_id).await;
                     }
@@ -193,7 +201,7 @@ impl RuntimeCore {
             }
             Ok(_) => Flow::Retry,
             Err(error) => {
-                let flow = self.failure_flow(task_id, &error);
+                let flow = self.failure_flow(task_id, connection_id, &error);
                 if matches!(flow, Flow::Discard) {
                     self.drop_artifact(task_id, &artifact.artifact_id).await;
                 }
@@ -219,7 +227,7 @@ impl RuntimeCore {
                     Flow::Confirmed
                 }
                 Err(error) => {
-                    let flow = self.failure_flow(task_id, &error);
+                    let flow = self.failure_flow(task_id, connection_id, &error);
                     if matches!(flow, Flow::Discard) {
                         self.drop_link(task_id, &link.link_id).await;
                     }
@@ -254,7 +262,7 @@ impl RuntimeCore {
                 Flow::Confirmed
             }
             Err(error) => {
-                let flow = self.failure_flow(task_id, &error);
+                let flow = self.failure_flow(task_id, connection_id, &error);
                 if matches!(flow, Flow::Discard) {
                     self.drop_link(task_id, &link.link_id).await;
                 }
@@ -264,9 +272,13 @@ impl RuntimeCore {
     }
 
     /// Classify one failed Deliverable write. The caller drops its own intent on `Discard`.
-    fn failure_flow(&self, task_id: &TaskId, error: &ReportError) -> Flow {
-        if let ReportError::StaleWrite(token) = error {
-            self.stale_write(token);
+    ///
+    /// `connection_id` is the token the write actually used, so a `StaleWrite` rejection can
+    /// drop the superseded live session exactly as the other report paths do. The error's
+    /// own field names the Task, not the token.
+    fn failure_flow(&self, task_id: &TaskId, connection_id: &str, error: &ReportError) -> Flow {
+        if matches!(error, ReportError::StaleWrite(_)) {
+            self.stale_write(connection_id);
             return Flow::Stale;
         }
         if let ReportError::Response { status, code, .. } = error {
