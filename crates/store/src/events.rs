@@ -14,7 +14,7 @@ use crate::error::StoreError;
 /// change; the constants (not a second string literal) remain the canonical definition.
 pub const EMITTED_EVENT_KINDS: &[&str] = &[
     crate::activity::EVENT_ACTIVITY,
-    crate::activity::EVENT_DELIVERABLE,
+    crate::deliverable::EVENT_DELIVERABLE,
     crate::tasks::EVENT_TASK_CREATED,
     crate::tasks::EVENT_TASK_QUEUED,
     crate::tasks::EVENT_TASK_UPDATED,

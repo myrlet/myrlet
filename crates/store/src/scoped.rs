@@ -119,16 +119,16 @@ fn related_summary(conn: &Connection, task_id: &TaskId) -> Result<RelatedTaskSum
 }
 
 /// Bounded related summaries plus their truncation flag.
+///
+/// The ID set is read first, then every summary is assembled from the same batched
+/// dependency lookups the other read models use, so a large relative set does not cost
+/// three statements per Task.
 fn related_summaries(
     conn: &Connection,
     task_id: &TaskId,
 ) -> Result<(Vec<RelatedTaskSummary>, bool), StoreError> {
     let (ids, truncated) = related_ids(conn, task_id, MAX_RELATED_SUMMARIES)?;
-    let mut summaries = Vec::with_capacity(ids.len());
-    for id in &ids {
-        summaries.push(related_summary(conn, id)?);
-    }
-    Ok((summaries, truncated))
+    Ok((reads::related_summaries(conn, &ids)?, truncated))
 }
 
 /// Worker-tier `GET /v1/tasks/{id}`.

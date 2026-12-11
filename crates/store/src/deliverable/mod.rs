@@ -50,7 +50,9 @@ pub struct ArtifactMetadata {
     pub sha256: String,
 }
 
-pub(crate) const EVENT_DELIVERABLE: &str = "task.deliverable";
+/// The one Deliverable-change event kind, emitted by every Deliverable part (Summary,
+/// Result, Artifacts, and Links). This module owns the Deliverable, so it owns the constant.
+pub const EVENT_DELIVERABLE: &str = "task.deliverable";
 
 /// `EXPLAIN QUERY PLAN` for the abandoned-Artifact prune.
 ///

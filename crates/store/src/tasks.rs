@@ -239,35 +239,31 @@ pub fn build_record(conn: &Connection, row: &TaskRow) -> Result<TaskRecord, Stor
 }
 
 /// Declared dependencies whose status is not `finished`, with that status.
+///
+/// Delegates to the batched reader so this rule has exactly one implementation.
 pub fn blocked_dependencies(
     conn: &Connection,
     task_id: &TaskId,
 ) -> Result<Vec<BlockingDependency>, StoreError> {
-    let mut stmt = conn.prepare(
-        "SELECT t.id, t.status FROM task_deps d JOIN tasks t ON t.id = d.depends_on_task_id \
-         WHERE d.task_id = ?1 ORDER BY t.id ASC",
-    )?;
-    let rows = stmt.query_map(params![task_id.as_str()], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-    })?;
-    let mut blocking = Vec::new();
-    for row in rows {
-        let (id, status) = row?;
-        let status = TaskStatus::parse(&status)
-            .ok_or_else(|| StoreError::corrupt(format!("unknown stored task status {status}")))?;
-        if status != TaskStatus::Finished {
-            blocking.push(BlockingDependency {
-                task_id: TaskId::new(id),
-                status,
-            });
-        }
-    }
-    Ok(blocking)
+    reads::blocked_dependencies(conn, task_id)
 }
 
 /// Deterministic submission gate: every declared dependency is already `finished`.
 pub fn are_dependencies_satisfied(conn: &Connection, task_id: &TaskId) -> Result<bool, StoreError> {
     Ok(blocked_dependencies(conn, task_id)?.is_empty())
+}
+
+/// The status a released Task takes under the readiness rule: `queued` once every declared
+/// dependency is `finished`, otherwise `held`.
+///
+/// This is the single expression of the readiness mapping; submission, a manual draft
+/// trigger, and a readiness recompute all resolve through it.
+pub fn released_status(conn: &Connection, task_id: &TaskId) -> Result<TaskStatus, StoreError> {
+    Ok(if are_dependencies_satisfied(conn, task_id)? {
+        TaskStatus::Queued
+    } else {
+        TaskStatus::Held
+    })
 }
 
 /// Resolve the status a Task should have given its dependencies and current claim.
@@ -286,12 +282,7 @@ pub fn recompute_readiness(
     {
         return Ok(row.clone());
     }
-    let satisfied = are_dependencies_satisfied(tx, &row.id)?;
-    let target = if satisfied {
-        TaskStatus::Queued
-    } else {
-        TaskStatus::Held
-    };
+    let target = released_status(tx, &row.id)?;
     if target == row.status {
         return Ok(row.clone());
     }

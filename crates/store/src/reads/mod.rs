@@ -20,8 +20,7 @@ use protocol::{
 use crate::error::StoreError;
 use crate::events::latest_seq;
 use crate::inventory;
-use crate::task_row::{list_task_rows, load_task, TaskRow};
-use crate::tasks::blocked_dependencies;
+use crate::task_row::{list_task_rows, load_task};
 use list::count_filtered_tasks;
 #[cfg(any(test, feature = "test-support"))]
 pub use list::{explain_global_task_list, list_filtered_task_rows};
@@ -37,9 +36,13 @@ pub const PARAM_CHUNK: usize = 500;
 const CLAIM_SCAN_BATCH: usize = 256;
 
 /// One Task record assembled from the same batched derived data as every other read.
-pub(crate) fn record(conn: &Connection, row: &TaskRow) -> Result<TaskRecord, StoreError> {
-    batch::record(conn, row)
-}
+pub(crate) use batch::record;
+
+/// Declared dependencies that are not yet `finished`, from the shared batched projection.
+pub(crate) use batch::blocked_dependencies;
+
+/// One-hop related summaries for a bounded ID set, batched like every other read.
+pub(crate) use batch::related_summaries;
 
 pub(crate) fn dependency_ids(
     conn: &Connection,

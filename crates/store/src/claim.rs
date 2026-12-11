@@ -18,14 +18,6 @@ use crate::task_row::load_task;
 use crate::tasks::{are_dependencies_satisfied, EVENT_TASK_DISPATCHED};
 use crate::workers::load_worker;
 
-/// Whether a Worker with this inventory supports the definition's configured eligibility:
-/// every required capability, configured Slot capacity, and a completion-policy-compatible
-/// Executor kind. The soft `preferredExecutorKind` never blocks a claim. The Hub never
-/// rejects a report for an unknown capability name.
-pub fn supports(definition: &TaskDefinition, inventory: &WorkerInventory) -> bool {
-    definition.is_supported_by(inventory)
-}
-
 /// Resolve the Executor kind a claim runs: the requested kind (when compatible), else the
 /// Task's soft preference among compatible kinds, else the Worker's first compatible kind.
 ///
@@ -100,7 +92,7 @@ pub fn claim_task(
     // Slot range, capability fit, and Executor kind are conflicts with the Task's current
     // eligibility, not malformed input, so the Hub reports `409 InvalidTransition`.
     if !slot_in_range(&request.slot_id, &inventory)
-        || !supports(&definition, &inventory)
+        || !definition.is_supported_by(&inventory)
         || !inventory.has_executor(executor_kind)
     {
         return Err(StoreError::InvalidTransition);
