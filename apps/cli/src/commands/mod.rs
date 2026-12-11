@@ -80,9 +80,6 @@ pub async fn execute<W: Write>(
         Command::List(ListCommand::Devices { local: false }) => {
             admin::devices_list(env, json, stdout).await
         }
-        Command::List(ListCommand::Devices { local: true }) => Err(CliError::Runtime(
-            "local device listing was not dispatched".into(),
-        )),
         operation => {
             let client = authorize(env, operation.requires_admin()).await?;
             run_hub(&client, operation, json, stdout).await
@@ -145,12 +142,6 @@ async fn run_hub<W: Write>(
         Command::Create(CreateCommand::Capability { name, description }) => {
             setup::capability_create(client, name, description, json, stdout).await
         }
-        Command::Create(CreateCommand::WebToken) => Err(CliError::Runtime(
-            "local webtoken creation was not dispatched".into(),
-        )),
-        Command::CheckConfig | Command::Pair { .. } | Command::ImportWorker { .. } => Err(
-            CliError::Runtime("Worker setup command was not dispatched".into()),
-        ),
         Command::Update(update @ UpdateCommand::Task { .. }) => {
             tasks::update(client, update, json, stdout).await
         }

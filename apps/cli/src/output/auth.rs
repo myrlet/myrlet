@@ -7,6 +7,8 @@ use std::io::{self, Write};
 
 use protocol::{LocalAdminReply, RotateWebAdminTokenResponse};
 
+use super::to_json;
+
 /// Both device-side reads `list devices` shows: pending requests and issued credentials.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,8 +47,15 @@ pub fn login_complete<W: Write>(
     out: &mut W,
     origin: &str,
     credential_id: &str,
-    _json: bool,
+    json: bool,
 ) -> io::Result<()> {
+    if json {
+        let payload = serde_json::json!({
+            "hubOrigin": origin,
+            "credentialId": credential_id,
+        });
+        return to_json(out, &payload);
+    }
     writeln!(out, "Credential approved for {origin}")?;
     writeln!(out, "  Credential ID: {credential_id}")?;
     writeln!(out, "  Stored at:     $MYRLET_HOME/credentials.json (0600)")
@@ -68,7 +77,10 @@ pub fn status<W: Write>(
 }
 
 /// `logout`.
-pub fn logout<W: Write>(out: &mut W, removed: bool, _json: bool) -> io::Result<()> {
+pub fn logout<W: Write>(out: &mut W, removed: bool, json: bool) -> io::Result<()> {
+    if json {
+        return to_json(out, &serde_json::json!({ "removed": removed }));
+    }
     if removed {
         writeln!(out, "Local Admin credential cleared.")
     } else {
@@ -123,12 +135,20 @@ pub fn credential_list<W: Write>(
 }
 
 /// `approve device:<request-id>`.
-pub fn approved_device<W: Write>(out: &mut W, request_id: &str, _json: bool) -> io::Result<()> {
+pub fn approved_device<W: Write>(out: &mut W, request_id: &str, json: bool) -> io::Result<()> {
+    if json {
+        let payload = serde_json::json!({ "requestId": request_id, "approval": "approved" });
+        return to_json(out, &payload);
+    }
     writeln!(out, "Approved device request {request_id}.")
 }
 
 /// `deny device:<request-id>`.
-pub fn denied_device<W: Write>(out: &mut W, request_id: &str, _json: bool) -> io::Result<()> {
+pub fn denied_device<W: Write>(out: &mut W, request_id: &str, json: bool) -> io::Result<()> {
+    if json {
+        let payload = serde_json::json!({ "requestId": request_id, "approval": "denied" });
+        return to_json(out, &payload);
+    }
     writeln!(out, "Denied device request {request_id}.")
 }
 
@@ -136,8 +156,12 @@ pub fn denied_device<W: Write>(out: &mut W, request_id: &str, _json: bool) -> io
 pub fn revoked_credential<W: Write>(
     out: &mut W,
     credential_id: &str,
-    _json: bool,
+    json: bool,
 ) -> io::Result<()> {
+    if json {
+        let payload = serde_json::json!({ "credentialId": credential_id, "revoked": true });
+        return to_json(out, &payload);
+    }
     writeln!(out, "Revoked Admin credential {credential_id}.")
 }
 
