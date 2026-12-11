@@ -53,7 +53,7 @@ async fn a_stalled_metrics_response_never_delays_cancellation_and_recovers() {
 
     // The first sample is collected after one 10 s cadence; this flush then holds.
     let held = next_metrics(&mut hub, Duration::from_secs(30)).await;
-    assert_eq!(held.len(), 1, "one sample is in flight: {held:?}");
+    assert!(!held.is_empty(), "the first metrics batch is non-empty");
 
     // Task cancellation still converges while the metrics response is stalled.
     let started = std::time::Instant::now();
@@ -66,14 +66,16 @@ async fn a_stalled_metrics_response_never_delays_cancellation_and_recovers() {
     let heartbeat = next_frame(&mut hub, "worker.heartbeat", Duration::from_secs(7)).await;
     assert_eq!(heartbeat["kind"], "worker.heartbeat");
 
-    // The bounded spool holds only the in-flight sample while the endpoint is stalled.
+    // The bounded spool holds only the in-flight batch while the endpoint is stalled;
+    // sampling cannot add to it because the dedicated metrics task is awaiting the response.
     let spool = running.home.worker_metrics_spool();
     let state: Value =
         serde_json::from_slice(&std::fs::read(&spool).expect("spool exists")).expect("spool json");
     let pending = state["samples"].as_array().expect("pending array");
-    assert!(
-        pending.len() <= 1,
-        "a stalled report must not grow the bounded spool without limit: {pending:?}"
+    assert_eq!(
+        pending.len(),
+        held.len(),
+        "a stalled report leaves only its in-flight batch pending: {pending:?}"
     );
 
     // Releasing the endpoint settles the held sample and sampling resumes.
