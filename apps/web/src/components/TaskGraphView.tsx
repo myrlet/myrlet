@@ -29,7 +29,7 @@ import {
 } from "./atlas/atlasViewport";
 import type { AtlasLod } from "./atlas/atlasViewport";
 import { projectSpatialFrames } from "./atlas/atlasProjection";
-import { NODE_HEIGHT, NODE_WIDTH, nodeHeightFor } from "./workAtlasLayout";
+import { NODE_HEIGHT, NODE_WIDTH, nodeHeightFor, type AtlasView } from "./workAtlasLayout";
 import { useAtlasFocus } from "./atlas/useAtlasFocus";
 import { revealTaskInView } from "./atlas/atlasViewport";
 import { useAtlasOffsets } from "./atlas/useAtlasOffsets";
@@ -41,6 +41,7 @@ import { toggleIn } from "../model/taskFilters";
 import type { TaskWorkContext } from "../model/taskContext";
 
 export interface TaskGraphControls {
+  getCamera: () => AtlasView;
   fit: () => void;
   focusSelected: () => void;
   resetZoom: () => void;
@@ -84,6 +85,8 @@ export interface TaskGraphViewProps {
   readonly scopeKey: string;
   readonly showSpaceToken?: boolean;
   /** A Task the workspace wants the camera to fly to (slots or relations). */
+  readonly returnView?: AtlasView | null;
+  readonly onViewRestored?: () => void;
   readonly flyToTaskId?: string | null;
   /** Called once the requested flight has been consumed. */
   readonly onFlightHandled?: () => void;
@@ -119,6 +122,8 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     scopeKey,
     showSpaceToken = true,
     flyToTaskId = null,
+    returnView,
+    onViewRestored,
     onFlightHandled,
     onToggleInspector,
     onClearFilter,
@@ -416,6 +421,14 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     }
   }, [flyToTask, flyToTaskId, onFlightHandled]);
 
+  useLayoutEffect(() => {
+    if (!returnView || !viewport.width || !viewport.height) return;
+    pendingFlyToRef.current = null;
+    flyTo((viewport.width / 2 - returnView.panX) / returnView.scale,
+      (viewport.height / 2 - returnView.panY) / returnView.scale, returnView.scale);
+    onViewRestored?.();
+  }, [flyTo, returnView, onViewRestored, viewport.width, viewport.height]);
+
   /* Complete a flight that was deferred by a collapsed group or a hidden stage
      once the layout and stage geometry catch up. */
   useEffect(() => {
@@ -438,6 +451,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
 
   useEffect(() => {
     controlsRef.current = {
+      getCamera: () => ({ ...viewRef.current }),
       fit,
       focusSelected,
       resetZoom,

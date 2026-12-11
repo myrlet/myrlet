@@ -5,7 +5,7 @@ import { useEscapeLayer } from "../../state/useEscapeLayer";
 
 export function DetailActionMenu({ label, variant, children }: {
   readonly label: string;
-  readonly variant: "activity" | "cli";
+  readonly variant: "activity" | "task";
   readonly children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -27,17 +27,17 @@ export function DetailActionMenu({ label, variant, children }: {
     return () => document.removeEventListener("pointerdown", outside);
   }, [open]);
 
-  const cli = variant === "cli";
-  return <div className={cli ? "detail-cli-menu" : "activity-overflow"} ref={root}
+  const task = variant === "task";
+  return <div className={task ? "task-actions" : "activity-overflow"} ref={root}
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
     <button ref={trigger} type="button" aria-label={label} title={label} aria-haspopup="menu"
       aria-expanded={open} aria-controls={open ? menuId : undefined}
-      className={cli ? "detail-header-tool-btn" : "activity-util-btn activity-util-icon"}
+      className={task ? "detail-header-tool-btn" : "activity-util-btn activity-util-icon"}
       onClick={() => setOpen(!open)} onKeyDown={event => {
         if (event.key === "ArrowDown") { event.preventDefault(); setOpen(true); }
       }}><MoreHorizontal size={14} aria-hidden="true" /></button>
     {open && <div role="menu" id={menuId} aria-label={label}
-      className={cli ? "detail-cli-menu-list" : "activity-overflow-menu"}
+      className={task ? "task-actions-menu" : "activity-overflow-menu"}
       onClick={event => { if (event.target instanceof Element && event.target.closest('[role="menuitem"]')) close(); }}
       onKeyDown={event => {
         if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;

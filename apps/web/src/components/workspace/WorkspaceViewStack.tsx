@@ -170,7 +170,9 @@ export function WorkspaceViewStack({
                     allTasks={allPartition.canvasTasks}
                     filterActive={statuses.size > 0 || perspective === "active"}
                     workers={workers}
-                    selectedTaskId={hub.selectedTaskId}
+                    selectedTaskId={hub.selectedTaskId && canvasTaskIds.has(hub.selectedTaskId) ? hub.selectedTaskId : null}
+                    returnView={nav.returnView}
+                    onViewRestored={() => nav.setReturnView(null)}
                     inspectorOpen={splitOpen}
                     showSpaceToken={currentSpace === ALL_TASKS}
                     activeStatusLabel={activeStatusLabel}
@@ -204,7 +206,7 @@ export function WorkspaceViewStack({
                   finished={filteredPartition.standaloneFinished}
                   cancelled={filteredPartition.standaloneCancelled}
                   selectedTaskId={hub.selectedTaskId}
-                  onSelectTask={(taskId) => nav.selectTaskFromList(taskId)}
+                  onSelectTask={(taskId) => nav.selectTaskFromList(taskId, true)}
                   open={historyOpen}
                   finderTarget={finderTarget}
                   onFinderFocus={() => setFinderTarget(null)}

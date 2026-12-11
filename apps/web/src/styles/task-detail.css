@@ -328,168 +328,21 @@
   font-size: var(--text-xs);
 }
 
-/* State-driven CLI chips: they live in the sticky header block, so they stay
-   visible while the panel body scrolls. Every chip only copies text. */
-.detail-action-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.detail-cli-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: 22px;
-  padding: 0 7px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
-  background: var(--bg-surface);
-  color: var(--text-secondary);
-  font-size: var(--text-2xs);
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  transition: var(--transition-control);
-}
-
-.detail-cli-chip:hover {
-  border-color: var(--border-strong);
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.detail-cli-chip[data-kind="cancel"]:hover {
-  border-color: var(--status-cancelled-border);
-  background: var(--status-cancelled-bg);
-  color: var(--status-cancelled-fg);
-}
-
-.detail-cli-chip[data-kind="retry"]:hover {
-  border-color: var(--status-online-border);
-  background: var(--status-online-bg);
-  color: var(--status-online-fg);
-}
-
-.detail-action-kicker {
-  flex: none;
-  margin-right: var(--space-1);
-  color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 650;
-  letter-spacing: 0.07em;
-}
-
-.detail-cli-menu {
-  position: static;
-  flex: none;
-}
-
-.detail-cli-menu .detail-cli-menu-list {
-  right: 0;
-  left: auto;
-  width: min(260px, 100%);
-  min-width: 0;
-}
-
-.detail-cli-menu-note {
-  margin: 0;
-  padding: 5px 9px 6px;
-  color: var(--text-muted);
-  font-size: var(--text-2xs);
-  line-height: 1.45;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.detail-cli-menu-label {
-  display: block;
-  color: var(--text-primary);
-  font-size: var(--text-xs);
-  font-weight: 550;
-}
-
-.detail-cli-menu-command {
-  display: block;
-  margin-top: 2px;
-  color: var(--text-muted);
-  font-size: var(--text-2xs);
-  overflow-wrap: anywhere;
-}
-
-.detail-cli-menu-item {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
-  white-space: normal;
-}
-
-.detail-cli-menu-item:hover .detail-cli-menu-command {
-  color: var(--text-secondary);
-}
-
-.detail-cli-summary {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: 22px;
-  padding: 0 7px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
-  background: var(--bg-surface);
-  color: var(--text-secondary);
-  font-size: var(--text-2xs);
-  font-weight: 500;
-  list-style: none;
-  cursor: pointer;
-}
-
-.detail-cli-summary::-webkit-details-marker {
-  display: none;
-}
-
-.detail-cli-menu[open] .detail-cli-summary {
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-}
-
-.detail-cli-menu-list {
+.task-actions-menu {
   position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  min-width: 210px;
-  padding: 5px;
+  z-index: 3;
+  inset: calc(100% + 4px) 0 auto auto;
+  display: grid;
+  gap: var(--space-1);
+  width: min(230px, 100%);
+  padding: var(--space-2);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
   background: var(--bg-surface);
   box-shadow: var(--shadow-popover);
 }
-
-.detail-cli-menu-item {
-  min-height: 30px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  text-align: left;
-}
-
-.detail-cli-menu-item:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.detail-cli-menu-item[data-kind="cancel"]:hover {
-  background: var(--status-cancelled-bg);
-  color: var(--status-cancelled-fg);
-}
+.task-actions-menu small { color: var(--text-secondary); }
+.task-action-unavailable[aria-disabled="true"] { color: var(--text-muted); cursor: not-allowed; }
 
 .detail-tabs {
   position: relative;

@@ -9,6 +9,7 @@
 
 import { useCallback, useState } from "react";
 
+import type { AtlasView } from "../components/workAtlasLayout";
 import type { TaskStatus } from "../api/types";
 import type { TaskPerspective } from "../model/taskFilters";
 import { ALL_TASKS } from "../model/taskSpaces";
@@ -16,6 +17,7 @@ import type { WorkspaceMode } from "../model/workspaceMode";
 import type { useInspectorPanel } from "./useInspectorPanel";
 
 interface TaskReturnSnapshot {
+  readonly camera: AtlasView | null;
   readonly taskId: string;
   readonly space: string | null;
   readonly perspective: TaskPerspective;
@@ -25,6 +27,7 @@ interface TaskReturnSnapshot {
 }
 
 export function useWorkspaceNavigation({
+  captureCamera,
   selectedTaskId,
   selectTask,
   inspector,
@@ -46,6 +49,7 @@ export function useWorkspaceNavigation({
   allExpanded,
   toggleExpandAll,
 }: {
+  readonly captureCamera: () => AtlasView | null;
   readonly selectedTaskId: string | null;
   readonly selectTask: (taskId: string | null) => Promise<void>;
   readonly inspector: ReturnType<typeof useInspectorPanel>;
@@ -70,6 +74,8 @@ export function useWorkspaceNavigation({
 }) {
   /** One Task the canvas should fly to, consumed after the flight. */
   const [flyToTaskId, setFlyToTaskId] = useState<string | null>(null);
+  const [returnView, setReturnView] = useState<AtlasView | null>(null);
+  const [historyTaskId, setHistoryTaskId] = useState<string | null>(null);
   const [taskReturn, setTaskReturn] = useState<TaskReturnSnapshot | null>(null);
 
   /**
@@ -121,7 +127,8 @@ export function useWorkspaceNavigation({
   );
 
   const selectTaskFromList = useCallback(
-    (taskId: string) => {
+    (taskId: string, fromHistory = false) => {
+      setHistoryTaskId(fromHistory ? taskId : null);
       setTaskReturn(null);
       revealTask(taskId);
     },
@@ -131,7 +138,9 @@ export function useWorkspaceNavigation({
   const openRelatedTask = useCallback(
     (taskId: string) => {
       if (selectedTaskId !== null && taskId !== selectedTaskId) {
-        setTaskReturn({
+        const camera = captureCamera();
+        setTaskReturn(original => original ?? {
+          camera,
           taskId: selectedTaskId,
           space: currentSpace,
           perspective,
@@ -149,6 +158,7 @@ export function useWorkspaceNavigation({
       jumpToTask(taskId);
     },
     [
+      captureCamera,
       currentSpace,
       focusWorkerId,
       selectedTaskId,
@@ -173,6 +183,8 @@ export function useWorkspaceNavigation({
     setMode(source.mode);
     inspector.reveal();
     void selectTask(source.taskId);
+    setFlyToTaskId(source.camera ? null : source.taskId);
+    setReturnView(source.camera);
   }, [
     selectTask,
     inspector.reveal,
@@ -225,6 +237,9 @@ export function useWorkspaceNavigation({
 
   /** Clearing the selection retracts the Inspector, restoring full-bleed canvas. */
   const clearSelection = useCallback(() => {
+    setTaskReturn(null);
+    setHistoryTaskId(null);
+    setReturnView(null);
     inspector.close();
     void selectTask(null);
   }, [inspector.close, selectTask]);
@@ -232,7 +247,9 @@ export function useWorkspaceNavigation({
   const selectWorkerFromInspector = useCallback(
     (workerId: string) => {
       if (selectedTaskId !== null) {
-        setTaskReturn({
+        const camera = captureCamera();
+        setTaskReturn(original => original ?? {
+          camera,
           taskId: selectedTaskId,
           space: currentSpace,
           perspective,
@@ -244,6 +261,7 @@ export function useWorkspaceNavigation({
       focusWorkerTasks(workerId);
     },
     [
+      captureCamera,
       currentSpace,
       focusWorkerId,
       focusWorkerTasks,
@@ -255,6 +273,7 @@ export function useWorkspaceNavigation({
   );
 
   return {
+    returnView, setReturnView, historyTaskId,
     flyToTaskId,
     setFlyToTaskId,
     taskReturn,

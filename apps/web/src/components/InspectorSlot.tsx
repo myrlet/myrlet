@@ -34,6 +34,7 @@ import { WorkspaceInspector } from "./WorkspaceInspector";
 
 export interface InspectorSlotProps {
   readonly inspector: ReturnType<typeof useInspectorPanel>;
+  readonly fromHistory?: boolean;
   readonly selectedTaskId: string | null;
   readonly selectedSummary: SnapshotTaskSummary | null;
   readonly selectedTask: TaskRecord | null;
@@ -76,6 +77,7 @@ export interface InspectorSlotProps {
 export function InspectorSlot({
   inspector,
   selectedTaskId,
+  fromHistory,
   selectedSummary,
   selectedTask,
   selectedTree,
@@ -183,6 +185,7 @@ export function InspectorSlot({
         )}
         {selectedTaskId !== null ? (
           <TaskDetailPanel
+            fromHistory={fromHistory}
             selectedTaskId={selectedTaskId}
             summary={selectedSummary}
             task={selectedTask}

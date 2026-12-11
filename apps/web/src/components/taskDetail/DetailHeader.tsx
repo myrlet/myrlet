@@ -26,49 +26,32 @@ import { DetailActionMenu } from "./DetailActionMenu";
 import { TaskStatusBadge } from "../StatusBadge";
 import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
 import { taskDisplayTitle } from "../../model/taskDisplay";
-import { lifecycleCommands } from "./lifecycleCommands";
 import { buildAncestry } from "./projections";
 
 function middleTruncateId(id: string): string {
   return id.length > 18 ? `${id.slice(0, 10)}…${id.slice(-4)}` : id;
 }
 
-/** Copy-only lifecycle shortcuts; the Web UI never executes a command. */
-function LifecycleMenu({
-  task,
-  onCopyText,
-}: {
-  readonly task: TaskRecord;
-  readonly onCopyText: (label: string, text: string) => void;
-}) {
-  const { commands, note } = useMemo(() => lifecycleCommands(task), [task]);
-  return (
-    <DetailActionMenu label="Lifecycle CLI shortcuts" variant="cli">
-          {note !== null ? (
-            <p className="detail-cli-menu-note" role="note">
-              {note}
-            </p>
-          ) : null}
-          {commands.map((entry) => (
-            <button
-              key={entry.key}
-              type="button"
-              role="menuitem"
-              className="detail-cli-menu-item"
-              data-kind={entry.key}
-              title={`${entry.detail}\n\n${entry.command}`}
-              onClick={() => onCopyText(`CLI ${entry.label}`, entry.command)}
-            >
-              <span className="detail-cli-menu-label">{entry.label}</span>
-              <code className="detail-cli-menu-command mono">{entry.command}</code>
-            </button>
-          ))}
-    </DetailActionMenu>
-  );
-}
-
 /** How long the copied chip shows its confirmation check. */
 const COPY_CONFIRM_MS = 1_500;
+
+const readOnlyReason = "Task lifecycle actions are unavailable in this read-only workspace.";
+
+function TaskActions({ status }: { readonly status: TaskStatus }) {
+  const terminal = status === "finished" || status === "cancelled";
+  const primary = status === "draft" ? "Dispatch" : status === "held" ? "Release" : terminal ? "Retry" : "Cancel";
+  const reason = status === "held" ? "The Hub releases this Task automatically when its prerequisites finish." : readOnlyReason;
+  const secondary = status === "draft" ? "Delete" : status === "held" ? "Cancel" : null;
+  return <>
+    <button type="button" className="detail-header-tool-btn task-action-unavailable" aria-disabled="true" aria-description={reason} title={reason}>{primary}</button>
+    {secondary && <DetailActionMenu label="More Task actions" variant="task">
+      <button type="button" role="menuitem" aria-disabled="true" className="activity-overflow-item task-action-unavailable">
+        {secondary}
+      </button>
+      <small>{status === "draft" ? "The Hub does not support deleting draft Tasks." : readOnlyReason}</small>
+    </DetailActionMenu>}
+  </>;
+}
 
 function CloseButton({ onClose }: { onClose: () => void }) {
   return (
@@ -177,6 +160,7 @@ function AncestryBreadcrumb({
 export interface PendingDetailHeaderProps {
   /** Snapshot title, or the Task ID when the Snapshot has no row for it. */
   readonly title: string;
+  readonly historyLabel?: string;
   readonly status: TaskStatus | null;
   readonly taskId: string;
   /** A first read is in flight. */
@@ -191,6 +175,7 @@ export interface PendingDetailHeaderProps {
  */
 export function PendingDetailHeader({
   title,
+  historyLabel,
   status,
   taskId,
   loading,
@@ -199,6 +184,7 @@ export function PendingDetailHeader({
   return (
     <header className="detail-header detail-header-pending">
       <div className="detail-heading">
+        {historyLabel && <span className="detail-breadcrumb-current">{historyLabel}</span>}
         <h2 className="detail-title detail-title-clamp" title={title}>
           {title}
         </h2>
@@ -222,6 +208,7 @@ export function PendingDetailHeader({
 
 export interface LoadedDetailHeaderProps {
   readonly task: TaskRecord;
+  readonly historyLabel?: string;
   readonly tree: TaskTreeResponse | null;
   readonly loading: boolean;
   readonly copyId: () => void;
@@ -244,10 +231,10 @@ export interface LoadedDetailHeaderProps {
 /** Header for the authoritative Task record. */
 export function LoadedDetailHeader({
   task,
+  historyLabel,
   tree,
   loading,
   copyId,
-  onCopyText,
   onSelectTask,
   onClose,
   jsonMode,
@@ -299,6 +286,7 @@ export function LoadedDetailHeader({
   return (
     <header className="detail-header">
       <div className="detail-heading">
+        {historyLabel && <span className="detail-breadcrumb-current">{historyLabel}</span>}
         <h2 className="detail-title detail-title-clamp" title={task.task.title}>
           {task.task.title}
         </h2>
@@ -312,11 +300,10 @@ export function LoadedDetailHeader({
           </span>
           {loading && <span className="detail-refreshing" role="status">Updating…</span>}
         </div>
-        {/* One utility row: copy Task ID, lifecycle CLI, raw JSON, Focus Reader, close. */}
         <div className="detail-utility-row" role="group" aria-label="Task detail tools">
           <CopyIdChip key={taskId} taskId={taskId} copyId={copyId} />
           <span className="header-spacer" />
-          <LifecycleMenu task={task} onCopyText={onCopyText} />
+          <TaskActions status={status} />
           <button
             type="button"
             className="detail-header-tool-btn"

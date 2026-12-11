@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { makeTaskRecord } from "../../test/fixtures";
@@ -47,13 +47,13 @@ function renderHeader(expanded = false) {
 }
 
 describe("LoadedDetailHeader", () => {
-  it("keeps Task ID copy, lifecycle CLI, JSON, Focus Reader and close in one utility row", () => {
+  it("keeps Task ID copy, JSON, Focus Reader and close in one utility row", () => {
     const { container } = renderHeader();
 
     const utility = screen.getByRole("group", { name: "Task detail tools" });
     expect(within(utility).getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual([
       "Copy Task ID",
-      "Lifecycle CLI shortcuts",
+      "Retry",
       "Show Task JSON",
       "Expand to Focus Reader",
       "Close task detail",
@@ -102,55 +102,4 @@ describe("LoadedDetailHeader", () => {
     expect(metadata.querySelector(".detail-header-time")).not.toBeNull();
   });
 
-  it("copies a lifecycle command without executing any Task mutation", () => {
-    const onCopyText = vi.fn();
-    const task = makeTaskRecord("draft_header", { status: "draft" });
-    render(
-      <LoadedDetailHeader
-        task={task}
-        tree={null}
-        loading={false}
-        copyId={vi.fn()}
-        onCopyText={onCopyText}
-        onSelectTask={vi.fn()}
-        onClose={vi.fn()}
-        jsonMode={false}
-        onToggleJson={vi.fn()}
-        expanded={false}
-        onToggleExpanded={vi.fn()}
-      />,
-    );
-
-    fireEvent.click(screen.getByLabelText("Lifecycle CLI shortcuts"));
-    fireEvent.click(screen.getByRole("menuitem", { name: /Trigger draft/ }));
-    expect(onCopyText).toHaveBeenCalledWith(
-      "CLI Trigger draft",
-      `myrlet trigger '${task.id}'`,
-    );
-  });
-
-  it("offers no release shortcut for a held Task and states the wait", () => {
-    const task = makeTaskRecord("held_header", { status: "held" });
-    render(
-      <LoadedDetailHeader
-        task={task}
-        tree={null}
-        loading={false}
-        copyId={vi.fn()}
-        onCopyText={vi.fn()}
-        onSelectTask={vi.fn()}
-        onClose={vi.fn()}
-        jsonMode={false}
-        onToggleJson={vi.fn()}
-        expanded={false}
-        onToggleExpanded={vi.fn()}
-      />,
-    );
-
-    fireEvent.click(screen.getByLabelText("Lifecycle CLI shortcuts"));
-    expect(screen.getByRole("note").textContent).toContain("waits on its dependencies");
-    expect(screen.queryByRole("menuitem", { name: /Trigger/ })).toBeNull();
-    expect(screen.queryByRole("menuitem", { name: /Retry/ })).toBeNull();
-    expect(screen.getByRole("menuitem", { name: /Cancel Task/ })).toBeTruthy();
-  });
 });

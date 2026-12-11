@@ -144,7 +144,9 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
 
   /* ------------------------------ Selection ---------------------------- */
 
+  const captureCamera = useCallback(() => atlasRef.current?.getCamera() ?? null, []);
   const navigation = useWorkspaceNavigation({
+    captureCamera,
     selectedTaskId: hub.selectedTaskId,
     selectTask: hub.selectTask,
     inspector,
@@ -492,6 +494,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         onFit={fitBoard}
       >
         {reportView === null && <InspectorSlot
+          fromHistory={hub.selectedTaskId !== null && navigation.historyTaskId === hub.selectedTaskId}
           inspector={inspector}
           selectedTaskId={hub.selectedTaskId}
           selectedSummary={selectedSummary}

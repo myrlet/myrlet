@@ -118,6 +118,7 @@ export interface TaskDetailPanelProps {
   readonly onExploreRelations?: (taskId: string) => void;
   readonly onLocateInList?: (taskId: string) => void;
   /** Loaded Snapshot summaries; relations also index these dependency facts. */
+  readonly fromHistory?: boolean;
   readonly snapshotTasks?: readonly SnapshotTaskSummary[];
   /** The Snapshot page is bounded and may omit an older related Task. */
   readonly snapshotTruncated?: boolean;
@@ -213,6 +214,7 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     return (
       <aside className="detail-pane" aria-label="Task detail">
         <PendingDetailHeader
+          historyLabel={props.fromHistory ? (summary?.archivedAtMs != null ? "History · Archived" : "History") : undefined}
           title={summary?.title || summary?.id || selectionId}
           status={summary?.status ?? null}
           taskId={selectionId}
@@ -269,6 +271,7 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
 
   const header = (
       <LoadedDetailHeader
+        historyLabel={props.fromHistory ? (task.archivedAtMs != null ? "History · Archived" : "History") : undefined}
         task={task}
         tree={tree}
         loading={loading}
