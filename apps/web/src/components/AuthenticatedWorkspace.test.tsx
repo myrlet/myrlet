@@ -190,6 +190,14 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     }
   });
 
+  it("keeps the canvas in its normal state when History opens an archived Task", () => {
+    render(<Harness calls={[]} tasks={[TARGET, OTHER, { ...ENDED, archivedAtMs: 10 }]} />);
+    fireEvent.click(screen.getByRole("button", { name: /History/i }));
+    fireEvent.click(screen.getByText("Ended visible"));
+    expect(screen.getByText("History · Archived")).toBeTruthy();
+    expect(document.querySelector('.atlas-node[data-dimmed="true"], .atlas-node[data-selected="true"]')).toBeNull();
+  });
+
   it("opens on Canvas with List panel closed and All selected in the Filter popover", () => {
     render(<Harness calls={[]} />);
 

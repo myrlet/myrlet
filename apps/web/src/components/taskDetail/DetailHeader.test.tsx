@@ -1,18 +1,19 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { TaskStatus } from "../../api/types";
 import { makeTaskRecord } from "../../test/fixtures";
 import { LoadedDetailHeader } from "./DetailHeader";
 
 afterEach(cleanup);
 
-function renderHeader(expanded = false) {
+function renderHeader(expanded = false, status: TaskStatus = "finished") {
   const base = makeTaskRecord("task_header_wrap", {
-    status: "finished",
+    status,
     updatedAtMs: Date.UTC(2026, 11, 5, 4, 22, 30),
   });
   const task = makeTaskRecord("task_header_wrap", {
-    status: "finished",
+    status,
     updatedAtMs: Date.UTC(2026, 11, 5, 4, 22, 30),
     task: {
       ...base.task,
@@ -62,6 +63,18 @@ describe("LoadedDetailHeader", () => {
     // The close control lives once, inside that row.
     expect(screen.getAllByRole("button", { name: "Close task detail" })).toHaveLength(1);
     expect(container.querySelector(".detail-utility-row")?.textContent).toContain("task_heade");
+  });
+
+  it.each([
+    ["draft", "Dispatch", "Delete"], ["held", "Release", "Cancel"],
+    ["queued", "Cancel", null], ["dispatched", "Cancel", null], ["finished", "Retry", null],
+  ] as const)("explains unavailable web actions for %s", (status, primary, secondary) => {
+    renderHeader(false, status);
+    expect(screen.getByRole("button", { name: primary }).getAttribute("aria-disabled")).toBe("true");
+    if (secondary) {
+      fireEvent.click(screen.getByRole("button", { name: "More Task actions" }));
+      expect(screen.getByRole("menuitem", { name: secondary }).getAttribute("aria-disabled")).toBe("true");
+    }
   });
 
   it("describes archive cleanup as an eligibility rule the Hub does not observe", () => {

@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { isWorkerOnline, workerLabel } from "../model/workerPresence";
 import { hasResultMarkdown } from "../model/taskResult";
+import { TaskCardFactsProvider } from "../state/TaskCardFacts";
 import { ActivityUiCacheProvider } from "../state/ActivityUiCacheContext";
 import type { Theme } from "../state/useAppearance";
 import { useInspectorPanel } from "../state/useInspectorPanel";
@@ -376,6 +377,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const occupiedSlotCount = onlineWorkers.reduce((sum, worker) => sum + worker.activeTasks, 0);
 
   return (
+    <TaskCardFactsProvider tasks={scopedTasks} selected={hub.selectedTask} client={hub.connection === "connected" ? hub.clientRef.current : null}>
     <ActivityUiCacheProvider>
       <div
         className="workspace-root"
@@ -583,5 +585,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       />
       </div>
     </ActivityUiCacheProvider>
+    </TaskCardFactsProvider>
   );
 }
