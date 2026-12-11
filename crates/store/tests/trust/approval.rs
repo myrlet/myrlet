@@ -117,10 +117,7 @@ async fn rotation_preserves_approval_and_inventory() {
     pair(&store).await;
     connect(&store, inventory(&["shell"])).await;
     approve(&store).await;
-    store
-        .rotate_worker_credential("hub_1".into(), worker(), T0)
-        .await
-        .unwrap();
+    store.rotate_worker_credential(worker(), T0).await.unwrap();
     let row = store.get_worker(worker(), HashSet::new()).await.unwrap();
     assert_eq!(row.approval, WorkerApprovalStatus::Approved);
     assert_eq!(row.inventory.unwrap().slots, 1);

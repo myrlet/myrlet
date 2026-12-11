@@ -67,7 +67,7 @@ pub async fn start_with_config(adjust: impl FnOnce(&mut HubConfig)) -> Hub {
     let mut config = config(true, &home);
     adjust(&mut config);
     let store = Arc::new(HubStore::open_in_memory().unwrap());
-    let state = HubState::new(config, store, "hub_test".to_string());
+    let state = HubState::new(config, store);
     state
         .store
         .seed_admin_credential(ADMIN_CREDENTIAL_ID.to_string(), ADMIN.to_string(), 0)

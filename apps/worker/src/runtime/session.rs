@@ -111,13 +111,6 @@ impl RuntimeCore {
                 expected: self.creds.worker_id.clone(),
             });
         }
-        // A Worker must disconnect when the Hub is not the one its credential is bound to.
-        if welcome.hub_id != self.creds.hub_id {
-            return Err(RuntimeError::HubMismatch {
-                reported: welcome.hub_id,
-                expected: self.creds.hub_id.clone(),
-            });
-        }
         if welcome.connection_id.is_empty() {
             return Err(RuntimeError::NoConnectionId);
         }

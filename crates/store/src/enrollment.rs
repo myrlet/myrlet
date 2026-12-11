@@ -113,7 +113,6 @@ pub fn prune_enrollment_codes(
 /// an explicit request identity wins, so a suggestion never binds the pairing.
 pub fn redeem_pairing_code(
     conn: &mut Connection,
-    hub_id: &str,
     request: &PairWorkerRequest,
     now_ms: i64,
 ) -> Result<(WorkerCredentials, HubEventEnvelope), StoreError> {
@@ -208,7 +207,6 @@ pub fn redeem_pairing_code(
     tx.commit()?;
     Ok((
         WorkerCredentials {
-            hub_id: hub_id.to_string(),
             worker_id,
             credential,
         },

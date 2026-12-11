@@ -79,7 +79,6 @@ pub enum DeviceTokenResponse {
     Pending { poll_interval_seconds: u64 },
     /// `200`: one-time redemption of the newly issued Admin CLI credential.
     Approved {
-        hub_id: String,
         credential_id: String,
         credential: String,
     },
@@ -94,13 +93,8 @@ impl fmt::Debug for DeviceTokenResponse {
                 .debug_struct("Pending")
                 .field("poll_interval_seconds", poll_interval_seconds)
                 .finish(),
-            Self::Approved {
-                hub_id,
-                credential_id,
-                ..
-            } => formatter
+            Self::Approved { credential_id, .. } => formatter
                 .debug_struct("Approved")
-                .field("hub_id", hub_id)
                 .field("credential_id", credential_id)
                 .field("credential", &"<redacted>")
                 .finish(),
@@ -158,12 +152,11 @@ impl fmt::Debug for RotateWebAdminTokenResponse {
 
 /// Durable binding stored at `$MYRLET_HOME/credentials.json` (`0600`).
 ///
-/// One `MYRLET_HOME` is one Hub context; the record binds the token to the issuing
-/// `hubId` and canonical `hubOrigin` so it is never sent to a different Hub.
+/// One `MYRLET_HOME` is one Hub context; the record binds the token to the canonical
+/// `hubOrigin` so it is never sent to a different Hub.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AdminCredentials {
-    pub hub_id: String,
     /// `scheme://host[:port]`, as the Hub origin that issued the credential.
     pub hub_origin: String,
     pub credential_id: String,
@@ -174,7 +167,6 @@ impl fmt::Debug for AdminCredentials {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("AdminCredentials")
-            .field("hub_id", &self.hub_id)
             .field("hub_origin", &self.hub_origin)
             .field("credential_id", &self.credential_id)
             .field("token", &"<redacted>")
@@ -189,12 +181,9 @@ fn make_private(path: &Path) {
 }
 
 impl AdminCredentials {
-    /// A complete binding names a Hub, its canonical origin, an identity, and a token.
+    /// A complete binding names its canonical origin, an identity, and a token.
     pub fn is_complete(&self) -> bool {
-        !self.hub_id.is_empty()
-            && !self.hub_origin.is_empty()
-            && !self.credential_id.is_empty()
-            && !self.token.is_empty()
+        !self.hub_origin.is_empty() && !self.credential_id.is_empty() && !self.token.is_empty()
     }
 }
 
@@ -392,7 +381,6 @@ mod tests {
             serde_json::json!({ "status": "pending", "pollIntervalSeconds": 5 })
         );
         let approved = DeviceTokenResponse::Approved {
-            hub_id: "hub_1".into(),
             credential_id: "adm_1".into(),
             credential: "secret".into(),
         };
@@ -400,7 +388,6 @@ mod tests {
             serde_json::to_value(&approved).unwrap(),
             serde_json::json!({
                 "status": "approved",
-                "hubId": "hub_1",
                 "credentialId": "adm_1",
                 "credential": "secret",
             })
@@ -415,7 +402,6 @@ mod tests {
     #[test]
     fn credential_documents_round_trip_with_a_redacted_debug() {
         let credentials = AdminCredentials {
-            hub_id: "hub_1".into(),
             hub_origin: "https://hub.example".into(),
             credential_id: "adm_1".into(),
             token: "secret".into(),
@@ -437,7 +423,7 @@ mod tests {
         make_private(&path);
         let malformed = load_admin_credentials(&path).unwrap_err();
         assert!(!malformed.may_fall_back(), "{malformed}");
-        std::fs::write(&path, br#"{"hubId":"hub_1"}"#).unwrap();
+        std::fs::write(&path, br#"{"hubOrigin":"https://hub.example"}"#).unwrap();
         make_private(&path);
         let incomplete = load_admin_credentials(&path).unwrap_err();
         assert!(!incomplete.may_fall_back(), "{incomplete}");

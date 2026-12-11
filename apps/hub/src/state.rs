@@ -68,7 +68,6 @@ type Fence = Arc<AsyncMutex<()>>;
 /// Cloneable Hub state shared by every HTTP and WSS handler.
 #[derive(Clone)]
 pub struct HubState {
-    pub hub_id: String,
     pub store: Arc<HubStore>,
     /// The concrete origin this Hub is reached at, used to build Device Authorization
     /// verification URLs. Never secret.
@@ -101,10 +100,9 @@ pub struct HubState {
 
 impl HubState {
     /// Build the shared state. Admin credentials live in the store, never in this struct.
-    pub fn new(config: HubConfig, store: Arc<HubStore>, hub_id: String) -> Self {
+    pub fn new(config: HubConfig, store: Arc<HubStore>) -> Self {
         let (events_tx, _) = watch::channel(0u64);
         Self {
-            hub_id,
             store,
             public_origin: format!("http://{}", config.bind_addr),
             events_tx,
@@ -387,11 +385,7 @@ mod tests {
             shutdown_timeout_ms: 1_000,
             ui_enabled: false,
         };
-        let state = HubState::new(
-            config,
-            Arc::new(HubStore::open_in_memory().unwrap()),
-            "hub_test".to_string(),
-        );
+        let state = HubState::new(config, Arc::new(HubStore::open_in_memory().unwrap()));
         (home, state)
     }
 

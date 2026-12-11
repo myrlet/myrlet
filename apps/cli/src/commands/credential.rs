@@ -1,13 +1,12 @@
-//! CLI credential selection and Hub binding (`authorization.md#admin-cli-credentials`).
+//! CLI credential selection and Hub origin binding (`authorization.md#admin-cli-credentials`).
 //!
 //! Lookup order is explicit `MYRLET_ADMIN_TOKEN`, then a readable root-level
 //! `credentials.json`, then `worker/credentials.json` only when the root-level file is
-//! absent or unreadable. A readable but rejected or Hub-mismatched Admin credential fails
-//! closed; it never silently downgrades to Worker authority.
+//! absent or unreadable. A readable but rejected or origin-mismatched Admin credential
+//! fails closed; it never silently downgrades to Worker authority.
 
 use std::path::Path;
 
-use client::probe_hub_identity;
 use protocol::{
     canonical_origin, load_admin_credentials, load_worker_credentials, AdminCredentialsError,
     MyrletHome,
@@ -18,11 +17,10 @@ use crate::CliError;
 /// How the CLI will authenticate the next request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SelectedCredential {
-    /// An Admin credential (explicit override or stored Admin file), already Hub-bound.
+    /// An Admin credential (explicit override or stored Admin file), origin-bound.
     Admin {
         token: String,
         origin: String,
-        hub_id: Option<String>,
         credential_id: Option<String>,
     },
     /// The Worker's own Hub-issued credential.
@@ -32,7 +30,6 @@ pub enum SelectedCredential {
 /// A resolved environment slice relevant to credential selection.
 pub struct CredentialSource<'a> {
     pub hub_url: &'a str,
-    pub hub_ca_file: Option<&'a str>,
     pub admin_token: Option<&'a str>,
     pub home: Option<&'a str>,
 }
@@ -52,7 +49,7 @@ pub async fn select(
         ))
     })?;
     if let Some(token) = source.admin_token {
-        return bind_admin(source, &configured_origin, token.to_string(), None, None).await;
+        return Ok(bind_admin(&configured_origin, token.to_string(), None));
     }
     let Some(home) = source.home else {
         if requires_admin {
@@ -68,14 +65,11 @@ pub async fn select(
     match load_admin_credentials(&home.admin_credentials()) {
         Ok(admin) => {
             check_origin(&configured_origin, &admin.hub_origin)?;
-            bind_admin(
-                source,
+            Ok(bind_admin(
                 &configured_origin,
                 admin.token,
-                Some(admin.hub_id),
                 Some(admin.credential_id),
-            )
-            .await
+            ))
         }
         Err(error) if error.may_fall_back() && !requires_admin => {
             let worker = load_worker_credentials(&home.worker_credentials())
@@ -104,33 +98,17 @@ fn check_origin(configured_origin: &str, stored_origin: &str) -> Result<(), CliE
     Ok(())
 }
 
-/// Verify the Hub identity without credentials, then package the Admin credential.
-async fn bind_admin(
-    source: &CredentialSource<'_>,
+/// Package an Admin credential for the configured origin.
+fn bind_admin(
     configured_origin: &str,
     token: String,
-    expected_hub_id: Option<String>,
     credential_id: Option<String>,
-) -> Result<SelectedCredential, CliError> {
-    let ca = source.hub_ca_file.map(Path::new);
-    if let Some(expected) = &expected_hub_id {
-        let health = probe_hub_identity(configured_origin, ca)
-            .await
-            .map_err(|error| CliError::Runtime(format!("Hub identity probe failed: {error}")))?;
-        if &health.hub_id != expected {
-            return Err(CliError::Runtime(format!(
-                "the Hub at {configured_origin} reports hubId {}, but the stored credential is \
-                 bound to {expected}; refusing to send it.",
-                health.hub_id
-            )));
-        }
-    }
-    Ok(SelectedCredential::Admin {
+) -> SelectedCredential {
+    SelectedCredential::Admin {
         token,
         origin: configured_origin.to_string(),
-        hub_id: expected_hub_id,
         credential_id,
-    })
+    }
 }
 
 pub(super) fn resolve_home(home: &str) -> Result<MyrletHome, CliError> {

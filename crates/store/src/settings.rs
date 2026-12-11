@@ -21,16 +21,6 @@ pub fn load_settings(conn: &Connection) -> Result<SecurityTrustSettings, StoreEr
     })
 }
 
-/// Read the Hub installation ID; the schema seeds exactly one stable `hub_` value.
-pub fn load_hub_id(conn: &Connection) -> Result<String, StoreError> {
-    let hub_id = conn.query_row(
-        "SELECT hub_id FROM hub_settings WHERE singleton = 1",
-        [],
-        |row| row.get(0),
-    )?;
-    Ok(hub_id)
-}
-
 fn write_settings(tx: &Transaction<'_>, settings: SecurityTrustSettings) -> Result<(), StoreError> {
     tx.execute(
         "UPDATE hub_settings SET require_worker_approval = ?1 WHERE singleton = 1",

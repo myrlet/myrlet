@@ -17,8 +17,7 @@ use crate::{
 
 store_facade! {
     conn,
-    // Settings and the Hub installation identity.
-    hub_id() -> String { settings::load_hub_id(conn) }
+    // Settings.
     load_settings() -> SecurityTrustSettings { settings::load_settings(conn) }
     update_settings(request: UpdateSecurityTrustRequest, now_ms: i64)
         -> (SecurityTrustSettings, HubEventEnvelope)
@@ -33,10 +32,10 @@ store_facade! {
     revoke_worker(worker_id: WorkerId, now_ms: i64) -> HubEventEnvelope {
         fleet::revoke_worker(conn, &worker_id, now_ms)
     }
-    rotate_worker_credential(hub_id: String, worker_id: WorkerId, now_ms: i64)
+    rotate_worker_credential(worker_id: WorkerId, now_ms: i64)
         -> (WorkerCredentials, HubEventEnvelope)
     {
-        fleet::rotate_worker_credential(conn, &hub_id, &worker_id, now_ms)
+        fleet::rotate_worker_credential(conn, &worker_id, now_ms)
     }
 
     // Enrollment and authentication.
@@ -45,10 +44,10 @@ store_facade! {
     {
         enrollment::create_enrollment_code(conn, ttl_seconds, suggested_worker_id.as_ref(), now_ms)
     }
-    redeem_pairing_code(hub_id: String, request: PairWorkerRequest, now_ms: i64)
+    redeem_pairing_code(request: PairWorkerRequest, now_ms: i64)
         -> (WorkerCredentials, HubEventEnvelope)
     {
-        enrollment::redeem_pairing_code(conn, &hub_id, &request, now_ms)
+        enrollment::redeem_pairing_code(conn, &request, now_ms)
     }
     authenticate_worker(bearer_token: String) -> AuthenticatedWorker {
         enrollment::authenticate_worker(conn, &bearer_token)

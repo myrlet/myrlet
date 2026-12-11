@@ -814,7 +814,6 @@ export interface CreateEnrollmentCodeResponse {
 
 /** `POST /v1/workers/{id}/rotate` response. */
 export interface RotateWorkerResponse {
-  hubId: string;
   workerId: WorkerId;
   credential: string;
 }

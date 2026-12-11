@@ -35,7 +35,7 @@ function Harness({ initial }: { readonly initial: readonly WorkerRecord[] }) {
         setWorkers((current) =>
           current.map((worker) => (worker.workerId === workerId ? { ...worker, online: false } : worker)),
         );
-        return { hubId: "hub-test", workerId, credential: ROTATED };
+        return { workerId, credential: ROTATED };
       }}
       onRevokeWorker={async () => undefined}
       onUpdateWorker={async (workerId, request) => ({
@@ -195,7 +195,7 @@ describe("WorkersView one-time credential", () => {
         tasks={[queuedTask]}
         canManage
         onApproveWorker={async () => undefined}
-        onRotateWorker={async () => ({ hubId: "h", workerId: "w", credential: "c" })}
+        onRotateWorker={async () => ({ workerId: "w", credential: "c" })}
         onRevokeWorker={async () => undefined}
         onUpdateWorker={async (workerId, request) => ({
           workerId,

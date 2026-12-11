@@ -13,11 +13,10 @@ use serde::{Deserialize, Serialize};
 use crate::id::WorkerId;
 use crate::paths::{open_private_read, PathError};
 
-/// Durable `(hubId, workerId)` binding plus the Worker's bearer credential.
+/// Durable `workerId` binding plus the Worker's bearer credential.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkerCredentials {
-    pub hub_id: String,
     pub worker_id: WorkerId,
     pub credential: String,
 }
@@ -26,7 +25,6 @@ impl fmt::Debug for WorkerCredentials {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("WorkerCredentials")
-            .field("hub_id", &self.hub_id)
             .field("worker_id", &self.worker_id)
             .field("credential", &"<redacted>")
             .finish()
@@ -34,9 +32,9 @@ impl fmt::Debug for WorkerCredentials {
 }
 
 impl WorkerCredentials {
-    /// A complete binding names a Hub, a canonical Worker, and a bearer credential.
+    /// A complete binding names a canonical Worker and a bearer credential.
     pub fn is_complete(&self) -> bool {
-        !self.hub_id.is_empty() && !self.credential.is_empty() && self.worker_id.is_canonical()
+        !self.credential.is_empty() && self.worker_id.is_canonical()
     }
 }
 

@@ -16,7 +16,6 @@ use crate::workers::{
 /// Approval, attributes, and the latest inventory survive rotation.
 pub fn rotate_worker_credential(
     conn: &mut Connection,
-    hub_id: &str,
     worker_id: &WorkerId,
     now_ms: i64,
 ) -> Result<(WorkerCredentials, HubEventEnvelope), StoreError> {
@@ -43,7 +42,6 @@ pub fn rotate_worker_credential(
     tx.commit()?;
     Ok((
         WorkerCredentials {
-            hub_id: hub_id.to_string(),
             worker_id: worker_id.clone(),
             credential,
         },

@@ -15,7 +15,7 @@ install -d -m 0700 "$MYRLET_HOME"
 myrlet login
 ```
 
-`myrlet login` needs `MYRLET_HOME` because it writes `$MYRLET_HOME/credentials.json` (`0600`); without it the command exits with a usage error. Never point that root at a Worker or Harness environment. Approve the printed request from an existing Admin CLI, the Web UI, or, for the first Admin, on the Hub host with `sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local`. The credential is bound to the Hub's `hubId` and origin. To revoke a lost device, list and revoke it from another Admin: `myrlet list devices` and `myrlet revoke credential:<credential-id>`.
+`myrlet login` needs `MYRLET_HOME` because it writes `$MYRLET_HOME/credentials.json` (`0600`); without it the command exits with a usage error. Never point that root at a Worker or Harness environment. Approve the printed request from an existing Admin CLI, the Web UI, or, for the first Admin, on the Hub host with `sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local`. The credential is bound to the Hub's origin. To revoke a lost device, list and revoke it from another Admin: `myrlet list devices` and `myrlet revoke credential:<credential-id>`.
 
 ## Pair, approve, and inspect Workers
 

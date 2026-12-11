@@ -37,7 +37,6 @@ fn config_file(home: &MyrletHome, text: &str) {
 
 fn credentials(worker_id: &str, credential: &str) -> WorkerCredentials {
     WorkerCredentials {
-        hub_id: "hub_test".into(),
         worker_id: WorkerId::new(worker_id),
         credential: credential.into(),
     }
@@ -205,7 +204,7 @@ fn worker_credential_import_supports_file_and_stdin_without_leaking_secrets() {
     let output = run_cli(
         directory.path(),
         &["import", "worker", "--stdin"],
-        Some("{\"hubId\":\"hub_test\"}"),
+        Some("{\"workerId\":\"0000000000000000\"}"),
     );
     let (stdout, stderr) = text(&output);
     assert!(!output.status.success(), "malformed credential must fail");
@@ -252,7 +251,6 @@ async fn pair_handler(
         let _ = sender.send(request);
     }
     Json(json!({
-        "hubId": "hub_test",
         "workerId": "0000000000000000",
         "credential": CREDENTIAL,
     }))
@@ -344,7 +342,7 @@ async fn pair_with_existing_config_uses_its_hub_and_private_ca() {
             .unwrap_or_default();
         let body: Value = serde_json::from_str(body).expect("pair request JSON");
         sender.send(body).expect("report request");
-        let response = "{\"hubId\":\"hub_test\",\"workerId\":\"0000000000000000\",\"credential\":\"pair-bearer-secret\"}";
+        let response = "{\"workerId\":\"0000000000000000\",\"credential\":\"pair-bearer-secret\"}";
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
             response.len()

@@ -363,11 +363,7 @@ impl RuntimeCore {
             match self.session(shutdown).await {
                 Ok(session::Outcome::Shutdown) => return Ok(()),
                 Ok(session::Outcome::Lost) => backoff = INITIAL_BACKOFF,
-                Err(
-                    error @ (RuntimeError::HubMismatch { .. }
-                    | RuntimeError::WorkerMismatch { .. }
-                    | RuntimeError::Boundary(_)),
-                ) => {
+                Err(error @ (RuntimeError::WorkerMismatch { .. } | RuntimeError::Boundary(_))) => {
                     // Identity and execution-boundary failures are not transport failures:
                     // retrying can never fix them, so the Worker stops instead.
                     return Err(error);
@@ -413,8 +409,6 @@ pub enum RuntimeError {
         reported: WorkerId,
         expected: WorkerId,
     },
-    #[error("hub.welcome named hub {reported:?} but the credential is bound to {expected:?}")]
-    HubMismatch { reported: String, expected: String },
     #[error("hub.welcome issued no connection id")]
     NoConnectionId,
     #[error("the Hub closed the connection before hub.welcome")]

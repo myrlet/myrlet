@@ -17,9 +17,7 @@ mod transport;
 mod wire;
 mod workers;
 
-pub use admin::{
-    poll_device_token, probe_hub_identity, start_device_authorization, transport_for, HubAdmin,
-};
+pub use admin::{poll_device_token, start_device_authorization, transport_for, HubAdmin};
 pub use error::{ClientError, HttpDetail, UnauthorizedDetail};
 pub use ops::{decode_direct, Client};
 pub use sse::{decode_hub_event, SseFrame, SseParser, MAX_FRAME_BYTES};

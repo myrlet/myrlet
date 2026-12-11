@@ -105,10 +105,7 @@ pub(crate) async fn pair(store: &HubStore) -> (WorkerId, String) {
         .await
         .unwrap();
     let request = pair_request_for(issued.enrollment_code, WORKER);
-    let (paired, _) = store
-        .redeem_pairing_code("hub_1".into(), request, T0)
-        .await
-        .unwrap();
+    let (paired, _) = store.redeem_pairing_code(request, T0).await.unwrap();
     (paired.worker_id, paired.credential)
 }
 
@@ -124,10 +121,7 @@ pub(crate) async fn enrolled_other(store: &HubStore) -> (WorkerId, String) {
         .await
         .unwrap();
     let request = pair_request_for(issued.enrollment_code, OTHER);
-    let (paired, _) = store
-        .redeem_pairing_code("hub_1".into(), request, T0)
-        .await
-        .unwrap();
+    let (paired, _) = store.redeem_pairing_code(request, T0).await.unwrap();
     (paired.worker_id, paired.credential)
 }
 

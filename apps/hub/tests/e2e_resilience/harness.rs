@@ -281,7 +281,7 @@ async fn try_start_hub_on_port(
     // connection. The seed is an ordinary revocable Admin credential.
     if !home.join("hub").join("hub.sqlite").exists() {
         seed_admin_credential(home);
-        write_admin_credentials_file(home, home, &url);
+        write_admin_credentials_file(home, &url);
     }
     let mut guard = spawn_daemon(hub, &[("MYRLET_HOME", env_home)]);
     let health = format!("{url}/v1/health");
@@ -313,7 +313,7 @@ async fn try_start_hub_on_port(
 /// it because Local Root requires UID 0, which an unprivileged test process cannot claim.
 pub(crate) fn prepare_seeded_home(home: &Path, hub_url: &str) {
     seed_admin_credential(home);
-    write_admin_credentials_file(home, home, hub_url);
+    write_admin_credentials_file(home, hub_url);
 }
 
 /// Seed one Admin CLI credential into a fresh Hub data root before the Hub starts.
@@ -333,19 +333,6 @@ fn seed_admin_credential(home: &Path) {
         ADMIN_TOKEN,
     )
     .expect("seed admin credential");
-}
-
-/// Read the seeded Hub's stable `hubId` without starting it.
-fn seeded_hub_id(home: &Path) -> String {
-    use protocol::MyrletHome;
-    let resolved = MyrletHome::resolve(Some(home)).expect("resolve home");
-    let conn = rusqlite::Connection::open(resolved.hub_database()).expect("open hub database");
-    conn.query_row(
-        "SELECT hub_id FROM hub_settings WHERE singleton = 1",
-        [],
-        |row| row.get::<_, String>(0),
-    )
-    .expect("read hub id")
 }
 
 /// Bootstrap one Admin CLI credential for an operator home over the Hub's local Root
@@ -397,18 +384,9 @@ fn binaries_myrlet() -> PathBuf {
         .join(format!("myrlet{}", std::env::consts::EXE_SUFFIX))
 }
 
-/// Write an operator's stored Admin credential for the Hub rooted at `hub_home`.
-///
-/// The operator home may be anywhere; the Hub ID is read from the Hub's own data root.
-#[allow(dead_code)]
-pub(crate) fn write_admin_cli_credential(home: &Path, hub_home: &Path, hub_url: &str) {
-    write_admin_credentials_file(home, hub_home, hub_url);
-}
-
 /// Write the operator's stored Admin credential file (`0600`) for the seeded credential.
-fn write_admin_credentials_file(home: &Path, hub_home: &Path, hub_url: &str) {
+fn write_admin_credentials_file(home: &Path, hub_url: &str) {
     let record = serde_json::json!({
-        "hubId": seeded_hub_id(hub_home),
         "hubOrigin": hub_url,
         "credentialId": "adm_e2e_seed",
         "token": ADMIN_TOKEN,

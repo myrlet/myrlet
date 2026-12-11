@@ -47,12 +47,12 @@ async fn poll(hub: &Hub, device_code: &str) -> (u16, Value) {
 }
 
 #[tokio::test]
-async fn health_is_public_and_reports_the_stable_hub_id() {
+async fn health_is_public_and_reports_liveness() {
     let hub = start().await;
     let (status, body) = hub.request("GET", "/v1/health", None, None, None).await;
     assert_eq!(status, 200);
     assert_eq!(body["status"], "ok");
-    assert_eq!(body["hubId"], "hub_test");
+    assert!(body.get("hubId").is_none());
 }
 
 #[tokio::test]
@@ -75,7 +75,7 @@ async fn the_first_remote_admin_can_be_bootstrapped_with_the_web_ui_disabled() {
     let (status, approved) = poll(&hub, issued["deviceCode"].as_str().unwrap()).await;
     assert_eq!(status, 200, "{approved}");
     assert_eq!(approved["status"], "approved");
-    assert_eq!(approved["hubId"], "hub_test");
+    assert!(approved.get("hubId").is_none());
     let credential = approved["credential"].as_str().unwrap().to_string();
 
     // The new credential authenticates as Admin, and works without the Web UI.

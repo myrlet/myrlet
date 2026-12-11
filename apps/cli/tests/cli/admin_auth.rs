@@ -5,9 +5,8 @@ use protocol::{save_admin_credentials, AdminCredentials};
 use crate::support::*;
 
 /// Write an Admin credential file at the root of `home`, bound to `hub_origin`.
-fn save_admin(home: &std::path::Path, hub_id: &str, hub_origin: &str, credential_id: &str) {
+fn save_admin(home: &std::path::Path, hub_origin: &str, credential_id: &str) {
     let credentials = AdminCredentials {
-        hub_id: hub_id.to_string(),
         hub_origin: hub_origin.to_string(),
         credential_id: credential_id.to_string(),
         token: "stored-admin-token".to_string(),
@@ -41,7 +40,7 @@ async fn a_readable_root_credential_is_preferred_over_the_worker_file() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     let home = short_worker_home("worker-bearer");
-    save_admin(home.path(), "hub_cli_stub", &url, "{{SECRET_hxhw2ihd}}");
+    save_admin(home.path(), &url, "{{SECRET_hxhw2ihd}}");
 
     let (code, _, err) = run_with_home(&["list", "tasks"], &url, None, home.path()).await;
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
@@ -85,7 +84,7 @@ async fn a_malformed_root_credential_fails_closed_instead_of_downgrading() {
     let url = start(hub.clone()).await;
     let home = short_worker_home("worker-bearer");
     let path = home.path().join("credentials.json");
-    std::fs::write(&path, br#"{"hubId":"hub_cli_stub"}"#).unwrap();
+    std::fs::write(&path, br#"{"hubOrigin":"http://127.0.0.1:9"}"#).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -99,19 +98,23 @@ async fn a_malformed_root_credential_fails_closed_instead_of_downgrading() {
 }
 
 #[tokio::test]
-async fn a_hub_mismatched_credential_is_refused_without_sending_it() {
+async fn a_stored_admin_credential_sends_only_the_real_request() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     let home = short_worker_home("worker-bearer");
-    save_admin(home.path(), "a-different-hub", &url, "{{SECRET_hxhw2ihd}}");
+    save_admin(home.path(), &url, "{{SECRET_hxhw2ihd}}");
 
     let (code, _, err) = run_with_home(&["list", "tasks"], &url, None, home.path()).await;
-    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
     let sent = hub.all();
     assert!(
+        sent.iter().all(|request| request.path != "/v1/health"),
+        "a stored Admin request must not probe health: {sent:?}"
+    );
+    assert!(
         sent.iter()
-            .all(|request| request.path == "/v1/health" && request.authorization.is_none()),
-        "no credential may be forwarded: {sent:?}"
+            .all(|request| request.authorization.as_deref() == Some("Bearer stored-admin-token")),
+        "the stored credential is sent to the configured origin: {sent:?}"
     );
 }
 
@@ -120,12 +123,7 @@ async fn a_credential_bound_to_another_origin_is_refused_locally() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     let home = short_worker_home("worker-bearer");
-    save_admin(
-        home.path(),
-        "hub_cli_stub",
-        "http://127.0.0.1:9",
-        "{{SECRET_hxhw2ihd}}",
-    );
+    save_admin(home.path(), "http://127.0.0.1:9", "{{SECRET_hxhw2ihd}}");
 
     let (code, _, err) = run_with_home(&["list", "tasks"], &url, None, home.path()).await;
     assert_eq!(code, ExitCode::from(1u8), "{err}");
@@ -138,7 +136,7 @@ async fn the_explicit_override_wins_and_is_not_forwarded_to_another_origin() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     let home = short_worker_home("worker-bearer");
-    save_admin(home.path(), "hub_cli_stub", &url, "{{SECRET_hxhw2ihd}}");
+    save_admin(home.path(), &url, "{{SECRET_hxhw2ihd}}");
 
     let (code, _, err) = run_with_home(
         &["list", "tasks"],
@@ -159,7 +157,7 @@ async fn the_explicit_override_wins_and_is_not_forwarded_to_another_origin() {
 async fn logout_clears_the_local_admin_credential_only() {
     let url = "http://127.0.0.1:1";
     let home = short_worker_home("worker-bearer");
-    save_admin(home.path(), "hub_cli_stub", url, "{{SECRET_hxhw2ihd}}");
+    save_admin(home.path(), url, "{{SECRET_hxhw2ihd}}");
     assert!(home.path().join("credentials.json").exists());
 
     let (code, _, err) = run_with_home(&["logout"], url, None, home.path()).await;
@@ -173,7 +171,7 @@ async fn whoami_reports_the_stored_credential_without_sending_it() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     let home = short_worker_home("worker-bearer");
-    save_admin(home.path(), "hub_cli_stub", &url, "{{SECRET_hxhw2ihd}}");
+    save_admin(home.path(), &url, "{{SECRET_hxhw2ihd}}");
 
     let (code, out, err) = run_with_home(&["--json", "whoami"], &url, None, home.path()).await;
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
@@ -302,7 +300,7 @@ async fn devices_list_shows_issued_credentials_and_revoke_uses_the_listed_id() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     let home = short_worker_home("worker-bearer");
-    save_admin(home.path(), "hub_cli_stub", &url, "{{SECRET_hxhw2ihd}}");
+    save_admin(home.path(), &url, "{{SECRET_hxhw2ihd}}");
 
     let (code, out, err) =
         run_with_home(&["--json", "list", "devices"], &url, None, home.path()).await;

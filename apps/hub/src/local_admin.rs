@@ -252,7 +252,6 @@ mod tests {
         let state = crate::state::HubState::new(
             config,
             std::sync::Arc::new(store::HubStore::open_in_memory().unwrap()),
-            "hub_test".to_string(),
         );
         let socket = home.path().join("hub/admin.sock");
         let (address, listener) = bind_admin_socket(&socket).unwrap();

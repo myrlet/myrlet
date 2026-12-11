@@ -102,7 +102,6 @@ function Harness({
           onRotateWorker={
             onRotateWorker ??
             (async (workerId: string) => ({
-              hubId: "hub_test",
               workerId,
               credential: "rotated",
             }))
@@ -287,7 +286,6 @@ describe("Workers administration", () => {
 
   it("requires confirmation before rotating or revoking a credential", async () => {
     const onRotateWorker = vi.fn(async (workerId: string) => ({
-      hubId: "hub_test",
       workerId,
       credential: "cred-once",
     }));
