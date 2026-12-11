@@ -124,4 +124,18 @@ describe("UnifiedTaskPanel", () => {
     expect(screen.queryByText("Live control")).toBeNull();
     expect(screen.queryByRole("region", { name: "Live control" })).toBeNull();
   });
+
+  it("states archive cleanup as an eligibility rule the Hub does not observe", () => {
+    renderPanel(
+      makeTaskRecord("archived", {
+        status: "finished",
+        archivedAtMs: Date.UTC(2026, 11, 1),
+      }),
+    );
+    const note = screen.getByText(/Hub retains full record/);
+    expect(note.textContent).toContain("may prune");
+    expect(note.textContent).toContain("72h");
+    expect(note.textContent).toContain("does not observe");
+    expect(note.textContent).not.toContain("cleans up");
+  });
 });

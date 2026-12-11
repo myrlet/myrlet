@@ -13,21 +13,61 @@ fn count_statements<T>(
     conn: &Connection,
     fetch: impl FnOnce(&Connection) -> Result<T, StoreError>,
 ) -> Result<(T, usize), StoreError> {
-    use std::ffi::{c_int, c_uint, c_void};
+    count_traced_statements(conn, None, fetch)
+}
+
+/// Run `fetch` and report how many started statements had `needle` in their SQL text.
+///
+/// This is a targeted check, not a general instrumentation layer: it proves a specific
+/// query is issued or skipped by a projection. A statement whose text SQLite does not
+/// expose is not counted.
+fn count_statements_containing<T>(
+    conn: &Connection,
+    needle: &'static str,
+    fetch: impl FnOnce(&Connection) -> Result<T, StoreError>,
+) -> Result<(T, usize), StoreError> {
+    count_traced_statements(conn, Some(needle), fetch)
+}
+
+/// The one statement-trace registration shared by both counters.
+fn count_traced_statements<T>(
+    conn: &Connection,
+    needle: Option<&'static str>,
+    fetch: impl FnOnce(&Connection) -> Result<T, StoreError>,
+) -> Result<(T, usize), StoreError> {
+    use std::ffi::{c_char, c_int, c_uint, c_void, CStr};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use rusqlite::ffi;
+
+    struct Ctx {
+        needle: Option<&'static str>,
+        count: AtomicUsize,
+    }
 
     extern "C" fn tally(
         _event: c_uint,
         ctx: *mut c_void,
         _stmt: *mut c_void,
-        _x: *mut c_void,
+        sql: *mut c_void,
     ) -> c_int {
-        // SAFETY: `ctx` is the `AtomicUsize` pointer armed below; SQLite dereferences it only
-        // on this connection and the counter outlives every traced statement.
-        let counter = unsafe { &*(ctx as *const AtomicUsize) };
-        counter.fetch_add(1, Ordering::Relaxed);
+        // SAFETY: `ctx` points at the `Ctx` armed below, which outlives the trace.
+        let ctx = unsafe { &*(ctx as *const Ctx) };
+        match ctx.needle {
+            None => {
+                ctx.count.fetch_add(1, Ordering::Relaxed);
+            }
+            Some(needle) => {
+                if !sql.is_null() {
+                    // SAFETY: `sql` is non-null here and SQLite guarantees it is a
+                    // NUL-terminated string valid for the callback's duration.
+                    let text = unsafe { CStr::from_ptr(sql as *const c_char) }.to_string_lossy();
+                    if text.contains(needle) {
+                        ctx.count.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            }
+        }
         c_int::from(0)
     }
 
@@ -50,87 +90,16 @@ fn count_statements<T>(
         }
     }
 
-    let counter = Box::new(AtomicUsize::new(0));
-    let ctx = (&*counter as *const AtomicUsize)
-        .cast_mut()
-        .cast::<c_void>();
-    // SAFETY: `conn.handle()` is a live connection for the call's duration; the trace
-    // callback has the signature `sqlite3_trace_v2` expects, and `ctx` stays alive because
-    // the guard below drops (unregisters) before `counter`.
-    let handle = unsafe { conn.handle() };
-    // SAFETY: registering a trace hook on the live handle with a matching lifetime.
-    let armed = unsafe { ffi::sqlite3_trace_v2(handle, ffi::SQLITE_TRACE_STMT, Some(tally), ctx) };
-    if armed != ffi::SQLITE_OK {
-        return Err(StoreError::internal("could not arm the statement trace"));
-    }
-    let _guard = TraceGuard { handle };
-    let result = fetch(conn);
-    Ok((result?, counter.load(Ordering::Relaxed)))
-}
-
-/// Run `fetch` and report how many started statements had `needle` in their SQL text.
-///
-/// This is a targeted check, not a general instrumentation layer: it proves a specific
-/// query is issued or skipped by a projection. A statement whose text SQLite does not
-/// expose is not counted.
-fn count_statements_containing<T>(
-    conn: &Connection,
-    needle: &'static str,
-    fetch: impl FnOnce(&Connection) -> Result<T, StoreError>,
-) -> Result<(T, usize), StoreError> {
-    use std::ffi::{c_char, c_int, c_uint, c_void, CStr};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    use rusqlite::ffi;
-
-    struct Ctx {
-        needle: &'static str,
-        count: AtomicUsize,
-    }
-
-    extern "C" fn tally(
-        _event: c_uint,
-        ctx: *mut c_void,
-        _stmt: *mut c_void,
-        sql: *mut c_void,
-    ) -> c_int {
-        // SAFETY: `ctx` points at the `Ctx` armed below, which outlives the trace; `sql` is
-        // null or a NUL-terminated string SQLite owns for the duration of this callback.
-        let ctx = unsafe { &*(ctx as *const Ctx) };
-        if !sql.is_null() {
-            // SAFETY: `sql` is non-null here and SQLite guarantees it is a NUL-terminated
-            // string valid for the callback's duration.
-            let text = unsafe { CStr::from_ptr(sql as *const c_char) }.to_string_lossy();
-            if text.contains(ctx.needle) {
-                ctx.count.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-        c_int::from(0)
-    }
-
-    /// Unregisters the trace callback on drop.
-    struct TraceGuard {
-        handle: *mut ffi::sqlite3,
-    }
-
-    impl Drop for TraceGuard {
-        fn drop(&mut self) {
-            // SAFETY: `handle` is the live connection; clearing the trace cannot call the
-            // callback, whose `Ctx` is dropped after this guard.
-            unsafe { ffi::sqlite3_trace_v2(self.handle, 0, None, std::ptr::null_mut()) };
-        }
-    }
-
     let ctx = Box::new(Ctx {
         needle,
         count: AtomicUsize::new(0),
     });
     let raw = (&*ctx as *const Ctx).cast_mut().cast::<c_void>();
-    // SAFETY: `conn.handle()` is live for the call, and the callback signature matches
-    // `trace_v2`.
+    // SAFETY: `conn.handle()` is a live connection for the call's duration; the trace
+    // callback has the signature `sqlite3_trace_v2` expects, and `ctx` stays alive because
+    // the guard below drops (unregisters) before `ctx`.
     let handle = unsafe { conn.handle() };
-    // SAFETY: `handle` is a live connection; `tally` has the callback signature `trace_v2`
-    // expects; `ctx` outlives the armed trace through the guard below.
+    // SAFETY: registering a trace hook on the live handle with a matching lifetime.
     let armed = unsafe { ffi::sqlite3_trace_v2(handle, ffi::SQLITE_TRACE_STMT, Some(tally), raw) };
     if armed != ffi::SQLITE_OK {
         return Err(StoreError::internal("could not arm the statement trace"));
@@ -401,33 +370,66 @@ fn full_record_tree_skips_the_declared_dependency_query_across_a_chunk_boundary(
         "full records must skip the dependency query"
     );
     assert_eq!(tree.tasks.len(), 602, "the tree crosses the 500-ID chunk");
-    let child = tree
+    let first_chunk = tree
         .tasks
         .iter()
         .find(|task| task.id.as_str() == "task_c0000")
         .expect("child record");
-    assert_eq!(child.task.dependencies, vec![dep.clone()]);
-    assert_eq!(child.blocked_by.len(), 1);
-    assert_eq!(child.blocked_by[0].task_id, dep);
-    assert_eq!(child.blocked_by[0].status, TaskStatus::Queued);
+    let second_chunk = tree
+        .tasks
+        .iter()
+        .enumerate()
+        .find(|(index, task)| *index >= 500 && task.id.as_str().starts_with("task_c"))
+        .map(|(_index, task)| task)
+        .expect("a child record in the second 500-ID chunk");
+    for child in [first_chunk, second_chunk] {
+        assert_eq!(child.task.dependencies, vec![dep.clone()]);
+        assert_eq!(child.blocked_by.len(), 1);
+        assert_eq!(child.blocked_by[0].task_id, dep);
+        assert_eq!(child.blocked_by[0].status, TaskStatus::Queued);
+    }
+
+    // The single-record `get_task` path also projects declared dependencies from
+    // `definition_json` and issues no declaration query.
+    let (record, dep_queries) =
+        count_statements_containing(&conn, "FROM task_deps WHERE task_id IN", |conn| {
+            get_task(conn, &TaskId::new("task_c0000"))
+        })
+        .unwrap();
+    assert_eq!(
+        dep_queries, 0,
+        "a full record must skip the dependency query"
+    );
+    assert_eq!(record.task.dependencies, vec![dep.clone()]);
+    assert_eq!(record.blocked_by.len(), 1);
+    assert_eq!(record.blocked_by[0].task_id, dep);
 
     // The Summary projection still loads declared dependencies (one statement per chunk)
-    // and keeps both dependencies and blockedBy correct.
+    // and keeps both dependencies and blockedBy correct on each chunk.
     let (snapshot, dep_queries) =
         count_statements_containing(&conn, "FROM task_deps WHERE task_id IN", |conn| {
             list_snapshot(conn, &HashSet::new(), 1_000, 1)
         })
         .unwrap();
-    assert!(
-        dep_queries >= 2,
-        "summaries load dependencies once per 500-ID chunk, saw {dep_queries}"
+    assert_eq!(
+        dep_queries, 2,
+        "summaries load dependencies exactly once per 500-ID chunk"
     );
     let summary = snapshot
         .tasks
         .iter()
         .find(|task| task.id.as_str() == "task_c0000")
         .expect("child summary");
-    assert_eq!(summary.dependencies, vec![dep.clone()]);
-    assert_eq!(summary.blocked_by.len(), 1);
-    assert_eq!(summary.blocked_by[0].task_id, dep);
+    let second_summary = snapshot
+        .tasks
+        .iter()
+        .enumerate()
+        .find(|(index, task)| *index >= 500 && task.id.as_str().starts_with("task_c"))
+        .map(|(_index, task)| task)
+        .expect("a child summary in the second 500-ID chunk");
+    for child in [summary, second_summary] {
+        assert_eq!(child.dependencies, vec![dep.clone()]);
+        assert_eq!(child.blocked_by.len(), 1);
+        assert_eq!(child.blocked_by[0].task_id, dep);
+    }
 }

@@ -51,9 +51,21 @@ const SELECTED_RANK: Readonly<Record<SelectedRefresh, number>> = {
   full: 2,
 };
 
+/** The view context a hint is mapped against. */
+export interface RefreshContext {
+  /**
+   * Whether a mounted view renders latest Worker metrics. A metrics-only hint
+   * changes nothing else, so a closed Workers surface can skip the Snapshot
+   * read while still advancing the SSE cursor. Defaults to `true` so an
+   * unknown caller keeps the conservative refresh.
+   */
+  readonly metricsVisible?: boolean;
+}
+
 /** Map one invalidation kind to the read scope it requires. */
 export function refreshIntentFor(
   kind: HubEventEnvelope["kind"],
+  context: RefreshContext = {},
 ): Required<RefreshOptions> {
   switch (kind) {
     case "task.activity":
@@ -77,6 +89,12 @@ export function refreshIntentFor(
     case "task.updated":
     case "task.owner_changed":
       return { selected: "full", settings: false, snapshot: true };
+    case "worker.metrics_reported":
+      // Only the latest Worker metrics change. When no mounted view renders
+      // them, the cursor still advances and a later view open requests the
+      // Snapshot explicitly; a coalesced Task or Worker hint keeps its own
+      // Snapshot flag through `mergeIntent`.
+      return context.metricsVisible === false ? NO_REFRESH : SNAPSHOT_ONLY;
     case "task.archive":
     case "capability.changed":
     case "space.changed":
@@ -86,7 +104,6 @@ export function refreshIntentFor(
     case "worker.approved":
     case "worker.updated":
     case "worker.inventory_reported":
-    case "worker.metrics_reported":
       // These change Snapshot facts (Worker presence/inventory, derived
       // capability names) even when they cannot change the selected Task.
       return SNAPSHOT_ONLY;

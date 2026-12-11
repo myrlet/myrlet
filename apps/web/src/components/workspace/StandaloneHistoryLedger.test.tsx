@@ -19,6 +19,12 @@ describe("StandaloneHistoryLedger", () => {
         cancelState: "uncertain",
         spaceId: "myrlet",
       }),
+      makeSnapshot("t_can_2", {
+        title: "Unconfirmed stop",
+        status: "cancelled",
+        cancelState: "failed",
+        spaceId: "myrlet",
+      }),
     ];
 
     render(
@@ -46,9 +52,11 @@ describe("StandaloneHistoryLedger", () => {
 
     // Cancelled section stays collapsed by default
     expect(screen.queryByText("Aborted experiment")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /Cancelled \(1\)/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Cancelled \(2\)/i }));
     expect(screen.getByText("Aborted experiment")).toBeTruthy();
     expect(screen.getByTitle("Cancel uncertain")).toBeTruthy();
+    expect(screen.getByTitle("Cancel failed")).toBeTruthy();
+    expect(screen.getByText("Unconfirmed stop")).toBeTruthy();
     expect(screen.getByText("Aborted experiment").closest("button")?.children).toHaveLength(6);
 
     fireEvent.click(screen.getByText("Shipped release notes"));

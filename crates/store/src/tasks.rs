@@ -295,7 +295,10 @@ pub fn recompute_readiness(
     if target == row.status {
         return Ok(row.clone());
     }
-    write_task_state(tx, row, target, now_ms)?;
+    // Readiness is a lifecycle transition like any other, so it must pass the same
+    // validated state machine. `queued -> held` is legal when an edit reintroduces an
+    // unfinished dependency.
+    transition_task(tx, row, target, now_ms)?;
     load_task(tx, &row.id)
 }
 

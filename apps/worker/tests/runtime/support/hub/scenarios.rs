@@ -192,6 +192,16 @@ pub async fn start_with_activity_failure(attempt: usize, status: StatusCode) -> 
     .await
 }
 
+/// Hold the first metrics response after its batch has been observed, so a test can
+/// exercise a stalled metrics-reporting endpoint while Task coordination continues.
+pub async fn start_with_metrics_gate(gate: Arc<tokio::sync::Notify>) -> StubHub {
+    launch(Options {
+        metrics_gate: Some(gate),
+        ..Options::default()
+    })
+    .await
+}
+
 /// Start a stub Hub that already holds `text` as its Result, so an identical replay is a
 /// duplicate rather than a new value.
 pub async fn start_with_result_state(text: &str) -> StubHub {

@@ -81,6 +81,47 @@ async fn a_multi_dependency_dependent_waits_for_every_prerequisite() {
 }
 
 #[tokio::test]
+async fn a_dependency_edit_moves_a_queued_task_to_held_and_back() {
+    let store = HubStore::open_in_memory().unwrap();
+    let root = submit(&store, "root", definition("root")).await;
+    let prerequisite = submit(&store, "prereq", child("prereq", &root.id)).await;
+    assert_eq!(prerequisite.status, TaskStatus::Queued);
+    let dependent = submit(&store, "dependent", child("dependent", &root.id)).await;
+    assert_eq!(dependent.status, TaskStatus::Queued);
+
+    // An edit that introduces an unfinished dependency moves `queued -> held`.
+    store
+        .update_task(
+            "u1".into(),
+            dependent.id.clone(),
+            update_request(vec![prerequisite.id.clone()]),
+            None,
+            T0,
+        )
+        .await
+        .unwrap();
+    let held = store.get_task(dependent.id.clone()).await.unwrap();
+    assert_eq!(held.status, TaskStatus::Held);
+    assert_eq!(held.blocked_by.len(), 1);
+    assert_eq!(held.blocked_by[0].task_id, prerequisite.id);
+
+    // Removing that dependency satisfies readiness again, `held -> queued`.
+    store
+        .update_task(
+            "u2".into(),
+            dependent.id.clone(),
+            update_request(Vec::new()),
+            None,
+            T0,
+        )
+        .await
+        .unwrap();
+    let queued = store.get_task(dependent.id).await.unwrap();
+    assert_eq!(queued.status, TaskStatus::Queued);
+    assert!(queued.blocked_by.is_empty());
+}
+
+#[tokio::test]
 async fn cancelled_prerequisite_keeps_dependents_held_until_the_owner_edits() {
     let store = HubStore::open_in_memory().unwrap();
     let root = submit(&store, "root", definition("root")).await;

@@ -88,7 +88,7 @@ Every Task has one Hub-owned `status` from six values:
 ### Legal Transitions
 
 - `draft -> queued` or `draft -> held` (an authorized manual trigger) or `draft -> cancelled`.
-- `held -> queued` (a dependency `finished` or an edit made the Task ready) or `held -> cancelled`.
+- `held -> queued` (a dependency `finished` or an edit made the Task ready), `queued -> held` (an edit added or reactivated an unfinished dependency), or `held -> cancelled`.
 - `queued -> dispatched` (a Worker's committed claim) or `queued -> cancelled`.
 - `held` or `queued` -> `finished` **only** via `POST /v1/tasks/{id}/finish` for a coordination-only Task that was never claimed.
 - `dispatched -> finished` (Worker HTTP finish report).

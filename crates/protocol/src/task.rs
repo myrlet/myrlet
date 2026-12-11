@@ -58,9 +58,10 @@ impl TaskStatus {
     /// Submission moves a Task straight to `queued` when its prerequisites are already
     /// `finished`, and leaves it `held` otherwise. An explicit manual trigger releases a
     /// `draft` to `queued` or `held` by the same readiness rule. A committed claim moves a
-    /// `queued` Task to `dispatched`. An unclaimed coordination-only Task may be finished
-    /// directly from `held` or `queued`; the store enforces that it was never claimed. A
-    /// `draft` is never finishable and is never claimed.
+    /// `queued` Task to `dispatched`. An edit that makes a `queued` Task wait on a
+    /// non-`finished` dependency moves it back to `held`. An unclaimed coordination-only
+    /// Task may be finished directly from `held` or `queued`; the store enforces that it
+    /// was never claimed. A `draft` is never finishable and is never claimed.
     pub fn can_transition_to(&self, next: TaskStatus) -> bool {
         use TaskStatus::*;
         if next == Cancelled {
@@ -71,6 +72,7 @@ impl TaskStatus {
             (Draft, Held)
                 | (Draft, Queued)
                 | (Held, Queued)
+                | (Queued, Held)
                 | (Queued, Dispatched)
                 | (Dispatched, Finished)
                 | (Held | Queued, Finished)
@@ -495,12 +497,50 @@ mod tests {
         assert!(TaskStatus::Held.can_transition_to(TaskStatus::Queued));
         assert!(!TaskStatus::Held.can_transition_to(TaskStatus::Dispatched));
         assert!(TaskStatus::Held.can_transition_to(TaskStatus::Finished));
+        assert!(TaskStatus::Queued.can_transition_to(TaskStatus::Held));
         assert!(TaskStatus::Queued.can_transition_to(TaskStatus::Finished));
         assert!(TaskStatus::Queued.can_transition_to(TaskStatus::Dispatched));
         assert!(TaskStatus::Dispatched.can_transition_to(TaskStatus::Finished));
         assert!(TaskStatus::Dispatched.can_transition_to(TaskStatus::Cancelled));
         assert!(!TaskStatus::Finished.can_transition_to(TaskStatus::Cancelled));
         assert!(!TaskStatus::Cancelled.can_transition_to(TaskStatus::Queued));
+    }
+
+    #[test]
+    fn the_full_transition_matrix_matches_the_contract() {
+        use TaskStatus::*;
+        let statuses = [Draft, Held, Queued, Dispatched, Finished, Cancelled];
+        // The complete legal set: cancellation is allowed from every non-terminal state,
+        // and `queued -> held` covers an edit that reintroduces an unfinished dependency.
+        let legal = [
+            (Draft, Held),
+            (Draft, Queued),
+            (Draft, Cancelled),
+            (Held, Queued),
+            (Held, Finished),
+            (Held, Cancelled),
+            (Queued, Held),
+            (Queued, Dispatched),
+            (Queued, Finished),
+            (Queued, Cancelled),
+            (Dispatched, Finished),
+            (Dispatched, Cancelled),
+        ];
+        for from in statuses {
+            for to in statuses {
+                assert_eq!(
+                    from.can_transition_to(to),
+                    legal.contains(&(from, to)),
+                    "{from:?} -> {to:?}"
+                );
+            }
+        }
+        // Terminal states are immutable in both directions.
+        for terminal in [Finished, Cancelled] {
+            for to in statuses {
+                assert!(!terminal.can_transition_to(to), "{terminal:?} -> {to:?}");
+            }
+        }
     }
 
     #[test]

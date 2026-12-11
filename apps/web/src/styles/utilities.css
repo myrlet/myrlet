@@ -23,6 +23,27 @@
   color: var(--text-muted);
 }
 
+/* Shared empty-pane presentation for Task detail, Atlas, and Workers. */
+.pane-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 220px;
+  height: 100%;
+  padding: 28px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.pane-empty-title {
+  color: var(--text-primary);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
 .truncate {
   overflow: hidden;
   text-overflow: ellipsis;

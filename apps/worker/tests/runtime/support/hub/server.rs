@@ -22,7 +22,7 @@ use super::deliverable::{
     artifact_chunk, artifact_delete, artifact_finalize, artifact_put, link_delete, link_put,
 };
 use super::frames::{hub_frame, welcome_frame, welcome_frame_with};
-use super::handlers::{activity, finish, progress, read_result, result, task_read};
+use super::handlers::{activity, finish, metrics, progress, read_result, result, task_read};
 use super::ws::ws_handler;
 
 /// One HTTP write the Worker posted to the stub Hub.
@@ -62,6 +62,8 @@ pub enum Report {
         slot_id: String,
         connection_id: Option<String>,
     },
+    /// One `POST /v1/worker/metrics` batch, with the sequences it carried.
+    Metrics { samples: Vec<u64> },
     /// One `GET .../result` comparison read.
     ReadResult { task_id: String },
     /// One confirmed compressed stdout archive, with the declared uncompressed facts.
@@ -100,6 +102,8 @@ pub(super) struct HubState {
     pub(super) result_gate_used: Arc<AtomicBool>,
     /// Hold a successful Progress response after its report has been observed.
     pub(super) progress_gate: Option<Arc<tokio::sync::Notify>>,
+    /// Hold a successful metrics response after its batch has been observed.
+    pub(super) metrics_gate: Option<Arc<tokio::sync::Notify>>,
     /// Gate only the first Progress request; later reports answer immediately so a fallback
     /// poll cannot silently take the hold meant for one explicit `progress sync`.
     pub(super) progress_gate_once: bool,
@@ -348,6 +352,8 @@ pub(super) struct Options {
     pub(super) result_gate: Option<(Arc<tokio::sync::Notify>, StatusCode)>,
     pub(super) progress_gate: Option<Arc<tokio::sync::Notify>>,
     pub(super) progress_gate_once: bool,
+    /// Hold the first metrics response after its batch has been observed.
+    pub(super) metrics_gate: Option<Arc<tokio::sync::Notify>>,
     pub(super) lose_first_claim_reply: bool,
     pub(super) mismatch_first_claim: bool,
     pub(super) oversize_first_claim: bool,
@@ -395,6 +401,7 @@ pub(super) async fn launch(options: Options) -> StubHub {
         result_gate: options.result_gate,
         result_gate_used: Arc::new(AtomicBool::new(false)),
         progress_gate: options.progress_gate,
+        metrics_gate: options.metrics_gate,
         progress_gate_once: options.progress_gate_once,
         progress_gate_used: Arc::new(AtomicBool::new(false)),
         lose_first_claim_reply: Arc::new(Mutex::new(options.lose_first_claim_reply)),
@@ -428,6 +435,7 @@ pub(super) async fn launch(options: Options) -> StubHub {
     let router = Router::new()
         .route("/v1/workers/connect", get(ws_handler))
         .route("/v1/workers/claim", post(claim))
+        .route("/v1/worker/metrics", post(metrics))
         .route("/v1/worker/tasks/:task_id/progress", post(progress))
         .route("/v1/worker/tasks/:task_id/finish", post(finish))
         .route("/v1/worker/tasks/:task_id/activity", post(activity))

@@ -67,10 +67,22 @@ describe("refreshIntentFor", () => {
       "worker.approved",
       "worker.updated",
       "worker.inventory_reported",
-      "worker.metrics_reported",
     ] as const) {
       expect(refreshIntentFor(kind)).toEqual(SNAPSHOT_ONLY);
     }
+  });
+
+  it("reads the Snapshot for metrics when a view renders them", () => {
+    expect(refreshIntentFor("worker.metrics_reported")).toEqual(SNAPSHOT_ONLY);
+    expect(
+      refreshIntentFor("worker.metrics_reported", { metricsVisible: true }),
+    ).toEqual(SNAPSHOT_ONLY);
+  });
+
+  it("skips a metrics-only Snapshot read when no view renders metrics", () => {
+    expect(
+      refreshIntentFor("worker.metrics_reported", { metricsVisible: false }),
+    ).toEqual(NO_REFRESH);
   });
 
   it("treats Admin credential news as no view change", () => {
@@ -102,6 +114,13 @@ describe("mergeIntent", () => {
     expect(
       mergeIntent(refreshIntentFor("task.finished"), refreshIntentFor("task.activity")),
     ).toEqual({ selected: "full", settings: false, snapshot: true });
+  });
+
+  it("keeps the Snapshot read when a skipped metrics hint coalesces with a Task hint", () => {
+    const metrics = refreshIntentFor("worker.metrics_reported", { metricsVisible: false });
+    const task = refreshIntentFor("task.finished");
+    expect(mergeIntent(metrics, task)).toEqual({ selected: "full", settings: false, snapshot: true });
+    expect(mergeIntent(task, metrics)).toEqual({ selected: "full", settings: false, snapshot: true });
   });
 
   it("never invents a read from two neutral hints", () => {
