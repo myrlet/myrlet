@@ -16,7 +16,6 @@ import { projectedCardHeight } from "./atlasProjection";
 import type { AtlasCardMetrics } from "./atlasProjection";
 import type { AtlasDensity } from "./atlasViewport";
 import type { AtlasNode, AtlasPosition } from "../workAtlasLayout";
-import type { TaskWorkContext } from "../../model/taskContext";
 
 interface AtlasCardLayerProps {
   readonly nodes: readonly AtlasNode[];
@@ -24,11 +23,12 @@ interface AtlasCardLayerProps {
   readonly selectedTaskId: string | null;
   readonly hoveredTaskId: string | null;
   readonly draggingTaskId: string | null;
-  readonly dimmedIds: ReadonlySet<string> | null;
   /** Dim-mode filter: cards outside it stay in place, muted. Null in hide mode. */
   readonly filteredOutIds: ReadonlySet<string> | null;
   readonly workerByWorkerId: ReadonlyMap<string, WorkerRecord>;
-  readonly taskContextById: ReadonlyMap<string, TaskWorkContext>;
+  /** The selected Task's one-hop related ids from the global Snapshot. */
+  readonly relationTaskIds: ReadonlySet<string>;
+  readonly focusedTaskId: string | null;
   readonly density: AtlasDensity;
   readonly cardMetrics?: AtlasCardMetrics;
   /** Hide the Space token while every card belongs to the same Space. */
@@ -43,10 +43,10 @@ export function AtlasCardLayer({
   selectedTaskId,
   hoveredTaskId,
   draggingTaskId,
-  dimmedIds,
   filteredOutIds,
   workerByWorkerId,
-  taskContextById,
+  relationTaskIds,
+  focusedTaskId,
   density,
   cardMetrics,
   showSpaceToken = true,
@@ -69,12 +69,14 @@ export function AtlasCardLayer({
                the selection-focus dimming. */
             dimmed={
               filteredOutIds === null &&
-              dimmedIds !== null &&
-              !dimmedIds.has(task.id)
+              focusedTaskId !== null &&
+              !relationTaskIds.has(task.id)
+            }
+            relatedToSelection={
+              focusedTaskId !== null && task.id !== focusedTaskId && relationTaskIds.has(task.id)
             }
             filteredOut={filteredOutIds !== null && filteredOutIds.has(task.id)}
             worker={task.claimedWorkerId ? workerByWorkerId.get(task.claimedWorkerId) : undefined}
-            taskContext={taskContextById.get(task.id) ?? null}
             showSpace={showSpaceToken}
             onHover={onHover} onSelect={onSelectTask}
           />

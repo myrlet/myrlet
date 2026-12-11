@@ -7,6 +7,10 @@ import { EXECUTOR_KIND_LABELS, formatRelativeTime, TASK_STATUS_META } from "../.
 import { shortId } from "../../model/shortId";
 import { hasResultMarkdown } from "../../model/taskResult";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
+import {
+  selectTaskPresentation,
+  workerMeetsCapabilities,
+} from "../../model/taskPresentation";
 import type { ActivityHint } from "../../state/useTaskActivity";
 import { PlanSection } from "./ExecutionPlan";
 import { InlineExecutionDetails } from "./InlineExecutionDetails";
@@ -48,9 +52,11 @@ export interface UnifiedTaskPanelProps {
 function StatusContextNote({
   task,
   online,
+  workers,
 }: {
   readonly task: TaskRecord;
   readonly online: boolean | undefined;
+  readonly workers: readonly WorkerRecord[];
 }) {
   const cancelLabels = {
     uncertain: "Result unconfirmed",
@@ -59,23 +65,23 @@ function StatusContextNote({
     unsupported: "Executor does not support cancel",
   } as const;
 
+  /* The shared model owns the queue signal, in its truthful priority: a
+     missing capability, a blocked dependency, a Slot wait, then a Worker wait.
+     A cancellation answer keeps its own wording so the process outcome is not
+     reduced to a generic terminal state. */
+  const signal = selectTaskPresentation(task, { workers }).signal;
+
   const isWarn = task.cancelState === "failed" || task.cancelState === "uncertain";
   const note =
     task.status === "cancelled"
       ? task.cancelState
         ? cancelLabels[task.cancelState]
         : "Cancellation answer not recorded"
-      : task.cancelState
-        ? cancelLabels[task.cancelState]
-        : online === false && task.claimedWorkerId && task.status === "dispatched"
-          ? "Worker offline · last observed"
-          : task.status === "draft"
-            ? "Draft · not released for execution"
-            : task.status === "queued"
-              ? "Waiting for a Worker to claim"
-              : task.status === "held"
-                ? "Waiting for prerequisites"
-                : null;
+      : task.status === "dispatched" && online === false && task.claimedWorkerId
+        ? "Worker offline · last observed"
+        : ["draft", "held", "queued"].includes(task.status)
+          ? signal.ariaText
+          : null;
 
   const heldDetail =
     task.status === "held" && task.blockedBy.length > 0
@@ -119,18 +125,6 @@ function StatusContextNote({
   );
 }
 
-function workerSatisfiesCapabilities(
-  worker: WorkerRecord,
-  required: readonly string[],
-): boolean {
-  if (!isWorkerOnline(worker) || worker.revoked || worker.approval !== "approved") {
-    return false;
-  }
-  const reported = worker.inventory?.capabilities ?? [];
-  const unknown = new Set(worker.unknownCapabilities);
-  return required.every((cap) => reported.includes(cap) && !unknown.has(cap));
-}
-
 function RoutingFacts({
   task,
   workerRecords,
@@ -166,7 +160,7 @@ function RoutingFacts({
     task.status === "queued" &&
     required.length > 0 &&
     workerRecords.length > 0 &&
-    !workerRecords.some((item) => workerSatisfiesCapabilities(item, required));
+    !workerRecords.some((item) => workerMeetsCapabilities(item, required));
 
   return (
     <section className="detail-section task-routing-facts" aria-label="Routing requirements">
@@ -336,6 +330,7 @@ export function UnifiedTaskPanel({
       steps={task.progress}
       summary={progressSummary}
       live={running && hubConnected && online !== false}
+      signalText={selectTaskPresentation(task, { workers: workerRecords }).signal.text}
     />
   );
   const isTerminal = task.status === "finished" || task.status === "cancelled";
@@ -486,7 +481,7 @@ export function UnifiedTaskPanel({
           aria-labelledby={overviewTabId}
           className="task-detail-tabpanel task-detail-overview-panel"
         >
-          <StatusContextNote task={task} online={online} />
+          <StatusContextNote task={task} online={online} workers={workerRecords} />
           <RoutingFacts task={task} workerRecords={workerRecords} onOpenWorker={onOpenWorker} />
 
           {deliverablesFirst ? deliverablesSection : planSection}

@@ -15,7 +15,6 @@ import type { AtlasCardMetrics } from "./atlasProjection";
 import type { AtlasDensity, AtlasLod } from "./atlasViewport";
 import type { AtlasEdge, AtlasLayout, AtlasPosition, AtlasSubgraph, AtlasView } from "../workAtlasLayout";
 import type { WorkerRecord } from "../../api/types";
-import type { TaskWorkContext } from "../../model/taskContext";
 
 /** What the camera currently shows. */
 interface AtlasFrame {
@@ -31,13 +30,15 @@ interface AtlasModelView {
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly edges: readonly AtlasEdge[];
   readonly workerById: ReadonlyMap<string, WorkerRecord>;
-  readonly taskContextById: ReadonlyMap<string, TaskWorkContext>;
   readonly density: AtlasDensity;
   readonly cardMetrics?: AtlasCardMetrics;
   /** Cards that match no active filter, muted in place (`dim` mode). */
   readonly filteredOutIds: ReadonlySet<string> | null;
   /** Hide the Space token while every card belongs to the same Space. */
   readonly showSpaceToken?: boolean;
+  /** The selected Task's one-hop related ids; unrelated cards dim to 55%. */
+  readonly relationTaskIds: ReadonlySet<string>;
+  readonly selectedTaskId: string | null;
 }
 
 /** Hover, selection, and the highlighted relationship path. */
@@ -80,7 +81,7 @@ export function AtlasCanvas({
   children,
 }: AtlasCanvasProps) {
   const { view, panning, animating = false, lod = "standard" } = frame;
-  const { layout, positions, edges, workerById, taskContextById, density, cardMetrics, filteredOutIds, showSpaceToken = true } = model;
+  const { layout, positions, edges, workerById, density, cardMetrics, filteredOutIds, showSpaceToken = true, relationTaskIds, selectedTaskId } = model;
   return (
     <section
       ref={stageRef} className="atlas-stage" aria-label="Dependency graph canvas" data-panning={panning} data-lod={lod}
@@ -115,10 +116,10 @@ export function AtlasCanvas({
             selectedTaskId={focus.selectedTaskId}
             hoveredTaskId={focus.hoveredTaskId}
             draggingTaskId={interaction.draggingTaskId}
-            dimmedIds={focus.subgraph?.nodeIds ?? null}
             filteredOutIds={filteredOutIds}
             workerByWorkerId={workerById}
-            taskContextById={taskContextById}
+            relationTaskIds={relationTaskIds}
+            focusedTaskId={selectedTaskId}
             density={density}
             cardMetrics={cardMetrics}
             showSpaceToken={showSpaceToken}

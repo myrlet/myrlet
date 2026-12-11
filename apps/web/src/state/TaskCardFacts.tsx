@@ -1,19 +1,20 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { HubClient } from "../api/client";
-import type { SnapshotTaskSummary, TaskRecord } from "../api/types";
+import type { SnapshotTaskSummary, TaskRecord, WorkerRecord } from "../api/types";
 
 /** Only fields omitted from the board snapshot that are needed on a card. */
 export type TaskCardFacts = Pick<TaskRecord, "updatedAtMs" | "progress"> & Pick<TaskRecord["task"], "routing">;
-const Facts = createContext<ReadonlyMap<string, TaskCardFacts>>(new Map());
+const Facts = createContext<{ workers: readonly WorkerRecord[]; workerById: ReadonlyMap<string, WorkerRecord>; factsById: ReadonlyMap<string, TaskCardFacts> }>({ workers: [], workerById: new Map(), factsById: new Map() });
 export const useTaskCardFacts = () => useContext(Facts);
 
 function factsFor(record: TaskRecord): TaskCardFacts {
   return { updatedAtMs: record.updatedAtMs, routing: record.task.routing, progress: record.progress };
 }
 
-export function TaskCardFactsProvider({ tasks, selected, client, children }: {
+export function TaskCardFactsProvider({ tasks, selected, client, workers, children }: {
   readonly tasks: readonly SnapshotTaskSummary[];
+  readonly workers: readonly WorkerRecord[];
   readonly selected: TaskRecord | null;
   readonly client: HubClient | null;
   readonly children: ReactNode;
@@ -59,5 +60,7 @@ export function TaskCardFactsProvider({ tasks, selected, client, children }: {
     if (!selected) return loaded;
     return new Map(loaded).set(selected.id, factsFor(selected));
   }, [loaded, selected]);
-  return <Facts.Provider value={value}>{children}</Facts.Provider>;
+  const workerById = useMemo(() => new Map(workers.map(worker => [worker.workerId, worker])), [workers]);
+  const context = useMemo(() => ({ workers, workerById, factsById: value }), [workers, workerById, value]);
+  return <Facts.Provider value={context}>{children}</Facts.Provider>;
 }

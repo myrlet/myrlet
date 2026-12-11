@@ -38,7 +38,7 @@ import { useAtlasViewport } from "./atlas/useAtlasViewport";
 import { useRelationFocus } from "./atlas/useRelationFocus";
 import { useSpatialModel } from "./atlas/useSpatialModel";
 import { toggleIn } from "../model/taskFilters";
-import type { TaskWorkContext } from "../model/taskContext";
+import { buildTaskRelationIndex, relatedTaskIds } from "../model/taskPresentation";
 
 export interface TaskGraphControls {
   getCamera: () => AtlasView;
@@ -77,7 +77,10 @@ export interface TaskGraphViewProps {
   readonly allTasks: readonly SnapshotTaskSummary[];
   /** Whether a status/query narrowing is active at all. */
   readonly filterActive: boolean;
+  /** Workers for claimed-Task presence; a missing record is "unknown". */
   readonly workers: readonly WorkerRecord[];
+  /** Every loaded Task, so card highlighting and arrows follow global relations. */
+  readonly relationTasks?: readonly SnapshotTaskSummary[];
   readonly selectedTaskId: string | null;
   readonly inspectorOpen: boolean;
   readonly activeStatusLabel: string | null;
@@ -104,7 +107,6 @@ export interface TaskGraphViewProps {
   readonly onIsolationChange?: (isolated: boolean) => void;
   readonly controlsRef: MutableRefObject<TaskGraphControls | null>;
   readonly storageKey?: string;
-  readonly taskContextById?: ReadonlyMap<string, TaskWorkContext>;
   /** Standalone history count tucked below the canvas (for quiet-canvas empty state). */
   readonly standaloneHistoryCount?: number;
   readonly onOpenHistory?: () => void;
@@ -116,6 +118,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     allTasks,
     filterActive,
     workers,
+    relationTasks,
     selectedTaskId,
     inspectorOpen,
     activeStatusLabel,
@@ -136,7 +139,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     onBoardMetaChange,
     onIsolationChange,
     controlsRef,
-    taskContextById = new Map(),
     standaloneHistoryCount = 0,
     onOpenHistory,
   } = props;
@@ -221,6 +223,13 @@ export function TaskGraphView(props: TaskGraphViewProps) {
       : 0;
 
   const { hoveredTaskId, setHoveredTaskId, subgraph } = useAtlasFocus(edges, selectedTaskId);
+  /* Selection focus is the one-hop upstream/downstream relation from the whole
+     loaded Snapshot, not only the laid-out edges: a sibling root or a filtered
+     Task still stays related and readable. */
+  const relatedIds = useMemo(() => {
+    const graphTasks = relationTasks ?? allTasks;
+    return relatedTaskIds(buildTaskRelationIndex(graphTasks), selectedTaskId);
+  }, [allTasks, relationTasks, selectedTaskId]);
   /* Isolation is the same lineage computation as hover, held for a selection. */
   const isolateSubgraph = useAtlasFocus(edges, isolated ? selectedTaskId : null).subgraph;
   const activeSubgraph = isolateSubgraph ?? subgraph;
@@ -526,10 +535,11 @@ export function TaskGraphView(props: TaskGraphViewProps) {
           positions,
           edges,
           workerById,
-          taskContextById,
           density,
           filteredOutIds,
           showSpaceToken,
+          relationTaskIds: relatedIds,
+          selectedTaskId,
         }}
         focus={{
           selectedTaskId,

@@ -377,7 +377,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const occupiedSlotCount = onlineWorkers.reduce((sum, worker) => sum + worker.activeTasks, 0);
 
   return (
-    <TaskCardFactsProvider tasks={scopedTasks} selected={hub.selectedTask} client={hub.connection === "connected" ? hub.clientRef.current : null}>
+    <TaskCardFactsProvider workers={workers} tasks={scopedTasks} selected={hub.selectedTask} client={hub.connection === "connected" ? hub.clientRef.current : null}>
     <ActivityUiCacheProvider>
       <div
         className="workspace-root"
@@ -494,6 +494,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         listTriggerRef={listTriggerRef}
         onToggleInspector={toggleInspector}
         onFit={fitBoard}
+        relationTasks={tasks}
       >
         {reportView === null && <InspectorSlot
           fromHistory={hub.selectedTaskId !== null && navigation.historyTaskId === hub.selectedTaskId}

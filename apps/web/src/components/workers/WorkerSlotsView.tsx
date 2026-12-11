@@ -4,31 +4,38 @@
  * Staging (`Held / Queued`) is a left rail while it has work and a single top
  * strip when it is empty. Each Worker lane carries a compact identity header
  * (dot, name, Host ID, Backend and Model pills), a running/free capacity read,
- * one small segment per Slot, and only `Dispatched` Task cards. A Worker with
- * no dispatched Task shows one quiet idle line instead of empty Slot cards.
+ * one small segment per Slot, and only `Dispatched` Task cards.
  *
- * Strictly non-draggable (no grab handles or drag-to-assign affordances) to
- * preserve read-only truthfulness.
+ * Slot cards render the same shared Task card content as Topology, but the
+ * lane owns the button wrapper: strictly non-draggable, no grab handles, no
+ * drag-to-assign affordance. Every fact and relation comes from the shared
+ * presentation model and the global Snapshot relation index.
  */
 
 import { useMemo } from "react";
 import { Plus } from "lucide-react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
+import { EXECUTOR_KIND_LABELS } from "../../format";
 import {
-  EXECUTOR_KIND_LABELS,
-  formatDuration,
-  formatProgressCounts,
-  formatRelativeTime,
-} from "../../format";
-import { shortId } from "../../model/shortId";
-import { taskDisplayTitle } from "../../model/taskDisplay";
+  buildTaskRelationIndex,
+  compareSlotOrder,
+  relatedTaskIds,
+  selectTaskPresentation,
+} from "../../model/taskPresentation";
+import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
-import { TaskCardStatus } from "../StatusBadge";
+import {
+  TaskCardContent,
+  slotLabel,
+  taskCardAriaParts,
+} from "../TaskCardContent";
 
 export interface WorkerSlotsViewProps {
   readonly tasks: readonly SnapshotTaskSummary[];
   readonly workers: readonly WorkerRecord[];
+  /** The full loaded Task set, so selection focus follows global relations. */
+  readonly relationTasks?: readonly SnapshotTaskSummary[];
   readonly selectedTaskId: string | null;
   readonly selectedWorkerId: string | null;
   readonly onSelectTask: (taskId: string) => void;
@@ -36,46 +43,25 @@ export interface WorkerSlotsViewProps {
   readonly onPairWorker?: () => void;
 }
 
-const slotOrder = new Intl.Collator("en", { numeric: true });
-
-function compareSlots(a: SnapshotTaskSummary, b: SnapshotTaskSummary): number {
-  if ((a.slotId === null) !== (b.slotId === null)) return a.slotId === null ? 1 : -1;
-  return slotOrder.compare(a.slotId ?? "", b.slotId ?? "") || a.id.localeCompare(b.id);
-}
-
-function relatedTaskIdsFor(
+function relatedSelection(
   selectedTaskId: string | null,
   tasks: readonly SnapshotTaskSummary[],
 ): ReadonlySet<string> {
-  if (selectedTaskId === null) return new Set();
-  const byId = new Map(tasks.map((task) => [task.id, task]));
-  const selected = byId.get(selectedTaskId);
-  if (!selected) return new Set();
-  const related = new Set<string>([selectedTaskId]);
-  if (selected.parentTaskId) related.add(selected.parentTaskId);
-  if (selected.sourceTaskId) related.add(selected.sourceTaskId);
-  for (const dep of selected.dependencies) related.add(dep);
-  for (const task of tasks) {
-    if (
-      task.parentTaskId === selectedTaskId ||
-      task.sourceTaskId === selectedTaskId ||
-      task.dependencies.includes(selectedTaskId)
-    ) {
-      related.add(task.id);
-    }
-  }
-  return related;
+  return relatedTaskIds(buildTaskRelationIndex(tasks), selectedTaskId);
 }
 
 export function WorkerSlotsView({
   tasks,
   workers,
+  relationTasks,
   selectedTaskId,
   selectedWorkerId,
   onSelectTask,
   onSelectWorker,
   onPairWorker,
 }: WorkerSlotsViewProps) {
+  const graphTasks = relationTasks ?? tasks;
+
   const stagingTasks = useMemo(
     () =>
       tasks
@@ -93,7 +79,7 @@ export function WorkerSlotsView({
       grouped.set(task.claimedWorkerId, list);
     }
     /* Numeric Slot order is a Worker fact, not the Snapshot's wire order. */
-    for (const slots of grouped.values()) slots.sort(compareSlots);
+    for (const slots of grouped.values()) slots.sort(compareSlotOrder);
     return grouped;
   }, [tasks]);
 
@@ -109,8 +95,14 @@ export function WorkerSlotsView({
   );
 
   const relatedIds = useMemo(
-    () => relatedTaskIdsFor(selectedTaskId, tasks),
-    [selectedTaskId, tasks],
+    () => relatedSelection(selectedTaskId, graphTasks),
+    [selectedTaskId, graphTasks],
+  );
+
+  const { factsById } = useTaskCardFacts();
+  const presentationContext = useMemo(
+    () => ({ workers, factsById, workerById: new Map(workers.map((worker) => [worker.workerId, worker] as const)) }),
+    [workers, factsById],
   );
 
   const stagingEmpty = stagingTasks.length === 0;
@@ -134,17 +126,9 @@ export function WorkerSlotsView({
         {stagingEmpty ? null : (
           <div className="worker-slots-staging-list">
             {stagingTasks.map((task) => {
-              const isHeld = task.status === "held";
               const isSelected = selectedTaskId === task.id;
               const isRelated = relatedIds.has(task.id);
-              const reason = isHeld
-                ? task.blockedBy.length > 0
-                  ? `Blocked by ${task.blockedBy
-                      .slice(0, 2)
-                      .map((dep) => shortId(dep.taskId))
-                      .join(", ")}${task.blockedBy.length > 2 ? ` +${task.blockedBy.length - 2}` : ""}`
-                  : "Waiting on prerequisites"
-                : "Waiting for available slot";
+              const presentation = selectTaskPresentation(task, presentationContext);
 
               return (
                 <button
@@ -156,21 +140,10 @@ export function WorkerSlotsView({
                   data-selected={isSelected || undefined}
                   data-related={selectedTaskId !== null && isRelated && !isSelected ? "true" : undefined}
                   data-dimmed={selectedTaskId !== null && !isRelated ? "true" : undefined}
+                  aria-label={taskCardAriaParts(presentation).join(" — ")}
                   onClick={() => onSelectTask(task.id)}
                 >
-                  <div className="slot-task-head">
-                    <TaskCardStatus status={task.status} />
-                    <span className="slot-task-chip" data-status={task.status}>
-                      <span>{isHeld ? "Held" : "Queued"}</span>
-                    </span>
-                    <span className="slot-task-space">{task.spaceId}</span>
-                  </div>
-                  <div className="slot-task-title">{taskDisplayTitle(task)}</div>
-                  <div className="slot-task-footer">
-                    <div className="slot-task-banner" data-status={task.status}>
-                      {reason}
-                    </div>
-                  </div>
+                  <TaskCardContent presentation={presentation} showSpace={false} animated={false} />
                 </button>
               );
             })}
@@ -284,15 +257,8 @@ export function WorkerSlotsView({
                       {liveTasks.map((task) => {
                         const isSelected = selectedTaskId === task.id;
                         const isRelated = relatedIds.has(task.id);
-                        const summary = task.progressSummary;
-                        const pct =
-                          summary && summary.totalSteps > 0
-                            ? Math.round((summary.resolvedSteps / summary.totalSteps) * 100)
-                            : null;
-                        const elapsed =
-                          Number.isFinite(task.createdAtMs)
-                            ? formatDuration(task.createdAtMs, Date.now())
-                            : null;
+                        const presentation = selectTaskPresentation(task, presentationContext);
+                        const slot = slotLabel(task.slotId);
 
                         return (
                           <button
@@ -308,44 +274,16 @@ export function WorkerSlotsView({
                             data-dimmed={
                               selectedTaskId !== null && !isRelated ? "true" : undefined
                             }
+                            aria-label={taskCardAriaParts(presentation, {
+                              slotLabel: slot === null ? null : slot,
+                            }).join(" — ")}
                             onClick={() => onSelectTask(task.id)}
                           >
-                            <div className="slot-task-head">
-                              <TaskCardStatus status="dispatched" />
-                              <span className="slot-task-chip" data-status="dispatched">
-                                <span>{task.slotId ? `Slot ${task.slotId.replace(/^slot-/, "")} · ` : ""}Dispatched</span>
-                              </span>
-                              <span className="slot-task-space">{task.spaceId}</span>
-                            </div>
-                            <div className="slot-task-title">{taskDisplayTitle(task)}</div>
-                            <div className="slot-task-footer">
-                              <div className="slot-task-meta tabular">
-                                {task.executorKind ? (
-                                  <span className="atlas-meta-token">
-                                    {EXECUTOR_KIND_LABELS[task.executorKind]}
-                                  </span>
-                                ) : null}
-                                {summary && summary.totalSteps > 0 ? (
-                                  <span className="atlas-meta-token">
-                                    {formatProgressCounts(summary)} steps
-                                  </span>
-                                ) : null}
-                                {elapsed ? (
-                                  <span className="atlas-meta-token">{elapsed}</span>
-                                ) : null}
-                                <span className="atlas-meta-token">
-                                  {formatRelativeTime(task.updatedAtMs)}
-                                </span>
-                              </div>
-                              {pct !== null ? (
-                                <div className="slot-task-progress" aria-hidden="true">
-                                  <span
-                                    className="slot-task-progress-fill"
-                                    style={{ width: `${pct}%` }}
-                                  />
-                                </div>
-                              ) : null}
-                            </div>
+                            <TaskCardContent
+                              presentation={presentation}
+                              showSpace={false}
+                              animated={presentation.worker.online !== false}
+                            />
                           </button>
                         );
                       })}

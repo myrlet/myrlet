@@ -9,6 +9,7 @@ import type { useWorkspaceNavigation } from "../../state/useWorkspaceNavigation"
 import type { WorkspaceHub } from "../../state/workspaceHub";
 import type { WorkspaceMode, WorkspaceProjection } from "../../model/workspaceMode";
 import type { TaskStatus } from "../../api/types";
+import type { SnapshotTaskSummary } from "../../api/types";
 import { TASK_STATUS_META } from "../../format";
 import { ALL_TASKS } from "../../model/taskSpaces";
 import { partitionTopologyTasks } from "../../model/topologyPartition";
@@ -43,6 +44,7 @@ export function WorkspaceViewStack({
   listTriggerRef,
   onToggleInspector,
   onFit,
+  relationTasks,
   children,
 }: {
   readonly hub: WorkspaceHub;
@@ -68,6 +70,8 @@ export function WorkspaceViewStack({
   readonly listTriggerRef?: RefObject<HTMLButtonElement | null>;
   readonly onToggleInspector: () => void;
   readonly onFit: () => void;
+  /** Every loaded Task, so selection focus can follow global relations. */
+  readonly relationTasks?: readonly SnapshotTaskSummary[];
   /** Right Split Workbench (InspectorSlot), rendered as a non-blocking sibling. */
   readonly children?: ReactNode;
 }) {
@@ -87,7 +91,6 @@ export function WorkspaceViewStack({
     statuses,
     toggleExpand,
     toggleExpandAll,
-    taskContextById,
   } = model;
   const tasksStatuses = Array.from(statuses) as TaskStatus[];
   const activeStatusLabel =
@@ -168,6 +171,7 @@ export function WorkspaceViewStack({
                   <TaskGraphView
                     tasks={filteredPartition.canvasTasks}
                     allTasks={allPartition.canvasTasks}
+                    relationTasks={relationTasks}
                     filterActive={statuses.size > 0 || perspective === "active"}
                     workers={workers}
                     selectedTaskId={hub.selectedTaskId && canvasTaskIds.has(hub.selectedTaskId) ? hub.selectedTaskId : null}
@@ -197,7 +201,6 @@ export function WorkspaceViewStack({
                     onFlightHandled={() => nav.setFlyToTaskId(null)}
                     onIsolationChange={setCanvasIsolated}
                     controlsRef={atlasRef}
-                    taskContextById={taskContextById}
                     standaloneHistoryCount={standaloneHistoryCount}
                     onOpenHistory={() => setHistoryOpen(true)}
                   />
@@ -217,6 +220,7 @@ export function WorkspaceViewStack({
               <WorkerSlotsView
                 tasks={perspectiveTasks}
                 workers={workers}
+                relationTasks={relationTasks}
                 selectedTaskId={hub.selectedTaskId}
                 selectedWorkerId={selectedWorkerId}
                 onSelectTask={(taskId) => nav.selectWorkerTask(taskId)}

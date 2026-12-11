@@ -173,13 +173,16 @@ export function PlanSection({
   status,
   summary,
   live = true,
+  signalText,
 }: {
   readonly steps: readonly ProgressStep[] | null;
   readonly status: TaskStatus;
   readonly summary?: ProgressSummary | null;
   readonly live?: boolean;
+  /** The shared queue signal, so the panel never restates a generic wait. */
+  readonly signalText?: string;
 }) {
-  const waiting = status === "queued" ? "Waiting for a Worker to claim" : status === "held" ? "Waiting for prerequisites" : null;
+  const waiting = status === "queued" || status === "held" ? signalText ?? null : null;
   if (!reportedSteps?.length) {
     const aggregate = reportedSteps === null && summary && summary.totalSteps > 0 ? summary : null;
     if (aggregate) {

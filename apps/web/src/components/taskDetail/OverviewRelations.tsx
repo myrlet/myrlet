@@ -21,6 +21,8 @@ import type {
 } from "../../api/types";
 import { shortId } from "../../model/shortId";
 import { taskDisplayTitle } from "../../model/taskDisplay";
+import { buildTaskRelationIndex } from "../../model/taskPresentation";
+import type { TaskRelationIndex } from "../../model/taskPresentation";
 import { TaskStatusBadge } from "../StatusBadge";
 
 /* --------------------------------------------------------------------- */
@@ -34,71 +36,19 @@ interface RelationRow {
 }
 
 /**
- * Index the bounded tree read and the loaded Snapshot summaries both ways: a
- * parent's children and a Task's dependents. The tree is root-scoped, so a
- * sibling root that depends on this Task only appears through the Snapshot;
- * the Snapshot page is itself bounded. Rows the reads did not return still list
- * their real ID so they can be opened through the same callback.
+ * Index the bidirectional relation facts once, from the shared model. The tree
+ * is root-scoped, so a sibling root that depends on this Task only appears
+ * through the Snapshot; the Snapshot page is itself bounded. Rows the reads did
+ * not return still list their real ID so they can be opened through the same
+ * callback.
  */
 function relationIndex(
   tree: TaskTreeResponse | null,
   snapshotTasks: readonly SnapshotTaskSummary[],
-): {
-  byId: ReadonlyMap<string, RelationRow>;
-  childrenByParent: ReadonlyMap<string, RelationRow[]>;
-  dependedOnBy: ReadonlyMap<string, RelationRow[]>;
-} {
-  const byId = new Map<string, RelationRow>();
-  const childrenByParent = new Map<string, RelationRow[]>();
-  const dependedOnBy = new Map<string, RelationRow[]>();
-  const addRow = (row: RelationRow): RelationRow => {
-    const existing = byId.get(row.id);
-    if (existing !== undefined) {
-      return existing;
-    }
-    byId.set(row.id, row);
-    return row;
-  };
-  const addChild = (parentId: string, row: RelationRow): void => {
-    const siblings = childrenByParent.get(parentId) ?? [];
-    siblings.push(row);
-    childrenByParent.set(parentId, siblings);
-  };
-  const addDependent = (dependencyId: string, row: RelationRow): void => {
-    const dependents = dependedOnBy.get(dependencyId) ?? [];
-    dependents.push(row);
-    dependedOnBy.set(dependencyId, dependents);
-  };
-
-  for (const entry of snapshotTasks) {
-    const row = addRow({ id: entry.id, title: entry.title, status: entry.status });
-    if (entry.parentTaskId !== null) {
-      addChild(entry.parentTaskId, row);
-    }
-    for (const dependencyId of entry.dependencies) {
-      addDependent(dependencyId, row);
-    }
-  }
-  if (tree === null) {
-    return { byId, childrenByParent, dependedOnBy };
-  }
-  for (const entry of tree.related) {
-    addRow({ id: entry.id, title: entry.title, status: entry.status });
-  }
-  for (const entry of tree.tasks) {
-    const row = addRow({
-      id: entry.id,
-      title: entry.task.title,
-      status: entry.status,
-    });
-    if (entry.task.parentTaskId !== null) {
-      addChild(entry.task.parentTaskId, row);
-    }
-    for (const dependencyId of entry.task.dependencies) {
-      addDependent(dependencyId, row);
-    }
-  }
-  return { byId, childrenByParent, dependedOnBy };
+): Pick<TaskRelationIndex, "byId" | "childrenByParent" | "dependedOnBy"> {
+  const tasks = new Map<string, TaskRecord | SnapshotTaskSummary>((tree?.tasks ?? []).map(record => [record.id, record]));
+  for (const summary of snapshotTasks) tasks.set(summary.id, summary);
+  return buildTaskRelationIndex([...tasks.values()], tree?.related);
 }
 
 function RelationGroup({
