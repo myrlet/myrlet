@@ -280,17 +280,6 @@
 }
 .task-details-back:hover { background: var(--bg-hover); color: var(--text-primary); }
 
-@media (min-width: 1100px) {
-  .inspector-slot:not(.inspector-slot-workbench):has(.unified-task-panel) {
-    bottom: auto;
-    height: fit-content;
-    max-height: calc(100% - var(--status-bar-height) - 8px);
-  }
-  .inspector-slot:not(.inspector-slot-workbench) > .detail-pane:has(.unified-task-panel) {
-    height: auto;
-    max-height: inherit;
-  }
-}
 @media (max-width: 760px) {
   .detail-body:has(.unified-task-panel) { padding-inline: 14px; }
   .task-runtime-outcome { margin-inline-start: 0; }
