@@ -7,7 +7,7 @@ use crate::error::ClientError;
 use crate::sse::{decode_hub_event, SseParser};
 
 /// Bounded capacity of the decode-to-consumer SSE channel.
-pub const EVENT_CHANNEL_CAPACITY: usize = 256;
+const EVENT_CHANNEL_CAPACITY: usize = 256;
 
 /// Bounded receiver of decoded Hub events from one open SSE stream.
 pub struct EventStream {

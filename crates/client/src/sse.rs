@@ -5,11 +5,11 @@ use protocol::HubEventEnvelope;
 use crate::error::ClientError;
 
 /// Hard cap on buffered unterminated SSE bytes and on one frame's `data` payload.
-pub const MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
 
 /// One complete SSE event as received on the wire.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SseFrame {
+pub(crate) struct SseFrame {
     pub id: Option<String>,
     pub event: Option<String>,
     pub data: String,
@@ -17,7 +17,7 @@ pub struct SseFrame {
 
 /// Incremental parser that holds partial lines until the next chunk arrives.
 #[derive(Debug, Default)]
-pub struct SseParser {
+pub(crate) struct SseParser {
     pending: Vec<u8>,
     last_id: Option<String>,
     event: Option<String>,
@@ -109,7 +109,7 @@ impl SseParser {
 }
 
 /// Decode a frame's `data` payload directly into a canonical Hub event, if it carries one.
-pub fn decode_hub_event(frame: &SseFrame) -> Result<Option<HubEventEnvelope>, ClientError> {
+pub(crate) fn decode_hub_event(frame: &SseFrame) -> Result<Option<HubEventEnvelope>, ClientError> {
     if frame.data.trim().is_empty() {
         return Ok(None);
     }
