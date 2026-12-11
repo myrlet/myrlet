@@ -183,13 +183,15 @@ myrlet --json append '<task-id>' --message 'Stop editing integration tests and f
 
 There is no pause or resume: a live execution either continues or is cancelled. Use `append` when the overall direction is sound and you only want to add a constraint or trim scope. When a long-running Task has taken the wrong direction or you need time to rethink, `cancel` it immediately to free the Slot, inspect the already-captured findings with `show` and `activity`, and submit a clean follow-up Task with `--source-task-id`. A new Harness-backed Task always starts a fresh Session; append never restores another Task's Session. Vocabulary and rules are owned by [Worker protocol — Live Harness Control](../architecture/worker-protocol.md#live-harness-control) and [Harness integration — Interactive execution](../architecture/harness-integration.md#interactive-execution).
 
+> **Planned, not available in current binaries:** [manual completion (#284)](https://github.com/myrlet/myrlet/issues/284) will retain a Task's original Harness and Slot after settlement, accept further Append messages in the same native Session, and drain accepted work on explicit graceful Close before normal Finish. Cancel and the whole-execution timeout remain available. No Task creation UI is planned. See the [completion policy contract](../architecture/task-model.md#execution-completion-policy).
+
 ## Read Progress, Result, and Activity
 
 **Goal:** see what the Task has done and what it produced without guessing.
 
 The Harness may write two optional files in its Task directory:
 
-- `progress.json` — one complete plan of execution steps, with status, estimate, and actual times.
+- `progress.json` — one complete Task-level plan of execution steps, with status, estimate, and actual times. Additional work can append steps without dividing the plan into turns.
 - `result.md` — the latest Markdown report.
 
 The Worker validates and reconciles both to the Hub. The Hub keeps the latest Progress and Result per Task, and Activity as one row per `(taskId, seq)`. Progress never changes Task status, and neither Progress nor Activity is a success/failure verdict. The full models are owned by [Harness integration — Progress and Result files](../architecture/harness-integration.md#progress-and-result-files) and [Activity capture](../architecture/harness-integration.md#activity-capture). Harness-facing reporting mechanics are covered in [Worker Harness Execution — Report Progress](worker-harness-execution.md#report-progress).

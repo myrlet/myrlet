@@ -152,7 +152,7 @@ myrlet result '<task-id>' --check                   # advisory feedback; never b
 myrlet result '<task-id>' --status                  # compare local and Hub copies; never writes
 myrlet attach '<task-id>' ./dist/report.pdf         # register one Artifact
 myrlet link '<task-id>' https://example.com/report  # register one external Link
-myrlet done '<task-id>'                             # signals work finished
+myrlet done '<task-id>'                             # requests Result reconciliation
 ```
 
 The reply separates local receipt from Hub confirmation; a local receipt alone does not confirm
@@ -161,6 +161,8 @@ still triggers the final sync and Finish. Because follow-up Tasks start fresh Se
 concrete file paths, commit/branch coordinates, and conclusions in `result.md` and register
 generated outputs with `attach`. A missing Progress report is only an observation: never
 fabricate one, and never infer failure from its absence.
+
+For additional instructions within the same execution, keep one cumulative Task Progress: read existing steps, preserve stable indices and completed timestamps, revise unfinished steps as needed, and append steps only for additional work. Never reset or split Progress by message or turn; it is not a lifecycle input.
 
 ## Interpret status and retry honestly
 

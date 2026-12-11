@@ -60,6 +60,8 @@ myrlet --json show '<task-id>'
 
 ### 7. 在 Hub 之外评估
 
+规划中的手动结束策略（[#284](https://github.com/myrlet/myrlet/issues/284)）将让 Task 在当前轮次结束后保留原 Harness 和 Slot，通过 Append 继续工作，验收后显式 Graceful Close。当前版本尚未提供，参见[Task 结束策略](../../architecture/task-model.md#execution-completion-policy)。
+
 读取最新的 Harness 编写的 Progress、任务的唯一 Deliverable（任务详情中的 `deliverable`：Summary、Result Markdown、Artifact 元数据和 Link）、Activity 时间线与运行记录（`myrlet --json activity <task-id>`），以及 `finished` 状态。Summary 绝不替代 Result，Activity 也不是判定。Hub 从不评判成功或失败。模型由 [Harness 集成](../../architecture/harness-integration.md)和 [Deliverable](../../architecture/deliverables.md)定义。
 
 ### 8. 跟进或重试

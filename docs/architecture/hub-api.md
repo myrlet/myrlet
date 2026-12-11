@@ -80,7 +80,7 @@ Task list and global snapshot entries expose only `progressSummary`, derived fro
 
 `totalSteps` counts every step. `resolvedSteps` counts both `done` and `skipped`. `percentage` is the integer floor of `100 × resolvedSteps / totalSteps`. For example, one done step and one skipped step out of two yield 100%. Full detail preserves the two distinct statuses for display. Before the first report, `progressSummary` is `null`. For an accepted empty plan both counts are zero and `percentage` is `null`. Progress carries no whole-Task estimate; consumers never predict remaining time, subtract elapsed time, or derive a whole-Task estimate from step counts, `estimateMin`, prior durations, or step timestamps.
 
-The full Task record adds the run record (`executorKind`, `model`, `sessionId`, `startedAtMs`, `endedAtMs`, `endOutcome`, `usage`), `activityCount`, the one `deliverable` object, and the lifecycle stamps `terminalAtMs` and `archivedAtMs` (see [Task model — Archival](task-model.md#archival)). `endOutcome` is `completed`, `failed`, or `interrupted` when the Worker observed a conclusive final native turn ending, and absent otherwise (unknown); it is not a Task success verdict. It never carries Activity item bodies; read those through `GET /v1/tasks/{id}/activity`. The Deliverable shape is owned by [Deliverables](deliverables.md); Activity and run-record semantics are owned by [Harness integration — Run record and execution outcome](harness-integration.md#run-record-and-execution-outcome).
+The full Task record adds the run record (`executorKind`, `model`, `sessionId`, `startedAtMs`, `endedAtMs`, `endOutcome`, `usage`), `activityCount`, the one `deliverable` object, and the lifecycle stamps `terminalAtMs` and `archivedAtMs` (see [Task model — Archival](task-model.md#archival)). `endOutcome` is `completed`, `failed`, or `interrupted` when the Worker observed a conclusive final native turn ending, and absent otherwise (unknown); it is not a Task success verdict. It never carries Activity item bodies; read those through `GET /v1/tasks/{id}/activity`. A full dispatched manual Task read may also carry optional ephemeral `executionState` (`running`, `idle`, `closing`); absent means unknown or not applicable. See [Live execution observation](worker-protocol.md#live-execution-observation). The Deliverable shape is owned by [Deliverables](deliverables.md); Activity and run-record semantics are owned by [Harness integration — Run record and execution outcome](harness-integration.md#run-record-and-execution-outcome).
 
 `GET /v1/tasks/{id}/tree` uses the same `related` / `relatedTruncated` page for a Worker anchor. Owner/Admin reads leave `related` empty because their global reads already expose every Task.
 
@@ -101,7 +101,7 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 
 - A `draft` is never claimable (`claimable: false`) regardless of Worker availability, dependencies, or elapsed time; its diagnostics describe capability fit but cannot release it.
 
-- `onlineEligibleWorkerCount`: online, approved, unrevoked Workers that satisfy the configured eligibility predicate — configured `slots > 0` and every `requiredCapabilities` entry reported. This is configured Slot capacity, not live free capacity: which Slots are busy is Worker-local, and the Hub never reserves one. It means a single Worker that could run the Task when a Slot is available, not one with a currently idle Slot.
+- `onlineEligibleWorkerCount`: online, approved, unrevoked Workers that satisfy the configured eligibility predicate — configured `slots > 0`, every `requiredCapabilities` entry reported, and at least one configured Executor kind compatible with the completion policy. This is configured Slot capacity, not live free capacity: which Slots are busy is Worker-local, and the Hub never reserves one. It means a single Worker that could run the Task when a Slot is available, not one with a currently idle Slot.
 - `missingCapabilities`: `requiredCapabilities` names that no **online** Worker (approved, unrevoked — not only fully eligible ones) reports. Capability coverage is judged across all online Workers, so two Workers that each cover one required capability report no missing name even when no single Worker covers both.
 - `workerWithPreferredRoleOnline` / `workerWithPreferredExecutorKindOnline`: whether any online Worker matches the Task's soft `preferredRole` / `preferredExecutorKind` (`null` when the Task sets no such preference).
 - `queuedForMs`: elapsed time since the Task was created (`now - createdAtMs`); `null` unless it is `queued`. The Hub stores no separate queue-entry timestamp, so any time the Task spent `held` before it became `queued` is included.
@@ -179,7 +179,7 @@ Local Root has no HTTP route. `myrlet --local ...` connects to `$MYRLET_HOME/hub
 | `POST /v1/tasks/{id}` | Pending edit of any mutable `TaskDefinition` field or `dependencies` on an unclaimed Task (`Idempotency-Key` required); `parentTaskId`, `sourceTaskId`, and `clientRef` are immutable. See [Task model — Edits to an unclaimed Task](task-model.md#edits-to-an-unclaimed-task). |
 | `POST /v1/tasks/{id}/cancel` | Cancel any non-terminal Task (`Idempotency-Key` required). The optional `reason` is at most 4 KiB; a longer value is `400 InvalidInput`. |
 | `POST /v1/tasks/{id}/finish` | Explicitly finish a coordination-only Task that was never claimed (`Idempotency-Key` required). |
-| `POST /v1/tasks/{id}/control` | Relay one live `append` request to the claiming Worker's live native execution. See [Live Task control](#live-task-control). |
+| `POST /v1/tasks/{id}/control` | Relay one live `append` or graceful `close` request to the claiming Worker's live native execution. See [Live Task control](#live-task-control). |
 | `POST /v1/tasks/{id}/owner` | Take ownership of a Task (`Idempotency-Key` required); emits `task.owner_changed`. See [Authorization — Task ownership](authorization.md#task-ownership). |
 | `POST /v1/task-bundles/import` | Atomically submit up to 100 Tasks with local `clientRef` resolution (`Idempotency-Key`). See [Task model — Task Bundle Import](task-model.md#task-bundle-import). |
 
@@ -236,21 +236,27 @@ The Admin principal is not accepted on Worker Control & Reporting routes.
 
 ## Live Task control
 
-`POST /v1/tasks/{id}/control` (Task write authority, as for cancel; no `Idempotency-Key` — `requestId` is the end-to-end idempotency key). Append is the only live operation:
+`POST /v1/tasks/{id}/control` (Task write authority, as for cancel; no `Idempotency-Key` — `requestId` is the end-to-end idempotency key). The tagged request carries one live operation:
 
 ```json
 { "requestId": "req_7f3c", "operation": "append", "message": "Also update the changelog.", "delivery": "followUp" }
 ```
 
-- `operation` is `"append"`. `message` is required, nonblank, and at most 64 KiB. `delivery` is optional (`"steer"` or `"followUp"`, default `"followUp"`). An undecodable body, an invalid `requestId`, or a blank/oversized `message` is `400` (`InvalidInput` for a shape the DTO accepts but validation rejects).
+```json
+{ "requestId": "req_close_1", "operation": "close" }
+```
+
+- For `operation: "append"`, `message` is required, nonblank, and at most 64 KiB; `delivery` is optional (`"steer"` or `"followUp"`, default `"followUp"`). For `operation: "close"`, the request contains only `requestId` and `operation`; `message` and `delivery` are not allowed. An undecodable body, an invalid `requestId`, or a blank/oversized `message` is `400` (`InvalidInput` for a shape the DTO accepts but validation rejects).
 - Returns `200 TaskControlReply`:
 
 ```json
 { "taskId": "ABCDEFGHJKMNPQRS", "requestId": "req_7f3c", "operation": "append", "outcome": "accepted", "delivery": "followUp", "reason": "heldByWorker" }
 ```
 
+Close replies use the same envelope without `delivery`; `accepted` acknowledges the graceful drain request, never Finish. Close applies to live interactive executions under either policy. The existing `finish` route remains coordination-only; Cancel remains immediate termination.
+
 - A Task that is not `dispatched` answers `rejected` (`taskNotDispatched`); a `process` Executor answers `unsupported` (`notInteractive`); an offline claiming Worker answers `unavailable` (`workerOffline`); no Worker answer within the fixed control reply timeout answers `uncertain` (`replyTimeout`). The full outcome vocabulary is owned by [Worker protocol — Live Harness Control](worker-protocol.md#live-harness-control).
-- There is no `GET` status read and no pause/resume operation. Nothing is persisted: no event, Snapshot field, Task column, or idempotency record is written for an append request. Appended messages appear in the Task's Activity timeline once emitted by the Harness. The operation acts only on the same live Task execution; it never restores or reuses another Task's native Session.
+- There is no separate control status route or pause/resume operation. No event, Task column or durable idempotency record is written for Append or Close; the optional full Task `executionState` is separately sampled and ephemeral. Appended messages appear in the Task's Activity timeline once emitted by the Harness. Both operations act only on the same live Task execution; neither restores or reuses another Task's native Session.
 
 ## Claiming a Task
 
@@ -261,8 +267,8 @@ The Admin principal is not accepted on Worker Control & Reporting routes.
 ```
 
 - The Worker credential identifies the claimant, and the request must carry the current connection token (`Myrlet-Connection-Id`); a missing or superseded token returns `409 StaleWrite`. See [Worker protocol — Current Connection](worker-protocol.md#current-connection).
-- The Hub also requires Worker approval. In the same transaction it rechecks: Task `queued` with every dependency `finished`, no existing claim for the Task, `slotId` within `slot-1`…`slot-N` (from the latest reported inventory), every `requiredCapabilities` entry present in the Worker's reported capabilities, and any requested `executorKind` configured on the Worker (from the latest reported inventory).
-- If `executorKind` is omitted the Hub resolves the Task's `preferredExecutorKind` when configured, else the Worker's first configured kind; a preference never blocks a claim.
+- The Hub also requires Worker approval. In the same transaction it rechecks: Task `queued` with every dependency `finished`, no existing claim for the Task, `slotId` within `slot-1`…`slot-N` (from the latest reported inventory), every `requiredCapabilities` entry present in the Worker's reported capabilities, and any requested `executorKind` configured on the Worker (from the latest reported inventory) and compatible with the completion policy.
+- If `executorKind` is omitted the Hub resolves the Task's `preferredExecutorKind` when configured and compatible, else the Worker's first compatible configured kind; a preference never blocks a claim. A Process claim for manual completion or absence of a compatible kind is `409 InvalidTransition`, without committing the claim.
 - The claim is committed by writing the claim fields onto the Task and moving it to `dispatched`. The single-writer transaction lets one racing claim win. A losing claimant receives `409 InvalidTransition` / `409 AlreadyClaimed`.
 - Replaying the claim for a Task still `dispatched` and claimed by the same Worker and Slot returns the existing Task. Terminal Tasks return `409 AlreadyClaimed`. A different Worker or Slot cannot recover that claim.
 - Returns `ClaimTaskResponse { task, context }`. The **first committed claim** reads the Hub Prompt, the Task's Space Prompt, and the claiming Worker's Prompt and captures them on the Task row in the claim transaction as one snapshot (`spaceId`, `workerId`, and the three optional texts). The fixed 192 KiB serialized `TaskDefinition` + snapshot budget is checked before the claim commits; a larger Context leaves the Task `queued` and returns `409 ContextSnapshotTooLarge`. A replayed claim returns the stored snapshot byte for byte even if a Prompt has since changed. It is delivered only here, to the claiming Worker; the captured snapshot never appears on Task reads, Task lists, the Snapshot, Worker inventory, or SSE payloads. See [Scoped Prompts and Context](context.md#claim-snapshot).

@@ -1,6 +1,8 @@
 # Myrlet Architecture
 
 This directory is the **single normative contract** for Myrlet's first release (`0.1.0`).
+
+> Implementation pending: [#284 — Manual Task completion](https://github.com/myrlet/myrlet/issues/284) defines the target contract for completion policy, idle continuation and graceful close. Existing binaries do not yet implement this feature.
 Myrlet is a self-hosted, single-Hub, cross-host Task Broker connecting Humans, Owner Agents, and enrolled Workers across machines.
 
 > **Core boundary:** Hub owns Task and Worker facts. Owner Agents make decisions.
@@ -51,12 +53,12 @@ document catalog.
 | Worker resource metric sampling, boundary/units, persistent sequence, durable spool and overflow, latest-by-sequence projection | [Worker protocol — Worker resource metrics](worker-protocol.md#worker-resource-metrics) |
 | Worker metric HTTP report/history routes, DTOs, pagination, freshness projection | [Hub API — Worker resource metric reporting](hub-api.md#worker-resource-metric-reporting) |
 | Current connection | [Worker protocol — Current connection](worker-protocol.md#current-connection) |
-| Live Harness append control | [Worker protocol — Live Harness Control](worker-protocol.md#live-harness-control) |
+| Live Harness control (Append and Close) | [Worker protocol — Live Harness Control](worker-protocol.md#live-harness-control) |
 | Wakeup and claim, handoff and idempotency | [Worker protocol — Wakeup and claim](worker-protocol.md#wakeup-and-claim) |
 | Restart recovery | [Worker protocol — Restart recovery](worker-protocol.md#restart-recovery) |
 | Scheduling-change reload | [Worker protocol — Scheduling-change reload](worker-protocol.md#scheduling-change-reload) |
 | Local control socket and Worker shutdown | [Worker protocol — Worker local state, control socket, and shutdown](worker-protocol.md#worker-local-state-control-socket-and-shutdown) |
-| Adapter contract, executors, launch mode, interactive append and settlement, startup prompt | [Harness integration](harness-integration.md) |
+| Adapter contract, executors, launch mode, interactive control, settlement and manual completion, startup prompt | [Harness integration](harness-integration.md) |
 | Progress file, Result file, `done`, end detection | [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files) |
 | Activity capture (timeline, upload) and the raw Task archive | [Harness integration — Activity capture](harness-integration.md#activity-capture) |
 | Run record and the final native execution outcome | [Harness integration — Run record and execution outcome](harness-integration.md#run-record-and-execution-outcome) |
@@ -147,6 +149,6 @@ To prevent over-engineering in `0.1.0`, the following are explicitly **excluded*
 - Result revision counters, Result history, multi-writer conflict resolution, content CAS, and separate "missing" vs "clear" business states.
 - Deliverable status, approval, acceptance, verification, Artifact revision history, global content-addressed storage, cross-Task deduplication, external object storage, and automatic workspace/repository scanning.
 - `worker.reconciliation_query` / `hub.reconciliation` paginated scans, cancel report-fingerprint refusal state machines, 60-second `offer_acceptance_overdue` heartbeat sweeps, and 3-table polling Outbox workers.
-- Worker-managed Git worktree leases, toolchain/SDK probing or Harness installation/profile management in Worker Core, Harness-owned Session storage/Workspace management, cross-Task native Session discovery/read/resume or migration, native Session backup (operator-configured, read-only location of a claimed Task's own Session file, without reading its content, is permitted and owned by [Harness integration](harness-integration.md#native-session-location)), parked Slot waiting for a native user-input response, native user-input/approval request relays, Web UI Task or live-Harness control mutations, and Model Proxy routes.
+- Worker-managed Git worktree leases, toolchain/SDK probing or Harness installation/profile management in Worker Core, Harness-owned Session storage/Workspace management, cross-Task native Session discovery/read/resume or migration, native Session backup (operator-configured, read-only location of a claimed Task's own Session file, without reading its content, is permitted and owned by [Harness integration](harness-integration.md#native-session-location)), parked Slot waiting for an outstanding native user-input response (distinct from a settled manual execution waiting for a new turn), native user-input/approval request relays, Web UI Task or live-Harness control mutations, and Model Proxy routes.
 - Task or relationship mutation through a Graph / Work Atlas canvas editor, Saved Views, static topology diagrams, and production-bundled demo fixtures or component galleries.
 - Space-to-Worker binding, Worker affinity, per-Space Worker pools, and filesystem/worktree/sandbox management behind a Space.
