@@ -12,7 +12,7 @@ use url::{Host, Url};
 
 /// Bound every Hub HTTP call and local control request so a stalled peer cannot wedge the
 /// Worker forever.
-pub(crate) const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+pub const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Failure to prepare verified Hub transport.
 #[derive(Debug, thiserror::Error)]
@@ -28,7 +28,7 @@ pub enum TlsError {
 }
 
 /// Warn before sending credentials over a non-loopback plaintext connection.
-pub(crate) fn warn_plaintext_hub(hub_url: &str) {
+pub fn warn_plaintext_hub(hub_url: &str) {
     if non_loopback_plaintext(hub_url) {
         tracing::warn!("Hub uses plaintext HTTP outside loopback; credentials are unencrypted");
     }

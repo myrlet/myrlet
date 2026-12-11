@@ -171,6 +171,29 @@ pub(super) fn parse_submit(scanner: &mut Scanner) -> Result<Command, CliError> {
 
 pub(super) fn parse_import(scanner: &mut Scanner) -> Result<Command, CliError> {
     let mut raw = RawArgs::parse(scanner, "import", flagsets::IMPORT)?;
+    let target = raw.optional_positional();
+    if target.as_deref() == Some("worker") {
+        if raw.present("--idempotency-key") {
+            return Err(usage("import worker does not accept --idempotency-key"));
+        }
+        let file = raw.single("--file")?;
+        let stdin = raw.flag("--stdin");
+        match (file.as_ref(), stdin) {
+            (Some(_), true) => return Err(usage("--file and --stdin cannot be combined")),
+            (None, false) => return Err(usage("import worker requires --file or --stdin")),
+            _ => {}
+        }
+        raw.finish("import worker")?;
+        return Ok(Command::ImportWorker { file, stdin });
+    }
+    if let Some(target) = target {
+        return Err(usage(format!(
+            "unknown import target {target:?}; expected worker for a credential import"
+        )));
+    }
+    if raw.flag("--stdin") {
+        return Err(usage("--stdin is only valid for import worker"));
+    }
     let file = raw.required("--file")?;
     let idempotency_key = raw.single("--idempotency-key")?;
     raw.finish("import")?;

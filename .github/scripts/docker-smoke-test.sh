@@ -84,9 +84,9 @@ YAML
     chmod 0600 "$home/worker/worker.yaml"
     prepare_home
 
-    docker run --rm \
+    docker run --rm --entrypoint /usr/local/bin/myrlet \
       --mount "type=bind,src=${home},dst=/var/lib/myrlet" \
-      "$image" check-config
+      "$image" check config
     ;;
 
   myrlet)

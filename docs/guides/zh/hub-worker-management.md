@@ -24,7 +24,7 @@ myrlet login
 myrlet --json enroll
 
 # 在 Worker 主机上
-printf '%s\n' "$code" | worker pair --hub-url "$MYRLET_HUB_URL"
+printf '%s\n' "$code" | myrlet pair --hub-url "$MYRLET_HUB_URL"
 
 # 批准待批准的 Worker
 myrlet --json list workers
@@ -60,7 +60,7 @@ myrlet --json update worker:<worker-id> \
 
 ### 轮换凭据
 
-1. 停止 Worker 服务并确认它不再运行。当 Worker 持有 `worker/worker.lock` 时，`credential-import` 会安全失败。
+1. 停止 Worker 服务并确认它不再运行。当 Worker 持有 `worker/worker.lock` 时，`myrlet import worker` 会安全失败。
 2. 在 Admin 主机上，把轮换后的凭据写入私有文件。`umask` 使其仅所有者可访问：
    ```bash
    umask 077
@@ -69,10 +69,10 @@ myrlet --json update worker:<worker-id> \
 3. 通过经过认证的私密渠道把该文件传输到 Worker 主机。
 4. 在 Worker 停止时导入它：
    ```bash
-   worker credential-import --file /secure/worker-credentials.json
+   myrlet import worker --file /secure/worker-credentials.json
    rm /secure/worker-credentials.json
    ```
-   也接受 `credential-import --stdin`。绝不要把凭据放进命令参数、shell 历史、日志、任务数据或聊天中。
+   也接受 `myrlet import worker --stdin`。绝不要把凭据放进命令参数、shell 历史、日志、任务数据或聊天中。
 5. 重启 Worker 并确认它重新连接：
    ```bash
    myrlet --json show worker:<worker-id>
@@ -153,4 +153,4 @@ myrlet --json delete prompt:worker:<worker-id>
 
 ## Worker 配置
 
-调度清单（`slots`、`capabilities`、`executors`，以及每个 Executor 的参考性 `models`）位于 `worker.yaml`，而不在 Hub 中。用 `worker check-config` 验证更改；有效的调度变更会让 Worker 重新连接并立即生效。参见[`worker.yaml`](../../architecture/storage.md#workeryaml)和[调度变更重载](../../architecture/worker-protocol.md#scheduling-change-reload)。
+调度清单（`slots`、`capabilities`、`executors`，以及每个 Executor 的参考性 `models`）位于 `worker.yaml`，而不在 Hub 中。用 `myrlet check config` 验证更改；有效的调度变更会让 Worker 重新连接并立即生效。参见[`worker.yaml`](../../architecture/storage.md#workeryaml)和[调度变更重载](../../architecture/worker-protocol.md#scheduling-change-reload)。

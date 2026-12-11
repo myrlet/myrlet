@@ -9,6 +9,7 @@ mod grammar;
 mod local;
 mod password_pty;
 mod prompts;
+mod setup;
 mod support;
 mod tasks;
 mod tasks_control;

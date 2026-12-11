@@ -131,7 +131,7 @@ worker_id="$(jq -er '.workerId' "$HUB_HOME/worker/credentials.json")"
 # Terminal 4 (Hub host, after the Hub is running): validate and start the Worker
 export MYRLET_HOME="$HOME/.local/share/myrlet"
 chmod 600 "$MYRLET_HOME/worker/worker.yaml"
-"$REPO/target/release/worker" check-config
+"$REPO/target/release/myrlet" check config
 
 # The Hub shares this data root, so the Worker needs the explicit acknowledgement.
 export MYRLET_WORKER_EXECUTION_BOUNDARY=shared

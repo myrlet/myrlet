@@ -10,8 +10,8 @@ use serde_json::json;
 
 use crate::fixtures::{clear_trust_gates, show_status, submit_task};
 use crate::harness::{
-    binaries, cli, enroll_and_pair, poll, register_capability, run_worker, shutdown, spawn_daemon,
-    start_hub, worker_json, write_script, SHARED_BOUNDARY,
+    binaries, cli, enroll_and_pair, poll, register_capability, run_cli_once, shutdown,
+    spawn_daemon, start_hub, worker_json, write_script, SHARED_BOUNDARY,
 };
 
 /// Exact bytes the binary Artifact must round-trip: NUL and a non-UTF-8 byte prove binary
@@ -72,7 +72,7 @@ printf 'artifact\000bytes\377\n' > '{binary}'
         deliver_yaml(&hub_url, &script_path).as_bytes(),
     )
     .expect("write worker.yaml");
-    run_worker(&worker_bin, &home, &["check-config"]);
+    run_cli_once(&cli_bin, &home, &["check", "config"]);
 
     let mut worker_guard = spawn_daemon(
         &worker_bin,

@@ -27,6 +27,7 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 | `password` | The shared operator-chosen Web login passphrase. |
 
 - `list` takes a plural kind: `tasks`, `workers`, `spaces`, `prompts`, `capabilities`, or `devices`.
+- `check` takes the literal target `config`. `import` takes the optional literal target `worker`; without it, `import --file <bundle>` imports a Task Bundle.
 - `--json` may appear anywhere a flag is accepted. Results write to `stdout`; diagnostics write to `stderr`. `--help` (or `-h`) prints the grouped command summary.
 - `--local` selects Hub Local Root for the commands marked **Local Root**. It connects only to `$MYRLET_HOME/hub/admin.sock`, ignores `MYRLET_HUB_URL` and `MYRLET_ADMIN_TOKEN`, and never falls back to HTTP; the Hub accepts it only from the OS administrator. `--local` on any other command is a usage error.
 - Routine commands are non-interactive. `create password` and `rotate password` are the exception: they read the passphrase twice from a controlling terminal with echo disabled, never accept it as a command argument, and change nothing on a mismatch, interrupted read, or absent terminal. `--idempotency-key` is optional on Task mutations; when omitted the CLI generates a fresh key. Supply an explicit key when you may retry the same request after a lost response.
@@ -74,6 +75,7 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 | `myrlet retry <task-id> [--idempotency-key <key>]` | Owner or Admin | Business retry: submit a **new** Task with the same definition and `sourceTaskId` = `<task-id>`; never cancels or replaces the source |
 | `myrlet cancel <task-id> [--reason <t>] [--idempotency-key <key>]` | Owner or Admin | Cancel a non-terminal Task |
 | `myrlet finish <task-id> [--idempotency-key <key>]` | Owner or Admin | Finish a coordination-only Task that was never claimed |
+
 | `myrlet take <task-id> [--idempotency-key <key>]` | Owner or Admin | Take ownership of a Task; emits `task.owner_changed` |
 | `myrlet tree <task-id> [--direction ancestors\|descendants] [--max-depth <n>] [--limit <n>]` | Worker, Owner, or Admin | Bounded ancestors/descendants for Owner/Admin; Worker access anchors to its claimed Task and returns one-hop related summaries |
 | `myrlet activity <task-id> [--after <seq>] [--limit <n>]` | Worker, Owner, or Admin | The Task's ordered Activity timeline; the claiming Worker for its own Task, Owner/Admin for any Task |
@@ -81,6 +83,17 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 | `myrlet append <task-id> --message <text> [--steer] [--request-id <id>]` | Owner or Admin | Hand a follow-up message (default) or native active-turn steering (`--steer`) to a live `dispatched` Harness execution; prints `outcome`, optional `delivery` and `reason`, and exits 1 unless `accepted`. `accepted` never means consumed; `heldByWorker` means the Worker holds the follow-up until the active turn ends and loses it on restart. Repeat an `uncertain` request with the same `--request-id` (default: a fresh ID) so it is never applied twice |
 | `myrlet watch [<task-id>...] [--timeout <seconds>] [--cursor <seq>] [--limit <n>]` | Owner or Admin | Follow the global Snapshot and event stream, or wait until any named Task reaches a terminal state (see [Watch](#watch)) |
 | `myrlet stats` | Owner or Admin | Read-only Hub operations overview: online/offline/pending Workers, Task counts per status, and the queued backlog |
+
+## Worker setup
+
+Worker-local setup commands run before the daemon starts. They use `MYRLET_HOME` but never the Worker control socket.
+
+| Command | Credential | Purpose |
+| --- | --- | --- |
+| `myrlet check config` | None | Validate `$MYRLET_HOME/worker/worker.yaml` with the Worker startup schema and rules. Read-only and offline: no credential read, Instance Lock, binary/Session resolution, or Hub call |
+| `myrlet pair [--hub-url <url>] [--worker-id <worker-id>]` | None; enrollment code on stdin | Redeem a one-time code and write `$MYRLET_HOME/worker/credentials.json` (`0600`) atomically. An existing `worker.yaml` supplies the default Hub URL and private CA; `--hub-url` is required when it is absent. The Worker Instance Lock refuses the write while the daemon runs |
+| `myrlet import worker --file <path>` | None | Validate and atomically store a complete Worker credential document at `$MYRLET_HOME/worker/credentials.json` (`0600`). The Worker Instance Lock refuses the write while the daemon runs |
+| `myrlet import worker --stdin` | None | Read the credential document from standard input with the same validation, locking, permissions, and output as `--file` |
 
 ## Execution
 

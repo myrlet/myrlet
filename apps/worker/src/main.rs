@@ -4,12 +4,11 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use protocol::MyrletHome;
-use protocol::{InstanceLock, WorkerId};
 use tokio::sync::watch;
-use worker::credentials::{self, WorkerCredentials};
+use worker::credentials;
 use worker::{wait_for_shutdown_signal, WorkerConfig, WorkerRuntime};
 
-const USAGE: &str = "usage: worker [run|check-config|pair|credential-import] [options]\npair: read enrollment code from stdin";
+const USAGE: &str = "usage: worker [run]";
 
 /// A missed drain deadline must still be reported as uncertainty, not truncated silently, so
 /// the outer guard leaves a short margin past the runtime's own bound. The runtime already
@@ -22,13 +21,11 @@ fn main() -> ExitCode {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let options = args.get(1..).unwrap_or_default();
-    let result = match args.first().map(String::as_str).unwrap_or("run") {
-        "run" => run(options),
-        "check-config" => check_config(),
-        "pair" => pair(options),
-        "credential-import" => import_credential(options),
-        other => Err(format!("unknown subcommand {other:?}\n{USAGE}")),
+    let result = match args.as_slice() {
+        [] => run(),
+        [command] if command == "run" => run(),
+        [command, ..] if command == "run" => Err(format!("run takes no options\n{USAGE}")),
+        [command, ..] => Err(format!("unknown command {command:?}\n{USAGE}")),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -46,10 +43,7 @@ fn main() -> ExitCode {
 /// waits; it records no cancellation answer because the Hub never requested one. This outer
 /// guard therefore only needs to cover teardown *after* the runtime's bound (log write, task
 /// abort), so it expires at `shutdownTimeoutMs + margin` rather than extending the drain itself.
-fn run(options: &[String]) -> Result<(), String> {
-    if !options.is_empty() {
-        return Err(format!("run takes no options\n{USAGE}"));
-    }
+fn run() -> Result<(), String> {
     let home = owned(MyrletHome::resolve(None))?;
     // Fail closed before any Worker state: a data root that also holds Hub state is refused
     // unless the operator explicitly accepted it. A standalone Worker needs no setting, and
@@ -83,94 +77,6 @@ fn run(options: &[String]) -> Result<(), String> {
     })
 }
 
-/// Validate `worker.yaml` without touching credentials or the network.
-fn check_config() -> Result<(), String> {
-    let home = owned(MyrletHome::resolve(None))?;
-    let config = owned(WorkerConfig::load(&home.worker_config()))?;
-    println!(
-        "worker: config OK ({} slots, {} capabilities, hub {})",
-        config.slots,
-        config.capabilities.len(),
-        config.hub
-    );
-    Ok(())
-}
-
-fn pair(options: &[String]) -> Result<(), String> {
-    if options
-        .iter()
-        .any(|arg| arg == "--code" || arg.starts_with("--code="))
-    {
-        return Err("pair reads the enrollment code from stdin, not --code".into());
-    }
-    let home = owned(MyrletHome::resolve(None))?;
-    // Fail closed while a Worker owns this MYRLET_HOME; never write its credential.
-    let _lock = owned(InstanceLock::acquire(&home.worker_lock()))?;
-    // Pairing may run before `worker.yaml` exists: `--hub-url` alone is then enough, and
-    // only Mozilla roots are trusted. When the file exists it supplies the default Hub URL
-    // and any extra trust anchors in `hubCaFile`.
-    let config_path = home.worker_config();
-    let config = if config_path.exists() {
-        Some(owned(WorkerConfig::load(&config_path))?)
-    } else {
-        None
-    };
-    let hub_url = match option(options, "--hub-url") {
-        Some(url) => url,
-        None => config
-            .as_ref()
-            .map(|config| config.hub.clone())
-            .ok_or("pair requires --hub-url when worker.yaml does not exist")?,
-    };
-    let worker_id = option(options, "--worker-id").map(WorkerId::new);
-    let ca_file = config.and_then(|config| config.hub_ca_file);
-    let mut code = String::new();
-    std::io::stdin()
-        .read_line(&mut code)
-        .map_err(|error| format!("could not read pairing code: {error}"))?;
-    let code = code.trim();
-    if code.is_empty() {
-        return Err("pair requires an enrollment code on stdin".into());
-    }
-    let issued = new_runtime()?.block_on(credentials::pair_with_hub(
-        &hub_url,
-        ca_file.as_deref(),
-        code,
-        worker_id,
-        &home.worker_credentials(),
-    ));
-    println!("worker: paired as {}", owned(issued)?.worker_id);
-    Ok(())
-}
-
-/// Import an existing credential document from a file or standard input.
-fn import_credential(options: &[String]) -> Result<(), String> {
-    let json = match option(options, "--file") {
-        Some(path) => std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?,
-        None if options.iter().any(|argument| argument == "--stdin") => read_stdin()?,
-        None => return Err("credential-import requires --file or --stdin".to_owned()),
-    };
-    let credentials: WorkerCredentials = serde_json::from_str(&json)
-        .map_err(|error| format!("invalid credential document: {error}"))?;
-    let home = owned(MyrletHome::resolve(None))?;
-    let _lock = owned(InstanceLock::acquire(&home.worker_lock()))?;
-    owned(credentials::save_credentials(
-        &home.worker_credentials(),
-        &credentials,
-    ))?;
-    println!("worker: imported credential for {}", credentials.worker_id);
-    Ok(())
-}
-
-fn read_stdin() -> Result<String, String> {
-    use std::io::Read;
-    let mut text = String::new();
-    std::io::stdin()
-        .read_to_string(&mut text)
-        .map_err(|e| e.to_string())?;
-    Ok(text)
-}
-
 fn owned<T>(result: Result<T, impl std::fmt::Display>) -> Result<T, String> {
     result.map_err(|error| error.to_string())
 }
@@ -180,12 +86,4 @@ fn new_runtime() -> Result<tokio::runtime::Runtime, String> {
         .enable_all()
         .build()
         .map_err(|error| error.to_string())
-}
-
-fn option(options: &[String], name: &str) -> Option<String> {
-    options
-        .iter()
-        .position(|argument| argument == name)
-        .and_then(|index| options.get(index + 1))
-        .cloned()
 }

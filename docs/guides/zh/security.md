@@ -30,7 +30,7 @@ export MYRLET_WORKER_EXECUTION_BOUNDARY=shared
 - 它在 Worker 连接前运行，并在每个 WSS 会话使用连接前再次运行，因此启动后在同一根下创建的 Hub 仍会让该会话以致命错误被拒绝，而不是重试连接。
 - `shared` 记录操作者接受此部署。它不创建沙箱、不改变文件所有权，也不给 Worker 额外隔离；Harness 仍可访问 Worker 用户能访问的一切。
 - 在没有任何 Hub 痕迹的独立 Worker 上设置 `shared` 不会改变任何东西：它会静默启动且不打印警告。
-- `worker pair`、`worker check-config` 和 `myrlet` CLI 不受影响，因此设置和诊断在守护进程启动前仍可工作。
+- `myrlet pair`、`myrlet check config` 和其余 `myrlet` CLI 不受影响，因此设置和诊断在守护进程启动前仍可工作。
 
 一体化镜像（`ghcr.io/myrlet/myrlet`）总是共享一个数据根，因此除非服务环境恰好设置 `MYRLET_WORKER_EXECUTION_BOUNDARY=shared`，其入口会拒绝启动。参见[部署 — 容器](deployment.md#容器)。该规则由[授权 — 非侵入式 Harness 边界](../../architecture/authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox)定义。
 

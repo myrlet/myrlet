@@ -15,7 +15,7 @@ const NO_MATCH_WINDOW: Duration = Duration::from_millis(500);
 
 use crate::harness::{
     binaries, cli, enroll_and_pair, online, poll, record, register_capability,
-    registered_task_count, run_worker, shutdown, spawn_daemon, start_hub, write_script,
+    registered_task_count, run_cli_once, shutdown, spawn_daemon, start_hub, write_script,
     SHARED_BOUNDARY,
 };
 
@@ -197,7 +197,7 @@ async fn a_task_preferring_the_non_default_executor_runs_on_that_kind() {
         gpu_two_executor_yaml(&url, &sleep_script).as_bytes(),
     )
     .unwrap();
-    run_worker(&worker_bin, &home, &["check-config"]);
+    run_cli_once(&cli_bin, &home, &["check", "config"]);
     let mut worker_guard = spawn_daemon(
         &worker_bin,
         &[("MYRLET_HOME", home.to_str().unwrap()), SHARED_BOUNDARY],

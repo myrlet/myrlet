@@ -43,7 +43,7 @@ impl WorkerCredentials {
 /// Failure to load the Worker credential document.
 #[derive(Debug, thiserror::Error)]
 pub enum CredentialsError {
-    #[error("no Worker credential at {0:?}; run `myrlet-worker pair` first")]
+    #[error("no Worker credential at {0:?}; run `myrlet pair` first")]
     Missing(PathBuf),
     #[error("Worker credential at {path:?} is unreadable: {source}")]
     Io {

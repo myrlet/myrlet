@@ -385,14 +385,9 @@ impl Entrypoint {
 
 /// Enroll and pair one extra Worker against the entrypoint's Hub, returning its id.
 ///
-/// Uses the Admin CLI to issue a code and the Worker binary to pair into its own home, so
+/// Uses the Admin CLI to issue a code and the same CLI to pair into its own home, so
 /// it never shares the entrypoint's identity.
-pub(crate) fn enroll_extra_worker(
-    entry: &Entrypoint,
-    cli: &Path,
-    worker: &Path,
-    other_home: &Path,
-) -> String {
+pub(crate) fn enroll_extra_worker(entry: &Entrypoint, cli: &Path, other_home: &Path) -> String {
     let issued = {
         // The extra Worker's own home carries no Admin credential; enroll with the
         // entrypoint's operator credential, then pair into the other home.
@@ -415,19 +410,19 @@ pub(crate) fn enroll_extra_worker(
         serde_json::from_slice::<serde_json::Value>(&output.stdout).expect("enroll json")
     };
     let code = issued["enrollmentCode"].as_str().expect("enrollment code");
-    let mut child = Command::new(worker)
+    let mut child = Command::new(cli)
         .args(["pair", "--hub-url", &entry.hub_url])
         .env("MYRLET_HOME", other_home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("run worker pair");
+        .expect("run myrlet pair");
     writeln!(child.stdin.take().expect("pair stdin"), "{code}").expect("write pairing code");
-    let output = child.wait_with_output().expect("wait for worker pair");
+    let output = child.wait_with_output().expect("wait for myrlet pair");
     assert!(
         output.status.success(),
-        "worker pair failed: {}",
+        "myrlet pair failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
     let creds = std::fs::read_to_string(other_home.join("worker/credentials.json"))

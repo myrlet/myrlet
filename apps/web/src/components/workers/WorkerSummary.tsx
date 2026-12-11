@@ -377,7 +377,7 @@ export function WorkerDetailCanvas({
               </button>
             </div>
             <span className="field-hint">
-              Import it on the host with <span className="mono">worker credential-import</span>.
+              Import it on the host with <span className="mono">myrlet import worker --file &lt;path&gt;</span>.
             </span>
           </div>
         ) : null}

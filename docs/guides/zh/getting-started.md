@@ -131,7 +131,7 @@ worker_id="$(jq -er '.workerId' "$HUB_HOME/worker/credentials.json")"
 # 终端 4（Hub 主机，Hub 启动后）：验证并启动 Worker
 export MYRLET_HOME="$HOME/.local/share/myrlet"
 chmod 600 "$MYRLET_HOME/worker/worker.yaml"
-"$REPO/target/release/worker" check-config
+"$REPO/target/release/myrlet" check config
 
 # Hub 共享此数据根，因此 Worker 需要显式确认。
 export MYRLET_WORKER_EXECUTION_BOUNDARY=shared

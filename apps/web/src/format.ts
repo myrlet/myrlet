@@ -246,6 +246,6 @@ export function isUnknownCapability(
 }
 
 /** Copy-ready Worker pairing command. */
-export function buildPairCommand(hubUrl: string, code: string): string {
-  return `worker pair --hub-url '${hubUrl.trim()}' --code '${code.trim()}'`;
+export function buildPairCommand(hubUrl: string): string {
+  return `read -rs -p 'Enrollment code: ' code; printf '\\n'; printf '%s\\n' "$code" | myrlet pair --hub-url '${hubUrl.trim()}'`;
 }
