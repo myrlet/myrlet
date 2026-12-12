@@ -1,0 +1,118 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { makeSnapshot, makeWorker } from "../../test/fixtures";
+import {
+  MAX_CLUSTER_SEGMENTS,
+  buildClusterSlots,
+  ClusterSlotSummary,
+} from "./WorkerClusterSlots";
+
+afterEach(cleanup);
+
+describe("buildClusterSlots", () => {
+  it("counts only online Workers, uses activeTasks as occupancy, and hues by known Executor kind", () => {
+    const workers = [
+      makeWorker("w_online", { online: true, activeTasks: 2, inventory: { slots: 3, capabilities: [], executors: [] } }),
+      makeWorker("w_offline", { online: false, activeTasks: 4, inventory: { slots: 4, capabilities: [], executors: [] } }),
+      makeWorker("w_pending", {
+        online: true,
+        approval: "pending",
+        activeTasks: 1,
+        inventory: { slots: 2, capabilities: [], executors: [] },
+      }),
+    ];
+    const tasks = [
+      makeSnapshot("t_claude", { status: "dispatched", claimedWorkerId: "w_online", executorKind: "claude" }),
+      makeSnapshot("t_process", { status: "dispatched", claimedWorkerId: "w_online", executorKind: "process" }),
+      makeSnapshot("t_offline", { status: "dispatched", claimedWorkerId: "w_offline", executorKind: "codex" }),
+    ];
+
+    const summary = buildClusterSlots(workers, tasks);
+
+    expect(summary.reported).toBe(true);
+    expect(summary.totalSlots).toBe(3);
+    expect(summary.activeSlots).toBe(2);
+    expect(summary.freeSlots).toBe(1);
+    expect(summary.kindCounts).toEqual([{ kind: "claude", count: 1 }]);
+    // The process Task has no fleet hue and stays neutral.
+    expect(summary.otherActive).toBe(1);
+    expect(summary.segments).toEqual(["claude", "other", "free"]);
+  });
+
+  it("never invents capacity when no online Worker reported inventory", () => {
+    const summary = buildClusterSlots(
+      [makeWorker("w_none", { inventory: null, activeTasks: 3 })],
+      [],
+    );
+    expect(summary.reported).toBe(false);
+    expect(summary.totalSlots).toBe(0);
+    expect(summary.activeSlots).toBe(0);
+    expect(summary.unreportedWorkers).toBe(1);
+  });
+
+  it("bounds segment DOM for very large fleets while keeping exact counts", () => {
+    const workers = Array.from({ length: 20 }, (_, index) =>
+      makeWorker(`w_${index}`, {
+        online: true,
+        activeTasks: 2,
+        inventory: { slots: 40, capabilities: [], executors: [] },
+      }),
+    );
+
+    const summary = buildClusterSlots(workers, []);
+
+    expect(summary.totalSlots).toBe(800);
+    expect(summary.activeSlots).toBe(40);
+    expect(summary.segments.length).toBe(MAX_CLUSTER_SEGMENTS);
+    expect(summary.hiddenSegments).toBe(800 - MAX_CLUSTER_SEGMENTS);
+  });
+
+  it("never counts more occupied Slots than reported capacity", () => {
+    const summary = buildClusterSlots(
+      [makeWorker("w_over", { online: true, activeTasks: 9, inventory: { slots: 2, capabilities: [], executors: [] } })],
+      [],
+    );
+    expect(summary.activeSlots).toBe(2);
+    expect(summary.freeSlots).toBe(0);
+  });
+});
+
+describe("ClusterSlotSummary", () => {
+  it("renders an even segment strip, the active/free read, and non-zero kind counts", () => {
+    const workers = [
+      makeWorker("w_a", { online: true, activeTasks: 2, inventory: { slots: 4, capabilities: [], executors: [] } }),
+    ];
+    const tasks = [
+      makeSnapshot("t_c", { status: "dispatched", claimedWorkerId: "w_a", executorKind: "claude" }),
+      makeSnapshot("t_x", { status: "dispatched", claimedWorkerId: "w_a", executorKind: "codex" }),
+    ];
+
+    const { container } = render(<ClusterSlotSummary workers={workers} tasks={tasks} />);
+
+    const segments = container.querySelectorAll<HTMLElement>(".worker-cluster .worker-slot-segment");
+    expect(segments.length).toBe(4);
+    expect(Array.from(segments).map((segment) => segment.dataset.kind)).toEqual([
+      "claude",
+      "codex",
+      "free",
+      "free",
+    ]);
+
+    expect(screen.getByText("2/4 slots active")).toBeTruthy();
+    expect(screen.getByText("2 free")).toBeTruthy();
+    expect(screen.getByText("Claude")).toBeTruthy();
+    expect(screen.getByText("Codex")).toBeTruthy();
+    expect(screen.getByText("Idle")).toBeTruthy();
+    // A zero-count kind is omitted rather than shown as 0.
+    expect(screen.queryByText("Pi")).toBeNull();
+  });
+
+  it("states missing cluster capacity instead of fabricating a bar", () => {
+    const { container } = render(
+      <ClusterSlotSummary workers={[makeWorker("w_none", { inventory: null })]} tasks={[]} />,
+    );
+    expect(screen.getByText("Cluster capacity not reported by online Workers.")).toBeTruthy();
+    expect(container.querySelectorAll(".worker-cluster .worker-slot-segment").length).toBe(0);
+  });
+});

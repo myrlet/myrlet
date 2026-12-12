@@ -2,9 +2,10 @@
  * Projection 2: Read-Only `Worker Slots` Swimlanes.
  *
  * Staging (`Held / Queued`) is a left rail while it has work and a single top
- * strip when it is empty. Each Worker lane carries a compact identity header
- * (dot, name, Host ID, Backend and Model pills), a running/free capacity read,
- * one small segment per Slot, and only `Dispatched` Task cards.
+ * strip when it is empty. The lanes header carries the fleet Slot summary, and
+ * each Worker lane carries a two-row identity header (presence and name above;
+ * short ID, Executor Backend/Model, and the latest resource sample below), one
+ * small segment per Slot, and only `Dispatched` Task cards.
  *
  * Slot cards render the same shared Task card content as Topology, but the
  * lane owns the button wrapper: strictly non-draggable, no grab handles, no
@@ -16,7 +17,6 @@ import { useMemo } from "react";
 import { Plus } from "lucide-react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
-import { EXECUTOR_KIND_LABELS } from "../../format";
 import {
   buildTaskRelationIndex,
   compareSlotOrder,
@@ -30,6 +30,8 @@ import {
   slotLabel,
   taskCardAriaParts,
 } from "../TaskCardContent";
+import { ClusterSlotSummary } from "./WorkerClusterSlots";
+import { WorkerLaneHeader, IdleThroughput } from "./WorkerLaneHeader";
 
 export interface WorkerSlotsViewProps {
   readonly tasks: readonly SnapshotTaskSummary[];
@@ -138,6 +140,7 @@ export function WorkerSlotsView({
                   data-task-id={task.id}
                   data-status={task.status}
                   data-selected={isSelected || undefined}
+                  aria-pressed={isSelected}
                   data-related={selectedTaskId !== null && isRelated && !isSelected ? "true" : undefined}
                   data-dimmed={selectedTaskId !== null && !isRelated ? "true" : undefined}
                   aria-label={taskCardAriaParts(presentation).join(" — ")}
@@ -174,129 +177,87 @@ export function WorkerSlotsView({
             No Workers enrolled yet. Pair a Worker to observe live slot capacity.
           </div>
         ) : (
-          <div className="worker-slots-lane-list">
-            {sortedWorkers.map((worker) => {
-              const online = isWorkerOnline(worker);
-              const totalSlots = worker.inventory?.slots ?? 0;
-              const liveTasks = dispatchedByWorker.get(worker.workerId) ?? [];
-              const occupiedCount = Math.min(
-                Math.max(liveTasks.length, worker.activeTasks),
-                totalSlots,
-              );
-              const freeCount = Math.max(0, totalSlots - occupiedCount);
-              const primaryExecutor = worker.inventory?.executors[0] ?? null;
-              const backendLabel = primaryExecutor
-                ? EXECUTOR_KIND_LABELS[primaryExecutor.kind]
-                : null;
-              const defaultModel = primaryExecutor?.models[0] ?? null;
-              const isWorkerSelected = selectedWorkerId === worker.workerId;
+          <>
+            <ClusterSlotSummary workers={sortedWorkers} tasks={graphTasks} />
+            <div className="worker-slots-lane-list">
+              {sortedWorkers.map((worker) => {
+                const online = isWorkerOnline(worker);
+                const totalSlots = worker.inventory?.slots ?? 0;
+                const liveTasks = dispatchedByWorker.get(worker.workerId) ?? [];
+                /* `activeTasks` is the Hub-authoritative claim count; Snapshot
+                   cards may lag or truncate and never inflate the running read. */
+                const occupiedCount = Math.min(totalSlots, Math.max(0, worker.activeTasks));
+                const freeCount = Math.max(0, totalSlots - occupiedCount);
+                const isWorkerSelected = selectedWorkerId === worker.workerId;
 
-              return (
-                <article
-                  key={worker.workerId}
-                  className="worker-lane"
-                  data-online={online}
-                  data-selected={isWorkerSelected || undefined}
-                >
-                  <button
-                    type="button"
-                    className="worker-lane-header"
-                    onClick={() => onSelectWorker(worker.workerId)}
-                    aria-label={`Inspect Worker ${workerLabel(worker)} — ${occupiedCount}/${totalSlots} running, ${freeCount} free`}
+                return (
+                  <article
+                    key={worker.workerId}
+                    className="worker-lane"
+                    data-online={online}
+                    data-selected={isWorkerSelected || undefined}
                   >
-                    <div className="worker-lane-identity">
-                      <span
-                        className="connection-dot"
-                        data-state={online ? "online" : "offline"}
-                        aria-hidden="true"
-                      />
-                      <span className="worker-lane-name">{workerLabel(worker)}</span>
+                    <WorkerLaneHeader
+                      worker={worker}
+                      online={online}
+                      occupiedCount={occupiedCount}
+                      totalSlots={totalSlots}
+                      freeCount={freeCount}
+                      onSelect={() => onSelectWorker(worker.workerId)}
+                    />
 
-                    </div>
-                    <div className="worker-lane-capacity">
-                      <span className="worker-lane-running tabular">
-                        {occupiedCount}/{totalSlots} running
-                      </span>
-                      <span className="worker-lane-free tabular">{freeCount} free</span>
-                      <span className="worker-slot-bar" aria-hidden="true">
-                        {Array.from({ length: totalSlots }, (_, index) => (
-                          <span
-                            key={`segment-${worker.workerId}-${index}`}
-                            className="worker-slot-segment"
-                            data-state={index < occupiedCount ? "busy" : "free"}
-                          />
-                        ))}
-                      </span>
-                    </div>
-                    <div className="worker-lane-metadata">
-                      <span className="worker-lane-host">
-                        <span className="worker-lane-field-label">Host</span>
-                        <span className="mono">{worker.workerId}</span>
-                      </span>
-                      {backendLabel ? (
-                        <span className="worker-lane-pill">
-                          <span className="worker-lane-pill-label">Backend</span>
-                          <span>{backendLabel}</span>
-                        </span>
-                      ) : null}
-                      {defaultModel ? (
-                        <span className="worker-lane-pill">
-                          <span className="worker-lane-pill-label">Model</span>
-                          <span className="mono">{defaultModel}</span>
-                        </span>
-                      ) : null}
-                    </div>
-                  </button>
+                    {liveTasks.length === 0 ? (
+                      <div className="worker-lane-idle-line">
+                        <span className="worker-lane-idle-dot" aria-hidden="true" />
+                        {worker.inventory == null ? "Capacity not reported" : occupiedCount > 0
+                          ? "No active tasks visible in this Space"
+                          : `All ${totalSlots} ${totalSlots === 1 ? "slot" : "slots"} idle`}
+                        {occupiedCount === 0 && worker.inventory && <IdleThroughput worker={worker} />}
+                      </div>
+                    ) : (
+                      <div className="worker-lane-slots" data-four-slots={liveTasks.length === 4 || undefined}>
+                        {liveTasks.map((task) => {
+                          const isSelected = selectedTaskId === task.id;
+                          const isRelated = relatedIds.has(task.id);
+                          const presentation = selectTaskPresentation(task, presentationContext);
+                          const slot = slotLabel(task.slotId);
 
-                  {liveTasks.length === 0 ? (
-                    <div className="worker-lane-idle-line">
-                      <span className="worker-lane-idle-dot" aria-hidden="true" />
-                      {worker.inventory == null ? "Capacity not reported" : occupiedCount > 0
-                        ? "No running tasks in this Space"
-                        : `All ${totalSlots} ${totalSlots === 1 ? "slot" : "slots"} idle`}
-                    </div>
-                  ) : (
-                    <div className="worker-lane-slots" data-four-slots={liveTasks.length === 4 || undefined}>
-                      {liveTasks.map((task) => {
-                        const isSelected = selectedTaskId === task.id;
-                        const isRelated = relatedIds.has(task.id);
-                        const presentation = selectTaskPresentation(task, presentationContext);
-                        const slot = slotLabel(task.slotId);
-
-                        return (
-                          <button
-                            key={task.id}
-                            type="button"
-                            className="slot-task-card slot-task-card-live"
-                            data-task-id={task.id}
-                            data-status="dispatched"
-                            data-selected={isSelected || undefined}
-                            data-related={
-                              selectedTaskId !== null && isRelated && !isSelected ? "true" : undefined
-                            }
-                            data-dimmed={
-                              selectedTaskId !== null && !isRelated ? "true" : undefined
-                            }
-                            aria-label={taskCardAriaParts(presentation, {
-                              slotLabel: slot === null ? null : slot,
-                            }).join(" — ")}
-                            onClick={() => onSelectTask(task.id)}
-                          >
-                            <TaskCardContent
-                              presentation={presentation}
-                              inWorkerLane
-                              slot={slot}
-                              animated={presentation.worker.online !== false}
-                            />
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </article>
-              );
-            })}
-          </div>
+                          return (
+                            <button
+                              key={task.id}
+                              type="button"
+                              className="slot-task-card slot-task-card-live"
+                              data-task-id={task.id}
+                              data-status="dispatched"
+                              data-selected={isSelected || undefined}
+                              aria-pressed={isSelected}
+                              data-related={
+                                selectedTaskId !== null && isRelated && !isSelected ? "true" : undefined
+                              }
+                              data-dimmed={
+                                selectedTaskId !== null && !isRelated ? "true" : undefined
+                              }
+                              aria-label={taskCardAriaParts(presentation, {
+                                slotLabel: slot === null ? null : slot,
+                              }).join(" — ")}
+                              onClick={() => onSelectTask(task.id)}
+                            >
+                              <TaskCardContent
+                                presentation={presentation}
+                                inWorkerLane
+                                slot={slot}
+                                animated={presentation.worker.online !== false}
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          </>
         )}
       </div>
     </section>
