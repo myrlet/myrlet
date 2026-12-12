@@ -380,7 +380,6 @@ export function UnifiedTaskPanel({
   };
 
 
-  const mismatch = selectTaskPresentation(task, { workers: workerRecords }).signal.tone === "missing-capability";
   const overview = (
     <div
       id={overviewOnly ? undefined : overviewPanelId}
@@ -388,11 +387,13 @@ export function UnifiedTaskPanel({
       aria-labelledby={overviewOnly ? undefined : overviewTabId}
       className="task-detail-tabpanel task-detail-overview-panel"
     >
-      {mismatch && <CapabilityDiagnostic required={task.task.routing.requiredCapabilities ?? []}
-        workers={workerRecords} onInspect={onInspectWorkers} />}
       {task.status === "held" && task.blockedBy.length > 0 && (
         <BlockerDiagnostic task={task} tree={tree} snapshots={snapshotTasks} labels={taskLabels}
           onSelect={onSelectTask} connected={hubConnected} />
+      )}
+      {(task.status === "queued" || task.status === "held") && (
+        <CapabilityDiagnostic required={task.task.routing.requiredCapabilities ?? []}
+          workers={workerRecords} onInspect={onInspectWorkers} />
       )}
       <StatusContextNote
         task={task}

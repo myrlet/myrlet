@@ -16,6 +16,7 @@
 
 import type {
   CancelState,
+  ExecutionCompletionPolicy,
   ExecutorKind,
   ProgressSummary,
   ProgressStep,
@@ -309,9 +310,11 @@ function buildSignal(
   task: TaskTreeSource,
   workers: readonly WorkerRecord[],
   required: readonly string[],
+  completionPolicy: ExecutionCompletionPolicy | undefined,
 ): TaskSignal {
   const match = task.status === "queued" || task.status === "held" ? matchCapabilities(workers, required) : null;
-  if (match && required.length && workers.length && !match.eligible.length) {
+  const blockedFirst = task.status === "held" && task.blockedBy.length > 0;
+  if (!blockedFirst && match && required.length && workers.length && !match.eligible.length) {
     const { missing } = match;
     const rest = missing.length > 1 ? ` +${missing.length - 1}` : "";
     const text = missing.length ? `Missing capability · ${missing[0]}${rest}` : "No Worker matches all required capabilities";
@@ -335,7 +338,11 @@ function buildSignal(
     }
 
     case "queued": {
-      if (match && allEligibleSlotsFull(match.eligible)) {
+      const eligible = match?.eligible ?? [];
+      const compatible = completionPolicy === "manual"
+        ? eligible.filter(worker => worker.inventory?.executors.some(e => e.kind !== "process"))
+        : eligible;
+      if (allEligibleSlotsFull(compatible)) {
         return simpleSignal("Waiting for a free Slot", "Waiting for a free Slot", "slot");
       }
       return simpleSignal("Waiting for a Worker to claim", "Waiting for a Worker to claim", "worker");
@@ -545,7 +552,7 @@ export function progressPresentation(
 /* --------------------------------------------------------------------- */
 
 export interface TaskPresentationContext {
-  readonly factsById?: ReadonlyMap<string, { readonly updatedAtMs: number; readonly routing: TaskRoutingHints; readonly progress: readonly ProgressStep[] | null } | null>;
+  readonly factsById?: ReadonlyMap<string, { readonly updatedAtMs: number; readonly routing: TaskRoutingHints; readonly progress: readonly ProgressStep[] | null; readonly completionPolicy?: ExecutionCompletionPolicy } | null>;
   readonly workers?: readonly WorkerRecord[];
   /** Presence may be fresher than the loaded Worker record. */
   readonly onlineByWorkerId?: ReadonlyMap<string, boolean>;
@@ -580,15 +587,21 @@ export function selectTaskPresentation(
     new Map(workers.map((worker) => [worker.workerId, worker] as const));
   const extra = context.factsById?.get(task.id);
   const facts = extra && extra.updatedAtMs >= task.updatedAtMs ? extra : null;
-  // Routing belongs to the immutable definition. Keep it during a progress refresh.
-  const routing = routingOf(task) ?? extra?.routing;
+  // A pending unclaimed Task can be edited, so only fresh facts carry its routing.
+  // A claimed Task keeps the immutable definition's hints across progress refreshes.
+  const claimed = task.claimedWorkerId !== null;
+  const routing = routingOf(task) ?? facts?.routing ?? (claimed ? extra?.routing : undefined);
+  const completionPolicy =
+    ("task" in task ? task.task.execution?.completionPolicy : undefined) ??
+    facts?.completionPolicy ??
+    (claimed ? extra?.completionPolicy : undefined);
   const preferredWorkerId = routing?.preferredWorkerId ?? null;
   const routingPending = !routing && extra !== null && context.factsById !== undefined &&
     (task.status === "queued" || task.status === "held" || task.status === "draft");
   const pendingText = extra === null ? "Routing unavailable" : "Checking worker availability…";
   const signal = task.status === "queued" && !routing && context.factsById !== undefined
     ? simpleSignal(pendingText, pendingText, "checking")
-    : buildSignal(task, workers, routing?.requiredCapabilities ?? []);
+    : buildSignal(task, workers, routing?.requiredCapabilities ?? [], completionPolicy);
   const worker = workerPresentation(
     task,
     workerById,

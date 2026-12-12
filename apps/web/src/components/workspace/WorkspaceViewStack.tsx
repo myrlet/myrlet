@@ -14,7 +14,7 @@ import { TASK_STATUS_META } from "../../format";
 import { partitionTopologyTasks } from "../../model/topologyPartition";
 import { workerLabel } from "../../model/workerPresence";
 import { TaskGraphView } from "../TaskGraphView";
-import type { AtlasBoardMeta, TaskGraphControls } from "../TaskGraphView";
+import type { TaskGraphControls } from "../TaskGraphView";
 import { TaskReportPane } from "../TaskReportPane";
 import type { TaskReportView } from "../TaskReportPane";
 import { WorkerSlotsView } from "../workers/WorkerSlotsView";
@@ -35,7 +35,6 @@ export function WorkspaceViewStack({
   reportView,
   workspaceRef,
   atlasRef,
-  setAtlasMeta,
   setCanvasIsolated,
   copyText,
   closeReport,
@@ -61,7 +60,6 @@ export function WorkspaceViewStack({
   readonly tasksTruncated: boolean;
   readonly workspaceRef: RefObject<HTMLDivElement | null>;
   readonly atlasRef: RefObject<TaskGraphControls | null>;
-  readonly setAtlasMeta: (meta: AtlasBoardMeta) => void;
   readonly setCanvasIsolated: (isolated: boolean) => void;
   readonly copyText: (label: string, text: string) => void;
   readonly closeReport: () => void;
@@ -198,7 +196,6 @@ export function WorkspaceViewStack({
                     onShowAll={
                       perspective !== "all" ? () => model.setPerspective("all") : undefined
                     }
-                    onBoardMetaChange={setAtlasMeta}
                     flyToTaskId={nav.flyToTaskId}
                     onFlightHandled={() => nav.setFlyToTaskId(null)}
                     onIsolationChange={setCanvasIsolated}

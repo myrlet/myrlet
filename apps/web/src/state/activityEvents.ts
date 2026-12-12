@@ -13,18 +13,26 @@
 import type { HubEventEnvelope } from "../api/types";
 
 /**
- * The Task ID an event envelope names for Activity, or `null` when the frame is
- * unrelated. Only `task.activity` carries an Activity invalidation today, and
- * its payload is read for `taskId` alone rather than trusted as state.
+ * The Task ID an event envelope names, or `null` when the payload carries no
+ * usable ID. The payload is read for `taskId` alone rather than trusted as
+ * state.
  */
-export function activityTaskId(envelope: HubEventEnvelope): string | null {
-  if (envelope.kind !== "task.activity") {
-    return null;
-  }
+export function eventTaskId(envelope: HubEventEnvelope): string | null {
   const payload = envelope.payload;
   if (typeof payload !== "object" || payload === null) {
     return null;
   }
   const taskId = (payload as { taskId?: unknown }).taskId;
   return typeof taskId === "string" && taskId !== "" ? taskId : null;
+}
+
+/**
+ * The Task ID an event envelope names for Activity, or `null` when the frame is
+ * unrelated. Only `task.activity` carries an Activity invalidation today.
+ */
+export function activityTaskId(envelope: HubEventEnvelope): string | null {
+  if (envelope.kind !== "task.activity") {
+    return null;
+  }
+  return eventTaskId(envelope);
 }

@@ -10,13 +10,13 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { makeDeliverable, makeTaskRecord } from "../../test/fixtures";
-import { TaskDeliverables } from "./TaskDeliverables";
+import { ResultAndArtifacts } from "./ResultAndArtifacts";
 
 afterEach(cleanup);
 
 function renderDeliverables(task: ReturnType<typeof makeTaskRecord>) {
   return render(
-    <TaskDeliverables task={task} outputs={[]} loaded onOpenReport={vi.fn()} />,
+    <ResultAndArtifacts task={task} outputs={[]} showEmptyState onOpenReport={vi.fn()} />,
   );
 }
 
@@ -26,7 +26,7 @@ function withResult(markdown: string) {
   });
 }
 
-describe("TaskDeliverables Result presence", () => {
+describe("ResultAndArtifacts Result presence", () => {
   it("offers the reader for a Result-only Task", () => {
     renderDeliverables(
       makeTaskRecord("result-only", { deliverable: withResult("# Result") }),

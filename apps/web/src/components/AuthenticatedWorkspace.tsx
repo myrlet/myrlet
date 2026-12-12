@@ -26,20 +26,13 @@ import { InspectorSlot } from "./InspectorSlot";
 import { PromptsModal } from "./prompts/PromptsModal";
 import { ShortcutsModal } from "./ShortcutsModal";
 
-import type { AtlasBoardMeta, TaskGraphControls } from "./TaskGraphView";
+import type { TaskGraphControls } from "./TaskGraphView";
 import type { WorkspaceMode, WorkspaceProjection } from "../model/workspaceMode";
 import type { TaskReportView } from "./TaskReportPane";
 import { WorkersDrawer } from "./WorkersDrawer";
 import { useWorkerCommandNotices } from "./useWorkerCommandNotices";
 import { WorkspaceChrome } from "./workspace/WorkspaceChrome";
 import { WorkspaceViewStack } from "./workspace/WorkspaceViewStack";
-
-const INITIAL_ATLAS_META: AtlasBoardMeta = {
-  zoomPercent: 100,
-  canRestore: false,
-  onCanvas: 0,
-  context: 0,
-};
 
 interface AuthenticatedWorkspaceProps {
   readonly hub: WorkspaceHub;
@@ -61,7 +54,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const [adminAccessOpen, setAdminAccessOpen] = useState(false);
   const promptsTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const [, setAtlasMeta] = useState<AtlasBoardMeta>(INITIAL_ATLAS_META);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [reportView, setReportView] = useState<TaskReportView | null>(null);
   const [pendingReportTaskId, setPendingReportTaskId] = useState<string | null>(null);
@@ -480,7 +472,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         tasksTruncated={hub.snapshot?.tasksTruncated ?? false}
         workspaceRef={workspaceRef}
         atlasRef={atlasRef}
-        setAtlasMeta={setAtlasMeta}
         setCanvasIsolated={setCanvasIsolated}
         copyText={copyText}
         closeReport={closeReport}

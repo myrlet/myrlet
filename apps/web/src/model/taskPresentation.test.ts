@@ -28,11 +28,31 @@ describe("Task presentation signal priority", () => {
     expect(pending.signal.tone).toBe("checking");
     expect(selectTaskPresentation(task, { workers, factsById: new Map([[task.id, null]]) }).signal.text).toBe("Routing unavailable");
     const routing = { preferredWorkerId: "w_gpu", requiredCapabilities: ["gpu", "ios", "android"] };
-    const refreshed = selectTaskPresentation(task, { workers, factsById: new Map([[task.id, { updatedAtMs: 9, routing, progress: null }]]) });
-    expect(refreshed.routingPending).toBe(false);
-    expect(refreshed.worker.kind).toBe("preferred");
-    expect(refreshed.signal.text).toBe("Missing capability · ios +1");
-    expect(refreshed.signal.ariaText).toContain("android");
+    const stale = selectTaskPresentation(task, { workers, factsById: new Map([[task.id, { updatedAtMs: 9, routing, progress: null }]]) });
+    expect(stale.routingPending).toBe(true);
+    expect(stale.worker.kind).toBe("unclaimed");
+    expect(stale.signal.tone).toBe("checking");
+    expect(stale.signal.text).toBe("Checking worker availability…");
+    const fresh = selectTaskPresentation(task, { workers, factsById: new Map([[task.id, { updatedAtMs: 10, routing, progress: null }]]) });
+    expect(fresh.routingPending).toBe(false);
+    expect(fresh.worker.kind).toBe("preferred");
+    expect(fresh.signal.text).toBe("Missing capability · ios +1");
+    expect(fresh.signal.ariaText).toContain("android");
+  });
+
+  it("keeps immutable routing hints for a claimed Task after a newer progress update", () => {
+    const task = makeSnapshot("t_claimed_stale", {
+      status: "dispatched",
+      claimedWorkerId: "w_gpu",
+      updatedAtMs: 20,
+    });
+    const routing = { preferredExecutorKind: "codex" as const };
+    const presentation = selectTaskPresentation(task, {
+      workers,
+      factsById: new Map([[task.id, { updatedAtMs: 19, routing, progress: null }]]),
+    });
+    expect(presentation.routingPending).toBe(false);
+    expect(presentation.executorKind).toBe("codex");
   });
 
   it("uses the same routing evidence for a staging card and its detail", () => {
@@ -57,6 +77,17 @@ describe("Task presentation signal priority", () => {
     const presentation = selectTaskPresentation(record, { workers });
     expect(presentation.signal.tone).toBe("missing-capability");
     expect(presentation.signal.text).toBe("Missing capability · tpu");
+  });
+
+  it("keeps a blocking dependency ahead of a missing capability for a held Task", () => {
+    const record = makeTaskRecord("t_held_blocked", {
+      status: "held",
+      blockedBy: [{ taskId: "AAAAAA000001", status: "queued" }],
+      task: { routing: { requiredCapabilities: ["tpu"] } },
+    });
+    const presentation = selectTaskPresentation(record, { workers });
+    expect(presentation.signal.tone).toBe("blocked");
+    expect(presentation.signal.text).toBe("Blocked by AAAAAA000001");
   });
 
   it("does not call a missing capability when no Worker record is loaded", () => {
@@ -105,6 +136,30 @@ describe("Task presentation signal priority", () => {
     const unconstrained = makeTaskRecord("t_slot_generic", { status: "queued" });
     expect(selectTaskPresentation(unconstrained, { workers: [fullWorker] }).signal.text).toBe(
       "Waiting for a free Slot",
+    );
+  });
+
+  it("does not wait for a Slot for a manual Task on Process-only Workers", () => {
+    const processOnly = makeWorker("w_process", {
+      inventory: { slots: 0, capabilities: [], executors: [{ kind: "process", models: [] }] },
+    });
+    const record = makeTaskRecord("t_manual_process", {
+      status: "queued",
+      task: { execution: { completionPolicy: "manual" } },
+    });
+    expect(selectTaskPresentation(record, { workers: [processOnly] }).signal.text).toBe(
+      "Waiting for a Worker to claim",
+    );
+
+    const snapshot = makeSnapshot(record.id, { status: "queued", updatedAtMs: record.updatedAtMs });
+    const factsById = new Map([[record.id, {
+      updatedAtMs: record.updatedAtMs,
+      routing: record.task.routing,
+      progress: null,
+      completionPolicy: "manual" as const,
+    }]]);
+    expect(selectTaskPresentation(snapshot, { workers: [processOnly], factsById }).signal.text).toBe(
+      "Waiting for a Worker to claim",
     );
   });
 

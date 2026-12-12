@@ -62,7 +62,6 @@ function renderGraphElement(
       onRestore={NOOP}
       onSelectTask={NOOP}
       onClearSelection={NOOP}
-      onBoardMetaChange={NOOP}
       controlsRef={controlsRef}
     />
   );
@@ -141,7 +140,6 @@ describe("TaskGraphView relation framing", () => {
         onRestore={NOOP}
         onSelectTask={NOOP}
         onClearSelection={NOOP}
-        onBoardMetaChange={NOOP}
         controlsRef={controlsRef}
       />,
     );
@@ -386,7 +384,6 @@ describe("TaskGraphView fly-to", () => {
         onRestore={NOOP}
         onSelectTask={NOOP}
         onClearSelection={NOOP}
-        onBoardMetaChange={NOOP}
         controlsRef={controlsRef}
       />,
     );
