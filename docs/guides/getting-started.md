@@ -109,7 +109,7 @@ code="$("$REPO/target/release/myrlet" --json enroll | jq -er '.enrollmentCode')"
 
 # Terminal 2 (operator): redeem it into the Hub/Worker root
 printf '%s\n' "$code" | env MYRLET_HOME="$HUB_HOME" \
-  "$REPO/target/release/worker" pair --hub-url "$MYRLET_HUB_URL"
+  "$REPO/target/release/myrlet" pair --hub-url "$MYRLET_HUB_URL"
 ```
 
 Create `$HUB_HOME/worker/worker.yaml` with the Worker-level shape owned by [`worker.yaml`](../architecture/storage.md#workeryaml):

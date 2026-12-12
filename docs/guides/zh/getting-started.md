@@ -109,7 +109,7 @@ code="$("$REPO/target/release/myrlet" --json enroll | jq -er '.enrollmentCode')"
 
 # 终端 2（操作者）：将其兑换到 Hub/Worker 根
 printf '%s\n' "$code" | env MYRLET_HOME="$HUB_HOME" \
-  "$REPO/target/release/worker" pair --hub-url "$MYRLET_HUB_URL"
+  "$REPO/target/release/myrlet" pair --hub-url "$MYRLET_HUB_URL"
 ```
 
 创建 `$HUB_HOME/worker/worker.yaml`，其 Worker 级结构由 [`worker.yaml`](../../architecture/storage.md#workeryaml) 定义：
