@@ -192,6 +192,34 @@ fn statement_trace_is_unregistered_when_the_closure_panics() {
     assert_eq!(count, 1, "the connection remains usable after the panic");
 }
 
+#[test]
+fn diagnostics_load_one_task_and_ignore_monitoring_tables() {
+    let conn = Connection::open_in_memory().unwrap();
+    schema::initialize(&conn, false).unwrap();
+    seed(&conn, 0, 1, 1);
+    let worker = WorkerId::new("0000000000000001");
+    conn.execute(
+        "INSERT INTO workers (worker_id, token_sha256, approval, inventory_json, created_at_ms) \
+        VALUES (?1, 'fixture', 'approved', ?2, 1)",
+        params![
+            worker.as_str(),
+            serde_json::to_string(&inventory(&[])).unwrap()
+        ],
+    )
+    .unwrap();
+    let online = HashSet::from([worker]);
+    let diagnose = |conn: &Connection| {
+        crate::eligibility::diagnose(conn, &TaskId::new("task_00000000"), &online, 1)
+    };
+    let (report, reads) =
+        count_statements_containing(&conn, "FROM tasks WHERE id =", diagnose).unwrap();
+    assert_eq!(report.diagnostics.online_eligible_worker_count, 1);
+    assert_eq!(reads, 1);
+    let (_, metric_reads) =
+        count_statements_containing(&conn, "worker_metric_samples", diagnose).unwrap();
+    assert_eq!(metric_reads, 0);
+}
+
 /// The wakeup scan pages through every queued Task exactly once in `(created_at_ms, id)`
 /// order, even when all Tasks share one `created_at_ms`, and reports the end of the queue.
 #[test]
@@ -206,6 +234,7 @@ fn queued_scan_pages_every_task_once_in_keyset_order() {
     loop {
         let page = list_queued_tasks(&conn, cursor.as_ref(), 100).unwrap();
         seen.extend(page.tasks.iter().map(|(id, _)| id.to_string()));
+        assert!(seen.len() <= 205, "the cursor must advance");
         match page.next {
             Some(next) => cursor = Some(next),
             None => break,
@@ -578,4 +607,45 @@ fn related_summary_statement_count_is_fixed_within_a_chunk() {
         overflow_count > page_count && overflow_count <= page_count * 2,
         "the second chunk repeats the fixed lookups only once: {page_count} -> {overflow_count}"
     );
+}
+
+/// Snapshot/list and related summary projections must not read the full record payload
+/// columns; the same row parser still reads every column a full record selects.
+#[test]
+fn summary_reads_select_only_the_narrow_projection() {
+    let conn = Connection::open_in_memory().unwrap();
+    schema::initialize(&conn, false).unwrap();
+    seed(&conn, 0, 2, 1);
+    let ids = vec![TaskId::new("task_00000000"), TaskId::new("task_00000001")];
+    for needle in [
+        "definition_json",
+        "deliverable_result_markdown",
+        "deliverable_summary",
+    ] {
+        let (snapshot, count) = count_statements_containing(&conn, needle, |conn| {
+            list_snapshot(conn, &HashSet::new(), 1_000, 1)
+        })
+        .unwrap();
+        assert_eq!(snapshot.tasks.len(), 2);
+        assert_eq!(count, 0, "the Snapshot page must not select {needle}");
+
+        let (page, count) = count_statements_containing(&conn, needle, |conn| {
+            list_tasks(conn, &TaskListQuery::default())
+        })
+        .unwrap();
+        assert_eq!(page.tasks.len(), 2);
+        assert_eq!(count, 0, "the Task List must not select {needle}");
+
+        let (related, count) =
+            count_statements_containing(&conn, needle, |conn| related_summaries(conn, &ids))
+                .unwrap();
+        assert_eq!(related.len(), 2);
+        assert_eq!(count, 0, "related summaries must not select {needle}");
+    }
+
+    let (record, count) =
+        count_statements_containing(&conn, "definition_json", |conn| get_task(conn, &ids[0]))
+            .unwrap();
+    assert_eq!(count, 1, "a full record still selects its definition");
+    assert_eq!(record.task.title, "seeded");
 }

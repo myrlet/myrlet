@@ -20,7 +20,7 @@ use protocol::{
 use crate::error::StoreError;
 use crate::events::latest_seq;
 use crate::inventory;
-use crate::task_row::{list_task_rows, load_task};
+use crate::task_row::{list_task_rows, load_task, TaskRow};
 use list::count_filtered_tasks;
 #[cfg(any(test, feature = "test-support"))]
 pub use list::{explain_global_task_list, list_filtered_task_rows};
@@ -128,7 +128,7 @@ pub fn get_task_tree(
             }
         }
     }
-    let rows = batch::load_rows_by_ids(conn, &ids)?;
+    let rows = batch::load_rows_by_ids(conn, &ids, batch::Projection::Record)?;
     Ok(TaskTreeResponse {
         root_task_id: start.root_task_id,
         tasks: batch::records(conn, &rows)?,
@@ -197,16 +197,15 @@ pub fn list_tasks(
 /// The caller supplies the diagnostics it already computed: the base read never invents a
 /// placeholder fleet observation. A caller that only needs base claimability passes the
 /// empty/default diagnostics deliberately.
-pub fn eligibility(
+pub(crate) fn eligibility(
     conn: &Connection,
-    task_id: &TaskId,
+    row: &TaskRow,
     diagnostics: EligibilityDiagnostics,
 ) -> Result<TaskEligibility, StoreError> {
-    let row = load_task(conn, task_id)?;
-    let blocked_by: Vec<BlockingDependency> = blocked_dependencies(conn, task_id)?;
+    let blocked_by: Vec<BlockingDependency> = blocked_dependencies(conn, &row.id)?;
     let claimable = row.status == TaskStatus::Queued && blocked_by.is_empty();
     Ok(TaskEligibility {
-        task_id: task_id.clone(),
+        task_id: row.id.clone(),
         claimable,
         blocked_by,
         diagnostics,
@@ -217,8 +216,15 @@ pub fn eligibility(
 /// cursor. Both the claimable scan and the wakeup scan page over exactly this order.
 const QUEUED_KEYSET_SQL: &str =
     "SELECT id, created_at_ms, definition_json FROM tasks WHERE status = 'queued' \
-     AND (?1 IS NULL OR created_at_ms > ?1 OR (created_at_ms = ?1 AND id > ?2)) \
+     AND created_at_ms >= ?1 AND (created_at_ms > ?1 OR id > ?2) \
      ORDER BY created_at_ms ASC, id ASC LIMIT ?3";
+
+/// Bounds for [`QUEUED_KEYSET_SQL`]; an empty cursor starts before every Task.
+fn queued_keyset_bounds(after: Option<&TaskCursor>) -> (i64, &str) {
+    after.map_or((i64::MIN, ""), |cursor| {
+        (cursor.created_at_ms, cursor.id.as_str())
+    })
+}
 
 /// Oldest `queued` Tasks this Worker's latest inventory could run, bounded by `limit`.
 ///
@@ -243,21 +249,15 @@ pub fn claimable_for_worker(
     let mut claimable = Vec::new();
     let mut cursor: Option<TaskCursor> = None;
     loop {
+        let (after_ms, after_id) = queued_keyset_bounds(cursor.as_ref());
         let rows = stmt
-            .query_map(
-                params![
-                    cursor.as_ref().map(|cursor| cursor.created_at_ms),
-                    cursor.as_ref().map(|cursor| cursor.id.as_str()),
-                    batch
-                ],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, String>(2)?,
-                    ))
-                },
-            )?
+            .query_map(params![after_ms, after_id, batch], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?
             .collect::<Result<Vec<_>, _>>()?;
         let exhausted = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
         for (id, created_at_ms, definition_json) in rows {
@@ -296,12 +296,9 @@ pub fn list_queued_tasks(
     let mut stmt = conn.prepare(QUEUED_KEYSET_SQL)?;
     // Fetch one extra row to learn whether a further page exists without a second query.
     let fetch = limit.saturating_add(1);
+    let (after_ms, after_id) = queued_keyset_bounds(after);
     let rows = stmt.query_map(
-        params![
-            after.map(|cursor| cursor.created_at_ms),
-            after.map(|cursor| cursor.id.as_str()),
-            i64::try_from(fetch).unwrap_or(i64::MAX)
-        ],
+        params![after_ms, after_id, i64::try_from(fetch).unwrap_or(i64::MAX)],
         |row| {
             Ok((
                 row.get::<_, String>(0)?,

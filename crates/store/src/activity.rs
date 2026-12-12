@@ -5,7 +5,7 @@
 //! The Hub stores the canonical wire JSON verbatim and never interprets any Harness format.
 //! The run record merges field by field; the Summary replaces the stored one.
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 
 use protocol::{
     ActivityItem, ActivityKind, ActivityPage, ActivityUploadReceipt, ActivityUploadRequest,
@@ -15,7 +15,7 @@ use protocol::{
 use crate::deliverable::EVENT_DELIVERABLE;
 use crate::error::StoreError;
 use crate::events::insert_event;
-use crate::task_row::load_task;
+use crate::task_row::{load_task, TaskRow};
 
 pub const EVENT_ACTIVITY: &str = "task.activity";
 
@@ -46,35 +46,24 @@ fn upsert_item(
     let seq = stored_i64(item.seq, "sequence")?;
     let kind = item.kind.as_str();
     let payload = payload_json(item)?;
-    let stored: Option<String> = conn
-        .query_row(
-            "SELECT payload_json FROM task_activity WHERE task_id = ?1 AND seq = ?2",
-            params![task_id.as_str(), seq],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if stored.as_deref() == Some(payload.as_str()) {
-        return Ok(false);
-    }
-    conn.execute(
+    let changed = conn.execute(
         "INSERT INTO task_activity (task_id, seq, kind, payload_json) \
          VALUES (?1, ?2, ?3, ?4) \
          ON CONFLICT(task_id, seq) DO UPDATE SET kind = excluded.kind, \
-         payload_json = excluded.payload_json",
+         payload_json = excluded.payload_json \
+         WHERE task_activity.payload_json IS NOT excluded.payload_json",
         params![task_id.as_str(), seq, kind, payload],
     )?;
-    Ok(true)
+    Ok(changed > 0)
 }
 
 /// Merge one run record into the Task's stored run columns as known.
 fn merge_run(
     tx: &rusqlite::Transaction<'_>,
-    task_id: &TaskId,
+    task: &TaskRow,
     run: &RunRecord,
 ) -> Result<bool, StoreError> {
-    let row = load_task(tx, task_id)?;
-    let mut next = row.run.clone();
-    let executor_changed = next.executor_kind != Some(run.executor_kind);
+    let mut next = task.run.clone();
     next.executor_kind = Some(run.executor_kind);
     if run.model.is_some() {
         next.model = run.model.clone();
@@ -109,18 +98,7 @@ fn merge_run(
     next.usage_cache_read_tokens = cache_read.or(next.usage_cache_read_tokens);
     next.usage_cache_write_tokens = cache_write.or(next.usage_cache_write_tokens);
     next.usage_reasoning_tokens = reasoning.or(next.usage_reasoning_tokens);
-    let changed = executor_changed
-        || next.model != row.run.model
-        || next.session_id != row.run.session_id
-        || next.started_at_ms != row.run.started_at_ms
-        || next.ended_at_ms != row.run.ended_at_ms
-        || next.end_outcome != row.run.end_outcome
-        || next.usage_input_tokens != row.run.usage_input_tokens
-        || next.usage_output_tokens != row.run.usage_output_tokens
-        || next.usage_cache_read_tokens != row.run.usage_cache_read_tokens
-        || next.usage_cache_write_tokens != row.run.usage_cache_write_tokens
-        || next.usage_reasoning_tokens != row.run.usage_reasoning_tokens;
-    if !changed {
+    if next == task.run {
         return Ok(false);
     }
     let usage = |count: Option<u64>| count.map(|n| stored_i64(n, "usage count")).transpose();
@@ -141,7 +119,7 @@ fn merge_run(
             usage(next.usage_cache_read_tokens)?,
             usage(next.usage_cache_write_tokens)?,
             usage(next.usage_reasoning_tokens)?,
-            task_id.as_str()
+            task.id.as_str()
         ],
     )?;
     Ok(true)
@@ -165,7 +143,7 @@ pub fn record_activity(
         activity_changed |= upsert_item(&tx, task_id, item)?;
     }
     if let Some(run) = &request.run {
-        activity_changed |= merge_run(&tx, task_id, run)?;
+        activity_changed |= merge_run(&tx, &task, run)?;
     }
     let mut events = Vec::new();
     if activity_changed {

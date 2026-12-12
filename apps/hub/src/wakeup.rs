@@ -25,10 +25,8 @@ use tokio::task::JoinHandle;
 
 use crate::state::{now_ms, HubState};
 use crate::ws::build_hub_frame;
-use protocol::{
-    HubWakeupPayload, SnapshotWorker, TaskCursor, TaskDefinition, TaskId, WorkerId, WorkerWireKind,
-};
-use store::StoreError;
+use protocol::{HubWakeupPayload, TaskCursor, TaskDefinition, TaskId, WorkerId, WorkerWireKind};
+use store::{inventory::SchedulingWorker, StoreError};
 
 const WAKEUP_SCAN_LIMIT: usize = 100;
 const WAKEUP_INTERVAL: Duration = Duration::from_secs(1);
@@ -116,15 +114,13 @@ async fn wake_eligible(state: &HubState) {
     if queued.is_empty() {
         return;
     }
-    let mut workers = match state.store.list_workers(state.online_map()).await {
+    let workers = match state.store.scheduling_workers(state.online_map()).await {
         Ok(workers) => workers,
         Err(error) => {
             tracing::warn!(%error, "could not read worker inventory");
             return;
         }
     };
-    workers.retain(SnapshotWorker::may_receive_work);
-    workers.sort_unstable_by(|a, b| a.worker_id.as_str().cmp(b.worker_id.as_str()));
     for (task_id, definition) in queued {
         if state.is_shutting_down() {
             return;
@@ -133,9 +129,9 @@ async fn wake_eligible(state: &HubState) {
         if last.is_some_and(|(_, sent)| sent.elapsed() < HINT_INTERVAL) {
             continue;
         }
-        let mut eligible: Vec<&SnapshotWorker> = workers
+        let mut eligible: Vec<&SchedulingWorker> = workers
             .iter()
-            .filter(|worker| can_run(worker, &definition))
+            .filter(|worker| worker.supports(&definition))
             .collect();
         for worker_id in marked_oversized(state, &task_id, &eligible) {
             if !context_now_fits(state, &task_id, &worker_id, &definition).await {
@@ -168,7 +164,7 @@ async fn wake_eligible(state: &HubState) {
 fn marked_oversized(
     state: &HubState,
     task_id: &TaskId,
-    eligible: &[&SnapshotWorker],
+    eligible: &[&SchedulingWorker],
 ) -> Vec<WorkerId> {
     let marks = state
         .oversized_contexts
@@ -218,7 +214,7 @@ async fn context_now_fits(
 /// The first Worker to hint: an exact `preferredWorkerId`, else a `roles` match for
 /// `preferredRole`, else a reported-inventory match for `preferredExecutorKind`, else the
 /// first eligible Worker in ID order.
-fn first_choice(eligible: &[&SnapshotWorker], definition: &TaskDefinition) -> usize {
+fn first_choice(eligible: &[&SchedulingWorker], definition: &TaskDefinition) -> usize {
     let routing = &definition.routing;
     if let Some(preferred) = &routing.preferred_worker_id {
         if let Some(index) = eligible
@@ -258,7 +254,7 @@ fn first_choice(eligible: &[&SnapshotWorker], definition: &TaskDefinition) -> us
 ///
 /// The eligible list is sorted by Worker ID, so a Task nobody claimed keeps rotating
 /// through every eligible Worker instead of parking on the last preference.
-fn next_in_rotation(eligible: &[&SnapshotWorker], previous: &WorkerId) -> Option<usize> {
+fn next_in_rotation(eligible: &[&SchedulingWorker], previous: &WorkerId) -> Option<usize> {
     if eligible.is_empty() {
         return None;
     }
@@ -305,18 +301,10 @@ pub fn spawn_wakeup_loop(state: &HubState) -> JoinHandle<()> {
     })
 }
 
-/// Whether a Worker's latest inventory can take the Task's hard routing constraints.
-fn can_run(worker: &SnapshotWorker, definition: &TaskDefinition) -> bool {
-    worker
-        .inventory
-        .as_ref()
-        .is_some_and(|inventory| definition.is_supported_by(inventory))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::{ExecutorKind, PermissionTier, WorkerApprovalStatus, WorkerInventory};
+    use protocol::{ExecutorKind, WorkerInventory};
     use std::sync::Arc;
     use store::HubStore;
 
@@ -359,24 +347,15 @@ mod tests {
         );
     }
 
-    fn worker(id: &str) -> SnapshotWorker {
-        SnapshotWorker {
+    fn worker(id: &str) -> SchedulingWorker {
+        SchedulingWorker {
             worker_id: WorkerId::new(id),
-            online: true,
-            revoked: false,
-            approval: WorkerApprovalStatus::Approved,
-            permission_tier: PermissionTier::Worker,
-            last_seen_at_ms: None,
-            active_tasks: 0,
             inventory: Some(WorkerInventory {
                 slots: 1,
                 capabilities: Vec::new(),
                 executors: vec![ExecutorKind::Process.into()],
             }),
-            unknown_capabilities: Vec::new(),
-            name: None,
             roles: Vec::new(),
-            metrics: Default::default(),
         }
     }
 
@@ -384,7 +363,7 @@ mod tests {
         serde_json::from_str(r#"{"title":"t","prompt":"p"}"#).unwrap()
     }
 
-    fn ids(eligible: &[&SnapshotWorker]) -> Vec<String> {
+    fn ids(eligible: &[&SchedulingWorker]) -> Vec<String> {
         eligible.iter().map(|w| w.worker_id.to_string()).collect()
     }
 

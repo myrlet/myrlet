@@ -271,6 +271,39 @@ fn into_snapshot_projected(
     })
 }
 
+/// Inputs shared by wakeup and eligibility. No metric, task-count or catalog queries.
+pub struct SchedulingWorker {
+    pub worker_id: WorkerId,
+    pub roles: Vec<String>,
+    pub inventory: Option<WorkerInventory>,
+}
+
+impl SchedulingWorker {
+    pub fn supports(&self, task: &protocol::TaskDefinition) -> bool {
+        self.inventory
+            .as_ref()
+            .is_some_and(|inventory| task.is_supported_by(inventory))
+    }
+}
+
+/// Keep the Worker-ID order from list_worker_rows for round-robin wakeups.
+pub fn scheduling_workers(
+    conn: &rusqlite::Connection,
+    online: &HashSet<WorkerId>,
+) -> Result<Vec<SchedulingWorker>, StoreError> {
+    list_worker_rows(conn)?
+        .into_iter()
+        .filter(|row| row.may_claim() && online.contains(&row.worker_id))
+        .map(|row| {
+            Ok(SchedulingWorker {
+                inventory: row.inventory()?,
+                worker_id: row.worker_id,
+                roles: row.roles,
+            })
+        })
+        .collect()
+}
+
 /// Every enrolled Worker with connectivity derived from the live connection map.
 ///
 /// The Hub capability list and dispatched-Task counts load once per Snapshot. Each Worker's

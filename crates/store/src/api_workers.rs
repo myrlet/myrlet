@@ -78,6 +78,9 @@ store_facade! {
     {
         inventory::update_worker_attributes(conn, &worker_id, &request, now_ms)
     }
+    scheduling_workers(online_map: HashSet<WorkerId>) -> Vec<inventory::SchedulingWorker> {
+        inventory::scheduling_workers(conn, &online_map)
+    }
     list_workers(online_map: HashSet<WorkerId>) -> Vec<SnapshotWorker> {
         inventory::list_workers(conn, &online_map)
     }

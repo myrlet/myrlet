@@ -20,7 +20,7 @@ use protocol::{
 
 use crate::error::StoreError;
 use crate::reads::PARAM_CHUNK;
-use crate::task_row::{task_row, TaskRow, TASK_COLUMNS};
+use crate::task_row::{summary_row, task_row, TaskRow, TASK_COLUMNS, TASK_SUMMARY_COLUMNS};
 
 /// Every derived field one bounded page or tree needs, fetched in batch.
 #[derive(Default)]
@@ -180,7 +180,7 @@ pub(crate) fn related_summaries(
     conn: &Connection,
     ids: &[TaskId],
 ) -> Result<Vec<RelatedTaskSummary>, StoreError> {
-    let rows = load_rows_by_ids(conn, ids)?;
+    let rows = load_rows_by_ids(conn, ids, Projection::Summary)?;
     let dependencies = load_dependencies(conn, ids)?;
     let blocked_by = load_blocked_dependencies(conn, ids)?;
     Ok(rows
@@ -201,18 +201,24 @@ pub(crate) fn related_summaries(
 pub(crate) fn load_rows_by_ids(
     conn: &Connection,
     ids: &[TaskId],
+    projection: Projection,
 ) -> Result<Vec<TaskRow>, StoreError> {
+    let (columns, decode): (_, fn(&rusqlite::Row<'_>) -> rusqlite::Result<TaskRow>) =
+        match projection {
+            Projection::Record => (TASK_COLUMNS, task_row),
+            Projection::Summary => (TASK_SUMMARY_COLUMNS, summary_row),
+        };
     if ids.is_empty() {
         return Ok(Vec::new());
     }
     let mut by_id = HashMap::with_capacity(ids.len());
     for chunk in ids.chunks(PARAM_CHUNK) {
         let sql = format!(
-            "SELECT {TASK_COLUMNS} FROM tasks WHERE id IN ({})",
+            "SELECT {columns} FROM tasks WHERE id IN ({})",
             placeholders(chunk.len())
         );
         let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), task_row)?;
+        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), decode)?;
         for row in rows {
             let row = row?;
             by_id.insert(row.id.clone(), row);

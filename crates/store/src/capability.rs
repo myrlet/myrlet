@@ -99,16 +99,19 @@ pub fn remove_capability(
 /// Task definitions are stored as JSON, so the check reads them through SQLite's JSON
 /// functions rather than deserializing every Task.
 fn capability_in_use(conn: &Connection, name: &str) -> Result<bool, StoreError> {
-    let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM tasks WHERE status IN ('held', 'queued', 'dispatched') \
-         AND EXISTS ( \
-             SELECT 1 FROM json_each(tasks.definition_json, '$.routing.requiredCapabilities') \
-             WHERE json_each.value = ?1 \
+    let in_use: bool = conn.query_row(
+        "SELECT EXISTS ( \
+             SELECT 1 FROM tasks \
+             WHERE status NOT IN ('finished', 'cancelled') \
+             AND EXISTS ( \
+                 SELECT 1 FROM json_each(tasks.definition_json, '$.routing.requiredCapabilities') \
+                 WHERE json_each.value = ?1 \
+             ) \
          )",
         params![name],
         |row| row.get(0),
     )?;
-    Ok(count > 0)
+    Ok(in_use)
 }
 
 fn changed_event(

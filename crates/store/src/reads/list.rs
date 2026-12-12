@@ -6,7 +6,7 @@ use rusqlite::Connection;
 use protocol::{TaskArchiveFilter, TaskCursor, TaskListQuery};
 
 use crate::error::StoreError;
-use crate::task_row::{task_row, TaskRow, TASK_COLUMNS};
+use crate::task_row::{summary_row, TaskRow, TASK_SUMMARY_COLUMNS};
 
 /// The cursor continuation, applied only to the list page and never to the count.
 const CURSOR_CLAUSE: &str = "(t.created_at_ms < ? OR (t.created_at_ms = ? AND t.id < ?))";
@@ -76,7 +76,7 @@ pub fn list_filtered_task_rows(
     );
     let sql = list_sql(&clauses);
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(rusqlite::params_from_iter(values), task_row)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(values), summary_row)?;
     let mut tasks = Vec::new();
     for row in rows {
         tasks.push(row?);
@@ -89,7 +89,7 @@ pub fn list_filtered_task_rows(
 /// The Task List page statement: user filters plus the cursor continuation, newest first.
 fn list_sql(clauses: &[&str]) -> String {
     format!(
-        "SELECT {TASK_COLUMNS} FROM tasks t{} \
+        "SELECT {TASK_SUMMARY_COLUMNS} FROM tasks t{} \
          ORDER BY t.created_at_ms DESC, t.id DESC LIMIT ?",
         where_clause(clauses)
     )
