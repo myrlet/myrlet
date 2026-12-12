@@ -337,12 +337,12 @@ mod tests {
             config,
             std::sync::Arc::new(store::HubStore::open_in_memory().unwrap()),
         );
-        let verifier = protocol::hash_password("first passphrase").unwrap();
+        let created_verifier = protocol::hash_password("first passphrase").unwrap();
         let (created, _) = state
             .store
             .run_local_admin(
                 LocalAdminCommand::WebPasswordCreate {
-                    verifier: verifier.clone(),
+                    verifier: created_verifier.clone(),
                 },
                 now_ms(),
             )
@@ -351,21 +351,29 @@ mod tests {
         assert!(created.ok);
         // A second create-only attempt now fails: a Web login credential already exists.
         // Rotating to the *same* encoded verifier is accepted, so a fresh one is used.
+        let rejected_verifier = protocol::hash_password("second passphrase").unwrap();
         let failing = LocalAdminCommand::WebPasswordCreate {
-            verifier: protocol::hash_password("second passphrase").unwrap(),
+            verifier: rejected_verifier.clone(),
         };
         let reply = run_command(state, failing).await;
         assert!(!reply.ok);
         assert_eq!(reply.operation, "web_password_create");
 
         let logged = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+        // The label of the rejected operation is what the log carries.
         assert!(
             logged.contains("web_password_create"),
             "the failure is logged with its operation label: {logged}"
         );
+        // Neither the rejected command's verifier (the one the logging path actually saw)
+        // nor the earlier accepted one may reach a log sink.
         assert!(
-            !logged.contains(&verifier),
-            "the log must not disclose verifier material: {logged}"
+            !logged.contains(&rejected_verifier),
+            "the log must not disclose the rejected command's verifier: {logged}"
+        );
+        assert!(
+            !logged.contains(&created_verifier),
+            "the log must not disclose any verifier material: {logged}"
         );
     }
 }
