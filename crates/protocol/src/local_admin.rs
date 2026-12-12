@@ -20,7 +20,11 @@ pub const MAX_LOCAL_ADMIN_REPLY_BYTES: usize = 1024 * 1024;
 pub const LOCAL_ADMIN_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// One Hub-local Root operation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// `Debug` is written by hand: the passphrase commands carry PBKDF2 verifier material that
+/// must never reach a log line, and any future formatter of this type would otherwise
+/// disclose it. Only the stable operation label and non-secret identifiers are shown.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "operation",
     rename_all = "snake_case",
@@ -51,6 +55,16 @@ pub enum LocalAdminCommand {
     WebPasswordRotate { verifier: String },
 }
 
+impl std::fmt::Debug for LocalAdminCommand {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LocalAdminCommand")
+            .field("operation", &self.kind())
+            .field("verifier", &self.has_verifier().then_some("<redacted>"))
+            .finish_non_exhaustive()
+    }
+}
+
 impl LocalAdminCommand {
     /// Stable operation label used in replies and `--json` output.
     pub fn kind(&self) -> &'static str {
@@ -68,10 +82,21 @@ impl LocalAdminCommand {
             Self::WebPasswordRotate { .. } => "web_password_rotate",
         }
     }
+
+    /// Whether this command carries derived passphrase verifier material.
+    fn has_verifier(&self) -> bool {
+        matches!(
+            self,
+            Self::WebPasswordCreate { .. } | Self::WebPasswordRotate { .. }
+        )
+    }
 }
 
 /// One local Root reply. `ok` is `false` for a refused operation; the message is safe text.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// `Debug` is written by hand so a one-time issued Web Admin Token can never be logged; the
+/// operator sees it on the terminal exactly once, through the CLI renderer.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalAdminReply {
     pub operation: String,
@@ -116,6 +141,24 @@ impl LocalAdminReply {
     /// The display token a create/rotate returned, if this reply carries one.
     pub fn issued_token(&self) -> Option<&str> {
         self.web_admin_token.as_deref()
+    }
+}
+
+impl std::fmt::Debug for LocalAdminReply {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LocalAdminReply")
+            .field("operation", &self.operation)
+            .field("ok", &self.ok)
+            .field("message", &self.message)
+            .field("web_credential_exists", &self.web_credential_exists)
+            .field("requests", &self.requests.len())
+            .field("credentials", &self.credentials.len())
+            .field(
+                "web_admin_token",
+                &self.web_admin_token.as_ref().map(|_| "<redacted>"),
+            )
+            .finish_non_exhaustive()
     }
 }
 
@@ -264,5 +307,51 @@ mod tests {
         assert_eq!(value["operation"], "web_password_rotate");
         assert_eq!(value["verifier"], "pbkdf2-sha256$600000$aa$bb");
         assert_eq!(command.kind(), "web_password_rotate");
+    }
+
+    /// The derived verifier is wire material only: neither its command nor an issued-token
+    /// reply may disclose it through `Debug`, which is what a `tracing` field renders.
+    #[test]
+    fn debug_output_never_discloses_verifier_or_issued_token() {
+        for command in [
+            LocalAdminCommand::WebPasswordCreate {
+                verifier: "pbkdf2-sha256$600000$aa$bb".into(),
+            },
+            LocalAdminCommand::WebPasswordRotate {
+                verifier: "pbkdf2-sha256$600000$aa$bb".into(),
+            },
+        ] {
+            let rendered = format!("{command:?}");
+            assert!(
+                !rendered.contains("pbkdf2-sha256$600000$aa$bb"),
+                "{rendered}"
+            );
+            assert!(rendered.contains("<redacted>"), "{rendered}");
+            assert!(rendered.contains(command.kind()), "{rendered}");
+        }
+        // A non-sensitive command renders its identifier and carries no verifier value; the
+        // redaction marker only appears where a verifier actually exists.
+        let non_secret = format!(
+            "{:?}",
+            LocalAdminCommand::DeviceRequestApprove {
+                request_id: "req_1".into()
+            }
+        );
+        assert!(
+            non_secret.contains("device_request_approve"),
+            "{non_secret}"
+        );
+        assert!(!non_secret.contains("<redacted>"), "{non_secret}");
+
+        let reply = LocalAdminReply {
+            web_admin_token: Some("pbkdf2-sha256$600000$aa$bb".into()),
+            ..LocalAdminReply::ok(&LocalAdminCommand::WebTokenCreate, "created")
+        };
+        let rendered = format!("{reply:?}");
+        assert!(
+            !rendered.contains("pbkdf2-sha256$600000$aa$bb"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("<redacted>"), "{rendered}");
     }
 }
