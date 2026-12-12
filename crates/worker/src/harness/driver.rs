@@ -62,36 +62,19 @@ pub(crate) async fn run(
 ) {
     let NativeLaunch {
         harness,
-        task_id,
-        execution_ref,
-        stdin,
-        phase,
+        task_dir,
+        model,
+        startup_prompt,
         events_path,
         start_offset,
-        startup_prompt,
-        model,
-        completion_policy,
-        task_dir,
-        runner,
-    } = launch;
-    let codec = (harness.events.codec)();
-    let mut driver = Driver {
-        published,
-        task_id,
-        execution_ref,
-        codec,
-        stdin: Some(stdin),
-        lines: follow::follow(events_path, start_offset),
-        phase,
-        runner,
-        machine: Machine::new(harness.profile, completion_policy),
-        replies: HashMap::new(),
-        timers: Vec::new(),
-        next_call: 0,
-        terminating: false,
-        blind: false,
-        write_bound: open::OPEN_BOUND,
-    };
+        ..
+    } = &launch;
+    let harness = *harness;
+    let task_dir = task_dir.clone();
+    let model = model.clone();
+    let startup_prompt = startup_prompt.clone();
+    let lines = follow::follow(events_path.clone(), *start_offset);
+    let mut driver = Driver::new(launch, published, lines);
     if let Err(failure) = open_session(
         &mut driver,
         harness,
@@ -113,6 +96,33 @@ pub(crate) async fn run(
     publish(&driver.machine, &driver.published);
     let _ = opened.send(Opened::Ready);
     driver.serve(&mut commands).await;
+}
+
+impl Driver {
+    /// The one driver for `launch`, following `lines` from its socket list.
+    fn new(
+        launch: NativeLaunch,
+        published: watch::Sender<Option<ExecutionState>>,
+        lines: mpsc::Receiver<Vec<u8>>,
+    ) -> Self {
+        Self {
+            published,
+            task_id: launch.task_id,
+            execution_ref: launch.execution_ref,
+            codec: (launch.harness.events.codec)(),
+            stdin: Some(launch.stdin),
+            lines,
+            phase: launch.phase,
+            runner: launch.runner,
+            machine: Machine::new(launch.harness.profile, launch.completion_policy),
+            replies: HashMap::new(),
+            timers: Vec::new(),
+            next_call: 0,
+            terminating: false,
+            blind: false,
+            write_bound: open::OPEN_BOUND,
+        }
+    }
 }
 
 /// Open the native Session and hand over the startup prompt.
@@ -158,18 +168,7 @@ impl Driver {
                 }
                 record = self.lines.recv(), if !self.blind => match record {
                     Some(record) => self.on_record(&record).await,
-                    None => {
-                        // Pi RPC and the App Server never exit by themselves: without their
-                        // records nothing can settle or close the execution, so end it. Gate
-                        // admission and observation first: the control channel can no longer
-                        // be reconciled, so no further native work may be accepted and no
-                        // usable idle may be advertised while termination converges.
-                        tracing::warn!(task = %self.task_id, "native stdout is no longer followed; ending the execution");
-                        self.blind = true;
-                        let actions = self.machine.control_lost();
-                        self.perform(actions).await;
-                        self.terminate();
-                    }
+                    None => self.on_follower_lost().await,
                 },
                 Some(message) = commands.recv() => {
                     self.next_call += 1;
@@ -181,6 +180,21 @@ impl Driver {
                 () = sleep_until(next_timer), if next_timer.is_some() => self.fire_timers().await,
             }
         }
+    }
+
+    /// The stdout follower ended; no native record can arrive any more.
+    ///
+    /// Pi RPC and the App Server never exit by themselves: without their records nothing can
+    /// settle or close the execution, so end it. Admission and observation are gated first:
+    /// the control channel can no longer be reconciled, so no further native work may be
+    /// accepted and no usable idle may be advertised while termination converges. Termination
+    /// itself stays the ordinary bounded ProcessRunner cancel path.
+    async fn on_follower_lost(&mut self) {
+        tracing::warn!(task = %self.task_id, "native stdout is no longer followed; ending the execution");
+        self.blind = true;
+        let actions = self.machine.control_lost();
+        self.perform(actions).await;
+        self.terminate();
     }
 
     pub(super) async fn on_record(&mut self, record: &[u8]) {
@@ -299,11 +313,12 @@ mod tests {
     use std::sync::Arc;
 
     use protocol::{CompletionPolicy, ExecutionRef, ExecutionState, TaskId};
-    use tokio::sync::mpsc;
+    use tokio::sync::{mpsc, oneshot, watch};
 
-    use crate::adapter::runner::ProcessRunner;
+    use crate::adapter::runner::{ExecutionPhase, ProcessRunner};
     use crate::adapter::{SpawnSpec, StdinMode};
     use crate::harness::control::{NativeLaunch, Opened, Registry};
+    use crate::harness::driver::Driver;
     use crate::harness::HarnessKind;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -352,22 +367,24 @@ mod tests {
         assert_eq!(ended.execution_ref, execution_ref);
     }
 
-    /// Once the stdout follower is lost, admission is closed immediately: no native work is
-    /// accepted in the interval before termination converges, and no usable idle is advertised.
+    /// Once the stdout follower is lost, admission closes deterministically before any process
+    /// termination: the driver publishes `closing` while the execution is still live, rejects a
+    /// fresh Append with `Closing`, never advertises idle, and never writes the append natively.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_lost_stdout_follower_rejects_native_work_immediately() {
+    async fn a_lost_stdout_follower_gates_admission_before_termination() {
         use protocol::{ControlOperation, ControlOutcome, ControlReason, TaskControlPayload};
 
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("task");
         protocol::ensure_private_dir(&dir).unwrap();
         let runner = ProcessRunner::new();
-        let (on_exit, mut exited) = mpsc::channel(1);
-        // A native process that records everything it reads and stays alive, so only the
-        // driver's own gate can stop further native work.
+        let (on_exit, _exited) = mpsc::channel(1);
+        // A native process that records everything it reads and ignores SIGTERM, so ordinary
+        // termination cannot win a timing race: the pre-termination window is deterministic
+        // until the runner's grace escalates to SIGKILL.
         let args = [
             "-c".to_owned(),
-            "while IFS= read -r line; do printf '%s\\n' \"$line\" >> stdin.log; done; exec sleep 30"
+            "trap '' TERM; while IFS= read -r line; do printf '%s\\n' \"$line\" >> stdin.log; done; exec sleep 60"
                 .to_owned(),
         ];
         let spec = SpawnSpec {
@@ -384,81 +401,85 @@ mod tests {
         let task_id = TaskId::new("task_blind_admission");
         let spawned = runner.spawn("sh", &task_id, spec, on_exit).unwrap();
         let execution_ref: ExecutionRef = spawned.execution_ref.clone();
-        let registry = Arc::new(Registry::default());
-        // The follower cannot open its file, so the driver observes the loss on its own and
-        // must gate admission before the process ends.
-        let opened = registry.start(NativeLaunch {
+        let (state_tx, published) = watch::channel(Some(ExecutionState::Running));
+        let (_records_tx, lines) = mpsc::channel(1);
+        let launch = NativeLaunch {
             harness: HarnessKind::Claude.harness(),
             task_id: task_id.clone(),
             execution_ref: execution_ref.clone(),
             stdin: spawned.control_stdin.unwrap(),
-            phase: spawned.phase,
-            events_path: dir.join("missing.jsonl"),
+            phase: spawned.phase.clone(),
+            events_path: dir.join("events.jsonl"),
             start_offset: 0,
             startup_prompt: "go".into(),
             model: None,
             completion_policy: CompletionPolicy::Manual,
             task_dir: dir.clone(),
             runner,
-        });
-        assert_eq!(opened.await.unwrap(), Opened::Ready);
-
-        // Wait for the serialized observation to report closing (or the execution to end):
-        // that is the interval between follower loss and termination convergence. It must
-        // never publish a usable idle first.
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-        loop {
-            let observed: Vec<_> = registry
-                .execution_states()
-                .into_iter()
-                .filter(|(id, _)| *id == task_id)
-                .map(|(_, state)| state)
-                .collect();
-            match observed.first() {
-                Some(ExecutionState::Closing) | None => break,
-                Some(state) => assert_ne!(
-                    *state,
-                    ExecutionState::Idle,
-                    "a lost stdout follower must never advertise idle"
-                ),
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "the driver never gated"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-
-        // In that window, native work is rejected without reaching the Harness.
-        let request = TaskControlPayload {
-            task_id: task_id.clone(),
-            request_id: "after_follower_loss".into(),
-            operation: ControlOperation::Append,
-            message: Some("must not be accepted".into()),
-            delivery: None,
         };
-        let answer = registry.control(&execution_ref, &request).await;
-        assert!(
-            matches!(
-                (answer.outcome, answer.reason),
-                (ControlOutcome::Rejected, Some(ControlReason::Closing))
-                    | (
-                        ControlOutcome::Unavailable,
-                        Some(ControlReason::NoLiveExecution)
-                    )
-            ),
-            "lost stdout must never accept native work: {answer:?}"
+        let mut driver = Driver::new(launch, state_tx.clone(), lines);
+        // Hand over the startup prompt exactly as `open_session` does, then observe the loss.
+        let actions = driver.machine.start("go".into());
+        driver.perform(actions).await;
+        driver.on_follower_lost().await;
+
+        // The pre-termination window: Closing is published, the process is still running, and
+        // no usable idle was ever published.
+        assert_eq!(
+            *published.borrow(),
+            Some(ExecutionState::Closing),
+            "follower loss publishes Closing, never Idle"
         );
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!(*driver.phase.borrow(), ExecutionPhase::Running);
+
+        // A fresh Append is rejected with Closing through the same admission path the driver
+        // serves, before any native write.
+        driver.next_call += 1;
+        let call = driver.next_call;
+        let actions = driver.machine.control(
+            call,
+            &TaskControlPayload {
+                task_id,
+                request_id: "after_follower_loss".into(),
+                operation: ControlOperation::Append,
+                message: Some("must not be accepted".into()),
+                delivery: None,
+            },
+        );
+        // Simulate the driver's reply delivery for this call so the answer is observable.
+        let (reply_tx, reply_rx) = oneshot::channel();
+        driver.replies.insert(call, reply_tx);
+        driver.perform(actions).await;
+        let answer = reply_rx.await.expect("the append is answered");
+        assert_eq!(
+            (answer.outcome, answer.reason),
+            (ControlOutcome::Rejected, Some(ControlReason::Closing)),
+            "lost stdout rejects native work before termination"
+        );
+        assert_eq!(
+            *driver.phase.borrow(),
+            ExecutionPhase::Running,
+            "the rejection happened while the execution was still live"
+        );
+        // Nothing was written to the native process for the rejected append.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         let stdin = std::fs::read_to_string(dir.join("stdin.log")).unwrap_or_default();
         assert!(
             !stdin.contains("must not be accepted"),
             "the rejected append never reached the native process: {stdin:?}"
         );
-        // The gated execution still converges through the ordinary bounded path.
-        tokio::time::timeout(std::time::Duration::from_secs(15), exited.recv())
+        // Ordinary termination still converges afterwards.
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(15), async {
+                driver
+                    .phase
+                    .wait_for(|phase| *phase != ExecutionPhase::Running)
+                    .await
+                    .is_ok()
+            })
             .await
-            .expect("the gated execution still ends")
-            .unwrap();
+            .is_ok(),
+            "the execution still terminates"
+        );
     }
 }

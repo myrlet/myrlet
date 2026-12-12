@@ -917,3 +917,158 @@ fn a_queued_message_is_recovered_before_a_new_idle_append() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Bounded reconciliation of a prompt whose native state was never established.
+// ---------------------------------------------------------------------------
+
+fn has_reconcile(actions: &[Action], op: Op) -> bool {
+    actions.iter().any(|action| {
+        matches!(
+            action,
+            Action::Arm {
+                timer: Timer::Reconcile(armed),
+                ..
+            } if *armed == op
+        )
+    })
+}
+
+/// An idle Append whose ACK never arrives, with no whole-execution timeout, is bounded: the
+/// reconcile timer ends it through the ordinary close path instead of holding it forever.
+#[test]
+fn an_ack_timeout_with_no_native_evidence_is_bounded_by_reconciliation() {
+    let mut machine = idle_manual(HarnessKind::Codex);
+    let actions = drive!(machine, machine.control(1, &follow("a", "work")));
+    let op = commands(&actions)[0].0;
+    let timed_out = machine.timer(Timer::Response(op));
+    assert_eq!(reply(&timed_out, 1).outcome, ControlOutcome::Uncertain);
+    assert!(
+        has_reconcile(&timed_out, op),
+        "the unresolved prompt arms its reconciliation bound"
+    );
+    assert_eq!(
+        machine.execution_state(),
+        Some(ExecutionState::Running),
+        "uncertainty is preserved, never settled"
+    );
+    // Before the bound elapses, nothing is terminated.
+    let reconciled = machine.timer(Timer::Reconcile(op));
+    assert!(
+        closes(&reconciled),
+        "the reconcile bound enters the close path"
+    );
+    assert!(has_close_grace(&reconciled));
+    assert_eq!(machine.execution_state(), Some(ExecutionState::Closing));
+    // The ordinary close grace then terminates the group.
+    assert_eq!(machine.timer(Timer::CloseGrace), vec![Action::Terminate]);
+}
+
+/// A latched Close converges even when the ACK never arrives: the reconciliation bound ends
+/// the unresolved execution through the same drain/close rules.
+#[test]
+fn a_close_latched_on_an_unresolved_prompt_converges_without_a_task_timeout() {
+    let mut machine = idle_manual(HarnessKind::Pi);
+    let actions = drive!(machine, machine.control(1, &follow("a", "work")));
+    let op = commands(&actions)[0].0;
+    machine.timer(Timer::Response(op));
+    let closed = machine.control(2, &close("c"));
+    assert_eq!(reply(&closed, 2).outcome, ControlOutcome::Accepted);
+    assert!(
+        !closes(&closed),
+        "the unresolved turn is not closed prematurely"
+    );
+    assert!(closes(&machine.timer(Timer::Reconcile(op))));
+    assert_eq!(machine.execution_state(), Some(ExecutionState::Closing));
+    assert_eq!(machine.timer(Timer::CloseGrace), vec![Action::Terminate]);
+}
+
+/// A late definitive rejection or handled-no-run reconciles the prompt before the bound, so
+/// a manual execution returns to usable idle and never terminates.
+#[test]
+fn a_late_definitive_response_reconciles_before_the_reconcile_bound() {
+    for handled in [false, true] {
+        let mut machine = idle_manual(HarnessKind::Pi);
+        let actions = drive!(machine, machine.control(1, &follow("a", "work")));
+        let op = commands(&actions)[0].0;
+        machine.timer(Timer::Response(op));
+        let late = machine.native(Native::Response {
+            op,
+            result: if handled {
+                Ok(NativeReply {
+                    handled: true,
+                    cleared: Vec::new(),
+                })
+            } else {
+                Err("no free turn".into())
+            },
+        });
+        assert!(
+            !closes(&late),
+            "{handled}: a definitive no-run does not close"
+        );
+        let idle = machine.timer(Timer::Reconcile(op));
+        assert!(
+            idle.is_empty(),
+            "{handled}: ownership was reconciled, so the bound is inert"
+        );
+        assert_eq!(machine.execution_state(), Some(ExecutionState::Idle));
+    }
+}
+
+/// A valid late start record reconciles the prompt; the reconcile bound is then inert and
+/// the genuinely running turn settles normally instead of being terminated as unresolved.
+#[test]
+fn a_late_start_before_the_reconcile_bound_preserves_the_running_turn() {
+    let mut machine = idle_manual(HarnessKind::Codex);
+    let actions = drive!(machine, machine.control(1, &follow("a", "work")));
+    let op = commands(&actions)[0].0;
+    machine.timer(Timer::Response(op));
+    machine.native(Native::TurnStarted);
+    assert!(
+        machine.timer(Timer::Reconcile(op)).is_empty(),
+        "native start evidence reconciles the prompt before the bound"
+    );
+    assert_eq!(machine.execution_state(), Some(ExecutionState::Running));
+    let settled = machine.native(Native::Settled);
+    assert!(!closes(&settled), "the settled manual execution idles");
+    assert_eq!(machine.execution_state(), Some(ExecutionState::Idle));
+}
+
+/// A delayed ACK alone is not settlement: the turn stays running and only its own settlement
+/// (or the bound, if it never comes) ends it.
+#[test]
+fn a_delayed_ack_does_not_settle_an_unreconciled_turn() {
+    let mut machine = idle_manual(HarnessKind::Pi);
+    let actions = drive!(machine, machine.control(1, &follow("a", "work")));
+    let op = commands(&actions)[0].0;
+    machine.timer(Timer::Response(op));
+    let late_ack = machine.native(ok(op));
+    assert!(commands(&late_ack).is_empty() && !closes(&late_ack));
+    assert_eq!(
+        machine.execution_state(),
+        Some(ExecutionState::Running),
+        "an ACK never manufactures settlement"
+    );
+    assert!(machine.timer(Timer::Reconcile(op)).is_empty());
+    assert_eq!(machine.execution_state(), Some(ExecutionState::Running));
+    assert!(!closes(&machine.native(Native::Settled)));
+    assert_eq!(machine.execution_state(), Some(ExecutionState::Idle));
+}
+
+/// The bound never terminates a turn that accepted work is still draining: a latched Close
+/// with an in-flight accepted follow-up waits for it rather than cutting it off.
+#[test]
+fn reconciliation_preserves_accepted_work_before_terminating() {
+    // Claude holds follow-ups in the Worker, so the accepted message is genuinely pending.
+    let mut machine = started_policy(HarnessKind::Claude, CompletionPolicy::Manual);
+    let held = machine.control(1, &follow("f", "queued"));
+    assert_eq!(reply(&held, 1).reason, Some(ControlReason::HeldByWorker));
+    let closed = machine.control(2, &close("c"));
+    assert_eq!(reply(&closed, 2).outcome, ControlOutcome::Accepted);
+    let drained = drive!(machine, machine.native(Native::Settled));
+    assert_eq!(commands(&drained)[0].1, Command::Prompt("queued".into()));
+    assert!(!closes(&drained), "the accepted follow-up must run first");
+    let closing = machine.native(Native::Settled);
+    assert!(closes(&closing), "only after the drained work settles");
+}

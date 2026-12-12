@@ -17,6 +17,12 @@ use super::recent::{Fingerprint, Recent, Registered};
 
 /// Bound for one native command response.
 pub const RESPONSE_BOUND: Duration = Duration::from_secs(5);
+/// Reconciliation bound for a prompt whose native state was never established: no ACK, no
+/// turn-start record and no settlement. Once it elapses the execution is ended through the
+/// ordinary close path instead of being held as Running/Closing forever when the Task has no
+/// whole-execution timeout. It is deliberately far above any observed native start latency and
+/// applies only to unresolved control state, never to a turn native evidence established.
+pub const RECONCILE_BOUND: Duration = Duration::from_secs(60);
 /// Grace for the group to exit after stdin closes on settlement.
 pub const CLOSE_GRACE: Duration = Duration::from_secs(10);
 /// Re-check of a settled Pi run that still reports natively queued messages.

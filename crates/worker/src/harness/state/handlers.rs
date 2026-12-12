@@ -3,7 +3,8 @@
 use protocol::{AppendDelivery, ControlOutcome, ControlReason};
 
 use super::{
-    Action, Command, InFlight, Machine, NativeReply, Op, Purpose, Timer, Written, RESPONSE_BOUND,
+    Action, Command, InFlight, Machine, NativeReply, Op, Purpose, Timer, Written, RECONCILE_BOUND,
+    RESPONSE_BOUND,
 };
 
 impl Machine {
@@ -214,6 +215,7 @@ impl Machine {
     pub(super) fn on_timer(&mut self, timer: Timer) {
         match timer {
             Timer::Response(op) => self.response_timed_out(op),
+            Timer::Reconcile(op) => self.reconcile_timed_out(op),
             Timer::CloseGrace => self.out.push(Action::Terminate),
             Timer::SettleRecheck => {
                 let recovering = self
@@ -230,6 +232,24 @@ impl Machine {
                 }
             }
         }
+    }
+
+    /// Reconcile a prompt whose native state was never established (no ACK, no start record,
+    /// no settlement) once [`RECONCILE_BOUND`] has elapsed.
+    ///
+    /// A turn that native evidence established is left alone: its settlement (or the
+    /// whole-execution timeout) ends it. An unresolved prompt ends the execution through the
+    /// ordinary close path, exactly as control loss does, so Closing converges and Finish and
+    /// Slot release follow. The prompt is never replayed and a missing ACK is never treated
+    /// as settlement.
+    fn reconcile_timed_out(&mut self, op: Op) {
+        if !self.owns_turn(op) {
+            // Native evidence reconciled this prompt (start or settlement); nothing to do.
+            return;
+        }
+        tracing::warn!("native prompt state was never established; ending the execution");
+        self.start_closing();
+        self.advance();
     }
 
     fn response_timed_out(&mut self, op: Op) {
@@ -252,9 +272,11 @@ impl Machine {
             Purpose::IdleAppend { call } => {
                 // A missing ACK is uncertainty, not settlement: the write may have started a
                 // turn whose records have not been observed yet. Keep the turn active so no
-                // later prompt overlaps it and no usable idle is advertised; a settlement or
-                // a late definitive response reconciles it, and the whole-execution timeout
-                // remains the hard bound if control can never be reconciled.
+                // later prompt overlaps it and no usable idle is advertised. A settlement or
+                // a late definitive response reconciles it; if none ever arrives, this
+                // prompt's reconciliation timer ends the execution through the ordinary
+                // close path, so a Task with no whole-execution timeout cannot hang it.
+                self.arm(Timer::Reconcile(op), RECONCILE_BOUND);
                 self.reply(
                     call,
                     ControlOutcome::Uncertain,
@@ -266,7 +288,12 @@ impl Machine {
                 self.inflight.remove(&op);
                 self.start_closing();
             }
-            Purpose::Prompt => {}
+            Purpose::Prompt => {
+                // The startup or Worker-held prompt was written but never acknowledged. Its
+                // turn stays active (no idle, no overlap); a start/settlement reconciles it,
+                // and the reconciliation timer bounds the case where none ever arrives.
+                self.arm(Timer::Reconcile(op), RECONCILE_BOUND);
+            }
         }
         self.advance();
     }
