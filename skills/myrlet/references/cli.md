@@ -123,7 +123,7 @@ These commands run inside a Harness started by a Worker. They take **no Hub cred
 
 | Command | Credential | Purpose |
 | --- | --- | --- |
-| `myrlet login` | None; Device Authorization | Start Device Authorization, show the request ID/user code/verification URL, poll, and store the one-time credential at `$MYRLET_HOME/credentials.json` (`0600`) |
+| `myrlet login` | None; Device Authorization | Start Device Authorization, show the request ID/user code/verification URL, poll, and store the one-time credential at `$MYRLET_HOME/credentials.json` (`0600`). With `--json`, the approval instructions are progress on `stderr` and `stdout` carries exactly one object (`hubOrigin`, `credentialId`) on success, or nothing on failure |
 | `myrlet logout` | None | Clear the local Admin credential file; does not revoke the server-side credential |
 | `myrlet whoami` | None | Show the stored Admin credential's Hub origin and credential ID without sending it |
 | `myrlet enroll [--ttl-seconds <n>] [--suggested-worker-id <worker-id>]` | Admin | Operator bootstrap: issue a one-time pairing code; `--suggested-worker-id` supplies a default Worker ID when pairing omits one |

@@ -38,7 +38,7 @@ pub async fn run_with_io<W: Write, E: Write, F: Fn(&str) -> Option<String>>(
         Err(failure) => return report(failure.error, failure.json, stderr),
     };
     let json = parsed.json;
-    match dispatch(parsed, &env, stdout).await {
+    match dispatch(parsed, &env, stdout, stderr).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => report(error, json, stderr),
     }
@@ -76,10 +76,15 @@ fn report<E: Write>(error: CliError, json: bool, stderr: &mut E) -> ExitCode {
     ExitCode::from(exit_code)
 }
 
-async fn dispatch<W: Write, F: Fn(&str) -> Option<String>>(
+/// Run the parsed command.
+///
+/// `stderr` carries human progress and diagnostics even under `--json`, so `stdout` holds
+/// exactly one JSON object (the result or the already-reported error) in that mode.
+async fn dispatch<W: Write, E: Write, F: Fn(&str) -> Option<String>>(
     parsed: args::ParsedCli,
     env: &F,
     stdout: &mut W,
+    stderr: &mut E,
 ) -> Result<(), CliError> {
     if let args::Command::Help(command) = &parsed.command {
         let text = command.and_then(args::help_for).unwrap_or(help::SUMMARY);
@@ -99,5 +104,5 @@ async fn dispatch<W: Write, F: Fn(&str) -> Option<String>>(
         admin_token: admin_token.as_deref(),
         home: home.as_deref(),
     };
-    commands::execute(&environment, parsed.command, parsed.json, stdout).await
+    commands::execute(&environment, parsed.command, parsed.json, stdout, stderr).await
 }

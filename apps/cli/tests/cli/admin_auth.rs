@@ -35,6 +35,48 @@ async fn login_reports_terminal_device_states_instead_of_cursor_expiry() {
     }
 }
 
+/// `--json login` keeps the approval instructions visible but off `stdout`, so the success
+/// path emits exactly one JSON object and a terminal failure emits none.
+#[tokio::test]
+async fn a_json_login_emits_one_stdout_object_and_progress_on_stderr() {
+    let hub = Hub::default();
+    let url = start(hub).await;
+    let home = short_worker_home("worker-bearer");
+
+    let (status, out, err) = run_with_home(&["--json", "login"], &url, None, home.path()).await;
+    assert_eq!(status, ExitCode::SUCCESS, "{err}");
+    // Exactly one JSON object on stdout, carrying the terminal-approved identity.
+    let receipt: Value = serde_json::from_str(out.trim()).expect("stdout is one JSON object");
+    assert_eq!(receipt["hubOrigin"], Value::String(url.clone()));
+    assert_eq!(receipt["credentialId"], "adm_login");
+    assert!(
+        !out.contains("Waiting for approval"),
+        "progress must not corrupt the JSON result: {out}"
+    );
+    // The operator still sees the approval instructions, plus the user code, on stderr.
+    assert!(err.contains("Waiting for approval"), "{err}");
+    assert!(err.contains("User code"), "{err}");
+    // Neither the device code nor the issued credential is ever rendered.
+    assert!(!out.contains("device-secret") && !err.contains("device-secret"));
+    assert!(!out.contains("new-admin-token") && !err.contains("new-admin-token"));
+
+    // A terminal failure writes no stdout at all and keeps structured error output as the
+    // final stderr line (the approval instructions precede it on the same stream).
+    let hub = Hub::default();
+    *hub.device_token_reply.lock().unwrap() = DeviceTokenReply::Expired;
+    let url = start(hub).await;
+    let (status, out, err) = run_with_home(&["--json", "login"], &url, None, home.path()).await;
+    assert_eq!(status, ExitCode::from(1u8), "{err}");
+    assert!(
+        out.is_empty(),
+        "failure leaves no partial success on stdout: {out}"
+    );
+    let last = err.lines().last().expect("an error line");
+    let error: Value = serde_json::from_str(last).expect("one structured error object");
+    assert_eq!(error["error"]["code"], "RuntimeError");
+    assert!(err.contains("DeviceAuthorizationExpired"), "{err}");
+}
+
 #[tokio::test]
 async fn a_readable_root_credential_is_preferred_over_the_worker_file() {
     let hub = Hub::default();

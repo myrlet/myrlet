@@ -18,7 +18,11 @@ pub(crate) struct DevicesListView {
 }
 
 /// `login` start: the operator approves `requestId`/`userCode` elsewhere.
-pub fn login_started<W: Write>(
+///
+/// This is progress, never a result: under `--json` it goes to the error stream so `stdout`
+/// holds exactly one JSON object (the outcome), while a human still sees the approval
+/// instructions. It carries no device code and no credential.
+pub fn login_started<W: Write + ?Sized>(
     out: &mut W,
     origin: &str,
     request_id: &str,
@@ -39,6 +43,8 @@ pub fn login_started<W: Write>(
         "  sudo env MYRLET_HOME=<hub-data-root> myrlet approve device:{request_id} --local"
     )?;
     writeln!(out)?;
+    // End with a newline: under `--json` this progress shares `stderr` with a later
+    // structured error object, which must begin on its own line.
     writeln!(out, "Waiting for approval…")
 }
 
