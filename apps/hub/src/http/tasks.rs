@@ -160,53 +160,37 @@ pub async fn get_task(
 ) -> Result<Response, ApiError> {
     let caller = authenticate(&state, &headers).await?;
     let task_id = ids::task_id(task_id)?;
-    if caller.is_global() {
-        let task = state.store.get_task(task_id.clone()).await?;
-        let execution_state = execution_state(&state, &task_id).await;
-        return Ok(Json(TaskReadResponse::Full {
-            task,
+    let mut read = if caller.is_global() {
+        Some(TaskReadResponse::Full {
+            task: state.store.get_task(task_id).await?,
             related: Vec::new(),
             related_truncated: false,
-            execution_state,
+            execution_state: None,
         })
-        .into_response());
-    }
-    let worker_id = caller.worker_scope()?;
-    let read = state
-        .store
-        .worker_task_read(worker_id, task_id.clone())
-        .await?;
-    concealed(match read {
-        Some(TaskReadResponse::Full {
-            task,
-            related,
-            related_truncated,
-            ..
-        }) => {
-            let execution_state = execution_state(&state, &task_id).await;
-            Some(TaskReadResponse::Full {
-                task,
-                related,
-                related_truncated,
-                execution_state,
-            })
+    } else {
+        state
+            .store
+            .worker_task_read(caller.worker_scope()?, task_id)
+            .await?
+    };
+    // The authorized record already carries the claim and status. A one-hop summary
+    // never receives a live sample, even if its Worker happens to be connected.
+    if let Some(TaskReadResponse::Full {
+        task,
+        execution_state,
+        ..
+    }) = &mut read
+    {
+        if task.status == TaskStatus::Dispatched
+            && task.task.execution.completion_policy == protocol::CompletionPolicy::Manual
+        {
+            *execution_state = task.claimed_worker_id.as_ref().and_then(|worker| {
+                let connection = state.current_connection(worker)?;
+                state.execution_state(worker, &connection, &task.id)
+            });
         }
-        other => other,
-    })
-}
-
-/// The claiming Worker's current-connection observation of this Task's live execution, when
-/// the Worker still holds the same connection and reported one. Sampled by the heartbeat,
-/// never derived from Progress, assistant text, or Task status; a related-only read never
-/// carries it.
-async fn execution_state(state: &HubState, task_id: &TaskId) -> Option<protocol::ExecutionState> {
-    let worker_id = state
-        .store
-        .dispatched_worker(task_id.clone())
-        .await
-        .ok()??;
-    let connection_id = state.current_connection(&worker_id)?;
-    state.execution_state(&worker_id, &connection_id, task_id)
+    }
+    concealed(read)
 }
 
 /// `GET /v1/tasks/{id}/activity`: a `seq`-ordered Activity page. Owner/Admin for any Task;

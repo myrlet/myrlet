@@ -20,7 +20,7 @@ use super::build_hub_frame;
 const CANCEL_REPLAY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Maximum time a failed replay's best-effort close frame may block teardown.
-const SESSION_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+pub(super) const SESSION_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// A cancellation replay that could not finish. The caller closes the session so the
 /// Worker reconnects and `worker.hello` retries; no queue or scheduler is involved.
@@ -448,6 +448,21 @@ mod replay_tests {
             0,
             "the stalled close frame was never written"
         );
+    }
+
+    #[tokio::test]
+    async fn a_stalled_live_write_expires_without_renewing_the_lease() {
+        let gate = Gate::closed_at(0);
+        let mut sink = RecordingSink::new(gate.clone());
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(20);
+        let sent = tokio::time::timeout(
+            Duration::from_secs(1),
+            crate::ws::send_message(&mut sink, Message::Text("hint".into()), deadline),
+        )
+        .await
+        .expect("blocked send must release the session");
+        assert!(!sent);
+        assert_eq!(gate.frames(), 0);
     }
 
     #[tokio::test]

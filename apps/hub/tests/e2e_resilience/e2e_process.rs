@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use crate::fixtures::{clear_trust_gates, show_status, status, submit_task};
+use crate::fixtures::{
+    clear_trust_gates, show_status, status, submit_task, submit_task_preferring,
+};
 use crate::harness::{
     binaries, cli, enroll_and_pair, poll, register_capability, run_cli_once, shutdown,
     spawn_daemon, start_hub, write_script, SHARED_BOUNDARY,
@@ -85,7 +87,15 @@ async fn cross_process_hub_worker_cli_end_to_end() {
         home.join("worker/credentials.json").exists(),
         "pair wrote no credentials"
     );
-    let sleep_script = write_script(directory.path(), "sleep.sh", "#!/bin/sh\nexec sleep 30\n");
+    let started = directory.path().join("sleep.started");
+    let sleep_script = write_script(
+        directory.path(),
+        "sleep.sh",
+        &format!(
+            "#!/bin/sh\n: > '{}'\nexec sleep 30\n",
+            shell_quote(&started)
+        ),
+    );
     let context_path = directory.path().join("context.md");
     protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
@@ -158,12 +168,15 @@ async fn cross_process_hub_worker_cli_end_to_end() {
     assert_eq!(listed["progressSummary"]["percentage"], 100);
 
     // 7. Submit -> claim -> cancel while the Harness sleeps.
-    let second = submit_task(&cli, "e2e-2", "E2E cancel", "Sleep", "shell", None);
+    let second = submit_task_preferring(&cli, "e2e-2", "E2E cancel", "shell", "pi");
     poll(
-        "the second task to be claimed",
+        "the second task's sleep script to start",
         Duration::from_secs(10),
-        || (show_status(&cli.run(&["--json", "show", &second])) == "dispatched").then_some(()),
+        || started.exists().then_some(()),
     );
+    let running = cli.run(&["--json", "show", &second]);
+    assert_eq!(show_status(&running), "dispatched");
+    assert_eq!(running["task"]["executorKind"], "pi");
     let cancel = ["--json", "cancel", &second, "--reason", "stop e2e"];
     let cancelled = cli.run(&cancel);
     assert_eq!(status(&cancelled), "cancelled", "cancel: {cancelled}");
