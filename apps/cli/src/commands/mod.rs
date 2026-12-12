@@ -71,7 +71,7 @@ pub async fn execute<W: Write, E: Write>(
         Command::Help(_) => Ok(()),
         Command::CheckConfig => worker_setup::check_config(env, json, stdout),
         Command::Pair { hub_url, worker_id } => {
-            worker_setup::pair(env, hub_url, worker_id, json, stdout).await
+            worker_setup::pair(env, hub_url, worker_id, json, stdout, stderr).await
         }
         Command::ImportWorker { file, stdin } => {
             worker_setup::import(env, file, stdin, json, stdout)

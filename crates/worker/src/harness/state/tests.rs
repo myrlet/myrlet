@@ -676,20 +676,180 @@ fn a_late_ack_does_not_disturb_a_latched_close() {
     assert_eq!(machine.execution_state(), Some(ExecutionState::Closing));
 }
 
-/// A timed-out idle append whose turn never produced a native start record releases its
-/// optimistic turn, so a Close drains immediately rather than waiting for an absent reply.
+/// A missing ACK is uncertainty, not settlement: a timed-out idle Append whose turn may
+/// still start stays active, is never reported as usable idle, and a latched Close drains
+/// only once native evidence (settlement) or a definitive late no-run reconciles it.
 #[test]
-fn a_timed_out_append_with_no_started_turn_releases_the_optimistic_turn() {
+fn a_timed_out_append_is_uncertain_and_keeps_the_turn_owned() {
     let mut machine = idle_manual(HarnessKind::Codex);
     let actions = drive!(machine, machine.control(1, &follow("a", "work")));
     let op = commands(&actions)[0].0;
     let timed_out = machine.timer(Timer::Response(op));
     assert_eq!(reply(&timed_out, 1).outcome, ControlOutcome::Uncertain);
-    // No `TurnStarted` was observed: the execution is available again.
-    assert_eq!(machine.execution_state(), Some(ExecutionState::Idle));
+    assert_eq!(
+        machine.execution_state(),
+        Some(ExecutionState::Running),
+        "absence of an ACK is uncertainty, never settlement"
+    );
+    // A Close latches but must not close stdin while the native turn may still be running.
     let closed = machine.control(2, &close("c"));
     assert_eq!(reply(&closed, 2).outcome, ControlOutcome::Accepted);
-    assert!(closes(&closed), "Close drains a turn that never started");
+    assert!(!closes(&closed), "no EOF while the turn may be active");
+    // The turn really ran and settles: only then does the latched Close drain.
+    machine.native(Native::TurnStarted);
+    let closing = machine.native(Native::Settled);
+    assert!(closes(&closing));
+    assert_eq!(machine.execution_state(), Some(ExecutionState::Closing));
+}
+
+/// A turn observed before its ACK times out is genuinely running: the timeout must not
+/// clear it, and an Append/Close arriving afterwards must not overlap it.
+#[test]
+fn a_start_before_the_ack_timeout_keeps_the_running_turn() {
+    let mut machine = idle_manual(HarnessKind::Codex);
+    let actions = drive!(machine, machine.control(1, &follow("a", "work")));
+    let op = commands(&actions)[0].0;
+    machine.native(Native::TurnStarted);
+    let timed_out = machine.timer(Timer::Response(op));
+    assert_eq!(reply(&timed_out, 1).outcome, ControlOutcome::Uncertain);
+    assert_eq!(machine.execution_state(), Some(ExecutionState::Running));
+    // A further append is held (Pi/Codex) or queued behind the running turn, never written.
+    let later = machine.control(2, &follow("b", "more"));
+    assert_eq!(reply(&later, 2).reason, Some(ControlReason::HeldByWorker));
+    assert!(commands(&later).is_empty(), "no concurrent native prompt");
+    // Close waits for the running turn; settlement drains the accepted follow-up first and
+    // only a second settlement closes.
+    let closed = machine.control(3, &close("c"));
+    assert!(!closes(&closed));
+    let drained = machine.native(Native::Settled);
+    assert_eq!(
+        commands(&drained)[0].1,
+        Command::Prompt("more".into()),
+        "the accepted follow-up runs before closing"
+    );
+    assert!(!closes(&drained));
+    assert!(closes(&machine.native(Native::Settled)));
+}
+
+/// Close latched before the ACK timeout is released by a definitive late rejection: the
+/// prompt never ran, so the latched Close drains instead of waiting forever.
+#[test]
+fn a_late_rejection_after_close_and_timeout_drains_the_latched_close() {
+    let mut machine = idle_manual(HarnessKind::Codex);
+    let actions = drive!(machine, machine.control(1, &follow("a", "work")));
+    let op = commands(&actions)[0].0;
+    machine.timer(Timer::Response(op));
+    let closed = machine.control(2, &close("c"));
+    assert_eq!(reply(&closed, 2).outcome, ControlOutcome::Accepted);
+    assert!(!closes(&closed), "still uncertain while the turn may run");
+    // The late, definitive answer says the prompt started no turn.
+    let late = machine.native(Native::Response {
+        op,
+        result: Err("no free turn".into()),
+    });
+    assert!(
+        closes(&late),
+        "a definitive no-run releases the optimistic turn and drains the Close"
+    );
+    assert_eq!(machine.execution_state(), Some(ExecutionState::Closing));
+}
+
+/// A late `handled` disposition (a command that ran without a run) also releases the
+/// optimistic turn and lets the latched Close drain.
+#[test]
+fn a_late_handled_response_after_close_and_timeout_drains_the_latched_close() {
+    let mut machine = idle_manual(HarnessKind::Pi);
+    let actions = drive!(machine, machine.control(1, &follow("a", "/status")));
+    let op = commands(&actions)[0].0;
+    machine.timer(Timer::Response(op));
+    let closed = machine.control(2, &close("c"));
+    assert!(!closes(&closed));
+    let late = machine.native(Native::Response {
+        op,
+        result: Ok(NativeReply {
+            handled: true,
+            cleared: Vec::new(),
+        }),
+    });
+    assert!(closes(&late), "a handled no-run drains the Close");
+}
+
+/// An older response for an earlier prompt must not clear the state of a newer turn.
+#[test]
+fn an_older_response_never_clears_a_newer_turn() {
+    let mut machine = idle_manual(HarnessKind::Pi);
+    let first = drive!(machine, machine.control(1, &follow("a", "one")));
+    let first_op = commands(&first)[0].0;
+    // Settlement precedes the ACK, then a new prompt starts the next turn.
+    machine.native(Native::TurnStarted);
+    machine.native(Native::Settled);
+    let second = drive!(machine, machine.control(2, &follow("b", "two")));
+    let second_op = commands(&second)[0].0;
+    machine.native(Native::TurnStarted);
+    // The stale rejection for the first prompt arrives while the second turn runs.
+    let stale = machine.native(Native::Response {
+        op: first_op,
+        result: Err("too late".into()),
+    });
+    assert!(
+        !stale.contains(&Action::CloseStdin) && commands(&stale).is_empty(),
+        "the stale response starts and ends nothing"
+    );
+    assert_eq!(
+        machine.execution_state(),
+        Some(ExecutionState::Running),
+        "the newer turn is untouched"
+    );
+    // Its own settlement still ends the newer turn normally, without closing under manual.
+    let settled = machine.native(Native::Settled);
+    assert!(
+        !closes(&settled),
+        "manual settlement idles, it does not close"
+    );
+    assert_eq!(machine.execution_state(), Some(ExecutionState::Idle));
+    let _ = second_op;
+}
+
+/// A stale settlement for an earlier turn cannot settle a newer optimistic prompt: ownership
+/// still belongs to the newer prompt, whose close path waits for its own evidence.
+#[test]
+fn a_settlement_before_the_first_ack_with_a_later_prompt_stays_ordered() {
+    let mut machine = idle_manual(HarnessKind::Claude);
+    let first = drive!(machine, machine.control(1, &follow("a", "one")));
+    let _first_op = commands(&first)[0].0;
+    // Claude acknowledges no user message: the handover itself is the acceptance.
+    assert_eq!(reply(&first, 1).outcome, ControlOutcome::Accepted);
+    machine.native(Native::Settled);
+    let second = drive!(machine, machine.control(2, &follow("b", "two")));
+    assert!(commands(&second)
+        .iter()
+        .any(|(_, command)| matches!(command, Command::Prompt(_))));
+    assert_eq!(machine.execution_state(), Some(ExecutionState::Running));
+    machine.native(Native::Settled);
+    assert_eq!(machine.execution_state(), Some(ExecutionState::Idle));
+}
+
+/// A definitive rejection of an idle Append on intact control returns the manual execution
+/// to idle without a fabricated settlement (re-checked against prompt ownership).
+#[test]
+fn a_rejected_idle_append_returns_to_usable_idle() {
+    let mut machine = idle_manual(HarnessKind::Pi);
+    let actions = drive!(machine, machine.control(1, &follow("a", "work")));
+    let op = commands(&actions)[0].0;
+    let rejected = machine.native(Native::Response {
+        op,
+        result: Err("busy".into()),
+    });
+    assert_eq!(
+        reply(&rejected, 1).reason,
+        Some(ControlReason::NativeRejected)
+    );
+    assert_eq!(machine.execution_state(), Some(ExecutionState::Idle));
+    // The rejection is a definitive no-run, not a turn: a later Append starts normally.
+    let again = drive!(machine, machine.control(2, &follow("b", "more")));
+    assert!(commands(&again)
+        .iter()
+        .any(|(_, command)| matches!(command, Command::Prompt(_))));
 }
 
 /// A settlement that arrives before the append's acknowledgment is authoritative: the late

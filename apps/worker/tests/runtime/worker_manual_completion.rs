@@ -289,14 +289,16 @@ async fn a_native_process_that_stops_reading_is_ended_without_a_timeout() {
     let mut hub = support::start_with_manual_executor(ExecutorKind::Claude).await;
     let (directory, _home) = support::temp_home();
     let fake = directory.path().join("claude");
-    // Reading the first prompt settles once, then closing the read side keeps the process
-    // alive (it never exits) while any further write fails with a broken pipe.
+    // The fake closes its read side before it emits the settle record, so by the time the
+    // Worker (and this test) can observe settlement the pipe is already dead. Emitting the
+    // record first would leave a window in which an append into the still-open pipe is
+    // legitimately delivered, making the dead-pipe assertion racy rather than deterministic.
     std::fs::write(
         &fake,
         "#!/bin/sh\n\
 IFS= read -r line || true\n\
-printf '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}\\n'\n\
 exec 0<&-\n\
+printf '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}\\n'\n\
 exec sleep 120\n",
     )
     .expect("write fake");
@@ -306,7 +308,15 @@ exec sleep 120\n",
         &hub,
         &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
     );
-    hub.complete_handshake().await;
+    // Complete the handshake with a short heartbeat interval, so the test can observe the
+    // Worker's published settlement without waiting a full default interval.
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame_with(
+        support::CONNECTION_ID,
+        100,
+        20_000,
+    ));
     claim_until(&mut hub).await;
     // The native execution is registered and has settled to idle once its observation says so.
     assert!(
@@ -318,18 +328,10 @@ exec sleep 120\n",
         .await,
         "the claimed execution started"
     );
-    // Wait for the first turn to settle (one `result` line in the captured stdout).
-    let dir = task_dir(&running.home);
-    assert!(
-        support::eventually(
-            || std::fs::read(dir.join("events.jsonl")).is_ok_and(|bytes| bytes
-                .windows(b"\"result\"".len())
-                .any(|w| w == b"\"result\"")),
-            Duration::from_secs(15),
-        )
-        .await,
-        "the first turn settled before the dead-pipe append"
-    );
+    // Wait for the Worker's own observation of settlement, not the raw `result` line: the
+    // record can be on disk while the driver still holds the turn active, and an Append in
+    // that window is legitimately a held follow-up rather than a dead-pipe write.
+    wait_heartbeat_idle(&mut hub).await;
 
     // Append into the now-dead pipe: the write fails, so the execution must not stay idle.
     let (frame, _) = control_frame("req_dead", "append", Some("this write will fail"));
@@ -369,6 +371,31 @@ async fn claim_until(hub: &mut StubHub) {
             _ => panic!("the Worker claimed the manual Task"),
         }
     }
+}
+
+/// Wait for a heartbeat that publishes [`TASK`] as `idle`.
+///
+/// This is the Worker's own serialized observation that the turn settled and the execution is
+/// available for input, so a test that appends afterwards acts on a settled execution rather
+/// than racing the raw stdout record. Frames that are not the awaited heartbeat are skipped.
+async fn wait_heartbeat_idle(hub: &mut StubHub) {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let frame = hub.next_frame_within(Duration::from_secs(15)).await;
+            if frame["kind"] == "worker.heartbeat" {
+                if let Some(states) = frame["payload"]["executionStates"].as_array() {
+                    if states
+                        .iter()
+                        .any(|entry| entry["taskId"] == TASK && entry["state"] == "idle")
+                    {
+                        return;
+                    }
+                }
+            }
+        }
+    })
+    .await
+    .expect("a heartbeat publishes the settled manual execution as idle");
 }
 
 /// The whole-execution timeout is a single wall-clock limit: an idle manual execution is
@@ -726,5 +753,196 @@ async fn the_timeout_bounds_a_graceful_drain() {
     })
     .await;
     assert!(finish.is_ok(), "the drain converges Finish at the deadline");
+    running.stop().await;
+}
+
+/// A manual Harness execution runs several turns in one process; the Worker uploads one
+/// ordered Activity timeline across all of them and archives the exact multi-turn stdout.
+///
+/// This is the deterministic counterpart to the opt-in real-Harness smoke test: it uses the
+/// real `HarnessCliAdapter`, native codec, driver and state machine, with a scripted fake.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_multi_turn_manual_execution_uploads_ordered_activity_and_the_full_archive() {
+    use std::io::Read;
+
+    use flate2::read::GzDecoder;
+    use protocol::{ActivityData, LifecyclePhase};
+
+    let mut hub = support::start_with_manual_executor(ExecutorKind::Claude).await;
+    let (directory, _home) = support::temp_home();
+    let fake = directory.path().join("claude");
+    // One turn per `user` message: init, the echoed user record, assistant text, and a result.
+    // stdin EOF ends the process (the graceful Close).
+    std::fs::write(
+        &fake,
+        "#!/bin/sh\n\
+turns=0\n\
+while IFS= read -r line; do\n\
+  turns=$((turns + 1))\n\
+  printf '%s\\n' \"$line\" >> stdin.log\n\
+  printf '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"multi-session\"}\\n'\n\
+  printf '{\"type\":\"user\",\"isReplay\":true,\"message\":{\"role\":\"user\",\"content\":\"turn %d\"}}\\n' \"$turns\"\n\
+  printf '{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"answer %d\"}]}}\\n' \"$turns\"\n\
+  printf '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"summary %d\"}\\n' \"$turns\"\n\
+done\n",
+    )
+    .expect("write fake claude");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let running = support::boot(
+        &hub,
+        &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
+    );
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame_with(
+        support::CONNECTION_ID,
+        100,
+        20_000,
+    ));
+    claim_until(&mut hub).await;
+    let dir = task_dir(&running.home);
+    assert!(
+        support::eventually(|| turns_received(&dir) >= 1, Duration::from_secs(15)).await,
+        "the startup prompt reached the native process"
+    );
+    wait_heartbeat_idle(&mut hub).await;
+
+    // A delayed Append runs the next turn of the same manual execution.
+    let (frame, _) = control_frame("req_turn_two", "append", Some("second turn"));
+    hub.send_frame(frame);
+    assert_eq!(
+        control_reply(&mut hub, "req_turn_two", Duration::from_secs(10)).await["outcome"],
+        "accepted"
+    );
+    assert!(
+        support::eventually(|| turns_received(&dir) >= 2, Duration::from_secs(10)).await,
+        "the appended turn ran"
+    );
+    wait_heartbeat_idle(&mut hub).await;
+
+    // Close drains and ends the execution, so the final Activity flush and archive follow.
+    let (frame, _) = control_frame("req_close", "close", None);
+    hub.send_frame(frame);
+    assert_eq!(
+        control_reply(&mut hub, "req_close", Duration::from_secs(10)).await["outcome"],
+        "accepted"
+    );
+
+    // Collect Activity until the archive is confirmed.
+    let mut items = Vec::new();
+    let mut archive = None;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
+    while archive.is_none() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the closed execution converged Activity and the archive"
+        );
+        match tokio::time::timeout(Duration::from_millis(200), hub.next_report()).await {
+            Ok(Report::Activity { items: batch, .. }) => {
+                for item in batch {
+                    if !items
+                        .iter()
+                        .any(|stored: &protocol::ActivityItem| stored.seq == item.seq)
+                    {
+                        items.push(item);
+                    }
+                }
+            }
+            Ok(Report::Archive {
+                compressed,
+                raw_length,
+                ..
+            }) => archive = Some((compressed, raw_length)),
+            _ => {}
+        }
+    }
+
+    items.sort_by_key(|item: &protocol::ActivityItem| item.seq);
+    assert_eq!(
+        items.iter().map(|item| item.seq).collect::<Vec<_>>(),
+        (0..items.len() as u64).collect::<Vec<_>>(),
+        "Activity seq is contiguous from zero"
+    );
+
+    // Two parsed turns, in order, each with a start and an end boundary.
+    let boundaries: Vec<(u64, LifecyclePhase)> = items
+        .iter()
+        .filter_map(|item| match &item.data {
+            ActivityData::Lifecycle(data) if data.scope == protocol::LifecycleScope::Turn => {
+                Some((item.seq, data.phase))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        boundaries
+            .iter()
+            .filter(|(_, phase)| *phase == LifecyclePhase::Start)
+            .count(),
+        2,
+        "two native turns are projected: {boundaries:?}"
+    );
+    assert_eq!(
+        boundaries
+            .iter()
+            .filter(|(_, phase)| *phase == LifecyclePhase::End)
+            .count(),
+        2,
+        "both turns produced a terminal record: {boundaries:?}"
+    );
+
+    // Assistant text of both turns, in turn order.
+    let assistant: Vec<&str> = items
+        .iter()
+        .filter_map(|item| match &item.data {
+            ActivityData::Message(data) if data.role == protocol::MessageRole::Assistant => {
+                Some(data.text.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        assistant,
+        ["answer 1", "answer 2"],
+        "each turn's assistant output is uploaded once, in order"
+    );
+
+    // The startup prompt is not an Activity item (it is the first replay); the appended
+    // message is the only genuine user item, echoed by the second turn.
+    let user: Vec<&str> = items
+        .iter()
+        .filter_map(|item| match &item.data {
+            ActivityData::Message(data) if data.role == protocol::MessageRole::User => {
+                Some(data.text.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        user,
+        ["turn 2"],
+        "only the appended user message is an item"
+    );
+
+    // The archive is the exact multi-turn stdout and nothing else.
+    let (compressed, raw_length) = archive.expect("archive");
+    let local = std::fs::read(dir.join("events.jsonl")).expect("events.jsonl");
+    assert_eq!(raw_length, local.len() as u64);
+    let mut archived = Vec::new();
+    GzDecoder::new(&compressed[..])
+        .read_to_end(&mut archived)
+        .expect("gzip stream");
+    assert_eq!(
+        archived, local,
+        "the uploaded archive is the exact multi-turn stdout"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&archived)
+            .matches("\"type\":\"result\"")
+            .count(),
+        2,
+        "both turns' terminal records are in the archived stream"
+    );
     running.stop().await;
 }

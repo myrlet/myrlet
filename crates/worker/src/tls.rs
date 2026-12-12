@@ -28,10 +28,24 @@ pub enum TlsError {
 }
 
 /// Warn before sending credentials over a non-loopback plaintext connection.
+///
+/// The daemon logs this through tracing. A CLI that has no subscriber installed must render
+/// [`plaintext_hub_warning`] itself instead, or the warning is silently lost.
 pub fn warn_plaintext_hub(hub_url: &str) {
-    if non_loopback_plaintext(hub_url) {
-        tracing::warn!("Hub uses plaintext HTTP outside loopback; credentials are unencrypted");
+    if let Some(warning) = plaintext_hub_warning(hub_url) {
+        tracing::warn!("{warning}");
     }
+}
+
+/// The warning text for a non-loopback plaintext Hub URL, or `None` when the connection is
+/// loopback or TLS.
+///
+/// This is the transport-policy decision itself, kept separate from how it is reported so an
+/// embedder can surface it on its own output stream. It never contains the URL, a code, or a
+/// credential.
+pub fn plaintext_hub_warning(hub_url: &str) -> Option<&'static str> {
+    non_loopback_plaintext(hub_url)
+        .then_some("warning: Hub uses plaintext HTTP outside loopback; credentials are unencrypted")
 }
 
 fn non_loopback_plaintext(hub_url: &str) -> bool {

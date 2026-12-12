@@ -8,7 +8,7 @@ use tokio::sync::watch;
 use worker::credentials;
 use worker::{wait_for_shutdown_signal, WorkerConfig, WorkerRuntime};
 
-const USAGE: &str = "usage: worker [run]";
+const USAGE: &str = "usage: worker";
 
 /// A missed drain deadline must still be reported as uncertainty, not truncated silently, so
 /// the outer guard leaves a short margin past the runtime's own bound. The runtime already
@@ -23,8 +23,8 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.as_slice() {
         [] => run(),
-        [command] if command == "run" => run(),
-        [command, ..] if command == "run" => Err(format!("run takes no options\n{USAGE}")),
+        // Bare `worker` is the sole supported daemon startup; every argument is rejected so
+        // a stale invocation such as the removed `worker run` alias fails loudly.
         [command, ..] => Err(format!("unknown command {command:?}\n{USAGE}")),
     };
     match result {

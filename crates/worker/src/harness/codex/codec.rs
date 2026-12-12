@@ -93,6 +93,10 @@ impl Codec {
                 };
                 match self.pending.remove(&id) {
                     Some(op) => {
+                        // The response is emitted first so the machine reconciles the prompt
+                        // that owns the optimistic turn before the start record corroborates
+                        // it; a late response for an older prompt therefore cannot be mistaken
+                        // for evidence of a newer turn.
                         let started = result.as_ref().ok().and_then(turn_id).map(str::to_owned);
                         decoded.events.push(Native::Response {
                             op,
@@ -281,5 +285,73 @@ mod tests {
         let reply: Value = serde_json::from_slice(&input.replies[0]).unwrap();
         assert_eq!(reply["error"]["code"], -32601);
         assert_eq!(reply["id"], "q");
+    }
+
+    /// The `turn/start` response and its `turn/started` notification both establish the same
+    /// turn. However they interleave, the correlated response precedes the start evidence, so
+    /// an older prompt's late ACK can never be read as a newer turn's start.
+    #[test]
+    fn the_turn_start_response_precedes_the_start_notification() {
+        let mut codec = opened();
+        let start: Value =
+            serde_json::from_slice(&codec.encode(1, &Command::Prompt("go".into())).unwrap())
+                .unwrap();
+        let id = start["id"].as_i64().unwrap();
+        let decoded = decode(
+            &mut codec,
+            &format!(
+                r#"{{"id":{id},"result":{{"turn":{{"id":"tu1","status":"inProgress","items":[]}}}}}}"#
+            ),
+        );
+        assert_eq!(
+            decoded.events,
+            vec![
+                Native::Response {
+                    op: 1,
+                    result: Ok(NativeReply::default())
+                },
+                Native::TurnStarted
+            ],
+            "the response is decoded before the start it corroborates"
+        );
+        // The later notification names the same turn and only corroborates it.
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"method":"turn/started","params":{"threadId":"th1","turn":{"id":"tu1"}}}"#
+            )
+            .events,
+            vec![Native::TurnStarted]
+        );
+        // Its completion settles exactly once.
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"tu1","status":"completed"}}}"#
+            )
+            .events,
+            vec![Native::Settled]
+        );
+        // A second start after settlement is a new turn, not a resurrection of the old one.
+        let second: Value =
+            serde_json::from_slice(&codec.encode(2, &Command::Prompt("again".into())).unwrap())
+                .unwrap();
+        let id = second["id"].as_i64().unwrap();
+        assert_eq!(
+            decode(
+                &mut codec,
+                &format!(
+                    r#"{{"id":{id},"result":{{"turn":{{"id":"tu2","status":"inProgress","items":[]}}}}}}"#
+                ),
+            )
+            .events,
+            vec![
+                Native::Response {
+                    op: 2,
+                    result: Ok(NativeReply::default())
+                },
+                Native::TurnStarted
+            ]
+        );
     }
 }

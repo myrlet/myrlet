@@ -160,9 +160,14 @@ impl Driver {
                     Some(record) => self.on_record(&record).await,
                     None => {
                         // Pi RPC and the App Server never exit by themselves: without their
-                        // records nothing can settle or close the execution, so end it.
+                        // records nothing can settle or close the execution, so end it. Gate
+                        // admission and observation first: the control channel can no longer
+                        // be reconciled, so no further native work may be accepted and no
+                        // usable idle may be advertised while termination converges.
                         tracing::warn!(task = %self.task_id, "native stdout is no longer followed; ending the execution");
                         self.blind = true;
+                        let actions = self.machine.control_lost();
+                        self.perform(actions).await;
                         self.terminate();
                     }
                 },
@@ -293,7 +298,7 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
-    use protocol::{CompletionPolicy, ExecutionRef, TaskId};
+    use protocol::{CompletionPolicy, ExecutionRef, ExecutionState, TaskId};
     use tokio::sync::mpsc;
 
     use crate::adapter::runner::ProcessRunner;
@@ -345,5 +350,115 @@ mod tests {
             .expect("a blind driver ends its execution")
             .unwrap();
         assert_eq!(ended.execution_ref, execution_ref);
+    }
+
+    /// Once the stdout follower is lost, admission is closed immediately: no native work is
+    /// accepted in the interval before termination converges, and no usable idle is advertised.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_lost_stdout_follower_rejects_native_work_immediately() {
+        use protocol::{ControlOperation, ControlOutcome, ControlReason, TaskControlPayload};
+
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("task");
+        protocol::ensure_private_dir(&dir).unwrap();
+        let runner = ProcessRunner::new();
+        let (on_exit, mut exited) = mpsc::channel(1);
+        // A native process that records everything it reads and stays alive, so only the
+        // driver's own gate can stop further native work.
+        let args = [
+            "-c".to_owned(),
+            "while IFS= read -r line; do printf '%s\\n' \"$line\" >> stdin.log; done; exec sleep 30"
+                .to_owned(),
+        ];
+        let spec = SpawnSpec {
+            program: Path::new("/bin/sh"),
+            args: &args,
+            stdin: StdinMode::Control,
+            current_dir: Some(&dir),
+            stdout_path: &dir.join("events.jsonl"),
+            stderr_path: &dir.join("stderr.log"),
+            timeout: None,
+            hub_url: None,
+            hub_ca_file: None,
+        };
+        let task_id = TaskId::new("task_blind_admission");
+        let spawned = runner.spawn("sh", &task_id, spec, on_exit).unwrap();
+        let execution_ref: ExecutionRef = spawned.execution_ref.clone();
+        let registry = Arc::new(Registry::default());
+        // The follower cannot open its file, so the driver observes the loss on its own and
+        // must gate admission before the process ends.
+        let opened = registry.start(NativeLaunch {
+            harness: HarnessKind::Claude.harness(),
+            task_id: task_id.clone(),
+            execution_ref: execution_ref.clone(),
+            stdin: spawned.control_stdin.unwrap(),
+            phase: spawned.phase,
+            events_path: dir.join("missing.jsonl"),
+            start_offset: 0,
+            startup_prompt: "go".into(),
+            model: None,
+            completion_policy: CompletionPolicy::Manual,
+            task_dir: dir.clone(),
+            runner,
+        });
+        assert_eq!(opened.await.unwrap(), Opened::Ready);
+
+        // Wait for the serialized observation to report closing (or the execution to end):
+        // that is the interval between follower loss and termination convergence. It must
+        // never publish a usable idle first.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let observed: Vec<_> = registry
+                .execution_states()
+                .into_iter()
+                .filter(|(id, _)| *id == task_id)
+                .map(|(_, state)| state)
+                .collect();
+            match observed.first() {
+                Some(ExecutionState::Closing) | None => break,
+                Some(state) => assert_ne!(
+                    *state,
+                    ExecutionState::Idle,
+                    "a lost stdout follower must never advertise idle"
+                ),
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the driver never gated"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+
+        // In that window, native work is rejected without reaching the Harness.
+        let request = TaskControlPayload {
+            task_id: task_id.clone(),
+            request_id: "after_follower_loss".into(),
+            operation: ControlOperation::Append,
+            message: Some("must not be accepted".into()),
+            delivery: None,
+        };
+        let answer = registry.control(&execution_ref, &request).await;
+        assert!(
+            matches!(
+                (answer.outcome, answer.reason),
+                (ControlOutcome::Rejected, Some(ControlReason::Closing))
+                    | (
+                        ControlOutcome::Unavailable,
+                        Some(ControlReason::NoLiveExecution)
+                    )
+            ),
+            "lost stdout must never accept native work: {answer:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let stdin = std::fs::read_to_string(dir.join("stdin.log")).unwrap_or_default();
+        assert!(
+            !stdin.contains("must not be accepted"),
+            "the rejected append never reached the native process: {stdin:?}"
+        );
+        // The gated execution still converges through the ordinary bounded path.
+        tokio::time::timeout(std::time::Duration::from_secs(15), exited.recv())
+            .await
+            .expect("the gated execution still ends")
+            .unwrap();
     }
 }
