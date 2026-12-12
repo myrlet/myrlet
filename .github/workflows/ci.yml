@@ -63,20 +63,16 @@ jobs:
         working-directory: apps/web
         run: npm ci
 
-      - name: Typecheck Web UI
+      # The build runs tsc -b on the same project (including tests) before Vite.
+      - name: Typecheck and build Web UI
         if: steps.changes.outputs.web == 'true'
         working-directory: apps/web
-        run: npm run typecheck
+        run: npm run build
 
       - name: Test Web UI
         if: steps.changes.outputs.web == 'true'
         working-directory: apps/web
         run: npm test
-
-      - name: Build Web UI
-        if: steps.changes.outputs.web == 'true'
-        working-directory: apps/web
-        run: npm run build
 
       - name: Cache Cargo
         if: steps.changes.outputs.rust == 'true' || steps.changes.outputs.doc_contract == 'true'
