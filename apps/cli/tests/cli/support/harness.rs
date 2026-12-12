@@ -74,6 +74,8 @@ pub(crate) enum DeviceTokenReply {
     Expired,
     /// The request's credential was already redeemed.
     Consumed,
+    /// An existing Admin denied the request.
+    Denied,
 }
 
 #[derive(Clone, Default)]
@@ -260,6 +262,14 @@ pub(crate) fn router(hub: Hub) -> Router {
                             Json(json!({
                                 "error": "DeviceAuthorizationConsumed",
                                 "message": "the device authorization request was already redeemed",
+                            })),
+                        )
+                            .into_response(),
+                        DeviceTokenReply::Denied => (
+                            StatusCode::FORBIDDEN,
+                            Json(json!({
+                                "error": "DeviceAuthorizationDenied",
+                                "message": "the device authorization request was denied",
                             })),
                         )
                             .into_response(),

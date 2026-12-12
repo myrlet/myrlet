@@ -60,21 +60,41 @@ async fn a_json_login_emits_one_stdout_object_and_progress_on_stderr() {
     assert!(!out.contains("device-secret") && !err.contains("device-secret"));
     assert!(!out.contains("new-admin-token") && !err.contains("new-admin-token"));
 
-    // A terminal failure writes no stdout at all and keeps structured error output as the
-    // final stderr line (the approval instructions precede it on the same stream).
-    let hub = Hub::default();
-    *hub.device_token_reply.lock().unwrap() = DeviceTokenReply::Expired;
-    let url = start(hub).await;
-    let (status, out, err) = run_with_home(&["--json", "login"], &url, None, home.path()).await;
-    assert_eq!(status, ExitCode::from(1u8), "{err}");
-    assert!(
-        out.is_empty(),
-        "failure leaves no partial success on stdout: {out}"
-    );
-    let last = err.lines().last().expect("an error line");
-    let error: Value = serde_json::from_str(last).expect("one structured error object");
-    assert_eq!(error["error"]["code"], "RuntimeError");
-    assert!(err.contains("DeviceAuthorizationExpired"), "{err}");
+    // Every terminal failure writes no stdout at all and keeps the structured error object
+    // as the final stderr line (the approval instructions precede it on the same stream).
+    for (reply, code) in [
+        (DeviceTokenReply::Expired, "DeviceAuthorizationExpired"),
+        (DeviceTokenReply::Consumed, "DeviceAuthorizationConsumed"),
+        (DeviceTokenReply::Denied, "DeviceAuthorizationDenied"),
+    ] {
+        let hub = Hub::default();
+        *hub.device_token_reply.lock().unwrap() = reply;
+        let url = start(hub).await;
+        let (status, out, err) = run_with_home(&["--json", "login"], &url, None, home.path()).await;
+        assert_eq!(status, ExitCode::from(1u8), "{code}: {err}");
+        assert!(
+            out.is_empty(),
+            "{code}: failure leaves no partial success on stdout: {out}"
+        );
+        // The progress lines are human text; the structured object is the last line.
+        assert!(
+            err.contains("Waiting for approval"),
+            "{code}: the operator still sees progress on stderr: {err}"
+        );
+        let last = err.lines().last().expect("{code}: an error line");
+        let error: Value = serde_json::from_str(last).expect("{code}: one structured error object");
+        assert_eq!(error["error"]["code"], "RuntimeError", "{code}: {err}");
+        assert!(err.contains(code), "{code}: {err}");
+        // The device code and any credential never appear on either stream.
+        assert!(
+            !out.contains("device-secret") && !err.contains("device-secret"),
+            "{code}: the device code stays in memory"
+        );
+        assert!(
+            !out.contains("new-admin-token") && !err.contains("new-admin-token"),
+            "{code}: no credential is rendered on failure"
+        );
+    }
 }
 
 #[tokio::test]

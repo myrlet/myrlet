@@ -78,8 +78,11 @@ fn report<E: Write>(error: CliError, json: bool, stderr: &mut E) -> ExitCode {
 
 /// Run the parsed command.
 ///
-/// `stderr` carries human progress and diagnostics even under `--json`, so `stdout` holds
-/// exactly one JSON object (the result or the already-reported error) in that mode.
+/// Under `--json`, a command's *result* is a single JSON object on `stdout`, and a failure is
+/// a structured error object on `stderr`. Human progress and diagnostics also go to `stderr`
+/// so they never mix into a machine-readable result. Two shapes legitimately differ: `login`
+/// writes its authorization progress to `stderr` ahead of the final error object, and `watch`
+/// streams NDJSON (`snapshot`/`event` lines) on `stdout` because each line is its own result.
 async fn dispatch<W: Write, E: Write, F: Fn(&str) -> Option<String>>(
     parsed: args::ParsedCli,
     env: &F,

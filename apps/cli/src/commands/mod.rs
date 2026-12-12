@@ -50,8 +50,10 @@ impl Env<'_> {
 
 /// Execute one command, writing structured output to `stdout`.
 ///
-/// `stderr` carries human progress and diagnostics; under `--json` a command writes only its
-/// single JSON result to `stdout`, so the outcome stays machine-readable.
+/// `stderr` carries human progress and diagnostics. Under `--json`, most commands write a
+/// single JSON result object to `stdout` (and a structured error object to `stderr` on
+/// failure); `watch` streams NDJSON lines instead, and `login` keeps its progress on
+/// `stderr`.
 pub async fn execute<W: Write, E: Write>(
     env: &Env<'_>,
     command: Command,

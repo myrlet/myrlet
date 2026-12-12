@@ -28,7 +28,7 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 
 - `list` takes a plural kind: `tasks`, `workers`, `spaces`, `prompts`, `capabilities`, or `devices`.
 - `check` takes the literal target `config`. `import` takes the optional literal target `worker`; without it, `import --file <bundle>` imports a Task Bundle.
-- `--json` may appear anywhere a flag is accepted. Results write to `stdout`; diagnostics write to `stderr`. `--help` (or `-h`) prints the grouped command summary.
+- `--json` may appear anywhere a flag is accepted. Results write to `stdout`; diagnostics write to `stderr`. Under `--json`, most commands write a single result object to `stdout` and, on failure, a structured error object as the final `stderr` line. Two command-specific shapes are intentional: `login` writes its device-authorization progress to `stderr` before that final error object, and `watch` streams one JSON object per line on `stdout`. `--help` (or `-h`) prints the grouped command summary.
 - `--local` selects Hub Local Root for the commands marked **Local Root**. It connects only to `$MYRLET_HOME/hub/admin.sock`, ignores `MYRLET_HUB_URL` and `MYRLET_ADMIN_TOKEN`, and never falls back to HTTP; the Hub accepts it only from the OS administrator. `--local` on any other command is a usage error.
 - Routine commands are non-interactive. `create password` and `rotate password` are the exception: they read the passphrase twice from a controlling terminal with echo disabled, never accept it as a command argument, and change nothing on a mismatch, interrupted read, or absent terminal. `--idempotency-key` is optional on Task mutations; when omitted the CLI generates a fresh key. Supply an explicit key when you may retry the same request after a lost response.
 
