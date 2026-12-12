@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { makeSnapshot } from "../../test/fixtures";
+import { makeSnapshot, makeWorker } from "../../test/fixtures";
 import { StandaloneHistoryLedger } from "./StandaloneHistoryLedger";
 
 afterEach(cleanup);
@@ -47,7 +47,7 @@ describe("StandaloneHistoryLedger", () => {
     // Missing steps keep their column, including for cancelled rows.
     const finishedRow = screen.getByText("Shipped release notes").closest(".history-ledger-row");
     expect(finishedRow?.children).toHaveLength(6);
-    expect(finishedRow?.querySelector(".history-ledger-space")?.textContent).toBe("myrlet");
+    expect(finishedRow?.querySelector(".history-ledger-worker")?.textContent).toBe("—");
 
 
     // Cancelled section stays collapsed by default
@@ -61,5 +61,15 @@ describe("StandaloneHistoryLedger", () => {
 
     fireEvent.click(screen.getByText("Shipped release notes"));
     expect(onSelect).toHaveBeenCalledWith("t_fin_1");
+  });
+  it("searches history by the actual claimant and includes collapsed cancelled matches", () => {
+    render(<StandaloneHistoryLedger open finished={[makeSnapshot("done", { title: "Other Task", status: "finished" })]}
+      cancelled={[makeSnapshot("cancelled", { title: "Interrupted job", status: "cancelled", claimedWorkerId: "w" })]}
+      workers={[makeWorker("w", { name: "Atlas builder" })]} selectedTaskId={null} onSelectTask={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Search history" }));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "builder" } });
+    expect(screen.getByText("Interrupted job")).toBeTruthy();
+    expect(screen.getByText("Atlas builder")).toBeTruthy();
+    expect(screen.queryByText("Other Task")).toBeNull();
   });
 });

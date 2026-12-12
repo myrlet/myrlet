@@ -41,11 +41,11 @@
   --space-6: 24px;
 
   /* Concentric radii -------------------------------------------------- */
-  --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 16px;
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
   --radius-pill: 999px;
 
   /* Motion: explicit curves and transitions only ---------------------- */
@@ -100,8 +100,8 @@
   color-scheme: light;
 
   /* Surfaces: a cool paper canvas lifts white Task cards a full tonal step. */
-  --bg-canvas: #f4f6f9; --bg-surface: #ffffff; --bg-well: #eef1f6; --bg-hover: #f0f3f7;
-  --bg-active: #e7ebf1; --bg-selected: #f3f1ff; --bg-overlay: rgba(17, 24, 39, 0.32);
+  --bg-canvas: #f4f6f9; --bg-surface: #ffffff; --task-surface: #ffffff; --bg-well: #eef1f6; --bg-hover: #f0f3f7;
+  --bg-active: #e7ebf1; --bg-selected: #f3f1ff; --bg-overlay: rgba(0, 0, 0, 0.35); --bg-raised: #fff; --selection-ring: #7468c5;
 
   /* Borders: gentle slate steps, present enough to hold adjacent cards apart. */
   --border-subtle: #e1e5ec; --border-default: #cfd6e0; --border-strong: #aeb8c6;
@@ -164,8 +164,8 @@
   :root:not([data-theme="light"]) {
     color-scheme: dark;
 
-    --bg-canvas: #0b0d11; --bg-surface: #11141b; --bg-well: #181c25; --bg-hover: #171c25;
-    --bg-active: #1d232e; --bg-selected: #1b1e36; --bg-overlay: rgba(0, 0, 0, 0.50);
+    --bg-canvas: #0b0d11; --bg-surface: #181c24; --task-surface: #14171d; --bg-well: #20252f; --bg-hover: #272e39;
+    --bg-active: #1d232e; --bg-selected: #1b1e36; --bg-overlay: rgba(0, 0, 0, 0.50); --bg-raised: #242a35; --selection-ring: #9698c9;
 
     --border-subtle: #232936; --border-default: #2c3443; --border-strong: #3c4658;
 
@@ -211,8 +211,8 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --bg-canvas: #0b0d11; --bg-surface: #11141b; --bg-well: #181c25; --bg-hover: #171c25;
-  --bg-active: #1d232e; --bg-selected: #1b1e36; --bg-overlay: rgba(0, 0, 0, 0.50);
+  --bg-canvas: #0b0d11; --bg-surface: #181c24; --task-surface: #14171d; --bg-well: #20252f; --bg-hover: #272e39;
+  --bg-active: #1d232e; --bg-selected: #1b1e36; --bg-overlay: rgba(0, 0, 0, 0.50); --bg-raised: #242a35; --selection-ring: #9698c9;
 
   --border-subtle: #232936; --border-default: #2c3443; --border-strong: #3c4658;
 
@@ -233,6 +233,8 @@
   --atlas-edge-dependency: #a8b3c4;
   --atlas-queued-amber-border: rgba(245, 158, 11, 0.42);
   --atlas-hatch-stripe: rgba(255, 255, 255, 0.08); --atlas-held-border: #64748b;
+
+  --status-draft-fg: #b7a9f0; --status-draft-bg: #1a1730; --status-draft-border: #383060;
 
   --status-held-fg: #aeb8c6; --status-held-bg: #171b23; --status-held-border: #2b3342;
 

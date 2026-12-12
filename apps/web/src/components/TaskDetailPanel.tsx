@@ -6,6 +6,7 @@ import { ArrowLeft, ArrowUpRight, Inbox, RotateCcw } from "lucide-react";
 import type { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, TaskRecord, TaskTreeResponse, WorkerRecord } from "../api/types";
 import { formatRelativeTime } from "../format";
+import { hasResultMarkdown } from "../model/taskResult";
 import { workerSlots } from "../model/workerInventory";
 import { isWorkerOnline, workerLabel } from "../model/workerPresence";
 import type { ActivityHint } from "../state/useTaskActivity";
@@ -15,6 +16,7 @@ import {
   LoadedDetailHeader,
   PendingDetailHeader,
 } from "./taskDetail/DetailHeader";
+import { ExpandedTaskReading, type ReadingMode } from "./taskDetail/ExpandedTaskReading";
 import { JsonViewer } from "./taskDetail/JsonViewer";
 import { UnifiedTaskPanel } from "./taskDetail/UnifiedTaskPanel";
 
@@ -114,9 +116,15 @@ export interface TaskDetailPanelProps {
   readonly workerOnline?: ReadonlyMap<string, boolean>;
   readonly workers?: readonly WorkerRecord[];
   /** Opens the Workers surface focused on a Worker. */
+  readonly onInspectWorkers?: () => void;
   readonly onOpenWorker?: (workerId: string) => void;
   readonly onExploreRelations?: (taskId: string) => void;
   readonly onLocateInList?: (taskId: string) => void;
+  /** Loaded Snapshot summaries; relations also index these dependency facts. */
+  readonly fromHistory?: boolean;
+  readonly snapshotTasks?: readonly SnapshotTaskSummary[];
+  /** The Snapshot page is bounded and may omit an older related Task. */
+  readonly snapshotTruncated?: boolean;
   /** Workbench mode: render the unified Task workspace wider. */
   readonly expanded?: boolean;
   /** Toggles workbench mode; the header's `⤢` button calls it. */
@@ -150,12 +158,16 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     onOpenWorker,
     onExploreRelations,
     onLocateInList,
+    snapshotTasks = [],
+    snapshotTruncated = false,
     expanded = false,
     onToggleExpanded,
     restoreScrollTop,
     onScrollPositionChange,
   } = props;
 
+  const [tab, setTab] = useState<"overview" | "activity">("overview");
+  const [readingMode, setReadingMode] = useState<ReadingMode>("Activity");
   const [jsonMode, setJsonMode] = useState(false);
   const detailsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const mainScrollRef = useRef(0);
@@ -168,6 +180,8 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
   // worker drill-down.
   useEffect(() => {
     setJsonMode(false);
+    setReadingMode("Activity");
+    setTab("overview");
     setWorkerQuickId(null);
     mainScrollRef.current = 0;
   }, [selectionId]);
@@ -179,8 +193,9 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     }
   }, [restoreScrollTop, selectionId]);
 
-  const openReport = (markdown: string, recordedAtMs: number | null): void => {
+  const openReport = (markdown: string, recordedAtMs: number | null, source?: "summary"): void => {
     onOpenReport({
+      source,
       taskId: task?.id ?? selectionId ?? "",
       title: task?.task.title ?? summary?.title ?? "Task report",
       markdown,
@@ -207,17 +222,33 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     return (
       <aside className="detail-pane" aria-label="Task detail">
         <PendingDetailHeader
+          copyId={() => onCopyText("Task ID", selectionId)}
+          historyLabel={props.fromHistory ? (summary?.archivedAtMs != null ? "History · Archived" : "History") : undefined}
           title={summary?.title || summary?.id || selectionId}
           status={summary?.status ?? null}
           taskId={selectionId}
           loading={false}
           onClose={onClose}
+          expanded={expanded}
+          onToggleExpanded={toggleReader}
         />
         <div className="detail-body">
           {error === null ? (
             loading ? (
-              <div className="inspector-pending-skeleton" role="status" aria-label="Loading Task">
-                <span className="inspector-skeleton-line" data-width="short" />
+              <div
+                className="inspector-pending-skeleton task-detail-skeleton"
+                role="status"
+                aria-label="Loading Task"
+              >
+                {/* The loaded panel opens with its tab row, so the skeleton
+                    reserves that exact 34px row and the first content blocks.
+                    No eyebrow or title line: the header already shows the real
+                    Snapshot title, and the record must not shift it. */}
+                <div className="task-detail-skeleton-tabs" aria-hidden="true">
+                  <span className="inspector-skeleton-line" data-width="tab" />
+                  <span className="inspector-skeleton-line" data-width="tab" />
+                  <span className="inspector-skeleton-line" data-width="tab" />
+                </div>
                 <div className="inspector-source-skeleton">
                   {Array.from({ length: 3 }, (_, index) => (
                     <div key={index}>
@@ -249,8 +280,19 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     );
   }
 
+  function toggleReader() {
+    if (!expanded && task) {
+      const { result, summary, artifacts, links } = task.deliverable;
+      const hasOutput = hasResultMarkdown(result?.markdown) || summary?.trim() || artifacts.length || links.length;
+      setReadingMode(jsonMode ? "JSON" : tab === "overview" && task.status === "finished" && hasOutput
+        ? "Result & Artifacts" : "Activity");
+    }
+    onToggleExpanded?.();
+  }
+
   const header = (
       <LoadedDetailHeader
+        historyLabel={props.fromHistory ? (task.archivedAtMs != null ? "History · Archived" : "History") : undefined}
         task={task}
         tree={tree}
         loading={loading}
@@ -261,17 +303,16 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
         jsonMode={jsonMode}
         onToggleJson={() => setJsonMode(!jsonMode)}
         expanded={expanded}
-        onToggleExpanded={onToggleExpanded ?? (() => undefined)}
+        onToggleExpanded={toggleReader}
         returnTask={returnTask}
         onReturnTask={onReturnTask}
         onLocateInList={onLocateInList}
         workers={workers}
         workerOnline={workerOnline}
-        onOpenWorker={setWorkerQuickId}
       />
   );
 
-  if (jsonMode) {
+  if (jsonMode && !expanded) {
     return (
       <aside className="detail-pane" aria-label="Task detail">
         {header}
@@ -311,8 +352,8 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     );
   }
 
-  return (
-    <aside className="detail-pane" aria-label="Task detail">
+  const context = (
+    <>
       {header}
 
       <div
@@ -332,6 +373,10 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
           />
         )}
         <UnifiedTaskPanel
+          tab={tab}
+          onTabChange={setTab}
+          overviewOnly={expanded}
+          omitResultArtifacts={expanded}
           hubConnected={hubConnected}
           activityClient={clientRef.current}
           clientRef={clientRef}
@@ -341,16 +386,27 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
           tree={tree}
           onOpenReport={openReport}
           onCopyText={onCopyText}
+          onInspectWorkers={props.onInspectWorkers}
           onOpenWorker={setWorkerQuickId}
           onExploreRelations={onExploreRelations}
           onSelectTask={onSelectTask}
           taskLabels={taskLabels}
+          snapshotTasks={snapshotTasks}
+          snapshotTruncated={snapshotTruncated}
+          relationError={error}
           workerOnline={workerOnline}
           workerRecords={workers}
           refreshing={loading}
           detailsTriggerRef={detailsTriggerRef}
         />
       </div>
-    </aside>
+    </>
   );
+  return <aside className={expanded ? "detail-pane expanded-task-pane" : "detail-pane"} aria-label="Task detail">
+    {expanded ? <>
+      <section className="workbench-context" aria-label="Task context">{context}</section>
+      <ExpandedTaskReading task={task} clientRef={clientRef} activityHint={activityHint} mode={readingMode}
+        onMode={setReadingMode} onCopyText={onCopyText} onOpenReport={openReport} />
+    </> : context}
+  </aside>;
 }

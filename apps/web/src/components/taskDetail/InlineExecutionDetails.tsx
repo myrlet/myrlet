@@ -29,7 +29,7 @@ export interface InlineExecutionDetailsProps {
   readonly standalone?: boolean;
   readonly focusSeq?: number | null;
   readonly initialErrors?: boolean;
-  readonly onOpenReport?: (markdown: string, recordedAtMs: number | null) => void;
+  readonly onOpenReport?: (markdown: string, recordedAtMs: number | null, source?: "summary") => void;
   readonly onCopyText: (label: string, text: string) => void;
   readonly triggerRef?: RefObject<HTMLButtonElement | null>;
   readonly sectionRef?: RefObject<HTMLElement | null>;
@@ -100,7 +100,7 @@ export function InlineExecutionDetails({
   const lastMessage = task.deliverable.summary?.trim() || null;
   const handleOpenLastMessage =
     lastMessage !== null && onOpenReport !== undefined
-      ? () => onOpenReport(lastMessage, task.updatedAtMs)
+      ? () => onOpenReport(lastMessage, null, "summary")
       : undefined;
 
   if (standalone) {

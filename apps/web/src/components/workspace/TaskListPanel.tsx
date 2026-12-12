@@ -4,18 +4,19 @@
  * and smoothly flies the Canvas camera to focus that Task's card.
  */
 
-import { useId, useMemo, useRef, useState } from "react";
+import { Fragment, useId, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { ArrowUpRight, ChevronRight, ChevronsUpDown, Search, X } from "lucide-react";
 
 import type { WorkerRecord } from "../../api/types";
-import { formatDuration, formatProgressCounts, formatRelativeTime } from "../../format";
+import { formatDuration, formatProgressCounts, formatRelativeTime, TASK_STATUS_META, TASK_STATUSES } from "../../format";
 import { shortId } from "../../model/shortId";
 import type { TreeRow } from "../../model/taskTree";
 import { workerLabel } from "../../model/workerPresence";
 import { useEscapeLayer } from "../../state/useEscapeLayer";
 import { useModalFocus } from "../../state/useModalFocus";
 import { TaskStatusBadge } from "../StatusBadge";
+import { Kbd } from "../Kbd";
 import { HarnessGlyph } from "../workers/WorkerInventory";
 
 export interface TaskListPanelProps {
@@ -28,7 +29,9 @@ export interface TaskListPanelProps {
   readonly focusWorkerName?: string | null;
   readonly onClearWorkerFilter?: () => void;
   readonly onSelectTask: (taskId: string) => void;
-  readonly onOpenDetail?: (taskId: string) => void;
+  /** `focus` is true for the keyboard path (Shift+Enter), which hands focus to
+      the detail panel; a pointer click leaves focus where it is. */
+  readonly onOpenDetail?: (taskId: string, options?: { readonly focus?: boolean }) => void;
   readonly onToggleExpand: (taskId: string) => void;
   readonly onToggleExpandAll: () => void;
   readonly onClearFilters: () => void;
@@ -70,8 +73,7 @@ export function TaskListPanel({
 
   const trimmed = query.trim().toLowerCase();
   const visibleRows = useMemo(() => {
-    if (trimmed === "") return rows;
-    return rows.filter((row) => {
+    const matches = !trimmed ? rows : rows.filter((row) => {
       const worker = row.task.claimedWorkerId ? workerById.get(row.task.claimedWorkerId) : undefined;
       const haystack = [
         row.title,
@@ -83,6 +85,7 @@ export function TaskListPanel({
         .toLowerCase();
       return haystack.includes(trimmed);
     });
+    return TASK_STATUSES.flatMap(status => matches.filter(row => row.status === status));
   }, [rows, trimmed, workerById]);
 
   const activeTaskId =
@@ -103,7 +106,7 @@ export function TaskListPanel({
   const activateTask = (taskId: string | null, openDetail: boolean): void => {
     if (!taskId) return;
     if (openDetail && onOpenDetail) {
-      onOpenDetail(taskId);
+      onOpenDetail(taskId, { focus: true });
     } else {
       onSelectTask(taskId);
     }
@@ -218,7 +221,6 @@ export function TaskListPanel({
           <span>Task</span>
           <span className="list-panel-col-head-meta">
             <span className="list-panel-slot-worker">Worker</span>
-            <span className="list-panel-slot-avatar" />
             <span className="list-panel-slot-steps">Steps</span>
             <span className="list-panel-slot-duration">Duration</span>
             <span className="list-panel-slot-time">Updated</span>
@@ -241,7 +243,7 @@ export function TaskListPanel({
           </div>
         ) : (
           <ul id={treeId} className="list-panel-rows" role="tree" aria-label="Task list">
-            {visibleRows.map((row) => {
+            {visibleRows.map((row, index) => {
               const selected = row.id === activeTaskId;
               const isTabStop = row.id === activeTaskId;
               const progressSummary =
@@ -264,7 +266,6 @@ export function TaskListPanel({
                   ? shortId(row.task.claimedWorkerId)
                   : "";
               const indent = trimmed !== "" ? 0 : Math.min(row.depth, 5) * 14;
-              const spaceId = "spaceId" in row.task ? row.task.spaceId : row.task.task.spaceId;
               const isArchived =
                 row.task.archivedAtMs != null && Number.isFinite(row.task.archivedAtMs);
               const focusRow = (): void => {
@@ -272,7 +273,9 @@ export function TaskListPanel({
                 onSelectTask(row.id);
               };
               return (
-                <li key={row.id} role="none">
+                <Fragment key={row.id}>
+                {visibleRows[index - 1]?.status !== row.status && <li className="list-panel-status-heading" role="presentation">{TASK_STATUS_META[row.status].label}</li>}
+                <li role="none">
                   <div
                     id={`${treeId}-row-${row.id}`}
                     role="treeitem"
@@ -316,11 +319,6 @@ export function TaskListPanel({
                       <span className="list-panel-row-title" title={`${row.title} (${shortId(row.id)})`}>
                         {row.title}
                       </span>
-                      {spaceId ? (
-                        <span className="list-panel-space-tag" title={`Space: ${spaceId}`}>
-                          {spaceId}
-                        </span>
-                      ) : null}
                       {isArchived ? (
                         <span
                           className="list-panel-archived-tag"
@@ -331,21 +329,17 @@ export function TaskListPanel({
                       ) : null}
                     </span>
                     <span className="list-panel-row-meta tabular">
-                      <span className="list-panel-slot-worker truncate" title={workerName || undefined}>
-                        {workerName}
-                      </span>
-                      <span className="list-panel-slot-avatar" aria-hidden="true">
-                        {executorKind ? (
-                          <span className="worker-harness-pill-icon" data-kind={executorKind}>
-                            <HarnessGlyph kind={executorKind} />
-                          </span>
-                        ) : null}
+                      <span className="list-panel-slot-worker" title={workerName || undefined}>
+                        {executorKind && <span className="worker-harness-pill-icon" data-kind={executorKind} aria-hidden="true">
+                          <HarnessGlyph kind={executorKind} />
+                        </span>}
+                        <span className="truncate">{workerName || "—"}</span>
                       </span>
                       <span className="list-panel-slot-steps">
-                        {progress ?? ""}
+                        {progress ?? "—"}
                       </span>
                       <span className="list-panel-slot-duration">
-                        {duration}
+                        {duration || "—"}
                       </span>
                       <span className="list-panel-slot-time">
                         {formatRelativeTime(row.task.updatedAtMs)}
@@ -368,11 +362,31 @@ export function TaskListPanel({
                     </span>
                   </div>
                 </li>
+                </Fragment>
               );
             })}
           </ul>
         )}
       </div>
+      <footer className="list-panel-keyboard">
+        <span className="list-panel-key">
+          <Kbd>↑</Kbd>
+          <Kbd>↓</Kbd>
+          <span>Navigate</span>
+        </span>
+        <span className="list-panel-key">
+          <Kbd>Enter</Kbd>
+          <span>Locate on canvas</span>
+        </span>
+        <span className="list-panel-key">
+          <Kbd>Shift+Enter</Kbd>
+          <span>Open details</span>
+        </span>
+        <span className="list-panel-key">
+          <Kbd>Esc</Kbd>
+          <span>Close</span>
+        </span>
+      </footer>
       </section>
     </div>
   );

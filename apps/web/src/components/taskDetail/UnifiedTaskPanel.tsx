@@ -1,22 +1,39 @@
-import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from "react";
+/**
+ * The Task inspector's primary surface.
+ *
+ * Narrow mode shows two tabs, Overview | Activity, with Overview active by
+ * default. `overviewOnly` hides the tab row and renders Overview alone — the
+ * expanded workbench can then place Result & Artifacts as a standalone module
+ * beside it.
+ *
+ * Overview is lifecycle-first: a status observation (including a failed native
+ * Harness turn, a queued capability mismatch, and clickable held blockers),
+ * then the execution plan, then Result & Artifacts, the Task instructions,
+ * dependencies, and collapsed routing metadata. The Web UI never mutates a
+ * Task and never offers lifecycle commands.
+ */
+
+import { useId, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
 import type { HubClient } from "../../api/client";
-import type { ArtifactMetadata, ProgressSummary, TaskRecord, TaskTreeResponse, WorkerRecord } from "../../api/types";
+import type { ProgressSummary, SnapshotTaskSummary, TaskRecord, TaskTreeResponse, WorkerRecord } from "../../api/types";
 import { EXECUTOR_KIND_LABELS, formatRelativeTime, TASK_STATUS_META } from "../../format";
-import { shortId } from "../../model/shortId";
-import { hasResultMarkdown } from "../../model/taskResult";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
+import {
+  selectTaskPresentation,
+} from "../../model/taskPresentation";
 import type { ActivityHint } from "../../state/useTaskActivity";
+import { BlockerDiagnostic, CapabilityDiagnostic } from "./TaskDiagnostics";
+import { DetailSection } from "./DetailSection";
 import { PlanSection } from "./ExecutionPlan";
 import { InlineExecutionDetails } from "./InlineExecutionDetails";
 import { InlineTaskDescription } from "./InlineTaskDescription";
+import { RecentActivity } from "./RecentActivity";
 import { Relations } from "./OverviewRelations";
-import { TaskDeliverables, TaskRelatedResources } from "./TaskDeliverables";
+import { ResultAndArtifacts, TaskRelatedResources } from "./ResultAndArtifacts";
 import { useTaskDeliverables } from "./useTaskDeliverables";
 import "./execution-feedback.css";
-
-const ResultMarkdown = lazy(() => import("../ResultMarkdown"));
 
 export interface UnifiedTaskPanelProps {
   readonly task: TaskRecord;
@@ -26,25 +43,48 @@ export interface UnifiedTaskPanelProps {
   readonly activityHint?: ActivityHint | null;
   readonly progressSummary: ProgressSummary | null;
   readonly tree: TaskTreeResponse | null;
-  readonly onOpenReport: (markdown: string, recordedAtMs: number | null) => void;
+  readonly onOpenReport: (markdown: string, recordedAtMs: number | null, source?: "summary") => void;
   readonly onOpenDetails?: () => void;
   readonly onCopyText?: (label: string, text: string) => void;
   readonly onSelectTask?: (taskId: string) => void;
   readonly taskLabels?: ReadonlyMap<string, string>;
+  /** Loaded Snapshot summaries, so relations include sibling roots. */
+  readonly snapshotTasks?: readonly SnapshotTaskSummary[];
+  /** The loaded Snapshot page omits older Tasks that may carry a relation. */
+  readonly snapshotTruncated?: boolean;
+  /** The last detail read failed; relations may be incomplete. */
+  readonly relationError?: string | null;
   readonly workerOnline?: ReadonlyMap<string, boolean>;
   readonly workerRecords?: readonly WorkerRecord[];
+  readonly onInspectWorkers?: () => void;
   readonly onOpenWorker?: (workerId: string) => void;
   readonly onExploreRelations?: (taskId: string) => void;
   readonly refreshing?: boolean;
   readonly detailsTriggerRef?: RefObject<HTMLButtonElement | null>;
+  /** Hide the tab row and render Overview alone (expanded workbench). */
+  readonly overviewOnly?: boolean;
+  readonly tab?: "overview" | "activity";
+  readonly onTabChange?: (tab: "overview" | "activity") => void;
+  /**
+   * Leave Result & Artifacts out of Overview so a caller can render the shared
+   * module separately (the expanded workbench's Result column). Defaults to
+   * `false`; the narrow Overview always embeds it.
+   */
+  readonly omitResultArtifacts?: boolean;
+}
+
+function isPreRunStatus(status: TaskRecord["status"]): boolean {
+  return status === "draft" || status === "queued" || status === "held";
 }
 
 function StatusContextNote({
   task,
   online,
+  workers,
 }: {
   readonly task: TaskRecord;
   readonly online: boolean | undefined;
+  readonly workers: readonly WorkerRecord[];
 }) {
   const cancelLabels = {
     uncertain: "Result unconfirmed",
@@ -53,53 +93,68 @@ function StatusContextNote({
     unsupported: "Executor does not support cancel",
   } as const;
 
+  /* The shared model owns the queue signal, in its truthful priority: a
+     missing capability, a blocked dependency, a Slot wait, then a Worker wait.
+     A cancellation answer keeps its own wording so the process outcome is not
+     reduced to a generic terminal state. */
+  const signal = selectTaskPresentation(task, { workers }).signal;
+
   const isWarn = task.cancelState === "failed" || task.cancelState === "uncertain";
   const note =
     task.status === "cancelled"
       ? task.cancelState
         ? cancelLabels[task.cancelState]
         : "Cancellation answer not recorded"
-      : task.cancelState
-        ? cancelLabels[task.cancelState]
-        : online === false && task.claimedWorkerId && task.status === "dispatched"
-          ? "Worker offline · last observed"
-          : task.status === "draft"
-            ? "Draft · not released for execution"
-            : task.status === "queued"
-              ? "Waiting for a Worker to claim"
-              : task.status === "held"
-                ? "Waiting for prerequisites"
-                : null;
+      : task.status === "dispatched" && online === false && task.claimedWorkerId
+        ? "Worker offline · last observed"
+        : null;
 
-  const heldDetail =
-    task.status === "held" && task.blockedBy.length > 0
-      ? `Blocked by ${task.blockedBy
-          .slice(0, 3)
-          .map((dep) => `${shortId(dep.taskId)} (${TASK_STATUS_META[dep.status].label})`)
-          .join(", ")}${task.blockedBy.length > 3 ? ` +${task.blockedBy.length - 3} more` : ""}`
-      : null;
+  const endOutcome = task.run?.endOutcome ?? null;
+  const endOutcomeNote =
+    endOutcome === "failed"
+      ? "Last Harness turn failed · Task status unchanged"
+      : endOutcome === "interrupted"
+        ? "Last Harness turn was interrupted · Task status unchanged"
+        : null;
 
   const isArchived = task.archivedAtMs != null && Number.isFinite(task.archivedAtMs);
+  const hasBanner =
+    task.status === "draft" || task.status === "cancelled" ||
+    (task.status === "queued" && signal.tone !== "missing-capability") ||
+    (task.status === "held" && task.blockedBy.length === 0 && signal.tone !== "missing-capability");
 
-  if (note === null && !(task.status === "cancelled" && task.cancelReason) && !isArchived) {
+  if (
+    note === null &&
+    endOutcomeNote === null &&
+    !hasBanner &&
+    !isArchived
+  ) {
     return null;
   }
 
+  const bannerText = task.status === "draft" ? "Not released for execution"
+    : task.status === "held" && signal.tone === "blocked" ? "Waiting on prerequisite Tasks"
+    : task.status === "cancelled" ? note : signal.text;
+  const bannerLabel = TASK_STATUS_META[task.status].label;
+  const bannerTone = isWarn || signal.tone === "missing-capability" ? "warn" : "neutral";
   return (
     <div className="exec-summary" aria-label="Execution Summary">
-      {note !== null ? (
+      {hasBanner && bannerText !== null ? (
+        <div className="status-banner" data-banner={task.status} data-tone={bannerTone}>
+          <span className="status-banner-label">{bannerLabel}</span>
+          <span className="status-banner-text">{bannerText}</span>
+        </div>
+      ) : null}
+      {task.status === "cancelled" && task.cancelReason && <p className="exec-summary-note">Reason: {task.cancelReason}</p>}
+      {endOutcomeNote !== null ? (
+        <span className="exec-summary-status" data-tone="warn">
+          {endOutcomeNote}
+        </span>
+      ) : null}
+      {note !== null && task.status !== "cancelled" ? (
         <span className="exec-summary-status" data-tone={isWarn ? "warn" : "neutral"}>
           {note}
         </span>
-      ) : null}
-      {heldDetail !== null ? <p className="exec-summary-note">{heldDetail}</p> : null}
-      {task.status === "draft" ? (
-        <p className="exec-summary-note">
-          Release via CLI: <code className="mono">myrlet trigger {task.id}</code>
-        </p>
-      ) : null}
-      {task.status === "cancelled" && task.cancelReason ? (
-        <p className="exec-summary-note">Reason: {task.cancelReason}</p>
       ) : null}
       {isArchived ? (
         <p
@@ -113,108 +168,120 @@ function StatusContextNote({
   );
 }
 
-function workerSatisfiesCapabilities(
-  worker: WorkerRecord,
-  required: readonly string[],
-): boolean {
-  if (!isWorkerOnline(worker) || worker.revoked || worker.approval !== "approved") {
-    return false;
-  }
-  const reported = worker.inventory?.capabilities ?? [];
-  const unknown = new Set(worker.unknownCapabilities);
-  return required.every((cap) => reported.includes(cap) && !unknown.has(cap));
-}
-
 function RoutingFacts({
   task,
   workerRecords,
+  onOpenWorker,
 }: {
+  readonly onOpenWorker?: (workerId: string) => void;
   readonly task: TaskRecord;
   readonly workerRecords: readonly WorkerRecord[];
 }) {
-  if (task.status === "finished" || task.status === "cancelled") {
-    return null;
-  }
+  const claimant = task.claimedWorkerId;
+  const claimedWorker = workerRecords.find(worker => worker.workerId === claimant);
   const required = task.task.routing.requiredCapabilities ?? [];
   const preferredWorkerId = task.task.routing.preferredWorkerId ?? null;
   const preferredRole = task.task.routing.preferredRole ?? null;
   const preferredExecutor = task.task.routing.preferredExecutorKind ?? null;
   const preferredModel = task.task.execution.preferredModel ?? null;
+  const timeout = task.task.execution.timeoutSeconds;
 
-  const hasAny =
-    required.length > 0 ||
-    preferredWorkerId !== null ||
-    preferredRole !== null ||
-    preferredExecutor !== null ||
-    preferredModel !== null;
-  if (!hasAny) {
-    return null;
-  }
+  /* A queued capability mismatch is the reason the Task is waiting, so its
+     Routing starts open; every other state starts collapsed. A manual choice
+     wins for the life of this Task selection. */
+  const signal = selectTaskPresentation(task, { workers: workerRecords }).signal;
+  const defaultOpen = task.status === "queued" && signal.tone === "missing-capability";
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+  const expanded = manualOpen ?? defaultOpen;
 
   const preferredWorker =
     preferredWorkerId === null
       ? null
       : (workerRecords.find((item) => item.workerId === preferredWorkerId) ?? null);
-  const noEligibleOnlineWorker =
-    task.status === "queued" &&
-    required.length > 0 &&
-    workerRecords.length > 0 &&
-    !workerRecords.some((item) => workerSatisfiesCapabilities(item, required));
+
+  const hasPreferences =
+    required.length > 0 ||
+    preferredWorkerId !== null ||
+    preferredRole !== null ||
+    preferredExecutor !== null ||
+    preferredModel !== null || timeout != null;
+
+  const preview = [
+    claimant ? (claimedWorker ? workerLabel(claimedWorker) : claimant) : null,
+    preferredWorkerId ? `Pref ${preferredWorker ? workerLabel(preferredWorker) : preferredWorkerId}` : null,
+    preferredExecutor ? EXECUTOR_KIND_LABELS[preferredExecutor] : null,
+  ].filter(Boolean).join(" · ") || (hasPreferences ? "Requirements & preferences" : "No routing preferences");
 
   return (
-    <section className="detail-section task-routing-facts" aria-label="Routing requirements">
-      <h3 className="detail-section-title">Routing</h3>
-      <dl className="task-routing-list">
-        {required.length > 0 ? (
-          <div className="task-routing-row">
-            <dt>Required capabilities</dt>
-            <dd className="task-routing-caps">
-              {required.map((capability) => (
-                <span key={capability} className="capability-chip">
-                  {capability}
-                </span>
-              ))}
-            </dd>
-          </div>
-        ) : null}
-        {preferredWorkerId !== null ? (
-          <div className="task-routing-row">
-            <dt>Preferred Worker</dt>
-            <dd className="mono">
-              {preferredWorker ? workerLabel(preferredWorker) || preferredWorkerId : preferredWorkerId}
-            </dd>
-          </div>
-        ) : null}
-        {preferredRole !== null ? (
-          <div className="task-routing-row">
-            <dt>Preferred role</dt>
-            <dd>{preferredRole}</dd>
-          </div>
-        ) : null}
-        {preferredExecutor !== null ? (
-          <div className="task-routing-row">
-            <dt>Preferred executor</dt>
-            <dd>{EXECUTOR_KIND_LABELS[preferredExecutor]}</dd>
-          </div>
-        ) : null}
-        {preferredModel !== null ? (
-          <div className="task-routing-row">
-            <dt>Preferred model</dt>
-            <dd className="mono">{preferredModel}</dd>
-          </div>
-        ) : null}
-      </dl>
-      {noEligibleOnlineWorker ? (
-        <p className="task-routing-hint" role="status">
-          No online approved Worker currently reports all required capabilities.
+    <DetailSection
+      title="Routing"
+      className="overview-routing"
+      disclosure={{
+        expanded,
+        onToggle: (event) => {
+          if (event.currentTarget.open !== expanded) setManualOpen(event.currentTarget.open);
+        },
+        preview,
+      }}
+    >
+      {hasPreferences || claimant !== null ? (
+        <dl className="task-routing-list">
+          {claimant && <div className="task-routing-row">
+            <dt>Claimed worker</dt>
+            <dd>{claimedWorker && onOpenWorker ? (
+              <button type="button" className="detail-header-worker-btn" onClick={() => onOpenWorker(claimant)}>{workerLabel(claimedWorker)}</button>
+            ) : claimedWorker ? workerLabel(claimedWorker) : claimant}</dd>
+          </div>}
+          {required.length > 0 ? (
+            <div className="task-routing-row">
+              <dt>Required capabilities</dt>
+              <dd className="task-routing-caps">
+                {required.map((capability) => (
+                  <span key={capability} className="capability-chip">
+                    {capability}
+                  </span>
+                ))}
+              </dd>
+            </div>
+          ) : null}
+          {preferredWorkerId !== null ? (
+            <div className="task-routing-row">
+              <dt>Preferred worker</dt>
+              <dd className="mono">
+                {preferredWorker ? workerLabel(preferredWorker) || preferredWorkerId : preferredWorkerId}
+              </dd>
+            </div>
+          ) : null}
+          {preferredRole !== null ? (
+            <div className="task-routing-row">
+              <dt>Preferred role</dt>
+              <dd>{preferredRole}</dd>
+            </div>
+          ) : null}
+          {preferredExecutor !== null ? (
+            <div className="task-routing-row">
+              <dt>Preferred executor</dt>
+              <dd>{EXECUTOR_KIND_LABELS[preferredExecutor]}</dd>
+            </div>
+          ) : null}
+          {preferredModel !== null ? (
+            <div className="task-routing-row">
+              <dt>Preferred model</dt>
+              <dd className="mono">{preferredModel}</dd>
+            </div>
+          ) : null}
+          {timeout != null && <div className="task-routing-row">
+            <dt>Timeout</dt><dd className="mono">{timeout}s</dd>
+          </div>}
+        </dl>
+      ) : (
+        <p className="detail-empty overview-routing-empty">
+          No routing preferences · any matching Worker may claim
         </p>
-      ) : null}
-    </section>
+      )}
+    </DetailSection>
   );
 }
-
-/** One-shot tab restore used only when returning from the Markdown report popup. */
-let pendingReportReturnTab: { taskId: string; tab: "result" | "overview" | "activity" } | null = null;
 
 export function UnifiedTaskPanel({
   task,
@@ -228,42 +295,27 @@ export function UnifiedTaskPanel({
   onCopyText = () => undefined,
   onSelectTask,
   taskLabels,
+  snapshotTasks = [],
+  snapshotTruncated = false,
+  relationError = null,
+  refreshing = false,
   workerOnline,
   workerRecords = [],
+  onInspectWorkers,
+  onOpenWorker,
   detailsTriggerRef,
   onExploreRelations,
+  overviewOnly = false,
+  tab, onTabChange,
+  omitResultArtifacts = false,
 }: UnifiedTaskPanelProps) {
   const fallbackClientRef = useRef<HubClient | null>(activityClient);
   fallbackClientRef.current = activityClient;
   const effectiveClientRef = clientRef ?? fallbackClientRef;
 
-  const [activeTab, setActiveTab] = useState<"result" | "overview" | "activity">(() => {
-    if (pendingReportReturnTab?.taskId === task.id) {
-      const restored = pendingReportReturnTab.tab;
-      pendingReportReturnTab = null;
-      return restored;
-    }
-    pendingReportReturnTab = null;
-    return "overview";
-  });
-
-  useEffect(() => {
-    if (pendingReportReturnTab?.taskId === task.id) {
-      const restored = pendingReportReturnTab.tab;
-      pendingReportReturnTab = null;
-      setActiveTab(restored);
-      return;
-    }
-    setActiveTab("overview");
-  }, [task.id]);
-
-  const handleOpenReport = useCallback(
-    (markdown: string, recordedAtMs: number | null) => {
-      pendingReportReturnTab = { taskId: task.id, tab: activeTab };
-      onOpenReport(markdown, recordedAtMs);
-    },
-    [activeTab, onOpenReport, task.id],
-  );
+  const [localTab, setLocalTab] = useState<"overview" | "activity">("overview");
+  const activeTab = tab ?? localTab;
+  const setActiveTab = onTabChange ?? setLocalTab;
 
   const worker =
     task.claimedWorkerId === null
@@ -278,40 +330,13 @@ export function UnifiedTaskPanel({
   const running = task.status === "dispatched" && task.run?.endedAtMs == null;
   const live = running && task.run?.startedAtMs != null && !task.cancelState && hubConnected && online !== false;
 
-  const downloadArtifact = useCallback(
-    (artifact: ArtifactMetadata) => {
-      const client = effectiveClientRef.current;
-      if (client === null) return;
-      void client
-        .getTaskArtifact(task.id, artifact.id)
-        .then((blob) => {
-          const url = URL.createObjectURL(blob);
-          const anchor = document.createElement("a");
-          anchor.href = url;
-          anchor.download = artifact.name;
-          document.body.appendChild(anchor);
-          anchor.click();
-          anchor.remove();
-          URL.revokeObjectURL(url);
-        })
-        .catch(() => undefined);
-    },
-    [effectiveClientRef, task.id],
-  );
-
-  /* Parse deliverables once here, not in both children, and off the initial
-     bundle: the Markdown extractor is loaded on demand. */
+  // The two Overview consumers share one projection of reported links.
   const deliverables = useTaskDeliverables(task);
-  const deliverablesSection = (
-    <TaskDeliverables
-      task={task}
-      outputs={deliverables.outputs}
-      loaded={deliverables.loaded}
-      onOpenReport={handleOpenReport}
-      onDownloadArtifact={downloadArtifact}
-    />
+  const showPlan = !(
+    (isPreRunStatus(task.status) || task.status === "cancelled") &&
+    (task.progress === null || task.progress.length === 0)
   );
-  const planSection = (
+  const planSection = showPlan ? (
     <PlanSection
       key={`${task.id}:${task.status}`}
       status={task.status}
@@ -319,27 +344,14 @@ export function UnifiedTaskPanel({
       summary={progressSummary}
       live={running && hubConnected && online !== false}
     />
-  );
-  const isTerminal = task.status === "finished" || task.status === "cancelled";
-  const hasAnyDeliverable =
-    Boolean(task.deliverable.summary?.trim()) ||
-    Boolean(task.deliverable.result?.markdown?.trim()) ||
-    task.deliverable.artifacts.length > 0 ||
-    deliverables.outputs.length > 0;
-  const deliverablesFirst = isTerminal || hasAnyDeliverable;
+  ) : null;
 
   const tabBaseId = useId();
-  const resultTabId = `${tabBaseId}-tab-result`;
   const overviewTabId = `${tabBaseId}-tab-overview`;
   const activityTabId = `${tabBaseId}-tab-activity`;
-  const resultPanelId = `${tabBaseId}-panel-result`;
   const overviewPanelId = `${tabBaseId}-panel-overview`;
   const activityPanelId = `${tabBaseId}-panel-activity`;
-  const resultTabRef = useRef<HTMLButtonElement | null>(null);
   const overviewTabRef = useRef<HTMLButtonElement | null>(null);
-
-  const hasResult = hasResultMarkdown(task.deliverable.result?.markdown);
-  const tabOrder = ["result", "overview", "activity"] as const;
 
   const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (
@@ -351,24 +363,94 @@ export function UnifiedTaskPanel({
       return;
     }
     event.preventDefault();
-    const currentIndex = tabOrder.indexOf(activeTab);
     const nextTab =
       event.key === "Home"
-        ? "result"
+        ? "overview"
         : event.key === "End"
           ? "activity"
-          : event.key === "ArrowRight"
-            ? tabOrder[(currentIndex + 1) % tabOrder.length]
-            : tabOrder[(currentIndex - 1 + tabOrder.length) % tabOrder.length];
+          : activeTab === "overview"
+            ? "activity"
+            : "overview";
     setActiveTab(nextTab);
-    if (nextTab === "result") {
-      resultTabRef.current?.focus();
-    } else if (nextTab === "overview") {
+    if (nextTab === "overview") {
       overviewTabRef.current?.focus();
     } else {
       detailsTriggerRef?.current?.focus();
     }
   };
+
+
+  const mismatch = selectTaskPresentation(task, { workers: workerRecords }).signal.tone === "missing-capability";
+  const overview = (
+    <div
+      id={overviewOnly ? undefined : overviewPanelId}
+      role={overviewOnly ? undefined : "tabpanel"}
+      aria-labelledby={overviewOnly ? undefined : overviewTabId}
+      className="task-detail-tabpanel task-detail-overview-panel"
+    >
+      {mismatch && <CapabilityDiagnostic required={task.task.routing.requiredCapabilities ?? []}
+        workers={workerRecords} onInspect={onInspectWorkers} />}
+      {task.status === "held" && task.blockedBy.length > 0 && (
+        <BlockerDiagnostic task={task} tree={tree} snapshots={snapshotTasks} labels={taskLabels}
+          onSelect={onSelectTask} connected={hubConnected} />
+      )}
+      <StatusContextNote
+        task={task}
+        online={online}
+        workers={workerRecords}
+      />
+
+      {omitResultArtifacts ? null : (
+        <ResultAndArtifacts
+          task={task}
+          outputs={deliverables.outputs}
+          clientRef={effectiveClientRef}
+          onOpenReport={onOpenReport}
+          onCopyText={onCopyText}
+        />
+      )}
+
+      {planSection}
+      {!overviewOnly && task.status === "dispatched" && task.activityCount > 0 && (
+        <RecentActivity key={task.id} task={task} clientRef={effectiveClientRef} activityHint={activityHint}
+          onOpenActivity={() => { setActiveTab("activity"); detailsTriggerRef?.current?.focus(); }} />
+      )}
+      <InlineTaskDescription prompt={task.task.prompt} onCopyText={onCopyText} />
+
+      <TaskRelatedResources related={deliverables.related} />
+
+      {task.status !== "held" && task.blockedBy.length > 0 && onExploreRelations ? (
+        <button
+          className="task-section-link"
+          type="button"
+          onClick={() => onExploreRelations(task.id)}
+        >
+          View dependencies
+        </button>
+      ) : null}
+
+      <Relations
+        task={task}
+        tree={tree}
+        snapshotTasks={snapshotTasks}
+        snapshotTruncated={snapshotTruncated}
+        loading={refreshing}
+        error={relationError}
+        taskLabels={taskLabels}
+        onSelectTask={onSelectTask}
+      />
+
+      <RoutingFacts key={task.id} task={task} workerRecords={workerRecords} onOpenWorker={onOpenWorker} />
+    </div>
+  );
+
+  if (overviewOnly) {
+    return (
+      <div className="unified-task-panel" data-task-status={task.status} data-overview-only="true">
+        {overview}
+      </div>
+    );
+  }
 
   return (
     <div className="unified-task-panel" data-task-status={task.status}>
@@ -378,21 +460,6 @@ export function UnifiedTaskPanel({
         aria-label="Task detail sections"
         onKeyDown={handleTabKeyDown}
       >
-        <button
-          ref={resultTabRef}
-          id={resultTabId}
-          type="button"
-          role="tab"
-          className="task-detail-tab"
-          aria-selected={activeTab === "result"}
-          aria-controls={resultPanelId}
-          tabIndex={activeTab === "result" ? 0 : -1}
-          data-active={activeTab === "result" ? "true" : undefined}
-          onClick={() => setActiveTab("result")}
-        >
-          <span>Result</span>
-          {hasResult ? <span className="task-detail-tab-dot" aria-hidden="true" /> : null}
-        </button>
         <button
           ref={overviewTabRef}
           id={overviewTabId}
@@ -423,78 +490,13 @@ export function UnifiedTaskPanel({
           {live && task.activityCount > 0 ? (
             <span className="recent-live-dot" aria-hidden="true" />
           ) : null}
-          <span className="task-detail-tab-count tabular">{task.activityCount}</span>
+          {task.activityCount > 0 ? (
+            <span className="task-detail-tab-count tabular">{task.activityCount}</span>
+          ) : null}
         </button>
       </div>
 
-      {activeTab === "result" ? (
-        <div
-          id={resultPanelId}
-          role="tabpanel"
-          aria-labelledby={resultTabId}
-          className="task-detail-tabpanel task-detail-result-panel"
-        >
-          {hasResult && task.deliverable.result ? (
-            <>
-              <div className="task-result-tab-bar">
-                <span className="task-result-tab-meta">
-                  Recorded {formatRelativeTime(task.deliverable.result.recordedAtMs)}
-                </span>
-                <button
-                  type="button"
-                  className="task-section-link"
-                  onClick={() =>
-                    handleOpenReport(
-                      task.deliverable.result!.markdown,
-                      task.deliverable.result!.recordedAtMs,
-                    )
-                  }
-                >
-                  Open full reader
-                </button>
-              </div>
-              <Suspense fallback={<div className="muted">Loading result…</div>}>
-                <ResultMarkdown markdown={task.deliverable.result.markdown} />
-              </Suspense>
-            </>
-          ) : (
-            <p className="task-result-empty">No result recorded yet.</p>
-          )}
-        </div>
-      ) : activeTab === "overview" ? (
-        <div
-          id={overviewPanelId}
-          role="tabpanel"
-          aria-labelledby={overviewTabId}
-          className="task-detail-tabpanel task-detail-overview-panel"
-        >
-          <StatusContextNote task={task} online={online} />
-          <RoutingFacts task={task} workerRecords={workerRecords} />
-
-          {deliverablesFirst ? deliverablesSection : planSection}
-          {deliverablesFirst ? planSection : deliverablesSection}
-
-          <InlineTaskDescription prompt={task.task.prompt} onCopyText={onCopyText} />
-          <TaskRelatedResources related={deliverables.related} />
-
-          {task.blockedBy.length > 0 && onExploreRelations ? (
-            <button
-              className="task-section-link"
-              type="button"
-              onClick={() => onExploreRelations(task.id)}
-            >
-              View dependencies
-            </button>
-          ) : null}
-
-          <Relations
-            task={task}
-            tree={tree}
-            taskLabels={taskLabels}
-            onSelectTask={onSelectTask}
-          />
-        </div>
-      ) : (
+      {activeTab === "overview" ? overview : (
         <div
           id={activityPanelId}
           role="tabpanel"
@@ -508,7 +510,7 @@ export function UnifiedTaskPanel({
             expanded={activeTab === "activity"}
             onToggleExpanded={() => setActiveTab("overview")}
             standalone
-            onOpenReport={handleOpenReport}
+            onOpenReport={onOpenReport}
             onCopyText={onCopyText}
           />
         </div>

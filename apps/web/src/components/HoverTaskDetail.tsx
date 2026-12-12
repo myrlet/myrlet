@@ -16,6 +16,8 @@ import {
   formatProgressCounts,
   formatRelativeTime,
 } from "../format";
+import { useTaskCardFacts } from "../state/TaskCardFacts";
+import { selectTaskPresentation } from "../model/taskPresentation";
 import { shortId } from "../model/shortId";
 import { isWorkerOnline, workerLabel } from "../model/workerPresence";
 import type { TaskDetailPanelProps } from "./TaskDetailPanel";
@@ -56,7 +58,8 @@ export function HoverTaskDetail({
         (worker === null ? undefined : isWorkerOnline(worker)));
   const progress =
     summary.progressSummary !== null ? formatProgressCounts(summary.progressSummary) : null;
-  const blockedCount = summary.blockedBy.length;
+  const facts = useTaskCardFacts();
+  const presentation = selectTaskPresentation(summary, { ...facts, workers });
   const openFullTask = (): void => {
     onClose();
     if (onToggleExpanded) {
@@ -67,19 +70,13 @@ export function HoverTaskDetail({
   };
 
   const stateHint =
-    summary.status === "held" && blockedCount > 0
-      ? `Blocked by ${blockedCount} ${blockedCount === 1 ? "prerequisite" : "prerequisites"}`
-      : summary.status === "draft"
-        ? "Not released for execution"
-        : summary.status === "cancelled"
-          ? summary.cancelState
-            ? CANCEL_STATE_LABELS[summary.cancelState]
-            : "Cancellation answer not recorded"
-          : summary.status === "queued"
-            ? "Waiting for a Worker to claim"
-            : summary.status === "dispatched" && online === false
-              ? "Worker offline · last observed"
-              : TASK_STATUS_META[summary.status].description;
+    summary.status === "held" || summary.status === "queued" || summary.status === "draft"
+      ? presentation.signal.text
+      : summary.status === "cancelled"
+        ? summary.cancelState ? CANCEL_STATE_LABELS[summary.cancelState] : "Cancellation answer not recorded"
+        : summary.status === "dispatched" && online === false
+          ? "Worker offline · last observed"
+          : TASK_STATUS_META[summary.status].description;
 
   return (
     <div className="task-peek-card" data-status={summary.status}>
@@ -101,10 +98,10 @@ export function HoverTaskDetail({
             </dt>
             <dd>
               <span>{worker ? workerLabel(worker) : shortId(summary.claimedWorkerId)}</span>
-              {summary.executorKind ? (
+              {presentation.executorKind ? (
                 <span className="task-peek-harness">
-                  <HarnessGlyph kind={summary.executorKind} />
-                  <span>{harnessName(summary.executorKind)}</span>
+                  <HarnessGlyph kind={presentation.executorKind} />
+                  <span>{harnessName(presentation.executorKind)}</span>
                 </span>
               ) : null}
             </dd>

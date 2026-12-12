@@ -31,11 +31,18 @@ interface UseInspectorPanelOptions {
    * leave the advertised `aria-modal` dialog for the header controls.
    */
   readonly extraBackgroundRefs?: readonly RefObject<HTMLElement | null>[];
+  /**
+   * Where a keyboard-opened detail panel returns focus on close. The Task
+   * finder unmounts in the same commit that opens the detail, so its own List
+   * trigger is the stable source until the panel closes.
+   */
+  readonly detailReturnFocusRef?: RefObject<HTMLElement | null>;
 }
 
 export function useInspectorPanel({
   backgroundRef,
   extraBackgroundRefs = [],
+  detailReturnFocusRef,
 }: UseInspectorPanelOptions) {
   const [open, setOpen] = useState(false);
   const [width, setWidth] = useState(DEFAULT_INSPECTOR_WIDTH);
@@ -44,6 +51,7 @@ export function useInspectorPanel({
   const [expanded, setExpanded] = useState(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
+  const [focusRequest, setFocusRequest] = useState(0);
   const stopResizeRef = useRef<(() => void) | null>(null);
 
   const reveal = useCallback(() => {
@@ -51,22 +59,30 @@ export function useInspectorPanel({
     setOpen(true);
   }, []);
   const close = useCallback(() => {
+    if (focusRequest && !panelRef.current?.contains(document.activeElement)) returnFocusRef.current = null;
+    setFocusRequest(0);
     setExpanded(false);
     setOpen(false);
-  }, []);
-  const toggle = useCallback(() => {
-    setOpen((current) => {
-      if (current) {
-        setExpanded(false);
-      }
-      return !current;
-    });
-  }, []);
+  }, [focusRequest]);
+  const toggle = useCallback(() => open ? close() : reveal(), [open, close, reveal]);
   const expand = useCallback(() => setExpanded(true), []);
   const collapse = useCallback(() => {
     setExpanded(false);
   }, []);
   const toggleExpanded = useCallback(() => setExpanded((current) => !current), []);
+
+  /* A deliberate open from the Task finder hands focus to the detail panel so
+     its controls are reachable without another Tab; a pointer-opened peek keeps
+     focus where the click left it. */
+  const focusDetail = useCallback(() => {
+    setFocusRequest((current) => current + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!focusRequest || !open) return;
+    returnFocusRef.current = detailReturnFocusRef?.current ?? null;
+    panelRef.current?.focus({ preventScroll: true });
+  }, [detailReturnFocusRef, focusRequest, open]);
 
   useEffect(() => {
     if (typeof window.matchMedia !== "function") {
@@ -178,6 +194,7 @@ export function useInspectorPanel({
     reveal,
     close,
     toggle,
+    focusDetail,
     expand,
     collapse,
     toggleExpanded,

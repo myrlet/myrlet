@@ -100,6 +100,20 @@ const allKinds: readonly ActivityItem[] = [
 ];
 
 describe("ActivityTabView typed-kind support and raw archive download", () => {
+  it("shows a single loading, empty or error message before a Task has a run", () => {
+    const task = makeTaskRecord("draft-empty", { status: "draft", activityCount: 0 });
+    const state = makeActivityState([]);
+    const timeline = (activity: typeof state) => <ActivityTabView task={task} activity={activity} onCopyText={vi.fn()} hideTelemetry />;
+    const view = render(timeline({ ...state, awaitingFirstPage: true }));
+    expect(screen.getByRole("status").textContent).toBe("Loading Activity…");
+    expect(screen.queryByText(/No Activity captured|No claim or run/)).toBeNull();
+    view.rerender(timeline(state));
+    expect(screen.getByRole("status").textContent).toBe("No Activity captured yet.");
+    view.rerender(timeline({ ...state, error: "Timeline read failed" }));
+    expect(screen.getByRole("alert").textContent).toContain("Timeline read failed");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it("renders every Activity kind, counts Harness and tool errors, and filters the shared buckets", () => {
     const task = makeTaskRecord("task-kinds", {
       status: "finished",
@@ -148,6 +162,8 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
 
     // Errors keeps the failed command and the Harness error.
     fireEvent.click(filters.getByRole("button", { name: /^Errors/ }));
+    expect(filters.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("false");
+    expect(filters.getAllByRole("button", { pressed: true })).toEqual([filters.getByRole("button", { name: /^Errors/ })]);
     expect(shownSeqs()).toEqual(["1", "2"]);
 
     // Tools is the shared command/fileRead/fileChange/toolCall bucket.
@@ -185,8 +201,9 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     );
 
     expect(screen.queryByRole("searchbox", { name: "Search Activity" })).toBeNull();
-    const trigger = screen.getByRole("button", { name: "Search Activity" });
+    const trigger = screen.getByRole("button", { name: "More Activity actions" });
     fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Search Activity" }));
     const search = screen.getByRole("searchbox", { name: "Search Activity" });
     expect(document.activeElement).toBe(search);
     expect(search.closest(".activity-search-full")).not.toBeNull();
@@ -201,7 +218,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Close search" }));
     expect(screen.queryByRole("searchbox", { name: "Search Activity" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Search Activity" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "More Activity actions" })).toBeTruthy();
   });
 
   it("searches typed fields such as command text, file paths, and background task names", () => {
@@ -217,7 +234,8 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
         hideTelemetry
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
+    fireEvent.click(screen.getByRole("button", { name: "More Activity actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Search Activity" }));
     const search = screen.getByRole("searchbox", { name: "Search Activity" });
     const shownSeqs = (): string[] =>
       Array.from(
@@ -350,7 +368,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     ).toEqual(["0", "1", "2", "3", "4", "5", "6"]);
   });
 
-  it("exposes compact icon actions with accessible names", () => {
+  it("exposes compact primary actions; the raw archive and jumps sit in the overflow menu", () => {
     const task = makeTaskRecord("task-icon-actions", {
       status: "finished",
       activityCount: allKinds.length,
@@ -368,16 +386,24 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       />,
     );
 
-    for (const name of ["Search Activity", "Last message", "Raw logs", "Top", "Latest"]) {
+    for (const name of ["More Activity actions"]) {
       const button = screen.getByRole("button", { name });
       expect(button.classList.contains("activity-util-icon")).toBe(true);
       expect(button.querySelector("svg")).not.toBeNull();
     }
     expect(container.querySelector(".activity-toolbar-utilities")).not.toBeNull();
+    // Top/Latest no longer occupy their own hit targets on the toolbar.
+    expect(screen.queryByRole("button", { name: "Top" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Latest" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Last message" }));
+    fireEvent.click(screen.getByRole("button", { name: "More Activity actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Last message" }));
     expect(onOpenLastMessage).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "Raw logs" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "More Activity actions" }));
+    expect(screen.getByRole("menuitem", { name: /Jump to first event/ })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: /Jump to latest event/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: /Download raw logs/ }));
     expect(onDownloadArchive).toHaveBeenCalledTimes(1);
   });
 
@@ -568,8 +594,9 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       />,
     );
 
-    const button = screen.getByRole("button", { name: /Raw logs/ });
-    fireEvent.click(button);
+    const trigger = screen.getByRole("button", { name: "More Activity actions" });
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: /Download raw logs/ }));
     expect(onDownloadArchive).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("status").textContent).toContain("No raw log archive is available");
   });

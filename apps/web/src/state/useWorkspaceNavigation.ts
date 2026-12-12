@@ -9,6 +9,7 @@
 
 import { useCallback, useState } from "react";
 
+import type { AtlasView } from "../components/workAtlasLayout";
 import type { TaskStatus } from "../api/types";
 import type { TaskPerspective } from "../model/taskFilters";
 import { ALL_TASKS } from "../model/taskSpaces";
@@ -16,6 +17,7 @@ import type { WorkspaceMode } from "../model/workspaceMode";
 import type { useInspectorPanel } from "./useInspectorPanel";
 
 interface TaskReturnSnapshot {
+  readonly camera: AtlasView | null;
   readonly taskId: string;
   readonly space: string | null;
   readonly perspective: TaskPerspective;
@@ -25,6 +27,7 @@ interface TaskReturnSnapshot {
 }
 
 export function useWorkspaceNavigation({
+  captureCamera,
   selectedTaskId,
   selectTask,
   inspector,
@@ -46,6 +49,7 @@ export function useWorkspaceNavigation({
   allExpanded,
   toggleExpandAll,
 }: {
+  readonly captureCamera: () => AtlasView | null;
   readonly selectedTaskId: string | null;
   readonly selectTask: (taskId: string | null) => Promise<void>;
   readonly inspector: ReturnType<typeof useInspectorPanel>;
@@ -70,7 +74,10 @@ export function useWorkspaceNavigation({
 }) {
   /** One Task the canvas should fly to, consumed after the flight. */
   const [flyToTaskId, setFlyToTaskId] = useState<string | null>(null);
-  const [taskReturn, setTaskReturn] = useState<TaskReturnSnapshot | null>(null);
+  const [returnView, setReturnView] = useState<AtlasView | null>(null);
+  const [historyTaskId, setHistoryTaskId] = useState<string | null>(null);
+  const [returns, setReturns] = useState<readonly TaskReturnSnapshot[]>([]);
+  const taskReturn = returns[returns.length - 1] ?? null;
 
   /**
    * Selecting a Task reveals its detail in the Inspector and never moves the
@@ -90,7 +97,7 @@ export function useWorkspaceNavigation({
    * operator's filters; otherwise widen the scope first so it cannot open hidden.
    */
   const jumpToTask = useCallback(
-    (taskId: string) => {
+    (taskId: string, flyToCanvas = true) => {
       if (!visibleTaskIds.has(taskId)) {
         const spaceId = spaceIdByTaskId.get(taskId);
         if (spaceId !== undefined && currentSpace !== ALL_TASKS && spaceId !== currentSpace) {
@@ -105,7 +112,7 @@ export function useWorkspaceNavigation({
       }
       revealTask(taskId);
       /* The canvas consumes this once and animates the camera to the card. */
-      setFlyToTaskId(taskId);
+      setFlyToTaskId(flyToCanvas ? taskId : null);
     },
     [
       clearStatuses,
@@ -121,8 +128,9 @@ export function useWorkspaceNavigation({
   );
 
   const selectTaskFromList = useCallback(
-    (taskId: string) => {
-      setTaskReturn(null);
+    (taskId: string, fromHistory = false) => {
+      setHistoryTaskId(fromHistory ? taskId : null);
+      setReturns([]);
       revealTask(taskId);
     },
     [revealTask],
@@ -131,14 +139,16 @@ export function useWorkspaceNavigation({
   const openRelatedTask = useCallback(
     (taskId: string) => {
       if (selectedTaskId !== null && taskId !== selectedTaskId) {
-        setTaskReturn({
+        const camera = captureCamera();
+        setReturns(stack => [...stack, {
+          camera,
           taskId: selectedTaskId,
           space: currentSpace,
           perspective,
           statuses,
           focusWorkerId,
           mode,
-        });
+        }]);
       }
       /* A related Task that is already visible keeps the current narrowing; the
          return snapshot above still restores it unchanged. */
@@ -149,6 +159,7 @@ export function useWorkspaceNavigation({
       jumpToTask(taskId);
     },
     [
+      captureCamera,
       currentSpace,
       focusWorkerId,
       selectedTaskId,
@@ -165,7 +176,7 @@ export function useWorkspaceNavigation({
   const returnToSourceTask = useCallback(() => {
     if (taskReturn === null) return;
     const source = taskReturn;
-    setTaskReturn(null);
+    setReturns(stack => stack.slice(0, -1));
     setSpace(source.space ?? ALL_TASKS);
     setPerspective(source.perspective);
     setStatuses(new Set(source.statuses));
@@ -173,6 +184,8 @@ export function useWorkspaceNavigation({
     setMode(source.mode);
     inspector.reveal();
     void selectTask(source.taskId);
+    setFlyToTaskId(source.camera ? null : source.taskId);
+    setReturnView(source.camera);
   }, [
     selectTask,
     inspector.reveal,
@@ -225,6 +238,9 @@ export function useWorkspaceNavigation({
 
   /** Clearing the selection retracts the Inspector, restoring full-bleed canvas. */
   const clearSelection = useCallback(() => {
+    setReturns([]);
+    setHistoryTaskId(null);
+    setReturnView(null);
     inspector.close();
     void selectTask(null);
   }, [inspector.close, selectTask]);
@@ -232,18 +248,21 @@ export function useWorkspaceNavigation({
   const selectWorkerFromInspector = useCallback(
     (workerId: string) => {
       if (selectedTaskId !== null) {
-        setTaskReturn({
+        const camera = captureCamera();
+        setReturns(stack => [...stack, {
+          camera,
           taskId: selectedTaskId,
           space: currentSpace,
           perspective,
           statuses,
           focusWorkerId,
           mode,
-        });
+        }]);
       }
       focusWorkerTasks(workerId);
     },
     [
+      captureCamera,
       currentSpace,
       focusWorkerId,
       focusWorkerTasks,
@@ -255,6 +274,7 @@ export function useWorkspaceNavigation({
   );
 
   return {
+    returnView, setReturnView, historyTaskId,
     flyToTaskId,
     setFlyToTaskId,
     taskReturn,

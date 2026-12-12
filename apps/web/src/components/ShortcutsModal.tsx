@@ -5,6 +5,7 @@
  * entry points to list because this UI never creates or mutates Tasks.
  */
 
+import { Kbd } from "./Kbd";
 import { useId, useRef } from "react";
 import type { RefObject } from "react";
 import { X } from "lucide-react";
@@ -18,6 +19,7 @@ const SHORTCUTS: readonly { readonly keys: string; readonly label: string }[] = 
   { keys: "Shift+F", label: "Center the selected Task on the Canvas" },
   { keys: "0", label: "Reset Canvas zoom to 100%" },
   { keys: "↑ / ↓", label: "Move selection in the Task finder" },
+  { keys: "Enter", label: "Locate the selected Task on the Canvas" },
   { keys: "Shift+Enter", label: "Open Task detail directly from the finder" },
   { keys: "Esc", label: "Close the active overlay, or clear the selection" },
   { keys: "?", label: "Show this shortcut sheet" },
@@ -88,7 +90,7 @@ export function ShortcutsModal({ open, onClose, returnFocusRef }: ShortcutsModal
             {SHORTCUTS.map((shortcut) => (
               <div className="shortcut-row" key={shortcut.keys}>
                 <dt>
-                  <kbd className="kbd mono">{shortcut.keys}</kbd>
+                  <Kbd>{shortcut.keys}</Kbd>
                 </dt>
                 <dd>{shortcut.label}</dd>
               </div>

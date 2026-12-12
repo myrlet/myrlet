@@ -37,8 +37,8 @@ before(async () => {
     })
   );
   await cp(
-    new URL('../../assets/brand/myrlet-mark.svg', import.meta.url),
-    path.join(root, 'assets/brand/myrlet-mark.svg')
+    new URL('../../assets/brand/myrlet-mark-currentcolor.svg', import.meta.url),
+    path.join(root, 'assets/brand/myrlet-mark-currentcolor.svg')
   );
   await writeFile(path.join(guides, 'getting-started.md'), `# Fixture
 
@@ -111,16 +111,22 @@ test('search index and search UI are generated', async () => {
 
 test('brand mark is inlined once per page and matches the approved asset', async () => {
   const asset = await readFile(
-    new URL('../../assets/brand/myrlet-mark.svg', import.meta.url),
+    new URL('../../assets/brand/myrlet-mark-currentcolor.svg', import.meta.url),
     'utf8'
   );
-  const pathData = asset.match(/<path[^>]*\sd="([^"]+)"/)[1];
+  const paths = asset.match(/<path[^>]+>/g);
+  assert.equal(paths.length, 2);
   const landing = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 
+  const missing = await readFile(new URL('../404.html', import.meta.url), 'utf8');
+  const component = await readFile(new URL('../../apps/web/src/components/BrandMark.tsx', import.meta.url), 'utf8');
+  for (const path of paths) {
+    for (const html of [pageHtml, landing, missing]) assert.ok(html.includes(path));
+    assert.ok(component.includes(path.match(/\sd="[^"]+"/)[0]));
+  }
   for (const html of [pageHtml, landing]) {
     assert.equal((html.match(/<symbol id="myrlet-mark"/g) || []).length, 1);
-    assert.match(html, /<symbol id="myrlet-mark" viewBox="170 110 684 804">/);
-    assert.ok(html.includes(pathData), 'the inlined path matches the brand asset');
+    assert.match(html, /<symbol id="myrlet-mark" viewBox="0 0 100 100">/);
     assert.match(html, /<svg class="brand-mark[^"]*"[^>]*><use href="#myrlet-mark"><\/use><\/svg>/);
     assert.doesNotMatch(html, /class="brand-mark[^"]*"[^>]*><\/span>/);
   }
@@ -152,8 +158,6 @@ test('a URL query string is escaped exactly once', () => {
 
 test('generated guides carry the shared adaptive theme contract', () => {
   assert.match(pageHtml, /<meta name="color-scheme" content="light dark">/);
-  assert.match(pageHtml, /href="\.\.\/assets\/favicon-light\.svg" media="\(prefers-color-scheme: light\)"/);
-  assert.match(pageHtml, /href="\.\.\/assets\/favicon-dark\.svg" media="\(prefers-color-scheme: dark\)"/);
   assert.equal((pageHtml.match(/data-theme-choice=/g) || []).length, 3);
   assert.match(pageHtml, /const key = 'myrlet\.theme';/);
   assert.match(pageHtml, /const storageKey = 'myrlet\.theme';/);
@@ -167,8 +171,6 @@ test('generated guides carry the shared adaptive theme contract', () => {
 test('the landing page shares the generated guides theme contract', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   assert.match(html, /<meta name="color-scheme" content="light dark">/);
-  assert.match(html, /href="assets\/favicon-light\.svg" media="\(prefers-color-scheme: light\)"/);
-  assert.match(html, /href="assets\/favicon-dark\.svg" media="\(prefers-color-scheme: dark\)"/);
   assert.equal((html.match(/data-theme-choice=/g) || []).length, 3);
   assert.match(html, /const storageKey = 'myrlet\.theme';/);
   assert.match(html, /prefers-color-scheme: dark/);
@@ -179,15 +181,21 @@ test('the landing page shares the generated guides theme contract', async () => 
   );
 });
 
-test('theme favicons preserve the approved ant path and favicon viewBox', async () => {
-  for (const file of ['favicon-light.svg', 'favicon-dark.svg']) {
-    const svg = await readFile(new URL(`../assets/${file}`, import.meta.url), 'utf8');
-    assert.match(svg, /viewBox="170 110 684 804"/);
-    assert.match(svg, /M 223 504 C 221\.38 520\.96/);
+test('all pages ship the adaptive mark and matching fallback icons', async () => {
+  const read = (file) => readFile(new URL(file, import.meta.url));
+  const web = await read('../../apps/web/index.html');
+  const home = await read('../index.html');
+  const missing = await read('../404.html');
+  for (const file of ['favicon.svg', 'favicon-16.png', 'favicon-32.png', 'apple-touch-icon-180.png']) {
+    const icon = await read(`../assets/${file}`);
+    assert.deepEqual(await read(`../../apps/web/public/${file}`), icon);
+    assert.ok(web.includes(`href="/${file}"`));
+    assert.ok(home.includes(`href="assets/${file}"`));
+    assert.ok(missing.includes(`href="/assets/${file}"`));
+    assert.ok(pageHtml.includes(`href="../assets/${file}"`));
   }
-  const light = await readFile(new URL('../assets/favicon-light.svg', import.meta.url), 'utf8');
-  const dark = await readFile(new URL('../assets/favicon-dark.svg', import.meta.url), 'utf8');
-  assert.match(light, /fill="#111827"/);
-  assert.match(dark, /fill="#edf0f5"/);
+  assert.deepEqual(await read('../assets/favicon.svg'), await read('../../assets/brand/favicon.svg'));
+  for (const [theme, suffix] of [['light', ''], ['dark', '-inverse']]) {
+    assert.deepEqual(await read(`../assets/favicon-${theme}.svg`), await read(`../../assets/brand/myrlet-mark${suffix}.svg`));
+  }
 });
-

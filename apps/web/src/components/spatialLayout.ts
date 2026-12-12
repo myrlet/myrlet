@@ -1,25 +1,25 @@
 /**
- * Spatial canvas layout: three semantic zones, deterministic.
+ * Spatial canvas layout: relation groups plus independent tasks, deterministic.
  *
  * The canvas stops tiling every Task into one grid. Instead it separates the
  * loaded set by what a reader actually needs:
  *
- * - **Tree groups** (Zone 1): a Root Task with children becomes a framed group
- *   whose title band sits above its tree spine. Collapsing a group shrinks it to
+ * - **Relation groups** (Zone 1): every connected component of the three Hub
+ *   relations (parent, dependency, source) becomes a framed group. Members are
+ *   ranked upstream-first so a dependency's source sits in the column to its
+ *   left and its edge stays short and visible. Collapsing a group shrinks it to
  *   one summary card without moving any other zone.
- * - **Standalone Tasks** (Zone 2): matching Tasks of any status
- *   Tasks that own no tree and connect to nothing visible are laid out in a
- *   readable column beside Zone 1.
+ * - **Independent Tasks** (Zone 2): Tasks that own no relation inside the
+ *   loaded set are laid out in a responsive grid beside Zone 1.
  *
- * Every matched Task, including terminal history, remains locatable on the
- * canvas. There is no separate archive projection.
+ * Terminal tasks without relations are partitioned into History before layout.
  *
  * Pure functions only: the same Task list and collapse set always produce the
  * same positions.
  */
 
 import type { SnapshotTaskSummary, TaskStatus } from "../api/types";
-import { compareTasks, indexTasks } from "../model/taskIndex";
+import { compareTasks } from "../model/taskIndex";
 import { taskDisplayTitle } from "../model/taskDisplay";
 import { NODE_WIDTH, computeAtlasEdges, nodeHeightFor } from "./workAtlasLayout";
 import type { AtlasEdge, AtlasNode, AtlasPosition } from "./workAtlasLayout";
@@ -33,10 +33,10 @@ export const ZONE_GAP_Y = 44;
 export const STANDALONE_HEADER_HEIGHT = 38;
 /** Gutter between standalone columns and rows. */
 const STANDALONE_GAP_X = 14;
-const STANDALONE_GAP_Y = 14;
-/** Vertical gap between sibling cards inside a DAG tree. */
+const STANDALONE_GAP_Y = 24;
+/** Vertical gap between cards inside a relation column. */
 const TREE_GAP_Y = 22;
-/** Horizontal gap between tree depth columns. */
+/** Horizontal gap between relation columns (upstream → downstream). */
 const TREE_GAP_X = 64;
 /** Extra right-side gutter inside a group frame for cross-row dependency curves. */
 const GROUP_DEP_GUTTER_RIGHT = 32;
@@ -44,7 +44,7 @@ const GROUP_DEP_GUTTER_RIGHT = 32;
 export const DEFAULT_STANDALONE_COLUMNS = 3;
 export const MAX_STANDALONE_COLUMNS = 8;
 
-/** Dashed container framing independent (non-DAG) Tasks below the workflow zone. */
+/** Dashed container framing independent (relation-free) Tasks below the workflow zone. */
 export interface StandaloneZone {
   readonly x: number;
   readonly y: number;
@@ -54,12 +54,13 @@ export interface StandaloneZone {
   readonly counts: Readonly<Record<TaskStatus, number>>;
 }
 
-/** One framed tree on the canvas. */
+/** One framed relation component on the canvas. */
 export interface SpatialGroup {
   readonly rootId: string;
   readonly title: string;
+  /** The group's upstream anchor, used for the title and collapsed summary. */
   readonly root: SnapshotTaskSummary;
-  /** Every Task in the group, root first. */
+  /** Every Task in the group, in upstream-first layout order. */
   readonly tasks: readonly SnapshotTaskSummary[];
   /** World bounds of the frame, header included. */
   readonly x: number;
@@ -72,13 +73,13 @@ export interface SpatialGroup {
 }
 
 export interface SpatialLayout {
-  /** Every Task placed on the canvas, grouped or standalone. */
+  /** Every Task placed on the canvas, grouped or independent. */
   readonly nodes: AtlasNode[];
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly groups: readonly SpatialGroup[];
-  /** Standalone Tasks, in display order. */
+  /** Independent Tasks, in display order. */
   readonly standalone: readonly SnapshotTaskSummary[];
-  /** Bounding container for the standalone grid when non-empty. */
+  /** Bounding container for the independent grid when non-empty. */
   readonly standaloneZone: StandaloneZone | null;
   readonly width: number;
   readonly height: number;
@@ -110,108 +111,249 @@ interface GroupDraft {
   readonly height: number;
 }
 
-/** Lay a tree out inside its own frame: spine left to right, parents centered. */
-function draftGroup(
-  rootId: string,
+/**
+ * Connect Tasks that share one of the three recorded relations, plus siblings
+ * that share a Root Task which is itself loaded. The latter keeps a loaded tree
+ * framed even when an intermediate parent is outside the bounded Snapshot.
+ */
+function relationAdjacency(
+  tasks: readonly SnapshotTaskSummary[],
+): Map<string, Set<string>> {
+  const ids = new Set(tasks.map((task) => task.id));
+  const adjacency = new Map<string, Set<string>>();
+  const link = (from: string, to: string): void => {
+    if (from === to || !ids.has(from) || !ids.has(to)) return;
+    let forward = adjacency.get(from);
+    if (forward === undefined) {
+      forward = new Set<string>();
+      adjacency.set(from, forward);
+    }
+    forward.add(to);
+    let backward = adjacency.get(to);
+    if (backward === undefined) {
+      backward = new Set<string>();
+      adjacency.set(to, backward);
+    }
+    backward.add(from);
+  };
+
+  for (const task of tasks) {
+    if (task.parentTaskId !== null) link(task.parentTaskId, task.id);
+    if (task.sourceTaskId !== null) link(task.sourceTaskId, task.id);
+    for (const dependencyId of task.dependencies) link(dependencyId, task.id);
+    if (task.rootTaskId !== task.id) link(task.rootTaskId, task.id);
+  }
+  return adjacency;
+}
+
+/** Split the loaded set into connected relation components, in display order. */
+function relationComponents(
+  tasks: readonly SnapshotTaskSummary[],
+): SnapshotTaskSummary[][] {
+  const ordered = [...tasks].sort(compareTasks);
+  const byId = new Map(ordered.map((task) => [task.id, task]));
+  const adjacency = relationAdjacency(ordered);
+  const seen = new Set<string>();
+  const components: SnapshotTaskSummary[][] = [];
+
+  for (const task of ordered) {
+    if (seen.has(task.id)) continue;
+    seen.add(task.id);
+    const members: SnapshotTaskSummary[] = [];
+    const pending = [task.id];
+    while (pending.length > 0) {
+      const id = pending.pop() as string;
+      const member = byId.get(id);
+      if (member !== undefined) members.push(member);
+      for (const neighbour of adjacency.get(id) ?? []) {
+        if (!seen.has(neighbour)) {
+          seen.add(neighbour);
+          pending.push(neighbour);
+        }
+      }
+    }
+    components.push(members.sort(compareTasks));
+  }
+  return components;
+}
+
+interface RelationColumns {
+  /** Columns ordered upstream-first, each ordered for readable edge routing. */
+  readonly columns: readonly (readonly SnapshotTaskSummary[])[];
+}
+
+/**
+ * Longest-path layering over the component's real relations. A dependency or
+ * parent always lands in a later column than its source, so every intra-group
+ * edge runs between adjacent columns instead of crossing arbitrary rows.
+ */
+function relationColumns(
   members: readonly SnapshotTaskSummary[],
-  collapsed: boolean,
+): RelationColumns {
+  const byId = new Map(members.map((task) => [task.id, task]));
+  const predecessors = new Map<string, Set<string>>();
+  const successors = new Map<string, Set<string>>();
+  const link = (from: string, to: string): void => {
+    if (from === to || !byId.has(from) || !byId.has(to)) return;
+    let sources = predecessors.get(to);
+    if (sources === undefined) {
+      sources = new Set<string>();
+      predecessors.set(to, sources);
+    }
+    if (sources.has(from)) return;
+    sources.add(from);
+    let targets = successors.get(from);
+    if (targets === undefined) {
+      targets = new Set<string>();
+      successors.set(from, targets);
+    }
+    targets.add(to);
+  };
+
+  for (const task of members) {
+    if (task.parentTaskId !== null) link(task.parentTaskId, task.id);
+    if (task.sourceTaskId !== null) link(task.sourceTaskId, task.id);
+    for (const dependencyId of task.dependencies) link(dependencyId, task.id);
+  }
+
+  const rank = new Map<string, number>(members.map((task) => [task.id, 0]));
+  const indegree = new Map<string, number>(
+    members.map((task) => [task.id, predecessors.get(task.id)?.size ?? 0]),
+  );
+  const settled = new Set<string>();
+  const ready = members
+    .filter((task) => (indegree.get(task.id) ?? 0) === 0)
+    .map((task) => task.id);
+  // Input and adjacency insertion order are deterministic. Visit the queue in O(V+E).
+  for (let cursor = 0; cursor < ready.length; cursor++) {
+    const id = ready[cursor];
+    settled.add(id);
+    for (const next of successors.get(id) ?? []) {
+      rank.set(next, Math.max(rank.get(next) ?? 0, (rank.get(id) ?? 0) + 1));
+      const remaining = (indegree.get(next) ?? 0) - 1;
+      indegree.set(next, remaining);
+      if (remaining === 0) ready.push(next);
+    }
+  }
+
+  /* A recorded cycle still lays out: its members follow the settled frontier
+     in creation order rather than collapsing onto one another. */
+  if (settled.size < members.length) {
+    let frontier = Math.max(0, ...rank.values());
+    for (const task of [...members].sort(compareTasks)) {
+      if (!settled.has(task.id)) {
+        frontier += 1;
+        rank.set(task.id, frontier);
+      }
+    }
+  }
+
+  const grouped = new Map<number, SnapshotTaskSummary[]>();
+  for (const task of members) {
+    const column = rank.get(task.id) ?? 0;
+    const bucket = grouped.get(column);
+    if (bucket) bucket.push(task);
+    else grouped.set(column, [task]);
+  }
+
+  /* Within a column, keep children near their parents and dependents near
+     their sources; creation time stays the deterministic tie-break. */
+  const normalizedIndex = new Map<string, number>();
+  const columns: SnapshotTaskSummary[][] = [];
+  const columnCount = Math.max(0, ...grouped.keys()) + 1;
+  for (let column = 0; column < columnCount; column += 1) {
+    const layer = grouped.get(column) ?? [];
+    layer.sort((a, b) => {
+      const centre = (task: SnapshotTaskSummary): number => {
+        const values = [...(predecessors.get(task.id) ?? [])]
+          .map((id) => normalizedIndex.get(id))
+          .filter((value): value is number => value !== undefined);
+        if (values.length === 0) return 0;
+        return values.reduce((sum, value) => sum + value, 0) / values.length;
+      };
+      return centre(a) - centre(b) || compareTasks(a, b);
+    });
+    layer.forEach((task, index) => {
+      normalizedIndex.set(task.id, layer.length > 1 ? index / (layer.length - 1) : 0);
+    });
+    columns.push(layer);
+  }
+  return { columns };
+}
+
+/** Lay a relation component out inside its own frame: columns left to right. */
+function draftGroup(
+  members: readonly SnapshotTaskSummary[],
+  collapsedGroups: ReadonlySet<string>,
 ): GroupDraft {
   const ordered = [...members].sort(compareTasks);
-  const { byId, childrenByParent } = indexTasks(ordered);
-  const root = byId.get(rootId) ?? ordered[0];
-
-  if (collapsed) {
+  const { columns } = relationColumns(ordered);
+  const layoutOrder = columns.flat();
+  const anchor = layoutOrder[0] ?? ordered[0];
+  const rootId = anchor.id;
+  if (collapsedGroups.has(rootId)) {
     // A collapsed group is one summary card, so its frame is the card plus the
     // header band and padding: every other zone keeps its position.
-    const rootHeight = nodeHeightFor(root.status);
+    const anchorHeight = nodeHeightFor(anchor.status);
     return {
-      rootId,
-      root,
-      tasks: ordered,
+      rootId: anchor.id,
+      root: anchor,
+      tasks: layoutOrder,
       nodes: [
         {
-          task: root,
+          task: anchor,
           x: GROUP_PADDING,
           y: GROUP_HEADER_HEIGHT + GROUP_PADDING / 2,
         },
       ],
       width: NODE_WIDTH + GROUP_PADDING * 2,
-      height: GROUP_HEADER_HEIGHT + rootHeight + GROUP_PADDING * 1.5,
+      height: GROUP_HEADER_HEIGHT + anchorHeight + GROUP_PADDING * 1.5,
     };
   }
 
   const nodes: AtlasNode[] = [];
-  const placed = new Set<string>();
-  let yCursor = 0;
-
-  const place = (task: SnapshotTaskSummary, depth: number): { top: number; bottom: number } => {
-    const height = nodeHeightFor(task.status);
-    if (placed.has(task.id)) return { top: yCursor, bottom: yCursor + height };
-    placed.add(task.id);
-    const kids = (childrenByParent.get(task.id) ?? []).filter((kid) => !placed.has(kid.id));
-    if (kids.length === 0) {
-      const top = yCursor;
-      nodes.push({ task, x: depth * (NODE_WIDTH + TREE_GAP_X), y: top });
-      yCursor = top + height + TREE_GAP_Y;
-      return { top, bottom: top + height };
+  let contentHeight = 0;
+  columns.forEach((layer, column) => {
+    const x = GROUP_PADDING + column * (NODE_WIDTH + TREE_GAP_X);
+    let y = 0;
+    for (const task of layer) {
+      const height = nodeHeightFor(task.status);
+      nodes.push({
+        task,
+        x,
+        y: GROUP_HEADER_HEIGHT + GROUP_PADDING / 2 + y,
+      });
+      y += height + TREE_GAP_Y;
     }
-    let spanTop = Infinity;
-    let spanBottom = -Infinity;
-    for (const kid of kids) {
-      const span = place(kid, depth + 1);
-      spanTop = Math.min(spanTop, span.top);
-      spanBottom = Math.max(spanBottom, span.bottom);
-    }
-    const centerY = Math.max(0, (spanTop + spanBottom - height) / 2);
-    nodes.push({ task, x: depth * (NODE_WIDTH + TREE_GAP_X), y: centerY });
-    return {
-      top: Math.min(spanTop, centerY),
-      bottom: Math.max(spanBottom, centerY + height),
-    };
-  };
+    contentHeight = Math.max(contentHeight, Math.max(0, y - TREE_GAP_Y));
+  });
 
-  place(root, 0);
-  for (const task of ordered) {
-    if (!placed.has(task.id)) {
-      place(task, 0);
-    }
-  }
-
-  const offsetNodes = nodes.map((node) => ({
-    task: node.task,
-    x: node.x + GROUP_PADDING,
-    y: node.y + GROUP_HEADER_HEIGHT + GROUP_PADDING / 2,
-  }));
   /* Frames hug the columns and rows that actually hold cards instead of a
-     depth-derived worst case, so a sparse tree does not carry empty width. */
-  const contentRight = offsetNodes.reduce(
+     column-derived worst case, so a sparse component carries no empty width. */
+  const contentRight = nodes.reduce(
     (max, node) => Math.max(max, node.x + NODE_WIDTH),
     NODE_WIDTH,
-  );
-  const contentBottom = offsetNodes.reduce(
-    (max, node) => Math.max(max, node.y + nodeHeightFor(node.task.status)),
-    GROUP_HEADER_HEIGHT,
   );
 
   return {
     rootId,
-    root,
-    tasks: ordered,
-    nodes: offsetNodes,
+    root: anchor,
+    tasks: layoutOrder,
+    nodes,
     width: contentRight + GROUP_PADDING,
-    height: contentBottom + GROUP_PADDING / 2,
+    height: contentHeight + GROUP_HEADER_HEIGHT + GROUP_PADDING * 1.5,
   };
 }
 
 /**
  * Build the zones.
  *
- * Group frames stack in the left band by size (largest tree first) so the eye
- * lands on the biggest body of work; standalone Tasks (which have no relation
- * to route) tile into a width-aware grid to their right, so a flat board stays
- * readable instead of becoming one several-thousand-pixel-tall column. The grid
- * is ordered by creation and filled row-major, so a lifecycle update that keeps
- * a Task's created time preserves its slot.
+ * Group frames stack in the left band by size (largest component first) so the
+ * eye lands on the biggest body of work; independent Tasks (which have no
+ * relation to route) tile into a width-aware grid to their right, so a flat
+ * board stays readable instead of becoming one several-thousand-pixel-tall
+ * column. The grid is ordered by creation and filled row-major, so a lifecycle
+ * update that keeps a Task's created time preserves its slot.
  */
 export function buildSpatialLayout(
   tasks: readonly SnapshotTaskSummary[],
@@ -222,33 +364,16 @@ export function buildSpatialLayout(
     1,
     Math.min(MAX_STANDALONE_COLUMNS, Math.floor(standaloneColumns) || 1),
   );
-  const byRoot = new Map<string, SnapshotTaskSummary[]>();
-  for (const task of tasks) {
-    const members = byRoot.get(task.rootTaskId);
-    if (members) members.push(task);
-    else byRoot.set(task.rootTaskId, [task]);
-  }
-
   const groupDrafts: GroupDraft[] = [];
   const standalone: SnapshotTaskSummary[] = [];
-  for (const [rootId, members] of byRoot) {
-    /* A frame is for a tree. A single Task without children is either a
-       standalone card (no relations) or a lone node that keeps its edge, but
-       neither earns a frame around it. */
-    /* A real parent-child pair inside this block is what earns a frame; an
-       orphaned child whose root is absent from the loaded set does not. */
-    const memberIds = new Set(members.map((task) => task.id));
-    const hasChildren = members.some(
-      (task) =>
-        task.parentTaskId !== null &&
-        task.parentTaskId !== task.id &&
-        memberIds.has(task.parentTaskId),
-    );
-    if (members.length === 1 && !hasChildren) {
+
+  for (const members of relationComponents(tasks)) {
+    if (members.length === 1) {
       standalone.push(members[0]);
       continue;
     }
-    groupDrafts.push(draftGroup(rootId, members, collapsedGroups.has(rootId)));
+    const draft = draftGroup(members, collapsedGroups);
+    groupDrafts.push(draft);
   }
 
   groupDrafts.sort(
@@ -325,7 +450,9 @@ export function buildSpatialLayout(
   if (standalone.length > 0) {
     const placeSideBySide = useTwoColumns && groupDrafts.length > 0;
     const targetCol = placeSideBySide ? (colBottom[1] <= colBottom[0] ? 1 : 0) : 0;
-    const effectiveColumns = placeSideBySide ? Math.min(columns, 4) : columns;
+    const maxColumns = groupDrafts.length > 0 ? Math.min(columns, 4) : columns;
+    // Balance the last row without adding another row of independent cards.
+    const effectiveColumns = Math.ceil(standalone.length / Math.ceil(standalone.length / maxColumns));
     const zoneX = placeSideBySide ? colX[targetCol] : 0;
     const zoneY = placeSideBySide
       ? colBottom[targetCol] > 0
@@ -362,7 +489,7 @@ export function buildSpatialLayout(
        neighbouring group column. A partly filled last row keeps its own
        width; it does not inherit empty room from another zone. */
     const usedRows = Math.ceil(standalone.length / effectiveColumns);
-    const zoneWidth = contentWidth + GROUP_PADDING * 2 + GROUP_DEP_GUTTER_RIGHT;
+    const zoneWidth = contentWidth + GROUP_PADDING * 2;
     const zoneHeight =
       STANDALONE_HEADER_HEIGHT +
       (usedRows === 0 ? 0 : contentHeight) +
@@ -403,3 +530,6 @@ export function computeSpatialEdges(
 ): AtlasEdge[] {
   return computeAtlasEdges(tasks, positions, options);
 }
+
+/** Re-exported so group rendering and the List keep one title rule. */
+export { taskDisplayTitle };

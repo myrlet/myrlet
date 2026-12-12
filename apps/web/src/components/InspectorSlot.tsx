@@ -34,6 +34,7 @@ import { WorkspaceInspector } from "./WorkspaceInspector";
 
 export interface InspectorSlotProps {
   readonly inspector: ReturnType<typeof useInspectorPanel>;
+  readonly fromHistory?: boolean;
   readonly selectedTaskId: string | null;
   readonly selectedSummary: SnapshotTaskSummary | null;
   readonly selectedTask: TaskRecord | null;
@@ -41,6 +42,9 @@ export interface InspectorSlotProps {
   readonly loading: boolean;
   readonly error: string | null;
   readonly tasks: readonly SnapshotTaskSummary[];
+  readonly tasksTruncated?: boolean;
+  /** Every loaded Task, not just the current Space; relations may cross Spaces. */
+  readonly relationTasks?: readonly SnapshotTaskSummary[];
   readonly workers: readonly WorkerRecord[];
   readonly onSelectTask: (taskId: string) => void;
   readonly onClearSelection: () => void;
@@ -73,12 +77,15 @@ export interface InspectorSlotProps {
 export function InspectorSlot({
   inspector,
   selectedTaskId,
+  fromHistory,
   selectedSummary,
   selectedTask,
   selectedTree,
   loading,
   error,
   tasks,
+  tasksTruncated = false,
+  relationTasks,
   workers,
   onSelectTask,
   onClearSelection,
@@ -178,6 +185,7 @@ export function InspectorSlot({
         )}
         {selectedTaskId !== null ? (
           <TaskDetailPanel
+            fromHistory={fromHistory}
             selectedTaskId={selectedTaskId}
             summary={selectedSummary}
             task={selectedTask}
@@ -195,12 +203,18 @@ export function InspectorSlot({
             taskLabels={taskLabels}
             workerOnline={workerOnline}
             workers={workers}
+            onInspectWorkers={() => {
+              if (expanded) inspector.collapse();
+              onOpenWorkers();
+            }}
             onOpenWorker={onOpenWorker}
             onOpenReport={onOpenReport}
             returnTask={returnTask}
             onReturnTask={onReturnTask}
             onExploreRelations={onExploreRelations}
             onLocateInList={onLocateInList}
+            snapshotTasks={relationTasks ?? tasks}
+            snapshotTruncated={tasksTruncated}
             expanded={expanded}
             onToggleExpanded={expanded ? inspector.collapse : inspector.expand}
             restoreScrollTop={readingScrollRef.current}

@@ -1,7 +1,9 @@
 /** Workspace navigation chrome: one 48px row with brand, Space scope, projection switcher, filters, fleet, Prompts, List, and Settings. */
 
-import { BookText, GitBranch, Layers, ListTree } from "lucide-react";
-import type { RefObject } from "react";
+import { Kbd } from "../Kbd";
+import { BookText, GitBranch, Layers, ListTree, SlidersHorizontal } from "lucide-react";
+import { useRef } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
 import type { SecurityTrustSettings, TaskStatus, UpdateSecurityTrustRequest } from "../../api/types";
 import type { TaskPerspective } from "../../model/taskFilters";
@@ -19,12 +21,16 @@ const CONNECTION_LABELS: Readonly<Record<ConnectionStatus, string>> = {
   disconnected: "Disconnected",
 };
 
+/** Projection order is the tab order; Arrow keys wrap at each end. */
+const PROJECTIONS: readonly { readonly id: WorkspaceProjection; readonly label: string }[] = [
+  { id: "topology", label: "Topology" },
+  { id: "workers", label: "Worker Slots" },
+];
+
 export interface WorkspaceChromeProps {
   readonly elementRef?: RefObject<HTMLElement | null>;
   readonly connection: ConnectionStatus;
-  readonly workersOpen: boolean;
   readonly onToggleWorkers: () => void;
-  readonly workersTriggerRef: RefObject<HTMLButtonElement | null>;
   readonly onlineWorkerCount?: number;
   readonly totalWorkerCount?: number;
   readonly occupiedSlotCount?: number;
@@ -75,9 +81,7 @@ export interface WorkspaceChromeProps {
 export function WorkspaceChrome({
   elementRef,
   connection,
-  workersOpen,
   onToggleWorkers,
-  workersTriggerRef,
   onlineWorkerCount = 0,
   totalWorkerCount = 0,
   occupiedSlotCount = 0,
@@ -124,20 +128,34 @@ export function WorkspaceChrome({
   onSelectProjection,
 }: WorkspaceChromeProps) {
   const workerSlotsActive = projection === "workers";
-  const handleWorkersPillClick = (): void => {
-    if (onSelectProjection) {
-      onSelectProjection("workers");
-    } else {
-      onToggleWorkers();
-    }
-  };
-
   const workerTotalLabel = `${onlineWorkerCount}/${totalWorkerCount}`;
   const slotLabel = `${occupiedSlotCount}/${totalSlotCount} slots occupied`;
   const pendingLabel =
     pendingWorkerCount > 0 ? ` · ${pendingWorkerCount} pending approval` : "";
   const workerTooltip = `${CONNECTION_LABELS[connection]} · ${onlineWorkerCount}/${totalWorkerCount} Workers online · ${slotLabel}${pendingLabel}`;
   const nonHealthy = connection !== "connected";
+
+  /* Roving tabindex: the selected tab is the only stop; Arrow keys move
+     selection and focus together, Home/End jump to either end. */
+  const projectionRefs = useRef(new Map<WorkspaceProjection, HTMLButtonElement>());
+  const onProjectionKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (!onSelectProjection || event.nativeEvent.isComposing) return;
+    const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
+    if (!keys.includes(event.key)) return;
+    event.preventDefault();
+    const currentIndex = PROJECTIONS.findIndex((entry) => entry.id === projection);
+    const nextIndex =
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? PROJECTIONS.length - 1
+          : (currentIndex + (event.key === "ArrowRight" ? 1 : -1) + PROJECTIONS.length) %
+            PROJECTIONS.length;
+    const next = PROJECTIONS[nextIndex];
+    if (next === undefined) return;
+    onSelectProjection(next.id);
+    projectionRefs.current.get(next.id)?.focus();
+  };
 
   return (
     <header ref={elementRef} className="workspace-chrome" aria-label="Workspace navigation">
@@ -169,6 +187,7 @@ export function WorkspaceChrome({
               role="tablist"
               aria-label="Workspace projection"
               data-active-projection={projection}
+              onKeyDown={onProjectionKeyDown}
             >
               <span
                 className="projection-switch-thumb"
@@ -176,10 +195,15 @@ export function WorkspaceChrome({
                 data-projection={projection}
               />
               <button
+                ref={(element) => {
+                  if (element === null) projectionRefs.current.delete("topology");
+                  else projectionRefs.current.set("topology", element);
+                }}
                 type="button"
                 role="tab"
                 aria-label="Topology"
                 aria-selected={projection === "topology"}
+                tabIndex={projection === "topology" ? 0 : -1}
                 className="projection-switch-btn"
                 title="Topology"
                 data-active={projection === "topology"}
@@ -189,24 +213,36 @@ export function WorkspaceChrome({
                 <span>Topology</span>
               </button>
               <button
+                ref={(element) => {
+                  if (element === null) projectionRefs.current.delete("workers");
+                  else projectionRefs.current.set("workers", element);
+                }}
                 type="button"
                 role="tab"
                 aria-label="Worker Slots"
                 aria-selected={projection === "workers"}
+                tabIndex={projection === "workers" ? 0 : -1}
                 className="projection-switch-btn"
-                title="Worker Slots"
+                title={workerTooltip}
+                aria-description={workerTooltip}
                 data-active={projection === "workers"}
                 onClick={() => onSelectProjection("workers")}
               >
                 <Layers size={13} strokeWidth={1.75} aria-hidden="true" />
                 <span>Worker Slots</span>
+                <span className="workers-trigger-count tabular" aria-hidden="true">{workerTotalLabel}</span>
               </button>
             </div>
           ) : null}
         </div>
 
         <div className="workspace-bar-right">
-          {workerSlotsActive ? null : (
+          {workerSlotsActive ? (
+            <span className="workspace-filter-slot workspace-filter-trigger workspace-bar-action" aria-hidden="true">
+              <SlidersHorizontal size={14} /><span>Filter</span>
+              {(statuses.size > 0 || perspective === "active") && <span className="workspace-filter-count">{statuses.size + Number(perspective === "active")}</span>}
+            </span>
+          ) : (
             <FilterPopover
               perspective={perspective}
               activeCount={activeCount}
@@ -233,32 +269,6 @@ export function WorkspaceChrome({
               {CONNECTION_LABELS[connection]}
             </span>
           ) : null}
-
-          <button
-            ref={workersTriggerRef}
-            type="button"
-            className="workspace-workers-trigger workspace-bar-action"
-            data-open={workerSlotsActive || workersOpen}
-            aria-pressed={workerSlotsActive}
-            aria-label={`${workerTooltip}. Show Worker Slots.`}
-            title={workerTooltip}
-            onClick={handleWorkersPillClick}
-          >
-            <span
-              className="connection-dot"
-              data-state={connection === "connected" ? "online" : "offline"}
-              aria-hidden="true"
-            />
-            <span className="workspace-workers-label">Workers</span>
-            <span className="workers-trigger-count tabular" aria-hidden="true">
-              {workerTotalLabel}
-            </span>
-            {pendingWorkerCount > 0 ? (
-              <span className="workers-trigger-pending" aria-hidden="true">
-                {pendingWorkerCount}
-              </span>
-            ) : null}
-          </button>
 
           {onTogglePrompts ? (
             <button
@@ -289,9 +299,9 @@ export function WorkspaceChrome({
             >
               <ListTree size={14} strokeWidth={1.9} aria-hidden="true" />
               <span>List</span>
-              <kbd className="kbd mono" aria-hidden="true">
+              <Kbd decorative>
                 ⌘K
-              </kbd>
+              </Kbd>
             </button>
           </div>
 
@@ -301,6 +311,7 @@ export function WorkspaceChrome({
             onDisconnect={onDisconnect}
             disconnectPending={disconnectPending}
             onOpenShortcuts={onOpenShortcuts}
+            onOpenWorkers={onToggleWorkers}
             onOpenCapabilities={onOpenCapabilities}
             onOpenAdminAccess={onOpenAdminAccess}
             settings={settings}

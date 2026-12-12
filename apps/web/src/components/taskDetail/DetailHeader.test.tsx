@@ -1,18 +1,19 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { TaskStatus } from "../../api/types";
 import { makeTaskRecord } from "../../test/fixtures";
-import { LoadedDetailHeader } from "./DetailHeader";
+import { LoadedDetailHeader, PendingDetailHeader } from "./DetailHeader";
 
 afterEach(cleanup);
 
-function renderHeader(expanded = false) {
+function renderHeader(expanded = false, status: TaskStatus = "finished") {
   const base = makeTaskRecord("task_header_wrap", {
-    status: "finished",
+    status,
     updatedAtMs: Date.UTC(2026, 11, 5, 4, 22, 30),
   });
   const task = makeTaskRecord("task_header_wrap", {
-    status: "finished",
+    status,
     updatedAtMs: Date.UTC(2026, 11, 5, 4, 22, 30),
     task: {
       ...base.task,
@@ -47,20 +48,26 @@ function renderHeader(expanded = false) {
 }
 
 describe("LoadedDetailHeader", () => {
-  it("keeps Task ID copy, JSON, Focus Reader and close in one utility row", () => {
+  it("pins JSON, Focus Reader and close to the top-right and keeps copy ID with actions", () => {
     const { container } = renderHeader();
 
-    const utility = screen.getByRole("group", { name: "Task detail tools" });
-    expect(within(utility).getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual([
-      "Copy Task ID",
+    const tools = screen.getByRole("group", { name: "Task view controls" });
+    expect(within(tools).getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual([
       "Show Task JSON",
       "Expand to Focus Reader",
       "Close task detail",
     ]);
 
-    // The close control lives once, inside that row.
+    // The close control lives once, pinned in the top-right tools.
     expect(screen.getAllByRole("button", { name: "Close task detail" })).toHaveLength(1);
-    expect(container.querySelector(".detail-utility-row")?.textContent).toContain("task_heade");
+    expect(container.querySelector(".detail-header-tools")?.contains(tools)).toBe(true);
+    expect(container.querySelector(".task-header-id")?.textContent).toContain("task_heade");
+  });
+
+  it.each(["draft", "held", "queued", "dispatched", "finished", "cancelled"] as const)("exposes only read actions for %s", status => {
+    renderHeader(false, status);
+    expect(screen.queryByRole("button", { name: /^(Dispatch|Release|Cancel|Retry|Delete|More Task actions)$/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Copy Task ID" })).toBeTruthy();
   });
 
   it("describes archive cleanup as an eligibility rule the Hub does not observe", () => {
@@ -92,18 +99,38 @@ describe("LoadedDetailHeader", () => {
     expect(title).not.toContain("cleans up");
   });
 
-  it("wraps metadata as tags without separator dots", () => {
+  it("shows status, executor and an unbroken time group", () => {
     const { container } = renderHeader();
-
-    const metadata = container.querySelector<HTMLElement>('[aria-label="Task metadata"]');
-    expect(metadata).not.toBeNull();
-    const tags = Array.from(metadata?.querySelectorAll<HTMLElement>(".detail-meta-tag") ?? []);
-    expect(tags.length).toBeGreaterThanOrEqual(4);
-    expect(tags.map((tag) => tag.textContent?.trim()).join(" ")).toContain("space-alpha");
-    expect(tags.map((tag) => tag.textContent?.trim()).join(" ")).toContain("Claude");
-    for (const tag of tags) {
-      expect(tag.textContent?.trim().startsWith("·")).toBe(false);
-    }
-    expect(metadata?.textContent).not.toContain("·");
+    const metadata = container.querySelector('[aria-label="Task metadata"]')!;
+    expect(metadata.querySelector('[title="Executor"]')?.textContent).toContain("Claude");
+    expect(metadata.children).toHaveLength(3);
+    expect(metadata.textContent).not.toContain("space-alpha");
+    expect(metadata.querySelector(".detail-header-time")).not.toBeNull();
   });
+
+  it("keeps the same top-right controls while the Task record is pending", () => {
+    render(
+      <PendingDetailHeader
+        title="Loading Task"
+        status="queued"
+        taskId="task_pending_header_001"
+        loading
+        onClose={vi.fn()}
+        expanded={false}
+        onToggleExpanded={vi.fn()}
+      />,
+    );
+    const tools = screen.getByRole("group", { name: "Task view controls" });
+    const buttons = within(tools).getAllByRole("button");
+    expect(buttons.map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual([
+      "JSON",
+      "Expand to Focus Reader",
+      "Close task detail",
+    ]);
+    const json = within(tools).getByRole("button", { name: "JSON" });
+    expect(json.getAttribute("aria-disabled")).toBe("true");
+    expect(json.getAttribute("aria-description")).toContain("once the Task record loads");
+    expect(screen.getByText("task_pendi…_001")).toBeTruthy();
+  });
+
 });

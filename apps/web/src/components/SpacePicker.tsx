@@ -32,6 +32,7 @@ interface SpaceOption {
 const MENU_GAP = 6;
 const VIEWPORT_PAD = 8;
 const OPTION_HEIGHT = 32;
+const MENU_WIDTH = 176;
 
 interface MenuPosition {
   readonly left: number;
@@ -171,9 +172,7 @@ export function SpacePicker({
       return;
     }
     const rect = trigger.getBoundingClientRect();
-    // Ensure the menu is at least 280px wide so long Space names stay
-    // readable, right-aligned to the trigger when the trigger sits on the right.
-    const width = Math.min(Math.max(rect.width, 280), window.innerWidth - VIEWPORT_PAD * 2);
+    const width = Math.min(MENU_WIDTH, window.innerWidth - VIEWPORT_PAD * 2);
     const preferRight = rect.right > window.innerWidth / 2;
     const rawLeft = preferRight ? rect.right - width : rect.left;
     const left = Math.min(
@@ -304,15 +303,15 @@ export function SpacePicker({
                     onMouseEnter={() => setActiveIndex(index)}
                     onClick={() => choose(option)}
                   >
-                    <span className="space-picker-option-name truncate">
+                    {/* Reserved in both states, so selecting never shifts text. */}
+                    <span className="space-picker-check" aria-hidden="true">
+                      {selected ? <Check size={12} /> : null}
+                    </span>
+                    <span className="space-picker-option-name truncate" title={option.name}>
                       {option.name}
                     </span>
                     <span className="space-picker-option-count tabular">
                       {option.taskCount}
-                    </span>
-                    {/* Reserved in both states, so selecting never shifts text. */}
-                    <span className="space-picker-check" aria-hidden="true">
-                      {selected ? <Check size={12} /> : null}
                     </span>
                   </button>
                 );

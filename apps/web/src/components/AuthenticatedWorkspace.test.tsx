@@ -33,6 +33,7 @@ type WorkspaceHub = ComponentProps<typeof AuthenticatedWorkspace>["hub"];
 
 function Harness({
   calls,
+  setMetricsVisible,
   tasks = [TARGET, OTHER, ENDED],
   settings = { requireWorkerApproval: false },
   settingsError = null,
@@ -42,6 +43,7 @@ function Harness({
   logout = () => undefined,
 }: {
   readonly calls: (string | null)[];
+  readonly setMetricsVisible?: (visible: boolean) => void;
   readonly tasks?: readonly SnapshotTaskSummary[];
   readonly settings?: { requireWorkerApproval: boolean } | null;
   readonly settingsError?: string | null;
@@ -60,6 +62,7 @@ function Harness({
   );
 
   const hub = {
+    setMetricsVisible,
     connection: "connected",
     session: { baseUrl: "" },
     eventCursor: 0,
@@ -124,15 +127,22 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     return screen.getByRole("group", { name: "Focus perspective" });
   }
 
+  it("subscribes to latest resource hints only while viewing Worker Slots or inventory", () => {
+    const visible = vi.fn();
+    render(<Harness calls={[]} setMetricsVisible={visible} />);
+    expect(visible).toHaveBeenLastCalledWith(false);
+    fireEvent.click(screen.getByRole("tab", { name: "Worker Slots" }));
+    expect(visible).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole("tab", { name: "Topology" }));
+    expect(visible).toHaveBeenLastCalledWith(false);
+  });
+
   it("keeps the measured grid after switching back from Worker Slots", async () => {
     vi.useFakeTimers();
-    // jsdom has no layout. Give the real stage desktop dimensions and return
-    // distinct card rects so the projection morph actually runs in this test.
+    // jsdom has no layout. Give the real stage desktop dimensions so the
+    // topology camera has something to frame.
     vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1440);
     vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(800);
-    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-      return new DOMRect(this.closest(".worker-slots-view") ? 400 : 16, 40, 260, 100);
-    });
     try {
       render(<Harness calls={[]} tasks={[TARGET, OTHER]} />);
       const positions = () => Array.from(document.querySelectorAll<HTMLElement>(".atlas-node"),
@@ -149,6 +159,56 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
       vi.restoreAllMocks();
       vi.useRealTimers();
     }
+  });
+
+  it("never overlaps two slot cards on the first paint of a repeated view flip", async () => {
+    const dispatched = ["slot-3", "slot-1", "slot-4", "slot-2"].map((slotId, index) =>
+      makeSnapshot(`task-slot-${index}`, {
+        status: "dispatched",
+        title: `Slot card ${index}`,
+        claimedWorkerId: WORKER.workerId,
+        slotId,
+      }),
+    );
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1440);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(800);
+    try {
+      render(<Harness calls={[]} tasks={dispatched} />);
+      for (let flip = 0; flip < 3; flip += 1) {
+        fireEvent.click(screen.getByRole("tab", { name: "Worker Slots" }));
+        const cards = Array.from(
+          document.querySelectorAll<HTMLElement>(".worker-slots-view [data-task-id]"),
+        );
+        expect(cards.length).toBe(dispatched.length);
+        // First paint: no transient projection transform may be in flight.
+        for (const card of cards) {
+          expect(card.style.transform).toBe("");
+          expect(card.getAnimations?.() ?? []).toHaveLength(0);
+        }
+        // One card per Task: nothing is duplicated into an overlap.
+        const ids = new Set(cards.map((card) => card.dataset.taskId));
+        expect(ids.size).toBe(cards.length);
+        // Numeric Slot order, independent of the Snapshot's arbitrary order.
+        expect(cards.map((card) => card.textContent?.match(/Slot (\d+)/)?.[1])).toEqual([
+          "1",
+          "2",
+          "3",
+          "4",
+        ]);
+        fireEvent.click(screen.getByRole("tab", { name: "Topology" }));
+      }
+    } finally {
+      cleanup();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("keeps the canvas in its normal state when History opens an archived Task", () => {
+    render(<Harness calls={[]} tasks={[TARGET, OTHER, { ...ENDED, archivedAtMs: 10 }]} />);
+    fireEvent.click(screen.getByRole("button", { name: /History/i }));
+    fireEvent.click(screen.getByText("Ended visible"));
+    expect(screen.getByText("History · Archived")).toBeTruthy();
+    expect(document.querySelector('.atlas-node[data-dimmed="true"], .atlas-node[data-selected="true"]')).toBeNull();
   });
 
   it("opens on Canvas with List panel closed and All selected in the Filter popover", () => {
@@ -171,7 +231,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
   it("hides the Filter popover in Worker Slots and states Hub, Worker, and slot facts", () => {
     render(<Harness calls={[]} />);
 
-    const workers = screen.getByRole("button", { name: /Workers online/ });
+    const workers = screen.getByRole("tab", { name: "Worker Slots" });
     expect(workers.getAttribute("title")).toContain("Hub live");
     expect(workers.getAttribute("title")).toContain("1/1 Workers online");
     expect(workers.getAttribute("title")).toContain("1/2 slots occupied");
@@ -236,6 +296,78 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
   });
 });
 
+describe("AuthenticatedWorkspace finder keyboard flow", () => {
+  function showList(): void {
+    fireEvent.click(within(screen.getByRole("group", { name: "Task list panel" })).getByRole("button", { name: "List" }));
+  }
+
+  it("moves focus into a keyboard-opened detail and returns it to the List trigger on close", async () => {
+    render(<Harness calls={[]} />);
+    showList();
+    const row = document.querySelector<HTMLElement>('.list-panel-row[data-task-id="task-other"]');
+    expect(row).not.toBeNull();
+    act(() => row!.focus());
+    fireEvent.keyDown(row!, { key: "Enter", shiftKey: true });
+
+    const panel = document.querySelector<HTMLElement>(".inspector-slot");
+    expect(panel).not.toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(panel));
+    expect(screen.queryByRole("dialog", { name: "Task list" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close task detail" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(screen.getByRole("group", { name: "Task list panel" })).getByRole("button", { name: "List" }),
+      ),
+    );
+  });
+
+  it("does not move focus when a pointer opens the finder row detail", async () => {
+    render(<Harness calls={[]} />);
+    showList();
+    const row = document.querySelector<HTMLElement>('.list-panel-row[data-task-id="task-other"]');
+    const trigger = within(row!).getByRole("button", { name: /Open detail for/ });
+    act(() => trigger.focus());
+    const opener = document.activeElement;
+    fireEvent.click(trigger);
+    expect(document.querySelector(".inspector-slot")).not.toBeNull();
+    // The opener unmounts with the finder; the peek panel is a click target and
+    // claims focus. A later close has no stale return target to jump to.
+    expect((opener as HTMLElement).isConnected).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Close task detail" }));
+    expect(document.querySelector(".inspector-slot")).toBeNull();
+  });
+});
+
+describe("AuthenticatedWorkspace projection tabs", () => {
+  it("keeps one roving tab stop and moves selection with arrow keys", () => {
+    render(<Harness calls={[]} />);
+    const topology = screen.getByRole("tab", { name: "Topology" });
+    const workers = screen.getByRole("tab", { name: "Worker Slots" });
+    expect(topology.tabIndex).toBe(0);
+    expect(workers.tabIndex).toBe(-1);
+
+    topology.focus();
+    fireEvent.keyDown(topology, { key: "ArrowRight" });
+    expect(workers.getAttribute("aria-selected")).toBe("true");
+    expect(workers.tabIndex).toBe(0);
+    expect(topology.tabIndex).toBe(-1);
+    expect(document.activeElement).toBe(workers);
+
+    fireEvent.keyDown(workers, { key: "ArrowRight" });
+    expect(topology.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(topology);
+
+    fireEvent.keyDown(topology, { key: "End" });
+    expect(workers.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(workers);
+
+    fireEvent.keyDown(workers, { key: "Home" });
+    expect(topology.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(topology);
+  });
+});
+
 describe("AuthenticatedWorkspace jumpToTask", () => {
   function openFilters(): HTMLElement {
     fireEvent.click(screen.getByRole("button", { name: /^Filter Tasks$|^Filter, / }));
@@ -272,7 +404,7 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
       screen.getByRole("button", { name: "Filter, 2 non-default filters" }),
     ).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /Workers/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "Worker Slots" }));
     const panel = document.querySelector(".worker-slots-view");
     expect(panel).not.toBeNull();
     // Worker Slots has no status narrowing of its own.
@@ -312,7 +444,7 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
     );
     expect(screen.getByRole("button", { name: "Dispatched" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /Workers/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "Worker Slots" }));
     const panel = document.querySelector(".worker-slots-view") as HTMLElement;
     fireEvent.click(await within(panel).findByText("Filtered target"));
 
@@ -333,15 +465,8 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
 
 describe("AuthenticatedWorkspace Worker administration", () => {
   function openWorkers(): HTMLElement {
-    fireEvent.click(screen.getByRole("button", { name: /Workers/ }));
-    const laneHeader = document.querySelector(".worker-lane-header") as HTMLElement | null;
-    if (laneHeader) {
-      fireEvent.click(laneHeader);
-      const manageBtn = screen.queryByRole("button", { name: /Manage Worker/i });
-      if (manageBtn) {
-        fireEvent.click(manageBtn);
-      }
-    }
+    fireEvent.click(screen.getByRole("button", { name: "Settings and theme" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Manage workers" }));
     return document.querySelector(".workers-panel") as HTMLElement;
   }
 

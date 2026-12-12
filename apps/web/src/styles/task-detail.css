@@ -12,6 +12,48 @@
   background: var(--bg-surface);
 }
 
+.detail-header.task-header { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 4px; container-type: inline-size; }
+.task-header-topline, .task-header-facts, .task-header-id, .detail-header-tools, .task-header-context { display: flex; align-items: center; min-width: 0; gap: 6px; }
+.task-header-topline { height: 36px; justify-content: space-between; }
+.task-header-context { flex: 1; overflow: hidden; white-space: nowrap; font-size: var(--text-xs); color: var(--text-secondary); }
+.task-header-context .detail-breadcrumb { flex-wrap: nowrap; overflow: hidden; }
+.detail-header-tools { flex: none; gap: 2px; }
+.task-header .detail-title { margin: 0; min-height: 2.8em; text-wrap: pretty; }
+.task-header-facts { min-height: 26px; }
+.task-header-facts .detail-meta-tags { display: flex; flex: 1; min-width: 0; gap: 5px; }
+.task-header-facts .detail-header-time { margin-inline-start: auto; font-size: var(--text-xs); color: var(--text-secondary); }
+.task-header-id { height: 24px; }
+.task-header-id .detail-id-chip { height: 22px; }
+@container (max-width: 335px) {
+  .task-header .detail-header-fact > span:not(.worker-brand-mark) { display: none; }
+}
+
+.detail-header-tools .icon-button {
+  width: 24px;
+  height: 24px;
+}
+
+/* In dark mode the Well and Surface are nearly the same tone, so an executor
+   or ID pill reads as a dark blob; a raised surface and visible edge keep the
+   pill legible around its Harness mark. */
+:root[data-theme="dark"] .detail-meta-tag,
+:root[data-theme="dark"] .detail-id-chip {
+  border-color: var(--border-default);
+  background: var(--bg-raised);
+}
+
+:root[data-theme="dark"] .detail-meta-tag {
+  color: var(--text-secondary);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .detail-meta-tag,
+  :root:not([data-theme="light"]) .detail-id-chip {
+    border-color: var(--border-default);
+    background: var(--bg-raised);
+  }
+}
+
 .detail-heading {
   display: flex;
   flex-direction: column;
@@ -66,19 +108,13 @@
 }
 
 /* Row 1: ancestry breadcrumb, the copyable Task ID, and the view controls. */
-.detail-header-top {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
 
 .detail-return-task {
   flex: none;
   height: 22px;
   padding: 0 7px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-canvas);
   color: var(--text-secondary);
   font-size: var(--text-2xs);
@@ -95,7 +131,7 @@
   height: 22px;
   padding: 0 7px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-lg);
   background: var(--bg-canvas);
   color: var(--text-secondary);
   font-size: var(--text-2xs);
@@ -112,7 +148,7 @@
   height: 24px;
   padding: 0 var(--space-2);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-surface);
   color: var(--text-secondary);
   font-size: var(--text-2xs);
@@ -123,20 +159,6 @@
 .detail-return-peek:hover {
   border-color: var(--accent);
   color: var(--accent);
-}
-
-.detail-header-top .detail-breadcrumb {
-  flex: 0 1 auto;
-  flex-wrap: nowrap;
-  overflow: hidden;
-}
-
-.detail-header-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  flex: none;
-  margin-left: auto;
 }
 
 .icon-button[data-active="true"] {
@@ -222,9 +244,10 @@
   color: var(--text-muted);
 }
 
-/* Metadata tags wrap on their own; no separator glyphs means a wrapped row
-   never starts with an orphan dot. */
+/* Reserve one metadata line in both the pending and loaded headers. */
 .detail-meta-tags {
+  min-height: 22px;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px 10px;
 }
@@ -237,7 +260,7 @@
   min-height: 20px;
   padding: 1px 7px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-well);
   color: var(--text-secondary);
   font-size: var(--text-2xs);
@@ -254,33 +277,35 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* One utility row: copy Task ID on the left; JSON, Focus Reader, close right. */
-.detail-utility-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
+/* The Worker tag already names the claimant; its Harness glyph keeps the
+   executor in the same tag instead of a second, duplicated fact. */
+.detail-header-worker {
   min-width: 0;
 }
 
-.detail-utility-row .header-spacer {
-  flex: 1 1 auto;
-  min-width: 8px;
+.detail-header-executor {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  padding-left: 5px;
+  border-left: 1px solid var(--border-subtle);
+  color: var(--text-muted);
 }
 
-.detail-utility-row .detail-id-chip {
-  height: 24px;
+.detail-header-executor :is(img, svg) {
+  flex: none;
+  width: 11px;
+  height: 11px;
 }
 
-.detail-utility-row .detail-header-tool-btn {
-  height: 24px;
-}
-
-.detail-utility-row .icon-button {
-  width: 24px;
-  height: 24px;
+/* Relative age and run duration never break mid-value. */
+.detail-header-time,
+.detail-header-time-value {
+  white-space: nowrap;
 }
 
 .detail-id-short {
@@ -297,124 +322,9 @@
   font-size: var(--text-xs);
 }
 
-/* State-driven CLI chips: they live in the sticky header block, so they stay
-   visible while the panel body scrolls. Every chip only copies text. */
-.detail-action-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.detail-cli-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: 22px;
-  padding: 0 7px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
-  background: var(--bg-surface);
-  color: var(--text-secondary);
-  font-size: var(--text-2xs);
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  transition: var(--transition-control);
-}
-
-.detail-cli-chip:hover {
-  border-color: var(--border-strong);
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.detail-cli-chip[data-kind="cancel"]:hover {
-  border-color: var(--status-cancelled-border);
-  background: var(--status-cancelled-bg);
-  color: var(--status-cancelled-fg);
-}
-
-.detail-cli-chip[data-kind="retry"]:hover {
-  border-color: var(--status-online-border);
-  background: var(--status-online-bg);
-  color: var(--status-online-fg);
-}
-
-.detail-action-kicker {
-  flex: none;
-  margin-right: var(--space-1);
+.detail-header-tools .detail-header-tool-btn[aria-disabled="true"] {
   color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 650;
-  letter-spacing: 0.07em;
-}
-
-.detail-cli-menu {
-  position: relative;
-  flex: none;
-}
-
-.detail-cli-summary {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: 22px;
-  padding: 0 7px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
-  background: var(--bg-surface);
-  color: var(--text-secondary);
-  font-size: var(--text-2xs);
-  font-weight: 500;
-  list-style: none;
-  cursor: pointer;
-}
-
-.detail-cli-summary::-webkit-details-marker {
-  display: none;
-}
-
-.detail-cli-menu[open] .detail-cli-summary {
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-}
-
-.detail-cli-menu-list {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  min-width: 210px;
-  padding: 5px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-popover);
-}
-
-.detail-cli-menu-item {
-  min-height: 30px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  text-align: left;
-}
-
-.detail-cli-menu-item:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.detail-cli-menu-item[data-kind="cancel"]:hover {
-  background: var(--status-cancelled-bg);
-  color: var(--status-cancelled-fg);
+  cursor: not-allowed;
 }
 
 .detail-tabs {
@@ -555,10 +465,10 @@
 
 .meta-label {
   color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .meta-value {
@@ -622,7 +532,7 @@
 
 .inspector-skeleton-line {
   height: 9px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: linear-gradient(
     90deg,
     var(--bg-well) 0%,
@@ -730,7 +640,7 @@
   transition: var(--transition-colors);
 }
 
-.activity-filter-btn:hover {
+.activity-filter-btn[aria-pressed="false"]:hover {
   background: var(--bg-hover);
   color: var(--text-secondary);
 }
@@ -740,7 +650,7 @@
   outline-offset: 1px;
 }
 
-.activity-filter-btn[data-active="true"] {
+.activity-filter-btn[aria-pressed="true"] {
   background: var(--bg-surface);
   color: var(--text-primary);
   box-shadow: var(--shadow-card);
@@ -1093,10 +1003,10 @@
 .activity-io-label {
   flex: none;
   color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .activity-io-copy {
@@ -1245,7 +1155,7 @@
 .worker-quick-presence {
   margin-left: auto;
   padding: 2px 7px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-well);
   color: var(--text-muted);
   font-size: var(--text-2xs);
@@ -1279,10 +1189,10 @@
 
 .worker-quick-facts dt {
   color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 650;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .worker-quick-facts dd {
@@ -1397,10 +1307,10 @@
 
 .overview-stepper-kicker {
   color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 650;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .overview-stepper-counts {
@@ -1534,10 +1444,10 @@
 .overview-stepper-index {
   flex: none;
   color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .overview-stepper-active-title {
@@ -1874,10 +1784,10 @@
 .overview-capability-row > span:first-child {
   margin-right: 2px;
   color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .overview-subtasks {
@@ -2024,10 +1934,10 @@
 .detail-relation-title {
   margin: 0;
   color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .dep-card[data-current="true"] {
@@ -2263,11 +2173,27 @@
   gap: 4px;
   padding: 1px 7px;
   border: 1px dashed var(--border-default);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-well);
   color: var(--text-muted);
   font-size: var(--text-xs);
   font-weight: 500;
   line-height: 1.5;
   white-space: nowrap;
+}
+
+.detail-meta-tags > .detail-header-time { flex: none; margin-left: auto; white-space: nowrap; }
+
+.task-detail-skeleton-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 34px;
+  margin: -4px 0 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.inspector-skeleton-line[data-width="tab"] {
+  width: 54px;
+  height: 9px;
 }

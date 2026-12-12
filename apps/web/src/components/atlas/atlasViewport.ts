@@ -51,7 +51,7 @@ export const MIN_FIT_SCALE = 0.05;
 /** Equal horizontal/vertical gutters between standalone grid cards. */
 const STANDALONE_GAP_PX = 12;
 /** Below this stage width the default frame shows one root card instead of the atlas. */
-const NARROW_STAGE_WIDTH = 640;
+export const NARROW_STAGE_WIDTH = 640;
 const MOBILE_ROOT_SCALE = 1;
 const MOBILE_ROOT_TOP = 56;
 
@@ -359,15 +359,23 @@ export function visibleWorldRect(view: AtlasView, viewport: AtlasViewportSize, r
   };
 }
 
+function minimapOrigin(bounds: AtlasFramingBounds, scale: number): AtlasPosition {
+  return {
+    x: (MINIMAP_WIDTH - bounds.width * scale) / 2,
+    y: (MINIMAP_HEIGHT - bounds.height * scale) / 2,
+  };
+}
+
 /** Map a world point into minimap-local pixels, inside the padded body. */
 export function minimapPointFor(
   bounds: AtlasFramingBounds,
   minimapScale: number,
   point: AtlasPosition,
 ): AtlasPosition {
+  const origin = minimapOrigin(bounds, minimapScale);
   return {
-    x: MINIMAP_PADDING + (point.x - bounds.minX) * minimapScale,
-    y: MINIMAP_PADDING + (point.y - bounds.minY) * minimapScale,
+    x: origin.x + (point.x - bounds.minX) * minimapScale,
+    y: origin.y + (point.y - bounds.minY) * minimapScale,
   };
 }
 
@@ -380,18 +388,19 @@ export function minimapRectFor(
   minimapScale: number,
   worldRect: { x: number; y: number; width: number; height: number },
 ): { left: number; top: number; width: number; height: number } {
+  const origin = minimapOrigin(bounds, minimapScale);
   const min = MINIMAP_PADDING;
   const maxX = MINIMAP_WIDTH - MINIMAP_PADDING;
   const maxY = MINIMAP_HEIGHT - MINIMAP_PADDING;
-  const left = Math.max(min, Math.min(maxX - 2, min + (worldRect.x - bounds.minX) * minimapScale));
-  const top = Math.max(min, Math.min(maxY - 2, min + (worldRect.y - bounds.minY) * minimapScale));
+  const left = Math.max(min, Math.min(maxX - 2, origin.x + (worldRect.x - bounds.minX) * minimapScale));
+  const top = Math.max(min, Math.min(maxY - 2, origin.y + (worldRect.y - bounds.minY) * minimapScale));
   const right = Math.max(
     left,
-    Math.min(maxX, min + (worldRect.x + worldRect.width - bounds.minX) * minimapScale),
+    Math.min(maxX, origin.x + (worldRect.x + worldRect.width - bounds.minX) * minimapScale),
   );
   const bottom = Math.max(
     top,
-    Math.min(maxY, min + (worldRect.y + worldRect.height - bounds.minY) * minimapScale),
+    Math.min(maxY, origin.y + (worldRect.y + worldRect.height - bounds.minY) * minimapScale),
   );
   return { left, top, width: Math.max(2, right - left), height: Math.max(2, bottom - top) };
 }
@@ -403,8 +412,9 @@ export function worldPointFromMinimap(
   localX: number,
   localY: number,
 ): AtlasPosition {
+  const origin = minimapOrigin(bounds, minimapScale);
   return {
-    x: bounds.minX + (localX - MINIMAP_PADDING) / minimapScale,
-    y: bounds.minY + (localY - MINIMAP_PADDING) / minimapScale,
+    x: bounds.minX + (localX - origin.x) / minimapScale,
+    y: bounds.minY + (localY - origin.y) / minimapScale,
   };
 }

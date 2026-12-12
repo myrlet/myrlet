@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { isWorkerOnline, workerLabel } from "../model/workerPresence";
 import { hasResultMarkdown } from "../model/taskResult";
+import { TaskCardFactsProvider } from "../state/TaskCardFacts";
 import { ActivityUiCacheProvider } from "../state/ActivityUiCacheContext";
 import type { Theme } from "../state/useAppearance";
 import { useInspectorPanel } from "../state/useInspectorPanel";
@@ -32,7 +33,6 @@ import { WorkersDrawer } from "./WorkersDrawer";
 import { useWorkerCommandNotices } from "./useWorkerCommandNotices";
 import { WorkspaceChrome } from "./workspace/WorkspaceChrome";
 import { WorkspaceViewStack } from "./workspace/WorkspaceViewStack";
-import { useFlipProjection } from "./workspace/useFlipProjection";
 
 const INITIAL_ATLAS_META: AtlasBoardMeta = {
   zoomPercent: 100,
@@ -67,27 +67,23 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const [pendingReportTaskId, setPendingReportTaskId] = useState<string | null>(null);
 
   const workspaceRef = useRef<HTMLDivElement>(null);
-  const { prepareFlip } = useFlipProjection(workspaceRef, projection);
   const selectProjection = useCallback(
     (next: WorkspaceProjection) => {
       if (next === projection) return;
-      prepareFlip();
       setMode("board");
       setProjection(next);
     },
-    [prepareFlip, projection],
+    [projection],
   );
   const selectedWorkerRecord = useMemo(
     () => (selectedWorkerId === null ? null : (workers.find((w) => w.workerId === selectedWorkerId) ?? null)),
     [selectedWorkerId, workers],
   );
-  /* Only the Workers drawer renders latest Worker metrics. Tell the Hub loop so
-     a closed drawer does not pay for a Snapshot read on every metrics hint, and
-     opening it reads the current values immediately. */
+  // Both inventory surfaces observe the same latest sample and SSE invalidations.
   const setMetricsVisible = hub.setMetricsVisible;
   useEffect(() => {
-    setMetricsVisible?.(workersOpen);
-  }, [setMetricsVisible, workersOpen]);
+    setMetricsVisible?.(workersOpen || projection === "workers");
+  }, [setMetricsVisible, workersOpen, projection]);
   /** Chrome joins the inert background while the workbench is modal. */
   const chromeRef = useRef<HTMLElement | null>(null);
   const extraBackgroundRefs = useMemo(
@@ -95,14 +91,12 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     [],
   );
   const atlasRef = useRef<TaskGraphControls | null>(null);
-  /* The real Workers trigger, so a drawer opened from the Inspector still
-     returns focus to a mounted control rather than a vanished row. */
-  const workersTriggerRef = useRef<HTMLButtonElement | null>(null);
   const settingsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const listTriggerRef = useRef<HTMLButtonElement | null>(null);
   const inspector = useInspectorPanel({
     backgroundRef: workspaceRef,
     extraBackgroundRefs,
+    detailReturnFocusRef: listTriggerRef,
   });
 
   const model = useWorkspaceModel({
@@ -147,7 +141,9 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
 
   /* ------------------------------ Selection ---------------------------- */
 
+  const captureCamera = useCallback(() => atlasRef.current?.getCamera() ?? null, []);
   const navigation = useWorkspaceNavigation({
+    captureCamera,
     selectedTaskId: hub.selectedTaskId,
     selectTask: hub.selectTask,
     inspector,
@@ -341,7 +337,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
          credential can hold a read-only session, and a transient policy-read
          failure proves nothing: fail closed until the Admin-only read succeeds. */
       canManage={hub.adminAuthorization === "confirmed"}
-      returnFocusRef={workersTriggerRef}
+      returnFocusRef={settingsTriggerRef}
       baseUrl={baseUrl}
       workers={workers}
       tasks={tasks}
@@ -377,6 +373,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const occupiedSlotCount = onlineWorkers.reduce((sum, worker) => sum + worker.activeTasks, 0);
 
   return (
+    <TaskCardFactsProvider workers={workers} tasks={scopedTasks} selected={hub.selectedTask} client={hub.clientRef.current}>
     <ActivityUiCacheProvider>
       <div
         className="workspace-root"
@@ -386,12 +383,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         <WorkspaceChrome
           elementRef={chromeRef}
           connection={hub.connection}
-          workersOpen={workersOpen}
           onToggleWorkers={() => {
             setPromptsOpen(false);
             toggleWorkers();
           }}
-          workersTriggerRef={workersTriggerRef}
           onlineWorkerCount={onlineWorkers.length}
           totalWorkerCount={workers.length}
           occupiedSlotCount={occupiedSlotCount}
@@ -493,8 +488,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         listTriggerRef={listTriggerRef}
         onToggleInspector={toggleInspector}
         onFit={fitBoard}
+        relationTasks={tasks}
       >
         {reportView === null && <InspectorSlot
+          fromHistory={hub.selectedTaskId !== null && navigation.historyTaskId === hub.selectedTaskId}
           inspector={inspector}
           selectedTaskId={hub.selectedTaskId}
           selectedSummary={selectedSummary}
@@ -508,6 +505,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           loading={hub.detailLoading}
           error={hub.detailError}
           tasks={scopedTasks}
+          tasksTruncated={hub.snapshot?.tasksTruncated ?? false}
+          relationTasks={tasks}
           workers={workers}
           onSelectTask={openRelatedTask}
           onClearSelection={clearSelection}
@@ -581,5 +580,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       />
       </div>
     </ActivityUiCacheProvider>
+    </TaskCardFactsProvider>
   );
 }

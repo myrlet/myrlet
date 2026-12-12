@@ -131,6 +131,22 @@ function JsonRow({ node, folded, onToggle }: JsonRowProps) {
   const size = node.children.length;
   const summary = node.container === "object" ? `${size} keys` : `${size} items`;
 
+  // An empty container stays on its own line as `[]` / `{}`; splitting it into
+  // an open and a close row would imply content that does not exist.
+  if (size === 0) {
+    return (
+      <div className="json-row" style={indent}>
+        {node.key === null ? null : (
+          <span className={node.keyIsIndex ? "json-index" : "json-key"}>
+            {node.keyIsIndex ? node.key : JSON.stringify(node.key)}
+          </span>
+        )}
+        {node.key === null ? null : <span className="json-punct">: </span>}
+        <span className="json-punct">{open}{close}</span>
+      </div>
+    );
+  }
+
   return (
     <div className="json-branch">
       <div className="json-row" style={indent}>

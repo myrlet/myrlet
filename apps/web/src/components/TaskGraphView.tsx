@@ -20,6 +20,7 @@ import { AtlasGroupFrames } from "./atlas/AtlasGroupFrames";
 import { AtlasToolbar } from "./atlas/AtlasToolbar";
 import {
   ATLAS_EDGE_CLEARANCE,
+  NARROW_STAGE_WIDTH,
   ZOOM_FACTOR,
   centerOnWorldPoint,
   densityFor,
@@ -28,8 +29,9 @@ import {
   visibleWorldRect,
 } from "./atlas/atlasViewport";
 import type { AtlasLod } from "./atlas/atlasViewport";
+import { AtlasCompactList } from "./atlas/AtlasCompactList";
 import { projectSpatialFrames } from "./atlas/atlasProjection";
-import { NODE_HEIGHT, NODE_WIDTH, nodeHeightFor } from "./workAtlasLayout";
+import { NODE_HEIGHT, NODE_WIDTH, nodeHeightFor, type AtlasView } from "./workAtlasLayout";
 import { useAtlasFocus } from "./atlas/useAtlasFocus";
 import { revealTaskInView } from "./atlas/atlasViewport";
 import { useAtlasOffsets } from "./atlas/useAtlasOffsets";
@@ -38,9 +40,10 @@ import { useAtlasViewport } from "./atlas/useAtlasViewport";
 import { useRelationFocus } from "./atlas/useRelationFocus";
 import { useSpatialModel } from "./atlas/useSpatialModel";
 import { toggleIn } from "../model/taskFilters";
-import type { TaskWorkContext } from "../model/taskContext";
+import { buildTaskRelationIndex, relatedTaskIds } from "../model/taskPresentation";
 
 export interface TaskGraphControls {
+  getCamera: () => AtlasView;
   fit: () => void;
   focusSelected: () => void;
   resetZoom: () => void;
@@ -76,14 +79,18 @@ export interface TaskGraphViewProps {
   readonly allTasks: readonly SnapshotTaskSummary[];
   /** Whether a status/query narrowing is active at all. */
   readonly filterActive: boolean;
+  /** Workers for claimed-Task presence; a missing record is "unknown". */
   readonly workers: readonly WorkerRecord[];
+  /** Every loaded Task, so card highlighting and arrows follow global relations. */
+  readonly relationTasks?: readonly SnapshotTaskSummary[];
   readonly selectedTaskId: string | null;
   readonly inspectorOpen: boolean;
   readonly activeStatusLabel: string | null;
   /** Everything that should re-frame the camera: scope, mode, and narrowing. */
   readonly scopeKey: string;
-  readonly showSpaceToken?: boolean;
   /** A Task the workspace wants the camera to fly to (slots or relations). */
+  readonly returnView?: AtlasView | null;
+  readonly onViewRestored?: () => void;
   readonly flyToTaskId?: string | null;
   /** Called once the requested flight has been consumed. */
   readonly onFlightHandled?: () => void;
@@ -101,7 +108,6 @@ export interface TaskGraphViewProps {
   readonly onIsolationChange?: (isolated: boolean) => void;
   readonly controlsRef: MutableRefObject<TaskGraphControls | null>;
   readonly storageKey?: string;
-  readonly taskContextById?: ReadonlyMap<string, TaskWorkContext>;
   /** Standalone history count tucked below the canvas (for quiet-canvas empty state). */
   readonly standaloneHistoryCount?: number;
   readonly onOpenHistory?: () => void;
@@ -113,12 +119,14 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     allTasks,
     filterActive,
     workers,
+    relationTasks,
     selectedTaskId,
     inspectorOpen,
     activeStatusLabel,
     scopeKey,
-    showSpaceToken = true,
     flyToTaskId = null,
+    returnView,
+    onViewRestored,
     onFlightHandled,
     onToggleInspector,
     onClearFilter,
@@ -131,7 +139,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     onBoardMetaChange,
     onIsolationChange,
     controlsRef,
-    taskContextById = new Map(),
     standaloneHistoryCount = 0,
     onOpenHistory,
   } = props;
@@ -216,6 +223,13 @@ export function TaskGraphView(props: TaskGraphViewProps) {
       : 0;
 
   const { hoveredTaskId, setHoveredTaskId, subgraph } = useAtlasFocus(edges, selectedTaskId);
+  /* Selection focus is the one-hop upstream/downstream relation from the whole
+     loaded Snapshot, not only the laid-out edges: a sibling root or a filtered
+     Task still stays related and readable. */
+  const relatedIds = useMemo(() => {
+    const graphTasks = relationTasks ?? allTasks;
+    return relatedTaskIds(buildTaskRelationIndex(graphTasks), selectedTaskId);
+  }, [allTasks, relationTasks, selectedTaskId]);
   /* Isolation is the same lineage computation as hover, held for a selection. */
   const isolateSubgraph = useAtlasFocus(edges, isolated ? selectedTaskId : null).subgraph;
   const activeSubgraph = isolateSubgraph ?? subgraph;
@@ -230,10 +244,12 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     focusSelected,
     resetZoom,
     zoomTo,
-    flyTo,
+    flyTo, restoreCamera, revealView,
   } = useAtlasViewport({
     stageRef,
     bounds,
+    inspectorOpen,
+    layoutReady: standaloneColumns !== null,
     anchors: spatial.groups.map((group) => ({ rootId: group.rootId, x: group.x, y: group.y })),
     positions,
     selectedTaskId,
@@ -243,11 +259,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   /* Read by the selection effect without re-subscribing on every camera tick. */
   const viewRef = useRef(view);
   viewRef.current = view;
-  const panToView = useCallback(
-    (next: typeof view) => setView(() => next),
-    [setView],
-  );
-
   /* Measure the settled stage for one (scope, Task count) key. A pure width
      change (the Workers rail or a window resize) is deliberately ignored, so a
      board the operator is reading is never reshaped; a new scope or a changed
@@ -317,6 +328,12 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     }
     const key = `${selectedTaskId}:${inspectorOpen}`;
     if (lastRevealKeyRef.current === key) return;
+    // The opening fit owns this frame. A pan derived from the previous render
+    // would overwrite that fit and bring back the old zoom.
+    if (lastRevealKeyRef.current === null) {
+      lastRevealKeyRef.current = key;
+      return;
+    }
     const element = stageRef.current;
     const position = positions.get(selectedTaskId);
     if (!element || position === undefined) return;
@@ -336,8 +353,8 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     /* Only pan, and only when something actually changes. The hook reads the
        unchanged zoom and updates the pan; a card already clear of the panel
        costs nothing. */
-    if (revealed.panX !== viewRef.current.panX) {
-      panToView(revealed);
+    if (revealed.panX !== viewRef.current.panX || revealed.panY !== viewRef.current.panY) {
+      revealView(revealed);
     }
   }, [inspectorOpen, selectedTaskId, positions]);
 
@@ -416,6 +433,14 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     }
   }, [flyToTask, flyToTaskId, onFlightHandled]);
 
+  useLayoutEffect(() => {
+    if (!returnView || !viewport.width || !viewport.height) return;
+    pendingFlyToRef.current = null;
+    lastRevealKeyRef.current = `${selectedTaskId}:${inspectorOpen}`;
+    restoreCamera(returnView);
+    onViewRestored?.();
+  }, [restoreCamera, returnView, onViewRestored, selectedTaskId, inspectorOpen, viewport.width, viewport.height]);
+
   /* Complete a flight that was deferred by a collapsed group or a hidden stage
      once the layout and stage geometry catch up. */
   useEffect(() => {
@@ -438,6 +463,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
 
   useEffect(() => {
     controlsRef.current = {
+      getCamera: () => ({ ...viewRef.current }),
       fit,
       focusSelected,
       resetZoom,
@@ -494,9 +520,12 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     setCollapsedGroups((current) => toggleIn(current, rootId));
   }, []);
 
-  const viewWorld = visibleWorldRect(view, viewport, inspectorOpen ? 20 : 0);
+  const viewWorld = visibleWorldRect(view, viewport);
   const density = densityFor(view.scale);
   const empty = layoutTasks.length === 0;
+  /* A stage narrower than a readable card falls back to the compact list
+     instead of shrinking the whole board into an unreadable sliver. */
+  const narrow = viewport.width > 0 && viewport.width < NARROW_STAGE_WIDTH;
 
   return (
     <div className="atlas-board">
@@ -512,10 +541,10 @@ export function TaskGraphView(props: TaskGraphViewProps) {
           positions,
           edges,
           workerById,
-          taskContextById,
           density,
           filteredOutIds,
-          showSpaceToken,
+          relationTaskIds: relatedIds,
+          selectedTaskId,
         }}
         focus={{
           selectedTaskId,
@@ -549,8 +578,19 @@ export function TaskGraphView(props: TaskGraphViewProps) {
             onToggleCollapse={toggleGroup}
           />
         }
+        compactContent={
+          narrow && !empty ? (
+            <AtlasCompactList
+              tasks={layoutTasks}
+              selectedTaskId={selectedTaskId}
+              filteredOutIds={filteredOutIds}
+              relationTaskIds={relatedIds}
+              onSelectTask={onSelectTask}
+            />
+          ) : undefined
+        }
       >
-        {empty ? null : (
+        {empty || narrow ? null : (
           <>
             <AtlasToolbar
               nodes={spatial.nodes}

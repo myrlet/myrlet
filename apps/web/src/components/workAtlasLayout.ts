@@ -9,10 +9,8 @@
 import type { SnapshotTaskSummary, TaskStatus } from "../api/types";
 
 export const NODE_WIDTH = 264;
-/** Dispatched focal card height. */
-export const NODE_HEIGHT = 152;
-/** Held / Queued / Draft compact alert card height. */
-export const NODE_HEIGHT_ALERT = 124;
+/** Shared height for active and staging cards. */
+export const NODE_HEIGHT = 164;
 /** Finished compact outcome chip height (inside DAG islands). */
 export const NODE_HEIGHT_COMPACT = 74;
 /** Cancelled slim muted tombstone height (inside DAG islands). */
@@ -21,14 +19,12 @@ export const NODE_HEIGHT_CANCELLED = 62;
 /** Morphological status-driven fixed card height on the Topology canvas. */
 export function nodeHeightFor(status: TaskStatus): number {
   switch (status) {
-    case "dispatched":
-      return NODE_HEIGHT;
     case "finished":
       return NODE_HEIGHT_COMPACT;
     case "cancelled":
       return NODE_HEIGHT_CANCELLED;
     default:
-      return NODE_HEIGHT_ALERT;
+      return NODE_HEIGHT;
   }
 }
 
@@ -188,7 +184,7 @@ function routeEdge(
   if (Math.abs(source.x - target.x) < 40) {
     if (target.y > source.y && gutterLane === null) {
       const start = { x: source.x + cardWidth / 2, y: source.y + sourceHeight };
-      const end = { x: target.x + cardWidth / 2, y: target.y };
+      const end = { x: target.x + cardWidth / 2, y: target.y - 4 };
       const lift = Math.max(24, (end.y - start.y) / 2);
       return cubicRoute(start, { x: start.x, y: start.y + lift }, { x: end.x, y: end.y - lift }, end);
     }
@@ -255,6 +251,38 @@ export function computeAtlasEdges(
     return false;
   };
 
+  // Cross-column dependencies between adjacent rows can follow their shared
+  // gutter, including when another card in the upper row is taller.
+  function rowGutter(source: AtlasPosition, target: AtlasPosition, sourceHeight: number, targetHeight: number): RoutedEdge | null {
+    if (Math.abs(source.x - target.x) < cardWidth) return null;
+    const down = source.y < target.y;
+    const upper = down ? source : target;
+    const lower = down ? target : source;
+    const upperBottom = upper.y + (down ? sourceHeight : targetHeight);
+    if (upperBottom >= lower.y) return null;
+
+    const sourceX = source.x + cardWidth / 2;
+    const targetX = target.x + cardWidth / 2;
+    const left = Math.min(sourceX, targetX);
+    const right = Math.max(sourceX, targetX);
+    let ceiling = upperBottom;
+    for (const [id, pos] of positions) {
+      if (pos.x >= right || pos.x + cardWidth <= left || pos.y >= lower.y) continue;
+      // An intervening row or manually offset card interrupts this corridor.
+      if (pos.y > upper.y) return null;
+      const status = statusById.get(id);
+      ceiling = Math.max(ceiling, pos.y + (status ? heightFor(status) : NODE_HEIGHT));
+    }
+    if (ceiling >= lower.y) return null;
+    const sourceY = down ? upperBottom : lower.y;
+    const targetY = down ? lower.y - 4 : upperBottom + 4;
+    const labelY = round((ceiling + lower.y) / 2);
+    return {
+      path: `M ${sourceX} ${sourceY} V ${labelY} H ${targetX} V ${targetY}`,
+      labelX: (sourceX + targetX) / 2, labelY, sourceX, sourceY, targetX, targetY,
+    };
+  }
+
   let gutterCount = 0;
 
   const add = (kind: AtlasEdgeKind, sourceId: string, targetId: string): void => {
@@ -283,7 +311,8 @@ export function computeAtlasEdges(
       targetId,
       sourceStatus,
       targetStatus,
-      ...routeEdge(source, target, sourceHeight, targetHeight, gutterLane, cardWidth),
+      ...((kind === "dependency" ? rowGutter(source, target, sourceHeight, targetHeight) : null)
+        ?? routeEdge(source, target, sourceHeight, targetHeight, gutterLane, cardWidth)),
     });
   };
 

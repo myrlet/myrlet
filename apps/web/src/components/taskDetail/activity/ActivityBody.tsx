@@ -147,6 +147,7 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
             label="command"
             text={data.command}
             copyName="command"
+            tone="command"
             onCopy={() => onCopyText("Command", data.command)}
           />
           <div className="activity-meta-badges mono tabular">
@@ -173,6 +174,7 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
               label={data.stderr != null && data.stdout == null ? "stderr" : "output"}
               text={output}
               copyName="output"
+              tone="output"
               onCopy={() => onCopyText("Command output", output)}
               onOpenWide={onOpenWide === undefined ? undefined : () => onOpenWide(item.seq)}
             />
@@ -288,6 +290,7 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
               label="input"
               text={input}
               copyName="input"
+              tone="input"
               onCopy={() => onCopyText("Tool input", input)}
             />
           )}

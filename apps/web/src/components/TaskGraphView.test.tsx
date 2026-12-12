@@ -1,8 +1,6 @@
 /**
- * Camera stability on the Canvas: opening the Inspector must not recompose the
- * board. Selecting a Task opens detail in place; a later Snapshot refresh keeps
- * the operator's pan; and the explicit relationship focus stays a one-shot that
- * a user gesture retires.
+ * The split refits the existing layout on open. Snapshot refreshes keep the
+ * operator's camera, and explicit relationship focus is a one-shot move.
  */
 
 import { act, cleanup, render } from "@testing-library/react";
@@ -66,7 +64,6 @@ function renderGraphElement(
       onClearSelection={NOOP}
       onBoardMetaChange={NOOP}
       controlsRef={controlsRef}
-      taskContextById={new Map()}
     />
   );
 }
@@ -85,23 +82,30 @@ function wheel(stage: HTMLElement): void {
 }
 
 describe("TaskGraphView relation framing", () => {
-  it("opens detail in place without changing the camera zoom", async () => {
-    const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
-    const closed = renderGraph(TASKS, controlsRef, { selectedTaskId: null, inspectorOpen: false });
-    const stage = closed.container.querySelector<HTMLElement>(".atlas-stage");
-    expect(stage).not.toBeNull();
-    stageSize(stage as HTMLElement);
-    await settle(30);
-    const cameraBefore = transformOf(closed.container);
-
-    closed.rerender(renderGraphElement(TASKS, controlsRef, { selectedTaskId: "task-a", inspectorOpen: true }));
-    await settle(60);
-
-    /* Selecting a Task must not move or zoom the board: the same camera that
-       shows the overview still shows the selected card's neighbours. */
-    expect(transformOf(closed.container)).toBe(cameraBefore);
-    const card = closed.container.querySelector<HTMLElement>('.atlas-node[data-task-id="task-a"]');
-    expect(card?.getAttribute("data-selected")).toBe("true");
+  it("fits the narrowed stage when detail opens after manual zoom", async () => {
+    let width = 1500;
+    const widthSpy = vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(() => width);
+    const heightSpy = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+    try {
+      const tasks = Array.from({ length: 8 }, (_, index) => makeSnapshot(`task-${index}`));
+      const controls: MutableRefObject<TaskGraphControls | null> = { current: null };
+      const board = renderGraph(tasks, controls, { selectedTaskId: null, inspectorOpen: false });
+      act(() => controls.current?.resetZoom());
+      expect(controls.current?.getCamera().scale).toBe(1);
+      width = 860;
+      board.rerender(renderGraphElement(tasks, controls, { selectedTaskId: "task-3", inspectorOpen: true }));
+      await settle(30);
+      const camera = controls.current!.getCamera();
+      const frame = board.container.querySelector<HTMLElement>(".atlas-standalone-zone")!;
+      const right = parseFloat(frame.style.left) + parseFloat(frame.style.width);
+      const bottom = parseFloat(frame.style.top) + parseFloat(frame.style.height);
+      expect(camera.scale).toBeLessThan(1);
+      expect(camera.panX + right * camera.scale).toBeLessThanOrEqual(width - 19);
+      expect(camera.panY + bottom * camera.scale).toBeLessThanOrEqual(600 - 71);
+    } finally {
+      widthSpy.mockRestore();
+      heightSpy.mockRestore();
+    }
   });
 
   it("keeps the card, its position and the operator pan when the selected task finishes", async () => {
@@ -139,7 +143,6 @@ describe("TaskGraphView relation framing", () => {
         onClearSelection={NOOP}
         onBoardMetaChange={NOOP}
         controlsRef={controlsRef}
-        taskContextById={new Map()}
       />,
     );
     await settle(40);
@@ -172,6 +175,149 @@ describe("TaskGraphView relation framing", () => {
     await settle(140);
 
     expect(transformOf(view.container)).toBe(panned);
+  });
+});
+
+describe("TaskGraphView split camera continuity", () => {
+  it("restores the operator's pre-split pan and zoom when the detail closes", async () => {
+    let width = 1500;
+    const widthSpy = vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(() => width);
+    const heightSpy = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+    try {
+      const tasks = Array.from({ length: 8 }, (_, index) => makeSnapshot(`task-${index}`));
+      const controls: MutableRefObject<TaskGraphControls | null> = { current: null };
+      const board = renderGraph(tasks, controls, { selectedTaskId: null, inspectorOpen: false });
+      await settle(20);
+      act(() => controls.current?.resetZoom());
+      act(() => controls.current?.zoomIn());
+      expect(controls.current?.getCamera().scale).toBeCloseTo(1.15);
+      const before = controls.current!.getCamera();
+
+      width = 860;
+      board.rerender(renderGraphElement(tasks, controls, { selectedTaskId: "task-3", inspectorOpen: true }));
+      await settle(30);
+      expect(controls.current!.getCamera().scale).toBeLessThan(1);
+
+      width = 1500;
+      board.rerender(renderGraphElement(tasks, controls, { selectedTaskId: "task-3", inspectorOpen: false }));
+      await settle(30);
+      const restored = controls.current!.getCamera();
+      expect(restored.scale).toBeCloseTo(before.scale);
+      expect(restored.panX).toBeCloseTo(before.panX);
+      expect(restored.panY).toBeCloseTo(before.panY);
+    } finally {
+      widthSpy.mockRestore();
+      heightSpy.mockRestore();
+    }
+  });
+
+  it("keeps a camera the operator changes inside the split", async () => {
+    let width = 1500;
+    const widthSpy = vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(() => width);
+    const heightSpy = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+    try {
+      const tasks = Array.from({ length: 8 }, (_, index) => makeSnapshot(`task-${index}`));
+      const controls: MutableRefObject<TaskGraphControls | null> = { current: null };
+      const board = renderGraph(tasks, controls, { selectedTaskId: null, inspectorOpen: false });
+      await settle(20);
+      act(() => controls.current?.resetZoom());
+
+      width = 860;
+      board.rerender(renderGraphElement(tasks, controls, { selectedTaskId: "task-3", inspectorOpen: true }));
+      await settle(30);
+      const stage = board.container.querySelector<HTMLElement>(".atlas-stage") as HTMLElement;
+      const fitted = controls.current!.getCamera();
+
+      wheel(stage);
+      act(() => controls.current?.zoomIn());
+      const adjusted = controls.current!.getCamera();
+      expect(adjusted.scale).toBeGreaterThan(fitted.scale);
+
+      width = 1500;
+      board.rerender(renderGraphElement(tasks, controls, { selectedTaskId: "task-3", inspectorOpen: false }));
+      await settle(30);
+      const kept = controls.current!.getCamera();
+      expect(kept.scale).toBeCloseTo(adjusted.scale);
+      expect(kept.panX).toBeCloseTo(adjusted.panX);
+    } finally {
+      widthSpy.mockRestore();
+      heightSpy.mockRestore();
+    }
+  });
+
+  it("animates the open and close camera moves and clears the animation state", async () => {
+    let width = 1500;
+    const widthSpy = vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(() => width);
+    const heightSpy = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+    try {
+      const tasks = Array.from({ length: 8 }, (_, index) => makeSnapshot(`task-${index}`));
+      const controls: MutableRefObject<TaskGraphControls | null> = { current: null };
+      const board = renderGraph(tasks, controls, { selectedTaskId: null, inspectorOpen: false });
+      await settle(220);
+      const world = board.container.querySelector<HTMLElement>(".atlas-world") as HTMLElement;
+      expect(world.getAttribute("data-animating")).toBeNull();
+
+      width = 860;
+      board.rerender(renderGraphElement(tasks, controls, { selectedTaskId: "task-3", inspectorOpen: true }));
+      // The frame itself is already applied on this commit, so first paint is
+      // not waiting on the transition.
+      expect(controls.current!.getCamera().scale).toBeLessThan(1);
+      expect(world.getAttribute("data-animating")).toBe("true");
+      await settle(220);
+      expect(world.getAttribute("data-animating")).toBeNull();
+
+      width = 1500;
+      board.rerender(renderGraphElement(tasks, controls, { selectedTaskId: "task-3", inspectorOpen: false }));
+      expect(world.getAttribute("data-animating")).toBe("true");
+      await settle(220);
+      expect(world.getAttribute("data-animating")).toBeNull();
+    } finally {
+      widthSpy.mockRestore();
+      heightSpy.mockRestore();
+    }
+  });
+
+  it("does not animate or delay reduced motion", async () => {
+    const matchMedia = vi.spyOn(window, "matchMedia").mockImplementation(
+      (query: string) =>
+        ({
+          matches: query.includes("prefers-reduced-motion"),
+          media: query,
+          onchange: null,
+          addListener: () => undefined,
+          removeListener: () => undefined,
+          addEventListener: () => undefined,
+          removeEventListener: () => undefined,
+          dispatchEvent: () => false,
+        }) as unknown as MediaQueryList,
+    );
+    let width = 1500;
+    const widthSpy = vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(() => width);
+    const heightSpy = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+    try {
+      const tasks = Array.from({ length: 8 }, (_, index) => makeSnapshot(`task-${index}`));
+      const controls: MutableRefObject<TaskGraphControls | null> = { current: null };
+      const board = renderGraph(tasks, controls, { selectedTaskId: null, inspectorOpen: false });
+      await settle(20);
+      act(() => controls.current?.resetZoom());
+      const before = controls.current!.getCamera();
+
+      width = 860;
+      board.rerender(renderGraphElement(tasks, controls, { selectedTaskId: "task-3", inspectorOpen: true }));
+      await settle(20);
+      const world = board.container.querySelector<HTMLElement>(".atlas-world") as HTMLElement;
+      expect(world.getAttribute("data-animating")).toBeNull();
+
+      width = 1500;
+      board.rerender(renderGraphElement(tasks, controls, { selectedTaskId: "task-3", inspectorOpen: false }));
+      await settle(20);
+      expect(world.getAttribute("data-animating")).toBeNull();
+      expect(controls.current!.getCamera().scale).toBeCloseTo(before.scale);
+    } finally {
+      widthSpy.mockRestore();
+      heightSpy.mockRestore();
+      matchMedia.mockRestore();
+    }
   });
 });
 
@@ -242,7 +388,6 @@ describe("TaskGraphView fly-to", () => {
         onClearSelection={NOOP}
         onBoardMetaChange={NOOP}
         controlsRef={controlsRef}
-        taskContextById={new Map()}
       />,
     );
     await settle(30);
@@ -257,6 +402,111 @@ describe("TaskGraphView fly-to", () => {
     await settle(60);
 
     expect(onFlightHandled).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("TaskGraphView relation groups", () => {
+  const dependentPair = [
+    makeSnapshot("task-source", { title: "Upstream", status: "finished", createdAtMs: 1 }),
+    makeSnapshot("task-dependent", {
+      title: "Downstream",
+      status: "queued",
+      createdAtMs: 2,
+      dependencies: ["task-source"],
+    }),
+  ];
+
+  it("frames dependency-linked Tasks in one group with the upstream anchor", () => {
+    const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
+    const view = renderGraph(dependentPair, controlsRef, { selectedTaskId: null, inspectorOpen: false });
+    const groups = view.container.querySelectorAll(".atlas-group-frame");
+    expect(groups).toHaveLength(1);
+    expect(view.container.querySelector(".atlas-standalone-zone")).toBeNull();
+    expect(groups[0].querySelector(".atlas-group-title")?.textContent).toBe("Upstream");
+  });
+
+  it("collapses a dependency group to its upstream Task, not the later dependent", () => {
+    const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
+    const view = renderGraph(dependentPair, controlsRef, { selectedTaskId: null, inspectorOpen: false });
+    act(() => {
+      (view.container.querySelector('button[aria-label^="Collapse"]') as HTMLButtonElement).click();
+    });
+    expect(view.container.querySelector('.atlas-node[data-task-id="task-dependent"]')).toBeNull();
+    expect(view.container.querySelector('.atlas-node[data-task-id="task-source"]')).not.toBeNull();
+  });
+});
+
+describe("TaskGraphView narrow stage", () => {
+  const linked = [
+    makeSnapshot("task-a", { title: "Linked A", status: "dispatched", createdAtMs: 1 }),
+    makeSnapshot("task-b", {
+      title: "Linked B",
+      status: "queued",
+      createdAtMs: 2,
+      dependencies: ["task-a"],
+    }),
+    makeSnapshot("task-c", { title: "Independent C", status: "queued", createdAtMs: 3 }),
+  ];
+
+  function renderNarrow(tasks: readonly SnapshotTaskSummary[], width: number, height: number) {
+    const widthSpy = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(width);
+    const heightSpy = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(height);
+    const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
+    const view = renderGraph(tasks, controlsRef, { selectedTaskId: null, inspectorOpen: false });
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    widthSpy.mockRestore();
+    heightSpy.mockRestore();
+    return view;
+  }
+
+  it("lists every Task as a compact scrollable surface on a 390px stage", async () => {
+    const view = renderNarrow(linked, 390, 720);
+    await settle(30);
+    const stage = view.container.querySelector<HTMLElement>(".atlas-stage");
+    expect(stage?.classList.contains("atlas-stage-compact")).toBe(true);
+    expect(stage?.getAttribute("aria-label")).toBe("Task relationships");
+    // No world transform, no unreadable scaled card.
+    expect(view.container.querySelector(".atlas-world")).toBeNull();
+    const rows = view.container.querySelectorAll(".atlas-compact-row");
+    expect(rows).toHaveLength(linked.length);
+    expect(stage?.textContent).toContain("Linked A");
+    expect(stage?.textContent).toContain("Independent C");
+  });
+
+  it("keeps keyboard selection on a row and opens its relations in place", async () => {
+    const view = renderNarrow(linked, 390, 720);
+    await settle(30);
+    const rows = view.container.querySelectorAll<HTMLElement>(".atlas-compact-row");
+    const sourceRow = rows[0];
+    const button = sourceRow.querySelector<HTMLElement>(".atlas-compact-select");
+    act(() => {
+      button?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    // The narrow list surfaces the dependency relation entry without leaving.
+    const relations = view.container.querySelector<HTMLButtonElement>(
+      '.atlas-compact-row[data-task-id="task-a"] .atlas-compact-relations',
+    );
+    expect(relations).not.toBeNull();
+    act(() => {
+      relations?.click();
+    });
+    expect(relations?.getAttribute("data-active")).toBe("true");
+    expect(
+      view.container.querySelector('.atlas-compact-row[data-task-id="task-b"]')?.getAttribute(
+        "data-related",
+      ),
+    ).toBe("true");
+  });
+
+  it("keeps the full canvas above the narrow breakpoint", async () => {
+    const view = renderNarrow(linked, 900, 720);
+    await settle(30);
+    const stage = view.container.querySelector<HTMLElement>(".atlas-stage");
+    expect(stage?.classList.contains("atlas-stage-compact")).toBe(false);
+    expect(view.container.querySelector(".atlas-world")).not.toBeNull();
+    expect(view.container.querySelectorAll(".atlas-compact-row")).toHaveLength(0);
   });
 });
 

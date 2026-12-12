@@ -4,7 +4,7 @@
  * disabled rather than offering a filter that would show nothing.
  */
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, SlidersHorizontal } from "lucide-react";
 
@@ -14,7 +14,6 @@ import { TASK_STATUSES, TASK_STATUS_META, formatCount } from "../format";
 import { TaskStatusIcon } from "./StatusBadge";
 
 const MENU_GAP = 6;
-const VIEWPORT_PAD = 8;
 
 export function StatusMenu({
   statuses,
@@ -32,7 +31,7 @@ export function StatusMenu({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuId = useId();
-  const [position, setPosition] = useState({ left: VIEWPORT_PAD, top: VIEWPORT_PAD });
+  const [position, setPosition] = useState({ left: 0, top: 0, width: 0 });
 
   useEscapeLayer(open, () => {
     setOpen(false);
@@ -89,13 +88,28 @@ export function StatusMenu({
     items[next]?.focus();
   };
 
-  const openMenu = (): void => {
-    const rect = triggerRef.current?.getBoundingClientRect();
-    if (rect) {
-      setPosition({ left: rect.left, top: rect.bottom + MENU_GAP });
-    }
-    setOpen(true);
-  };
+  useLayoutEffect(() => {
+    const trigger = triggerRef.current;
+    if (!open || !trigger) return;
+    const measure = () => {
+      const { left, bottom, width } = trigger.getBoundingClientRect();
+      setPosition({ left, top: bottom + MENU_GAP, width });
+    };
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(trigger);
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+    // If the parent popover was still animating, use its settled position.
+    const parent = trigger.closest(".workspace-filter-popover");
+    parent?.addEventListener("animationend", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
+      parent?.removeEventListener("animationend", measure);
+    };
+  }, [open]);
 
   const label =
     statuses.size === 0
@@ -114,11 +128,11 @@ export function StatusMenu({
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         data-active={statuses.size > 0}
-        onClick={() => (open ? setOpen(false) : openMenu())}
+        onClick={() => (open ? setOpen(false) : setOpen(true))}
         onKeyDown={(event) => {
           if (!open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
             event.preventDefault();
-            openMenu();
+            setOpen(true);
           }
         }}
       >
@@ -134,7 +148,7 @@ export function StatusMenu({
               className="filter-status-menu"
               role="menu"
               aria-label="Filter by status"
-              style={{ left: position.left, top: position.top }}
+              style={position}
               onKeyDown={onMenuKeyDown}
             >
               {TASK_STATUSES.map((status) => {

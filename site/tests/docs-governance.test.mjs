@@ -15,8 +15,8 @@ async function fixture(sections, files, extraConfig = {}) {
   await mkdir(path.join(root, 'site'));
   await mkdir(path.join(root, 'assets/brand'), { recursive: true });
   await cp(
-    new URL('../../assets/brand/myrlet-mark.svg', import.meta.url),
-    path.join(root, 'assets/brand/myrlet-mark.svg')
+    new URL('../../assets/brand/myrlet-mark-currentcolor.svg', import.meta.url),
+    path.join(root, 'assets/brand/myrlet-mark-currentcolor.svg')
   );
   await cp(new URL('../build-docs.mjs', import.meta.url), path.join(root, 'site/build-docs.mjs'));
   await writeFile(

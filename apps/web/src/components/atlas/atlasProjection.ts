@@ -206,9 +206,13 @@ export function projectSpatialFrames(
     const y = minY - GROUP_HEADER_HEIGHT - GROUP_PADDING;
     /* Only reserve the loopback gutter when this group actually routes a
        dependency arc; otherwise the frame hugs its occupied columns. */
-    const gutter = group.tasks.some(
-      (task) => task.dependencies.length > 0 || task.sourceTaskId !== null,
-    )
+    const gutter = group.tasks.some(task => {
+      const target = projectedPositions.get(task.id);
+      return target && [...task.dependencies, task.sourceTaskId].some(id => {
+        const source = id ? projectedPositions.get(id) : null;
+        return source && source.x >= target.x;
+      });
+    })
       ? FRAME_RIGHT_GUTTER
       : 0;
     const width = right - minX + GROUP_PADDING * 2 + gutter;
@@ -236,7 +240,7 @@ export function projectSpatialFrames(
     if (Number.isFinite(minX)) {
       const x = minX - GROUP_PADDING;
       const y = minY - STANDALONE_HEADER_HEIGHT - GROUP_PADDING;
-      const width = right - minX + GROUP_PADDING * 2 + FRAME_RIGHT_GUTTER;
+      const width = right - minX + GROUP_PADDING * 2;
       const height = bottom - minY + STANDALONE_HEADER_HEIGHT + GROUP_PADDING * 2;
       maxRight = Math.max(maxRight, x + width);
       maxBottom = Math.max(maxBottom, y + height);

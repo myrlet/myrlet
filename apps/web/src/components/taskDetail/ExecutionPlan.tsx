@@ -5,6 +5,7 @@ import { AlertTriangle, Check, ChevronRight, Circle, LoaderCircle, Minus } from 
 
 import type { ProgressStep, StepStatus, TaskStatus, ProgressSummary } from "../../api/types";
 import { formatCount, formatDuration } from "../../format";
+import { DetailSection } from "./DetailSection";
 import { hasStepEstimate, reportedStepDurationMs } from "./planSegments";
 
 
@@ -23,7 +24,13 @@ function stepStatusLabel(status: StepStatus): string {
   }
 }
 
-function StepMark({ status }: { readonly status: StepStatus }) {
+function StepMark({
+  status,
+  historical,
+}: {
+  readonly status: StepStatus;
+  readonly historical: boolean;
+}) {
   switch (status) {
     case "done":
       return <Check size={12} strokeWidth={2.25} aria-hidden="true" />;
@@ -32,7 +39,13 @@ function StepMark({ status }: { readonly status: StepStatus }) {
     case "blocked":
       return <AlertTriangle size={12} strokeWidth={1.75} aria-hidden="true" />;
     case "running":
-      return <LoaderCircle className="overview-plan-running" size={13} strokeWidth={2.25} aria-hidden="true" />;
+      /* A terminal Task cannot still be running; keep the last reported mark
+         static instead of showing a spinner that implies live work. */
+      return historical ? (
+        <Circle size={12} strokeWidth={1.75} aria-hidden="true" />
+      ) : (
+        <LoaderCircle className="overview-plan-running" size={13} strokeWidth={2.25} aria-hidden="true" />
+      );
     case "pending":
       return <Circle size={12} strokeWidth={1.75} aria-hidden="true" />;
   }
@@ -57,7 +70,7 @@ function formatClock(ms: number): string {
   });
 }
 
-function StepCells({ step }: { readonly step: ProgressStep }) {
+function StepCells({ step, historical }: { readonly step: ProgressStep; readonly historical: boolean }) {
   const hasEstimate = hasStepEstimate(step);
   const actual = stepDuration(step);
   const startedClock =
@@ -69,7 +82,7 @@ function StepCells({ step }: { readonly step: ProgressStep }) {
     actual !== null
       ? actual
       : step.status === "running" && startedClock !== null
-        ? `since ${startedClock}`
+        ? `${historical ? "Started" : "since"} ${startedClock}`
         : null;
   const estText = hasEstimate ? `Est. ${formatCount(step.estimateMin)}m` : null;
 
@@ -88,7 +101,7 @@ function StepCells({ step }: { readonly step: ProgressStep }) {
   return (
     <>
       <span className="overview-plan-mark" aria-hidden="true" title={stepStatusLabel(step.status)}>
-        <StepMark status={step.status} />
+        <StepMark status={step.status} historical={historical} />
       </span>
       <span className="overview-plan-title">
         {step.title}
@@ -124,7 +137,7 @@ function StepRow({
   const duration = stepDuration(step);
   const status = step.status;
   const active = !historical && (status === "running" || status === "blocked");
-  const cells = <StepCells step={step} />;
+  const cells = <StepCells step={step} historical={historical} />;
   return <li className="overview-plan-step" tabIndex={-1} data-step-index={step.index} data-status={status} data-current={active || undefined}
     aria-label={`Step ${step.index}, ${step.title}, ${historical ? "last reported as " : ""}${stepStatusLabel(status)}`}>
     {note ? <details className="overview-plan-item" open={active}>
@@ -173,46 +186,54 @@ export function PlanSection({
   status,
   summary,
   live = true,
+  signalText,
 }: {
   readonly steps: readonly ProgressStep[] | null;
   readonly status: TaskStatus;
   readonly summary?: ProgressSummary | null;
   readonly live?: boolean;
+  /** The shared queue signal, so the panel never restates a generic wait. */
+  readonly signalText?: string;
 }) {
-  const waiting = status === "queued" ? "Waiting for a Worker to claim" : status === "held" ? "Waiting for prerequisites" : null;
+  const waiting = status === "queued" || status === "held" ? signalText ?? null : null;
   if (!reportedSteps?.length) {
     const aggregate = reportedSteps === null && summary && summary.totalSteps > 0 ? summary : null;
     if (aggregate) {
       return (
-        <section className="overview-plan-section" aria-label="Execution plan">
-          <div className="plan-scan-head">
-            <h3>Execution plan</h3>
+        <DetailSection
+          title="Execution plan"
+          className="overview-plan-section"
+          meta={
             <span className="overview-plan-section-counts tabular">
-              {aggregate.resolvedSteps}/{aggregate.totalSteps} completed
+              {status !== "dispatched" && "Last reported · "}{aggregate.resolvedSteps}/{aggregate.totalSteps} completed
             </span>
-          </div>
+          }
+        >
           <progress
             className="inspector-plan-meter"
             aria-label="Harness-reported step progress"
             max={aggregate.totalSteps}
             value={aggregate.resolvedSteps}
           />
-        </section>
+        </DetailSection>
       );
     }
     return (
-      <section className="overview-plan-section overview-plan-section-empty" aria-label="Execution plan">
-        <span className="task-inline-label">Execution plan</span>
-        <span className="task-inline-muted">
-          {reportedSteps === null ? "Not reported" : "Empty plan"}
-        </span>
-      </section>
+      <DetailSection
+        title="Execution plan"
+        className="overview-plan-section overview-plan-section-empty"
+        meta={
+          <span className="task-inline-muted">
+            {reportedSteps === null ? "Not reported" : "Empty plan"}
+          </span>
+        }
+      />
     );
   }
   const steps = [...reportedSteps].sort((a, b) => a.index - b.index);
   const done = steps.filter((step) => step.status === "done").length;
   const skipped = steps.filter((step) => step.status === "skipped").length;
-  const historical = (!live || status !== "dispatched") && steps.some(step => step.status === "running" || step.status === "blocked");
+  const historical = !live || status !== "dispatched";
   const weighted = steps.every(hasStepEstimate);
   const widthLabel = weighted ? "Segment width follows estimated minutes per step" : "Step estimates incomplete; sized by step count";
 
@@ -221,7 +242,7 @@ export function PlanSection({
       <span className="overview-plan-head">
         <ChevronRight className="plan-chevron" size={13} aria-hidden="true" />
         <span className="overview-plan-section-counts tabular" aria-label="Reported step counts">
-          {formatCount(done)}/{formatCount(steps.length)} completed
+          {historical && "Last reported · "}{formatCount(done)}/{formatCount(steps.length)} completed
           {skipped > 0 ? ` · ${formatCount(skipped)} skipped` : ""}
         </span>
       </span>
@@ -255,31 +276,35 @@ export function PlanSection({
   }
   const list = <PlanStepList steps={steps} historical={historical} foldPrefix={long && status === "dispatched"} />;
   return (
-    <section className="overview-plan-section" data-historical={historical || undefined} aria-label="Execution plan">
-      {waiting && <p className="overview-plan-empty">{waiting}</p>}
-      <div className="plan-scan-head">
-        <h3>Execution plan</h3>
-        {statusText && !long && <span>{statusText}</span>}
-        {long && targets.length === 1 && (
+    <DetailSection
+      title="Execution plan"
+      className="overview-plan-section"
+      dataHistorical={historical}
+      meta={
+        statusText && !long ? <span>{statusText}</span> : undefined
+      }
+      actions={long && targets.length > 0 ? (
+        targets.length === 1 ? (
           <button type="button" className="task-section-link current-step-jump" onClick={event => jumpToStep(event, targets[0].index)}>
             {statusText}
           </button>
-        )}
-        {long && targets.length > 1 && (
+        ) : (
           <details className="plan-step-picker">
             <summary>{statusText}</summary>
             {targets.map(step => <button key={step.index} type="button" onClick={event => jumpToStep(event, step.index)}>
               <span>Step {step.index} · {stepStatusLabel(step.status)}</span><strong>{step.title}</strong>
             </button>)}
           </details>
-        )}
-      </div>
+        )
+      ) : undefined}
+    >
+      {waiting && <p className="overview-plan-empty">{waiting}</p>}
       <details key={status} className="overview-plan-disclosure" open={status === "dispatched" || steps.length <= 10}>
         <summary className="overview-plan-toggle" title="Expand or collapse step details">
           {heading}<span className="visually-hidden">Step details</span>
         </summary>
         {list}
       </details>
-    </section>
+    </DetailSection>
   );
 }

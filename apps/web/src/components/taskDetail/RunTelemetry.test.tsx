@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { RunEndOutcome } from "../../api/types";
@@ -25,6 +25,7 @@ function taskWithOutcome(endOutcome: RunEndOutcome | null) {
 describe("RunTelemetry", () => {
   it("shows how the final native turn ended as an observation", () => {
     render(<RunTelemetry task={taskWithOutcome("failed")} />);
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
     expect(screen.getByText("Outcome")).toBeTruthy();
     expect(screen.getByText("Failed")).toBeTruthy();
   });
@@ -37,6 +38,7 @@ describe("RunTelemetry", () => {
 
   it("labels an explicit interruption without implying Task success", () => {
     render(<RunTelemetry task={taskWithOutcome("interrupted")} />);
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
     expect(screen.getByText("Interrupted")).toBeTruthy();
   });
 });

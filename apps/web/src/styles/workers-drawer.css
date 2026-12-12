@@ -24,7 +24,7 @@
   overflow: hidden;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-xl);
-  background: color-mix(in srgb, var(--bg-surface) 95%, transparent);
+  background: var(--bg-raised);
   box-shadow: var(--shadow-overlay);
   color: var(--text-primary);
   backdrop-filter: blur(18px) saturate(130%);

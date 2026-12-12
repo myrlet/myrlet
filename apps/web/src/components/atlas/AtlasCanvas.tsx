@@ -15,7 +15,6 @@ import type { AtlasCardMetrics } from "./atlasProjection";
 import type { AtlasDensity, AtlasLod } from "./atlasViewport";
 import type { AtlasEdge, AtlasLayout, AtlasPosition, AtlasSubgraph, AtlasView } from "../workAtlasLayout";
 import type { WorkerRecord } from "../../api/types";
-import type { TaskWorkContext } from "../../model/taskContext";
 
 /** What the camera currently shows. */
 interface AtlasFrame {
@@ -31,13 +30,13 @@ interface AtlasModelView {
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly edges: readonly AtlasEdge[];
   readonly workerById: ReadonlyMap<string, WorkerRecord>;
-  readonly taskContextById: ReadonlyMap<string, TaskWorkContext>;
   readonly density: AtlasDensity;
   readonly cardMetrics?: AtlasCardMetrics;
   /** Cards that match no active filter, muted in place (`dim` mode). */
   readonly filteredOutIds: ReadonlySet<string> | null;
-  /** Hide the Space token while every card belongs to the same Space. */
-  readonly showSpaceToken?: boolean;
+  /** The selected Task and its one-hop relations stay at full contrast. */
+  readonly relationTaskIds: ReadonlySet<string>;
+  readonly selectedTaskId: string | null;
 }
 
 /** Hover, selection, and the highlighted relationship path. */
@@ -67,6 +66,11 @@ interface AtlasCanvasProps {
   /** World-space decoration drawn under the cards (group frames). */
   readonly overlays?: ReactNode;
   readonly children?: ReactNode;
+  /**
+   * A stage too narrow for the world renders this scrollable stand-in instead,
+   * keeping the measured host node (and its ResizeObserver) in place.
+   */
+  readonly compactContent?: ReactNode;
 }
 
 export function AtlasCanvas({
@@ -78,19 +82,33 @@ export function AtlasCanvas({
   empty,
   overlays,
   children,
+  compactContent,
 }: AtlasCanvasProps) {
   const { view, panning, animating = false, lod = "standard" } = frame;
-  const { layout, positions, edges, workerById, taskContextById, density, cardMetrics, filteredOutIds, showSpaceToken = true } = model;
+  const compact = compactContent !== undefined;
+  const { layout, positions, edges, workerById, density, cardMetrics, filteredOutIds, relationTaskIds, selectedTaskId } = model;
   return (
     <section
-      ref={stageRef} className="atlas-stage" aria-label="Dependency graph canvas" data-panning={panning} data-lod={lod}
-      onPointerDown={interaction.onPointerDown} onPointerMove={interaction.onPointerMove}
-      onPointerUp={(event) => interaction.onPointerUp(event, true)}
-      onPointerCancel={(event) => interaction.onPointerUp(event, false)}
-      style={{ touchAction: "none", userSelect: "none", cursor: panning ? "grabbing" : "grab" }}
+      ref={stageRef}
+      className={compact ? "atlas-stage atlas-stage-compact" : "atlas-stage"}
+      aria-label={compact ? "Task relationships" : "Dependency graph canvas"}
+      data-panning={compact ? undefined : panning}
+      data-lod={lod}
+      data-low-zoom={view.scale < 0.75 || undefined}
+      onPointerDown={compact ? undefined : interaction.onPointerDown}
+      onPointerMove={compact ? undefined : interaction.onPointerMove}
+      onPointerUp={compact ? undefined : (event) => interaction.onPointerUp(event, true)}
+      onPointerCancel={compact ? undefined : (event) => interaction.onPointerUp(event, false)}
+      style={
+        compact
+          ? undefined
+          : { touchAction: "none", userSelect: "none", cursor: panning ? "grabbing" : "grab" }
+      }
     >
       {empty}
-      {layout.nodes.length === 0 ? null : (
+      {compact ? (
+        compactContent
+      ) : layout.nodes.length === 0 ? null : (
         <div
           className="atlas-world"
           data-animating={animating && !panning ? "true" : undefined}
@@ -115,13 +133,12 @@ export function AtlasCanvas({
             selectedTaskId={focus.selectedTaskId}
             hoveredTaskId={focus.hoveredTaskId}
             draggingTaskId={interaction.draggingTaskId}
-            dimmedIds={focus.subgraph?.nodeIds ?? null}
             filteredOutIds={filteredOutIds}
             workerByWorkerId={workerById}
-            taskContextById={taskContextById}
+            relationTaskIds={relationTaskIds}
+            focusedTaskId={selectedTaskId}
             density={density}
             cardMetrics={cardMetrics}
-            showSpaceToken={showSpaceToken}
             onHover={focus.onHover}
             onSelectTask={focus.onSelectTask}
           />

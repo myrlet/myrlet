@@ -2,8 +2,8 @@
  * Dependency Graph map.
  *
  * A compact map of the deterministic layout with the current viewport
- * rectangle. The Map control in the bottom-left pill toggles it above that
- * pill; clicking anywhere in the body pans the stage to that world point.
+ * rectangle. The Map control in the bottom-left toolbar toggles it above the
+ * toolbar; clicking anywhere in the body pans the stage to that world point.
  */
 
 import type { MouseEvent as ReactMouseEvent } from "react";
@@ -27,7 +27,7 @@ interface AtlasMinimapProps {
   readonly nodeCount: number;
   readonly viewWorld: { x: number; y: number; width: number; height: number };
   readonly onPanTo: (point: AtlasPosition) => void;
-  /** Hides the map; the pill's Map control owns the open state. */
+  /** Hides the map; the toolbar's Map control owns the open state. */
   readonly onClose: () => void;
 }
 

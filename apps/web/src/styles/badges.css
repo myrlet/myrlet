@@ -19,7 +19,7 @@
   height: 21px;
   padding: 0 var(--space-2);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-well);
   color: var(--text-secondary);
   font-size: var(--text-xs);
@@ -141,7 +141,7 @@
   height: 22px;
   padding: 0 9px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-well);
   color: var(--text-secondary);
   font-size: var(--text-xs);
@@ -192,3 +192,20 @@
   background: var(--status-cancelled-bg);
   border-color: var(--status-cancelled-border);
 }
+
+.task-card-status {
+  position: relative;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-md);
+}
+.task-card-status > :is(img, svg, .worker-harness-mark) { width: 12px; height: 12px; }
+.task-card-status[data-status="draft"] { color: var(--status-draft-fg); background: var(--status-draft-bg); }
+.task-card-status[data-status="held"] { color: var(--status-held-fg); background: var(--status-held-bg); }
+.task-card-status[data-status="queued"] { color: var(--status-queued-fg); background: var(--status-queued-bg); }
+.task-card-status[data-status="dispatched"] { color: var(--status-dispatched-fg); background: var(--status-dispatched-bg); }
+.task-card-status[data-status="finished"] { color: var(--status-finished-fg); background: var(--status-finished-bg); }
+.task-card-status[data-status="cancelled"] { color: var(--status-cancelled-fg); background: var(--status-cancelled-bg); }

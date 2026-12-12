@@ -137,7 +137,7 @@
   height: 24px;
   padding: 0 var(--space-1) 0 var(--space-2);
   border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   color: var(--text-primary);
   font-size: var(--text-xs);
@@ -337,7 +337,7 @@
   height: 30px;
   padding: 0 var(--space-3);
   border: 1px solid var(--island-border);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--island-bg);
   box-shadow: var(--island-shadow);
   backdrop-filter: blur(14px) saturate(140%);
@@ -380,7 +380,7 @@
      Offset from the trigger bottom so the menu clears the island by 7px. */
   top: calc(100% + 18px);
   z-index: calc(var(--z-inspector) + 1);
-  background: color-mix(in srgb, var(--bg-surface) 98%, transparent);
+  background: var(--bg-raised);
   backdrop-filter: blur(18px) saturate(130%);
   -webkit-backdrop-filter: blur(18px) saturate(130%);
 }
@@ -418,7 +418,7 @@
   height: 36px;
   padding: 3px 4px;
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-lg);
   background: var(--bg-surface);
   box-shadow: 0 2px 6px -3px rgba(17, 24, 39, 0.18), var(--shadow-card);
 }
@@ -435,7 +435,7 @@
   height: 28px;
   padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-lg);
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--text-xs);
@@ -495,7 +495,7 @@
   padding: 5px;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--bg-surface) 97%, transparent);
+  background: var(--bg-raised);
   box-shadow: var(--shadow-popover);
   transform: translateX(-50%);
   backdrop-filter: blur(14px);
@@ -561,12 +561,11 @@
 
 .atlas-group-frame {
   position: absolute;
+  z-index: 1;
   border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--border-default));
   border-radius: var(--radius-xl);
   background: color-mix(in srgb, var(--accent) 7%, transparent);
-  transition: width var(--duration-canvas) var(--ease-canvas),
-    height var(--duration-canvas) var(--ease-canvas),
-    background-color var(--duration-canvas) var(--ease-canvas);
+  transition: background-color var(--duration-base) var(--ease-out);
   pointer-events: none;
 }
 
@@ -656,7 +655,8 @@
 /* Standalone Tasks Zone (dashed container below workflow trees) */
 .atlas-standalone-zone {
   position: absolute;
-  border: 1.5px dashed color-mix(in srgb, var(--border-strong) 72%, transparent);
+  z-index: 1;
+  border: 1px dashed var(--border-subtle);
   border-radius: var(--radius-xl);
   background: color-mix(in srgb, var(--bg-surface) 24%, transparent);
   pointer-events: none;
@@ -681,14 +681,9 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-default);
-  background: var(--bg-surface);
   color: var(--text-secondary);
   font-size: var(--text-2xs);
   font-weight: 600;
-  letter-spacing: 0.02em;
 }
 
 .detail-relations-standalone {
@@ -734,6 +729,175 @@
   .atlas-edge[data-live="true"],
   .atlas-group-segment[data-status="dispatched"] {
     animation: none;
+  }
+}
+
+/* --------------------------------------------------------------------- */
+/* Narrow stage: compact Task list                                        */
+/* --------------------------------------------------------------------- */
+
+/* Below the readable-card width the world is replaced by this list, so a
+   phone or a narrow split pane keeps a legible, scrollable Task surface
+   instead of a 45%-scale sliver. The stage stays the measured host. */
+.atlas-stage.atlas-stage-compact {
+  display: block;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px 8px 16px;
+  background-image: none;
+  user-select: text;
+  touch-action: pan-y;
+  cursor: default;
+  overscroll-behavior: contain;
+}
+
+.atlas-compact-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.atlas-compact-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.atlas-compact-row {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  transition: var(--transition-colors), border-color var(--duration-fast) var(--ease-out);
+}
+
+.atlas-compact-row[data-selected="true"] {
+  border-color: var(--selection-ring);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--selection-ring) 40%, transparent);
+}
+
+.atlas-compact-row[data-related="true"] {
+  border-color: color-mix(in srgb, var(--selection-ring) 45%, var(--border-default));
+}
+
+.atlas-compact-row[data-filtered="out"] {
+  opacity: 0.4;
+}
+
+.atlas-compact-select {
+  background: transparent;
+  border: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-lg);
+  text-align: left;
+  cursor: pointer;
+  outline-offset: -2px;
+}
+
+.atlas-compact-select:hover {
+  background: var(--bg-hover);
+}
+
+.atlas-compact-select:focus-visible {
+  outline: 2px solid var(--selection-ring);
+}
+
+.atlas-compact-select > .status-badge {
+  grid-row: 1 / span 2;
+  align-self: start;
+}
+
+.atlas-compact-title {
+  grid-column: 2;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: 550;
+  line-height: 1.3;
+}
+
+.atlas-compact-signal {
+  grid-column: 2;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.25;
+}
+
+.atlas-compact-meta {
+  max-width: 72px;
+  overflow: hidden;
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.atlas-compact-relations {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  flex: none;
+  width: 34px;
+  margin: 6px 6px 6px 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+  cursor: pointer;
+  transition: var(--transition-colors);
+}
+
+.atlas-compact-relations:hover {
+  border-color: var(--border-subtle);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.atlas-compact-relations[data-active="true"] {
+  border-color: var(--selection-ring);
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+
+.atlas-compact-relations:focus-visible {
+  outline: 2px solid var(--selection-ring);
+  outline-offset: 1px;
+}
+
+@media (max-width: 820px) {
+  .atlas-compact-meta .mono {
+    display: none;
   }
 }
 
@@ -788,3 +952,7 @@
     bottom: 8px;
   }
 }
+
+.atlas-cluster-left:has(.atlas-minimap) .atlas-more-menu { left: max(0px, calc(100% - 24px)); transform: none; }
+
+.atlas-compact-meta .truncate { max-width: 100%; }

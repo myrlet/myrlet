@@ -15,13 +15,24 @@
  */
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowDownToLine, ArrowUpToLine, Brain, ChevronRight, Download, FileText, Search, X } from "lucide-react";
+import {
+  ArrowDownToLine,
+  ArrowUpToLine,
+  Activity,
+  Brain,
+  ChevronRight,
+  Download,
+  FileText,
+  Search,
+  X,
+} from "lucide-react";
 
 import type { ActivityItem, TaskRecord } from "../../api/types";
 import { isOmitted } from "../../api/types";
 import type { ActivityFilter } from "../../model/activityFilters";
 import { toggleIn } from "../../model/taskFilters";
 import { useActivityUiCache } from "../../state/ActivityUiCacheContext";
+import { DetailActionMenu } from "./DetailActionMenu";
 import type { TaskActivityState } from "../../state/useTaskActivity";
 import { ActivityRow } from "./ActivityRow";
 import { RunTelemetry } from "./RunTelemetry";
@@ -43,6 +54,90 @@ function isEmptyReasoning(item: ActivityItem): boolean {
     !isOmitted(item.data) &&
     reasoningSummary(item.data) === null &&
     reasoningText(item.data) === null
+  );
+}
+
+/**
+ * Less-frequent Activity actions in one quiet menu: on-demand search, the last
+ * message, the raw archive download, and the Top/Latest jumps. The trigger is a
+ * real button, so keyboard and touch reach every action the old icon row had.
+ */
+function ActivityOverflowMenu({
+  hasRows,
+  archiveDownloading,
+  onDownloadArchive,
+  onSearch,
+  triggerRef,
+  onOpenLastMessage,
+  onTop,
+  onLatest,
+}: {
+  readonly hasRows: boolean;
+  readonly archiveDownloading: boolean;
+  readonly onDownloadArchive?: () => void;
+  readonly onSearch: () => void;
+  readonly triggerRef: React.RefObject<HTMLButtonElement | null>;
+  readonly onOpenLastMessage?: () => void;
+  readonly onTop: () => void;
+  readonly onLatest: () => void;
+}) {
+  return (
+    <DetailActionMenu label="More Activity actions" triggerRef={triggerRef}>
+      <button
+        type="button"
+        role="menuitem"
+        className="activity-overflow-item"
+        onClick={onSearch}
+      >
+        <Search size={12} strokeWidth={1.75} aria-hidden="true" />
+        <span>Search Activity</span>
+      </button>
+      {onOpenLastMessage === undefined ? null : (
+        <button
+          type="button"
+          role="menuitem"
+          className="activity-overflow-item"
+          onClick={onOpenLastMessage}
+        >
+          <FileText size={12} strokeWidth={1.75} aria-hidden="true" />
+          <span>Last message</span>
+        </button>
+      )}
+      {onDownloadArchive === undefined ? null : (
+        <button
+          type="button"
+          role="menuitem"
+          className="activity-overflow-item"
+          disabled={archiveDownloading}
+          onClick={onDownloadArchive}
+        >
+          <Download size={12} strokeWidth={1.75} aria-hidden="true" />
+          <span>{archiveDownloading ? "Downloading raw logs…" : "Download raw logs"}</span>
+        </button>
+      )}
+      {hasRows ? (
+        <>
+          <button
+            type="button"
+            role="menuitem"
+            className="activity-overflow-item"
+            onClick={onTop}
+          >
+            <ArrowUpToLine size={12} strokeWidth={1.75} aria-hidden="true" />
+            <span>Jump to first event</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="activity-overflow-item"
+            onClick={onLatest}
+          >
+            <ArrowDownToLine size={12} strokeWidth={1.75} aria-hidden="true" />
+            <span>Jump to latest event</span>
+          </button>
+        </>
+      ) : null}
+    </DetailActionMenu>
   );
 }
 
@@ -531,16 +626,11 @@ export function ActivityTabView({
           </div>
         ) : null}
 
-        {!hasTimeline ? (
-          <p className="detail-empty">
-            {pending
-              ? "Loading Activity…"
-              : "No Activity captured. The Process executor captures none, and a Harness that emits no structured output leaves this empty."}
-          </p>
-        ) : activity.items.length === 0 ? (
-          <p className="detail-empty">
-            {pending ? "Loading Activity…" : "Activity is not loaded yet."}
-          </p>
+        {activity.items.length === 0 ? (
+          activity.error ? null : <div className="activity-empty" role="status">
+            <Activity size={20} aria-hidden="true" />
+            <p>{pending ? "Loading Activity…" : hasTimeline ? "Activity is not loaded yet." : "No Activity captured yet."}</p>
+          </div>
         ) : (
           <>
             <div className={hideTelemetry ? "activity-controls activity-controls-unified" : "activity-controls"}>
@@ -550,7 +640,6 @@ export function ActivityTabView({
                     key={entry.id}
                     type="button"
                     className="activity-filter-btn"
-                    data-active={filter === entry.id}
                     aria-pressed={filter === entry.id}
                     onClick={() => setFilter(entry.id)}
                   >
@@ -566,19 +655,6 @@ export function ActivityTabView({
                   </button>
                 ))}
               </div>
-              {hideTelemetry && !searchOpen ? (
-                <button
-                  ref={searchTriggerRef}
-                  type="button"
-                  className="activity-util-btn activity-util-icon activity-search-trigger"
-                  aria-label="Search Activity"
-                  aria-expanded="false"
-                  title="Search Activity"
-                  onClick={() => setSearchOpen(true)}
-                >
-                  <Search size={13} strokeWidth={1.75} aria-hidden="true" />
-                </button>
-              ) : null}
               {hideTelemetry ? null : (
                 <label className="activity-search">
                   <Search size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -621,29 +697,6 @@ export function ActivityTabView({
                       {offscreenNewCount} new {offscreenNewCount === 1 ? "event" : "events"} ↓
                     </button>
                   ) : null}
-                  {onOpenLastMessage !== undefined ? (
-                    <button
-                      type="button"
-                      className="activity-util-btn activity-util-icon"
-                      onClick={onOpenLastMessage}
-                      aria-label="Last message"
-                      title="View last assistant message as Markdown"
-                    >
-                      <FileText size={12} strokeWidth={1.75} aria-hidden="true" />
-                    </button>
-                  ) : null}
-                  {onDownloadArchive !== undefined ? (
-                    <button
-                      type="button"
-                      className="activity-util-btn activity-util-icon"
-                      disabled={archiveDownloading}
-                      onClick={onDownloadArchive}
-                      aria-label={archiveDownloading ? "Downloading Raw logs" : "Raw logs"}
-                      title="Download raw Harness log archive (events.jsonl)"
-                    >
-                      <Download size={12} strokeWidth={1.75} aria-hidden="true" />
-                    </button>
-                  ) : null}
                   {task.status === "dispatched" ? (
                     <button
                       type="button"
@@ -657,37 +710,25 @@ export function ActivityTabView({
                       <span>{followLive ? "Following" : "Follow"}</span>
                     </button>
                   ) : null}
-                  {shownItems.length > 0 ? (
-                    <>
-                      <button
-                        type="button"
-                        className="activity-util-btn activity-util-icon"
-                        onClick={() => {
-                          setJumpToLatest(false);
-                          scrollToTop();
-                        }}
-                        aria-label="Top"
-                        title="Jump to first event"
-                      >
-                        <ArrowUpToLine size={12} strokeWidth={1.75} aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        className="activity-util-btn activity-util-icon"
-                        onClick={() => {
-                          if (activity.hasMore) {
-                            setJumpToLatest(true);
-                          } else {
-                            scrollToBottom("auto");
-                          }
-                        }}
-                        aria-label="Latest"
-                        title="Jump to latest event"
-                      >
-                        <ArrowDownToLine size={12} strokeWidth={1.75} aria-hidden="true" />
-                      </button>
-                    </>
-                  ) : null}
+                  {<ActivityOverflowMenu
+                      triggerRef={searchTriggerRef}
+                      onSearch={() => setSearchOpen(true)}
+                      onOpenLastMessage={onOpenLastMessage}
+                      hasRows={shownItems.length > 0}
+                      archiveDownloading={archiveDownloading}
+                      onDownloadArchive={onDownloadArchive}
+                      onTop={() => {
+                        setJumpToLatest(false);
+                        scrollToTop();
+                      }}
+                      onLatest={() => {
+                        if (activity.hasMore) {
+                          setJumpToLatest(true);
+                        } else {
+                          scrollToBottom("auto");
+                        }
+                      }}
+                    />}
                 </div>
               ) : null}
               {hideTelemetry && searchOpen ? (
@@ -729,7 +770,9 @@ export function ActivityTabView({
               ) : null}
             </div>
             {shownItems.length === 0 ? (
-              <p className="detail-empty">
+              <div className="activity-empty" role="status">
+                <Search size={20} aria-hidden="true" />
+                <p>
                 {trimmedQuery !== ""
                   ? (() => {
                       const loaded = activity.items.length;
@@ -742,11 +785,12 @@ export function ActivityTabView({
                   : filter === "errors"
                     ? activity.items.length < task.activityCount
                       ? `No reported errors in the loaded ${activity.items.length} of ${task.activityCount} entries.`
-                      : "No tool call was reported as an error."
+                      : "No reported errors."
                     : activity.items.length < task.activityCount
                       ? `No Activity of this kind in the loaded ${activity.items.length} of ${task.activityCount} entries.`
                       : "No Activity of this kind was captured."}
-              </p>
+                </p>
+              </div>
             ) : (
               <ul ref={listRef} className="activity-list" aria-label="Harness Activity timeline">
                 {timelineEntries.map((entry) =>

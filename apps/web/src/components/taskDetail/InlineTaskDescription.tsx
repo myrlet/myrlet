@@ -1,15 +1,26 @@
 /**
- * Lightweight, collapsible inline Task Instructions section (collapsed by default).
+ * Inline Task Instructions section.
  *
- * Shows a single-line excerpt of the original instructions when collapsed,
- * expands inline as normal Markdown (never a code block, never truncated), and
- * keeps a quiet Copy action that always copies the exact original text.
+ * The instructions body stays visible, clamped to three lines, so the Overview
+ * keeps showing what the Task actually asks without dominating the column.
+ * The expand control only appears when the clamp truly overflows; a
+ * `ResizeObserver` re-checks on container, font, and viewport changes so a
+ * short prompt never offers a no-op expansion. Copy always copies the original
+ * string, never the rendered form.
  */
 
-import { lazy, Suspense, useState } from "react";
-import { ChevronRight, Copy } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { ChevronsDownUp, ChevronsUpDown, Copy } from "lucide-react";
+
+import { DetailSection } from "./DetailSection";
+import { QuietLink } from "./QuietLink";
 
 const ResultMarkdown = lazy(() => import("../ResultMarkdown"));
+
+/** True when the clamped element hides content below its visible box. */
+function isOverflowingClamp(element: HTMLElement | null): boolean {
+  return element !== null && element.scrollHeight > element.clientHeight + 1;
+}
 
 export function InlineTaskDescription({
   prompt,
@@ -19,46 +30,74 @@ export function InlineTaskDescription({
   readonly onCopyText: (label: string, value: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [overflowing, setOverflowing] = useState(false);
+  const clampRef = useRef<HTMLParagraphElement | null>(null);
   const trimmed = prompt.trim();
+
+  const measure = useCallback(() => {
+    setOverflowing(isOverflowingClamp(clampRef.current));
+  }, []);
+
+  useEffect(() => {
+    if (open) return;
+    measure();
+    const element = clampRef.current;
+    if (element === null) return;
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    document.fonts?.addEventListener("loadingdone", measure);
+    return () => {
+      observer.disconnect();
+      document.fonts?.removeEventListener("loadingdone", measure);
+    };
+  }, [measure, open, trimmed]);
+
   if (!trimmed) return null;
 
-  const preview = trimmed
-    .split(/\r?\n/)
-    .map((line) => line.replace(/^#+\s*/, "").trim())
-    .find((line) => line.length > 0) ?? trimmed;
-
   return (
-    <details
+    <DetailSection
+      title="Task instructions"
+      label="Task instructions"
       className="inline-task-desc"
-      open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary className="inline-task-desc-summary">
-        <ChevronRight size={13} className="inline-task-desc-chevron" aria-hidden="true" />
-        <span className="inline-task-desc-title">Task instructions</span>
-        <span className="inline-task-desc-preview">{preview}</span>
-        <button
-          type="button"
-          className="inline-task-desc-copy"
-          aria-label="Copy"
+      actions={
+        <QuietLink
+          icon={Copy}
           title="Copy original task instructions"
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            onCopyText("Task instructions", trimmed);
-          }}
+          onClick={() => onCopyText("Task instructions", prompt)}
         >
-          <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
-          <span>Copy</span>
-        </button>
-      </summary>
+          Copy
+        </QuietLink>
+      }
+    >
       {open ? (
         <div className="inline-task-desc-body">
           <Suspense fallback={<p className="inline-task-desc-fallback">{trimmed}</p>}>
             <ResultMarkdown markdown={trimmed} />
           </Suspense>
+          <QuietLink
+            icon={ChevronsDownUp}
+            expanded={open}
+            onClick={() => setOpen(false)}
+          >
+            Show less
+          </QuietLink>
         </div>
-      ) : null}
-    </details>
+      ) : (
+        <>
+          <p className="inline-task-desc-clamp" ref={clampRef}>
+            {trimmed}
+          </p>
+          {overflowing ? (
+            <QuietLink icon={ChevronsUpDown} expanded={false} onClick={() => setOpen(true)}>
+              Show more
+            </QuietLink>
+          ) : null}
+        </>
+      )}
+    </DetailSection>
   );
 }

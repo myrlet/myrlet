@@ -273,7 +273,7 @@ pre code {
 }
 
 /*
- * The ant mark is an inline SVG symbol that inherits `currentColor`, so it
+ * The Myrlet mark is an inline SVG symbol that inherits `currentColor`, so it
  * follows the resolved page theme instantly and never waits for a second
  * image request when the theme changes. The symbol lives once per page.
  */

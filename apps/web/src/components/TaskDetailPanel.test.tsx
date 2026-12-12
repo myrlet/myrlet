@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { HubClient } from "../api/client";
@@ -58,10 +58,10 @@ describe("TaskDetailPanel unified task view", () => {
   it("renders Overview and Activity tabs with Overview active by default", () => {
     const view = renderPanel();
     const tabs = view.container.querySelectorAll('[role="tab"]');
-    expect(tabs).toHaveLength(3);
-    expect(screen.getByRole("tab", { name: "Result" }).getAttribute("aria-selected")).toBe("false");
+    expect(tabs).toHaveLength(2);
     expect(screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("tab", { name: /Activity/ }).getAttribute("aria-selected")).toBe("false");
+    expect(screen.queryByRole("tab", { name: "Result" })).toBeNull();
     expect(screen.getByRole("button", { name: "View result" })).toBeTruthy();
   });
 
@@ -115,20 +115,27 @@ describe("TaskDetailPanel unified task view", () => {
     await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
   });
 
-  it("shows the exact original prompt inline as Markdown and copies it", async () => {
+  it("shows the exact original prompt inline as Markdown, clamped to three lines, and copies it", async () => {
+    // jsdom reports zero heights; make the clamp measurement deterministic.
+    const clampHeight = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(54);
+    const contentHeight = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(72);
     const prompt = "Original request\n\nKeep this text exact.";
     const view = renderPanel(makeTaskRecord("requirements", {
       status: "finished",
       task: { ...makeTaskRecord("template").task, prompt },
     }));
-    const disclosure = view.container.querySelector<HTMLDetailsElement>(".inline-task-desc");
+    const disclosure = view.container.querySelector<HTMLElement>(".inline-task-desc");
     expect(disclosure).not.toBeNull();
     expect(screen.getByText("Task instructions")).toBeTruthy();
-    fireEvent.click(disclosure!.querySelector("summary")!);
+    expect(view.container.querySelector(".inline-task-desc-clamp")?.textContent).toBe(prompt);
+
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
     await waitFor(() => {
       expect(disclosure!.querySelector(".inline-task-desc-body")?.textContent).toContain("Original request");
       expect(disclosure!.querySelector(".inline-task-desc-body")?.textContent).toContain("Keep this text exact.");
     });
+    clampHeight.mockRestore();
+    contentHeight.mockRestore();
 
     fireEvent.click(screen.getByRole("button", { name: "Copy" }));
     expect(view.onCopyText).toHaveBeenCalledWith("Task instructions", prompt);
@@ -141,25 +148,22 @@ describe("TaskDetailPanel unified task view", () => {
     expect(screen.queryByText("Task instructions")).toBeNull();
   });
 
-  it("keeps live activity and the timeline out of Overview until Activity tab is opened", async () => {
+  it("previews a bounded tail for a dispatched Task and opens the full Activity on demand", async () => {
     const client = new HubClient({ baseUrl: "http://localhost" });
     const read = vi.spyOn(client, "getTaskActivity").mockResolvedValue({
-      taskId: "dispatched", items: [], truncated: false,
+      taskId: "dispatched", truncated: false,
+      items: [{ seq: 23, kind: "message", data: { role: "assistant", status: "completed", text: "Verifying the build" } }],
     });
     const view = renderPanel(makeTaskRecord("dispatched", {
-      status: "dispatched",
-      activityCount: 1,
+      status: "dispatched", activityCount: 24,
       run: { executorKind: "claude", model: null, sessionId: null, startedAtMs: 1_000, endedAtMs: null, usage: null },
     }), client);
-
-    expect(view.container.querySelector(".live-activity")).toBeNull();
-    expect(screen.queryByLabelText("Recent execution activity")).toBeNull();
+    expect(await screen.findByText("Verifying the build")).toBeTruthy();
+    expect(read).toHaveBeenCalledWith("dispatched", 11, 12, expect.any(AbortSignal));
     expect(view.container.querySelector(".execution-timeline")).toBeNull();
-    expect(screen.queryByText("Execution timeline")).toBeNull();
-    expect(read).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
-    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Open Activity" }));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("tab", { name: /Activity/ }).getAttribute("aria-selected")).toBe("true");
   });
 
   it("surfaces a failed final Harness turn as an observation, not a Task verdict", () => {
@@ -187,8 +191,12 @@ describe("TaskDetailPanel unified task view", () => {
       task: { ...base.task, dependencies: ["dep-draft-001"] },
       blockedBy: [{ taskId: "dep-draft-001", status: "draft" }],
     }));
-    expect(screen.getByText(/Blocked by .*Draft/)).toBeTruthy();
-    expect(screen.getByText("Draft")).toBeTruthy();
+    const relations = screen.getByRole("region", { name: "Relations" });
+    expect(within(relations).getByText("Upstream (1)")).toBeTruthy();
+    const blocker = within(relations).getByRole("button", {
+      name: /upstream Task dep-draft-001 \(Draft\)/,
+    });
+    expect(blocker.getAttribute("title")).toBe("dep-draft-001");
   });
 
   it("shows required capabilities on queued tasks (UX-002)", () => {
@@ -205,7 +213,7 @@ describe("TaskDetailPanel unified task view", () => {
     expect(screen.getByText("gpu")).toBeTruthy();
   });
 
-  it("states unrecorded cancel answer and draft release path honestly (UX-012)", () => {
+  it("states unrecorded cancel answer honestly and never offers lifecycle commands", () => {
     renderPanel(makeTaskRecord("cancelled-task", {
       status: "cancelled",
       cancelState: null,
@@ -216,8 +224,8 @@ describe("TaskDetailPanel unified task view", () => {
 
     cleanup();
     renderPanel(makeTaskRecord("draft-task", { status: "draft" }));
-    expect(screen.getByText("Draft · not released for execution")).toBeTruthy();
-    expect(screen.getByText(/myrlet trigger draft-task/)).toBeTruthy();
+    expect(screen.getByText("Not released for execution")).toBeTruthy();
+    expect(screen.queryByText(/myrlet trigger draft-task/)).toBeNull();
   });
 
   it("switches Overview and Activity tabs with ArrowRight and exposes tabpanel ARIA (UX-006)", () => {

@@ -1,0 +1,95 @@
+/**
+ * Shared Overview section frame.
+ *
+ * One title treatment for every section: 12px, medium weight, muted, sentence
+ * case. The heading is semantic (`h3`) in both the plain and collapsible form;
+ * a collapsible keeps the native `<details>`/`<summary>` keyboard behavior.
+ */
+
+.detail-section:has(> .detail-section-head),
+.detail-section.detail-section-disclosure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.detail-section-head,
+.detail-section-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+}
+
+.detail-section-head > .detail-section-title,
+.detail-section-summary > .detail-section-title {
+  flex: none;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.detail-section-summary {
+  padding: var(--space-1) 0;
+  list-style: none;
+  cursor: pointer;
+}
+
+.detail-section-summary::-webkit-details-marker {
+  display: none;
+}
+
+.detail-section-summary:hover .detail-section-title {
+  color: var(--text-primary);
+}
+
+.detail-section-summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  border-radius: var(--radius-xs);
+}
+
+.detail-section-chevron {
+  flex: none;
+  color: var(--text-muted);
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.detail-section-disclosure[open] > .detail-section-summary .detail-section-chevron {
+  transform: rotate(90deg);
+}
+
+.detail-section-preview {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: var(--type-meta);
+}
+
+/* Recorded times and other supporting facts sit below the heading and its actions. */
+.detail-section-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.detail-section-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-inline-start: auto;
+}
+
+.detail-section-head { justify-content: space-between; flex-wrap: wrap; }
