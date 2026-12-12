@@ -44,22 +44,6 @@ pub(crate) use batch::blocked_dependencies;
 /// One-hop related summaries for a bounded ID set, batched like every other read.
 pub(crate) use batch::related_summaries;
 
-pub(crate) fn dependency_ids(
-    conn: &Connection,
-    task_id: &TaskId,
-) -> Result<Vec<TaskId>, StoreError> {
-    let mut stmt = conn.prepare(
-        "SELECT depends_on_task_id FROM task_deps WHERE task_id = ?1 \
-         ORDER BY depends_on_task_id ASC",
-    )?;
-    let rows = stmt.query_map(params![task_id.as_str()], |row| row.get::<_, String>(0))?;
-    let mut ids = Vec::new();
-    for row in rows {
-        ids.push(TaskId::new(row?));
-    }
-    Ok(ids)
-}
-
 /// One authoritative Task record with its claim, blocking dependencies, latest Result,
 /// and subtree counts. Snapshot and list reads never attach the Result text.
 pub fn get_task(conn: &Connection, task_id: &TaskId) -> Result<TaskRecord, StoreError> {

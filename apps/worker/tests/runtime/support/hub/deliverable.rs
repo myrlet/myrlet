@@ -57,7 +57,8 @@ pub(super) async fn artifact_put(
         task_id: TaskId::new(task_id),
         artifact_id,
         received_bytes: 0,
-        confirmed: false,
+        // A Hub that already holds the verified bytes confirms at registration.
+        confirmed: state.confirm_artifacts_on_put,
     };
     (
         StatusCode::OK,

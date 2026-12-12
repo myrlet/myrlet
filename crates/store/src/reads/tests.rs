@@ -433,3 +433,149 @@ fn full_record_tree_skips_the_declared_dependency_query_across_a_chunk_boundary(
         assert_eq!(child.blocked_by[0].task_id, dep);
     }
 }
+
+/// The one-hop related read costs a fixed number of statements for up to a full parameter
+/// chunk of relatives, and only crossing `PARAM_CHUNK` adds statements.
+///
+/// This is the measured counterpart of the PR's structural claim: it pins the query count
+/// itself, so a future projection that regresses to one statement per relative fails here.
+#[test]
+fn related_summary_statement_count_is_fixed_within_a_chunk() {
+    let conn = Connection::open_in_memory().unwrap();
+    schema::initialize(&conn, false).unwrap();
+
+    // A parent with N children; each child also declares the parent as a dependency, so both
+    // the dependency and blocked-dependency projections have real rows to bind.
+    let parent = TaskId::new("task_parent000000");
+    let parent_def = definition("parent");
+    let tx = conn.unchecked_transaction().unwrap();
+    crate::tasks::insert_task(
+        &tx,
+        &crate::tasks::NewTask {
+            id: &parent,
+            root_task_id: &parent,
+            depth: 1,
+            owner_worker_id: None,
+        },
+        &parent_def,
+        1,
+    )
+    .unwrap();
+    tx.commit().unwrap();
+
+    let add_children = |range: std::ops::Range<usize>| {
+        let tx = conn.unchecked_transaction().unwrap();
+        for index in range {
+            let id = TaskId::new(format!("task_child{index:06}"));
+            let def: protocol::TaskDefinition = serde_json::from_value(serde_json::json!({
+                "title": "child",
+                "prompt": "p",
+                "parentTaskId": parent.as_str(),
+                "dependencies": [parent.as_str()],
+            }))
+            .unwrap();
+            crate::tasks::insert_task(
+                &tx,
+                &crate::tasks::NewTask {
+                    id: &id,
+                    root_task_id: &parent,
+                    depth: 2,
+                    owner_worker_id: None,
+                },
+                &def,
+                1,
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+    };
+
+    add_children(0..10);
+    let ids: Vec<TaskId> = (0..10)
+        .map(|index| TaskId::new(format!("task_child{index:06}")))
+        .collect();
+    let (small, small_count) =
+        count_statements(&conn, |conn| related_summaries(conn, &ids)).unwrap();
+    assert_eq!(small.len(), 10);
+    assert!(small.iter().all(|summary| summary.blocked_by.len() == 1));
+    // Measured: one row statement plus one per batched derived lookup (dependencies and
+    // blocked dependencies for the related summaries).
+    assert_eq!(
+        small_count, 3,
+        "ten relatives cost three statements, saw {small_count}"
+    );
+
+    // Ten times as many relatives stay on the same statement count: the batched read is one
+    // row statement plus one per derived lookup, not one per Task.
+    add_children(10..100);
+    let ids: Vec<TaskId> = (0..100)
+        .map(|index| TaskId::new(format!("task_child{index:06}")))
+        .collect();
+    let (large, large_count) =
+        count_statements(&conn, |conn| related_summaries(conn, &ids)).unwrap();
+    assert_eq!(large.len(), 100);
+    assert_eq!(
+        small_count, large_count,
+        "the related read is not proportional to the Task count within one parameter chunk"
+    );
+
+    // A full bounded page's worth of relatives keeps that same fixed count.
+    let full: Vec<TaskId> = (0..crate::reads::PARAM_CHUNK)
+        .map(|index| TaskId::new(format!("task_page{index:06}")))
+        .collect();
+    let tx = conn.unchecked_transaction().unwrap();
+    for id in &full {
+        let def = definition("page child");
+        crate::tasks::insert_task(
+            &tx,
+            &crate::tasks::NewTask {
+                id,
+                root_task_id: id,
+                depth: 1,
+                owner_worker_id: None,
+            },
+            &def,
+            0,
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    let (page, page_count) =
+        count_statements(&conn, |conn| related_summaries(conn, &full)).unwrap();
+    assert_eq!(page.len(), crate::reads::PARAM_CHUNK);
+    assert_eq!(
+        small_count,
+        page_count,
+        "a full {} -Task page stays at {small_count} statements, saw {page_count}",
+        crate::reads::PARAM_CHUNK
+    );
+    // Beyond one chunk the fixed lookups repeat per chunk, so the growth is linear in
+    // chunks, never in Tasks.
+    let beyond: Vec<TaskId> = (0..crate::reads::PARAM_CHUNK + 1)
+        .map(|index| TaskId::new(format!("task_page{index:06}")))
+        .collect();
+    let tx = conn.unchecked_transaction().unwrap();
+    for id in beyond.iter().skip(crate::reads::PARAM_CHUNK) {
+        let def = definition("overflow child");
+        crate::tasks::insert_task(
+            &tx,
+            &crate::tasks::NewTask {
+                id,
+                root_task_id: id,
+                depth: 1,
+                owner_worker_id: None,
+            },
+            &def,
+            0,
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    let (overflow, overflow_count) =
+        count_statements(&conn, |conn| related_summaries(conn, &beyond)).unwrap();
+    assert_eq!(overflow.len(), crate::reads::PARAM_CHUNK + 1);
+    assert!(
+        overflow_count > page_count && overflow_count <= page_count * 2,
+        "the second chunk repeats the fixed lookups only once: {page_count} -> {overflow_count}"
+    );
+}

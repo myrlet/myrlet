@@ -49,11 +49,17 @@ impl Env<'_> {
 }
 
 /// Execute one command, writing structured output to `stdout`.
-pub async fn execute<W: Write>(
+///
+/// `stderr` carries human progress and diagnostics. Under `--json`, most commands write a
+/// single JSON result object to `stdout` (and a structured error object to `stderr` on
+/// failure); `watch` streams NDJSON lines instead, and `login` keeps its progress on
+/// `stderr`.
+pub async fn execute<W: Write, E: Write>(
     env: &Env<'_>,
     command: Command,
     json: bool,
     stdout: &mut W,
+    stderr: &mut E,
 ) -> Result<(), CliError> {
     if let Some(create_only) = command.web_password() {
         return auth::run_web_password(env, create_only, json, stdout);
@@ -73,7 +79,7 @@ pub async fn execute<W: Write>(
         Command::Local(command) => local::execute(env, command, json, stdout),
         Command::Auth(command) => match command {
             AuthCommand::Login | AuthCommand::Logout | AuthCommand::Whoami => {
-                auth::execute(env, command, json, stdout).await
+                auth::execute(env, command, json, stdout, stderr).await
             }
             other => admin::execute(env, other, json, stdout).await,
         },

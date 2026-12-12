@@ -24,17 +24,23 @@ impl CodexParser {
         let Some(event) = self.started.get_mut(&key) else {
             return;
         };
-        if let p::ActivityData::Message(data) = &mut event.data {
-            data.text.push_str(delta);
-            let text = bounded(data.text.clone(), 64 * 1024);
-            let mut event = event.clone();
-            if let p::ActivityData::Message(data) = &mut event.data {
-                data.text = text;
-                data.status = ActivityStatus::Running;
-            }
-            event.status = Some(ActivityStatus::Running);
-            out.push(Projected::Item(event));
+        // A delta only applies to a live agent message. A delta naming some other item kind,
+        // or an item this parser never started, is ignored: it must not mutate that item's
+        // status or emit a snapshot.
+        let p::ActivityData::Message(data) = &mut event.data else {
+            return;
+        };
+        // Accumulate in the stored item so a later delta sees the whole text, and copy it
+        // once for the snapshot. The stored text stays complete; only the emitted snapshot
+        // is bounded when it exceeds the Activity text limit.
+        data.text.push_str(delta);
+        data.status = ActivityStatus::Running;
+        event.status = Some(ActivityStatus::Running);
+        let mut snapshot = event.clone();
+        if let p::ActivityData::Message(data) = &mut snapshot.data {
+            data.text = bounded(std::mem::take(&mut data.text), 64 * 1024);
         }
+        out.push(Projected::Item(snapshot));
     }
 
     pub(super) fn push_item(&mut self, item: &Value, completed: bool, out: &mut Vec<Projected>) {
