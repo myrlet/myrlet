@@ -711,8 +711,10 @@ async fn an_explicit_empty_plan_is_forwarded_like_any_other_snapshot() {
     assert_eq!(sync(&home, "CDD5NYYMD1MVK3KK").hub_confirmed, Some(true));
     match hub.next_report().await {
         Report::Progress { report, .. } => {
-            assert!(report.progress.is_empty(), "the empty plan is forwarded");
-            assert!(report.progress.is_empty(), "no whole-Task estimate remains");
+            assert_eq!(
+                serde_json::to_value(report).unwrap(),
+                serde_json::json!({"progress": []})
+            );
         }
         other => panic!("expected an empty Progress plan, got {other:?}"),
     }

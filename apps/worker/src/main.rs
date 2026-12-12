@@ -54,8 +54,6 @@ fn run() -> Result<(), String> {
         worker::boundary::warn_shared();
     }
     let config = owned(WorkerConfig::load(&home.worker_config()))?;
-    let timeout =
-        Duration::from_millis(config.shutdown_timeout_ms()).saturating_add(SHUTDOWN_GUARD_MARGIN);
     let credentials = owned(credentials::load_credentials(&home.worker_credentials()))?;
     let runtime = owned(WorkerRuntime::new(home, config, credentials))?;
     new_runtime()?.block_on(async move {
@@ -69,10 +67,14 @@ fn run() -> Result<(), String> {
         tokio::pin!(worker);
         tokio::select! {
             result = &mut worker => owned(result),
-            () = &mut signal => match tokio::time::timeout(timeout, &mut worker).await {
-                Ok(result) => owned(result),
-                Err(_) => Err("worker shutdown drain exceeded its deadline".to_owned()),
-            },
+            () = &mut signal => {
+                let timeout = Duration::from_millis(runtime.shutdown_timeout_ms())
+                    .saturating_add(SHUTDOWN_GUARD_MARGIN);
+                match tokio::time::timeout(timeout, &mut worker).await {
+                    Ok(result) => owned(result),
+                    Err(_) => Err("worker shutdown drain exceeded its deadline".to_owned()),
+                }
+            }
         }
     })
 }

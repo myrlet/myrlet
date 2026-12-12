@@ -58,19 +58,7 @@ pub fn read_result(path: &Path) -> LocalResult {
         (&file)
             .take(MAX_RESULT_BYTES as u64 + 1)
             .read_to_string(&mut text)?;
-        let after = file.metadata()?;
-        // A live writer shows up as an append that lands mid-read: the text no longer
-        // accounts for the length seen before it, or the `fstat` pair disagrees. Both
-        // mean the file is still being written, so it is never relayed as a prefix.
-        let stable = text.len() as u64 == before.len() && unchanged(&before, &after);
-        if text.len() > MAX_RESULT_BYTES || !stable {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        Ok(if text.trim().is_empty() {
-            LocalResult::Empty
-        } else {
-            LocalResult::Content(text)
-        })
+        classify_snapshot(text, &before, &file.metadata()?)
     };
     match read() {
         Ok(reading) => reading,
@@ -87,4 +75,50 @@ pub fn read_result(path: &Path) -> LocalResult {
 pub enum LocalResultError {
     #[error("the local result file could not be read completely")]
     Incomplete,
+}
+
+fn classify_snapshot(
+    text: String,
+    before: &std::fs::Metadata,
+    after: &std::fs::Metadata,
+) -> io::Result<LocalResult> {
+    if text.len() > MAX_RESULT_BYTES
+        || text.len() as u64 != before.len()
+        || !unchanged(before, after)
+    {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(if text.trim().is_empty() {
+        LocalResult::Empty
+    } else {
+        LocalResult::Content(text)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn result_read_refuses_a_file_still_being_written() {
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(b"first").unwrap();
+        let before = file.metadata().unwrap();
+        let text = "first".to_owned();
+        file.write_all(b" second").unwrap();
+        let after = file.metadata().unwrap();
+        // The first read filled the original length, but the file grew before the final stat.
+        assert_eq!(
+            classify_snapshot(text.clone(), &before, &after)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+        // Even stable metadata cannot make a short read a complete Result.
+        assert_eq!(
+            classify_snapshot(text, &after, &after).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
 }

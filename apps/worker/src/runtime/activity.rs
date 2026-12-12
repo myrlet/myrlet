@@ -42,6 +42,8 @@ pub(crate) struct ActivityTracker {
     queue: Vec<ActivityItem>,
     /// Latest Summary text observed.
     summary: Option<String>,
+    /// Suppress unchanged live polls only after delivery. A restart sends fresh facts.
+    last_run: Option<RunRecord>,
     /// The stream was finalized (Summary emitted, unpaired calls marked `unknown`).
     finalized: bool,
     /// The finalized run record and Summary payload were accepted by the Hub.
@@ -56,6 +58,7 @@ impl ActivityTracker {
             events_path,
             queue: Vec::new(),
             summary: None,
+            last_run: None,
             finalized: false,
             final_payload_acked: false,
         }
@@ -90,7 +93,10 @@ impl ActivityTracker {
         run: Option<RunRecord>,
         max_bytes: usize,
     ) -> Option<ActivityUpload> {
-        if self.queue.is_empty() && run.is_none() && self.summary.is_none() {
+        if self.queue.is_empty()
+            && self.summary.is_none()
+            && (run.is_none() || (!self.finalized && self.last_run == run))
+        {
             return None;
         }
         let (run, summary) = fit_envelope(run, self.summary.clone(), max_bytes);
@@ -110,7 +116,14 @@ impl ActivityTracker {
 
     /// The Hub accepted the upload covering `acknowledged` queued items: drop exactly that
     /// prefix. The persisted checkpoint is the caller's decision, made only when `drained`.
-    pub(crate) fn acknowledged(&mut self, acknowledged: usize, final_payload: bool) {
+    pub(crate) fn acknowledged(
+        &mut self,
+        acknowledged: usize,
+        run: Option<RunRecord>,
+        final_payload: bool,
+    ) {
+        self.last_run = run;
+        self.summary = None;
         self.queue.drain(..acknowledged.min(self.queue.len()));
         if final_payload && self.finalized {
             self.final_payload_acked = true;
@@ -346,11 +359,41 @@ mod tests {
     }
 
     #[test]
+    fn only_confirmed_unchanged_live_polls_are_suppressed() {
+        let mut tracker = tracker();
+        let record = LocalTaskRecord::new(
+            protocol::TaskId::new("XQT72FK80NG5SHTW"),
+            protocol::SlotId::new("slot-1"),
+            protocol::ExecutorKind::Claude,
+            std::path::PathBuf::from("/tmp/task_run"),
+        );
+        let mut run = tracker.run_record(&record);
+        let poll = |tracker: &ActivityTracker, run: &RunRecord| {
+            tracker.take_batch(Some(run.clone()), 8192)
+        };
+        assert!(poll(&tracker, &run).is_some());
+        let retry = poll(&tracker, &run).expect("no ACK yet");
+        tracker.acknowledged(0, retry.request.run, false);
+        assert!(poll(&tracker, &run).is_none());
+        run.model = Some("updated".into());
+        let changed = poll(&tracker, &run).expect("model changed");
+        tracker.acknowledged(0, changed.request.run, false);
+        tracker.queue.push(message(0, "new".into()));
+        let item = poll(&tracker, &run).expect("new item");
+        tracker.acknowledged(item.acknowledged, item.request.run, false);
+        assert!(poll(&tracker, &run).is_none());
+        tracker.finalized = true;
+        let end = poll(&tracker, &run).expect("final run without items");
+        tracker.acknowledged(0, end.request.run, true);
+        assert!(tracker.is_drained());
+    }
+
+    #[test]
     fn an_empty_item_queue_does_not_prove_the_final_payload_was_acknowledged() {
         let mut tracker = tracker();
         tracker.queue = vec![message(0, "one".to_owned())];
         // A non-final acknowledgement drains the item but must not settle the final run.
-        tracker.acknowledged(1, false);
+        tracker.acknowledged(1, None, false);
         assert!(tracker.queue.is_empty());
         assert!(!tracker.is_drained());
 
@@ -361,7 +404,7 @@ mod tests {
             "the finalized run/summary payload still needs acknowledgement"
         );
 
-        tracker.acknowledged(0, true);
+        tracker.acknowledged(0, None, true);
         assert!(tracker.is_drained());
     }
 
