@@ -25,6 +25,7 @@ const COMMANDS: &[&str] = &[
     "activity",
     "eligibility",
     "append",
+    "close",
     "watch",
     "stats",
     "context",

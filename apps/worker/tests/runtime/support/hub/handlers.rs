@@ -307,6 +307,7 @@ pub(super) async fn task_read(
         task,
         related: Vec::new(),
         related_truncated: false,
+        execution_state: None,
     };
     (
         StatusCode::OK,

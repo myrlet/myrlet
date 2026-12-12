@@ -4,6 +4,8 @@
 //! content, run inside the Hub's bounded download permit, and conceal an absent or
 //! unverifiable payload as `404`. A filesystem path is never a capability.
 
+use std::future::Future;
+
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, HeaderValue};
 use axum::response::Response;
@@ -27,24 +29,10 @@ pub async fn task_archive(
 ) -> Result<Response, ApiError> {
     let caller = authenticate(&state, &headers).await?;
     let task_id = ids::task_id(task_id)?;
-    if caller.is_global() {
-        let (download, permit) =
-            run_download(state.clone(), archive_response(state, task_id)).await?;
-        return Ok(download_response(download, permit));
-    }
-    let worker_id = caller.worker_scope()?;
-    match state
-        .store
-        .worker_task_read(worker_id, task_id.clone())
-        .await?
-    {
-        Some(TaskReadResponse::Full { .. }) => {
-            let (download, permit) =
-                run_download(state.clone(), archive_response(state, task_id)).await?;
-            Ok(download_response(download, permit))
-        }
-        _ => Err(ApiError::not_found()),
-    }
+    authorized_download(&state, &caller, task_id.clone(), |state, task_id| {
+        archive_response(state, task_id)
+    })
+    .await
 }
 
 async fn archive_response(state: HubState, task_id: TaskId) -> Result<Download, ApiError> {
@@ -82,31 +70,40 @@ pub async fn task_artifact(
 ) -> Result<Response, ApiError> {
     let caller = authenticate(&state, &headers).await?;
     let task_id = ids::task_id(task_id)?;
-    let artifact_id = ids::artifact_id(artifact_id.clone())?;
-    if caller.is_global() {
-        let (download, permit) = run_download(
-            state.clone(),
-            artifact_response(state, task_id, artifact_id),
-        )
-        .await?;
-        return Ok(download_response(download, permit));
-    }
-    let worker_id = caller.worker_scope()?;
-    match state
-        .store
-        .worker_task_read(worker_id, task_id.clone())
-        .await?
-    {
-        Some(TaskReadResponse::Full { .. }) => {
-            let (download, permit) = run_download(
-                state.clone(),
-                artifact_response(state, task_id, artifact_id),
-            )
-            .await?;
-            Ok(download_response(download, permit))
+    let artifact_id = ids::artifact_id(artifact_id)?;
+    authorized_download(&state, &caller, task_id.clone(), move |state, task_id| {
+        artifact_response(state, task_id, artifact_id)
+    })
+    .await
+}
+
+/// Run one private Task-content download under the shared full-Task read rule.
+///
+/// Owner/Admin may read any Task; a Worker only a Task it claimed, and the full-read
+/// projection is required. An out-of-scope or absent payload is concealed as `404`. The
+/// download runs inside the Hub's bounded permit, and the response streams under it.
+async fn authorized_download<F>(
+    state: &HubState,
+    caller: &crate::auth::Caller,
+    task_id: TaskId,
+    load: impl FnOnce(HubState, TaskId) -> F + Send + 'static,
+) -> Result<Response, ApiError>
+where
+    F: Future<Output = Result<Download, ApiError>> + Send + 'static,
+{
+    if !caller.is_global() {
+        let worker_id = caller.worker_scope()?;
+        match state
+            .store
+            .worker_task_read(worker_id, task_id.clone())
+            .await?
+        {
+            Some(TaskReadResponse::Full { .. }) => {}
+            _ => return Err(ApiError::not_found()),
         }
-        _ => Err(ApiError::not_found()),
     }
+    let (download, permit) = run_download(state.clone(), load(state.clone(), task_id)).await?;
+    Ok(download_response(download, permit))
 }
 
 async fn artifact_response(

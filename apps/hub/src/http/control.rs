@@ -48,7 +48,9 @@ pub async fn task_control(
 fn invalid_request(error: ControlRequestError) -> ApiError {
     let field = match error {
         ControlRequestError::RequestId => "requestId",
-        ControlRequestError::BlankMessage | ControlRequestError::MessageTooLarge => "message",
+        ControlRequestError::BlankMessage
+        | ControlRequestError::MessageTooLarge
+        | ControlRequestError::UnexpectedMessage => "message",
     };
     ApiError::invalid_field(
         field,

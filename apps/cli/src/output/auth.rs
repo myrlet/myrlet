@@ -7,6 +7,8 @@ use std::io::{self, Write};
 
 use protocol::{LocalAdminReply, RotateWebAdminTokenResponse};
 
+use super::to_json;
+
 /// Both device-side reads `list devices` shows: pending requests and issued credentials.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,7 +18,11 @@ pub(crate) struct DevicesListView {
 }
 
 /// `login` start: the operator approves `requestId`/`userCode` elsewhere.
-pub fn login_started<W: Write>(
+///
+/// This is progress, never a result: under `--json` it goes to the error stream so `stdout`
+/// holds exactly one JSON object (the outcome), while a human still sees the approval
+/// instructions. It carries no device code and no credential.
+pub fn login_started<W: Write + ?Sized>(
     out: &mut W,
     origin: &str,
     request_id: &str,
@@ -37,6 +43,8 @@ pub fn login_started<W: Write>(
         "  sudo env MYRLET_HOME=<hub-data-root> myrlet approve device:{request_id} --local"
     )?;
     writeln!(out)?;
+    // End with a newline: under `--json` this progress shares `stderr` with a later
+    // structured error object, which must begin on its own line.
     writeln!(out, "Waiting for approval…")
 }
 
@@ -45,8 +53,15 @@ pub fn login_complete<W: Write>(
     out: &mut W,
     origin: &str,
     credential_id: &str,
-    _json: bool,
+    json: bool,
 ) -> io::Result<()> {
+    if json {
+        let payload = serde_json::json!({
+            "hubOrigin": origin,
+            "credentialId": credential_id,
+        });
+        return to_json(out, &payload);
+    }
     writeln!(out, "Credential approved for {origin}")?;
     writeln!(out, "  Credential ID: {credential_id}")?;
     writeln!(out, "  Stored at:     $MYRLET_HOME/credentials.json (0600)")
@@ -68,7 +83,10 @@ pub fn status<W: Write>(
 }
 
 /// `logout`.
-pub fn logout<W: Write>(out: &mut W, removed: bool, _json: bool) -> io::Result<()> {
+pub fn logout<W: Write>(out: &mut W, removed: bool, json: bool) -> io::Result<()> {
+    if json {
+        return to_json(out, &serde_json::json!({ "removed": removed }));
+    }
     if removed {
         writeln!(out, "Local Admin credential cleared.")
     } else {
@@ -123,12 +141,20 @@ pub fn credential_list<W: Write>(
 }
 
 /// `approve device:<request-id>`.
-pub fn approved_device<W: Write>(out: &mut W, request_id: &str, _json: bool) -> io::Result<()> {
+pub fn approved_device<W: Write>(out: &mut W, request_id: &str, json: bool) -> io::Result<()> {
+    if json {
+        let payload = serde_json::json!({ "requestId": request_id, "approval": "approved" });
+        return to_json(out, &payload);
+    }
     writeln!(out, "Approved device request {request_id}.")
 }
 
 /// `deny device:<request-id>`.
-pub fn denied_device<W: Write>(out: &mut W, request_id: &str, _json: bool) -> io::Result<()> {
+pub fn denied_device<W: Write>(out: &mut W, request_id: &str, json: bool) -> io::Result<()> {
+    if json {
+        let payload = serde_json::json!({ "requestId": request_id, "approval": "denied" });
+        return to_json(out, &payload);
+    }
     writeln!(out, "Denied device request {request_id}.")
 }
 
@@ -136,8 +162,12 @@ pub fn denied_device<W: Write>(out: &mut W, request_id: &str, _json: bool) -> io
 pub fn revoked_credential<W: Write>(
     out: &mut W,
     credential_id: &str,
-    _json: bool,
+    json: bool,
 ) -> io::Result<()> {
+    if json {
+        let payload = serde_json::json!({ "credentialId": credential_id, "revoked": true });
+        return to_json(out, &payload);
+    }
     writeln!(out, "Revoked Admin credential {credential_id}.")
 }
 

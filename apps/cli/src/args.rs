@@ -63,6 +63,7 @@ const COMMANDS: &[(&str, CommandParser, &str)] = &[
     ("activity", tasks::parse_activity, help::ACTIVITY),
     ("eligibility", tasks::parse_eligibility, help::ELIGIBILITY),
     ("append", control::parse, help::APPEND),
+    ("close", control::parse_close, help::CLOSE),
     ("watch", resources::parse_watch, help::WATCH),
     ("stats", resources::parse_stats, help::STATS),
     ("context", local::parse_context, help::CONTEXT),
@@ -251,6 +252,15 @@ pub fn parse_executor_kind(raw: &str) -> Result<ExecutorKind, CliError> {
     ExecutorKind::parse(raw).ok_or_else(|| {
         CliError::Usage(format!(
             "--preferred-executor-kind must be claude, codex, pi, or process, got {raw:?}"
+        ))
+    })
+}
+
+/// Parse an execution completion policy for `--completion-policy`.
+pub fn parse_completion_policy(raw: &str) -> Result<protocol::CompletionPolicy, CliError> {
+    protocol::CompletionPolicy::parse(raw).ok_or_else(|| {
+        CliError::Usage(format!(
+            "--completion-policy must be auto or manual, got {raw:?}"
         ))
     })
 }

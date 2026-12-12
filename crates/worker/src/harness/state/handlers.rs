@@ -18,11 +18,26 @@ impl Machine {
                     // Claude acknowledges no user message: the handover is the acceptance.
                     self.on_response(op, Ok(NativeReply::default()));
                 }
+                Purpose::IdleAppend { call } if !self.profile.acks_prompt => {
+                    // The user message is on the native pipe; only the next settlement
+                    // proves the turn ran. Delivery is the honest acceptance here.
+                    self.reply(
+                        call,
+                        ControlOutcome::Accepted,
+                        Some(AppendDelivery::FollowUp),
+                        None,
+                    );
+                    self.on_response(op, Ok(NativeReply::default()));
+                }
                 _ => self.arm(Timer::Response(op), RESPONSE_BOUND),
             }
             return;
         }
         self.inflight.remove(&op);
+        // A failed or timed-out write closed the control pipe (see `Driver::write`), so the
+        // native channel is lost: nothing more can be delivered or observed over it. This is
+        // control loss, not a definitive native rejection on an intact pipe, so the execution
+        // must enter the existing safe termination path rather than linger as usable idle.
         match purpose {
             Purpose::Steer { call } if result == Written::NoActiveTurn => {
                 self.reply(
@@ -40,7 +55,24 @@ impl Machine {
                     Some(ControlReason::NativeDeliveryUnknown),
                 );
             }
+            Purpose::IdleAppend { call } => {
+                // The prompt never reached the Harness, so no turn started. Preserve the
+                // uncertain delivery, roll the turn bookkeeping back, and end the execution.
+                self.turn_active = false;
+                self.turn_ready = false;
+                self.reply(
+                    call,
+                    ControlOutcome::Uncertain,
+                    None,
+                    Some(ControlReason::NativeDeliveryUnknown),
+                );
+            }
             _ => {}
+        }
+        // Only a failed write means the pipe is gone; `NoActiveTurn` is a codec refusal with
+        // the channel intact, so it must not force closing.
+        if result == Written::Failed {
+            self.start_closing();
         }
         self.advance();
     }
@@ -58,6 +90,53 @@ impl Machine {
                     self.on_settled();
                 }
             },
+            // A prompt from settled manual idle is a new turn, not a settlement. A native
+            // acceptance proves the turn started; a rejection that started no turn is not
+            // a completed turn and must not manufacture one, but the still-usable execution
+            // remains available for the next Append. Pi's `handled` disposition means the
+            // Harness processed the command without starting a run (a slash or extension
+            // command), so that prompt's turn never became active and must not leave the
+            // machine stuck as `running`.
+            Purpose::IdleAppend { call } if !timed_out => match result {
+                Ok(reply) if reply.handled => {
+                    self.turn_active = false;
+                    self.turn_ready = false;
+                    self.reply(
+                        call,
+                        ControlOutcome::Accepted,
+                        Some(AppendDelivery::FollowUp),
+                        None,
+                    );
+                    self.advance();
+                }
+                Ok(_) => {
+                    self.reply(
+                        call,
+                        ControlOutcome::Accepted,
+                        Some(AppendDelivery::FollowUp),
+                        None,
+                    );
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "the Harness rejected an idle append; no turn started");
+                    self.turn_active = false;
+                    self.turn_ready = false;
+                    self.reply(
+                        call,
+                        ControlOutcome::Uncertain,
+                        None,
+                        Some(ControlReason::NativeRejected),
+                    );
+                    self.advance();
+                }
+            },
+            Purpose::IdleAppend { .. } => {
+                // Timed out waiting for acceptance: the request was already answered
+                // `uncertain`, so a late response only reconciles its own prompt. It never
+                // erases later native turn evidence or a turn that has already started, and
+                // the message is never replayed. Native `TurnStarted`/`Settled` records are
+                // the authoritative evidence for the turn itself.
+            }
             Purpose::Steer { call } if !timed_out => match result {
                 Ok(_) => self.reply(
                     call,
@@ -100,11 +179,14 @@ impl Machine {
     pub(super) fn on_turn_started(&mut self) {
         self.turn_active = true;
         self.turn_ready = true;
+        self.turn_starts += 1;
     }
 
     pub(super) fn on_settled(&mut self) {
         self.turn_active = false;
         self.turn_ready = false;
+        // Only the turn-starting prompt is cleared here. An idle Append's prompt stays until
+        // its own answer arrives, so settlement can never look like an acknowledged append.
         self.inflight
             .retain(|_, flight| !matches!(flight.purpose, Purpose::Prompt));
         self.advance();
@@ -138,9 +220,25 @@ impl Machine {
         if flight.timed_out {
             return;
         }
+        let starts_at_timeout = self.turn_starts;
         flight.timed_out = true;
         match flight.purpose.clone() {
             Purpose::Steer { call } | Purpose::FollowUp { call, .. } => {
+                self.reply(
+                    call,
+                    ControlOutcome::Uncertain,
+                    None,
+                    Some(ControlReason::NativeDeliveryUnknown),
+                );
+            }
+            Purpose::IdleAppend { call } => {
+                // Release the optimistic turn only when no native turn-start record has been
+                // observed; otherwise the turn is genuinely running and must settle normally.
+                // A latched Close still drains that running turn.
+                if self.turn_starts == starts_at_timeout && !self.close_requested {
+                    self.turn_active = false;
+                    self.turn_ready = false;
+                }
                 self.reply(
                     call,
                     ControlOutcome::Uncertain,

@@ -10,7 +10,7 @@ pub use std::time::Duration;
 use futures::{SinkExt, StreamExt};
 use hub::{build_router, HubConfig, HubState};
 use protocol::MyrletHome;
-pub use protocol::{WorkerId, SNAPSHOT_SCHEMA_VERSION, WORKER_PROTOCOL_VERSION};
+pub use protocol::{TaskId, WorkerId, SNAPSHOT_SCHEMA_VERSION, WORKER_PROTOCOL_VERSION};
 pub use serde_json::{json, Value};
 use store::HubStore;
 pub use tokio_tungstenite::tungstenite::client::IntoClientRequest;

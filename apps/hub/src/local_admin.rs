@@ -165,26 +165,29 @@ fn handle_connection(
     };
     // One writer transaction per request: run it on the store's bridge.
     let runtime = tokio::runtime::Handle::current();
-    let reply = match runtime.block_on(run_command(state.clone(), command.clone())) {
-        Ok(reply) => reply,
-        Err(message) => LocalAdminReply::refused(&command, message),
-    };
+    let reply = runtime.block_on(run_command(state.clone(), command));
     write_reply(&mut writer, &reply)
 }
 
-async fn run_command(
-    state: HubState,
-    command: LocalAdminCommand,
-) -> Result<LocalAdminReply, String> {
-    match state.store.run_local_admin(command, now_ms()).await {
+/// Run one Local Root command, mapping any store failure to a refused reply that names the
+/// operation and logs the cause for the Hub operator.
+async fn run_command(state: HubState, command: LocalAdminCommand) -> LocalAdminReply {
+    match state.store.run_local_admin(command.clone(), now_ms()).await {
         Ok((reply, events)) => {
             state.publish_events(events);
-            Ok(reply)
+            reply
         }
-        Err(error) => Ok(LocalAdminReply::refused(
-            &LocalAdminCommand::DeviceRequestsList,
-            safe_message(&error),
-        )),
+        Err(error) => {
+            // Log the stable operation label, never the command value: `WebPasswordCreate`
+            // and `WebPasswordRotate` carry PBKDF2 verifier material, which must not reach a
+            // log sink. The label is the same vocabulary `--json` already exposes.
+            tracing::warn!(
+                %error,
+                operation = command.kind(),
+                "local Root command failed"
+            );
+            LocalAdminReply::refused(&command, safe_message(&error))
+        }
     }
 }
 
@@ -288,5 +291,89 @@ mod tests {
         );
         state.begin_shutdown();
         handle.join().expect("the local socket thread exits");
+    }
+
+    /// A failed passphrase command is logged by its operation label, never by its `Debug`
+    /// value: the derived PBKDF2 verifier must not reach any log sink.
+    #[tokio::test]
+    async fn a_failed_passphrase_command_logs_the_label_and_never_the_verifier() {
+        use std::sync::{Arc, Mutex};
+
+        /// A `tracing` writer that keeps everything a log sink would have written.
+        #[derive(Clone, Default)]
+        struct Capture(Arc<Mutex<Vec<u8>>>);
+
+        struct Sink(Arc<Mutex<Vec<u8>>>);
+
+        impl std::io::Write for Sink {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let capture = Capture::default();
+        let writer = capture.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(move || Sink(Arc::clone(&writer.0)))
+            .finish();
+        // `with_default` scopes the subscriber to this test's task; no global install.
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        let home = tempfile::tempdir().unwrap();
+        protocol::ensure_private_dir(&home.path().join("hub")).unwrap();
+        let config = crate::config::HubConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            home: MyrletHome::resolve(Some(home.path())).unwrap(),
+            shutdown_timeout_ms: 1_000,
+            ui_enabled: false,
+        };
+        let state = crate::state::HubState::new(
+            config,
+            std::sync::Arc::new(store::HubStore::open_in_memory().unwrap()),
+        );
+        let created_verifier = protocol::hash_password("first passphrase").unwrap();
+        let (created, _) = state
+            .store
+            .run_local_admin(
+                LocalAdminCommand::WebPasswordCreate {
+                    verifier: created_verifier.clone(),
+                },
+                now_ms(),
+            )
+            .await
+            .unwrap();
+        assert!(created.ok);
+        // A second create-only attempt now fails: a Web login credential already exists.
+        // Rotating to the *same* encoded verifier is accepted, so a fresh one is used.
+        let rejected_verifier = protocol::hash_password("second passphrase").unwrap();
+        let failing = LocalAdminCommand::WebPasswordCreate {
+            verifier: rejected_verifier.clone(),
+        };
+        let reply = run_command(state, failing).await;
+        assert!(!reply.ok);
+        assert_eq!(reply.operation, "web_password_create");
+
+        let logged = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+        // The label of the rejected operation is what the log carries.
+        assert!(
+            logged.contains("web_password_create"),
+            "the failure is logged with its operation label: {logged}"
+        );
+        // Neither the rejected command's verifier (the one the logging path actually saw)
+        // nor the earlier accepted one may reach a log sink.
+        assert!(
+            !logged.contains(&rejected_verifier),
+            "the log must not disclose the rejected command's verifier: {logged}"
+        );
+        assert!(
+            !logged.contains(&created_verifier),
+            "the log must not disclose any verifier material: {logged}"
+        );
     }
 }

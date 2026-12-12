@@ -28,7 +28,7 @@ pub(crate) fn list_limit(limit: usize) -> protocol::TaskListQuery {
 pub(crate) const SLOT: &str = "slot-1";
 
 // Canonical Task/Worker fixtures are shared with the standalone store test binaries.
-pub(crate) use crate::common::task::{child, definition};
+pub(crate) use crate::common::task::{child, definition, manual_definition};
 pub(crate) use crate::common::worker::{other, worker, OTHER, WORKER};
 pub(crate) use crate::common::T0;
 

@@ -20,8 +20,7 @@ use protocol::{
 use crate::error::StoreError;
 use crate::events::latest_seq;
 use crate::inventory;
-use crate::task_row::{list_task_rows, load_task, TaskRow};
-use crate::tasks::blocked_dependencies;
+use crate::task_row::{list_task_rows, load_task};
 use list::count_filtered_tasks;
 #[cfg(any(test, feature = "test-support"))]
 pub use list::{explain_global_task_list, list_filtered_task_rows};
@@ -37,25 +36,13 @@ pub const PARAM_CHUNK: usize = 500;
 const CLAIM_SCAN_BATCH: usize = 256;
 
 /// One Task record assembled from the same batched derived data as every other read.
-pub(crate) fn record(conn: &Connection, row: &TaskRow) -> Result<TaskRecord, StoreError> {
-    batch::record(conn, row)
-}
+pub(crate) use batch::record;
 
-pub(crate) fn dependency_ids(
-    conn: &Connection,
-    task_id: &TaskId,
-) -> Result<Vec<TaskId>, StoreError> {
-    let mut stmt = conn.prepare(
-        "SELECT depends_on_task_id FROM task_deps WHERE task_id = ?1 \
-         ORDER BY depends_on_task_id ASC",
-    )?;
-    let rows = stmt.query_map(params![task_id.as_str()], |row| row.get::<_, String>(0))?;
-    let mut ids = Vec::new();
-    for row in rows {
-        ids.push(TaskId::new(row?));
-    }
-    Ok(ids)
-}
+/// Declared dependencies that are not yet `finished`, from the shared batched projection.
+pub(crate) use batch::blocked_dependencies;
+
+/// One-hop related summaries for a bounded ID set, batched like every other read.
+pub(crate) use batch::related_summaries;
 
 /// One authoritative Task record with its claim, blocking dependencies, latest Result,
 /// and subtree counts. Snapshot and list reads never attach the Result text.
@@ -276,7 +263,7 @@ pub fn claimable_for_worker(
         for (id, created_at_ms, definition_json) in rows {
             let definition: protocol::TaskDefinition = serde_json::from_str(&definition_json)?;
             let task_id = TaskId::new(id);
-            if definition.routing.is_supported_by(inventory) {
+            if definition.is_supported_by(inventory) {
                 claimable.push(task_id.clone());
                 if claimable.len() >= limit {
                     return Ok(claimable);

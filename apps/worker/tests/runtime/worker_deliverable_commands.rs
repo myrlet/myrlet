@@ -441,3 +441,175 @@ async fn link_add_is_rejected_on_a_permanent_failure() {
 
     support::stop_worker(worker, shutdown).await;
 }
+
+/// A pending Artifact whose staged copy disappeared before it was uploaded is unrecoverable:
+/// the intent (and the cleanup blocking it) is released rather than retried forever.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_staged_copy_is_discarded_as_unrecoverable() {
+    let mut hub = support::start_with_deliverable_mode(DeliverableMode::Success).await;
+    let (_directory, home) = support::temp_home();
+    let dir = task_dir(&home, "AAAA1111BBBB2222");
+    // A pending, never-uploaded intent whose staged file does not exist.
+    let missing = dir.join("artifacts").join("art_missing");
+    let artifact = PendingArtifact {
+        artifact_id: "art_missing".into(),
+        name: "missing.bin".into(),
+        media_type: None,
+        size_bytes: 16,
+        sha256: protocol::sha256_hex(b"0123456789abcdef"),
+        staged_path: missing.clone(),
+        confirmed: false,
+        remove_pending: false,
+    };
+    assert!(!missing.exists(), "the staged copy is deliberately absent");
+    seed_task(&home, "AAAA1111BBBB2222", vec![artifact], Vec::new());
+    let (worker, shutdown) = start_worker(&mut hub, &home, true).await;
+
+    // The registration is acknowledged, then the missing staged copy ends the intent.
+    assert!(
+        support::eventually(
+            || stored(&home, "AAAA1111BBBB2222")
+                .deliverable_artifacts
+                .is_empty(),
+            Duration::from_secs(10),
+        )
+        .await,
+        "an unrecoverable missing staged copy is discarded: {:?}",
+        stored(&home, "AAAA1111BBBB2222").deliverable_artifacts
+    );
+
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// A staged copy that is shorter than its declared size cannot be published: the intent is
+/// discarded instead of being retried, so it cannot block Task cleanup indefinitely.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_truncated_staged_copy_is_discarded_as_unrecoverable() {
+    let mut hub = support::start_with_deliverable_mode(DeliverableMode::Success).await;
+    let (_directory, home) = support::temp_home();
+    let dir = task_dir(&home, "CCCC3333DDDD4444");
+    ensure_private_dir(&dir.join("artifacts")).expect("artifacts dir");
+    let staged = dir.join("artifacts").join("art_short");
+    // Two bytes on disk, sixteen declared: the upload can never complete.
+    write_private_file_atomic(&staged, b"hi").expect("staged bytes");
+    let artifact = PendingArtifact {
+        artifact_id: "art_short".into(),
+        name: "short.bin".into(),
+        media_type: None,
+        size_bytes: 16,
+        sha256: protocol::sha256_hex(b"0123456789abcdef"),
+        staged_path: staged.clone(),
+        confirmed: false,
+        remove_pending: false,
+    };
+    seed_task(&home, "CCCC3333DDDD4444", vec![artifact], Vec::new());
+    let (worker, shutdown) = start_worker(&mut hub, &home, true).await;
+
+    assert!(
+        support::eventually(
+            || stored(&home, "CCCC3333DDDD4444")
+                .deliverable_artifacts
+                .is_empty(),
+            Duration::from_secs(10),
+        )
+        .await,
+        "a truncated staged copy is discarded: {:?}",
+        stored(&home, "CCCC3333DDDD4444").deliverable_artifacts
+    );
+    assert!(!staged.exists(), "the discarded intent releases its copy");
+
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// A Hub that already holds the verified bytes confirms at registration; a staged copy that
+/// has since vanished must not turn that confirmation into a failure.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_already_confirmed_artifact_reconciles_without_its_staged_copy() {
+    let mut hub = support::start_confirming_artifacts_on_put().await;
+    let (_directory, home) = support::temp_home();
+    let dir = task_dir(&home, "EEEE5555FFFF6666");
+    let missing = dir.join("artifacts").join("art_done");
+    let artifact = PendingArtifact {
+        artifact_id: "art_done".into(),
+        name: "done.bin".into(),
+        media_type: None,
+        size_bytes: 8,
+        sha256: protocol::sha256_hex(b"abcdefgh"),
+        staged_path: missing.clone(),
+        confirmed: false,
+        remove_pending: false,
+    };
+    assert!(!missing.exists());
+    seed_task(&home, "EEEE5555FFFF6666", vec![artifact], Vec::new());
+    let (worker, shutdown) = start_worker(&mut hub, &home, true).await;
+
+    assert!(
+        support::eventually(
+            || stored(&home, "EEEE5555FFFF6666")
+                .deliverable_artifacts
+                .iter()
+                .any(|artifact| artifact.artifact_id == "art_done" && artifact.confirmed),
+            Duration::from_secs(10),
+        )
+        .await,
+        "a Hub-confirmed Artifact is reconciled to confirmed: {:?}",
+        stored(&home, "EEEE5555FFFF6666").deliverable_artifacts
+    );
+
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// A Deliverable write rejected with `409 StaleWrite` must drop the superseded session and
+/// reconnect under the fresh token — the same recovery every other report path performs. The
+/// rejection's error field names the Task, so the connection token must come from the write
+/// itself; using the wrong value would leave the Worker retrying on a dead session forever.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stale_deliverable_write_forces_a_reconnect_and_confirms() {
+    let mut hub = support::start_with_deliverable_mode(DeliverableMode::Success).await;
+    let (_directory, home) = support::temp_home();
+    seed_task(&home, "5XV1GA4G3N7MT80Z", Vec::new(), Vec::new());
+    let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
+    let socket = home.worker_control_socket();
+    let source = source_file(&home, "artifact.txt", b"artifact bytes");
+
+    // Advertise a superseded token: the first Deliverable write is refused stale.
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame_with(
+        "conn_superseded",
+        5_000,
+        20_000,
+    ));
+
+    let reply = command(&socket, &artifact_add("5XV1GA4G3N7MT80Z", &source));
+    assert_eq!(reply.hub_confirmed, Some(false), "{reply:?}");
+    assert_eq!(
+        reply.deliverable_outcome,
+        Some(DeliverableOutcome::Pending),
+        "{reply:?}"
+    );
+    let artifact_id = reply.artifact_id.expect("artifact id");
+
+    // The stale rejection must force a reconnect under the fresh token.
+    hub.rotate_connection("conn_fresh");
+    hub.expect_authorized().await;
+    while hub.next_frame().await["kind"] != "worker.hello" {}
+    hub.send_welcome(5_000, 20_000);
+
+    // On the fresh connection the pending Artifact retries and is confirmed.
+    assert!(
+        support::eventually(
+            || {
+                stored(&home, "5XV1GA4G3N7MT80Z")
+                    .deliverable_artifacts
+                    .iter()
+                    .any(|artifact| artifact.artifact_id == artifact_id && artifact.confirmed)
+            },
+            Duration::from_secs(10),
+        )
+        .await,
+        "the pending Artifact is confirmed after the reconnect"
+    );
+
+    support::stop_worker(worker, shutdown).await;
+}

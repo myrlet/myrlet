@@ -351,3 +351,281 @@ async fn mismatched_replies_are_ignored_until_the_reply_timeout() {
         0
     );
 }
+
+const CLOSE: &str = r#"{"requestId":"req_close","operation":"close"}"#;
+
+/// A claimed interactive Task with an explicit completion policy.
+async fn claimed_policy(hub: &Hub, policy: &str) -> (String, String, Socket, String) {
+    let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let definition = json!({
+        "title": "Verify",
+        "prompt": "run the suite",
+        "execution": { "completionPolicy": policy },
+    })
+    .to_string();
+    let created = hub
+        .post_admin("/v1/tasks", Some(policy), Some(&definition))
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    let task_id = created.1["task"]["id"].as_str().unwrap().to_string();
+    let wakeup = read_frame(&mut socket).await;
+    assert_eq!(wakeup["payload"]["taskId"], task_id);
+    let claimed = hub
+        .post_worker(
+            "/v1/workers/claim",
+            &credential,
+            &connection,
+            &claim_body(&task_id),
+        )
+        .await;
+    assert_eq!(claimed.0, 200, "{}", claimed.1);
+    (worker_id, credential, socket, task_id)
+}
+
+#[tokio::test]
+async fn close_relays_one_correlated_request_with_write_authority() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, task_id) = claimed(&hub).await;
+    let path = format!("/v1/tasks/{task_id}/control");
+
+    // The claiming worker-tier credential and an unrelated Owner are refused.
+    let (status, _) = hub
+        .request("POST", &path, Some(&credential), None, Some(CLOSE))
+        .await;
+    assert_eq!(status, 403);
+    let (owner_id, owner_credential) = hub.pair().await;
+    hub.set_tier(&owner_id, "owner").await;
+    let (status, body) = hub
+        .request("POST", &path, Some(&owner_credential), None, Some(CLOSE))
+        .await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["error"], "NotTaskOwner");
+
+    let before = event_cursor(&hub).await;
+    let request = spawn_request(&hub, "POST", &task_id, ADMIN, Some(CLOSE));
+    let frame = next_control(&mut socket).await;
+    assert_eq!(frame["payload"]["operation"], "close");
+    assert_eq!(frame["payload"]["taskId"], task_id);
+    assert_eq!(frame["payload"]["requestId"], "req_close");
+    assert!(frame["payload"].get("message").is_none());
+    assert!(frame["payload"].get("delivery").is_none());
+    let message_id = frame["messageId"].as_str().unwrap().to_owned();
+    let reply = json!({
+        "taskId": task_id, "requestId": "req_close", "operation": "close", "outcome": "accepted",
+    });
+    send_json(
+        &mut socket,
+        control_result(&worker_id, Some(&message_id), reply),
+    )
+    .await;
+    let (status, body, _) = request.await.unwrap();
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["outcome"], "accepted");
+    assert!(body.get("delivery").is_none(), "close carries no delivery");
+    assert_eq!(
+        event_cursor(&hub).await,
+        before,
+        "an accepted close writes no event and never means Finish"
+    );
+    let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(shown.1["task"]["status"], "dispatched");
+}
+
+#[tokio::test]
+async fn malformed_close_payloads_are_invalid_input() {
+    let hub = start().await;
+    let (_worker_id, _credential, _socket, task_id) = claimed(&hub).await;
+    let path = format!("/v1/tasks/{task_id}/control");
+    for malformed in [
+        r#"{"requestId":"req_1","operation":"close","message":"not close"}"#,
+        r#"{"requestId":"req_1","operation":"close","delivery":"steer"}"#,
+        r#"{"requestId":"has space","operation":"close"}"#,
+    ] {
+        let (status, body) = hub.post_admin(&path, None, Some(malformed)).await;
+        assert_eq!(status, 400, "{malformed}: {body}");
+        assert_eq!(body["error"], "InvalidInput", "{malformed}: {body}");
+    }
+    // An append still requires a message.
+    let (status, body) = hub
+        .post_admin(
+            &path,
+            None,
+            Some(r#"{"requestId":"req_2","operation":"append"}"#),
+        )
+        .await;
+    assert_eq!(status, 400, "{body}");
+}
+
+#[tokio::test]
+async fn a_heartbeat_observation_reaches_full_task_reads_only_for_matching_manual_tasks() {
+    let hub = start().await;
+    let (worker_id, _credential, mut socket, manual_task) = claimed_policy(&hub, "manual").await;
+    let manual = WorkerId::new(&worker_id);
+    let connection = hub
+        .state()
+        .current_connection(&manual)
+        .expect("a live connection");
+
+    // A heartbeat for the Worker's own manual Task is accepted and projected.
+    send_json(
+        &mut socket,
+        json!({
+            "v": WORKER_PROTOCOL_VERSION, "kind": "worker.heartbeat",
+            "messageId": "msg_hb", "workerId": worker_id, "sentAtMs": 1,
+            "payload": { "executionStates": [{ "taskId": manual_task, "state": "idle" }] },
+        }),
+    )
+    .await;
+    let shown = hub.get_admin(&format!("/v1/tasks/{manual_task}")).await;
+    assert_eq!(shown.1["executionState"], "idle");
+
+    // An omitted sample clears the observation rather than leaving a stale state.
+    send_json(&mut socket, heartbeat(&worker_id)).await;
+    let shown = hub.get_admin(&format!("/v1/tasks/{manual_task}")).await;
+    assert!(shown.1.get("executionState").is_none());
+
+    // A foreign Task (an Auto Task) is dropped even when the sample names it.
+    let auto_task = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("auto"),
+            Some(&json!({"title":"auto","prompt":"p"}).to_string()),
+        )
+        .await
+        .1["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    send_json(
+        &mut socket,
+        json!({
+            "v": WORKER_PROTOCOL_VERSION, "kind": "worker.heartbeat",
+            "messageId": "msg_hb2", "workerId": worker_id, "sentAtMs": 1,
+            "payload": { "executionStates": [
+                { "taskId": auto_task, "state": "idle" },
+                { "taskId": manual_task, "state": "running" },
+            ] },
+        }),
+    )
+    .await;
+    assert!(hub
+        .get_admin(&format!("/v1/tasks/{auto_task}"))
+        .await
+        .1
+        .get("executionState")
+        .is_none());
+    assert_eq!(
+        hub.get_admin(&format!("/v1/tasks/{manual_task}")).await.1["executionState"],
+        "running"
+    );
+
+    // A superseded connection's sample is never read: reconnecting clears the old entry.
+    let _ = hub.connect(&worker_id, _credential.as_str()).await;
+    let shown = hub.get_admin(&format!("/v1/tasks/{manual_task}")).await;
+    assert!(
+        shown.1.get("executionState").is_none(),
+        "a replaced connection's observation is discarded"
+    );
+    assert!(hub
+        .state()
+        .execution_state(&manual, &connection, &TaskId::new(&manual_task))
+        .is_none());
+}
+
+#[tokio::test]
+async fn a_close_reply_on_a_superseded_connection_does_not_acknowledge() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, task_id) = claimed(&hub).await;
+    let request = spawn_request(&hub, "POST", &task_id, ADMIN, Some(CLOSE));
+    let frame = next_control(&mut socket).await;
+    let _ = hub.connect(&worker_id, &credential).await;
+    let (status, body, _) = request.await.unwrap();
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["outcome"], "uncertain");
+    assert_eq!(body["reason"], "connectionChanged");
+    let message_id = frame["messageId"].as_str().unwrap().to_owned();
+    let reply = json!({
+        "taskId": task_id, "requestId": "req_close", "operation": "close", "outcome": "accepted",
+    });
+    let _ = futures::SinkExt::send(
+        &mut socket,
+        tokio_tungstenite::tungstenite::Message::Text(
+            control_result(&worker_id, Some(&message_id), reply).to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(
+        hub.state().control.pending_for(&WorkerId::new(&worker_id)),
+        0
+    );
+}
+
+/// A heartbeat from a superseded connection is fenced out: it neither refreshes the lease nor
+/// replaces the current connection's execution-state sample, even though both fenced writes
+/// race the replacement.
+#[tokio::test]
+async fn a_superseded_connection_cannot_publish_an_execution_sample() {
+    let hub = start().await;
+    let (worker_id, credential, mut old_socket, task_id) = claimed_policy(&hub, "manual").await;
+    let worker = WorkerId::new(&worker_id);
+
+    // The current connection reports `running`.
+    let old_connection = hub
+        .state()
+        .current_connection(&worker)
+        .expect("a live connection");
+    send_json(
+        &mut old_socket,
+        json!({
+            "v": WORKER_PROTOCOL_VERSION, "kind": "worker.heartbeat",
+            "messageId": "msg_first", "workerId": worker_id, "sentAtMs": 1,
+            "payload": { "executionStates": [{ "taskId": task_id, "state": "running" }] },
+        }),
+    )
+    .await;
+    assert_eq!(
+        hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["executionState"],
+        "running"
+    );
+
+    // A newer connection supersedes it and reports `idle`.
+    let (mut new_socket, new_connection) = hub.connect(&worker_id, &credential).await;
+    send_json(
+        &mut new_socket,
+        json!({
+            "v": WORKER_PROTOCOL_VERSION, "kind": "worker.heartbeat",
+            "messageId": "msg_second", "workerId": worker_id, "sentAtMs": 1,
+            "payload": { "executionStates": [{ "taskId": task_id, "state": "idle" }] },
+        }),
+    )
+    .await;
+    assert_eq!(
+        hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["executionState"],
+        "idle"
+    );
+
+    // The stale connection's late heartbeat cannot overwrite the replacement's sample.
+    send_json(
+        &mut old_socket,
+        json!({
+            "v": WORKER_PROTOCOL_VERSION, "kind": "worker.heartbeat",
+            "messageId": "msg_third", "workerId": worker_id, "sentAtMs": 1,
+            "payload": { "executionStates": [{ "taskId": task_id, "state": "closing" }] },
+        }),
+    )
+    .await;
+    assert_eq!(
+        hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["executionState"],
+        "idle",
+        "a superseded connection's sample is never written"
+    );
+    assert!(hub
+        .state()
+        .execution_state(&worker, &old_connection, &TaskId::new(&task_id))
+        .is_none());
+    assert_eq!(
+        hub.state()
+            .execution_state(&worker, &new_connection, &TaskId::new(&task_id)),
+        Some(protocol::ExecutionState::Idle)
+    );
+}

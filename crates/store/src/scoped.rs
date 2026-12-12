@@ -19,7 +19,7 @@ use crate::activity;
 use crate::error::StoreError;
 use crate::reads;
 use crate::task_row::load_task;
-use crate::tasks::{blocked_dependencies, build_record};
+use crate::tasks::build_record;
 
 /// Maximum number of one-hop related Tasks returned with a Worker-scoped read.
 pub const MAX_RELATED_SUMMARIES: usize = 200;
@@ -105,30 +105,28 @@ fn related_ids(
 }
 
 /// The limited one-hop projection of one related Task.
+///
+/// This is the batched projection over a single ID: the two paths differ only in how many
+/// Tasks they project, never in which fields they project, so a new field or an ordering
+/// rule cannot drift between them.
 fn related_summary(conn: &Connection, task_id: &TaskId) -> Result<RelatedTaskSummary, StoreError> {
-    let row = load_task(conn, task_id)?;
-    Ok(RelatedTaskSummary {
-        id: row.id.clone(),
-        parent_task_id: row.parent_task_id.clone(),
-        depth: row.depth,
-        dependencies: reads::dependency_ids(conn, &row.id)?,
-        blocked_by: blocked_dependencies(conn, &row.id)?,
-        title: row.title,
-        status: row.status,
-    })
+    let mut summaries = reads::related_summaries(conn, std::slice::from_ref(task_id))?;
+    summaries
+        .pop()
+        .ok_or_else(|| StoreError::internal("a related Task has no summary"))
 }
 
 /// Bounded related summaries plus their truncation flag.
+///
+/// The ID set is read first, then every summary is assembled from the same batched
+/// dependency lookups the other read models use, so a large relative set does not cost
+/// three statements per Task.
 fn related_summaries(
     conn: &Connection,
     task_id: &TaskId,
 ) -> Result<(Vec<RelatedTaskSummary>, bool), StoreError> {
     let (ids, truncated) = related_ids(conn, task_id, MAX_RELATED_SUMMARIES)?;
-    let mut summaries = Vec::with_capacity(ids.len());
-    for id in &ids {
-        summaries.push(related_summary(conn, id)?);
-    }
-    Ok((summaries, truncated))
+    Ok((reads::related_summaries(conn, &ids)?, truncated))
 }
 
 /// Worker-tier `GET /v1/tasks/{id}`.
@@ -147,6 +145,7 @@ pub fn task_read_for_worker(
             task: reads::get_task(conn, task_id)?,
             related,
             related_truncated,
+            execution_state: None,
         }));
     }
     if !related_to_assignment(conn, worker_id, task_id)? {

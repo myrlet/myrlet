@@ -11,20 +11,22 @@ use protocol::{
     send_local_admin, AdminCredentials, DeviceTokenResponse, LocalAdminCommand, MyrletHome,
 };
 
+use super::credential::resolve_home;
 use super::{render, render_result, runtime, Env};
 use crate::args::AuthCommand;
 use crate::output;
 use crate::CliError;
 
 /// Execute `login`, `logout`, or `whoami` against the configured Hub.
-pub(super) async fn execute<W: Write>(
+pub(super) async fn execute<W: Write, E: Write>(
     env: &Env<'_>,
     command: AuthCommand,
     json: bool,
     stdout: &mut W,
+    stderr: &mut E,
 ) -> Result<(), CliError> {
     match command {
-        AuthCommand::Login => login(env, json, stdout).await,
+        AuthCommand::Login => login(env, json, stdout, stderr).await,
         AuthCommand::Whoami => whoami(env, json, stdout),
         AuthCommand::Logout => logout(env, json, stdout),
         _ => Err(CliError::Runtime(
@@ -34,7 +36,19 @@ pub(super) async fn execute<W: Write>(
 }
 
 /// `login`: Device Authorization, then persist the one-time credential.
-async fn login<W: Write>(env: &Env<'_>, json: bool, stdout: &mut W) -> Result<(), CliError> {
+///
+/// The device code stays in process memory only. The approval instructions are progress, not
+/// a result: under `--json` they go to `stderr`, which also carries the later structured
+/// error object, so `stdout` holds exactly one JSON object on success and nothing on failure.
+async fn login<W: Write, E: Write>(
+    env: &Env<'_>,
+    json: bool,
+    stdout: &mut W,
+    stderr: &mut E,
+) -> Result<(), CliError> {
+    // A JSON-mode failure is reported on `stderr`, so the human instruction to run `login`
+    // again must not land in the middle of a machine-readable stream either.
+    let progress: &mut dyn Write = if json { stderr } else { stdout };
     let origin = canonical_origin(env.hub_url).ok_or_else(|| {
         CliError::Usage(format!(
             "MYRLET_HUB_URL must be an absolute http(s) Hub URL, got {:?}",
@@ -53,10 +67,10 @@ async fn login<W: Write>(env: &Env<'_>, json: bool, stdout: &mut W) -> Result<()
         .await
         .map_err(runtime)?;
 
-    // The device code stays in process memory only; only the user code and request ID are
-    // displayed so an operator can approve the request elsewhere.
+    // Only the non-secret request ID, user code and verification URL are shown, so an
+    // operator can approve the request elsewhere.
     render_result(output::login_started(
-        stdout,
+        progress,
         &origin,
         &request.request_id,
         &request.user_code,
@@ -135,11 +149,6 @@ fn myrlet_home(env: &Env<'_>) -> Result<MyrletHome, CliError> {
         CliError::Usage("MYRLET_HOME is required to store the Admin credential".to_string())
     })?;
     resolve_home(home)
-}
-
-fn resolve_home(home: &str) -> Result<MyrletHome, CliError> {
-    MyrletHome::resolve(Some(std::path::Path::new(home)))
-        .map_err(|error| CliError::Runtime(error.to_string()))
 }
 
 /// Run one Hub-local Root operation over `hub/admin.sock`, never HTTP.

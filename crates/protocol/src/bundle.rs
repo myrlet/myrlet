@@ -43,9 +43,6 @@ impl TaskBundleImportRequest {
             let Some(client_ref) = task.client_ref.as_deref() else {
                 continue;
             };
-            if client_ref.is_empty() {
-                return Err(BundleValidationError::EmptyClientRef(index));
-            }
             if TaskId::new(client_ref).is_canonical() {
                 return Err(BundleValidationError::ReservedClientRef(
                     client_ref.to_owned(),
@@ -140,8 +137,6 @@ pub enum BundleValidationError {
     TaskCountOutOfRange,
     #[error("task at index {0} is invalid")]
     InvalidTask(usize, #[source] TaskValidationError),
-    #[error("task at index {0} has an empty clientRef")]
-    EmptyClientRef(usize),
     #[error("clientRef {0} is a canonical Hub Task ID")]
     ReservedClientRef(String),
     #[error("duplicate clientRef {0}")]
@@ -192,6 +187,21 @@ mod tests {
         let chain = (0..refs.len()).map(|i| (refs[i], i.checked_sub(1).map(|p| refs[p])));
         let depth = check(chain.collect());
         assert_eq!(depth, Err(E::DepthExceeded(5)));
+    }
+
+    /// An empty `clientRef` is rejected by the contained definition's own validation, so the
+    /// bundle reports it as an invalid task rather than carrying a second, redundant rule.
+    #[test]
+    fn an_empty_client_ref_is_reported_as_an_invalid_task() {
+        let mut blank: TaskDefinition = serde_json::from_value(serde_json::json!({
+            "title": "z", "prompt": "p"
+        }))
+        .unwrap();
+        blank.client_ref = Some(String::new());
+        assert_eq!(
+            TaskBundleImportRequest { tasks: vec![blank] }.validate(),
+            Err(E::InvalidTask(0, TaskValidationError::EmptyClientRef))
+        );
     }
 
     #[test]

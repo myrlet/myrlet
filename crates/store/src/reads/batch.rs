@@ -14,7 +14,8 @@ use rusqlite::{params_from_iter, Connection};
 
 use protocol::{
     ArtifactMetadata, BlockingDependency, Deliverable, DeliverableResult, LinkMetadata,
-    ProgressFileDocument, SnapshotTaskSummary, SubtreeCounts, TaskId, TaskRecord, TaskStatus,
+    ProgressFileDocument, RelatedTaskSummary, SnapshotTaskSummary, SubtreeCounts, TaskId,
+    TaskRecord, TaskStatus,
 };
 
 use crate::error::StoreError;
@@ -159,6 +160,41 @@ pub(crate) fn records(conn: &Connection, rows: &[TaskRow]) -> Result<Vec<TaskRec
 pub(crate) fn record(conn: &Connection, row: &TaskRow) -> Result<TaskRecord, StoreError> {
     let mut derived = Derived::load(conn, std::slice::from_ref(row), Projection::Record)?;
     derived.record(row)
+}
+
+/// Declared dependencies of `task_id` that are not yet `finished`, ordered by ID.
+///
+/// This is the one expression of the blocked-dependency rule; the batched reader above and
+/// the scalar submission gate both project through it.
+pub(crate) fn blocked_dependencies(
+    conn: &Connection,
+    task_id: &TaskId,
+) -> Result<Vec<BlockingDependency>, StoreError> {
+    let mut blocked = load_blocked_dependencies(conn, std::slice::from_ref(task_id))?;
+    Ok(blocked.remove(task_id).unwrap_or_default())
+}
+
+/// One-hop related summaries for `ids`, in caller order, in a fixed number of chunked
+/// statements rather than one Task at a time.
+pub(crate) fn related_summaries(
+    conn: &Connection,
+    ids: &[TaskId],
+) -> Result<Vec<RelatedTaskSummary>, StoreError> {
+    let rows = load_rows_by_ids(conn, ids)?;
+    let dependencies = load_dependencies(conn, ids)?;
+    let blocked_by = load_blocked_dependencies(conn, ids)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| RelatedTaskSummary {
+            parent_task_id: row.parent_task_id.clone(),
+            depth: row.depth,
+            dependencies: dependencies.get(&row.id).cloned().unwrap_or_default(),
+            blocked_by: blocked_by.get(&row.id).cloned().unwrap_or_default(),
+            id: row.id,
+            title: row.title,
+            status: row.status,
+        })
+        .collect())
 }
 
 /// Load Task rows for `ids`, returned in the caller's order; a missing ID is `NotFound`.

@@ -101,3 +101,68 @@ async fn malformed_append_arguments_are_usage_errors_and_send_nothing() {
     }
     assert!(hub.all().is_empty(), "no request reaches the Hub");
 }
+
+#[tokio::test]
+async fn close_sends_one_request_with_no_message_or_delivery() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let (human, _) = ok(&["close", "R1DX502S605EFK24"], &url).await;
+    assert!(human.contains("Outcome: accepted"), "{human}");
+    assert!(!human.contains("Delivery:"), "{human}");
+    let request = last(&hub);
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.path, "/v1/tasks/R1DX502S605EFK24/control");
+    assert_eq!(request.body["operation"], "close");
+    assert!(request.body.get("message").is_none());
+    assert!(request.body.get("delivery").is_none());
+    let generated = request.body["requestId"].as_str().unwrap().to_owned();
+    assert!(generated.starts_with("cli_"), "{generated}");
+
+    let (json_out, _) = ok(
+        &[
+            "--json",
+            "close",
+            "R1DX502S605EFK24",
+            "--request-id",
+            "req_close",
+        ],
+        &url,
+    )
+    .await;
+    let reply: Value = serde_json::from_str(&json_out).unwrap();
+    assert_eq!(reply["requestId"], "req_close");
+    assert_eq!(reply["outcome"], "accepted");
+    assert_eq!(last(&hub).body["requestId"], "req_close");
+}
+
+#[tokio::test]
+async fn a_non_accepted_close_prints_the_reply_and_exits_one() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let (code, out, err) = ok_err(
+        &["close", "R1DX502S605EFK24", "--request-id", "req_reject"],
+        &url,
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(out.contains("Outcome: rejected"), "{out}");
+    assert!(
+        err.contains("close was not accepted: rejected (closing)"),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn malformed_close_arguments_are_usage_errors_and_send_nothing() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    for args in [
+        vec!["close"],
+        vec!["close", "R1DX502S605EFK24", "--request-id", "has space"],
+        vec!["close", "R1DX502S605EFK24", "--message", "not allowed"],
+    ] {
+        let (code, _, err) = ok_err(&args, &url).await;
+        assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
+    }
+    assert!(hub.all().is_empty(), "no request reaches the Hub");
+}

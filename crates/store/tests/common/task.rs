@@ -17,6 +17,13 @@ pub fn child(title: &str, parent: &TaskId) -> TaskDefinition {
     definition
 }
 
+/// A definition whose execution completion policy is `manual`.
+pub fn manual_definition(title: &str) -> TaskDefinition {
+    let mut definition = definition(title);
+    definition.execution.completion_policy = protocol::CompletionPolicy::Manual;
+    definition
+}
+
 pub fn claim(task_id: &TaskId) -> ClaimTaskRequest {
     ClaimTaskRequest {
         task_id: task_id.clone(),

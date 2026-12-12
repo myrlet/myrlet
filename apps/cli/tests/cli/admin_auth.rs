@@ -35,6 +35,68 @@ async fn login_reports_terminal_device_states_instead_of_cursor_expiry() {
     }
 }
 
+/// `--json login` keeps the approval instructions visible but off `stdout`, so the success
+/// path emits exactly one JSON object and a terminal failure emits none.
+#[tokio::test]
+async fn a_json_login_emits_one_stdout_object_and_progress_on_stderr() {
+    let hub = Hub::default();
+    let url = start(hub).await;
+    let home = short_worker_home("worker-bearer");
+
+    let (status, out, err) = run_with_home(&["--json", "login"], &url, None, home.path()).await;
+    assert_eq!(status, ExitCode::SUCCESS, "{err}");
+    // Exactly one JSON object on stdout, carrying the terminal-approved identity.
+    let receipt: Value = serde_json::from_str(out.trim()).expect("stdout is one JSON object");
+    assert_eq!(receipt["hubOrigin"], Value::String(url.clone()));
+    assert_eq!(receipt["credentialId"], "adm_login");
+    assert!(
+        !out.contains("Waiting for approval"),
+        "progress must not corrupt the JSON result: {out}"
+    );
+    // The operator still sees the approval instructions, plus the user code, on stderr.
+    assert!(err.contains("Waiting for approval"), "{err}");
+    assert!(err.contains("User code"), "{err}");
+    // Neither the device code nor the issued credential is ever rendered.
+    assert!(!out.contains("device-secret") && !err.contains("device-secret"));
+    assert!(!out.contains("new-admin-token") && !err.contains("new-admin-token"));
+
+    // Every terminal failure writes no stdout at all and keeps the structured error object
+    // as the final stderr line (the approval instructions precede it on the same stream).
+    for (reply, code) in [
+        (DeviceTokenReply::Expired, "DeviceAuthorizationExpired"),
+        (DeviceTokenReply::Consumed, "DeviceAuthorizationConsumed"),
+        (DeviceTokenReply::Denied, "DeviceAuthorizationDenied"),
+    ] {
+        let hub = Hub::default();
+        *hub.device_token_reply.lock().unwrap() = reply;
+        let url = start(hub).await;
+        let (status, out, err) = run_with_home(&["--json", "login"], &url, None, home.path()).await;
+        assert_eq!(status, ExitCode::from(1u8), "{code}: {err}");
+        assert!(
+            out.is_empty(),
+            "{code}: failure leaves no partial success on stdout: {out}"
+        );
+        // The progress lines are human text; the structured object is the last line.
+        assert!(
+            err.contains("Waiting for approval"),
+            "{code}: the operator still sees progress on stderr: {err}"
+        );
+        let last = err.lines().last().expect("{code}: an error line");
+        let error: Value = serde_json::from_str(last).expect("{code}: one structured error object");
+        assert_eq!(error["error"]["code"], "RuntimeError", "{code}: {err}");
+        assert!(err.contains(code), "{code}: {err}");
+        // The device code and any credential never appear on either stream.
+        assert!(
+            !out.contains("device-secret") && !err.contains("device-secret"),
+            "{code}: the device code stays in memory"
+        );
+        assert!(
+            !out.contains("new-admin-token") && !err.contains("new-admin-token"),
+            "{code}: no credential is rendered on failure"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_readable_root_credential_is_preferred_over_the_worker_file() {
     let hub = Hub::default();
@@ -164,6 +226,51 @@ async fn logout_clears_the_local_admin_credential_only() {
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     assert!(!home.path().join("credentials.json").exists());
     assert!(home.path().join("worker/credentials.json").exists());
+}
+
+/// `--json` is a stable output contract for the credential-lifecycle commands too: an
+/// approval, denial, revocation, or logout prints one JSON object, never prose.
+#[tokio::test]
+async fn credential_lifecycle_commands_honour_the_json_output_contract() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer");
+    save_admin(home.path(), &url, "{{SECRET_hxhw2ihd}}");
+
+    let (code, out, err) = run_with_home(
+        &["--json", "approve", "device:req_1"],
+        &url,
+        None,
+        home.path(),
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let approved: Value = serde_json::from_str(&out).expect("approve emits JSON");
+    assert_eq!(approved["requestId"], "req_1");
+    assert_eq!(approved["approval"], "approved");
+
+    let (code, out, err) =
+        run_with_home(&["--json", "deny", "device:req_1"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let denied: Value = serde_json::from_str(&out).expect("deny emits JSON");
+    assert_eq!(denied["approval"], "denied");
+
+    let (code, out, err) = run_with_home(
+        &["--json", "revoke", "credential:adm_1"],
+        &url,
+        None,
+        home.path(),
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let revoked: Value = serde_json::from_str(&out).expect("revoke emits JSON");
+    assert_eq!(revoked["credentialId"], "adm_1");
+    assert_eq!(revoked["revoked"], true);
+
+    let (code, out, err) = run_with_home(&["--json", "logout"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let logged_out: Value = serde_json::from_str(&out).expect("logout emits JSON");
+    assert_eq!(logged_out["removed"], true);
 }
 
 #[tokio::test]

@@ -54,7 +54,5 @@ pub fn line(value: &Value) -> Vec<u8> {
     bytes
 }
 
-/// A string field of a JSON object.
-pub fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
-    value.get(key).and_then(Value::as_str)
-}
+/// A string field of a JSON object, shared with the Activity parsers.
+pub(crate) use crate::activity::value_field as text;

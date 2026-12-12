@@ -50,20 +50,10 @@ pub struct ResultReportRequest {
     pub observed_at_ms: i64,
     #[serde(
         default,
-        deserialize_with = "present",
+        deserialize_with = "crate::api::present",
         skip_serializing_if = "Option::is_none"
     )]
     pub text: Option<Option<String>>,
-}
-
-/// A present field (even `null`) deserializes to `Some(..)`, so omitted and explicit `null`
-/// remain distinguishable.
-fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::<T>::deserialize(deserializer).map(Some)
 }
 
 impl ResultReportRequest {

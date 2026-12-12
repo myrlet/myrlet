@@ -12,12 +12,12 @@ use protocol::{
     ExecutorKind, HubEventEnvelope, RunEndOutcome, RunRecord, TaskId, WorkerId,
 };
 
+use crate::deliverable::EVENT_DELIVERABLE;
 use crate::error::StoreError;
 use crate::events::insert_event;
 use crate::task_row::load_task;
 
 pub const EVENT_ACTIVITY: &str = "task.activity";
-pub const EVENT_DELIVERABLE: &str = "task.deliverable";
 
 /// Convert one wire `u64` into the nonnegative `i64` SQLite stores, refusing values that
 /// have no exact representation instead of wrapping them to a negative row.

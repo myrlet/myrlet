@@ -51,6 +51,7 @@ pub(super) async fn update<W: Write>(
         title,
         prompt,
         routing,
+        completion_policy,
         file,
     } = command
     else {
@@ -79,20 +80,28 @@ pub(super) async fn update<W: Write>(
     }
     // A routing edit is partial on the command line but the Hub replaces the stored routing
     // wholesale, so merge it onto the Task's current routing first.
-    if !routing.is_empty() {
+    // A routing or completion-policy edit is partial on the command line but the Hub
+    // replaces the stored routing/execution wholesale, so merge onto the Task's current state.
+    if !routing.is_empty() || completion_policy.is_some() {
         let read = client.get_task(&task_id).await.map_err(runtime)?;
         let record = match read {
             TaskReadResponse::Full { task, .. } => task,
             TaskReadResponse::Related { .. } => {
                 return Err(CliError::Runtime(
-                    "the Task is not readable in full; a routing edit needs its current \
-                     routing"
+                    "the Task is not readable in full; this edit needs its current definition"
                         .to_string(),
                 ))
             }
         };
-        let current = update.routing.clone().unwrap_or(record.task.routing);
-        update.routing = Some(routing.apply_to(&current));
+        if !routing.is_empty() {
+            let current = update.routing.clone().unwrap_or(record.task.routing);
+            update.routing = Some(routing.apply_to(&current));
+        }
+        if let Some(policy) = completion_policy {
+            let mut execution = update.execution.clone().unwrap_or(record.task.execution);
+            execution.completion_policy = policy;
+            update.execution = Some(execution);
+        }
     }
     let key = idempotency_key.unwrap_or_else(new_key);
     let record = client
@@ -310,7 +319,7 @@ pub(super) async fn coordinate<W: Write>(
                 output::task_record(out, &record)
             })
         }
-        TasksCommand::Append { id, request } => {
+        TasksCommand::Append { id, request } | TasksCommand::Close { id, request } => {
             let task_id = TaskId::new(id);
             let reply = client
                 .control_task(&task_id, &request)

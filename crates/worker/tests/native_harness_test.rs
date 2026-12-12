@@ -58,11 +58,11 @@ fn fake_program(root: &Path) -> Option<PathBuf> {
     Some(program)
 }
 
-fn request(task_dir: &Path, prompt: &str) -> SubmitRequest {
+fn request(task_dir: &Path, prompt: &str, policy: protocol::CompletionPolicy) -> SubmitRequest {
     let task: TaskDefinition = serde_json::from_value(serde_json::json!({
         "title": "Native",
         "prompt": "unused",
-        "execution": {"preferredModel": "model-x"},
+        "execution": {"preferredModel": "model-x", "completionPolicy": policy},
     }))
     .unwrap();
     SubmitRequest {
@@ -80,6 +80,14 @@ async fn launch(
     kind: HarnessKind,
     prompt: &str,
 ) -> Option<(Fixture, Result<ExecutionRef, AdapterError>)> {
+    launch_with(kind, prompt, protocol::CompletionPolicy::Auto).await
+}
+
+async fn launch_with(
+    kind: HarnessKind,
+    prompt: &str,
+    policy: protocol::CompletionPolicy,
+) -> Option<(Fixture, Result<ExecutionRef, AdapterError>)> {
     let temp = tempfile::tempdir().unwrap();
     let Some(program) = fake_program(temp.path()) else {
         eprintln!("python3 is not on PATH; skipping the native protocol test");
@@ -89,7 +97,9 @@ async fn launch(
     protocol::ensure_private_dir(&task_dir).unwrap();
     let adapter = HarnessCliAdapter::new(kind, Some(program));
     let (on_exit, exited) = mpsc::channel(4);
-    let submitted = adapter.submit(request(&task_dir, prompt), on_exit).await;
+    let submitted = adapter
+        .submit(request(&task_dir, prompt, policy), on_exit)
+        .await;
     let fixture = Fixture {
         _temp: temp,
         task_dir,
@@ -104,7 +114,7 @@ fn append(id: &str, message: &str, delivery: AppendDelivery) -> TaskControlPaylo
         task_id: TaskId::new("N4B7A84A56W85H5E"),
         request_id: id.to_owned(),
         operation: ControlOperation::Append,
-        message: message.to_owned(),
+        message: Some(message.to_owned()),
         delivery: Some(delivery),
     }
 }
@@ -426,4 +436,141 @@ async fn pi_queries_its_state_first_so_the_run_records_the_session() {
         Some("fake-pi-session")
     );
     assert_eq!(parser.facts().model.as_deref(), Some("model-x"));
+}
+
+/// A manual execution settles, then a delayed Append starts a second turn in the same native
+/// Session; neither processing closes after the first settlement, and only Close does.
+async fn assert_idle_append_then_close(
+    kind: HarnessKind,
+    prompt_record: impl Fn(&Value) -> Option<String>,
+) {
+    let Some((mut fixture, submitted)) =
+        launch_with(kind, "first turn", protocol::CompletionPolicy::Manual).await
+    else {
+        return;
+    };
+    let execution_ref = submitted.expect("submit");
+    let adapter = &fixture.adapter;
+    // Wait until the driver has observed settlement, so the Append is an idle continuation
+    // rather than a follow-up queued into a still-active turn. The adapter's own observation
+    // is the authoritative fact, independent of how fast the terminal record is written.
+    wait_for("the execution to settle to idle", || {
+        fixture
+            .adapter
+            .execution_states(&|_| false)
+            .iter()
+            .any(|(_, state)| *state == protocol::ExecutionState::Idle)
+    })
+    .await;
+    let appended = adapter
+        .control(
+            &execution_ref,
+            &append("idle-1", "second turn", AppendDelivery::FollowUp),
+        )
+        .await;
+    assert_eq!(
+        appended.outcome,
+        ControlOutcome::Accepted,
+        "{kind:?}: {appended:?}"
+    );
+    // The acknowledgement precedes the native write; wait for the second prompt to land.
+    wait_for("the idle Append to reach the Harness", || {
+        stdin_records(&fixture.task_dir)
+            .iter()
+            .filter_map(&prompt_record)
+            .count()
+            >= 2
+    })
+    .await;
+    let records = stdin_records(&fixture.task_dir);
+    let prompts: Vec<String> = records.iter().filter_map(&prompt_record).collect();
+    assert_eq!(
+        prompts,
+        vec!["first turn".to_owned(), "second turn".to_owned()],
+        "{kind:?}: the startup prompt runs once, then the idle Append runs the next turn"
+    );
+    // A second idle Append runs a third turn on the same execution.
+    let again = adapter
+        .control(
+            &execution_ref,
+            &append("idle-2", "third turn", AppendDelivery::FollowUp),
+        )
+        .await;
+    assert_eq!(again.outcome, ControlOutcome::Accepted, "{kind:?}");
+    wait_for("the second idle Append to reach the Harness", || {
+        stdin_records(&fixture.task_dir)
+            .iter()
+            .filter_map(&prompt_record)
+            .count()
+            >= 3
+    })
+    .await;
+    let prompts: Vec<String> = stdin_records(&fixture.task_dir)
+        .iter()
+        .filter_map(&prompt_record)
+        .collect();
+    assert_eq!(
+        prompts,
+        vec![
+            "first turn".to_owned(),
+            "second turn".to_owned(),
+            "third turn".to_owned()
+        ],
+        "{kind:?}: each idle Append runs one new turn on the same Session"
+    );
+    // An explicit Close drains and ends the same execution.
+    let close = TaskControlPayload {
+        task_id: TaskId::new("N4B7A84A56W85H5E"),
+        request_id: "close-1".into(),
+        operation: ControlOperation::Close,
+        message: None,
+        delivery: None,
+    };
+    let closed = adapter.control(&execution_ref, &close).await;
+    assert_eq!(
+        closed.outcome,
+        ControlOutcome::Accepted,
+        "{kind:?}: {closed:?}"
+    );
+    assert_eq!(closed.delivery, None);
+    ended(&mut fixture).await;
+    // A settled-and-closed execution accepts no further Append.
+    let late = fixture
+        .adapter
+        .control(
+            &execution_ref,
+            &append("late", "x", AppendDelivery::FollowUp),
+        )
+        .await;
+    assert_eq!(late.outcome, ControlOutcome::Unavailable, "{kind:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pi_idle_append_runs_another_turn_then_close() {
+    assert_idle_append_then_close(HarnessKind::Pi, |record| {
+        (record["type"] == "prompt").then(|| record["message"].as_str().unwrap().to_owned())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_idle_append_runs_another_turn_then_close() {
+    assert_idle_append_then_close(HarnessKind::Claude, |record| {
+        (record["type"] == "user")
+            .then(|| record["message"]["content"].as_str().unwrap().to_owned())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_idle_append_runs_another_turn_then_close() {
+    assert_idle_append_then_close(HarnessKind::Codex, |record| {
+        (record["method"] == "turn/start").then(|| {
+            record["params"]["input"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+    })
+    .await;
 }

@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use protocol::{
-    ControlAnswer, ControlOutcome, ControlReason, ExecutionRef, TaskControlPayload, TaskId,
-    NATIVE_CONTROL_BOUND_MS,
+    CompletionPolicy, ControlAnswer, ControlOutcome, ControlReason, ExecutionRef, ExecutionState,
+    TaskControlPayload, TaskId, NATIVE_CONTROL_BOUND_MS,
 };
 use tokio::process::ChildStdin;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -37,6 +37,8 @@ pub struct NativeLaunch {
     pub start_offset: u64,
     pub startup_prompt: String,
     pub model: Option<String>,
+    /// The immutable Task completion policy; `manual` retains the execution between turns.
+    pub completion_policy: CompletionPolicy,
     pub task_dir: PathBuf,
     pub runner: ProcessRunner,
 }
@@ -81,6 +83,11 @@ struct Live {
     /// after the process group ended but before the driver deregisters, so the phase tells
     /// the registry there is no live execution instead of reporting an unknown delivery.
     phase: watch::Receiver<ExecutionPhase>,
+    /// The claiming Task and whether its policy makes it a manual execution.
+    task_id: TaskId,
+    manual: bool,
+    /// The driver's latest published execution observation; `None` once it ended.
+    state: watch::Receiver<Option<ExecutionState>>,
 }
 
 impl std::fmt::Debug for ControlMsg {
@@ -97,20 +104,46 @@ impl Registry {
     pub fn start(self: &Arc<Self>, launch: NativeLaunch) -> oneshot::Receiver<Opened> {
         let (opened_tx, opened) = oneshot::channel();
         let (commands_tx, commands) = mpsc::channel(8);
+        let (state_tx, state) = watch::channel(None);
         let execution_ref = launch.execution_ref.clone();
+        let task_id = launch.task_id.clone();
+        let manual = launch.completion_policy == CompletionPolicy::Manual;
         lock(&self.state).live.insert(
             execution_ref.clone(),
             Live {
                 commands: commands_tx,
                 phase: launch.phase.clone(),
+                task_id,
+                manual,
+                state,
             },
         );
         let registry = Arc::clone(self);
         tokio::spawn(async move {
-            driver::run(launch, commands, opened_tx).await;
+            driver::run(launch, commands, opened_tx, state_tx).await;
             registry.finished(&execution_ref);
         });
         opened
+    }
+
+    /// The latest execution observation of every live manual execution, for the heartbeat.
+    ///
+    /// A manual execution that ended, or whose control channel was lost, publishes `None`
+    /// and is omitted, so unknown is never reported as `idle`. Sampling acquires in-memory
+    /// locks only and never waits on native I/O.
+    pub fn execution_states(&self) -> Vec<(TaskId, ExecutionState)> {
+        let state = lock(&self.state);
+        state
+            .live
+            .values()
+            .filter(|live| live.manual)
+            .filter_map(|live| {
+                live.state
+                    .borrow()
+                    .as_ref()
+                    .map(|state| (live.task_id.clone(), *state))
+            })
+            .collect()
     }
 
     /// Relay one control request to its execution's driver.
@@ -193,7 +226,7 @@ mod tests {
             task_id: TaskId::new("task_1"),
             request_id: "request_1".into(),
             operation: protocol::ControlOperation::Append,
-            message: "follow up".into(),
+            message: Some("follow up".into()),
             delivery: None,
         };
         let control = || registry.control(&id, &request);
@@ -205,11 +238,15 @@ mod tests {
 
         let (commands, mut inbox) = mpsc::channel(1);
         let (phase, observed) = watch::channel(ExecutionPhase::Running);
+        let (_state_tx, state) = watch::channel(Some(ExecutionState::Idle));
         lock(&registry.state).live.insert(
             id.clone(),
             Live {
                 commands,
                 phase: observed,
+                task_id: TaskId::new("task_1"),
+                manual: true,
+                state,
             },
         );
         for terminal in [ExecutionPhase::Unresolved, ExecutionPhase::Ended] {

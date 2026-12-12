@@ -91,6 +91,58 @@ wire_tokens! {
     }
 }
 
+/// When a native Harness execution begins closing (`harness-integration.md#interactive-execution`).
+///
+/// `auto` (the default, including every definition that omits the field) closes on ordinary
+/// native settlement. `manual` retains a usable live execution after each settled turn for
+/// further Append input until an authorized graceful Close or an existing termination
+/// condition. The policy is execution-level definition input; it never becomes a Task status.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompletionPolicy {
+    /// Close when the last native turn settles and no accepted work remains.
+    #[default]
+    Auto,
+    /// Retain the live execution between turns for further input.
+    Manual,
+}
+
+wire_tokens! {
+    CompletionPolicy {
+        Auto => "auto",
+        Manual => "manual",
+    }
+}
+
+impl CompletionPolicy {
+    /// Whether this interactive Executor kind can honor the policy. Manual completion needs
+    /// a native bidirectional interface; the plain `process` executor is non-interactive.
+    pub fn supports_executor(self, kind: ExecutorKind) -> bool {
+        match self {
+            Self::Auto => true,
+            Self::Manual => matches!(
+                kind,
+                ExecutorKind::Claude | ExecutorKind::Codex | ExecutorKind::Pi
+            ),
+        }
+    }
+
+    /// The configured Executor kinds of `inventory` that can honor this policy, in order.
+    pub fn compatible_kinds(
+        self,
+        inventory: &WorkerInventory,
+    ) -> impl Iterator<Item = ExecutorKind> + '_ {
+        inventory
+            .executor_kinds()
+            .filter(move |kind| self.supports_executor(*kind))
+    }
+
+    /// Whether `self` is the omitted/default token, so the wire omits it.
+    fn is_auto(&self) -> bool {
+        *self == Self::Auto
+    }
+}
+
 /// Harness cancellation response relayed by a Worker; never a claim of physical termination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -123,15 +175,17 @@ pub struct TaskRouting {
 
 impl TaskRouting {
     /// Whether a Worker with this inventory satisfies the configured eligibility predicate:
-    /// it has configured Slot capacity (`slots > 0`) and reports every required capability.
-    /// This is not live free capacity; busy Slots are Worker-local, and no Slot is reserved.
-    /// Soft preferences never affect this.
-    pub fn is_supported_by(&self, inventory: &WorkerInventory) -> bool {
+    /// it has configured Slot capacity (`slots > 0`), reports every required capability, and
+    /// configures at least one Executor kind compatible with `policy`. This is not live free
+    /// capacity; busy Slots are Worker-local, and no Slot is reserved. Soft preferences never
+    /// affect this.
+    pub fn is_supported_by(&self, inventory: &WorkerInventory, policy: CompletionPolicy) -> bool {
         inventory.slots > 0
             && self
                 .required_capabilities
                 .iter()
                 .all(|required| inventory.capabilities.contains(required))
+            && policy.compatible_kinds(inventory).next().is_some()
     }
 }
 
@@ -143,6 +197,9 @@ pub struct TaskExecution {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preferred_model: Option<String>,
     pub timeout_seconds: Option<u64>,
+    /// When the Worker begins closing the live native execution. Omitted means `auto`.
+    #[serde(default, skip_serializing_if = "CompletionPolicy::is_auto")]
+    pub completion_policy: CompletionPolicy,
     #[serde(default)]
     pub parameters: serde_json::Map<String, serde_json::Value>,
 }
@@ -192,6 +249,15 @@ impl TaskDefinition {
     /// Validate an executable definition before the Hub authorizes execution.
     pub fn validate(&self) -> Result<(), TaskValidationError> {
         self.validate_common(true)
+    }
+
+    /// The configured eligibility predicate for this definition's routing and completion
+    /// policy: configured Slot capacity, every required capability, and a compatible
+    /// Executor kind. Shared by wakeup, claim admission, eligibility diagnostics and the
+    /// Admin `claimableTaskIds` projection so they can never disagree.
+    pub fn is_supported_by(&self, inventory: &WorkerInventory) -> bool {
+        self.routing
+            .is_supported_by(inventory, self.execution.completion_policy)
     }
 
     /// Validate a draft definition: every bound applies, but a blank prompt is allowed
@@ -656,9 +722,10 @@ mod tests {
         );
     }
 
-    /// Task routing is hard only for Slot availability and required capabilities.
+    /// Task routing is hard only for Slot availability, required capabilities, and a
+    /// completion-policy-compatible Executor kind.
     #[test]
-    fn routing_requires_a_free_slot_and_every_capability() {
+    fn routing_requires_a_free_slot_every_capability_and_a_compatible_executor() {
         let routing = TaskRouting {
             required_capabilities: vec!["shell".into(), "gpu".into()],
             ..Default::default()
@@ -668,11 +735,110 @@ mod tests {
             capabilities: vec!["shell".into()],
             executors: vec![ExecutorKind::Claude.into()],
         };
-        assert!(!routing.is_supported_by(&inventory));
+        assert!(!routing.is_supported_by(&inventory, CompletionPolicy::Auto));
         inventory.capabilities.push("gpu".into());
-        assert!(routing.is_supported_by(&inventory));
+        assert!(routing.is_supported_by(&inventory, CompletionPolicy::Auto));
         inventory.slots = 0;
-        assert!(!routing.is_supported_by(&inventory));
+        assert!(!routing.is_supported_by(&inventory, CompletionPolicy::Auto));
+    }
+
+    #[test]
+    fn completion_policy_defaults_to_auto_and_round_trips_its_tokens() {
+        assert_eq!(CompletionPolicy::default(), CompletionPolicy::Auto);
+        assert_eq!(CompletionPolicy::Auto.as_str(), "auto");
+        assert_eq!(CompletionPolicy::Manual.as_str(), "manual");
+        for policy in [CompletionPolicy::Auto, CompletionPolicy::Manual] {
+            assert_eq!(CompletionPolicy::parse(policy.as_str()), Some(policy));
+        }
+        assert_eq!(CompletionPolicy::parse("hold"), None);
+        let value = serde_json::to_value(CompletionPolicy::Manual).unwrap();
+        assert_eq!(value, serde_json::json!("manual"));
+        assert_eq!(
+            serde_json::from_value::<CompletionPolicy>(value).unwrap(),
+            CompletionPolicy::Manual
+        );
+    }
+
+    #[test]
+    fn a_definition_omitting_the_policy_is_auto_and_an_unknown_policy_is_rejected() {
+        let task = definition();
+        assert_eq!(
+            task.execution.completion_policy,
+            CompletionPolicy::Auto,
+            "an omitted policy defaults to auto"
+        );
+        let value = serde_json::to_value(&task).unwrap();
+        assert!(
+            value["execution"].get("completionPolicy").is_none(),
+            "the default is omitted from the wire"
+        );
+        let manual: TaskDefinition = serde_json::from_str(
+            r#"{"title":"t","prompt":"p","execution":{"completionPolicy":"manual"}}"#,
+        )
+        .unwrap();
+        assert_eq!(manual.execution.completion_policy, CompletionPolicy::Manual);
+        assert_eq!(
+            serde_json::to_value(&manual).unwrap()["execution"]["completionPolicy"],
+            serde_json::json!("manual")
+        );
+        assert!(serde_json::from_str::<TaskDefinition>(
+            r#"{"title":"t","prompt":"p","execution":{"completionPolicy":"sometimes"}}"#
+        )
+        .is_err());
+    }
+
+    /// Manual completion filters the configured Executor kinds before any preference, so a
+    /// `process`-containing Worker is eligible only through an interactive kind, and a
+    /// `process`-only Worker is ineligible; `auto` keeps existing behavior.
+    #[test]
+    fn manual_eligibility_requires_an_interactive_configured_executor() {
+        let process = WorkerInventory {
+            slots: 2,
+            capabilities: Vec::new(),
+            executors: vec![ExecutorKind::Process.into()],
+        };
+        let mixed = WorkerInventory {
+            slots: 2,
+            capabilities: Vec::new(),
+            executors: vec![ExecutorKind::Process.into(), ExecutorKind::Pi.into()],
+        };
+        let codex = WorkerInventory {
+            slots: 1,
+            capabilities: Vec::new(),
+            executors: vec![ExecutorKind::Codex.into()],
+        };
+        let definition = |policy| {
+            serde_json::from_value::<TaskDefinition>(serde_json::json!({
+                "title": "t",
+                "prompt": "p",
+                "execution": {"completionPolicy": policy},
+            }))
+            .unwrap()
+        };
+        let auto = definition("auto");
+        let manual = definition("manual");
+        assert!(
+            auto.is_supported_by(&process),
+            "auto keeps process eligibility"
+        );
+        assert!(
+            !manual.is_supported_by(&process),
+            "a process-only Worker is manual-ineligible"
+        );
+        assert!(
+            manual.is_supported_by(&mixed),
+            "the Pi kind makes it eligible"
+        );
+        assert!(manual.is_supported_by(&codex), "Codex alone is eligible");
+        assert_eq!(
+            manual
+                .execution
+                .completion_policy
+                .compatible_kinds(&mixed)
+                .collect::<Vec<_>>(),
+            vec![ExecutorKind::Pi],
+            "the incompatible process kind is filtered out"
+        );
     }
 
     #[test]

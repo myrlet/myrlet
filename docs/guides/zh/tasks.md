@@ -183,13 +183,25 @@ myrlet --json append '<task-id>' --message 'Stop editing integration tests and f
 
 没有 pause 或 resume：实时执行要么继续，要么被取消。当总体方向正确、只想添加约束或缩减范围时，使用 `append`。当长时间运行的任务走错方向或你需要时间重新思考时，立即 `cancel` 它以释放 Slot，用 `show` 和 `activity` 检查已捕获的发现，并用 `--source-task-id` 提交干净的后续任务。新的 Harness 支持的任务总是启动全新 Session；追加绝不恢复另一个任务的 Session。词汇和规则由 [Worker 协议 — 实时 Harness 控制](../../architecture/worker-protocol.md#live-harness-control)和 [Harness 集成 — 交互式执行](../../architecture/harness-integration.md#interactive-execution)定义。
 
+### 手动结束与优雅关闭
+
+```bash
+# 在 idle 的 manual 任务的同一原生 Session 中执行后续指令
+myrlet --json append '<task-id>' --message '处理 review 意见。'
+
+# 优雅处理已接受的工作后关闭实时执行
+myrlet --json close '<task-id>'
+```
+
+创建时设置 `execution.completionPolicy: "manual"` 的任务（支持 `claude`、`codex` 和 `pi`；省略时为 `auto`）在每轮执行结束后保留原 Harness 和 Slot。再次 `append` 会在同一个原生 Session 中作为下一轮运行，之后又回到 idle。有权限的 `myrlet close '<task-id>'` 会锁定优雅关闭：当前轮和已接受的后续消息执行完毕，新的 append 被拒绝，Worker 走正常的清理和 Finish 流程。Cancel 仍然立即生效；整个执行的 Timeout 包含 idle 和关闭等待时间，不因 Append 重置。不提供 Task 创建 UI。参见[结束策略契约](../../architecture/task-model.md#execution-completion-policy)。
+
 ## 读取 Progress、Result 和 Activity
 
 **目标：** 不靠猜测就能看到任务做了什么、产出了什么。
 
 Harness 可以在其任务目录中写入两个可选文件：
 
-- `progress.json` —— 一份完整的执行步骤计划，包含状态、预估和实际时间。
+- `progress.json` —— 一份完整的 Task 级执行步骤计划，包含状态、预估和实际时间。新增工作可以追加步骤，不按轮次切分。
 - `result.md` —— 最新的 Markdown 报告。
 
 Worker 会验证两者并将其同步到 Hub。Hub 为每个任务保留最新 Progress 和 Result，并按 `(taskId, seq)` 为每个 Activity 保留一行。Progress 绝不改变任务状态，Progress 和 Activity 都不是成功/失败判定。完整模型由 [Harness 集成 — Progress 与 Result 文件](../../architecture/harness-integration.md#progress-and-result-files)和 [Activity 捕获](../../architecture/harness-integration.md#activity-capture)定义。Harness 侧的报告机制由 [Worker Harness 执行（英文）— 报告 Progress](../worker-harness-execution.md#report-progress)介绍。

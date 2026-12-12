@@ -27,6 +27,16 @@ pub async fn start_with_deliverable_mode(mode: DeliverableMode) -> StubHub {
     .await
 }
 
+/// A stub Hub that confirms an Artifact at registration, before any chunk arrives, as a Hub
+/// already holding the verified bytes would.
+pub async fn start_confirming_artifacts_on_put() -> StubHub {
+    launch(Options {
+        confirm_artifacts_on_put: true,
+        ..Options::default()
+    })
+    .await
+}
+
 /// A stub Hub whose first welcome advertises a stale connection token, so the first Progress
 /// write is rejected and the Worker must reconnect and retry with the new one.
 pub async fn start_with_stale_first_connection() -> StubHub {
@@ -130,6 +140,31 @@ pub async fn start_with_held_codex_claim() -> StubHub {
         executor_kind: Some(ExecutorKind::Codex),
         ..Options::default()
     })
+    .await
+}
+
+/// A stub Hub that resolves claims as `manual` interactive executions.
+pub async fn start_with_manual_executor(kind: ExecutorKind) -> StubHub {
+    start_with_claim_fixture(
+        kind,
+        ClaimFixture {
+            completion_policy: Some(protocol::CompletionPolicy::Manual),
+            ..ClaimFixture::default()
+        },
+    )
+    .await
+}
+
+/// A stub Hub that resolves claims as `manual` executions under a whole-execution timeout.
+pub async fn start_with_manual_timeout(kind: ExecutorKind, seconds: u64) -> StubHub {
+    start_with_claim_fixture(
+        kind,
+        ClaimFixture {
+            completion_policy: Some(protocol::CompletionPolicy::Manual),
+            timeout_seconds: Some(seconds),
+            ..ClaimFixture::default()
+        },
+    )
     .await
 }
 

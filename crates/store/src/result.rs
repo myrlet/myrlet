@@ -11,11 +11,10 @@ use protocol::{
     HubEventEnvelope, ResultReceipt, ResultReportRequest, TaskId, WorkerId, WorkerResultView,
 };
 
+use crate::deliverable::EVENT_DELIVERABLE;
 use crate::error::StoreError;
 use crate::events::insert_event;
 use crate::task_row::{load_task, TaskRow};
-
-const EVENT_DELIVERABLE: &str = "task.deliverable";
 
 /// Reconcile the Hub copy with the Worker's current content.
 ///

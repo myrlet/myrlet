@@ -13,11 +13,6 @@ use crate::error::ClientError;
 use crate::ops::decode_direct;
 use crate::transport;
 
-/// Build the verifying transport once so a command that probed the Hub reuses it.
-pub fn transport_for(ca_file: Option<&std::path::Path>) -> Result<reqwest::Client, ClientError> {
-    transport::client(ca_file)
-}
-
 /// An unauthenticated Hub probe plus, after construction, an Admin-authenticated client.
 ///
 /// `new` refuses a base URL that is not an absolute `http(s)` origin because the bearer is

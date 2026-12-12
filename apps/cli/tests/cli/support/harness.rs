@@ -74,6 +74,8 @@ pub(crate) enum DeviceTokenReply {
     Expired,
     /// The request's credential was already redeemed.
     Consumed,
+    /// An existing Admin denied the request.
+    Denied,
 }
 
 #[derive(Clone, Default)]
@@ -263,6 +265,14 @@ pub(crate) fn router(hub: Hub) -> Router {
                             })),
                         )
                             .into_response(),
+                        DeviceTokenReply::Denied => (
+                            StatusCode::FORBIDDEN,
+                            Json(json!({
+                                "error": "DeviceAuthorizationDenied",
+                                "message": "the device authorization request was denied",
+                            })),
+                        )
+                            .into_response(),
                     }
                 }
             }),
@@ -384,9 +394,14 @@ pub(crate) fn router(hub: Hub) -> Router {
                  Json(body): Json<Value>| async move {
                     let request_id = body["requestId"].as_str().unwrap_or_default().to_owned();
                     let operation = body["operation"].as_str().unwrap_or_default().to_owned();
-                    // One message value exercises a non-accepted outcome.
-                    let (outcome, reason) = if body["message"] == "REJECT" {
+                    // One message value (or a close for a named request) exercises a
+                    // non-accepted outcome.
+                    let rejected = body["message"] == "REJECT"
+                        || (operation == "close" && request_id == "req_reject");
+                    let (outcome, reason) = if rejected {
                         ("rejected", Some("closing"))
+                    } else if operation == "close" {
+                        ("accepted", None)
                     } else {
                         ("accepted", Some("heldByWorker"))
                     };
