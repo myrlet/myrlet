@@ -10,7 +10,7 @@
 
 mod commands;
 
-use std::io::{Read, Seek, SeekFrom};
+use std::io::SeekFrom;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -150,8 +150,10 @@ impl RuntimeCore {
                 .min(MAX_ARTIFACT_CHUNK_BYTES);
             let path = staged.to_path_buf();
             let chunk = match read_chunk(path, offset, length).await {
-                // A short read means the staged file no longer holds the declared bytes, so
-                // the Artifact can never be published; drop it rather than retry forever.
+                // `Short` means the file ended at or before `offset`, so the staged copy is
+                // shorter than the size declared for the Artifact and can never be published;
+                // drop it rather than retry forever. A non-empty final partial chunk is
+                // `Data`, not `Short`, so a legitimate tail is never discarded.
                 Ok(ChunkRead::Short) => {
                     tracing::warn!(
                         task = %task_id,
@@ -472,6 +474,7 @@ async fn staged_state(path: &std::path::Path) -> std::io::Result<bool> {
 }
 
 /// What one bounded Artifact chunk read found.
+#[derive(Debug)]
 enum ChunkRead {
     /// The requested bytes; a legitimate partial read at the end of the file is `Data`.
     Data(Vec<u8>),
@@ -492,44 +495,72 @@ async fn read_chunk(
     length: usize,
 ) -> std::io::Result<ChunkRead> {
     tokio::task::spawn_blocking(move || {
-        // A non-`NotFound` metadata failure (permissions, an I/O error) is transient until
-        // proven otherwise: it is reported as an error so the intent is preserved.
-        match std::fs::symlink_metadata(&path) {
-            Ok(metadata) if !metadata.is_file() => return Ok(ChunkRead::Gone),
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(ChunkRead::Gone)
-            }
-            Err(error) => return Err(error),
-        }
-        let mut file = std::fs::File::open(path)?;
-        file.seek(SeekFrom::Start(offset))?;
-        let mut buffer = vec![0u8; length];
-        // Read until the request is satisfied or the file genuinely ends; a short `read` may
-        // be a legitimate partial read, never automatically a truncation.
-        let mut filled = 0usize;
-        while filled < length {
-            match file.read(&mut buffer[filled..]) {
-                Ok(0) => break,
-                Ok(read) => filled += read,
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(error),
-            }
-        }
-        if filled == 0 {
-            // No bytes at or after `offset`: the file is shorter than the declared size.
-            return Ok(ChunkRead::Short);
-        }
-        buffer.truncate(filled);
-        Ok(ChunkRead::Data(buffer))
+        read_chunk_at(|path| std::fs::File::open(path), &path, offset, length)
     })
     .await
     .map_err(std::io::Error::other)?
 }
 
+/// Probe, open, and fill one chunk. The open step is a parameter so a test can prove the
+/// file-disappears-after-the-probe case without racing the filesystem.
+fn read_chunk_at(
+    open: impl FnOnce(&std::path::Path) -> std::io::Result<std::fs::File>,
+    path: &std::path::Path,
+    offset: u64,
+    length: usize,
+) -> std::io::Result<ChunkRead> {
+    // A non-`NotFound` metadata failure (permissions, an I/O error) is transient until
+    // proven otherwise: it is reported as an error so the intent is preserved.
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if !metadata.is_file() => return Ok(ChunkRead::Gone),
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(ChunkRead::Gone),
+        Err(error) => return Err(error),
+    }
+    // The probe confirmed a regular file, but it can disappear before the open. A `NotFound`
+    // here is the same confirmed-missing condition as the probe, so it is `Gone`
+    // (unrecoverable); any other open error stays transient.
+    let mut file = match open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(ChunkRead::Gone),
+        Err(error) => return Err(error),
+    };
+    fill_chunk(&mut file, offset, length)
+}
+
+/// Fill one chunk from `file`, resuming across partial reads and retrying an `EINTR`.
+///
+/// A short read is normal, not necessarily truncation, so the loop continues; only `Ok(0)`
+/// ends the file early. A non-empty final partial chunk is returned as `Data`; `Short` is
+/// reserved for "no bytes left at `offset`".
+fn fill_chunk<R: std::io::Read + std::io::Seek>(
+    file: &mut R,
+    offset: u64,
+    length: usize,
+) -> std::io::Result<ChunkRead> {
+    file.seek(SeekFrom::Start(offset))?;
+    let mut buffer = vec![0u8; length];
+    let mut filled = 0usize;
+    while filled < length {
+        match file.read(&mut buffer[filled..]) {
+            Ok(0) => break,
+            Ok(read) => filled += read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    if filled == 0 {
+        // No bytes at or after `offset`: the file is shorter than the declared size.
+        return Ok(ChunkRead::Short);
+    }
+    buffer.truncate(filled);
+    Ok(ChunkRead::Data(buffer))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::staged_state;
+    use super::{fill_chunk, read_chunk_at, staged_state, ChunkRead};
+    use std::io::{self, Read, Seek, SeekFrom};
 
     /// The staged-copy probe separates a confirmed absence from a transient metadata
     /// failure: only the former may discard the intent, so a permissions or I/O error must
@@ -575,5 +606,168 @@ mod tests {
             std::fs::set_permissions(&unreadable_parent, std::fs::Permissions::from_mode(0o700))
                 .unwrap();
         }
+    }
+
+    /// One scripted `read` outcome.
+    #[derive(Clone, Copy)]
+    enum Step {
+        /// Return this many bytes (bounded by the data left).
+        Bytes(usize),
+        /// Return `ErrorKind::Interrupted`.
+        Interrupted,
+        /// Return a transient `ErrorKind::Other`.
+        Transient,
+    }
+
+    /// A `Read`+`Seek` source that yields a scripted sequence of outcomes, so the chunk
+    /// filler's partial-read, `EINTR`, and transient-error handling is deterministic.
+    struct ScriptedFile {
+        steps: Vec<Step>,
+        data: Vec<u8>,
+        position: usize,
+        step_index: usize,
+    }
+
+    impl ScriptedFile {
+        fn new(data: &[u8], steps: Vec<Step>) -> Self {
+            Self {
+                steps,
+                data: data.to_vec(),
+                position: 0,
+                step_index: 0,
+            }
+        }
+    }
+
+    impl Seek for ScriptedFile {
+        fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+            let target = match position {
+                SeekFrom::Start(offset) => offset,
+                _ => return Err(io::Error::other("unsupported seek")),
+            };
+            self.position = target as usize;
+            Ok(target)
+        }
+    }
+
+    impl Read for ScriptedFile {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let step = self
+                .steps
+                .get(self.step_index)
+                .copied()
+                .unwrap_or(Step::Bytes(0));
+            self.step_index += 1;
+            match step {
+                Step::Interrupted => Err(io::Error::from(io::ErrorKind::Interrupted)),
+                Step::Transient => Err(io::Error::other("EIO")),
+                Step::Bytes(count) => {
+                    let remaining = self.data.len().saturating_sub(self.position);
+                    let count = count.min(remaining).min(buffer.len());
+                    buffer[..count]
+                        .copy_from_slice(&self.data[self.position..self.position + count]);
+                    self.position += count;
+                    Ok(count)
+                }
+            }
+        }
+    }
+
+    /// A transient read failure surfaces as `Err`, so the caller keeps the intent; the same
+    /// intent then succeeds on a later attempt.
+    #[test]
+    fn a_transient_read_failure_is_recoverable_and_a_later_attempt_succeeds() {
+        let mut failing = ScriptedFile::new(b"abcdef", vec![Step::Transient]);
+        assert!(
+            fill_chunk(&mut failing, 0, 6).is_err(),
+            "a non-interrupted read error is transient, never `Short`"
+        );
+
+        let mut recovered = ScriptedFile::new(b"abcdef", vec![Step::Bytes(6)]);
+        match fill_chunk(&mut recovered, 0, 6).unwrap() {
+            ChunkRead::Data(bytes) => assert_eq!(bytes, b"abcdef"),
+            _ => panic!("the retried read yields the complete chunk"),
+        }
+    }
+
+    /// Multiple partial reads are stitched into one complete chunk, and an `EINTR` is
+    /// retried rather than treated as a short read.
+    #[test]
+    fn multiple_partial_reads_and_an_interrupt_produce_the_complete_chunk() {
+        let steps = vec![
+            Step::Bytes(2),
+            Step::Interrupted,
+            Step::Bytes(2),
+            Step::Bytes(2),
+        ];
+        let mut file = ScriptedFile::new(b"abcdef", steps);
+        match fill_chunk(&mut file, 0, 6).unwrap() {
+            ChunkRead::Data(bytes) => assert_eq!(
+                bytes, b"abcdef",
+                "two-byte partials plus a retried EINTR fill all six bytes"
+            ),
+            _ => panic!("partial reads are not truncation"),
+        }
+    }
+
+    /// A non-empty final partial chunk (the file legitimately ends early) is returned as
+    /// `Data`, not `Short`.
+    #[test]
+    fn a_final_partial_chunk_is_data_not_a_short_read() {
+        let mut file = ScriptedFile::new(b"abcd", vec![Step::Bytes(2), Step::Bytes(2)]);
+        match fill_chunk(&mut file, 0, 8).unwrap() {
+            ChunkRead::Data(bytes) => assert_eq!(bytes, b"abcd"),
+            _ => panic!("a short but non-empty read is data"),
+        }
+    }
+
+    /// Reading exactly at end-of-file yields `Short` (the file is shorter than declared).
+    #[test]
+    fn a_read_at_or_past_end_of_file_is_short() {
+        let mut file = ScriptedFile::new(b"abcd", vec![Step::Bytes(0)]);
+        assert!(matches!(
+            fill_chunk(&mut file, 4, 8).unwrap(),
+            ChunkRead::Short
+        ));
+    }
+
+    /// A file that exists at the metadata probe but is gone by `open` is `Gone`, the same
+    /// confirmed-missing condition as the probe — not a transient error.
+    #[test]
+    fn a_file_disappearing_between_inspection_and_open_is_gone() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("staged.bin");
+        std::fs::write(&path, b"abcdef").unwrap();
+        let read = read_chunk_at(
+            |_path| Err(io::Error::from(io::ErrorKind::NotFound)),
+            &path,
+            0,
+            6,
+        )
+        .unwrap();
+        assert!(
+            matches!(read, ChunkRead::Gone),
+            "a `NotFound` from open is unrecoverable, not transient"
+        );
+
+        // Control: the same file with a real open returns its bytes.
+        let read = read_chunk_at(|path| std::fs::File::open(path), &path, 0, 6).unwrap();
+        assert!(matches!(read, ChunkRead::Data(bytes) if bytes == b"abcdef"));
+    }
+
+    /// An open error that is not `NotFound` stays transient: the intent must be preserved.
+    #[test]
+    fn a_non_not_found_open_error_is_transient() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("staged.bin");
+        std::fs::write(&path, b"abcdef").unwrap();
+        let error = read_chunk_at(
+            |_path| Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+            &path,
+            0,
+            6,
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
     }
 }
