@@ -203,6 +203,10 @@ export function InspectorSlot({
             taskLabels={taskLabels}
             workerOnline={workerOnline}
             workers={workers}
+            onInspectWorkers={() => {
+              if (expanded) inspector.collapse();
+              onOpenWorkers();
+            }}
             onOpenWorker={onOpenWorker}
             onOpenReport={onOpenReport}
             returnTask={returnTask}

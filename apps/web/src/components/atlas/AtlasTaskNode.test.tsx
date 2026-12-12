@@ -95,10 +95,9 @@ describe("Atlas Task card information allocation", () => {
     expect(container.querySelector('.task-card-status-anchor[data-status="held"]')).toBeNull();
     expect(statusName(container)).toBe("Draft");
     expect(textOf(container, ".task-card-signal")).toBe(
-      "Draft · not released for execution",
+      "Not released for execution",
     );
-    // The footer states capture, not a pending Worker claim.
-    expect(textOf(container, ".task-card-worker-name")).toBe("Not released");
+    expect(container.querySelector(".task-card-worker")).toBeNull();
     expect(container.querySelector(".atlas-node")?.getAttribute("aria-label")).toContain(
       "Draft, not released for execution",
     );
@@ -323,7 +322,7 @@ describe("Atlas Task card information allocation", () => {
     expect(view4.container.querySelector('.task-card-step[data-state="next"]')).toBeNull();
   });
 
-  it("keeps a preferred Worker labelled as a preference, never as an assignment", () => {
+  it("does not guess worker preferences before routing is known", () => {
     const task = makeSnapshot("task-pref", {
       title: "Preferred only",
       status: "queued",
@@ -343,8 +342,8 @@ describe("Atlas Task card information allocation", () => {
         onSelect={NOOP}
       />,
     );
-    expect(textOf(container, ".task-card-worker-name")).toBe("Unclaimed");
-    expect(container.querySelector(".task-card-worker")?.getAttribute("data-kind")).toBe("unclaimed");
+    expect(container.querySelector(".task-card-worker")).toBeNull();
+    expect(textOf(container, ".task-card-signal")).toBe("Checking worker availability…");
   });
 
   it("keeps short Task identity available through the accessible name", () => {

@@ -72,7 +72,7 @@ export function TaskCardStatus({ status, className = "", children }: {
 }) {
   const label = TASK_STATUS_META[status].label;
   return <span className={`task-card-status ${className}`} data-status={status} aria-label={label} title={label}>
-    {children ?? <TaskStatusIcon status={status} size={14} />}
+    {children ?? <TaskStatusIcon status={status} size={12} />}
   </span>;
 }
 

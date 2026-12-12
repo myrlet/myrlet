@@ -68,8 +68,8 @@ function RelationGroup({
     return null;
   }
   return (
-    <div className="detail-relation-group">
-      <h4 className="detail-relation-title">{title}</h4>
+    <div className="detail-relation-group" data-compact={title === "Upstream" || title === "Downstream"}>
+      <h4 className="detail-relation-title">{title} ({rows.length})</h4>
       <ul className="dep-list">
         {rows.map((row) => (
           <li key={row.id}>
@@ -155,28 +155,12 @@ export function Relations({
     };
   };
 
-  /* A held Task names its blockers here, once each, with their reported
-     status. The status banner only says a prerequisite blocks the Task, so the
-     IDs never repeat; other upstream rows stay visible. */
-  const heldBlockers: readonly RelationRow[] =
-    task.status === "held"
-      ? uniqueRows(
-          task.blockedBy.map((dep) => ({
-            ...resolve(dep.taskId),
-            status: dep.status,
-          })),
-          task.id,
-        )
-      : [];
   const groups: readonly { title: string; rows: readonly RelationRow[] }[] = [
     { title: "Parent", rows: parentId === null ? [] : [resolve(parentId)] },
-    { title: "Blocked by", rows: heldBlockers },
     {
-      title: "Upstream dependencies",
+      title: "Upstream",
       rows: uniqueRows(
-        task.task.dependencies
-          .filter((id) => task.status !== "held" || !blockedStatusById.has(id))
-          .map(resolve),
+        [...task.task.dependencies, ...blockedStatusById.keys()].map(resolve),
         task.id,
       ),
     },
@@ -200,13 +184,7 @@ export function Relations({
     !bounded &&
     groups.every((group) => group.rows.length === 0)
   ) {
-    return (
-      <DetailSection title="Relations" className="detail-relations">
-        <p className="detail-relations-standalone">
-          Standalone task · no upstream or downstream dependencies
-        </p>
-      </DetailSection>
-    );
+    return null;
   }
 
   return (

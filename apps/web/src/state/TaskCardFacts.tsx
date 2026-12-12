@@ -4,12 +4,13 @@ import type { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, TaskRecord, WorkerRecord } from "../api/types";
 
 /** Only fields omitted from the board snapshot that are needed on a card. */
-export type TaskCardFacts = Pick<TaskRecord, "updatedAtMs" | "progress"> & Pick<TaskRecord["task"], "routing">;
-const Facts = createContext<{ workers: readonly WorkerRecord[]; workerById: ReadonlyMap<string, WorkerRecord>; factsById: ReadonlyMap<string, TaskCardFacts> }>({ workers: [], workerById: new Map(), factsById: new Map() });
+export type TaskCardFacts = Pick<TaskRecord, "updatedAtMs" | "progress"> & Pick<TaskRecord["task"], "routing"> & { startedAtMs: number | null };
+// Absent means pending. A null entry is a failed read, retried on the next snapshot.
+const Facts = createContext<{ workers: readonly WorkerRecord[]; workerById: ReadonlyMap<string, WorkerRecord>; factsById: ReadonlyMap<string, TaskCardFacts | null> }>({ workers: [], workerById: new Map(), factsById: new Map() });
 export const useTaskCardFacts = () => useContext(Facts);
 
 function factsFor(record: TaskRecord): TaskCardFacts {
-  return { updatedAtMs: record.updatedAtMs, routing: record.task.routing, progress: record.progress };
+  return { updatedAtMs: record.updatedAtMs, routing: record.task.routing, progress: record.progress, startedAtMs: record.run?.startedAtMs ?? null };
 }
 
 export function TaskCardFactsProvider({ tasks, selected, client, workers, children }: {
@@ -19,8 +20,8 @@ export function TaskCardFactsProvider({ tasks, selected, client, workers, childr
   readonly client: HubClient | null;
   readonly children: ReactNode;
 }) {
-  const cache = useRef(new Map<string, TaskCardFacts>());
-  const [loaded, setLoaded] = useState<ReadonlyMap<string, TaskCardFacts>>(cache.current);
+  const cache = useRef(new Map<string, TaskCardFacts | null>());
+  const [loaded, setLoaded] = useState<ReadonlyMap<string, TaskCardFacts | null>>(cache.current);
   useEffect(() => {
     cache.current = new Map();
     setLoaded(cache.current);
@@ -43,12 +44,18 @@ export function TaskCardFactsProvider({ tasks, selected, client, workers, childr
         const task = queue[next++];
         try {
           const response = await client.getTask(task.id, controller.signal);
-          if (!controller.signal.aborted && "task" in response && response.task.id === task.id) {
+          if (controller.signal.aborted) return;
+          if ("task" in response && response.task.id === task.id) {
             cache.current.set(task.id, factsFor(response.task));
             setLoaded(new Map(cache.current));
+            continue;
           }
         } catch {
           // Snapshot facts remain usable. The next snapshot retries a missing read.
+        }
+        if (!controller.signal.aborted && !cache.current.has(task.id)) {
+          cache.current.set(task.id, null);
+          setLoaded(new Map(cache.current));
         }
       }
     };

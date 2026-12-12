@@ -115,6 +115,7 @@ export interface TaskDetailPanelProps {
   readonly workerOnline?: ReadonlyMap<string, boolean>;
   readonly workers?: readonly WorkerRecord[];
   /** Opens the Workers surface focused on a Worker. */
+  readonly onInspectWorkers?: () => void;
   readonly onOpenWorker?: (workerId: string) => void;
   readonly onExploreRelations?: (taskId: string) => void;
   readonly onLocateInList?: (taskId: string) => void;
@@ -374,6 +375,7 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
           tree={tree}
           onOpenReport={openReport}
           onCopyText={onCopyText}
+          onInspectWorkers={props.onInspectWorkers}
           onOpenWorker={setWorkerQuickId}
           onExploreRelations={onExploreRelations}
           onSelectTask={onSelectTask}

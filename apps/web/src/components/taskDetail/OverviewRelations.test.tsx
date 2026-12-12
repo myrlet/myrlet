@@ -20,12 +20,12 @@ describe("Relations completeness", () => {
     expect(screen.getByRole("status").textContent).toContain("bounded relation set");
   });
 
-  it("renders a quiet standalone hint for a complete read with no relations", () => {
+  it("hides the section for a complete read with no relations", () => {
     const task = makeTaskRecord("task-1");
     render(
       <Relations task={task} tree={makeTree("task-1", [task])} />,
     );
-    expect(screen.getByText(/Standalone task/i)).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Relations" })).toBeNull();
     expect(screen.queryByRole("status")).toBeNull();
   });
 
@@ -49,7 +49,7 @@ describe("Relations completeness", () => {
     );
 
     expect(screen.queryByText(/Standalone task/i)).toBeNull();
-    expect(screen.getByText("Downstream")).toBeTruthy();
+    expect(screen.getByText("Downstream (1)")).toBeTruthy();
     expect(screen.getByText("Build after publish")).toBeTruthy();
     expect(screen.queryAllByText("Upstream dependencies")).toHaveLength(0);
   });

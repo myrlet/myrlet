@@ -2,7 +2,7 @@
  * One Task card content block shared by the Topology canvas and the Worker
  * Slot swimlanes.
  *
- * It renders only what the shared presentation model selected: the 22px state
+ * It renders only what the shared presentation model selected: the 20px state
  * anchor with its compact status label, the assigned Worker or the
  * preference/Unclaimed fact, the two-line title, one single-line signal, a
  * segmented progress bar only when the Harness reported a plan, and the
@@ -14,7 +14,7 @@
  * change.
  */
 
-import { TriangleAlert } from "lucide-react";
+import { ArrowRight, TriangleAlert } from "lucide-react";
 import { memo } from "react";
 
 import { TaskCardStatus } from "./StatusBadge";
@@ -80,9 +80,7 @@ export function taskCardAriaParts(
     parts.push(presentation.worker.title);
   } else if (presentation.worker.kind === "preferred") {
     parts.push(`Preferred Worker ${presentation.worker.label}, not assigned`);
-  } else if (presentation.status === "draft") {
-    parts.push("Not released for execution");
-  } else {
+  } else if (!presentation.routingPending) {
     parts.push("Unclaimed");
   }
   if (extras.slotLabel) {
@@ -162,7 +160,7 @@ function workerText(presentation: TaskPresentation): string {
   const worker = presentation.worker;
   if (worker.kind === "assigned") return worker.label;
   if (worker.kind === "preferred") return `Pref ${worker.label}`;
-  return presentation.status === "draft" ? "Not released" : "Unclaimed";
+  return "Unclaimed";
 }
 
 function workerDotState(presentation: TaskPresentation): "online" | "offline" | "unknown" {
@@ -205,7 +203,7 @@ function TaskCardContentView({
             {slot}
           </span>
         ) : null}
-        {!inWorkerLane && <span
+        {!inWorkerLane && !presentation.routingPending && <span
           className="task-card-worker"
           data-kind={worker.kind}
           data-online={worker.online === null ? undefined : worker.online ? "true" : "false"}
@@ -257,6 +255,7 @@ function TaskCardContentView({
           <span className="task-card-time tabular" title={`Updated ${relativeTime}`}>
             {relativeTime}
           </span>
+          <ArrowRight size={12} className="slot-card-arrow" aria-hidden="true" />
         </span>
       </div>
     </div>

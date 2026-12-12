@@ -215,6 +215,7 @@ function allEligibleSlotsFull(workers: readonly WorkerRecord[]): boolean {
 /* --------------------------------------------------------------------- */
 
 export type TaskSignalTone =
+  | "checking"
   | "missing-capability"
   | "blocked"
   | "slot"
@@ -226,6 +227,7 @@ export type TaskSignalTone =
   | "cancel";
 
 export const SIGNAL_PRIORITY: Readonly<Record<TaskSignalTone, number>> = {
+  checking: 3,
   "missing-capability": 0,
   blocked: 1,
   slot: 2,
@@ -283,7 +285,7 @@ function simpleSignal(
   };
 }
 
-function progressSummaryOf(task: TaskTreeSource): ProgressSummary | null {
+export function progressSummaryOf(task: TaskTreeSource): ProgressSummary | null {
   if ("progressSummary" in task) return task.progressSummary;
   if (!task.progress) return null;
   const totalSteps = task.progress.length;
@@ -295,22 +297,30 @@ function routingOf(task: TaskTreeSource) {
   return "task" in task ? task.task.routing : null;
 }
 
+/** Requirements must coexist on one eligible Worker, even if their union covers all names. */
+export function matchCapabilities(workers: readonly WorkerRecord[], required: readonly string[]) {
+  const online = workers.filter(isWorkerOnline);
+  const eligible = online.filter(worker => workerMeetsCapabilities(worker, required));
+  const missing = required.filter(cap => !online.some(worker => workerMeetsCapabilities(worker, [cap])));
+  return { eligible, missing };
+}
+
 function buildSignal(
   task: TaskTreeSource,
   workers: readonly WorkerRecord[],
   required: readonly string[],
 ): TaskSignal {
-  const onlineWorkers = workers.filter(isWorkerOnline);
-  const eligible = required.length ? onlineWorkers.filter(worker => workerMeetsCapabilities(worker, required)) : onlineWorkers;
-  if ((task.status === "queued" || task.status === "held") && required.length && workers.length && eligible.length === 0) {
-    const missing = required.filter(cap => !onlineWorkers.some(worker => workerMeetsCapabilities(worker, [cap])));
-    const text = missing.length ? `Missing capability · ${missing.join(", ")}` : "No Worker matches all required capabilities";
+  const match = task.status === "queued" || task.status === "held" ? matchCapabilities(workers, required) : null;
+  if (match && required.length && workers.length && !match.eligible.length) {
+    const { missing } = match;
+    const rest = missing.length > 1 ? ` +${missing.length - 1}` : "";
+    const text = missing.length ? `Missing capability · ${missing[0]}${rest}` : "No Worker matches all required capabilities";
     return simpleSignal(text, `No online approved Worker reports all required capabilities: ${required.join(", ")}`, "missing-capability");
   }
 
   switch (task.status) {
     case "draft":
-      return simpleSignal("Draft · not released for execution", "Draft, not released for execution", "draft");
+      return simpleSignal("Not released for execution", "Draft, not released for execution", "draft");
 
     case "held": {
       const blocked = task.blockedBy;
@@ -325,7 +335,7 @@ function buildSignal(
     }
 
     case "queued": {
-      if (eligible.length > 0 && allEligibleSlotsFull(eligible)) {
+      if (match && allEligibleSlotsFull(match.eligible)) {
         return simpleSignal("Waiting for a free Slot", "Waiting for a free Slot", "slot");
       }
       return simpleSignal("Waiting for a Worker to claim", "Waiting for a Worker to claim", "worker");
@@ -333,7 +343,7 @@ function buildSignal(
 
     case "dispatched": {
       const summary = progressSummaryOf(task);
-      if (summary === null) {
+      if (summary === null || summary.totalSteps === 0) {
         return simpleSignal(
           "Claimed · no progress reported",
           "Claimed, no progress reported",
@@ -535,7 +545,7 @@ export function progressPresentation(
 /* --------------------------------------------------------------------- */
 
 export interface TaskPresentationContext {
-  readonly factsById?: ReadonlyMap<string, { readonly updatedAtMs: number; readonly routing: TaskRoutingHints; readonly progress: readonly ProgressStep[] | null }>;
+  readonly factsById?: ReadonlyMap<string, { readonly updatedAtMs: number; readonly routing: TaskRoutingHints; readonly progress: readonly ProgressStep[] | null } | null>;
   readonly workers?: readonly WorkerRecord[];
   /** Presence may be fresher than the loaded Worker record. */
   readonly onlineByWorkerId?: ReadonlyMap<string, boolean>;
@@ -549,6 +559,7 @@ export interface TaskPresentation {
   readonly status: TaskStatus;
   readonly statusLabel: string;
   readonly signal: TaskSignal;
+  readonly routingPending: boolean;
   readonly worker: TaskWorkerPresentation;
   readonly progress: TaskProgressPresentation;
   readonly executorKind: ExecutorKind | null;
@@ -569,9 +580,15 @@ export function selectTaskPresentation(
     new Map(workers.map((worker) => [worker.workerId, worker] as const));
   const extra = context.factsById?.get(task.id);
   const facts = extra && extra.updatedAtMs >= task.updatedAtMs ? extra : null;
-  const routing = routingOf(task) ?? facts?.routing;
+  // Routing belongs to the immutable definition. Keep it during a progress refresh.
+  const routing = routingOf(task) ?? extra?.routing;
   const preferredWorkerId = routing?.preferredWorkerId ?? null;
-  const signal = buildSignal(task, workers, routing?.requiredCapabilities ?? []);
+  const routingPending = !routing && extra !== null && context.factsById !== undefined &&
+    (task.status === "queued" || task.status === "held" || task.status === "draft");
+  const pendingText = extra === null ? "Routing unavailable" : "Checking worker availability…";
+  const signal = task.status === "queued" && !routing && context.factsById !== undefined
+    ? simpleSignal(pendingText, pendingText, "checking")
+    : buildSignal(task, workers, routing?.requiredCapabilities ?? []);
   const worker = workerPresentation(
     task,
     workerById,
@@ -587,6 +604,7 @@ export function selectTaskPresentation(
     status: task.status,
     statusLabel: TASK_STATUS_META[task.status].label,
     signal,
+    routingPending,
     worker,
     progress,
     executorKind: task.executorKind ?? routing?.preferredExecutorKind ?? null,

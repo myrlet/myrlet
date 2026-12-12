@@ -10,7 +10,7 @@ import type { SnapshotTaskSummary, TaskStatus } from "../api/types";
 
 export const NODE_WIDTH = 264;
 /** Shared height for active and staging cards. */
-export const NODE_HEIGHT = 152;
+export const NODE_HEIGHT = 164;
 /** Finished compact outcome chip height (inside DAG islands). */
 export const NODE_HEIGHT_COMPACT = 74;
 /** Cancelled slim muted tombstone height (inside DAG islands). */

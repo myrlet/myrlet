@@ -1,0 +1,57 @@
+.task-detail-overview-panel > .task-diagnostic {
+  --diagnostic-ink: var(--status-dispatched-fg);
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--diagnostic-ink) 23%, transparent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--diagnostic-ink) 6%, var(--bg-surface));
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+.task-diagnostic[data-tone="warning"] {
+  --diagnostic-ink: var(--status-queued-fg);
+  background: var(--status-queued-bg);
+  border-color: var(--status-queued-border);
+}
+.task-diagnostic h3, .capability-diff, .capability-diff-chip, .blocker-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.task-diagnostic h3 { margin: 0; color: var(--diagnostic-ink); font-size: 12px; font-weight: 600; }
+.task-diagnostic p { margin: 4px 0 0; color: var(--text-secondary); }
+.capability-diff { flex-wrap: wrap; margin-top: 10px; }
+.capability-diff-chip {
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--bg-well);
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.capability-diff-chip svg, .blocker-link > svg { flex: none; }
+.capability-diff-chip[data-missing="true"] {
+  color: var(--status-cancelled-fg);
+  border-color: var(--status-cancelled-border);
+  background: var(--status-cancelled-bg);
+}
+.capability-diff .task-section-link { margin-left: auto; }
+.blocker-link {
+  width: 100%;
+  margin-top: 10px;
+  padding: 8px 10px;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--bg-surface) 65%, transparent);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  text-align: left;
+  transition: background-color 100ms var(--ease-out), border-color 100ms var(--ease-out);
+}
+.blocker-link:hover { border-color: var(--border-strong); background: var(--bg-surface); }
+.blocker-main { display: grid; flex: 1; gap: 4px; min-width: 0; justify-items: start; }
+.blocker-main .truncate { max-width: 100%; font-size: 12px; font-weight: 500; }
+.blocker-progress, .blocker-id { color: var(--text-muted); font-size: var(--text-xs); }
+.blocker-id { overflow: hidden; text-overflow: ellipsis; max-width: 34%; }

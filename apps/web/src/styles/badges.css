@@ -198,11 +198,11 @@
   flex: none;
   display: inline-grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   border-radius: var(--radius-md);
 }
-.task-card-status > :is(img, svg, .worker-harness-mark) { width: 14px; height: 14px; }
+.task-card-status > :is(img, svg, .worker-harness-mark) { width: 12px; height: 12px; }
 .task-card-status[data-status="draft"] { color: var(--status-draft-fg); background: var(--status-draft-bg); }
 .task-card-status[data-status="held"] { color: var(--status-held-fg); background: var(--status-held-bg); }
 .task-card-status[data-status="queued"] { color: var(--status-queued-fg); background: var(--status-queued-bg); }

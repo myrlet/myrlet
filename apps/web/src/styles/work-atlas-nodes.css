@@ -18,11 +18,11 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 9px var(--space-3) 8px;
+  padding: 14px;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-xl);
 
-  background: var(--bg-surface);
+  background: var(--task-surface);
   /* A card is a content surface, not an overlay: no drop shadow. */
   box-shadow: none;
   overflow: hidden;
@@ -30,7 +30,7 @@
   cursor: grab;
   transform: translate3d(0, 0, 0);
   transition:
-    border-color 180ms var(--atlas-ease),
+    border-color 100ms var(--atlas-ease),
     box-shadow 180ms var(--atlas-ease),
     opacity 180ms var(--atlas-ease),
     background-color 180ms var(--atlas-ease);
@@ -84,6 +84,16 @@
   background: color-mix(in srgb, var(--bg-well) 72%, var(--bg-surface));
 }
 
+/* Shared opaque shells keep graph edges below both normal and dimmed cards. */
+.atlas-node, .slot-task-card {
+  --task-selection-shadow: 0 0 0 2px color-mix(in srgb, var(--selection-ring) 75%, transparent),
+    0 0 0 4px rgb(99 102 241 / 12%);
+}
+.atlas-node[data-status="held"], .slot-task-card[data-status="held"] { border-style: dashed; }
+.slot-card-arrow { display: none; }
+.slot-task-card .slot-card-arrow { display: block; opacity: 0; transition: opacity 100ms var(--ease-out); }
+.slot-task-card:is(:hover, :focus-visible) .slot-card-arrow { opacity: 1; }
+
 /* ---- Interaction states ---- */
 .atlas-node:hover,
 .atlas-node[data-hovered="true"] {
@@ -91,8 +101,8 @@
 }
 
 .atlas-node[data-selected="true"] {
-  border-color: var(--selection-ring);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--selection-ring) 45%, transparent);
+  border-color: transparent;
+  box-shadow: var(--task-selection-shadow);
   z-index: 5;
 }
 
@@ -118,7 +128,7 @@
 }
 
 
-.atlas-node[data-dimmed="true"] > .task-card-content { opacity: 0.55; }
+.atlas-node[data-dimmed="true"] > .task-card-content { opacity: 0.86; }
 .atlas-node[data-dimmed="true"] {
   border-color: var(--border-subtle);
   box-shadow: none;
@@ -126,7 +136,7 @@
 
 .atlas-node[data-dimmed="true"]:hover > .task-card-content,
 .atlas-node[data-dimmed="true"][data-hovered="true"] > .task-card-content {
-  opacity: 0.75;
+  opacity: 1;
 }
 
 /* ---- Archived: a quiet dashed data flag, never a fourth visible token ---- */
@@ -143,18 +153,17 @@
 .atlas-node-arrow {
   position: absolute;
   right: 10px;
-  bottom: 8px;
+  bottom: 14px;
   pointer-events: none;
   display: inline-grid;
   place-items: center;
   color: var(--text-muted);
   opacity: 0;
-  transition: opacity 180ms var(--atlas-ease);
+  transition: opacity 100ms var(--atlas-ease);
 }
 
 .atlas-node:hover .atlas-node-arrow,
 .atlas-node[data-hovered="true"] .atlas-node-arrow,
-.atlas-node[data-selected="true"] .atlas-node-arrow,
 .atlas-node:focus-visible .atlas-node-arrow {
   opacity: 1;
 }
@@ -177,13 +186,13 @@
 .task-card-content {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
 }
 
-/* ---- Header: 22px state anchor, compact label, Worker/preference fact ---- */
+/* ---- Header: 20px state anchor, compact label, Worker/preference fact ---- */
 .task-card-head {
   flex: none;
   display: flex;
@@ -198,13 +207,13 @@
   position: relative;
   display: inline-grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
-  min-width: 22px;
-  min-height: 22px;
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  min-height: 20px;
 
   border-radius: var(--radius-md);
-  background: var(--bg-well);
+  background: color-mix(in srgb, currentColor 10%, var(--task-surface));
 }
 
 .task-card-status-anchor[data-status="draft"] { color: var(--status-draft-fg); }
@@ -284,9 +293,9 @@
 .task-card-title {
   flex: none;
   min-width: 0;
-  margin-top: 2px;
+  margin-top: 10px;
   font-size: 14px;
-  font-weight: 550;
+  font-weight: 600;
   line-height: 1.35;
   color: var(--text-primary);
   display: -webkit-box;
@@ -317,21 +326,33 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 6px;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 2px 5px;
+  border: 1px solid var(--status-queued-border);
   border-radius: var(--radius-md);
   color: var(--status-queued-fg);
   background: var(--status-queued-bg);
 }
 .task-card-signal svg { flex: none; }
 .task-card-signal > span { overflow: hidden; text-overflow: ellipsis; }
-.task-card-signal[data-tone="blocked"] { color: var(--status-held-fg); }
+.task-card-signal[data-tone="blocked"] {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 3px 6px;
+  border-radius: var(--radius-md);
+  background: var(--bg-well);
+  color: var(--status-held-fg);
+  font-family: var(--font-mono);
+}
 .task-card-signal[data-tone="slot"] { color: var(--status-queued-fg); }
 .task-card-signal[data-tone="worker"] { color: var(--text-muted); }
 .task-card-signal[data-tone="draft"] { color: var(--status-draft-fg); }
 .task-card-signal[data-tone="missing-progress"] { color: var(--text-muted); }
 .task-card-signal[data-tone="cancel"] { color: var(--text-muted); }
 
-.task-card-progress-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.task-card-progress-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin-top: 10px; }
+.atlas-node[data-compact-card="true"] .task-card-progress-group { margin-top: 0; }
 
 /* Footer stays on the baseline when cards in a row stretch. */
 .task-card-footer {
@@ -340,7 +361,7 @@
   flex-direction: column;
   gap: 5px;
   margin-top: auto;
-  padding-top: 5px;
+  padding-top: 12px;
   min-width: 0;
 }
 
@@ -350,7 +371,7 @@
   gap: 7px;
   min-width: 0;
   color: var(--text-muted);
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
   line-height: 1.2;
   white-space: nowrap;
 }
@@ -371,8 +392,8 @@
 .task-card-harness .worker-harness-mark,
 .task-card-harness img,
 .task-card-harness svg {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
 }
 
 
@@ -387,7 +408,7 @@
   display: flex;
   gap: 3px;
   width: 100%;
-  height: 5px;
+  height: 6px;
 }
 
 .task-card-steps[data-empty="true"] {
@@ -411,7 +432,6 @@
 /* The active frontier is the next reported step, never a percentage. */
 .task-card-step[data-state="next"] {
   background: color-mix(in srgb, var(--atlas-running-blue) 45%, var(--bg-well));
-  animation: atlas-node-next-pulse 1.6s var(--ease-out) infinite;
 }
 
 .task-card-step[data-static="true"] {
@@ -420,14 +440,14 @@
 }
 
 .task-card-step[data-changed="true"] {
-  animation: atlas-node-step-change 620ms var(--ease-out) 1;
+  animation: atlas-node-step-change 240ms var(--ease-out) 1;
 }
 
 .task-card-progress-track {
   position: relative;
   display: block;
   width: 100%;
-  height: 5px;
+  height: 6px;
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--atlas-running-blue) 16%, var(--bg-well));
   overflow: hidden;
@@ -436,34 +456,14 @@
 .task-card-progress-shimmer {
   position: absolute;
   inset: 0;
-  width: 42%;
-  border-radius: var(--radius-sm);
-  background: linear-gradient(90deg, transparent 0%, var(--atlas-running-blue) 50%, transparent 100%);
-  animation: atlas-progress-shimmer 1.8s linear infinite;
-}
-
-.task-card-progress-track[data-static="true"] .task-card-progress-shimmer {
-  width: 100%;
   background: var(--text-muted);
-  opacity: 0.4;
-  animation: none;
-}
-
-@keyframes atlas-progress-shimmer {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(340%); }
+  opacity: 0.35;
 }
 
 @keyframes atlas-node-step-change {
   0% { filter: brightness(1); }
   35% { filter: brightness(1.35); }
   100% { filter: brightness(1); }
-}
-
-@keyframes atlas-node-next-pulse {
-  0%,
-  100% { opacity: 0.48; }
-  50% { opacity: 1; }
 }
 
 /* ---- Topology wrapper: content fills the fixed-height card ---- */
@@ -544,8 +544,6 @@
 
 /* ---- Reduced motion ---- */
 @media (prefers-reduced-motion: reduce) {
-  .task-card-progress-shimmer,
-  .task-card-step[data-state="next"],
   .task-card-step[data-changed="true"] {
     animation: none !important;
   }
@@ -555,7 +553,10 @@
   }
 }
 
+.atlas-node .task-card-progress-group, .atlas-node .task-card-footer {
+  transition: opacity 100ms var(--ease-out);
+}
 .atlas-stage[data-low-zoom="true"] .task-card-progress-group,
-.atlas-stage[data-low-zoom="true"] .task-card-footer,
-.atlas-stage[data-low-zoom="true"] .task-card-worker { display: none; }
+.atlas-stage[data-low-zoom="true"] .task-card-footer { opacity: 0; visibility: hidden; transition: opacity 100ms var(--ease-out), visibility 0s 100ms; }
 .atlas-stage[data-low-zoom="true"] .task-card-title { font-size: 17px; line-height: 1.25; }
+.atlas-stage[data-low-zoom="true"] .atlas-node[data-compact-card="true"] .task-card-footer { display: none; }

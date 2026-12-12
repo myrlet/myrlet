@@ -24,6 +24,7 @@ import {
   selectTaskPresentation,
 } from "../../model/taskPresentation";
 import type { ActivityHint } from "../../state/useTaskActivity";
+import { BlockerDiagnostic, CapabilityDiagnostic } from "./TaskDiagnostics";
 import { DetailSection } from "./DetailSection";
 import { PlanSection } from "./ExecutionPlan";
 import { InlineExecutionDetails } from "./InlineExecutionDetails";
@@ -54,6 +55,7 @@ export interface UnifiedTaskPanelProps {
   readonly relationError?: string | null;
   readonly workerOnline?: ReadonlyMap<string, boolean>;
   readonly workerRecords?: readonly WorkerRecord[];
+  readonly onInspectWorkers?: () => void;
   readonly onOpenWorker?: (workerId: string) => void;
   readonly onExploreRelations?: (taskId: string) => void;
   readonly refreshing?: boolean;
@@ -115,10 +117,10 @@ function StatusContextNote({
         : null;
 
   const isArchived = task.archivedAtMs != null && Number.isFinite(task.archivedAtMs);
-  /* Held blockers are named once, in Relations. The banner states the process
-     fact, so a blocker ID never appears in two sections. */
   const hasBanner =
-    task.status === "draft" || task.status === "queued" || task.status === "held" || task.status === "cancelled";
+    task.status === "draft" || task.status === "cancelled" ||
+    (task.status === "queued" && signal.tone !== "missing-capability") ||
+    (task.status === "held" && task.blockedBy.length === 0 && signal.tone !== "missing-capability");
 
   if (
     note === null &&
@@ -181,6 +183,7 @@ function RoutingFacts({
   const preferredRole = task.task.routing.preferredRole ?? null;
   const preferredExecutor = task.task.routing.preferredExecutorKind ?? null;
   const preferredModel = task.task.execution.preferredModel ?? null;
+  const timeout = task.task.execution.timeoutSeconds;
 
   /* A queued capability mismatch is the reason the Task is waiting, so its
      Routing starts open; every other state starts collapsed. A manual choice
@@ -200,13 +203,13 @@ function RoutingFacts({
     preferredWorkerId !== null ||
     preferredRole !== null ||
     preferredExecutor !== null ||
-    preferredModel !== null;
+    preferredModel !== null || timeout != null;
 
-  const preview = claimant && claimedWorker
-    ? workerLabel(claimedWorker)
-    : hasPreferences
-      ? "Requirements & preferences"
-      : "No routing preferences";
+  const preview = [
+    claimant ? (claimedWorker ? workerLabel(claimedWorker) : claimant) : null,
+    preferredWorkerId ? `Pref ${preferredWorker ? workerLabel(preferredWorker) : preferredWorkerId}` : null,
+    preferredExecutor ? EXECUTOR_KIND_LABELS[preferredExecutor] : null,
+  ].filter(Boolean).join(" · ") || (hasPreferences ? "Requirements & preferences" : "No routing preferences");
 
   return (
     <DetailSection
@@ -266,6 +269,9 @@ function RoutingFacts({
               <dd className="mono">{preferredModel}</dd>
             </div>
           ) : null}
+          {timeout != null && <div className="task-routing-row">
+            <dt>Timeout</dt><dd className="mono">{timeout}s</dd>
+          </div>}
         </dl>
       ) : (
         <p className="detail-empty overview-routing-empty">
@@ -294,6 +300,7 @@ export function UnifiedTaskPanel({
   refreshing = false,
   workerOnline,
   workerRecords = [],
+  onInspectWorkers,
   onOpenWorker,
   detailsTriggerRef,
   onExploreRelations,
@@ -373,6 +380,7 @@ export function UnifiedTaskPanel({
   };
 
 
+  const mismatch = selectTaskPresentation(task, { workers: workerRecords }).signal.tone === "missing-capability";
   const overview = (
     <div
       id={overviewOnly ? undefined : overviewPanelId}
@@ -380,6 +388,12 @@ export function UnifiedTaskPanel({
       aria-labelledby={overviewOnly ? undefined : overviewTabId}
       className="task-detail-tabpanel task-detail-overview-panel"
     >
+      {mismatch && <CapabilityDiagnostic required={task.task.routing.requiredCapabilities ?? []}
+        workers={workerRecords} onInspect={onInspectWorkers} />}
+      {task.status === "held" && task.blockedBy.length > 0 && (
+        <BlockerDiagnostic task={task} tree={tree} snapshots={snapshotTasks} labels={taskLabels}
+          onSelect={onSelectTask} connected={hubConnected} />
+      )}
       <StatusContextNote
         task={task}
         online={online}

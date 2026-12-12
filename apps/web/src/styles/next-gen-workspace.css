@@ -661,11 +661,11 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 116px;
-  padding: 9px 12px 8px;
+  min-height: 124px;
+  padding: 14px;
   border-radius: var(--radius-xl);
   border: 1px solid var(--border-default);
-  background: var(--bg-surface);
+  background: var(--task-surface);
   color: var(--text-primary);
   text-align: left;
   cursor: pointer;
@@ -686,8 +686,8 @@
 
 /* Selection is a persistent 2px ring, distinct from the transient hover. */
 .slot-task-card[data-selected="true"] {
-  border-color: var(--selection-ring);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--selection-ring) 72%, transparent);
+  border-color: transparent;
+  box-shadow: var(--task-selection-shadow);
   cursor: default;
 }
 
@@ -695,9 +695,9 @@
   border-color: var(--accent);
 }
 
-.slot-task-card[data-dimmed="true"] {
+.slot-task-card[data-dimmed="true"]:not(:hover):not(:focus-visible) > .task-card-content {
   /* Unrelated to the selection: opaque, neutral, quieter but still readable. */
-  opacity: 0.55;
+  opacity: 0.86;
 }
 
 .slot-task-head {
@@ -708,8 +708,8 @@
   min-width: 0;
 }
 
-/* One 22px status glyph box with a 14px mark, shared with the Canvas cards. */
 .slot-task-chip {
+  margin-left: auto;
   flex: none;
   display: inline-flex;
   align-items: center;

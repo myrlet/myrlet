@@ -76,7 +76,8 @@ export function useWorkspaceNavigation({
   const [flyToTaskId, setFlyToTaskId] = useState<string | null>(null);
   const [returnView, setReturnView] = useState<AtlasView | null>(null);
   const [historyTaskId, setHistoryTaskId] = useState<string | null>(null);
-  const [taskReturn, setTaskReturn] = useState<TaskReturnSnapshot | null>(null);
+  const [returns, setReturns] = useState<readonly TaskReturnSnapshot[]>([]);
+  const taskReturn = returns[returns.length - 1] ?? null;
 
   /**
    * Selecting a Task reveals its detail in the Inspector and never moves the
@@ -129,7 +130,7 @@ export function useWorkspaceNavigation({
   const selectTaskFromList = useCallback(
     (taskId: string, fromHistory = false) => {
       setHistoryTaskId(fromHistory ? taskId : null);
-      setTaskReturn(null);
+      setReturns([]);
       revealTask(taskId);
     },
     [revealTask],
@@ -139,7 +140,7 @@ export function useWorkspaceNavigation({
     (taskId: string) => {
       if (selectedTaskId !== null && taskId !== selectedTaskId) {
         const camera = captureCamera();
-        setTaskReturn(original => original ?? {
+        setReturns(stack => [...stack, {
           camera,
           taskId: selectedTaskId,
           space: currentSpace,
@@ -147,7 +148,7 @@ export function useWorkspaceNavigation({
           statuses,
           focusWorkerId,
           mode,
-        });
+        }]);
       }
       /* A related Task that is already visible keeps the current narrowing; the
          return snapshot above still restores it unchanged. */
@@ -175,7 +176,7 @@ export function useWorkspaceNavigation({
   const returnToSourceTask = useCallback(() => {
     if (taskReturn === null) return;
     const source = taskReturn;
-    setTaskReturn(null);
+    setReturns(stack => stack.slice(0, -1));
     setSpace(source.space ?? ALL_TASKS);
     setPerspective(source.perspective);
     setStatuses(new Set(source.statuses));
@@ -237,7 +238,7 @@ export function useWorkspaceNavigation({
 
   /** Clearing the selection retracts the Inspector, restoring full-bleed canvas. */
   const clearSelection = useCallback(() => {
-    setTaskReturn(null);
+    setReturns([]);
     setHistoryTaskId(null);
     setReturnView(null);
     inspector.close();
@@ -248,7 +249,7 @@ export function useWorkspaceNavigation({
     (workerId: string) => {
       if (selectedTaskId !== null) {
         const camera = captureCamera();
-        setTaskReturn(original => original ?? {
+        setReturns(stack => [...stack, {
           camera,
           taskId: selectedTaskId,
           space: currentSpace,
@@ -256,7 +257,7 @@ export function useWorkspaceNavigation({
           statuses,
           focusWorkerId,
           mode,
-        });
+        }]);
       }
       focusWorkerTasks(workerId);
     },

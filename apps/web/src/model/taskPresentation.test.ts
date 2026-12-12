@@ -21,6 +21,20 @@ const workers = [
 ];
 
 describe("Task presentation signal priority", () => {
+  it("keeps unknown routing neutral and preserves immutable hints during refresh", () => {
+    const task = makeSnapshot("loading", { status: "queued", updatedAtMs: 10 });
+    const pending = selectTaskPresentation(task, { workers, factsById: new Map() });
+    expect(pending.routingPending).toBe(true);
+    expect(pending.signal.tone).toBe("checking");
+    expect(selectTaskPresentation(task, { workers, factsById: new Map([[task.id, null]]) }).signal.text).toBe("Routing unavailable");
+    const routing = { preferredWorkerId: "w_gpu", requiredCapabilities: ["gpu", "ios", "android"] };
+    const refreshed = selectTaskPresentation(task, { workers, factsById: new Map([[task.id, { updatedAtMs: 9, routing, progress: null }]]) });
+    expect(refreshed.routingPending).toBe(false);
+    expect(refreshed.worker.kind).toBe("preferred");
+    expect(refreshed.signal.text).toBe("Missing capability · ios +1");
+    expect(refreshed.signal.ariaText).toContain("android");
+  });
+
   it("uses the same routing evidence for a staging card and its detail", () => {
     const routing = { preferredWorkerId: "w_gpu", requiredCapabilities: ["fpga"] };
     const record = makeTaskRecord("held", { status: "held", task: { routing } });

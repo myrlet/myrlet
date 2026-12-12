@@ -142,3 +142,13 @@
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
+
+.detail-relation-group[data-compact="true"] .dep-list {
+  flex-flow: row wrap;
+}
+.detail-relation-group[data-compact="true"] li { min-width: 0; max-width: 100%; }
+.detail-relation-group[data-compact="true"] .dep-card {
+  padding: 4px 6px;
+  border-radius: var(--radius-md);
+}
+.detail-relation-group[data-compact="true"] .dep-card-id { display: none; }

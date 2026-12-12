@@ -102,6 +102,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
     "data-worker-offline": workerOfflineDispatched ? "true" : undefined,
     "data-archived": presentation.archived ? "true" : undefined,
     "data-selected": selected,
+    "aria-pressed": selected,
     "data-hovered": hovered,
     "data-dragging": dragging,
     "data-density": density,

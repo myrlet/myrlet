@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { HubClient } from "../../api/client";
 import type { ArtifactMetadata, TaskRecord, WorkerRecord } from "../../api/types";
-import { makeTaskRecord, makeTree } from "../../test/fixtures";
+import { makeTaskRecord, makeTree, makeWorker, makeSnapshot } from "../../test/fixtures";
 import { ResultAndArtifacts } from "./ResultAndArtifacts";
 import { UnifiedTaskPanel } from "./UnifiedTaskPanel";
 
@@ -68,20 +68,16 @@ describe("UnifiedTaskPanel", () => {
         { taskId: "dep-held-002", status: "held" },
       ],
     }));
-    const banner = view.container.querySelector('.status-banner[data-banner="held"]');
-    expect(banner?.textContent).toContain("Held");
-    expect(banner?.textContent).toContain("Waiting on prerequisite Tasks");
+    const diagnosis = screen.getByRole("region", { name: "Blocked by 2 upstream tasks" });
     const relations = screen.getByRole("region", { name: "Relations" });
-    expect(within(relations).getByText("Blocked by")).toBeTruthy();
-    const blocker = within(relations).getByRole("button", {
-      name: /blocked by Task dep-draft-001 \(Draft\)/,
-    });
+    expect(within(relations).getByText("Upstream (2)")).toBeTruthy();
+    const blocker = within(diagnosis).getAllByRole("button")[0];
     expect(blocker.getAttribute("title")).toBe("dep-draft-001");
     fireEvent.click(blocker);
     expect(view.onSelectTask).toHaveBeenCalledWith("dep-draft-001");
   });
 
-  it("states held blockers once, not again as standalone upstream rows", () => {
+  it("deduplicates blockers in the compact upstream list", () => {
     const held = makeTaskRecord("held-once", {
       status: "held",
       blockedBy: [{ taskId: "dep-draft-001", status: "draft" }],
@@ -92,10 +88,9 @@ describe("UnifiedTaskPanel", () => {
       tree: makeTree("held-once", [held, blocker]),
     });
     const relations = screen.getByRole("region", { name: "Relations" });
-    // Relations names the blocker; the banner states the fact without the ID.
-    expect(within(relations).getByText("Blocked by")).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: /Task dep-draft-001/ })).toHaveLength(1);
-    expect(screen.queryByText("Upstream dependencies")).toBeNull();
+    expect(within(relations).getByText("Upstream (1)")).toBeTruthy();
+    expect(within(relations).getAllByRole("button")).toHaveLength(1);
+    expect(screen.getByRole("region", { name: "Blocked by 1 upstream task" })).toBeTruthy();
     expect(screen.queryByText(/Standalone task/)).toBeNull();
   });
 
@@ -124,7 +119,46 @@ describe("UnifiedTaskPanel", () => {
         metrics: { latest: null, freshness: "neverReported" },
       }],
     });
-    expect(screen.getByText(/^Missing capability · /)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Missing capability" })).toBeTruthy();
+  });
+
+  it("shows the capability difference, opens Routing and links to the Worker inventory", () => {
+    const onInspectWorkers = vi.fn();
+    const base = makeTaskRecord("routing");
+    const { container } = renderPanel(makeTaskRecord("routing", {
+      status: "queued",
+      task: {
+        ...base.task,
+        routing: { requiredCapabilities: ["cpu", "gpu"], preferredWorkerId: "worker", preferredExecutorKind: "claude" },
+        execution: { ...base.task.execution, timeoutSeconds: 75 },
+      },
+    }), {
+      onInspectWorkers,
+      workerRecords: [makeWorker("worker", { name: "local", inventory: { slots: 1, capabilities: ["cpu"], executors: [] } })],
+    });
+    expect(container.querySelector('[data-missing="false"]')?.textContent).toContain("cpu");
+    expect(container.querySelector('[data-missing="true"]')?.textContent).toContain("gpu");
+    expect(container.querySelector(".overview-routing")?.hasAttribute("open")).toBe(true);
+    expect(screen.getByText("75s")).toBeTruthy();
+    expect(screen.getByText("Pref local · Claude")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Inspect workers" }));
+    expect(onInspectWorkers).toHaveBeenCalledOnce();
+  });
+
+  it("includes the reported progress and both relation directions for a held Task", () => {
+    const { onSelectTask } = renderPanel(makeTaskRecord("held", {
+      status: "held", blockedBy: [{ taskId: "up", status: "dispatched" }],
+      task: { dependencies: ["up"] },
+    }), { snapshotTasks: [
+      makeSnapshot("up", { title: "Compile", status: "dispatched", progressSummary: { totalSteps: 4, resolvedSteps: 1, percentage: 25 } }),
+      makeSnapshot("down", { title: "Publish", dependencies: ["held"] }),
+    ] });
+    const card = screen.getByRole("region", { name: "Blocked by 1 upstream task" });
+    expect(within(card).getByText(/1\/4 steps/)).toBeTruthy();
+    fireEvent.click(within(card).getByRole("button"));
+    expect(onSelectTask).toHaveBeenCalledWith("up");
+    expect(screen.getByText("Upstream (1)")).toBeTruthy();
+    expect(screen.getByText("Downstream (1)")).toBeTruthy();
   });
 
   it("never offers lifecycle commands in the Web UI", () => {
@@ -256,6 +290,7 @@ describe("UnifiedTaskPanel", () => {
       archivedAtMs: Date.UTC(2026, 11, 1),
       task: {
         ...makeTaskRecord("template").task,
+        dependencies: ["dep-1"],
         externalReferences: ["https://github.com/acme/demo/issues/2"],
       },
     }), {
@@ -399,7 +434,7 @@ describe("UnifiedTaskPanel", () => {
         links: [],
       },
       progress: [{ index: 1, title: "Step", status: "done", estimateMin: 1 }],
-      task: { ...makeTaskRecord("template").task, prompt: "Do the work" },
+      task: { ...makeTaskRecord("template").task, prompt: "Do the work", dependencies: ["dep-1"] },
     });
     renderPanel(task);
     for (const name of ["Hub result", "Harness summary", "Artifacts", "Execution plan", "Task instructions", "Relations", "Routing"]) {

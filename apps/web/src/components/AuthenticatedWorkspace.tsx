@@ -374,7 +374,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const occupiedSlotCount = onlineWorkers.reduce((sum, worker) => sum + worker.activeTasks, 0);
 
   return (
-    <TaskCardFactsProvider workers={workers} tasks={scopedTasks} selected={hub.selectedTask} client={hub.connection === "connected" ? hub.clientRef.current : null}>
+    <TaskCardFactsProvider workers={workers} tasks={scopedTasks} selected={hub.selectedTask} client={hub.clientRef.current}>
     <ActivityUiCacheProvider>
       <div
         className="workspace-root"

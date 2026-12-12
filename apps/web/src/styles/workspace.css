@@ -120,8 +120,10 @@
   white-space: normal;
 }
 
-.workspace-root[data-hub-offline="true"] .task-card-progress-shimmer,
-.workspace-root[data-hub-offline="true"] .task-card-step[data-state="next"],
+.workspace-root:has(.inspector-slot-workbench) .workspace-view-layer * {
+  animation-play-state: paused;
+}
+
 .workspace-root[data-hub-offline="true"] .atlas-group-segment[data-status="dispatched"],
 .workspace-root[data-hub-offline="true"] .atlas-edge[data-live="true"],
 .workspace-root[data-hub-offline="true"] .overview-plan-running,
@@ -612,6 +614,7 @@
   .workspace-nav-slash { display: none; }
   .workspace-bar-action, .workspace-bar .mode-switch-btn { gap: 3px; padding: 0 5px; }
   .workspace-chrome .workspace-health { position: absolute; top: calc(100% + 4px); right: 8px; }
+  .workspace-root[data-hub-offline="true"] .worker-slots-rail-head { padding-right: 110px; }
 }
 
 /* The Board draws a toolbar under the filter bar; the List does not, so the

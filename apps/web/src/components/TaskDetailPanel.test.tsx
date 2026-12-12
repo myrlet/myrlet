@@ -195,9 +195,9 @@ describe("TaskDetailPanel unified task view", () => {
       blockedBy: [{ taskId: "dep-draft-001", status: "draft" }],
     }));
     const relations = screen.getByRole("region", { name: "Relations" });
-    expect(within(relations).getByText("Blocked by")).toBeTruthy();
+    expect(within(relations).getByText("Upstream (1)")).toBeTruthy();
     const blocker = within(relations).getByRole("button", {
-      name: /blocked by Task dep-draft-001 \(Draft\)/,
+      name: /upstream Task dep-draft-001 \(Draft\)/,
     });
     expect(blocker.getAttribute("title")).toBe("dep-draft-001");
   });
