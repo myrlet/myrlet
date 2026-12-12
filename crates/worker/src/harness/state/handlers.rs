@@ -58,8 +58,7 @@ impl Machine {
             Purpose::IdleAppend { call } => {
                 // The prompt never reached the Harness, so no turn started. Preserve the
                 // uncertain delivery, roll the turn bookkeeping back, and end the execution.
-                self.turn_active = false;
-                self.turn_ready = false;
+                self.release_owned_turn(op);
                 self.reply(
                     call,
                     ControlOutcome::Uncertain,
@@ -83,11 +82,19 @@ impl Machine {
         };
         match purpose {
             Purpose::Prompt => match result {
-                Ok(reply) if !reply.handled => {}
-                Ok(_) => self.on_settled(),
+                Ok(reply) if !reply.handled => self.corroborate_turn(op),
+                Ok(_) => {
+                    // `handled` means no run started, but the ACK may be older than a newer
+                    // turn: settle only the turn this prompt still owns.
+                    if self.owns_turn(op) {
+                        self.on_settled();
+                    }
+                }
                 Err(error) => {
                     tracing::warn!(%error, "the Harness rejected a prompt; no turn started");
-                    self.on_settled();
+                    if self.owns_turn(op) {
+                        self.on_settled();
+                    }
                 }
             },
             // A prompt from settled manual idle is a new turn, not a settlement. A native
@@ -99,8 +106,9 @@ impl Machine {
             // machine stuck as `running`.
             Purpose::IdleAppend { call } if !timed_out => match result {
                 Ok(reply) if reply.handled => {
-                    self.turn_active = false;
-                    self.turn_ready = false;
+                    // Definitive no-run: release the turn only while this prompt still owns
+                    // it, so an older ACK can never clear a newer turn.
+                    self.release_owned_turn(op);
                     self.reply(
                         call,
                         ControlOutcome::Accepted,
@@ -110,6 +118,9 @@ impl Machine {
                     self.advance();
                 }
                 Ok(_) => {
+                    // Native acceptance corroborates the turn this prompt started; its
+                    // settlement (not this ACK) ends it.
+                    self.corroborate_turn(op);
                     self.reply(
                         call,
                         ControlOutcome::Accepted,
@@ -119,8 +130,7 @@ impl Machine {
                 }
                 Err(error) => {
                     tracing::warn!(%error, "the Harness rejected an idle append; no turn started");
-                    self.turn_active = false;
-                    self.turn_ready = false;
+                    self.release_owned_turn(op);
                     self.reply(
                         call,
                         ControlOutcome::Uncertain,
@@ -132,10 +142,16 @@ impl Machine {
             },
             Purpose::IdleAppend { .. } => {
                 // Timed out waiting for acceptance: the request was already answered
-                // `uncertain`, so a late response only reconciles its own prompt. It never
-                // erases later native turn evidence or a turn that has already started, and
-                // the message is never replayed. Native `TurnStarted`/`Settled` records are
-                // the authoritative evidence for the turn itself.
+                // `uncertain`, and absence of an ACK is uncertainty, never settlement, so
+                // the turn stays active without evidence. A late response reconciles only
+                // its own prompt: a definitive rejection or handled-no-run releases that
+                // prompt's turn (letting a latched Close drain), while acceptance only
+                // corroborates it. It never erases a newer turn and is never replayed.
+                match result {
+                    Ok(reply) if reply.handled => self.release_owned_turn(op),
+                    Ok(_) => self.corroborate_turn(op),
+                    Err(_) => self.release_owned_turn(op),
+                }
             }
             Purpose::Steer { call } if !timed_out => match result {
                 Ok(_) => self.reply(
@@ -179,12 +195,15 @@ impl Machine {
     pub(super) fn on_turn_started(&mut self) {
         self.turn_active = true;
         self.turn_ready = true;
-        self.turn_starts += 1;
+        // Native turn evidence now owns the active turn, not an optimistic prompt write.
+        self.optimistic_prompt = None;
     }
 
     pub(super) fn on_settled(&mut self) {
         self.turn_active = false;
         self.turn_ready = false;
+        // Settlement is authoritative for the turn it ends, including an optimistic one.
+        self.optimistic_prompt = None;
         // Only the turn-starting prompt is cleared here. An idle Append's prompt stays until
         // its own answer arrives, so settlement can never look like an acknowledged append.
         self.inflight
@@ -220,7 +239,6 @@ impl Machine {
         if flight.timed_out {
             return;
         }
-        let starts_at_timeout = self.turn_starts;
         flight.timed_out = true;
         match flight.purpose.clone() {
             Purpose::Steer { call } | Purpose::FollowUp { call, .. } => {
@@ -232,13 +250,11 @@ impl Machine {
                 );
             }
             Purpose::IdleAppend { call } => {
-                // Release the optimistic turn only when no native turn-start record has been
-                // observed; otherwise the turn is genuinely running and must settle normally.
-                // A latched Close still drains that running turn.
-                if self.turn_starts == starts_at_timeout && !self.close_requested {
-                    self.turn_active = false;
-                    self.turn_ready = false;
-                }
+                // A missing ACK is uncertainty, not settlement: the write may have started a
+                // turn whose records have not been observed yet. Keep the turn active so no
+                // later prompt overlaps it and no usable idle is advertised; a settlement or
+                // a late definitive response reconciles it, and the whole-execution timeout
+                // remains the hard bound if control can never be reconciled.
                 self.reply(
                     call,
                     ControlOutcome::Uncertain,

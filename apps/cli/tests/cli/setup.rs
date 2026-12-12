@@ -270,6 +270,8 @@ async fn pair_without_config_uses_hub_url_and_stdin_only() {
     assert!(stdout.contains("0000000000000000"), "{stdout}");
     assert!(!stdout.contains("one-time-code"), "{stdout}");
     assert!(!stdout.contains(CREDENTIAL) && !stderr.contains(CREDENTIAL));
+    // The loopback plaintext Hub is the documented local setup and must not warn.
+    assert!(!stderr.contains("plaintext"), "{stderr}");
 
     let request = tokio::time::timeout(Duration::from_secs(5), configured)
         .await
@@ -280,6 +282,93 @@ async fn pair_without_config_uses_hub_url_and_stdin_only() {
     let stored = load_worker_credentials(&home.worker_credentials()).expect("paired credential");
     assert_eq!(stored.credential, CREDENTIAL);
     server.abort();
+}
+
+/// A non-loopback plaintext HTTP Hub is warned about on `stderr` before the code is sent,
+/// while `--json` stdout stays one valid result object and no secret is printed.
+#[test]
+fn pair_warns_before_sending_a_code_to_a_plaintext_non_loopback_hub() {
+    let (directory, _home) = worker_home();
+    // Nothing listens on port 1, so pairing fails after the warning was already written.
+    let output = run_cli(
+        directory.path(),
+        &[
+            "--json",
+            "pair",
+            "--hub-url",
+            "http://192.0.2.10:4140",
+            "--worker-id",
+            "0000000000000000",
+        ],
+        Some("one-time-code\n"),
+    );
+    let (stdout, stderr) = text(&output);
+    assert!(!output.status.success(), "no Hub is listening");
+    let warning = stderr
+        .lines()
+        .find(|line| line.contains("plaintext HTTP outside loopback"));
+    assert!(
+        warning.is_some(),
+        "the plaintext warning must be visible: {stderr}"
+    );
+    // It precedes the structured error object that `--json` writes to stderr on failure.
+    let warning_index = stderr.find("plaintext HTTP outside loopback").unwrap();
+    let error_index = stderr.find("\"error\"").expect("a structured error");
+    assert!(
+        warning_index < error_index,
+        "the warning comes before the failure: {stderr}"
+    );
+    assert!(
+        serde_json::from_str::<Value>(&stdout).is_err() && stdout.trim().is_empty(),
+        "stdout remains empty under --json: {stdout:?}"
+    );
+    // The structured error contract is preserved: one JSON object on the last line.
+    let error: Value = serde_json::from_str(stderr.lines().last().unwrap())
+        .expect("the trailing structured error is valid JSON");
+    assert_eq!(error["error"]["code"], "RuntimeError");
+    assert!(
+        !stdout.contains("one-time-code")
+            && !stderr.contains("one-time-code")
+            && !stdout.contains(CREDENTIAL)
+            && !stderr.contains(CREDENTIAL),
+        "the code and credential are never printed"
+    );
+}
+
+/// A non-loopback plaintext Hub warns in the human (non-JSON) path too.
+#[test]
+fn human_pair_warns_for_a_plaintext_non_loopback_hub() {
+    let (directory, _home) = worker_home();
+    let output = run_cli(
+        directory.path(),
+        &["pair", "--hub-url", "http://192.0.2.10:4140"],
+        Some("one-time-code\n"),
+    );
+    let (_stdout, stderr) = text(&output);
+    assert!(!output.status.success(), "no Hub is listening");
+    assert!(
+        stderr.contains("plaintext HTTP outside loopback"),
+        "the warning must be visible: {stderr}"
+    );
+    assert!(!stderr.contains("one-time-code"), "{stderr}");
+}
+
+/// An HTTPS Hub never warns, even when it is not loopback.
+#[test]
+fn an_https_hub_is_never_warned_about_plaintext() {
+    let (directory, _home) = worker_home();
+    // Nothing listens on port 1, so the request fails after transport setup.
+    let output = run_cli(
+        directory.path(),
+        &["pair", "--hub-url", "https://192.0.2.10:4140"],
+        Some("one-time-code\n"),
+    );
+    let (_stdout, stderr) = text(&output);
+    assert!(!output.status.success(), "no Hub is listening");
+    assert!(
+        !stderr.contains("plaintext"),
+        "an HTTPS Hub must never warn: {stderr}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

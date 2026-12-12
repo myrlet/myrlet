@@ -306,17 +306,22 @@ fn worker_binary_rejects_setup_subcommands() {
         assert!(!output.status.success(), "worker {command} must fail");
         let message = combined(&output);
         assert!(message.contains("unknown command"), "{command}: {message}");
-        assert!(
-            message.contains("usage: worker [run]"),
-            "{command}: {message}"
-        );
+        assert!(message.contains("usage: worker"), "{command}: {message}");
     }
 
-    let output = run_worker(directory.path(), &["run", "extra"], None);
-    assert!(!output.status.success(), "worker run extra must fail");
-    let message = combined(&output);
-    assert!(message.contains("run takes no options"), "{message}");
-    assert!(message.contains("usage: worker [run]"), "{message}");
+    // Bare `worker` is the sole supported startup; the removed `run` alias and any option
+    // are rejected rather than silently starting the daemon.
+    for args in [&["run"][..], &["run", "extra"], &["--help"]] {
+        let output = run_worker(directory.path(), args, None);
+        assert!(
+            !output.status.success(),
+            "worker {args:?} must fail instead of starting"
+        );
+        let message = combined(&output);
+        assert!(message.contains("unknown command"), "{args:?}: {message}");
+        assert!(message.contains("usage: worker"), "{args:?}: {message}");
+        assert!(!message.contains("[run]"), "{args:?}: {message}");
+    }
 }
 
 /// A data root that gains a Hub footprint while the Worker is connecting must still refuse

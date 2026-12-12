@@ -72,9 +72,10 @@ pub struct Machine {
     started: bool,
     turn_active: bool,
     turn_ready: bool,
-    /// Count of native turn-start records observed. A late response for a timed-out idle
-    /// append can tell whether a turn started after the write from this evidence.
-    turn_starts: u64,
+    /// The prompt whose write optimistically started the active turn and which no native
+    /// turn-start record or settlement has reconciled yet. A late response may only release
+    /// the turn it still owns; it never touches a newer turn's state.
+    optimistic_prompt: Option<Op>,
     held: VecDeque<String>,
     native_queued: u32,
     /// A graceful Close was accepted; no new native closing may start until accepted work
@@ -102,7 +103,7 @@ impl Machine {
             started: false,
             turn_active: false,
             turn_ready: false,
-            turn_starts: 0,
+            optimistic_prompt: None,
             held: VecDeque::new(),
             native_queued: 0,
             close_requested: false,
@@ -310,6 +311,30 @@ impl Machine {
             },
         );
         self.out.push(Action::Native { op, command });
+    }
+
+    /// The active turn is the one `op`'s prompt optimistically started and no native record
+    /// has reconciled: only this prompt may release it.
+    fn owns_turn(&self, op: Op) -> bool {
+        self.optimistic_prompt == Some(op)
+    }
+
+    /// Native evidence (a turn-start record or a settlement) has reconciled the optimistic
+    /// turn, so a later response for that prompt no longer owns it.
+    fn corroborate_turn(&mut self, op: Op) {
+        if self.optimistic_prompt == Some(op) {
+            self.optimistic_prompt = None;
+        }
+    }
+
+    /// Release the optimistic turn only when `op` still owns it; an older response must never
+    /// clear the state of a newer turn.
+    fn release_owned_turn(&mut self, op: Op) {
+        if self.optimistic_prompt == Some(op) {
+            self.optimistic_prompt = None;
+            self.turn_active = false;
+            self.turn_ready = false;
+        }
     }
 }
 

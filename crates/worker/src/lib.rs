@@ -40,4 +40,7 @@ pub use task_store::{
     CancelReport, FinishState, LocalTaskRecord, PendingArtifact, PendingLink, PendingProgress,
     PendingResult, StoreError, TaskStore,
 };
-pub use tls::{build_http_client, build_tls_config, hub_ws_url, warn_plaintext_hub, TlsError};
+pub use tls::{
+    build_http_client, build_tls_config, hub_ws_url, plaintext_hub_warning, warn_plaintext_hub,
+    TlsError,
+};
