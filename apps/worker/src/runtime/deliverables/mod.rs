@@ -121,11 +121,24 @@ impl RuntimeCore {
                 .await;
             return Flow::Confirmed;
         }
-        if !staged.is_file() {
-            // The staged copy is gone, so this intent can never be completed. Drop it unless
-            // the Hub already confirmed the bytes (handled above).
-            self.drop_artifact(task_id, &artifact.artifact_id).await;
-            return Flow::Discard;
+        // Probe the staged copy explicitly rather than through `is_file()`, which folds a
+        // transient metadata error into "false" and would discard an intent that a later
+        // poll could still complete. Only a confirmed missing or non-regular entry is
+        // unrecoverable; the Artifact contract only ever stages a regular private file.
+        match staged_state(staged).await {
+            Ok(true) => {}
+            Ok(false) => {
+                self.drop_artifact(task_id, &artifact.artifact_id).await;
+                return Flow::Discard;
+            }
+            Err(error) => {
+                tracing::warn!(
+                    task = %task_id,
+                    %error,
+                    "the staged Artifact could not be inspected; retrying on the next poll"
+                );
+                return Flow::Retry;
+            }
         }
 
         let mut offset = receipt.received_bytes;
@@ -137,13 +150,32 @@ impl RuntimeCore {
                 .min(MAX_ARTIFACT_CHUNK_BYTES);
             let path = staged.to_path_buf();
             let chunk = match read_chunk(path, offset, length).await {
-                Ok(chunk) if !chunk.is_empty() => chunk,
                 // A short read means the staged file no longer holds the declared bytes, so
                 // the Artifact can never be published; drop it rather than retry forever.
-                Ok(_) => {
+                Ok(ChunkRead::Short) => {
+                    tracing::warn!(
+                        task = %task_id,
+                        artifact = %artifact.artifact_id,
+                        offset,
+                        "the staged Artifact is truncated; the intent is discarded"
+                    );
                     self.drop_artifact(task_id, &artifact.artifact_id).await;
                     return Flow::Discard;
                 }
+                // A missing (or no longer regular) staged file is equally unrecoverable: a
+                // later poll cannot recreate it. This is the same disposition as the
+                // precheck above, reached when the file disappears mid-upload.
+                Ok(ChunkRead::Gone) => {
+                    tracing::warn!(
+                        task = %task_id,
+                        artifact = %artifact.artifact_id,
+                        offset,
+                        "the staged Artifact disappeared; the intent is discarded"
+                    );
+                    self.drop_artifact(task_id, &artifact.artifact_id).await;
+                    return Flow::Discard;
+                }
+                Ok(ChunkRead::Data(chunk)) => chunk,
                 // A transient local read or join failure must not destroy the intent: keep it
                 // for a later poll, exactly as a transport or server failure would.
                 Err(error) => {
@@ -427,20 +459,121 @@ fn is_not_found(error: &ReportError) -> bool {
     matches!(error, ReportError::Response { status: 404, .. })
 }
 
+/// Whether the staged copy is a regular file a chunk read can use.
+///
+/// `Ok(false)` is a confirmed absence or a non-regular entry; `Err` is a metadata failure
+/// that a later poll may recover from, so the caller keeps the intent.
+async fn staged_state(path: &std::path::Path) -> std::io::Result<bool> {
+    match tokio::fs::symlink_metadata(path).await {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// What one bounded Artifact chunk read found.
+enum ChunkRead {
+    /// The requested bytes; a legitimate partial read at the end of the file is `Data`.
+    Data(Vec<u8>),
+    /// The file ended before `offset`, so the staged copy is shorter than declared.
+    Short,
+    /// The staged file is missing or no longer a regular file.
+    Gone,
+}
+
 /// Read one bounded Artifact chunk on the blocking pool.
+///
+/// Only errors that a later poll could not recover from are turned into [`ChunkRead::Short`]
+/// or [`ChunkRead::Gone`]; an interrupted or otherwise transient read stays an `Err`, so the
+/// caller keeps the intent instead of discarding an operation that might still succeed.
 async fn read_chunk(
     path: std::path::PathBuf,
     offset: u64,
     length: usize,
-) -> std::io::Result<Vec<u8>> {
+) -> std::io::Result<ChunkRead> {
     tokio::task::spawn_blocking(move || {
+        // A non-`NotFound` metadata failure (permissions, an I/O error) is transient until
+        // proven otherwise: it is reported as an error so the intent is preserved.
+        match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if !metadata.is_file() => return Ok(ChunkRead::Gone),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(ChunkRead::Gone)
+            }
+            Err(error) => return Err(error),
+        }
         let mut file = std::fs::File::open(path)?;
         file.seek(SeekFrom::Start(offset))?;
         let mut buffer = vec![0u8; length];
-        let read = file.read(&mut buffer)?;
-        buffer.truncate(read);
-        Ok(buffer)
+        // Read until the request is satisfied or the file genuinely ends; a short `read` may
+        // be a legitimate partial read, never automatically a truncation.
+        let mut filled = 0usize;
+        while filled < length {
+            match file.read(&mut buffer[filled..]) {
+                Ok(0) => break,
+                Ok(read) => filled += read,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        if filled == 0 {
+            // No bytes at or after `offset`: the file is shorter than the declared size.
+            return Ok(ChunkRead::Short);
+        }
+        buffer.truncate(filled);
+        Ok(ChunkRead::Data(buffer))
     })
     .await
     .map_err(std::io::Error::other)?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::staged_state;
+
+    /// The staged-copy probe separates a confirmed absence from a transient metadata
+    /// failure: only the former may discard the intent, so a permissions or I/O error must
+    /// surface as `Err` rather than as "not a regular file".
+    #[tokio::test]
+    async fn a_staged_copy_probe_distinguishes_absence_from_a_transient_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let missing = directory.path().join("missing.bin");
+        assert!(
+            !staged_state(&missing).await.unwrap(),
+            "a missing staged copy is confirmed absent"
+        );
+
+        let regular = directory.path().join("regular.bin");
+        std::fs::write(&regular, b"bytes").unwrap();
+        assert!(staged_state(&regular).await.unwrap());
+
+        let directory_entry = directory.path().join("entry");
+        std::fs::create_dir(&directory_entry).unwrap();
+        assert!(
+            !staged_state(&directory_entry).await.unwrap(),
+            "a non-regular entry can never publish"
+        );
+
+        // A metadata failure that is not `NotFound` is transient, never treated as absence.
+        let unreadable_parent = directory.path().join("blocked");
+        std::fs::create_dir(&unreadable_parent).unwrap();
+        std::fs::write(unreadable_parent.join("staged.bin"), b"bytes").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&unreadable_parent, std::fs::Permissions::from_mode(0o000))
+                .unwrap();
+            // SAFETY: geteuid takes no arguments and only reads the process credential.
+            if unsafe { libc::geteuid() } != 0 {
+                assert!(
+                    staged_state(&unreadable_parent.join("staged.bin"))
+                        .await
+                        .is_err(),
+                    "a metadata failure is transient, not a confirmed absence"
+                );
+            }
+            std::fs::set_permissions(&unreadable_parent, std::fs::Permissions::from_mode(0o700))
+                .unwrap();
+        }
+    }
 }
