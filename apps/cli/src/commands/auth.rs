@@ -11,6 +11,7 @@ use protocol::{
     send_local_admin, AdminCredentials, DeviceTokenResponse, LocalAdminCommand, MyrletHome,
 };
 
+use super::credential::resolve_home;
 use super::{render, render_result, runtime, Env};
 use crate::args::AuthCommand;
 use crate::output;
@@ -135,11 +136,6 @@ fn myrlet_home(env: &Env<'_>) -> Result<MyrletHome, CliError> {
         CliError::Usage("MYRLET_HOME is required to store the Admin credential".to_string())
     })?;
     resolve_home(home)
-}
-
-fn resolve_home(home: &str) -> Result<MyrletHome, CliError> {
-    MyrletHome::resolve(Some(std::path::Path::new(home)))
-        .map_err(|error| CliError::Runtime(error.to_string()))
 }
 
 /// Run one Hub-local Root operation over `hub/admin.sock`, never HTTP.

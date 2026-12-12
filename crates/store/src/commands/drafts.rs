@@ -25,8 +25,8 @@ use crate::error::StoreError;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
 use crate::tasks::{
-    allocate_task_id, are_dependencies_satisfied, build_record, insert_task_with_status,
-    require_authority, transition_task, validate_definition, validate_draft_definition, NewTask,
+    allocate_task_id, build_record, insert_task_with_status, require_authority, transition_task,
+    validate_definition, validate_draft_definition, NewTask,
 };
 use crate::{TaskMutation, TriggerOutcome};
 
@@ -113,11 +113,7 @@ pub fn trigger_task(
     validate_capabilities(&tx, &definition)?;
     crate::space::require_space(&tx, &definition)?;
 
-    let status = if are_dependencies_satisfied(&tx, task_id)? {
-        TaskStatus::Queued
-    } else {
-        TaskStatus::Held
-    };
+    let status = crate::tasks::released_status(&tx, task_id)?;
     transition_task(&tx, &row, status, now_ms)?;
 
     let mut events = task_status_events(&tx, task_id, status, now_ms)?;

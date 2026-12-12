@@ -52,16 +52,14 @@ struct FileConfig {
 }
 
 impl HubConfig {
-    /// Resolve the environment and the optional private `hub/hub.yaml`.
+    /// Resolve the optional private `hub/hub.yaml` against the default data root.
     pub fn from_env() -> Result<Self, ConfigError> {
-        Self::load(None, env_var)
+        Self::load(None)
     }
 
-    /// Resolve against an explicit data root and environment lookup, for tests.
-    pub fn load(
-        root: Option<&Path>,
-        _env: impl Fn(&str) -> Option<String>,
-    ) -> Result<Self, ConfigError> {
+    /// Resolve against an explicit data root, for tests. The file is the only override:
+    /// no environment variable can change these values.
+    pub fn load(root: Option<&Path>) -> Result<Self, ConfigError> {
         let home = MyrletHome::resolve(root)?;
         let file = read_file_config(&home)?;
         let bind_addr = match file.bind_addr {
@@ -95,16 +93,8 @@ fn read_file_config(home: &MyrletHome) -> Result<FileConfig, ConfigError> {
     }
 }
 
-fn env_var(name: &str) -> Option<String> {
-    match std::env::var_os(name) {
-        Some(value) if !value.is_empty() => Some(value.to_string_lossy().into_owned()),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
     use std::path::Path;
 
     use super::*;
@@ -128,12 +118,8 @@ mod tests {
         dir
     }
 
-    fn load(root: &Path, pairs: &[(&str, &str)]) -> Result<HubConfig, ConfigError> {
-        let env: HashMap<String, String> = pairs
-            .iter()
-            .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
-            .collect();
-        HubConfig::load(Some(root), |name| env.get(name).cloned())
+    fn load(root: &Path) -> Result<HubConfig, ConfigError> {
+        HubConfig::load(Some(root))
     }
 
     /// A file that carries exactly the three accepted keys resolves every override.
@@ -141,7 +127,7 @@ mod tests {
     fn accepts_the_three_keys() {
         let home =
             write_home("bindAddr: 127.0.0.1:5150\nuiEnabled: false\nshutdownTimeoutMs: 4500\n");
-        let config = load(home.path(), &[]).unwrap();
+        let config = load(home.path()).unwrap();
         assert_eq!(config.bind_addr, "127.0.0.1:5150".parse().unwrap());
         assert!(!config.ui_enabled);
         assert_eq!(config.shutdown_timeout_ms, 4_500);
@@ -151,36 +137,22 @@ mod tests {
     #[test]
     fn rejects_unknown_keys() {
         let home = write_home("bindAddr: 127.0.0.1:5150\nmaxBodyBytes: 1024\n");
-        assert!(matches!(
-            load(home.path(), &[]),
-            Err(ConfigError::Yaml { .. })
-        ));
+        assert!(matches!(load(home.path()), Err(ConfigError::Yaml { .. })));
     }
 
     /// An earlier knob name must fail: bounds are fixed constants, not file settings.
     #[test]
     fn rejects_fixed_bounds_as_keys() {
         let home = write_home("heartbeatIntervalMs: 1000\n");
-        assert!(matches!(
-            load(home.path(), &[]),
-            Err(ConfigError::Yaml { .. })
-        ));
+        assert!(matches!(load(home.path()), Err(ConfigError::Yaml { .. })));
     }
 
-    /// The removed environment knobs have no effect; the file is the only override.
+    /// The file is the only override: there is no environment knob that can change it.
     #[test]
-    fn env_never_overrides_the_file() {
+    fn the_file_is_the_only_override() {
         let home =
             write_home("bindAddr: 127.0.0.1:5150\nuiEnabled: true\nshutdownTimeoutMs: 4500\n");
-        let config = load(
-            home.path(),
-            &[
-                ("MYRLET_HUB_BIND", "127.0.0.1:6160"),
-                ("MYRLET_HUB_UI", "false"),
-                ("MYRLET_HUB_SHUTDOWN_TIMEOUT_MS", "9000"),
-            ],
-        )
-        .unwrap();
+        let config = load(home.path()).unwrap();
         assert_eq!(config.bind_addr, "127.0.0.1:5150".parse().unwrap());
         assert!(config.ui_enabled);
         assert_eq!(config.shutdown_timeout_ms, 4_500);
@@ -191,7 +163,7 @@ mod tests {
     #[test]
     fn defaults_without_a_file_or_admin_token() {
         let home = tempfile::tempdir().unwrap();
-        let config = load(home.path(), &[]).unwrap();
+        let config = load(home.path()).unwrap();
         assert_eq!(config.bind_addr, BIND_ADDR.parse().unwrap());
         assert!(config.ui_enabled);
         assert_eq!(config.shutdown_timeout_ms, SHUTDOWN_TIMEOUT_MS);

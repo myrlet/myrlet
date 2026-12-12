@@ -166,6 +166,51 @@ async fn logout_clears_the_local_admin_credential_only() {
     assert!(home.path().join("worker/credentials.json").exists());
 }
 
+/// `--json` is a stable output contract for the credential-lifecycle commands too: an
+/// approval, denial, revocation, or logout prints one JSON object, never prose.
+#[tokio::test]
+async fn credential_lifecycle_commands_honour_the_json_output_contract() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer");
+    save_admin(home.path(), &url, "{{SECRET_hxhw2ihd}}");
+
+    let (code, out, err) = run_with_home(
+        &["--json", "approve", "device:req_1"],
+        &url,
+        None,
+        home.path(),
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let approved: Value = serde_json::from_str(&out).expect("approve emits JSON");
+    assert_eq!(approved["requestId"], "req_1");
+    assert_eq!(approved["approval"], "approved");
+
+    let (code, out, err) =
+        run_with_home(&["--json", "deny", "device:req_1"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let denied: Value = serde_json::from_str(&out).expect("deny emits JSON");
+    assert_eq!(denied["approval"], "denied");
+
+    let (code, out, err) = run_with_home(
+        &["--json", "revoke", "credential:adm_1"],
+        &url,
+        None,
+        home.path(),
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let revoked: Value = serde_json::from_str(&out).expect("revoke emits JSON");
+    assert_eq!(revoked["credentialId"], "adm_1");
+    assert_eq!(revoked["revoked"], true);
+
+    let (code, out, err) = run_with_home(&["--json", "logout"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let logged_out: Value = serde_json::from_str(&out).expect("logout emits JSON");
+    assert_eq!(logged_out["removed"], true);
+}
+
 #[tokio::test]
 async fn whoami_reports_the_stored_credential_without_sending_it() {
     let hub = Hub::default();

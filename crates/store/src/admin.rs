@@ -27,6 +27,7 @@ pub use credentials::{
     revoke_admin_credential, revoke_all_admin_credentials, rotate_web_admin_token,
     set_web_admin_password, set_web_admin_token,
 };
+pub(crate) use device::decide_device_request;
 pub use device::{
     create_device_request, list_pending_device_requests, prune_device_requests, redeem_device_code,
 };

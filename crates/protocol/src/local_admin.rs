@@ -12,9 +12,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::admin::{
-    AdminCredentialSummary, AdminDeviceRequestSummary, RotateWebAdminTokenResponse,
-};
+use crate::admin::{AdminCredentialSummary, AdminDeviceRequestSummary};
 
 /// Bound on one local Root reply, matching the fixed command request bound.
 pub const MAX_LOCAL_ADMIN_REPLY_BYTES: usize = 1024 * 1024;
@@ -118,20 +116,6 @@ impl LocalAdminReply {
     /// The display token a create/rotate returned, if this reply carries one.
     pub fn issued_token(&self) -> Option<&str> {
         self.web_admin_token.as_deref()
-    }
-}
-
-impl From<RotateWebAdminTokenResponse> for LocalAdminReply {
-    fn from(response: RotateWebAdminTokenResponse) -> Self {
-        Self {
-            operation: String::new(),
-            ok: true,
-            message: String::new(),
-            web_credential_exists: false,
-            requests: Vec::new(),
-            credentials: Vec::new(),
-            web_admin_token: Some(response.web_admin_token),
-        }
     }
 }
 

@@ -78,16 +78,10 @@ pub(super) async fn execute<W: Write>(
                 .map_err(runtime)?;
             render_result(output::revoked_credential(stdout, &credential_id, json))
         }
-        AuthCommand::ApproveDevice { local: true, .. }
-        | AuthCommand::DenyDevice { local: true, .. }
-        | AuthCommand::RotateWebToken { local: true }
-        | AuthCommand::RotateWebPassword
-        | AuthCommand::RevokeCredential { local: true, .. }
-        | AuthCommand::RevokeAll => Err(CliError::Runtime(
-            "internal error: Local Root command was not dispatched over the socket".into(),
-        )),
-        AuthCommand::Login | AuthCommand::Logout | AuthCommand::Whoami => Err(CliError::Runtime(
-            "internal error: auth command was not dispatched".into(),
+        // Login, logout, whoami, Hub-local Root, and passphrase commands are dispatched by
+        // the executor before this module runs, so they never reach here.
+        _ => Err(CliError::Runtime(
+            "internal error: auth command was not dispatched over the Hub".into(),
         )),
     }
 }

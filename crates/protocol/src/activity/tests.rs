@@ -1,14 +1,5 @@
 use super::*;
 
-fn tool_facts(status: ActivityStatus) -> ToolFacts {
-    ToolFacts {
-        status,
-        duration_ms: None,
-        is_error: None,
-        progress: None,
-    }
-}
-
 #[test]
 fn all_eleven_kinds_use_the_closed_camel_case_vocabulary() {
     let expected = [
@@ -319,10 +310,6 @@ fn every_payload_serializes_under_only_the_documented_data_key() {
     let value = serde_json::to_value(call).unwrap();
     assert_eq!(value["data"]["status"], "completed");
     assert!(value["data"].get("tool").is_none());
-    assert_eq!(
-        tool_facts(ActivityStatus::Running).status,
-        ActivityStatus::Running
-    );
 }
 
 #[test]

@@ -10,7 +10,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use protocol::{
     CpuMetrics, DiskMetrics, HubEventEnvelope, MemoryMetrics, MetricScope, WorkerId,
     WorkerMetricSample, WorkerMetricSampleRecord, WorkerMetricsHistoryResponse,
-    WorkerMetricsReportReceipt, WorkerMetricsReportRequest, WorkerMetricsSummary,
+    WorkerMetricsReportReceipt, WorkerMetricsReportRequest,
 };
 
 use crate::error::StoreError;
@@ -343,16 +343,4 @@ pub fn prune_samples(
         params![cutoff],
     )?;
     Ok(deleted)
-}
-
-/// The Snapshot projection for one Worker: latest sample and derived freshness.
-pub fn summary(
-    conn: &Connection,
-    worker_id: &WorkerId,
-    now_ms: i64,
-) -> Result<WorkerMetricsSummary, StoreError> {
-    Ok(WorkerMetricsSummary::new(
-        latest_sample(conn, worker_id)?,
-        now_ms,
-    ))
 }

@@ -137,7 +137,7 @@ A draft Task is visible and editable but never authorized for execution; release
 Credential: Admin for space/capability; Owner or Admin for task; Local Root with --local for webtoken or password. `create prompt:<scope>` is a usage error: a scope's Prompt slot already exists and is written with `update prompt:<scope> --file <path>`.
 ";
 pub(crate) const UPDATE: &str = "\
-myrlet update <task-id> [--title <t>] [--prompt <p>] [--space <id>] [--depends-on <id>]... [--capability <name>]... [--clear-capabilities] [--preferred-worker-id <worker-id>] [--clear-preferred-worker] [--preferred-role <role>] [--clear-preferred-role] [--preferred-executor-kind claude|codex|pi|process] [--clear-preferred-executor-kind] [--file <update.json>] [--idempotency-key <key>]
+myrlet update <task-id> [--title <t>] [--prompt <p>] [--space <id>] [--depends-on <id>]... [--capability <name>]... [--clear-capabilities] [--preferred-worker-id <worker-id>] [--clear-preferred-worker] [--preferred-role <role>] [--clear-preferred-role] [--preferred-executor-kind claude|codex|pi|process] [--clear-preferred-executor-kind] [--completion-policy auto|manual] [--file <update.json>] [--idempotency-key <key>]
 myrlet update worker:<id> [--permission-tier worker|owner] [--name <t>] [--role <r>]...
 myrlet update space:<id> --name <name>
 myrlet update prompt:<scope> --file <path>
@@ -155,7 +155,7 @@ Delete an unreferenced Space, one scope's Prompt, or a capability name.
 Credential: Admin.
 ";
 pub(crate) const SUBMIT: &str = "\
-myrlet submit [--idempotency-key <key>] --title <t> --prompt <p> [--parent-task-id <id>] [--source-task-id <id>] [--space <id>] [--depends-on <id>]... [--tag <tag>]... [--capability <name>]... [--input <json>] [--expected-output <json>] [--ref <string>]... [--preferred-worker-id <worker-id>] [--preferred-role <role>] [--preferred-executor-kind claude|codex|pi|process] [--preferred-model <model>] [--timeout-seconds <n>]
+myrlet submit [--idempotency-key <key>] --title <t> --prompt <p> [--parent-task-id <id>] [--source-task-id <id>] [--space <id>] [--depends-on <id>]... [--tag <tag>]... [--capability <name>]... [--input <json>] [--expected-output <json>] [--ref <string>]... [--preferred-worker-id <worker-id>] [--preferred-role <role>] [--preferred-executor-kind claude|codex|pi|process] [--preferred-model <model>] [--timeout-seconds <n>] [--completion-policy auto|manual]
 myrlet submit --file <def.json> [--idempotency-key <key>]
 
 Submit a Task inline or from a full TaskDefinition. Every claimed Harness-backed Task starts a fresh native Session in its own per-Task directory.

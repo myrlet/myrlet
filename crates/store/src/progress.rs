@@ -9,8 +9,8 @@
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use protocol::{
-    FinishReceipt, FinishReportRequest, HubEventEnvelope, ProgressFileDocument, ProgressReceipt,
-    ProgressReportRequest, ProgressSummary, TaskId, TaskStatus, WorkerId,
+    FinishReceipt, FinishReportRequest, HubEventEnvelope, ProgressReceipt, ProgressReportRequest,
+    TaskId, TaskStatus, WorkerId,
 };
 
 use crate::error::StoreError;
@@ -25,32 +25,6 @@ struct ProgressMeta {
     observed_at_ms: i64,
     first_accepted_at_ms: i64,
     received_at_ms: i64,
-}
-
-/// Derived counts and the reported estimate for Task lists and the Snapshot.
-pub fn progress_summary(
-    conn: &Connection,
-    task_id: &TaskId,
-) -> Result<Option<ProgressSummary>, StoreError> {
-    Ok(load_document(conn, task_id)?.map(|document| document.summary()))
-}
-
-/// The stored canonical document, already normalized and ordered at write time.
-fn load_document(
-    conn: &Connection,
-    task_id: &TaskId,
-) -> Result<Option<ProgressFileDocument>, StoreError> {
-    let raw = conn
-        .query_row(
-            "SELECT document_json FROM task_progress WHERE task_id = ?1",
-            params![task_id.as_str()],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?;
-    match raw {
-        Some(document_json) => Ok(Some(serde_json::from_str(&document_json)?)),
-        None => Ok(None),
-    }
 }
 
 /// The stored stamps needed to order one write against the latest accepted report.

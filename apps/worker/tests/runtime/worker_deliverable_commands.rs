@@ -441,3 +441,58 @@ async fn link_add_is_rejected_on_a_permanent_failure() {
 
     support::stop_worker(worker, shutdown).await;
 }
+
+/// A Deliverable write rejected with `409 StaleWrite` must drop the superseded session and
+/// reconnect under the fresh token — the same recovery every other report path performs. The
+/// rejection's error field names the Task, so the connection token must come from the write
+/// itself; using the wrong value would leave the Worker retrying on a dead session forever.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stale_deliverable_write_forces_a_reconnect_and_confirms() {
+    let mut hub = support::start_with_deliverable_mode(DeliverableMode::Success).await;
+    let (_directory, home) = support::temp_home();
+    seed_task(&home, "5XV1GA4G3N7MT80Z", Vec::new(), Vec::new());
+    let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
+    let socket = home.worker_control_socket();
+    let source = source_file(&home, "artifact.txt", b"artifact bytes");
+
+    // Advertise a superseded token: the first Deliverable write is refused stale.
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame_with(
+        "conn_superseded",
+        5_000,
+        20_000,
+    ));
+
+    let reply = command(&socket, &artifact_add("5XV1GA4G3N7MT80Z", &source));
+    assert_eq!(reply.hub_confirmed, Some(false), "{reply:?}");
+    assert_eq!(
+        reply.deliverable_outcome,
+        Some(DeliverableOutcome::Pending),
+        "{reply:?}"
+    );
+    let artifact_id = reply.artifact_id.expect("artifact id");
+
+    // The stale rejection must force a reconnect under the fresh token.
+    hub.rotate_connection("conn_fresh");
+    hub.expect_authorized().await;
+    while hub.next_frame().await["kind"] != "worker.hello" {}
+    hub.send_welcome(5_000, 20_000);
+
+    // On the fresh connection the pending Artifact retries and is confirmed.
+    assert!(
+        support::eventually(
+            || {
+                stored(&home, "5XV1GA4G3N7MT80Z")
+                    .deliverable_artifacts
+                    .iter()
+                    .any(|artifact| artifact.artifact_id == artifact_id && artifact.confirmed)
+            },
+            Duration::from_secs(10),
+        )
+        .await,
+        "the pending Artifact is confirmed after the reconnect"
+    );
+
+    support::stop_worker(worker, shutdown).await;
+}

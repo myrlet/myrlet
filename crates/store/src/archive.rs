@@ -22,8 +22,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 
 use protocol::{
-    hex_lower, ArchiveFinalizeReceipt, ArchiveFinalizeRequest, HubEventEnvelope, TaskId, WorkerId,
-    MAX_ARCHIVE_COMPRESSED_BYTES, MAX_ARCHIVE_UNCOMPRESSED_BYTES,
+    hex_lower, is_lowercase_sha256, ArchiveFinalizeReceipt, ArchiveFinalizeRequest,
+    HubEventEnvelope, TaskId, WorkerId, MAX_ARCHIVE_COMPRESSED_BYTES,
+    MAX_ARCHIVE_UNCOMPRESSED_BYTES,
 };
 
 use crate::error::StoreError;
@@ -311,13 +312,6 @@ pub fn finalize_archive(
         },
         Some(event),
     ))
-}
-
-fn is_lowercase_sha256(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 /// Load one confirmed archive's compressed prefix and verified metadata.

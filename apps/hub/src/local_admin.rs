@@ -165,26 +165,22 @@ fn handle_connection(
     };
     // One writer transaction per request: run it on the store's bridge.
     let runtime = tokio::runtime::Handle::current();
-    let reply = match runtime.block_on(run_command(state.clone(), command.clone())) {
-        Ok(reply) => reply,
-        Err(message) => LocalAdminReply::refused(&command, message),
-    };
+    let reply = runtime.block_on(run_command(state.clone(), command));
     write_reply(&mut writer, &reply)
 }
 
-async fn run_command(
-    state: HubState,
-    command: LocalAdminCommand,
-) -> Result<LocalAdminReply, String> {
-    match state.store.run_local_admin(command, now_ms()).await {
+/// Run one Local Root command, mapping any store failure to a refused reply that names the
+/// operation and logs the cause for the Hub operator.
+async fn run_command(state: HubState, command: LocalAdminCommand) -> LocalAdminReply {
+    match state.store.run_local_admin(command.clone(), now_ms()).await {
         Ok((reply, events)) => {
             state.publish_events(events);
-            Ok(reply)
+            reply
         }
-        Err(error) => Ok(LocalAdminReply::refused(
-            &LocalAdminCommand::DeviceRequestsList,
-            safe_message(&error),
-        )),
+        Err(error) => {
+            tracing::warn!(%error, ?command, "local Root command failed");
+            LocalAdminReply::refused(&command, safe_message(&error))
+        }
     }
 }
 

@@ -170,8 +170,9 @@ pub struct PendingTaskUpdate {
     pub metadata: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
-/// A present field (even `null`) deserializes to `Some(..)`, so an explicit `null` clears.
-fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+/// A present field (even `null`) deserializes to `Some(..)`, so an explicit `null` stays
+/// distinguishable from an omitted field. Shared by every optional tri-state wire field.
+pub(crate) fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de>,

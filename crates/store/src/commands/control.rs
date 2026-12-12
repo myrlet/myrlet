@@ -6,7 +6,7 @@
 
 use rusqlite::Connection;
 
-use protocol::{ExecutorKind, TaskId, TaskRecord, TaskStatus, WorkerId};
+use protocol::{ExecutorKind, TaskId, TaskStatus, WorkerId};
 
 use crate::access::{authenticated_coordinator, CoordinationCredential};
 use crate::error::StoreError;
@@ -19,16 +19,6 @@ pub struct ControlTarget {
     pub status: TaskStatus,
     pub claimed_worker_id: Option<WorkerId>,
     pub executor_kind: Option<ExecutorKind>,
-}
-
-impl From<&TaskRecord> for ControlTarget {
-    fn from(record: &TaskRecord) -> Self {
-        Self {
-            status: record.status,
-            claimed_worker_id: record.claimed_worker_id.clone(),
-            executor_kind: record.executor_kind,
-        }
-    }
 }
 
 /// Recheck the caller's Task write authority (as for cancel) and read the claim facts.

@@ -163,24 +163,10 @@ impl WorkerInventory {
             .map_or(&[], |executor| executor.models.as_slice())
     }
 
-    /// Parse a reported inventory, applying the 256 KiB byte cap and structural bounds.
-    pub fn parse_bounded(bytes: &[u8]) -> Result<Self, InventoryValidationError> {
-        if bytes.len() > MAX_INVENTORY_BYTES {
-            return Err(InventoryValidationError::TooLarge {
-                reported: bytes.len(),
-            });
-        }
-        let inventory: Self =
-            serde_json::from_slice(bytes).map_err(InventoryValidationError::InvalidJson)?;
-        inventory.validate()?;
-        Ok(inventory)
-    }
-
-    /// Enforce the encoded 256 KiB cap and the structural bounds on an inventory that was
-    /// already parsed, such as the one carried by a decoded `worker.hello` frame.
+    /// Enforce the encoded 256 KiB cap and the structural bounds on a reported inventory,
+    /// such as the one carried by a decoded `worker.hello` frame.
     ///
-    /// [`parse_bounded`](Self::parse_bounded) checks the raw bytes before parsing; a parsed
-    /// frame has no such bytes for the inventory alone, so this re-encodes it in the
+    /// The frame has no raw bytes for the inventory alone, so this re-encodes it in the
     /// canonical wire shape and measures that.
     pub fn validate_bounded(&self) -> Result<(), InventoryValidationError> {
         let encoded = serde_json::to_vec(self).map_err(InventoryValidationError::Encode)?;
@@ -230,8 +216,6 @@ pub enum InventoryValidationError {
     DuplicateModelName { kind: &'static str, model: String },
     #[error("inventory is {reported} bytes, maximum is {MAX_INVENTORY_BYTES}")]
     TooLarge { reported: usize },
-    #[error("inventory is not valid JSON")]
-    InvalidJson(#[source] serde_json::Error),
     #[error("inventory could not be encoded")]
     Encode(#[source] serde_json::Error),
 }
@@ -425,20 +409,5 @@ mod tests {
         let mut long = inventory();
         long.capabilities = vec!["a".repeat(33)];
         assert!(long.validate().is_err());
-    }
-
-    #[test]
-    fn bounded_parse_enforces_the_byte_cap_before_parsing() {
-        let valid = serde_json::to_vec(&inventory()).unwrap();
-        assert_eq!(WorkerInventory::parse_bounded(&valid).unwrap(), inventory());
-        let oversized = vec![b' '; MAX_INVENTORY_BYTES + 1];
-        assert!(matches!(
-            WorkerInventory::parse_bounded(&oversized),
-            Err(InventoryValidationError::TooLarge { .. })
-        ));
-        assert!(
-            WorkerInventory::parse_bounded(br#"{"slots":257,"executors":[{"kind":"pi"}]}"#)
-                .is_err()
-        );
     }
 }
