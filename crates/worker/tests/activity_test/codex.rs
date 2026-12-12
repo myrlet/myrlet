@@ -4,7 +4,7 @@
 use protocol as p;
 use serde_json::json;
 
-use super::support::{events, parse, summaries, usage, CODEX};
+use super::support::{events, parse, stream, summaries, usage, CODEX};
 
 #[test]
 fn codex_stream_projects_turns_items_and_command_exit() {
@@ -289,4 +289,149 @@ fn codex_run_facts_follow_only_the_opened_thread() {
         })
         .collect();
     assert_eq!(texts, vec!["DONE".to_owned()]);
+}
+
+// --- agent-message deltas -------------------------------------------------------------
+//
+// `item/agentMessage/delta` only refines an agent message already opened by `item/started`.
+// A delta naming any other live item, or an item this parser never started, is ignored: it
+// must not change that item's status or emit a snapshot of it.
+
+/// A delta targeting a non-message item is ignored: the command item is not re-emitted and
+/// keeps its own status.
+#[test]
+fn codex_agent_delta_targeting_a_non_message_item_is_ignored() {
+    let records = [
+        json!({"method":"item/started","params":{"item":{"id":"c1","type":"commandExecution","command":"sleep 1","status":"inProgress"},"threadId":"th","turnId":"tu"}}),
+        // Same item id, but the item that was started is a command, not a message.
+        json!({"method":"item/agentMessage/delta","params":{"itemId":"c1","delta":"leaked text","threadId":"th","turnId":"tu"}}),
+    ];
+    let (projected, _) = parse(execution::HarnessKind::Codex, &stream(&records));
+    let events = events(projected);
+
+    let command_events: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            matches!(&event.data, p::ActivityData::Command(data) if data.command == "sleep 1")
+        })
+        .collect();
+    assert_eq!(
+        command_events.len(),
+        1,
+        "a delta must not re-emit the command item"
+    );
+    assert_eq!(
+        command_events[0].status,
+        Some(p::ActivityStatus::Running),
+        "the command keeps its own status"
+    );
+    assert!(
+        !events.iter().any(|event| matches!(
+            &event.data,
+            p::ActivityData::Message(data) if data.text.contains("leaked text")
+        )),
+        "no message text is fabricated from a delta aimed at a command"
+    );
+}
+
+/// A delta naming an item the parser never started is ignored entirely.
+#[test]
+fn codex_agent_delta_for_an_unknown_item_id_emits_nothing() {
+    let records = [
+        json!({"method":"item/agentMessage/delta","params":{"itemId":"never-started","delta":"x","threadId":"th","turnId":"tu"}}),
+    ];
+    let (projected, _) = parse(execution::HarnessKind::Codex, &stream(&records));
+    assert!(
+        events(projected).is_empty(),
+        "a delta for an unknown item yields no Activity event"
+    );
+}
+
+/// Consecutive deltas accumulate into one message; each emits a snapshot carrying the text
+/// so far, and the final `item/completed` carries the complete content.
+#[test]
+fn codex_consecutive_agent_deltas_accumulate_into_the_completed_message() {
+    let records = [
+        json!({"method":"item/started","params":{"item":{"id":"m1","type":"agentMessage","text":""},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/agentMessage/delta","params":{"itemId":"m1","delta":"Hel","threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/agentMessage/delta","params":{"itemId":"m1","delta":"lo, ","threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/agentMessage/delta","params":{"itemId":"m1","delta":"world","threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/completed","params":{"item":{"id":"m1","type":"agentMessage","text":"Hello, world"},"threadId":"th","turnId":"tu"}}),
+    ];
+    let (projected, _) = parse(execution::HarnessKind::Codex, &stream(&records));
+    let messages: Vec<_> = events(projected)
+        .into_iter()
+        .filter_map(|event| match event.data {
+            p::ActivityData::Message(data) if data.role == p::MessageRole::Assistant => {
+                Some((data.text, data.status))
+            }
+            _ => None,
+        })
+        .collect();
+
+    // `item/started` opens the message with empty text; the three deltas then carry the
+    // cumulative text, and the completed item carries the full content.
+    let texts: Vec<&str> = messages.iter().map(|(text, _)| text.as_str()).collect();
+    assert_eq!(
+        texts,
+        vec!["", "Hel", "Hello, ", "Hello, world", "Hello, world"]
+    );
+    assert_eq!(
+        messages.last().map(|(_, status)| *status),
+        Some(p::ActivityStatus::Completed),
+        "the completed message is reported as completed"
+    );
+}
+
+/// A message whose accumulated text exceeds the Activity text bound is bounded in the emitted
+/// snapshot only; the stored text stays whole, so the completion carries the full content.
+#[test]
+fn codex_agent_delta_bounds_the_snapshot_but_keeps_the_complete_message() {
+    let chunk = "a".repeat(40 * 1024);
+    let second = "b".repeat(40 * 1024);
+    let total = format!("{chunk}{second}");
+    let records = [
+        json!({"method":"item/started","params":{"item":{"id":"m1","type":"agentMessage","text":""},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/agentMessage/delta","params":{"itemId":"m1","delta":chunk,"threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/agentMessage/delta","params":{"itemId":"m1","delta":second,"threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/completed","params":{"item":{"id":"m1","type":"agentMessage","text":total},"threadId":"th","turnId":"tu"}}),
+    ];
+    let (projected, _) = parse(execution::HarnessKind::Codex, &stream(&records));
+    let messages: Vec<(String, p::ActivityStatus)> = events(projected)
+        .into_iter()
+        .filter_map(|event| match event.data {
+            p::ActivityData::Message(data) if data.role == p::MessageRole::Assistant => {
+                Some((data.text, data.status))
+            }
+            _ => None,
+        })
+        .collect();
+
+    // The delta snapshot that crosses 64 KiB is bounded and marked truncated.
+    let delta_snapshots: Vec<&String> = messages
+        .iter()
+        .filter(|(_, status)| *status == p::ActivityStatus::Running)
+        .map(|(text, _)| text)
+        .collect();
+    assert!(!delta_snapshots.is_empty());
+    assert!(
+        delta_snapshots.iter().all(|text| text.len() <= 64 * 1024),
+        "an emitted snapshot never exceeds the Activity text bound: {:?}",
+        delta_snapshots
+            .iter()
+            .map(|text| text.len())
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        delta_snapshots
+            .iter()
+            .any(|text| text.contains("[truncated")),
+        "the snapshot that crosses the bound is marked truncated"
+    );
+
+    // The completed message carries the full, unbounded text.
+    let completed = messages.last().expect("a completed message");
+    assert_eq!(completed.1, p::ActivityStatus::Completed);
+    assert_eq!(completed.0.len(), total.len());
+    assert_eq!(completed.0, total);
 }
