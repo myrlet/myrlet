@@ -55,7 +55,10 @@ impl RuntimeCore {
                 // (to rebuild the parser's own state) and are never uploaded again, while
                 // `next_seq`, unresolved tool pairing, and run facts carry over.
                 let mut tailer = ActivityTailer::new(harness, record.activity.clone());
-                tailer.absorb_accepted(&record.events_path());
+                if !tailer.absorb_accepted(&record.events_path()) {
+                    tracing::warn!(task = %record.task_id, offset = record.activity.offset,
+                        "Activity replay blocked; restore the original events.jsonl for automatic retry");
+                }
                 entry.seed_activity(ActivityTracker::new(tailer, record.events_path()));
             }
             let Some(execution_ref) = record.execution_ref.clone() else {

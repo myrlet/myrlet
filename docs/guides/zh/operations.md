@@ -86,6 +86,15 @@ Hub 和 Worker 把日志写入 `stdout`/`stderr`，交给 supervisor（`systemd`
 | `403 NotTaskOwner` | Worker 不是该任务或某个祖先的有效 owner。取得所有权或以 Admin 身份操作；参见 [任务所有权](../../architecture/authorization.md#task-ownership)。 |
 | `myrlet append` 返回 `unavailable` 或 `rejected` | 实时 `append` 只能到达活动的 `dispatched` Harness 执行，且其领取 Worker 仍持有原生 stdin 管道。Worker 重启后（`controlChannelLost`）或处理开始关闭后（`closing`），`append` 会被拒绝；检查 `show` / `activity`，并在需要时提交后续任务。 |
 
+### Harness 退出后任务仍为 dispatched
+
+检查 `myrlet show <task-id>`、`myrlet activity <task-id>` 和领取任务的 Worker 日志。若出现 `Activity replay blocked`、`incomplete accepted Activity prefix` 或 `events.jsonl read failed`，Worker 仍需完成最后一次 Activity 上报，会继续重试。不能仅凭心跳消失判断执行结束。
+
+1. 确认原进程组已退出。保留整个任务目录，先做受访问控制的[备份](backup-and-recovery.md)。原始输出可能含有敏感信息。
+2. 检查存储卷、`$MYRLET_HOME/worker/tasks/<task-id>/` 下文件的属主和读取权限。恢复对原 `events.jsonl` 的访问，或从同一次执行的备份恢复经核实完整的文件。保持 `task.json` 和检查点不变。不要用空文件替代日志，也不要拼接其他执行的输出。
+3. 下一次成功轮询会继续上报。核对末尾 Activity、已知的执行结局和任务状态。归档可以在 Finish 后独立完成确认。
+4. 如果证据确定无法恢复，任务所有者或 Admin 可以用 `myrlet cancel <task-id> --reason "原始 Activity 日志无法恢复"` 明确终止协调，并检查取消回执。依赖该任务的其他任务仍会被阻塞。取消不代表交付已完成，Worker 会保留尚未交付的本地证据并继续尝试恢复。另行授权重试前，先核实原执行已经产生的副作用。
+
 ## 保持 Hub 与 Worker 一致
 
 预发布版本不提供混合版本的线上兼容性。请一起升级 Hub 与 Worker：停止 Worker、停止 Hub、备份状态、部署新二进制、先启动 Hub 再启动 Worker，并验证握手以及一个提交的任务达到 `finished`。参见[备份与恢复](backup-and-recovery.md)。

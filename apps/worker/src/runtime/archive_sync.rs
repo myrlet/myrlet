@@ -64,6 +64,12 @@ impl RuntimeCore {
                         return;
                     }
                 };
+                // A temporarily missing or truncated log must not become an immutable
+                // empty/partial archive when we already acknowledged a longer prefix.
+                if archive.raw_length < record.activity.offset {
+                    tracing::warn!(task = %record.task_id, "archive shorter than the Activity checkpoint; retaining local evidence");
+                    return;
+                }
                 entry.seed_archive(Arc::clone(&archive));
                 archive
             }

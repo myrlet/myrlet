@@ -228,6 +228,34 @@ fn absorb_survives_a_truncated_file_and_warns() {
 }
 
 #[test]
+fn a_missing_prefix_blocks_live_and_final_reads_until_replay_succeeds() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("events.jsonl");
+    let prefix = line("accepted");
+    std::fs::write(&path, &prefix).unwrap();
+    let mut first = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    first.poll(&path);
+    let saved = first.checkpoint();
+    std::fs::remove_file(&path).unwrap();
+    let mut resumed = ActivityTailer::new(HarnessKind::Claude, saved.clone());
+    assert!(!resumed.absorb_accepted(&path));
+    assert!(resumed.poll(&path).is_empty());
+    assert!(!resumed.finish(&path).ended);
+    assert_eq!(resumed.checkpoint(), saved);
+    std::fs::write(&path, format!("{prefix}{}", line("new"))).unwrap();
+    let suffix = resumed.poll(&path);
+    assert!(!resumed.replay_pending());
+    assert_eq!(suffix.items.len(), 1);
+    assert_eq!(suffix.items[0].seq, saved.next_seq);
+    assert_message(&suffix.items[0], "new");
+    // After a live read, truncating the file behind the cursor is still not EOF.
+    std::fs::write(&path, &prefix).unwrap();
+    assert!(!resumed.finish(&path).ended);
+    std::fs::write(&path, format!("{prefix}{}", line("new"))).unwrap();
+    assert!(resumed.finish(&path).ended);
+}
+
+#[test]
 fn absorb_is_a_no_op_for_a_fresh_checkpoint() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");

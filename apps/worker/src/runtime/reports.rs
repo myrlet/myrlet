@@ -14,6 +14,7 @@ use protocol::TaskId;
 use tokio::task::JoinHandle;
 use tokio::time::Interval;
 
+use super::activity::ActivityDisposition;
 use super::blocking;
 use super::registry::TaskEntry;
 use super::{RuntimeCore, RuntimeError, PROGRESS_FALLBACK_POLL, REPORT_POLL};
@@ -298,12 +299,12 @@ impl RuntimeCore {
         let Some(upload) = upload else {
             return entry.activity_drained();
         };
-        let accepted = match self
+        let disposition = match self
             .reporter
             .post_activity(connection_id, &record.task_id, &upload.request)
             .await
         {
-            Ok(_) => true,
+            Ok(_) => ActivityDisposition::Accepted,
             Err(error) => {
                 if !matches!(
                     self.on_write_error(&record.task_id, connection_id, &error, "activity"),
@@ -311,12 +312,12 @@ impl RuntimeCore {
                 ) {
                     return false;
                 }
-                // The Hub will never accept this payload (a non-retryable 4xx). Drop the
-                // batch exactly as an accepted one would be dropped, so the tracker can
-                // drain and Finish is never blocked forever; the omission stays visible at
-                // warn level. Persist a drained checkpoint so a restart does not replay the
-                // same permanently rejected events.
-                false
+                // The Hub will never accept this payload (a non-retryable 4xx). Settle it as
+                // rejected so the tracker can drop the batch and Finish is never blocked
+                // forever; the omission stays visible at warn level. Persist a drained
+                // checkpoint so a restart does not replay the same permanently rejected
+                // events.
+                ActivityDisposition::Rejected
             }
         };
         // The checkpoint becomes durable only for the final batch that empties the queue. An
@@ -330,13 +331,19 @@ impl RuntimeCore {
             )
             .await
             {
-                tracing::warn!(task = %record.task_id, %error, accepted, "Activity checkpoint was not saved");
+                tracing::warn!(
+                    task = %record.task_id,
+                    %error,
+                    ?disposition,
+                    "Activity checkpoint was not saved"
+                );
                 return false;
             }
         }
         entry.with_activity(|tracker| {
-            tracker.acknowledged(
-                upload.acknowledged,
+            tracker.settle(
+                disposition,
+                upload.covered,
                 upload.request.run,
                 record.finish_pending(),
             )
