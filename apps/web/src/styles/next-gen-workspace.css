@@ -549,7 +549,6 @@
   background: var(--slot-kind-other);
 }
 
-.worker-cluster-overflow,
 .worker-slot-overflow {
   flex: none;
   color: var(--text-muted);
@@ -825,8 +824,6 @@
 /* Zero running is one quiet line, never a row of empty Slot cards. */
 .worker-lane:has(.worker-lane-idle-line) { background: var(--bg-well); }
 .worker-lane:has(.worker-lane-idle-line) .worker-lane-header { border-bottom: 0; }
-/* A very large reported capacity collapses its tail into a count, so a lane
-   header never grows a wall of segments. */
 @media (forced-colors: active) {
   .worker-slot-segment,
   .worker-cluster-dot {
@@ -874,6 +871,8 @@
 }
 @container (max-width: 520px) {
   .worker-lane-sub { align-items: flex-start; }
+  .worker-lane-executor .mono { display: none; }
+  .worker-lane-executor-kind { font-weight: 500; }
   .worker-lane-metrics { gap: 4px 8px; }
   .worker-slot-bar { max-width: 30cqi; flex-wrap: nowrap; }
   .worker-slot-segment { min-width: 0; }

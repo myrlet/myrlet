@@ -4,13 +4,13 @@ import type { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, TaskRecord, WorkerRecord } from "../api/types";
 
 /** Only fields omitted from the board snapshot that are needed on a card. */
-export type TaskCardFacts = Pick<TaskRecord, "updatedAtMs" | "progress"> & Pick<TaskRecord["task"], "routing"> & { startedAtMs: number | null };
+export type TaskCardFacts = Pick<TaskRecord, "updatedAtMs" | "progress"> & Pick<TaskRecord["task"], "routing"> & { startedAtMs: number | null; endedAtMs: number | null };
 // Absent means pending. A null entry is a failed read, retried on the next snapshot.
 const Facts = createContext<{ workers: readonly WorkerRecord[]; workerById: ReadonlyMap<string, WorkerRecord>; factsById: ReadonlyMap<string, TaskCardFacts | null> }>({ workers: [], workerById: new Map(), factsById: new Map() });
 export const useTaskCardFacts = () => useContext(Facts);
 
 function factsFor(record: TaskRecord): TaskCardFacts {
-  return { updatedAtMs: record.updatedAtMs, routing: record.task.routing, progress: record.progress, startedAtMs: record.run?.startedAtMs ?? null };
+  return { updatedAtMs: record.updatedAtMs, routing: record.task.routing, progress: record.progress, startedAtMs: record.run?.startedAtMs ?? null, endedAtMs: record.run?.endedAtMs ?? null };
 }
 
 export function TaskCardFactsProvider({ tasks, selected, client, workers, children }: {

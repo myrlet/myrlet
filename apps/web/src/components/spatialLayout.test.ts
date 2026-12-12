@@ -97,6 +97,77 @@ describe("buildSpatialLayout standalone grid", () => {
   });
 });
 
+describe("buildSpatialLayout relation groups", () => {
+  const dependencyPair = () => [
+    makeSnapshot("upstream", { status: "finished", createdAtMs: 1 }),
+    makeSnapshot("downstream", { status: "queued", dependencies: ["upstream"], createdAtMs: 2 }),
+  ];
+  const independent = (count: number) => tasks(count);
+
+  it("groups dependency-linked Tasks instead of dropping them into the independent grid", () => {
+    // Six Tasks chained by dependencies plus two independent Tasks: the linked
+    // body must stay one framed group, never flattened into the independent
+    // grid where only its one edge would cross arbitrary rows.
+    const linked = [
+      makeSnapshot("dep-a", { status: "finished", createdAtMs: 1 }),
+      makeSnapshot("dep-b", { status: "finished", dependencies: ["dep-a"], createdAtMs: 2 }),
+      makeSnapshot("dep-c", { status: "finished", dependencies: ["dep-b"], createdAtMs: 3 }),
+      makeSnapshot("dep-d", { status: "queued", dependencies: ["dep-c"], createdAtMs: 4 }),
+      makeSnapshot("dep-e", { status: "queued", dependencies: ["dep-d"], createdAtMs: 5 }),
+      makeSnapshot("dep-f", { status: "queued", dependencies: ["dep-e"], createdAtMs: 6 }),
+    ];
+    const layout = buildSpatialLayout([...linked, ...independent(2)], new Set(), 3);
+    expect(layout.groups).toHaveLength(1);
+    expect(layout.groups[0].tasks.map((task) => task.id).sort()).toEqual(
+      linked.map((task) => task.id).sort(),
+    );
+    expect(layout.standalone.map((task) => task.id).sort()).toEqual(["task-00", "task-01"]);
+  });
+
+  it("places each dependency upstream in an earlier column than its dependent", () => {
+    const layout = buildSpatialLayout(dependencyPair(), new Set(), 3);
+    const upstream = layout.positions.get("upstream")!;
+    const downstream = layout.positions.get("downstream")!;
+    expect(upstream.x).toBeLessThan(downstream.x);
+    expect(upstream.y).toBe(downstream.y);
+  });
+
+  it("keeps a dependency edge inside its group frame and visible between the columns", () => {
+    const pair = dependencyPair();
+    const layout = buildSpatialLayout(pair, new Set(), 3);
+    const [edge] = computeAtlasEdges(pair, layout.positions);
+    expect(edge.kind).toBe("dependency");
+    const frame = layout.groups[0];
+    expect(edge.sourceX).toBeGreaterThanOrEqual(frame.x);
+    expect(edge.targetX).toBeLessThanOrEqual(frame.x + frame.width);
+  });
+
+  it("keeps independent Tasks in a compact responsive grid, not inside a frame", () => {
+    const layout = buildSpatialLayout(independent(4), new Set(), 3);
+    expect(layout.groups).toHaveLength(0);
+    expect(layout.standalone).toHaveLength(4);
+    expect(layout.standaloneZone).not.toBeNull();
+    // Balance four cards into two equal rows instead of a lone fourth card.
+    expect(new Set(layout.nodes.map((node) => node.x)).size).toBe(2);
+  });
+
+  it("keeps an upstream anchor when a dependency group collapses", () => {
+    const layout = buildSpatialLayout(dependencyPair(), new Set(["upstream"]), 3);
+    const group = layout.groups[0];
+    expect(group.collapsed).toBe(true);
+    expect(group.rootId).toBe("upstream");
+    expect(layout.nodes.map((node) => node.task.id)).toEqual(["upstream"]);
+    expect(layout.nodes[0].task.status).toBe("finished");
+  });
+
+  it("is deterministic for the same Task list and collapse set", () => {
+    const pair = dependencyPair();
+    const first = buildSpatialLayout(pair, new Set(), 3);
+    const second = buildSpatialLayout([...pair].reverse(), new Set(), 3);
+    expect([...second.positions.entries()]).toEqual([...first.positions.entries()]);
+  });
+});
+
 const VIEW: AtlasView = { panX: 100, panY: 50, scale: 1 };
 
 describe("revealTaskInView", () => {

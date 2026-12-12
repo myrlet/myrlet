@@ -136,17 +136,21 @@ export function WorkspaceViewStack({
     nav.setFlyToTaskId(finderTarget);
     const frame = requestAnimationFrame(() => {
       const card = workspaceRef.current?.querySelector<HTMLElement>(
-        `.atlas-node[data-task-id="${CSS.escape(finderTarget)}"]`,
+        `.atlas-node[data-task-id="${CSS.escape(finderTarget)}"], .atlas-compact-row[data-task-id="${CSS.escape(finderTarget)}"] .atlas-compact-select`,
       );
       card?.focus({ preventScroll: true });
+      if (card?.classList.contains("atlas-compact-select")) card.scrollIntoView?.({ block: "nearest" });
       setFinderTarget(null);
     });
     return () => cancelAnimationFrame(frame);
   }, [boardMode, canvasTaskIds, finderTarget, nav.setFlyToTaskId, workspaceRef]);
 
-  const openTaskDetailFromList = (taskId: string): void => {
+  const openTaskDetailFromList = (taskId: string, options?: { focus?: boolean }): void => {
     onCloseListPanel();
-    nav.selectTaskFromList(taskId);
+    /* A keyboard-opened detail takes focus; the finder's List trigger is the
+       return point recorded by the inspector. */
+    nav.selectTaskFromList(taskId, !canvasTaskIds.has(taskId));
+    if (options?.focus) inspector.focusDetail();
   };
 
   const splitOpen = inspector.open && !inspector.expanded;

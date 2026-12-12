@@ -27,7 +27,8 @@ it("navigates from search and rows, scrolls the highlight and distinguishes Ente
   fireEvent.keyDown(second, { key: "ArrowUp" });
   expect(document.activeElement).toBe(first);
   fireEvent.keyDown(first, { key: "Enter", shiftKey: true });
-  expect(inspect.mock.calls).toEqual([[rows[0].id]]);
+  // The keyboard path also asks the workspace to hand focus to the details.
+  expect(inspect.mock.calls).toEqual([[rows[0].id, { focus: true }]]);
 });
 
 it("expands and collapses a subtree from the row control", () => {
@@ -43,6 +44,16 @@ it("expands and collapses a subtree from the row control", () => {
   expect(rows).toHaveLength(2);
   fireEvent.click(screen.getByRole("button", { name: "Collapse subtasks" }));
   expect(toggle).toHaveBeenCalledWith(parent.id);
+});
+
+it("names Enter as Locate and Shift+Enter as Details in the footer", () => {
+  render(<TaskListPanel rows={rows} workers={[]} selectedTaskId={null} allExpanded={false}
+    hasTreeRows={false} filterActive={false} onSelectTask={vi.fn()} onOpenDetail={vi.fn()}
+    onToggleExpand={vi.fn()} onToggleExpandAll={vi.fn()} onClearFilters={vi.fn()} onClose={vi.fn()} />);
+  const footer = document.querySelector(".list-panel-keyboard") as HTMLElement;
+  expect(footer.textContent).toContain("Locate on canvas");
+  expect(footer.textContent).toContain("Open details");
+  expect(footer.textContent).not.toMatch(/↵\s*Open\b/);
 });
 
 it("returns Escape to the List trigger even when a shortcut opened the finder from another control", () => {

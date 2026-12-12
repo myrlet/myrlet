@@ -5,8 +5,7 @@
  * `activeTasks` is the authoritative occupancy count; global Snapshot Tasks
  * only decide the Harness hue of an occupied Slot, never how many are occupied.
  * A Worker that has not reported inventory is counted as unreported rather than
- * guessed as zero. Large fleets keep the strip compact: segments past the
- * limit collapse into a `+N` tail while the textual counts stay exact.
+ * guessed as zero. Large fleets use proportional bands so no occupancy is lost.
  */
 
 import { useMemo } from "react";
@@ -21,8 +20,8 @@ type ColoredKind = (typeof COLORED_KINDS)[number];
 
 export type ClusterSlotKind = ColoredKind | "other" | "free";
 
-/** Segments rendered before the remaining capacity collapses into `+N`. */
-export const MAX_CLUSTER_SEGMENTS = 36;
+/** Below this density, render each Slot individually. */
+export const MAX_CLUSTER_SEGMENTS = 96;
 
 export interface ClusterKindCount {
   readonly kind: ColoredKind;
@@ -36,8 +35,6 @@ export interface ClusterSlots {
   readonly activeSlots: number;
   readonly freeSlots: number;
   readonly segments: readonly ClusterSlotKind[];
-  /** Slots represented by the `+N` tail instead of a segment. */
-  readonly hiddenSegments: number;
   /** Non-zero known Harness kinds among occupied Slots. */
   readonly kindCounts: readonly ClusterKindCount[];
   /** Occupied Slots whose Task has an unknown or neutral Executor kind. */
@@ -79,20 +76,6 @@ export function buildClusterSlots(
     taskKindsByWorker.set(task.claimedWorkerId, kinds);
   }
 
-  const limit = nonNegativeCount(segmentLimit);
-  const segments: ClusterSlotKind[] = [];
-  let hiddenSegments = 0;
-
-  /* Push only what the strip can show; the rest is a count, not a DOM node. */
-  const pushSegments = (kind: ClusterSlotKind, count: number): void => {
-    const room = Math.max(0, limit - segments.length);
-    const visible = Math.min(room, count);
-    for (let index = 0; index < visible; index += 1) {
-      segments.push(kind);
-    }
-    hiddenSegments += count - visible;
-  };
-
   const kindCounts: Record<ColoredKind, number> = { claude: 0, codex: 0, pi: 0 };
   let totalSlots = 0;
   let activeSlots = 0;
@@ -121,26 +104,24 @@ export function buildClusterSlots(
       const count = Math.min(remaining, reportedKinds?.[kind] ?? 0);
       if (count > 0) {
         kindCounts[kind] += count;
-        pushSegments(kind, count);
         remaining -= count;
       }
     }
 
     otherActive += remaining;
-    pushSegments("other", remaining);
-    pushSegments("free", slots - occupied);
   }
 
+  const freeSlots = totalSlots - activeSlots;
+  const entries = COLORED_KINDS.map(kind => ({ kind, count: kindCounts[kind] })).filter(item => item.count);
+  const bands = [...entries, { kind: "other" as const, count: otherActive }, { kind: "free" as const, count: freeSlots }]
+    .filter(item => item.count);
   return {
     reported: reportedWorkers > 0,
     totalSlots,
     activeSlots,
-    freeSlots: Math.max(0, totalSlots - activeSlots),
-    segments,
-    hiddenSegments,
-    kindCounts: COLORED_KINDS.map((kind) => ({ kind, count: kindCounts[kind] })).filter(
-      (entry) => entry.count > 0,
-    ),
+    freeSlots,
+    segments: totalSlots <= segmentLimit ? bands.flatMap(({ kind, count }) => Array<ClusterSlotKind>(count).fill(kind)) : [],
+    kindCounts: entries,
     otherActive,
     unreportedWorkers,
   };
@@ -182,6 +163,12 @@ export function ClusterSlotSummary({ workers, tasks }: ClusterSlotSummaryProps) 
       ? `${summary.unreportedWorkers} online ${summary.unreportedWorkers === 1 ? "Worker has" : "Workers have"} not reported inventory.`
       : undefined;
 
+  const bands = summary.segments.length ? summary.segments.map(kind => ({ kind, count: 1 })) : [
+    ...summary.kindCounts,
+    { kind: "other", count: summary.otherActive },
+    { kind: "free", count: summary.freeSlots },
+  ].filter(item => item.count);
+
   return (
     <div
       className="worker-cluster"
@@ -190,17 +177,15 @@ export function ClusterSlotSummary({ workers, tasks }: ClusterSlotSummaryProps) 
       title={coverageNote}
     >
       <span className="worker-cluster-bar" aria-hidden="true">
-        {summary.segments.map((kind, index) => (
+        {bands.map(({ kind, count }, index) => (
           <span
             key={`${kind}-${index}`}
             className="worker-slot-segment"
             data-kind={kind}
+            style={{ flexGrow: count }}
             data-state={kind === "free" ? "free" : "busy"}
           />
         ))}
-        {summary.hiddenSegments > 0 ? (
-          <span className="worker-cluster-overflow tabular">+{summary.hiddenSegments}</span>
-        ) : null}
       </span>
 
       <span className="worker-cluster-label tabular">

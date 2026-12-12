@@ -29,6 +29,7 @@ import { DetailSection } from "./DetailSection";
 import { PlanSection } from "./ExecutionPlan";
 import { InlineExecutionDetails } from "./InlineExecutionDetails";
 import { InlineTaskDescription } from "./InlineTaskDescription";
+import { RecentActivity } from "./RecentActivity";
 import { Relations } from "./OverviewRelations";
 import { ResultAndArtifacts, TaskRelatedResources } from "./ResultAndArtifacts";
 import { useTaskDeliverables } from "./useTaskDeliverables";
@@ -329,8 +330,7 @@ export function UnifiedTaskPanel({
   const running = task.status === "dispatched" && task.run?.endedAtMs == null;
   const live = running && task.run?.startedAtMs != null && !task.cancelState && hubConnected && online !== false;
 
-  /* Parse deliverables once here, not in both children, and off the initial
-     bundle: the Markdown extractor is loaded on demand. */
+  // The two Overview consumers share one projection of reported links.
   const deliverables = useTaskDeliverables(task);
   const showPlan = !(
     (isPreRunStatus(task.status) || task.status === "cancelled") &&
@@ -411,6 +411,10 @@ export function UnifiedTaskPanel({
       )}
 
       {planSection}
+      {!overviewOnly && task.status === "dispatched" && task.activityCount > 0 && (
+        <RecentActivity key={task.id} task={task} clientRef={effectiveClientRef} activityHint={activityHint}
+          onOpenActivity={() => { setActiveTab("activity"); detailsTriggerRef?.current?.focus(); }} />
+      )}
       <InlineTaskDescription prompt={task.task.prompt} onCopyText={onCopyText} />
 
       <TaskRelatedResources related={deliverables.related} />

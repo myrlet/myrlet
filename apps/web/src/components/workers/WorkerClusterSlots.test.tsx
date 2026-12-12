@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { makeSnapshot, makeWorker } from "../../test/fixtures";
 import {
-  MAX_CLUSTER_SEGMENTS,
   buildClusterSlots,
   ClusterSlotSummary,
 } from "./WorkerClusterSlots";
@@ -64,8 +63,9 @@ describe("buildClusterSlots", () => {
 
     expect(summary.totalSlots).toBe(800);
     expect(summary.activeSlots).toBe(40);
-    expect(summary.segments.length).toBe(MAX_CLUSTER_SEGMENTS);
-    expect(summary.hiddenSegments).toBe(800 - MAX_CLUSTER_SEGMENTS);
+    const { container } = render(<ClusterSlotSummary workers={workers} tasks={[]} />);
+    const bands = container.querySelectorAll<HTMLElement>(".worker-slot-segment");
+    expect(Array.from(bands, band => band.style.flexGrow)).toEqual(["40", "760"]);
   });
 
   it("never counts more occupied Slots than reported capacity", () => {

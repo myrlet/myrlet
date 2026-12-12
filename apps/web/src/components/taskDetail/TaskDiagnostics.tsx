@@ -44,7 +44,7 @@ export function BlockerDiagnostic({ task, tree, snapshots, labels, onSelect, con
   onSelect?: (id: string) => void;
   connected: boolean;
 }) {
-  const { factsById } = useTaskCardFacts();
+  const { factsById, workerById } = useTaskCardFacts();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!connected) return;
@@ -66,9 +66,12 @@ export function BlockerDiagnostic({ task, tree, snapshots, labels, onSelect, con
         const latest = record && (!snapshot || record.updatedAtMs > snapshot.updatedAtMs) ? record : snapshot;
         const name = snapshot?.title || record?.task.title || tree?.related.find(t => t.id === id)?.title || labels?.get(id);
         const progress = latest && progressSummaryOf(latest);
-        const started = record?.run?.startedAtMs ?? factsById.get(id)?.startedAtMs;
+        const cached = factsById.get(id);
+        const started = record?.run?.startedAtMs ?? cached?.startedAtMs;
+        const ended = record?.run?.endedAtMs ?? cached?.endedAtMs;
+        const worker = latest?.claimedWorkerId ? workerById.get(latest.claimedWorkerId) : null;
         const hasSteps = progress && progress.totalSteps > 0;
-        const running = connected && status === "dispatched" && record?.run?.endedAtMs == null;
+        const running = connected && status === "dispatched" && ended == null && worker?.online !== false;
         const time = hasSteps && running && started != null ? formatDuration(started, now)
           : latest ? formatRelativeTime(latest.updatedAtMs, now) : null;
         return <button className="blocker-link" type="button" key={id} title={id}

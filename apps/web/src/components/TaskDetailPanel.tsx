@@ -6,6 +6,7 @@ import { ArrowLeft, ArrowUpRight, Inbox, RotateCcw } from "lucide-react";
 import type { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, TaskRecord, TaskTreeResponse, WorkerRecord } from "../api/types";
 import { formatRelativeTime } from "../format";
+import { hasResultMarkdown } from "../model/taskResult";
 import { workerSlots } from "../model/workerInventory";
 import { isWorkerOnline, workerLabel } from "../model/workerPresence";
 import type { ActivityHint } from "../state/useTaskActivity";
@@ -229,7 +230,7 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
           loading={false}
           onClose={onClose}
           expanded={expanded}
-          onToggleExpanded={onToggleExpanded ?? (() => undefined)}
+          onToggleExpanded={toggleReader}
         />
         <div className="detail-body">
           {error === null ? (
@@ -279,6 +280,16 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     );
   }
 
+  function toggleReader() {
+    if (!expanded && task) {
+      const { result, summary, artifacts, links } = task.deliverable;
+      const hasOutput = hasResultMarkdown(result?.markdown) || summary?.trim() || artifacts.length || links.length;
+      setReadingMode(jsonMode ? "JSON" : tab === "overview" && task.status === "finished" && hasOutput
+        ? "Result & Artifacts" : "Activity");
+    }
+    onToggleExpanded?.();
+  }
+
   const header = (
       <LoadedDetailHeader
         historyLabel={props.fromHistory ? (task.archivedAtMs != null ? "History · Archived" : "History") : undefined}
@@ -292,7 +303,7 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
         jsonMode={jsonMode}
         onToggleJson={() => setJsonMode(!jsonMode)}
         expanded={expanded}
-        onToggleExpanded={onToggleExpanded ?? (() => undefined)}
+        onToggleExpanded={toggleReader}
         returnTask={returnTask}
         onReturnTask={onReturnTask}
         onLocateInList={onLocateInList}

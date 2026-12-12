@@ -13,16 +13,15 @@
 }
 
 .detail-header.task-header { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 4px; container-type: inline-size; }
-.task-header-topline, .task-header-facts, .task-header-id, .detail-header-tools, .task-header-actions, .task-header-context { display: flex; align-items: center; min-width: 0; gap: 6px; }
+.task-header-topline, .task-header-facts, .task-header-id, .detail-header-tools, .task-header-context { display: flex; align-items: center; min-width: 0; gap: 6px; }
 .task-header-topline { height: 36px; justify-content: space-between; }
 .task-header-context { flex: 1; overflow: hidden; white-space: nowrap; font-size: var(--text-xs); color: var(--text-secondary); }
 .task-header-context .detail-breadcrumb { flex-wrap: nowrap; overflow: hidden; }
-.detail-header-tools, .task-header-actions { flex: none; gap: 2px; }
+.detail-header-tools { flex: none; gap: 2px; }
 .task-header .detail-title { margin: 0; min-height: 2.8em; text-wrap: pretty; }
-.task-header-facts { justify-content: space-between; min-height: 26px; }
+.task-header-facts { min-height: 26px; }
 .task-header-facts .detail-meta-tags { display: flex; flex: 1; min-width: 0; gap: 5px; }
 .task-header-facts .detail-header-time { margin-inline-start: auto; font-size: var(--text-xs); color: var(--text-secondary); }
-.task-header-actions { position: relative; }
 .task-header-id { height: 24px; }
 .task-header-id .detail-id-chip { height: 22px; }
 @container (max-width: 335px) {
@@ -321,64 +320,6 @@
   flex: none;
   color: var(--text-muted);
   font-size: var(--text-xs);
-}
-
-.task-actions-menu {
-  position: absolute;
-  z-index: 3;
-  inset: calc(100% + 4px) 0 auto auto;
-  display: grid;
-  gap: var(--space-1);
-  width: 200px;
-  padding: var(--space-2);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-popover);
-}
-.task-actions-menu small { color: var(--text-secondary); }
-.task-action-unavailable[aria-disabled="true"] { color: var(--text-muted); cursor: not-allowed; }
-
-/* Lifecycle controls keep their meaning read-only but still look like the
-   action they describe: primary Dispatch/Release, outlined Retry, muted danger
-   Cancel. All remain `aria-disabled` with the reason in the title. */
-.task-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  height: 24px;
-  padding: 0 9px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: not-allowed;
-}
-
-.task-action[aria-disabled="true"] {
-  opacity: 0.85;
-}
-
-.task-action-primary {
-  border-color: var(--control-primary-bg);
-  background: var(--control-primary-bg);
-  color: var(--control-primary-fg);
-}
-
-.task-action-outline {
-  border-color: var(--border-default);
-  background: transparent;
-  color: var(--text-secondary);
-}
-
-.task-action-danger {
-  border-color: var(--status-cancelled-border);
-  background: color-mix(in srgb, var(--status-cancelled-bg) 55%, transparent);
-  color: var(--status-cancelled-fg);
 }
 
 .detail-header-tools .detail-header-tool-btn[aria-disabled="true"] {

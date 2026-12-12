@@ -148,25 +148,22 @@ describe("TaskDetailPanel unified task view", () => {
     expect(screen.queryByText("Task instructions")).toBeNull();
   });
 
-  it("keeps live activity and the timeline out of Overview until Activity tab is opened", async () => {
+  it("previews a bounded tail for a dispatched Task and opens the full Activity on demand", async () => {
     const client = new HubClient({ baseUrl: "http://localhost" });
     const read = vi.spyOn(client, "getTaskActivity").mockResolvedValue({
-      taskId: "dispatched", items: [], truncated: false,
+      taskId: "dispatched", truncated: false,
+      items: [{ seq: 23, kind: "message", data: { role: "assistant", status: "completed", text: "Verifying the build" } }],
     });
     const view = renderPanel(makeTaskRecord("dispatched", {
-      status: "dispatched",
-      activityCount: 1,
+      status: "dispatched", activityCount: 24,
       run: { executorKind: "claude", model: null, sessionId: null, startedAtMs: 1_000, endedAtMs: null, usage: null },
     }), client);
-
-    expect(view.container.querySelector(".live-activity")).toBeNull();
-    expect(screen.queryByLabelText("Recent execution activity")).toBeNull();
+    expect(await screen.findByText("Verifying the build")).toBeTruthy();
+    expect(read).toHaveBeenCalledWith("dispatched", 11, 12, expect.any(AbortSignal));
     expect(view.container.querySelector(".execution-timeline")).toBeNull();
-    expect(screen.queryByText("Execution timeline")).toBeNull();
-    expect(read).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
-    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Open Activity" }));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("tab", { name: /Activity/ }).getAttribute("aria-selected")).toBe("true");
   });
 
   it("surfaces a failed final Harness turn as an observation, not a Task verdict", () => {

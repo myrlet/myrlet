@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { TaskStatus } from "../../api/types";
@@ -58,27 +58,16 @@ describe("LoadedDetailHeader", () => {
       "Close task detail",
     ]);
 
-    const utility = screen.getByRole("group", { name: "Task actions" });
-    expect(within(utility).getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual([
-      "Retry",
-    ]);
-
     // The close control lives once, pinned in the top-right tools.
     expect(screen.getAllByRole("button", { name: "Close task detail" })).toHaveLength(1);
     expect(container.querySelector(".detail-header-tools")?.contains(tools)).toBe(true);
     expect(container.querySelector(".task-header-id")?.textContent).toContain("task_heade");
   });
 
-  it.each([
-    ["draft", "Dispatch", "Delete"], ["held", "Release", "Cancel"],
-    ["queued", "Cancel", null], ["dispatched", "Cancel", null], ["finished", "Retry", null],
-  ] as const)("explains unavailable web actions for %s", (status, primary, secondary) => {
+  it.each(["draft", "held", "queued", "dispatched", "finished", "cancelled"] as const)("exposes only read actions for %s", status => {
     renderHeader(false, status);
-    expect(screen.getByRole("button", { name: primary }).getAttribute("aria-disabled")).toBe("true");
-    if (secondary) {
-      fireEvent.click(screen.getByRole("button", { name: "More Task actions" }));
-      expect(screen.getByRole("menuitem", { name: secondary }).getAttribute("aria-disabled")).toBe("true");
-    }
+    expect(screen.queryByRole("button", { name: /^(Dispatch|Release|Cancel|Retry|Delete|More Task actions)$/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Copy Task ID" })).toBeTruthy();
   });
 
   it("describes archive cleanup as an eligibility rule the Hub does not observe", () => {
@@ -142,46 +131,6 @@ describe("LoadedDetailHeader", () => {
     expect(json.getAttribute("aria-disabled")).toBe("true");
     expect(json.getAttribute("aria-description")).toContain("once the Task record loads");
     expect(screen.getByText("task_pendi…_001")).toBeTruthy();
-  });
-
-  it("styles lifecycle controls by meaning while keeping them read-only", () => {
-    const { rerender } = renderHeader(false, "draft");
-    expect(screen.getByRole("button", { name: "Dispatch" }).className).toContain("task-action-primary");
-    rerender(
-      <LoadedDetailHeader
-        task={makeTaskRecord("task_header_wrap", { status: "held" })}
-        tree={null}
-        loading={false}
-        copyId={vi.fn()}
-        onCopyText={vi.fn()}
-        onSelectTask={vi.fn()}
-        onClose={vi.fn()}
-        jsonMode={false}
-        onToggleJson={vi.fn()}
-        expanded={false}
-        onToggleExpanded={vi.fn()}
-      />,
-    );
-    expect(screen.getByRole("button", { name: "Release" }).className).toContain("task-action-primary");
-    rerender(
-      <LoadedDetailHeader
-        task={makeTaskRecord("task_header_wrap", { status: "finished" })}
-        tree={null}
-        loading={false}
-        copyId={vi.fn()}
-        onCopyText={vi.fn()}
-        onSelectTask={vi.fn()}
-        onClose={vi.fn()}
-        jsonMode={false}
-        onToggleJson={vi.fn()}
-        expanded={false}
-        onToggleExpanded={vi.fn()}
-      />,
-    );
-    const retry = screen.getByRole("button", { name: "Retry" });
-    expect(retry.className).toContain("task-action-outline");
-    expect(retry.getAttribute("aria-disabled")).toBe("true");
-    expect(retry.getAttribute("aria-description")).toContain("read-only");
   });
 
 });

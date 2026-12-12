@@ -34,8 +34,7 @@ interface AtlasModelView {
   readonly cardMetrics?: AtlasCardMetrics;
   /** Cards that match no active filter, muted in place (`dim` mode). */
   readonly filteredOutIds: ReadonlySet<string> | null;
-  /** Hide the Space token while every card belongs to the same Space. */
-  /** The selected Task's one-hop related ids; unrelated cards dim to 55%. */
+  /** The selected Task and its one-hop relations stay at full contrast. */
   readonly relationTaskIds: ReadonlySet<string>;
   readonly selectedTaskId: string | null;
 }
@@ -67,6 +66,11 @@ interface AtlasCanvasProps {
   /** World-space decoration drawn under the cards (group frames). */
   readonly overlays?: ReactNode;
   readonly children?: ReactNode;
+  /**
+   * A stage too narrow for the world renders this scrollable stand-in instead,
+   * keeping the measured host node (and its ResizeObserver) in place.
+   */
+  readonly compactContent?: ReactNode;
 }
 
 export function AtlasCanvas({
@@ -78,19 +82,33 @@ export function AtlasCanvas({
   empty,
   overlays,
   children,
+  compactContent,
 }: AtlasCanvasProps) {
   const { view, panning, animating = false, lod = "standard" } = frame;
+  const compact = compactContent !== undefined;
   const { layout, positions, edges, workerById, density, cardMetrics, filteredOutIds, relationTaskIds, selectedTaskId } = model;
   return (
     <section
-      ref={stageRef} className="atlas-stage" aria-label="Dependency graph canvas" data-panning={panning} data-lod={lod} data-low-zoom={view.scale < 0.75 || undefined}
-      onPointerDown={interaction.onPointerDown} onPointerMove={interaction.onPointerMove}
-      onPointerUp={(event) => interaction.onPointerUp(event, true)}
-      onPointerCancel={(event) => interaction.onPointerUp(event, false)}
-      style={{ touchAction: "none", userSelect: "none", cursor: panning ? "grabbing" : "grab" }}
+      ref={stageRef}
+      className={compact ? "atlas-stage atlas-stage-compact" : "atlas-stage"}
+      aria-label={compact ? "Task relationships" : "Dependency graph canvas"}
+      data-panning={compact ? undefined : panning}
+      data-lod={lod}
+      data-low-zoom={view.scale < 0.75 || undefined}
+      onPointerDown={compact ? undefined : interaction.onPointerDown}
+      onPointerMove={compact ? undefined : interaction.onPointerMove}
+      onPointerUp={compact ? undefined : (event) => interaction.onPointerUp(event, true)}
+      onPointerCancel={compact ? undefined : (event) => interaction.onPointerUp(event, false)}
+      style={
+        compact
+          ? undefined
+          : { touchAction: "none", userSelect: "none", cursor: panning ? "grabbing" : "grab" }
+      }
     >
       {empty}
-      {layout.nodes.length === 0 ? null : (
+      {compact ? (
+        compactContent
+      ) : layout.nodes.length === 0 ? null : (
         <div
           className="atlas-world"
           data-animating={animating && !panning ? "true" : undefined}

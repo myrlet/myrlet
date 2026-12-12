@@ -105,17 +105,13 @@
 .inspector-metadata .meta-cell { flex-direction: row; align-items: center; gap: 6px; }
 .inspector-metadata .meta-label { font-size: var(--type-meta); }
 
-.inspector-plan-meter > span { display: block; flex: 0 1 auto; min-width: 0; height: 100%; background: var(--status-queued-fg); opacity: 0.42; }
+.inspector-plan-meter > span { display: block; flex: 0 1 auto; min-width: 0; height: 100%; background: var(--text-muted); opacity: 0.32; }
 .inspector-plan-meter > span[data-status="done"] { background: var(--status-online-fg); opacity: 1; }
 .inspector-plan-meter > span[data-status="running"] { background: var(--status-dispatched-fg); opacity: 1; }
 .inspector-plan-meter > span[data-status="blocked"] { background: var(--status-held-fg); opacity: 1; }
 .inspector-plan-meter > span[data-status="skipped"] { background: var(--text-muted); opacity: 0.3; }
 .overview-plan-section[data-historical] .inspector-plan-meter > span[data-status="running"],
-.overview-plan-section[data-historical] .inspector-plan-meter > span[data-status="blocked"] { opacity: 0.55; }
-@media (prefers-reduced-motion: no-preference) {
-  .inspector-plan-meter > span[data-status="running"] { animation: plan-segment-live 1.8s ease-in-out infinite alternate; }
-}
-@keyframes plan-segment-live { from { filter: saturate(0.8); } to { filter: saturate(1.25) brightness(1.08); } }
+.overview-plan-section[data-historical] .inspector-plan-meter > span[data-status="blocked"] { background: var(--text-muted); opacity: 0.42; }
 
 /* Unified Task Panel: one task narrative, with source boundaries stated. */
 .detail-body:has(.unified-task-panel) {

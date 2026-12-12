@@ -19,6 +19,7 @@ const SHORTCUTS: readonly { readonly keys: string; readonly label: string }[] = 
   { keys: "Shift+F", label: "Center the selected Task on the Canvas" },
   { keys: "0", label: "Reset Canvas zoom to 100%" },
   { keys: "↑ / ↓", label: "Move selection in the Task finder" },
+  { keys: "Enter", label: "Locate the selected Task on the Canvas" },
   { keys: "Shift+Enter", label: "Open Task detail directly from the finder" },
   { keys: "Esc", label: "Close the active overlay, or clear the selection" },
   { keys: "?", label: "Show this shortcut sheet" },

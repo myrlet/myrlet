@@ -614,6 +614,7 @@
   .workspace-nav-slash { display: none; }
   .workspace-bar-action, .workspace-bar .mode-switch-btn { gap: 3px; padding: 0 5px; }
   .workspace-chrome .workspace-health { position: absolute; top: calc(100% + 4px); right: 8px; }
+  .workspace-root[data-hub-offline="true"] .atlas-stage-compact { padding-top: 32px; }
   .workspace-root[data-hub-offline="true"] .worker-slots-rail-head { padding-right: 110px; }
 }
 
@@ -1177,5 +1178,7 @@
 }
 
 .list-panel-status-heading { padding: 12px 12px 4px; color: var(--text-muted); font-size: var(--text-sm); font-weight: 500; list-style: none; }
-.list-panel-keyboard { flex: none; display: flex; align-items: center; justify-content: flex-start; gap: 8px; padding: 9px 16px; color: var(--text-secondary); font-size: var(--text-xs); border-top: 1px solid var(--border-subtle); }
+.list-panel-keyboard { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 14px; padding: 9px 16px; color: var(--text-secondary); font-size: var(--text-xs); border-top: 1px solid var(--border-subtle); }
+.list-panel-key { display: inline-flex; align-items: center; gap: 4px; }
+.list-panel-key .kbd { height: 18px; min-width: 18px; padding: 0 5px; }
 .workspace-list-panel { background: var(--bg-raised); }

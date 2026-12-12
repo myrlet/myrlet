@@ -82,7 +82,7 @@ function StepCells({ step, historical }: { readonly step: ProgressStep; readonly
     actual !== null
       ? actual
       : step.status === "running" && startedClock !== null
-        ? `since ${startedClock}`
+        ? `${historical ? "Started" : "since"} ${startedClock}`
         : null;
   const estText = hasEstimate ? `Est. ${formatCount(step.estimateMin)}m` : null;
 
@@ -205,7 +205,7 @@ export function PlanSection({
           className="overview-plan-section"
           meta={
             <span className="overview-plan-section-counts tabular">
-              {aggregate.resolvedSteps}/{aggregate.totalSteps} completed
+              {status !== "dispatched" && "Last reported · "}{aggregate.resolvedSteps}/{aggregate.totalSteps} completed
             </span>
           }
         >
@@ -233,7 +233,7 @@ export function PlanSection({
   const steps = [...reportedSteps].sort((a, b) => a.index - b.index);
   const done = steps.filter((step) => step.status === "done").length;
   const skipped = steps.filter((step) => step.status === "skipped").length;
-  const historical = (!live || status !== "dispatched") && steps.some(step => step.status === "running" || step.status === "blocked");
+  const historical = !live || status !== "dispatched";
   const weighted = steps.every(hasStepEstimate);
   const widthLabel = weighted ? "Segment width follows estimated minutes per step" : "Step estimates incomplete; sized by step count";
 
@@ -242,7 +242,7 @@ export function PlanSection({
       <span className="overview-plan-head">
         <ChevronRight className="plan-chevron" size={13} aria-hidden="true" />
         <span className="overview-plan-section-counts tabular" aria-label="Reported step counts">
-          {formatCount(done)}/{formatCount(steps.length)} completed
+          {historical && "Last reported · "}{formatCount(done)}/{formatCount(steps.length)} completed
           {skipped > 0 ? ` · ${formatCount(skipped)} skipped` : ""}
         </span>
       </span>

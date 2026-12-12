@@ -16,6 +16,7 @@ import { workerLabel } from "../../model/workerPresence";
 import { useEscapeLayer } from "../../state/useEscapeLayer";
 import { useModalFocus } from "../../state/useModalFocus";
 import { TaskStatusBadge } from "../StatusBadge";
+import { Kbd } from "../Kbd";
 import { HarnessGlyph } from "../workers/WorkerInventory";
 
 export interface TaskListPanelProps {
@@ -28,7 +29,9 @@ export interface TaskListPanelProps {
   readonly focusWorkerName?: string | null;
   readonly onClearWorkerFilter?: () => void;
   readonly onSelectTask: (taskId: string) => void;
-  readonly onOpenDetail?: (taskId: string) => void;
+  /** `focus` is true for the keyboard path (Shift+Enter), which hands focus to
+      the detail panel; a pointer click leaves focus where it is. */
+  readonly onOpenDetail?: (taskId: string, options?: { readonly focus?: boolean }) => void;
   readonly onToggleExpand: (taskId: string) => void;
   readonly onToggleExpandAll: () => void;
   readonly onClearFilters: () => void;
@@ -103,7 +106,7 @@ export function TaskListPanel({
   const activateTask = (taskId: string | null, openDetail: boolean): void => {
     if (!taskId) return;
     if (openDetail && onOpenDetail) {
-      onOpenDetail(taskId);
+      onOpenDetail(taskId, { focus: true });
     } else {
       onSelectTask(taskId);
     }
@@ -365,7 +368,25 @@ export function TaskListPanel({
           </ul>
         )}
       </div>
-      <footer className="list-panel-keyboard">↑↓ Navigate <span>·</span> ↵ Open <span>·</span> Esc Close</footer>
+      <footer className="list-panel-keyboard">
+        <span className="list-panel-key">
+          <Kbd>↑</Kbd>
+          <Kbd>↓</Kbd>
+          <span>Navigate</span>
+        </span>
+        <span className="list-panel-key">
+          <Kbd>Enter</Kbd>
+          <span>Locate on canvas</span>
+        </span>
+        <span className="list-panel-key">
+          <Kbd>Shift+Enter</Kbd>
+          <span>Open details</span>
+        </span>
+        <span className="list-panel-key">
+          <Kbd>Esc</Kbd>
+          <span>Close</span>
+        </span>
+      </footer>
       </section>
     </div>
   );

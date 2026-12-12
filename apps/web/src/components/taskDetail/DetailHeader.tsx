@@ -21,7 +21,6 @@ import {
 import type { TaskRecord, TaskTreeResponse, TaskStatus, WorkerRecord } from "../../api/types";
 import { formatDuration, formatRelativeTime } from "../../format";
 import { isWorkerOnline } from "../../model/workerPresence";
-import { DetailActionMenu } from "./DetailActionMenu";
 import { TaskStatusBadge } from "../StatusBadge";
 import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
 import { taskDisplayTitle } from "../../model/taskDisplay";
@@ -33,33 +32,6 @@ function middleTruncateId(id: string): string {
 
 /** How long the copied chip shows its confirmation check. */
 const COPY_CONFIRM_MS = 1_500;
-
-const readOnlyReason = "Task lifecycle actions are unavailable in this read-only workspace.";
-
-function TaskActions({ status }: { readonly status: TaskStatus }) {
-  const terminal = status === "finished" || status === "cancelled";
-  const primary = status === "draft" ? "Dispatch" : status === "held" ? "Release" : terminal ? "Retry" : "Cancel";
-  const variant = status === "draft" || status === "held" ? "primary" : terminal ? "outline" : "danger";
-  const reason = status === "held" ? "The Hub releases this Task automatically when its prerequisites finish." : readOnlyReason;
-  const secondary = status === "draft" ? "Delete" : status === "held" ? "Cancel" : null;
-  return <>
-    <button
-      type="button"
-      className={`task-action task-action-${variant}`}
-      aria-disabled="true"
-      aria-description={reason}
-      title={reason}
-    >
-      {primary}
-    </button>
-    {secondary && <DetailActionMenu label="More Task actions" variant="task">
-      <button type="button" role="menuitem" aria-disabled="true" className="activity-overflow-item task-action-unavailable">
-        {secondary}
-      </button>
-      <small>{status === "draft" ? "The Hub does not support deleting draft Tasks." : readOnlyReason}</small>
-    </DetailActionMenu>}
-  </>;
-}
 
 function CloseButton({ onClose }: { onClose: () => void }) {
   return (
@@ -165,11 +137,10 @@ function AncestryBreadcrumb({
   );
 }
 
-function TaskHeader({ title, context, metadata, actions, id, onClose, expanded, onToggleExpanded, jsonMode, onToggleJson }: {
+function TaskHeader({ title, context, metadata, id, onClose, expanded, onToggleExpanded, jsonMode, onToggleJson }: {
   readonly title: string;
   readonly context?: ReactNode;
   readonly metadata: ReactNode;
-  readonly actions?: ReactNode;
   readonly id: ReactNode;
   readonly onClose: () => void;
   readonly expanded: boolean;
@@ -200,7 +171,6 @@ function TaskHeader({ title, context, metadata, actions, id, onClose, expanded, 
       <h2 className="detail-title detail-title-clamp" title={title}>{title}</h2>
       <div className="task-header-facts">
         <div className="detail-meta-tags" aria-label="Task metadata">{metadata}</div>
-        <div className="task-header-actions" role="group" aria-label="Task actions">{actions}</div>
       </div>
       <div className="task-header-id">{id}</div>
     </header>
@@ -336,7 +306,7 @@ export function LoadedDetailHeader({
       <span className="detail-header-time tabular" title={`Updated ${new Date(task.updatedAtMs).toLocaleString()}`}>
         {timeLabel && <>{timeLabel} · </>}{updatedText}
       </span>
-    </>} actions={<TaskActions status={status} />} id={<>
+    </>} id={<>
       <CopyIdChip key={taskId} taskId={taskId} copyId={copyId} />
       {loading && <span className="detail-refreshing" role="status">Updating…</span>}
     </>} />;

@@ -82,7 +82,7 @@ function ActivityOverflowMenu({
   readonly onLatest: () => void;
 }) {
   return (
-    <DetailActionMenu label="More Activity actions" variant="activity" triggerRef={triggerRef}>
+    <DetailActionMenu label="More Activity actions" triggerRef={triggerRef}>
       <button
         type="button"
         role="menuitem"

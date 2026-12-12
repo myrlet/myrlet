@@ -20,6 +20,7 @@ import { AtlasGroupFrames } from "./atlas/AtlasGroupFrames";
 import { AtlasToolbar } from "./atlas/AtlasToolbar";
 import {
   ATLAS_EDGE_CLEARANCE,
+  NARROW_STAGE_WIDTH,
   ZOOM_FACTOR,
   centerOnWorldPoint,
   densityFor,
@@ -28,6 +29,7 @@ import {
   visibleWorldRect,
 } from "./atlas/atlasViewport";
 import type { AtlasLod } from "./atlas/atlasViewport";
+import { AtlasCompactList } from "./atlas/AtlasCompactList";
 import { projectSpatialFrames } from "./atlas/atlasProjection";
 import { NODE_HEIGHT, NODE_WIDTH, nodeHeightFor, type AtlasView } from "./workAtlasLayout";
 import { useAtlasFocus } from "./atlas/useAtlasFocus";
@@ -242,7 +244,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     focusSelected,
     resetZoom,
     zoomTo,
-    flyTo, restoreCamera,
+    flyTo, restoreCamera, revealView,
   } = useAtlasViewport({
     stageRef,
     bounds,
@@ -257,11 +259,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   /* Read by the selection effect without re-subscribing on every camera tick. */
   const viewRef = useRef(view);
   viewRef.current = view;
-  const panToView = useCallback(
-    (next: typeof view) => setView(() => next),
-    [setView],
-  );
-
   /* Measure the settled stage for one (scope, Task count) key. A pure width
      change (the Workers rail or a window resize) is deliberately ignored, so a
      board the operator is reading is never reshaped; a new scope or a changed
@@ -356,8 +353,8 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     /* Only pan, and only when something actually changes. The hook reads the
        unchanged zoom and updates the pan; a card already clear of the panel
        costs nothing. */
-    if (revealed.panX !== viewRef.current.panX) {
-      panToView(revealed);
+    if (revealed.panX !== viewRef.current.panX || revealed.panY !== viewRef.current.panY) {
+      revealView(revealed);
     }
   }, [inspectorOpen, selectedTaskId, positions]);
 
@@ -526,6 +523,9 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   const viewWorld = visibleWorldRect(view, viewport);
   const density = densityFor(view.scale);
   const empty = layoutTasks.length === 0;
+  /* A stage narrower than a readable card falls back to the compact list
+     instead of shrinking the whole board into an unreadable sliver. */
+  const narrow = viewport.width > 0 && viewport.width < NARROW_STAGE_WIDTH;
 
   return (
     <div className="atlas-board">
@@ -578,8 +578,19 @@ export function TaskGraphView(props: TaskGraphViewProps) {
             onToggleCollapse={toggleGroup}
           />
         }
+        compactContent={
+          narrow && !empty ? (
+            <AtlasCompactList
+              tasks={layoutTasks}
+              selectedTaskId={selectedTaskId}
+              filteredOutIds={filteredOutIds}
+              relationTaskIds={relatedIds}
+              onSelectTask={onSelectTask}
+            />
+          ) : undefined
+        }
       >
-        {empty ? null : (
+        {empty || narrow ? null : (
           <>
             <AtlasToolbar
               nodes={spatial.nodes}

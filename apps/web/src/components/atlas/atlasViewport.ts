@@ -51,7 +51,7 @@ export const MIN_FIT_SCALE = 0.05;
 /** Equal horizontal/vertical gutters between standalone grid cards. */
 const STANDALONE_GAP_PX = 12;
 /** Below this stage width the default frame shows one root card instead of the atlas. */
-const NARROW_STAGE_WIDTH = 640;
+export const NARROW_STAGE_WIDTH = 640;
 const MOBILE_ROOT_SCALE = 1;
 const MOBILE_ROOT_TOP = 56;
 

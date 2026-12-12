@@ -1080,3 +1080,15 @@ button.status-banner-blocker:hover {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+.recent-activity-list { padding: 0; margin: 0; list-style: none; }
+.recent-activity-list li {
+  display: grid;
+  grid-template-columns: 14px minmax(0, max-content) minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+  min-height: 24px;
+  color: var(--text-muted);
+  font-size: var(--type-meta);
+}
+.recent-activity-list li > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }

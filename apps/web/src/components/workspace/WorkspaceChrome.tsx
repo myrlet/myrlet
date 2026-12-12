@@ -2,7 +2,8 @@
 
 import { Kbd } from "../Kbd";
 import { BookText, GitBranch, Layers, ListTree, SlidersHorizontal } from "lucide-react";
-import type { RefObject } from "react";
+import { useRef } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
 import type { SecurityTrustSettings, TaskStatus, UpdateSecurityTrustRequest } from "../../api/types";
 import type { TaskPerspective } from "../../model/taskFilters";
@@ -19,6 +20,12 @@ const CONNECTION_LABELS: Readonly<Record<ConnectionStatus, string>> = {
   reconnecting: "Reconnecting…",
   disconnected: "Disconnected",
 };
+
+/** Projection order is the tab order; Arrow keys wrap at each end. */
+const PROJECTIONS: readonly { readonly id: WorkspaceProjection; readonly label: string }[] = [
+  { id: "topology", label: "Topology" },
+  { id: "workers", label: "Worker Slots" },
+];
 
 export interface WorkspaceChromeProps {
   readonly elementRef?: RefObject<HTMLElement | null>;
@@ -128,6 +135,28 @@ export function WorkspaceChrome({
   const workerTooltip = `${CONNECTION_LABELS[connection]} · ${onlineWorkerCount}/${totalWorkerCount} Workers online · ${slotLabel}${pendingLabel}`;
   const nonHealthy = connection !== "connected";
 
+  /* Roving tabindex: the selected tab is the only stop; Arrow keys move
+     selection and focus together, Home/End jump to either end. */
+  const projectionRefs = useRef(new Map<WorkspaceProjection, HTMLButtonElement>());
+  const onProjectionKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (!onSelectProjection || event.nativeEvent.isComposing) return;
+    const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
+    if (!keys.includes(event.key)) return;
+    event.preventDefault();
+    const currentIndex = PROJECTIONS.findIndex((entry) => entry.id === projection);
+    const nextIndex =
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? PROJECTIONS.length - 1
+          : (currentIndex + (event.key === "ArrowRight" ? 1 : -1) + PROJECTIONS.length) %
+            PROJECTIONS.length;
+    const next = PROJECTIONS[nextIndex];
+    if (next === undefined) return;
+    onSelectProjection(next.id);
+    projectionRefs.current.get(next.id)?.focus();
+  };
+
   return (
     <header ref={elementRef} className="workspace-chrome" aria-label="Workspace navigation">
       <div className="workspace-bar">
@@ -158,6 +187,7 @@ export function WorkspaceChrome({
               role="tablist"
               aria-label="Workspace projection"
               data-active-projection={projection}
+              onKeyDown={onProjectionKeyDown}
             >
               <span
                 className="projection-switch-thumb"
@@ -165,10 +195,15 @@ export function WorkspaceChrome({
                 data-projection={projection}
               />
               <button
+                ref={(element) => {
+                  if (element === null) projectionRefs.current.delete("topology");
+                  else projectionRefs.current.set("topology", element);
+                }}
                 type="button"
                 role="tab"
                 aria-label="Topology"
                 aria-selected={projection === "topology"}
+                tabIndex={projection === "topology" ? 0 : -1}
                 className="projection-switch-btn"
                 title="Topology"
                 data-active={projection === "topology"}
@@ -178,10 +213,15 @@ export function WorkspaceChrome({
                 <span>Topology</span>
               </button>
               <button
+                ref={(element) => {
+                  if (element === null) projectionRefs.current.delete("workers");
+                  else projectionRefs.current.set("workers", element);
+                }}
                 type="button"
                 role="tab"
                 aria-label="Worker Slots"
                 aria-selected={projection === "workers"}
+                tabIndex={projection === "workers" ? 0 : -1}
                 className="projection-switch-btn"
                 title={workerTooltip}
                 aria-description={workerTooltip}

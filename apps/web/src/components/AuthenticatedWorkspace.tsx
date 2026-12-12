@@ -79,13 +79,11 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     () => (selectedWorkerId === null ? null : (workers.find((w) => w.workerId === selectedWorkerId) ?? null)),
     [selectedWorkerId, workers],
   );
-  /* Only the Workers drawer renders latest Worker metrics. Tell the Hub loop so
-     a closed drawer does not pay for a Snapshot read on every metrics hint, and
-     opening it reads the current values immediately. */
+  // Both inventory surfaces observe the same latest sample and SSE invalidations.
   const setMetricsVisible = hub.setMetricsVisible;
   useEffect(() => {
-    setMetricsVisible?.(workersOpen);
-  }, [setMetricsVisible, workersOpen]);
+    setMetricsVisible?.(workersOpen || projection === "workers");
+  }, [setMetricsVisible, workersOpen, projection]);
   /** Chrome joins the inert background while the workbench is modal. */
   const chromeRef = useRef<HTMLElement | null>(null);
   const extraBackgroundRefs = useMemo(
@@ -98,6 +96,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const inspector = useInspectorPanel({
     backgroundRef: workspaceRef,
     extraBackgroundRefs,
+    detailReturnFocusRef: listTriggerRef,
   });
 
   const model = useWorkspaceModel({
