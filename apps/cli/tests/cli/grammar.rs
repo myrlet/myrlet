@@ -305,3 +305,25 @@ fn shipped_hub_prompt_invocations_parse() {
         );
     }
 }
+
+#[test]
+fn pair_rejects_removed_code_flag_before_consuming_a_value() {
+    for argv in [
+        vec!["--code"],
+        vec!["--code=fixture"],
+        vec!["--code", "fixture"],
+    ] {
+        let args: Vec<_> = std::iter::once("pair")
+            .chain(argv)
+            .map(String::from)
+            .collect();
+        let failure = parse_args(&args)
+            .err()
+            .expect("pairing codes require stdin");
+        let myrlet::CliError::Usage(message) = failure.error else {
+            panic!("expected usage error")
+        };
+        assert!(message.contains("stdin"), "{message}");
+        assert!(!message.contains("fixture"));
+    }
+}

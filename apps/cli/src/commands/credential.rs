@@ -34,6 +34,12 @@ pub struct CredentialSource<'a> {
     pub home: Option<&'a str>,
 }
 
+pub(super) fn configured_origin(url: &str) -> Result<String, CliError> {
+    canonical_origin(url).ok_or_else(|| {
+        CliError::Usage("MYRLET_HUB_URL must be an absolute http(s) Hub URL".to_owned())
+    })
+}
+
 /// Resolve the credential for one command, verifying Hub binding before any send.
 ///
 /// `requires_admin` makes a Worker credential a usage error instead of a fallback, so an
@@ -42,12 +48,7 @@ pub async fn select(
     source: &CredentialSource<'_>,
     requires_admin: bool,
 ) -> Result<SelectedCredential, CliError> {
-    let configured_origin = canonical_origin(source.hub_url).ok_or_else(|| {
-        CliError::Usage(format!(
-            "MYRLET_HUB_URL must be an absolute http(s) Hub URL, got {:?}",
-            source.hub_url
-        ))
-    })?;
+    let configured_origin = configured_origin(source.hub_url)?;
     if let Some(token) = source.admin_token {
         return Ok(bind_admin(&configured_origin, token.to_string(), None));
     }
@@ -82,7 +83,7 @@ pub async fn select(
             let _ = error;
             Err(admin_required())
         }
-        // A readable Admin credential that is malformed, incomplete, or unsafe fails closed.
+        // A readable Admin credential that is malformed or incomplete fails closed.
         Err(error) => Err(CliError::Runtime(describe_admin_error(&error))),
     }
 }

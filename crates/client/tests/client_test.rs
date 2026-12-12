@@ -801,6 +801,19 @@ async fn worker_update_and_capabilities_use_the_contract_routes() {
 }
 
 #[tokio::test]
+async fn list_tasks_applies_the_hub_path_prefix_once() {
+    let app = Router::new().route("/broker/v1/tasks", get(|| async {
+        Json(json!({"tasks": [], "totalTasks": 0, "truncated": false, "nextCursor": null, "eventCursor": 3}))
+    }));
+    let client = Client::new(format!("{}/broker/", spawn(app).await), "test-token").unwrap();
+    let page = client
+        .list_tasks(&protocol::TaskListQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(page.event_cursor, 3);
+}
+
+#[tokio::test]
 async fn list_tasks_builds_a_filtered_cursor_query_and_reads_stats() {
     let seen = SeenPaths::default();
     let app = Router::new()

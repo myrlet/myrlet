@@ -214,7 +214,7 @@ impl AdminCredentialsError {
     /// Whether the Worker credential file may be tried instead.
     ///
     /// Only an absent or unreadable Admin file falls back. A file that exists and is
-    /// readable but malformed, incomplete, or unsafe fails closed: silently downgrading
+    /// readable but malformed or incomplete fails closed: silently downgrading
     /// would run an Admin command under Worker authority.
     pub fn may_fall_back(&self) -> bool {
         // An unsafe path (symlink, foreign owner, or a widened mode) is not readable as a
