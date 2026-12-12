@@ -1,38 +1,17 @@
-# Myrlet brand assets
+# Myrlet brand assets · Concept 03-D
 
-These are the shared visual assets for the selected monochrome Myrlet ant mark: two bent antennae, two horizontal eyes, and three collaboration nodes.
-
-## Status Face System
-
-Runtime expression assets live in [`expressions/`](expressions/README.md), with five visual states (Default, Working, Idle, Warning, Offline), inverse options, design geometry tokens, a review sheet, and [motion guidance](expressions/motion-spec.md).
-
-The two official brand marks below remain the authoritative static logos. The Default status face is an **exact copy**, never a modified alternative. Do not use a runtime expression in branding.
-
-## Files and purpose
+Use the static monochrome mark with its original square viewBox and clear space. Preserve both paths, including the transparent cutout and separate collar. The wordmark remains text.
 
 | Asset | Use |
 | --- | --- |
-| `myrlet-mark.svg` | Default, scalable black mark on white/light surfaces; canonical editable SVG representation |
-| `myrlet-mark-inverse.svg` | White version for dark backgrounds |
-| `myrlet-avatar-512.png` | Square white-background PNG for the GitHub organization avatar |
+| `myrlet-mark.svg` | Light surfaces, dark ink, 6.2-unit gap |
+| `myrlet-mark-inverse.svg` | Dark surfaces, light ink, 7.1-unit gap |
+| `myrlet-mark-currentcolor.svg` | Inline UI and documentation, inherited ink, 6.6-unit gap |
+| `favicon.svg` | Browser icon with theme-specific ink and collar geometry |
+| `myrlet-avatar-512.png` | Dark square avatar for organization profiles |
+| `myrlet-avatar-dark-*.png`, `myrlet-avatar-light-*.png` | Larger profile exports |
+| `myrlet-mark-*-transparent-1024.png` | Transparent raster exports |
 
-To export any other resolution, render the SVG rather than committing many redundant PNG sizes:
+The Web build and the public site each ship the adaptive SVG, 16px and 32px PNG fallbacks, and a 180px Apple touch icon. The static site also keeps the light and dark SVG URLs for existing links. Run `node --test site/tests/build-docs.test.mjs` to verify the inline paths and icons across surfaces.
 
-```bash
-inkscape assets/brand/myrlet-mark.svg --export-type=png --export-width=1024 --export-filename=myrlet-avatar-1024.png
-```
-
-## Usage rules
-
-- Keep the icon in monochrome; don't recolor the eyes or collaboration nodes independently.
-- Preserve the two bent antennae and all three collaboration nodes; don't crop the icon inside a circle.
-- Reserve padding around the icon, especially for GitHub's circular avatar mask.
-- The official static mark uses the two default **horizontal eyes**. Runtime Status Face variants are a distinct UI component and must not replace the official repository/organization logo.
-- This folder includes only the **symbol**, not a finalized `Myrlet` wordmark or a proprietary font.
-- Never infer service health from the logo alone: product interfaces must also convey explicit status text.
-
-## Source and quality
-
-The paths have been **reconstructed with smooth cubic Bézier curves from the approved pixel-traced silhouette** (and rounded eye capsules), replacing the former dense straight-line polygon traces. They contain no embedded bitmap. This is an optical refinement based on the approved raster, **not** a recovered original designer-authored master. See the [before/after comparison](expressions/vector-refinement-comparison.svg) and review curve fidelity manually before high-precision print or manufacturing use.
-
-For favicon and tray sizes, verify visibility at **16, 24, and 32 px**. A separately reviewed small-size optical variant may be warranted; don't assume shrinking every detail works.
+Use explicit text and status indicators for operational state. The earlier Status Face studies are archived and must stay out of product branding.

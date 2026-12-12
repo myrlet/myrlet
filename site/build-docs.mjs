@@ -108,25 +108,25 @@ function localeInfo(name) {
 }
 
 /*
- * Inline the ant mark once per page as an SVG symbol. The path inherits
+ * Inline the complete mark once per page as an SVG symbol. Both paths inherit
  * `currentColor`, so switching themes recolors it without a second request
  * and without the invisible-logo flash caused by swapped background images.
  */
 const brandSvg = await fs.readFile(
-  path.join(repoRoot, 'assets/brand/myrlet-mark.svg'),
+  path.join(repoRoot, 'assets/brand/myrlet-mark-currentcolor.svg'),
   'utf8'
 );
-const brandPath = brandSvg.match(/<path[^>]*\sd="([^"]+)"/)?.[1];
-if (!brandPath) throw new Error('Could not read the Myrlet brand mark path');
+const brandPaths = brandSvg.match(/<path\b[^>]*\/>/g);
+if (!brandPaths?.length) throw new Error('Could not read the Myrlet brand mark');
 
 const markSprite = `  <svg class="svg-sprite" aria-hidden="true" focusable="false">
-    <symbol id="myrlet-mark" viewBox="170 110 684 804">
-      <path fill="currentColor" fill-rule="evenodd" d="${brandPath}"/>
+    <symbol id="myrlet-mark" viewBox="0 0 100 100">
+      ${brandPaths.join('\n      ')}
     </symbol>
   </svg>`;
 
 function brandMark(size) {
-  return `<svg class="brand-mark brand-mark-${size}" viewBox="0 0 684 804" aria-hidden="true" focusable="false"><use href="#myrlet-mark"></use></svg>`;
+  return `<svg class="brand-mark brand-mark-${size}" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><use href="#myrlet-mark"></use></svg>`;
 }
 
 /*
@@ -1064,8 +1064,10 @@ function buildPageHtml(item, bodyHtml, toc) {
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0b0d11" media="(prefers-color-scheme: dark)">
-  <link rel="icon" type="image/svg+xml" sizes="any" href="${assetPrefix}assets/favicon-light.svg" media="(prefers-color-scheme: light)">
-  <link rel="icon" type="image/svg+xml" sizes="any" href="${assetPrefix}assets/favicon-dark.svg" media="(prefers-color-scheme: dark)">
+  <link rel="icon" type="image/png" sizes="16x16" href="${assetPrefix}assets/favicon-16.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="${assetPrefix}assets/favicon-32.png" />
+  <link rel="icon" type="image/svg+xml" sizes="any" href="${assetPrefix}assets/favicon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="${assetPrefix}assets/apple-touch-icon-180.png" />
 ${themeInitScript}
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

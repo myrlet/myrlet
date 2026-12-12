@@ -1,18 +1,10 @@
-# Myrlet Status Face System — SVG Assets
+# Archived Status Face studies
 
-**One identity. Multiple states.** These files are visual options for a single observed resource, not five independent logos.
-
-## Design review — light assets
-
-| Default | Working | Idle | Warning | Offline |
-|:---:|:---:|:---:|:---:|:---:|
-| <img src="face-default.svg" width="120" alt="Myrlet default face"> | <img src="face-working.svg" width="120" alt="Myrlet working face"> | <img src="face-idle.svg" width="120" alt="Myrlet idle face"> | <img src="face-warning.svg" width="120" alt="Myrlet warning face"> | <img src="face-offline.svg" width="120" alt="Myrlet offline face"> |
-
-[Open the side-by-side light/dark expression sheet](status-face-sheet.svg) · [Before/after vector refinement](vector-refinement-comparison.svg).
+These historical studies use the retired silhouette. They are not shipped. Use the [current Myrlet assets](../README.md) for all branding.
 
 ## Files
 
-- `face-default.svg` and `face-default-inverse.svg`: **byte-for-byte copies** of the approved official mark SVGs, ensuring identical Default geometry.
+- `face-default.svg` and `face-default-inverse.svg`: **byte-for-byte copies** of the previous mark SVGs, ensuring identical Default geometry.
 - `face-working.svg` / `face-working-inverse.svg`: short, inward-tilted eyes.
 - `face-idle.svg` / `face-idle-inverse.svg`: shorter, slightly lowered horizontal eyes.
 - `face-warning.svg` / `face-warning-inverse.svg`: intentionally mild asymmetry in one eye.
@@ -23,7 +15,7 @@
   not imply that animated status faces are implemented or shipped.
 - `status-face-sheet.svg`: review-only visual comparison, **not** a product asset.
 
-The identity, outer contour, face/visor, antennae and three connected nodes are identical across all status faces and come from the **refined** `../myrlet-mark.svg`. Default uses the refined official mark with no geometric modification; the four other expressions transform only the two eye cutouts. Each SVG remains a **single even-odd compound vector path with transparent eye cutouts**: no filters, embedded bitmap, or animation.
+The identity, outer contour, face/visor, antennae and three connected nodes are identical across all status faces and come from the archived `face-default.svg`. Default uses the refined official mark with no geometric modification; the four other expressions transform only the two eye cutouts. Each SVG remains a **single even-odd compound vector path with transparent eye cutouts**: no filters, embedded bitmap, or animation.
 
 ## State-to-face mapping
 
@@ -40,7 +32,7 @@ Attention is orthogonal: `awaiting_owner` / `human_input_required` require a dis
 
 ## Use and limitations
 
-1. **Do not** replace the GitHub avatar, favicon, printed logo or README branding with runtime expressions. Official brand = Default.
+1. **Do not** replace the GitHub avatar, favicon, printed logo or README branding with runtime expressions. Use the current static mark.
 2. Do not infer execution completion or termination from Worker connectivity. The icon reflects only a specific, observed resource; Hub and Worker scopes must not be conflated.
 3. Always provide accurate status text, accessible semantics and a separate warning/offline indicator where appropriate. Never use eye shapes as the only state channel.
 4. Keep status SVGs static; animate only in the product UI, respecting reduced-motion preferences. See `motion-spec.md`.

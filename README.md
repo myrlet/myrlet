@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/brand/myrlet-mark-inverse.svg">
     <source media="(prefers-color-scheme: light)" srcset="assets/brand/myrlet-mark.svg">
-    <img src="assets/brand/myrlet-mark.svg" alt="Myrlet, the ant-inspired collaboration mark" width="168">
+    <img src="assets/brand/myrlet-mark.svg" alt="Myrlet" width="168">
   </picture>
 </p>
 

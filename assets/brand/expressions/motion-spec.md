@@ -15,7 +15,7 @@ The SVG assets are **static, transparent Bézier vector assets**, reconstructed 
 
 ## Asset and component boundaries
 
-**Brand mode:** `../myrlet-mark.svg` / `../myrlet-mark-inverse.svg`, always Default.
+**Historical study only.** The [current brand](../README.md) is static.
 
 **Product status mode:** choose one of the five `face-*.svg` assets for the scoped Hub/Worker/Agent observation; present semantic text alongside it. For dark surfaces use the `-inverse` file.
 

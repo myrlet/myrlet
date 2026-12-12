@@ -163,9 +163,8 @@ Design and review every interactive or data-bearing component across the states 
 
 #### Brand expression
 
-- Keep official branding static. If a product status indicator uses the existing Status Face family, follow the [state-to-face mapping](assets/brand/expressions/README.md#state-to-face-mapping) and [motion specification](assets/brand/expressions/motion-spec.md). They own the approved geometry, expression mapping, and face-specific motion exception.
-- Scope a runtime expression to one observed resource; never let a Hub face imply Worker execution state or vice versa. Keep explicit status labels, and use the static Default mark where no supported mapping exists. Do not introduce new operational states solely for animation.
-- Runtime expressions are optional enhancements, not a requirement to animate the logo or ship a new component. Do not add independent eye loops, emotional expressions, or decorative idle motion outside the existing brand guidance.
+- Use the [static Myrlet mark](assets/brand/README.md) in product and public surfaces. Preserve the separate collar, transparent cutout, and theme-specific geometry. Inline icons inherit the surrounding text color.
+- Keep operational status separate from branding. Scope each indicator to one observed resource and include a text label. The archived Status Face studies do not apply to this mark.
 
 #### Responsive behavior
 
