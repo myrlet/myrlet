@@ -2,31 +2,39 @@
 
 ## Purpose
 
-Myrlet is a self-hosted, single-Hub Task Broker connecting developers, operators, and Owner Agents to heterogeneous machines and Harnesses. It makes cross-host work durable, authorized, claimable, and observable without turning the Hub into an Agent planner, workflow engine, or execution sandbox.
+Myrlet is a self-hosted, agent-native coordination layer for continuous work. It connects heterogeneous Workers across models, Harnesses, machines, execution environments and access boundaries, so users do not have to carry Context and results between agents by hand.
 
-The normative product and technical boundaries live in the [architecture contract](docs/architecture/README.md). This brief states product positioning and scope; it does not restate the contract.
+**Centralized information. Decentralized decisions. Distributed execution.**
+
+Myrlet is not another Agent or a universal workflow engine. The [architecture contract](docs/architecture/README.md) owns the implemented technical boundaries; this brief owns product positioning and scope.
 
 ## Target users and primary workflow
 
-Myrlet is CLI-first: day-to-day Task coordination flows through an Owner Agent calling the headless `myrlet` CLI, while the built-in Web UI serves as a fleet monitor and administration console.
+Myrlet is designed for people who already use agents and have differentiated execution environments: developers, operators, maintainers and small teams. A useful fleet is often a small number of distinct Worker identities, not thousands of interchangeable compute nodes. Concurrency within a Worker uses Slots. The value comes from differences in capability, access, environment, model and execution lifetime.
 
-- **Owner Agents (your coding Harness)** hold the user's stateful conversation, multi-turn planning, pauses to rethink, and cross-day context (typically in a local Claude Code, Codex, or Pi session, or—in a later iteration—an optional client-boundary Owner Harness for mobile or hosts without a local Harness). They call `myrlet` to inspect Tasks and Workers, submit work, send in-flight `append` messages to active Tasks when minor course corrections are needed, diagnose why a Task is waiting, and explicitly decide dependency changes, cancellation, or follow-up/retry Tasks (`sourceTaskId`).
-- **Execution Harnesses** run one autonomous, fresh native Session per claimed Task in an isolated Worker directory, write Progress and a Markdown Result (plus explicit Artifacts and Links), and call `myrlet done` when their work finishes. The Worker observes execution end and owns communication with the Hub.
-- **Human operators** use the Web UI as a read-only Task and fleet monitor plus administration surface — observing Tasks, dependencies, Activity, and Deliverables, managing Workers, pairing, capabilities, and scoped Prompts, and administering credentials and trust policy. Task submission and live Harness interaction stay out of the Web UI.
+- **Explore.** Users work in their preferred Claude Code, Codex, Pi or other Owner Agent. For work that fits one Harness, its native execution and subagent capabilities may be the best option.
+- **Establish.** The Owner learns the user's mature routines, discovers Workers, and uses the headless `myrlet` CLI and documented API to configure and coordinate work, under the appropriate authorization. Guides, Skills and Prompts should let an Agent assist with installation and configuration rather than requiring users to learn an additional operational interface.
+- **Operate.** Authorized Owners delegate Tasks, inspect results, choose follow-up actions and carry necessary Context between Workers. An interactive Owner serves the user's conversation; a background Owner uses the same operations and may watch for changes while the user is absent. These are usage patterns, not separate principal types or a Hub-hosted Agent runtime.
+- **Observe and intervene.** As established work runs independently, the Web UI becomes the daily human-facing surface: understand what ran, what remains active, what was delivered and what requires attention. Use Task IDs and references to return to an external Agent for investigation or intervention. The UI remains an observational Task workspace and operator administration surface.
+
+This is a CLI-first, not UI-only or UI-optional, product. Agents primarily operate it; humans primarily observe it.
 
 ## Product principles
 
-An agent should be able to discover each supported operation, see who acts on it, and inspect the facts that explain its outcome. When work is blocked, expose the reason and the actions available to the caller. Decisions to relax requirements, change dependencies, or retry work belong to the Agent.
-
-1. **Preserve authority and truth**: Task coordination state (`held`, `queued`, `dispatched`, `finished`, `cancelled`), Claim state, and Harness-authored Progress and Result stay distinct. Never display `finished` as success or `cancelled` as system failure.
-2. **Make uncertainty visible**: Offline Workers, missing Progress, and stale reports are shown explicitly—never fabricated as zeros, running states, or outcomes.
-3. **Calm, dense UI**: The Web UI follows the [UI Design System](DESIGN.md#web-ui-design-system): restrained surfaces, explicit state, accessible-without-color status labels, and no decorative animation.
-4. **Keep the release focused**: Use the read-only Board, List, and Task Inspector to observe work and Deliverables, and use per-scope Prompt management and Worker management to configure the fleet. Task coordination and in-flight `myrlet append` steering belong to the CLI; graph editing, saved view managers, workflow builders, and browser-based Task or live-Harness controls are outside this scope.
+1. **Trust Harness evolution.** We believe Harnesses are already powerful and will become more powerful. Keep integration thin and non-invasive; use native execution and passive observation rather than taking over tools, Sessions, subagents, planning or the Agent loop. Benefit from better Harnesses instead of duplicating them.
+2. **Owner-driven coordination.** The Owner decides whether to delegate one Task or many, whom to use, what Context and Deliverables to exchange, and whether to retry, continue, or ask a human. Expose capabilities and facts clearly; faithfully apply the documented selection semantics without semantic routing, model optimization or business judgment in the Hub.
+3. **Transparent information with explicit authority.** Make authorized information discoverable and portable through CLI/API and UI. Preserve the distinction between observations, Task state, and conclusions. Context quality and selection are the Owner's responsibility; the Hub enforces information and operation permissions. External environment isolation, credentials and least-privilege access are operator responsibilities. Profile information and prompts are not authorization boundaries.
+4. **Truth over presentation.** Do not fabricate progress, outcomes, capability parity or successful actions. A finished Task is not necessarily successful; missing data and offline Workers do not prove failure or termination.
+5. **Vendor independence.** Owners can use different models and Harnesses as capabilities, availability, preferences and subscription allowances change. Work is not tied to one vendor's native Session. Myrlet connects independent environments without becoming a model gateway.
+6. **Continuous work with human awareness.** Mature recurring work should require less human coordination over time. Owners decide what to handle autonomously and what to escalate within user instructions and actual permissions. Humans should be able to inspect the facts and decisions that are available without returning to every native Session. The [Design](DESIGN.md) rules govern how the UI communicates them.
+7. **Minimal core.** Provide useful, composable operations; do not build an orchestration language, a generic compute scheduler, a new Agent framework, or an intelligent Hub. Prefer one real execution Task over artificial decomposition when the native Harness can handle the work.
 
 ## Scope
 
-Release `0.1.0` covers the Task lifecycle, logical Spaces with scoped Markdown Prompts, three permission tiers, Worker enrollment and trust, Harness execution and Activity capture, the HTTP/SSE Hub API, three binaries, prebuilt container images, and the embedded Web UI. The [architecture contract](docs/architecture/README.md) owns the exact boundaries and lists the Explicit Non-Goals.
+The `0.1.0` contract covers the Task lifecycle, coordination groups, logical Spaces and scoped Prompts, three permission tiers, Worker enrollment and trust, official Harness execution and Activity capture, the HTTP/SSE Hub API, CLI and embedded Web UI. Drafts are manually triggered today; existing manual-completion control allows supported live Harnesses to accept further authorized input without restoring a native Session. The [architecture contract](docs/architecture/README.md) owns the exact current behavior and Explicit Non-Goals.
+
+Future Worker implementations, a public Worker SDK, automatic Draft triggers and a persistent human-awareness channel are discussed in [#296](https://github.com/myrlet/myrlet/issues/296). They are product directions, not shipped features or implementation authorization. The proposal must not override the current architecture.
 
 ## Portable Task results
 
-An Owner who delegates a review can read the Harness's Markdown findings from Task detail even after the producing Worker disconnects. The Worker publishes the latest Result content, compares it by content hash, and clears the Hub copy after confirming an empty or deleted file. Result, Progress, and end of handling remain independent observations; the Owner decides what the work means.
+Owners can read a Task's persisted Deliverable independently of the producing Worker and decide what to pass to another Task. This enables cross-Worker collaboration without shared native Sessions or manual copy-paste. The [Deliverables contract](docs/architecture/deliverables.md) and [authorization contract](docs/architecture/authorization.md#task-read-visibility) define what is stored and who may read it; relationships alone do not grant full Deliverable access.

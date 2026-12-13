@@ -2,7 +2,7 @@
 
 **Quiet Precision — calm by default, alive when working.**
 
-Myrlet is operational infrastructure for developers and operators. Its interfaces should make distributed work understandable, observable, and manageable without becoming a decorative dashboard or an Agent chat interface.
+Myrlet is agent-native operational infrastructure. Agents primarily operate it through the CLI/API; humans primarily use its graphical surfaces to understand distributed work. As mature workflows run with less direct intervention, the monitor becomes the user's everyday view of their work, not a secondary debug panel. It should offer situational awareness without becoming a decorative dashboard or a required Agent chat interface.
 
 This document is the single source of truth for Myrlet's design principles and concrete [Web UI Design System](#web-ui-design-system). The [Product brief](PRODUCT.md) defines positioning and scope; the [architecture contract](docs/architecture/README.md) remains authoritative for all system facts, permissions, and supported operations. Design does not expand that contract.
 
@@ -20,7 +20,7 @@ Present observed facts, not optimistic interpretations. Distinguish missing, sta
 
 ### 2. Clarity and density without clutter
 
-Optimize for frequent operational scanning. Make the primary object, its state, and the next useful context immediately recognizable. Use progressive disclosure rather than excessive whitespace, decorative cards, or hidden essential actions.
+Optimize for frequent operational scanning. Make the primary object, its state, and the next useful context immediately recognizable. A returning user should be able to understand what changed, what is active, what was delivered, and which observed facts warrant further inspection without reconstructing every native Session. Use progressive disclosure rather than excessive whitespace, decorative cards, or hidden essential actions.
 
 ### 3. Typography is the interface
 
@@ -56,6 +56,11 @@ The following constraints define the Web UI's product boundary and fact presenta
 - **Task workspace is strictly observational**: the Web UI is a fleet and Task monitor plus operator administration console, never a Task submission or live Harness control/chat surface. The workspace never creates, imports, cancels, finishes, or messages Tasks, adds subtasks, retries Executions, edits dependencies, or changes Task status. Appended in-flight messages sent through the CLI appear passively in the Activity timeline. It may expose copy-to-CLI shortcuts, but copying a command never executes it. Worker, Prompt, capability, policy, and device administration remain separate, explicit controls in their dedicated surfaces and must use the Hub's authorization contract.
 
 #### Reading workflow facts
+
+- Make the monitor useful after unattended operation: foreground current work, reported outcomes, blockers and available Deliverables. Do not infer an action request or business verdict from a Task state or the absence of telemetry.
+- Treat Workers as recognizable identities with different reported capabilities, execution environments, and access. Use existing identity and inventory information; distinguish operator-provided descriptions from actual runtime facts. Do not turn labels or model names into verified permissions or introduce new routing logic in the UI.
+- Keep stable Task IDs and copyable references easy to find in the relevant detail surface, so a user can hand investigation or intervention back to an external Owner Agent without copying entire logs. Copying is not a Task mutation.
+- Make optional observations gracefully absent. Do not require a visually complete Activity timeline, Progress plan, or Session to present a useful Task Deliverable.
 
 Keep Task, Claim, Execution, and Session distinct. Explain `held` with blocking dependency IDs and statuses and `queued` with Slot and capability requirements. A wakeup leaves a Task queued; display a Worker assignment only for a committed Claim. Use the latest Hub Result in Task Detail, refresh it on invalidation, and remove it after a confirmed clear. Never invent percentages, step counts, or running verdicts; `finished` and `cancelled` are not success/failure verdicts. Hub connectivity does not establish Worker health or execution termination.
 
