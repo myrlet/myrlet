@@ -36,9 +36,9 @@
   --st-queued-bg: #fff7e6;
   --st-queued-bd: #edd9a8;
 
-  --st-dispatched-fg: #1e5fa8;
-  --st-dispatched-bg: #eaf2fb;
-  --st-dispatched-bd: #c9ddf2;
+  --st-running-fg: #1e5fa8;
+  --st-running-bg: #eaf2fb;
+  --st-running-bd: #c9ddf2;
 
   --st-finished-fg: #4b5563;
   --st-finished-bg: #f2f4f7;
@@ -109,9 +109,9 @@
     --st-queued-bg: #2a2313;
     --st-queued-bd: #4a3e1f;
 
-    --st-dispatched-fg: #7fb6f0;
-    --st-dispatched-bg: #12202f;
-    --st-dispatched-bd: #24425f;
+    --st-running-fg: #7fb6f0;
+    --st-running-bg: #12202f;
+    --st-running-bd: #24425f;
 
     --st-finished-fg: #aeb8c6;
     --st-finished-bg: #171b23;
@@ -164,9 +164,9 @@
   --st-queued-bg: #2a2313;
   --st-queued-bd: #4a3e1f;
 
-  --st-dispatched-fg: #7fb6f0;
-  --st-dispatched-bg: #12202f;
-  --st-dispatched-bd: #24425f;
+  --st-running-fg: #7fb6f0;
+  --st-running-bg: #12202f;
+  --st-running-bd: #24425f;
 
   --st-finished-fg: #aeb8c6;
   --st-finished-bg: #171b23;
@@ -665,16 +665,19 @@ pre code {
   border-color: var(--st-held-bd);
 }
 
+.pill-idle,
 .pill-queued {
   color: var(--st-queued-fg);
   background: var(--st-queued-bg);
   border-color: var(--st-queued-bd);
 }
 
-.pill-dispatched {
-  color: var(--st-dispatched-fg);
-  background: var(--st-dispatched-bg);
-  border-color: var(--st-dispatched-bd);
+.pill-starting,
+.pill-closing,
+.pill-running {
+  color: var(--st-running-fg);
+  background: var(--st-running-bg);
+  border-color: var(--st-running-bd);
 }
 
 .pill-finished {

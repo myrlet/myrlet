@@ -6,13 +6,13 @@
     review: {
       id: 'ABCDEFGHJKMNPQRS',
       title: 'Independent review of JWT rotation',
-      state: 'dispatched',
+      state: 'running',
       glyph: '●',
       worker: 'ABCDEFGHJKMNPQRT · slot-1',
       caps: ['docker', 'read-only'],
-      progress: '3 / 4 steps done',
+      progress: 'Round 2 · 3 of 4 known steps done',
       run: 'claude · 4,210 tok',
-      traceLabel: 'Activity timeline (native stdout)',
+      traceLabel: 'Round 2 activity',
       trace: [
         ['seq 0', 'message: Inspecting base..head commits'],
         ['seq 6', 'toolCall: git diff 91f2a..c4e81 auth/'],
@@ -46,7 +46,7 @@
       run: 'Not started',
       traceLabel: 'Blocking dependencies (blockedBy)',
       trace: [
-        ['dep 1', 'ABCDEFGHJKMNPQRS (dispatched)'],
+        ['dep 1', 'ABCDEFGHJKMNPQRS (running)'],
         ['dep 2', 'ABCDEFGHJKMNPQRT (queued)'],
         ['rule', 'Moves to queued automatically when both finish'],
       ],
@@ -58,7 +58,7 @@
       glyph: '◎',
       worker: 'ABCDEFGHJKMNPQRV · slot-2',
       caps: ['mac-dev'],
-      progress: '4 / 4 steps done',
+      progress: '4 of 4 known steps done',
       run: 'codex · 6,420 tok · 84s',
       traceLabel: 'Stored Markdown Result (sha256: 8f3a91c)',
       trace: [
@@ -131,7 +131,7 @@
   });
 
   /* --------------------------------------------------------------------------
-     2. Honest 6-State Lifecycle Tabs
+     2. Honest Task Lifecycle Tabs
      -------------------------------------------------------------------------- */
   function taskExample(task, fields) {
     return { id: task.id, status: task.state, ...fields };
@@ -140,7 +140,7 @@
   const stateData = {
     draft: {
       title: 'Draft captures a reusable definition',
-      desc: 'A draft authorizes no execution and is not claimable. An explicit manual trigger releases it under the same readiness rule and may atomically create one successor draft when repeat is set.',
+      desc: 'A draft keeps its ID until a manual or scheduled trigger releases it. The Hub checks dependencies and creates a successor draft if repeat is set.',
       json: { id: 'ABCDEFGHJKMNPQRX', status: 'draft' },
     },
     held: {
@@ -159,19 +159,34 @@
         task: { routing: { requiredCapabilities: taskData.xcode.caps } },
       }),
     },
-    dispatched: {
-      title: 'Claimed once, never double-run',
-      desc: 'A worker picks a free slot, durably writes taskId to local storage before invoking the harness, and streams structured stdout activity, progress, and result updates.',
-      json: taskExample(taskData.review, { slotId: 'slot-1', activityCount: 15 }),
+    starting: {
+      title: 'A claim reserves a slot',
+      desc: 'The worker prepares the first prompt or a new input after idle. A rejected input creates no round.',
+      json: { id: taskData.review.id, status: 'starting', slotId: 'slot-1', rounds: { observed: 0 } },
+    },
+    running: {
+      title: 'A round begins when execution starts',
+      desc: 'Steering and follow-ups stay in this round until the worker observes idle. Several native turns can contribute to the same round.',
+      json: taskExample(taskData.review, { slotId: 'slot-1', rounds: { current: 2, settled: 1 } }),
+    },
+    idle: {
+      title: 'Read the settled output and decide what comes next',
+      desc: 'The worker has drained accepted work. An owner can append new input or close the task while control is available. The same claim and slot remain in place.',
+      json: { id: taskData.review.id, status: 'idle', slotId: 'slot-1', controlAvailable: true, rounds: { current: null, settled: 2 } },
+    },
+    closing: {
+      title: 'Close stops new input',
+      desc: 'The worker drains accepted work and checks that execution has ended before releasing the slot. Automatic completion takes this path after settlement.',
+      json: { id: taskData.review.id, status: 'closing', claimReleasedAtMs: null },
     },
     finished: {
       title: 'Finished means handling ended',
-      desc: 'The claiming worker reports finished when harness handling ends. Hub never judges success or failure; the owner reads the stored Markdown result and decides what comes next.',
+      desc: 'The claiming worker reports finished when harness handling ends. The owner reads the output and decides whether the work meets the goal.',
       json: taskExample(taskData.patch, { run: { executorKind: 'codex' } }),
     },
     cancelled: {
       title: 'Explicitly cancelled and terminal',
-      desc: 'A later finish report never overwrites cancelled. Cancellation does not fabricate proof that a remote process stopped, and dependent tasks stay held until edited or cancelled.',
+      desc: 'The task stays cancelled. A claimed slot remains occupied until the worker confirms execution ended. Dependent tasks stay held until edited or cancelled.',
       json: { id: 'ABCDEFGHJKMNPQRX', status: 'cancelled' },
     },
   };
