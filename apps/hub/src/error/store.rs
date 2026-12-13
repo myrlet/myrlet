@@ -137,7 +137,9 @@ impl From<StoreError> for ApiError {
                 "LinkLimitExceeded",
                 "the Task already has the maximum number of Links",
             ),
-            StoreError::InvalidInput(_) | StoreError::ScheduleOwnerRequired => unreachable!("handled before the fixed-message match"),
+            StoreError::InvalidInput(_) | StoreError::ScheduleOwnerRequired => {
+                unreachable!("handled before the fixed-message match")
+            }
             StoreError::Unauthorized => (StatusCode::UNAUTHORIZED, "Unauthorized", UNAUTHORIZED),
             StoreError::Forbidden => (
                 StatusCode::FORBIDDEN,

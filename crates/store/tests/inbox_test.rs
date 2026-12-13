@@ -344,8 +344,29 @@ async fn demotion_hides_a_message_that_no_longer_has_task_scope() {
         .await
         .unwrap();
     let caller = Coordinator::worker(owner_id.clone(), &credential);
-    assert!(matches!(store.inbox_create("d".into(), caller.clone(), create("owner note", None), T0+2).await, Err(StoreError::InvalidInput(_))));
-    assert!(matches!(store.inbox_update("edit".into(), caller.clone(), message.id.clone(), replace("unauthorized"), T0+2).await, Err(StoreError::NotFound)));
+    assert!(matches!(
+        store
+            .inbox_create(
+                "d".into(),
+                caller.clone(),
+                create("owner note", None),
+                T0 + 2
+            )
+            .await,
+        Err(StoreError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        store
+            .inbox_update(
+                "edit".into(),
+                caller.clone(),
+                message.id.clone(),
+                replace("unauthorized"),
+                T0 + 2
+            )
+            .await,
+        Err(StoreError::NotFound)
+    ));
     assert!(matches!(
         store.inbox_get(caller.clone(), message.id).await,
         Err(StoreError::NotFound)
@@ -415,14 +436,27 @@ async fn escaped_content_shortens_a_page_without_losing_equal_time_messages() {
     let caller = Coordinator::worker(sender, &token);
     let content = "\u{0001}".repeat(protocol::MAX_INBOX_MARKDOWN_BYTES);
     for index in 0..7 {
-        store.inbox_create(format!("note-{index}"), caller.clone(), create(&content, None), T0).await.unwrap();
+        store
+            .inbox_create(
+                format!("note-{index}"),
+                caller.clone(),
+                create(&content, None),
+                T0,
+            )
+            .await
+            .unwrap();
     }
     let first = store.inbox_list(caller.clone(), 20, None).await.unwrap();
     assert!(serde_json::to_vec(&first.messages).unwrap().len() <= 2 * 1024 * 1024);
     let cursor = protocol::InboxCursor::decode(&first.next_cursor.unwrap()).unwrap();
     let second = store.inbox_list(caller, 20, Some(cursor)).await.unwrap();
     assert!(second.next_cursor.is_none());
-    let ids: Vec<_> = first.messages.iter().chain(&second.messages).map(|message| &message.id).collect();
+    let ids: Vec<_> = first
+        .messages
+        .iter()
+        .chain(&second.messages)
+        .map(|message| &message.id)
+        .collect();
     assert_eq!(ids.len(), 7);
     assert!(ids.windows(2).all(|pair| pair[0] > pair[1]));
 }
