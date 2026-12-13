@@ -35,12 +35,13 @@ pub(super) fn check_config<W: Write>(
     })
 }
 
-pub(super) async fn pair<W: Write>(
+pub(super) async fn pair<W: Write, E: Write>(
     env: &Env<'_>,
     hub_url: Option<String>,
     worker_id: Option<String>,
     json: bool,
     stdout: &mut W,
+    stderr: &mut E,
 ) -> Result<(), CliError> {
     let home = resolve_worker_home(env)?;
     // Fail closed while a Worker owns this MYRLET_HOME; never write its credential.
@@ -64,6 +65,14 @@ pub(super) async fn pair<W: Write>(
     };
     let worker_id = worker_id.map(WorkerId::new);
     let ca_file = config.and_then(|config| config.hub_ca_file);
+    // The daemon logs this through tracing, but the CLI installs no subscriber, so without
+    // this the warning would be silently lost. It goes to `stderr` before the code is read
+    // or sent, so `--json` stdout stays one result object and neither the code nor a
+    // credential is ever printed.
+    if let Some(warning) = execution::plaintext_hub_warning(&hub_url) {
+        writeln!(stderr, "{}", crate::output::sanitize_terminal(warning))
+            .map_err(|error| CliError::Runtime(error.to_string()))?;
+    }
     let code = read_pairing_code()?;
     let issued = credentials::pair_with_hub(
         &hub_url,
