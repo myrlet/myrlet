@@ -395,12 +395,6 @@ async fn the_exact_budget_commits_and_one_byte_more_does_not() {
     assert_eq!(claimed.task, task);
     assert_eq!(replay.task, task);
     let over_task = submit(&store, "over", task).await;
-    assert!(matches!(
-        store
-            .check_claim_context(worker.clone(), over_task.clone())
-            .await,
-        Err(StoreError::ContextSnapshotTooLarge { .. })
-    ));
     let error = store
         .claim_task(worker, claim(&over_task), T0 + 2)
         .await

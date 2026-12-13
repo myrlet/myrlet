@@ -20,7 +20,7 @@ use crate::http::ids;
 use crate::http::query;
 use crate::http::{authorize_command, run_command};
 use crate::state::{now_ms, HubState};
-use crate::wakeup::spawn_wakeup;
+use crate::wakeup::{context_changed, spawn_wakeup};
 use crate::ws::build_hub_frame;
 
 /// `POST /v1/tasks`: submit one Task, which authorizes it for execution.
@@ -297,9 +297,8 @@ pub async fn update_task(
                 .update_task(key, task_id, request, caller, now_ms())
                 .await?;
             state.publish_events(events);
-            if record.status == Some(TaskStatus::Queued) {
-                spawn_wakeup(&state);
-            }
+            // An edit may shrink the Task's Context, so refused claims are hinted again.
+            context_changed(&state);
             Ok(Json(record).into_response())
         },
     )

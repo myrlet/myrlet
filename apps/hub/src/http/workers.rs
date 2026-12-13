@@ -173,15 +173,16 @@ pub async fn update_worker(
 /// per-Worker connection fence with connection replacement, so a request that passed the
 /// early check but was superseded before its mutation cannot commit.
 ///
-/// A refusal because the complete Context exceeds the budget marks the `(task, worker)`
-/// pair so wakeups stop until it fits (see [`crate::wakeup`]); the diagnostic is logged
-/// once per unchanged refusal, and the Worker receives the size and limit in the error.
+/// A refusal because the complete Context exceeds the budget tells the wakeup loop to stop
+/// hinting the `(task, worker)` pair until a Context change (see [`crate::wakeup`]), so the
+/// refusal and its diagnostic recur at most once per change. The Worker receives the size
+/// and limit in the error.
 pub async fn claim_task(
     State(state): State<HubState>,
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let marks = state.clone();
+    let wakeup = state.clone();
     worker_write(
         state,
         headers,
@@ -191,16 +192,15 @@ pub async fn claim_task(
             match store.claim_task(worker_id.clone(), request, now_ms).await {
                 Ok((response, event)) => Ok((response, event.into_iter().collect())),
                 Err(error @ StoreError::ContextSnapshotTooLarge { size, limit }) => {
-                    if crate::wakeup::mark_oversized(&marks, &task_id, &worker_id) {
-                        tracing::warn!(
-                            task = %task_id,
-                            worker = %worker_id,
-                            size,
-                            limit,
-                            "claim refused: the complete Context exceeds the budget; shorten \
-                             a scoped Prompt or edit the Task"
-                        );
-                    }
+                    crate::wakeup::context_refused(&wakeup, &task_id, &worker_id);
+                    tracing::warn!(
+                        task = %task_id,
+                        worker = %worker_id,
+                        size,
+                        limit,
+                        "claim refused: the complete Context exceeds the budget; shorten \
+                         a scoped Prompt or edit the Task"
+                    );
                     Err(error.into())
                 }
                 Err(error) => Err(error.into()),

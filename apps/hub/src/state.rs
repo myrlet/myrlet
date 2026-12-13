@@ -15,7 +15,7 @@ use protocol::HubEventEnvelope;
 
 use crate::config::{HubConfig, MAX_CONCURRENT_REQUESTS, MAX_CONCURRENT_WEB_LOGINS};
 use crate::control_relay::{ControlGuard, ControlRelay, ControlWaiter};
-use crate::wakeup::{OversizedContexts, WakeupRotation, WakeupScanCursor};
+use crate::wakeup::WakeupSignals;
 
 /// Outbound frame queue depth of one live Worker session.
 pub const CONNECTION_QUEUE: usize = 256;
@@ -89,12 +89,8 @@ pub struct HubState {
     /// `false` while serving, `true` once a shutdown drain has begun.
     shutdown: watch::Sender<bool>,
     pub config: HubConfig,
-    /// In-memory rotation cursor for wakeup hints; never persisted.
-    pub(crate) wakeup_rotation: Arc<WakeupRotation>,
-    /// In-memory page cursor of the bounded wakeup scan; never persisted.
-    pub(crate) wakeup_cursor: Arc<AsyncMutex<WakeupScanCursor>>,
-    /// Claims refused as oversized, so wakeups stop until the Context fits; never persisted.
-    pub(crate) oversized_contexts: Arc<OversizedContexts>,
+    /// Signals for the wakeup loop, which owns all scheduling state; never persisted.
+    pub(crate) wakeup_signals: Arc<Mutex<WakeupSignals>>,
     /// Coalesced wakeup signal; a burst of commands leaves at most one pending scan.
     pub(crate) wakeup_notify: Arc<Notify>,
     /// Outstanding live control requests; in memory only, never persisted.
@@ -127,9 +123,7 @@ impl HubState {
             web_login_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_WEB_LOGINS)),
             shutdown: watch::Sender::new(false),
             config,
-            wakeup_rotation: Arc::new(WakeupRotation::default()),
-            wakeup_cursor: Arc::new(AsyncMutex::new(WakeupScanCursor::default())),
-            oversized_contexts: Arc::new(OversizedContexts::default()),
+            wakeup_signals: Arc::default(),
             wakeup_notify: Arc::new(Notify::new()),
             control: Arc::new(ControlRelay::new(std::time::Duration::from_millis(
                 CONTROL_REPLY_TIMEOUT_MS,

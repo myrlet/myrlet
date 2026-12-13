@@ -166,13 +166,10 @@ async fn a_queued_task_beyond_the_first_scan_page_still_receives_a_wakeup() {
     assert_eq!(created.0, 201, "{}", created.1);
     let eligible_id = created.1["task"]["id"].as_str().unwrap().to_string();
 
-    // Drain whatever the background scan already hinted, then run the bounded scan a few
-    // times: the first page is the ineligible prefix, so only a later pass reaches the newer
-    // Task once the scan advances and wraps.
-    let state = hub.state.clone().unwrap();
+    // The background loop owns the bounded scan: a page holding only the ineligible prefix
+    // sends nothing, so the newer Task's hint arrives only once the scan advances or wraps.
     let mut hinted = false;
     for _ in 0..4 {
-        hub::wakeup::wake_once(&state).await;
         let frame = common::read_frame(&mut socket).await;
         if frame["kind"] == "hub.wakeup" && frame["payload"]["taskId"] == eligible_id.as_str() {
             hinted = true;
