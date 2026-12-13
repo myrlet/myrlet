@@ -22,7 +22,6 @@ MYRLET_HOME/
     ├── credentials.json     # Hub-issued Worker credential binding (0600)
     ├── worker.lock          # exclusive single-instance lock (0600)
     ├── control.sock         # local CLI control channel (0600)
-    ├── metrics-spool.json   # persistent metric sequence and pending samples (0600)
     └── tasks/<taskId>/      # 0700, created by the Worker
         ├── task.json        # Worker-private record
         ├── progress.json    # Harness-written
@@ -107,7 +106,6 @@ The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `tas
 
 `task.json` also records the `executionRef` that identifies one submitted Harness process (boot ID, process-group ID, and group-leader start time) so restart recovery can prove or disprove process identity. See [Worker protocol — Restart recovery](worker-protocol.md#restart-recovery). The `claimContextSnapshot` object holds the immutable first-claim snapshot (`spaceId`, `workerId`, and the three optional Prompt texts); the sibling `taskDefinition` field holds the claimed definition. The local `myrlet context` command reads these two fields rather than mutable Hub state, including after a restart and while the Hub is unreachable. It also records a local `submitError` observation when the Adapter could not start the Harness, a local `terminalAtMs` stamp once handling reached its terminal report, and the Hub's authoritative `archivedAtMs` once the Worker has read it.
 
-Resource-metric state is Worker-scoped, not Task-scoped: `worker/metrics-spool.json` (`0600`, atomic replacement) holds the persistent `nextSampleSeq`, the bounded pending sample list, and the `droppedSamples` / `rejectedSamples` counters. It is not part of any Task directory and is never pruned by the Task archive lifecycle. A corrupt spool disables metric collection instead of resetting the sequence; Task coordination is unaffected. Deleting the spool is an operator action that loses the persistent sequence: the Hub then rejects newly reused lower sequences as conflicts, so the file must be preserved across restarts.
 
 ### Worker Task-directory retention
 
@@ -247,8 +245,7 @@ These bounds are fixed and are not configurable.
 | Metric sample cadence | 10 s | Fixed Worker sampling interval; `intervalMs` records the actual elapsed measurement window. |
 | Metric freshness budget | 30 s | A latest sample accepted within this window is `fresh`, otherwise `stale`; no sample is `neverReported`. |
 | Metric raw retention | 30 d | Every accepted `worker_metric_samples` row is kept at full resolution for 30 days after `accepted_at_ms`, then swept. |
-| Metric spool bound | 360 samples | Maximum unacknowledged Worker samples kept durably; a full spool drops the newest sample and increments `droppedSamples`. |
-| Metric report batch | 240 samples | Maximum samples in one `POST /v1/worker/metrics` request; the Worker sends at most 60 per flush. |
+| Metric report batch | 240 samples | Maximum samples in one `POST /v1/worker/metrics` request; the Worker sends one current observation. |
 | Metric history page | 200 default, 1000 max | `limit` for `GET /v1/workers/{id}/metrics/history`. |
 | Metric history range | 30 d max | Maximum `fromMs`..`toMs` span; a reversed or wider range is `400 InvalidInput`. |
 | SSE revalidation tick | 60 s | Periodic fallback revalidation of a Worker stream. |

@@ -84,7 +84,7 @@ pub struct DiskMetrics {
 
 /// One Worker resource observation (`worker-protocol.md#worker-resource-metrics`).
 ///
-/// `sampleSeq` orders samples per Worker across reconnects and restarts; `sampledAtMs` is
+/// `sampleSeq` is a per-process increasing sample key based on wall time; `sampledAtMs` is
 /// the Worker observation time and may move with the Worker wall clock. `intervalMs` is the
 /// actual elapsed measurement window used for the CPU and I/O rates.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

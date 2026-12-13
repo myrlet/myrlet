@@ -3,11 +3,9 @@
 //! Metrics sampling and reporting run on their own task. This scenario holds the first
 //! successful `POST /v1/worker/metrics` response after the batch is observed, then proves:
 //! fresh heartbeats keep arriving past the lease TTL, cancellation still converges, the
-//! acknowledged batch is removed from the durable spool, and later batches are reported and
-//! settled normally once the one-shot gate is released.
+//! and subsequent reporting sends only fresh observations.
 #![cfg(unix)]
 
-use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -42,33 +40,6 @@ async fn next_frame(hub: &mut support::StubHub, kind: &str, bound: Duration) -> 
     })
     .await
     .unwrap_or_else(|_| panic!("the Worker never sent {kind}"))
-}
-
-/// The sequences currently pending in the durable spool.
-fn pending_sequences(spool: &Path) -> Vec<u64> {
-    let state: Value =
-        serde_json::from_slice(&std::fs::read(spool).expect("spool exists")).expect("spool json");
-    state["samples"]
-        .as_array()
-        .expect("samples array")
-        .iter()
-        .map(|sample| sample["sampleSeq"].as_u64().expect("sampleSeq"))
-        .collect()
-}
-
-/// Poll until none of `acknowledged` remains pending; removal only happens after a
-/// successful receipt settlement.
-async fn settled(spool: &Path, acknowledged: &[u64]) -> bool {
-    support::eventually(
-        || {
-            let pending = pending_sequences(spool);
-            acknowledged
-                .iter()
-                .all(|sequence| !pending.contains(sequence))
-        },
-        Duration::from_secs(5),
-    )
-    .await
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -129,38 +100,17 @@ async fn a_stalled_metrics_response_never_delays_cancellation_and_recovers() {
     assert!(cancel_started.elapsed() < Duration::from_secs(8));
     assert_eq!(cancelled["payload"]["taskId"], TASK);
 
-    // Nothing from the blocked batch was acknowledged yet.
-    let spool = running.home.worker_metrics_spool();
-    assert_eq!(
-        pending_sequences(&spool),
-        held,
-        "the blocked batch is still pending"
-    );
-
-    // Release the one-shot gate: the original batch is acknowledged and removed from the
-    // persisted spool.
+    assert!(!running
+        .home
+        .worker_dir()
+        .join("metrics-spool.json")
+        .exists());
     gate.notify_one();
-    assert!(
-        settled(&spool, &held).await,
-        "every acknowledged sequence from the blocked batch is settled"
-    );
-
-    // Subsequent samples are collected, reported, acknowledged, and settled normally.
     let resumed = next_metrics(&mut hub, Duration::from_secs(30)).await;
     let newest_held = held.iter().copied().max().expect("blocked batch non-empty");
     assert!(
         resumed.iter().all(|sequence| *sequence > newest_held),
         "recovery must report newer samples, not retry the settled batch: {resumed:?}"
     );
-    assert!(
-        settled(&spool, &resumed).await,
-        "the resumed batch is acknowledged and settled, not merely observed"
-    );
-    let pending = pending_sequences(&spool);
-    assert!(
-        resumed.iter().all(|sequence| !pending.contains(sequence)),
-        "resumed sequences have left the persisted spool: {pending:?}"
-    );
-
     running.stop().await;
 }

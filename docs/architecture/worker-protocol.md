@@ -72,21 +72,8 @@ with no browser or client connected.
   never a fabricated zero. An observed zero is `0`. The first counter delta, a counter reset,
   and an unsupported platform reading produce `null` rates, not a fabricated rate or zero.
   Samples are raw observations, never an execution verdict or scheduling authority.
-- **Persistent sequence**: `sampleSeq` is monotonically increasing per Worker and persists
-  across reconnects and Worker restarts; it is never reset by a connection change. The Hub
-  orders samples by `sampleSeq`, not `sampledAtMs`, because the Worker wall clock can change.
-- **Durable bounded spool**: the Worker keeps unacknowledged samples in
-  `worker/metrics-spool.json` (`0600`, atomic replacement) together with the next sequence,
-  and retries them in sequence after reconnect using the current connection token while
-  preserving each original sequence and payload. At most the fixed spool bound
-  ([Fixed constants](storage.md#fixed-constants)) is kept. When the spool is full, the newly
-  collected sample is dropped, a persisted `droppedSamples` count is incremented, and a warning is
-  logged; an already-spooled sample is never discarded or coalesced to make room. A sample the Hub
-  permanently rejects is removed and counted as `rejectedSamples`, never retried forever.
-- **Isolation**: sampling and reporting run in their own task. A slow, failed, or unavailable
-  sampler or reporting channel never blocks heartbeats, claims, cancellation, Finish, or the
-  Progress/Result/Activity report loop. A corrupt or unusable spool disables metric
-  collection rather than resetting the persistent sequence; Task coordination is unaffected.
+- **Best effort**. Sample independently of the control and report loops. Send one observation over the current connection. Drop it on error or while offline. Skip missed ticks. Do not persist pending samples or replay them after restart.
+- **Ordering**. `sampleSeq` is the Worker clock in milliseconds, raised to at least the previous key plus one within this process. After a clock rollback and restart the newest display can remain stale until the clock catches up. The Hub keeps accepted history and ignores duplicate keys for the latest projection.
 - **No WSS change**: metric reporting adds no frame kind. The closed [frame matrix](#minimal-wss-frame-matrix) is unchanged.
 
 ## Minimal WSS Frame Matrix
