@@ -174,6 +174,9 @@ pub async fn get_task(
     };
     // The authorized record already carries the claim and status. A one-hop summary
     // never receives a live sample, even if its Worker happens to be connected.
+    // Heartbeat samples are kept as reported, so this is the attribution check: only a
+    // dispatched manual Task shows one, and only from its claiming Worker's current
+    // connection.
     if let Some(TaskReadResponse::Full {
         task,
         execution_state,

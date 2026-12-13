@@ -207,6 +207,8 @@ These bounds are fixed and are not configurable.
 | Inventory payload | 256 KiB, `slots` ≤ 256 | Maximum `worker.hello` inventory; at most 256 Slots. |
 | Heartbeat interval | 5 s | Fixed liveness keepalive interval. |
 | Lease TTL | 15 s | Fixed connection lease. |
+| Last-seen persistence interval | 60 s | Minimum interval between stored `lastSeenAtMs` writes for one live connection; admission and session end also store it. Online state never depends on it. |
+| Heartbeat execution states | 256 entries | Maximum `executionStates` entries in one `worker.heartbeat`, matching the Slot bound; a larger array closes the session as a protocol error. |
 | Cancel replay bound | 10 s | Maximum time a `worker.hello` cancellation replay may hold session admission; a stalled socket or Store failure closes the session so the next `hello` retries. |
 | Request body | 2 MiB | Maximum command request body. |
 | Bundle request body | 1 MiB | Maximum Bundle import request body. |

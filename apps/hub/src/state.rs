@@ -95,8 +95,9 @@ pub struct HubState {
     pub(crate) wakeup_notify: Arc<Notify>,
     /// Outstanding live control requests; in memory only, never persisted.
     pub control: Arc<ControlRelay>,
-    /// Latest connection-local execution observation per Worker; operation-scoped (never
-    /// persisted) and cleared when the connection is replaced or lost.
+    /// Latest connection-local execution observation per Worker, bounded and kept as
+    /// reported; never persisted, cleared when the connection is replaced or lost, and
+    /// attributed to a Task only by the full Task read.
     execution_states: Arc<RwLock<HashMap<WorkerId, ConnectionExecutionStates>>>,
 }
 

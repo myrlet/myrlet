@@ -132,6 +132,7 @@ async fn run(state: HubState, worker_id: WorkerId, token: String, mut socket: We
     } = hello;
     let connection_id = format!("conn_{}", Uuid::new_v4().simple());
     let (tx, mut rx) = mpsc::channel(CONNECTION_QUEUE);
+    let admitted_at_ms = now_ms();
     // Admission, inventory, and installation are one critical section with Admin rotate and
     // revoke (which commit under this same fence): the presented credential is revalidated
     // after the upgrade, and the stored inventory and current connection always come from
@@ -150,7 +151,7 @@ async fn run(state: HubState, worker_id: WorkerId, token: String, mut socket: We
         }
         match state
             .store
-            .record_inventory(worker_id.clone(), inventory, now_ms())
+            .record_inventory(worker_id.clone(), inventory, admitted_at_ms)
             .await
         {
             Ok(event) => state.publish_event(event),
@@ -189,10 +190,19 @@ async fn run(state: HubState, worker_id: WorkerId, token: String, mut socket: We
         {
             Ok(ReplayOutcome::Complete) => {
                 spawn_wakeup(&state);
-                let (code, reason) =
-                    lease_loop(&state, &worker_id, &connection_id, &mut socket, &mut rx).await;
+                let mut liveness = frames::Liveness::new(admitted_at_ms);
+                let (code, reason) = lease_loop(
+                    &state,
+                    &worker_id,
+                    &connection_id,
+                    &mut socket,
+                    &mut rx,
+                    &mut liveness,
+                )
+                .await;
                 state.unregister_connection(&worker_id, &connection_id);
                 close(&mut socket, code, reason).await;
+                liveness.persist_final(&state, &worker_id).await;
                 return;
             }
             Ok(ReplayOutcome::Superseded) => {
@@ -221,6 +231,7 @@ async fn lease_loop(
     connection_id: &str,
     socket: &mut WebSocket,
     rx: &mut mpsc::Receiver<Outbound>,
+    liveness: &mut frames::Liveness,
 ) -> (u16, &'static str) {
     let lease = Duration::from_millis(LEASE_TTL_MS);
     let mut deadline = tokio::time::Instant::now() + lease;
@@ -238,7 +249,7 @@ async fn lease_loop(
                     _ => continue,
                 };
                 let renewed = tokio::time::Instant::now() + lease;
-                match frames::handle_frame(state, socket, worker_id, connection_id, &text, renewed).await {
+                match frames::handle_frame(state, socket, worker_id, connection_id, &text, renewed, liveness).await {
                     frames::FrameOutcome::Accepted => {
                         deadline = renewed;
                     }

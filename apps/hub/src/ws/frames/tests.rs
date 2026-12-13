@@ -110,6 +110,7 @@ async fn a_frame_read_before_supersession_performs_no_mutation() {
         WorkerWireKind::WorkerHeartbeat,
         json!({}),
         i64::MAX,
+        &mut Liveness::new(0),
     )
     .await;
     assert_eq!(outcome, Dispatched::Superseded);
@@ -166,6 +167,8 @@ async fn concurrent_superseded_session_cannot_heartbeat_or_report_cancellation()
     let _new = install(&state, &worker_id, "conn_new").await;
 
     // Fire the old session's heartbeat and cancellation concurrently with the new one's.
+    let (mut old_live, mut old_cancel_live) = (Liveness::new(0), Liveness::new(0));
+    let (mut new_live, mut new_cancel_live) = (Liveness::new(0), Liveness::new(0));
     let old_heartbeat = dispatch(
         &state,
         &worker_id,
@@ -173,6 +176,7 @@ async fn concurrent_superseded_session_cannot_heartbeat_or_report_cancellation()
         WorkerWireKind::WorkerHeartbeat,
         json!({}),
         i64::MAX - 1,
+        &mut old_live,
     );
     let old_cancel = dispatch(
         &state,
@@ -181,6 +185,7 @@ async fn concurrent_superseded_session_cannot_heartbeat_or_report_cancellation()
         WorkerWireKind::TaskCancelled,
         cancelled_payload(&task.id),
         i64::MAX - 1,
+        &mut old_cancel_live,
     );
     let new_heartbeat = dispatch(
         &state,
@@ -189,6 +194,7 @@ async fn concurrent_superseded_session_cannot_heartbeat_or_report_cancellation()
         WorkerWireKind::WorkerHeartbeat,
         json!({}),
         i64::MAX,
+        &mut new_live,
     );
     let new_cancel = dispatch(
         &state,
@@ -197,6 +203,7 @@ async fn concurrent_superseded_session_cannot_heartbeat_or_report_cancellation()
         WorkerWireKind::TaskCancelled,
         cancelled_payload(&task.id),
         i64::MAX,
+        &mut new_cancel_live,
     );
     let (old_h, old_c, new_h, new_c) =
         tokio::join!(old_heartbeat, old_cancel, new_heartbeat, new_cancel);
@@ -281,6 +288,7 @@ async fn an_invalid_cancelled_payload_is_a_protocol_error() {
         WorkerWireKind::TaskCancelled,
         json!({ "taskId": 7 }),
         i64::MAX,
+        &mut Liveness::new(0),
     )
     .await;
     assert_eq!(
@@ -304,6 +312,7 @@ async fn an_invalid_heartbeat_payload_is_a_protocol_error() {
         WorkerWireKind::WorkerHeartbeat,
         json!({ "unexpected": true }),
         i64::MAX,
+        &mut Liveness::new(0),
     )
     .await;
     assert_eq!(
@@ -330,6 +339,7 @@ async fn a_current_session_heartbeats() {
         WorkerWireKind::WorkerHeartbeat,
         json!({}),
         i64::MAX,
+        &mut Liveness::new(0),
     )
     .await;
     assert!(matches!(
@@ -342,8 +352,9 @@ async fn a_current_session_heartbeats() {
     assert_eq!(last_seen(&state, &worker_id).await, Some(i64::MAX));
 }
 
-/// A heartbeat from a session whose Worker is no longer trusted is refused and the
-/// session closes, instead of acknowledging a liveness write that stored nothing.
+/// A heartbeat whose last-seen write is due, from a session whose Worker is no longer
+/// trusted, is refused and the session closes instead of acknowledging a write that stored
+/// nothing. (Revocation itself also drops the live session under the connection fence.)
 #[tokio::test(flavor = "multi_thread")]
 async fn a_revoked_workers_heartbeat_closes_the_session() {
     let (_home, state, worker_id) = hub_with_worker().await;
@@ -362,6 +373,7 @@ async fn a_revoked_workers_heartbeat_closes_the_session() {
         WorkerWireKind::WorkerHeartbeat,
         json!({}),
         i64::MAX,
+        &mut Liveness::new(0),
     )
     .await;
     assert_eq!(outcome, Dispatched::Close);
@@ -388,7 +400,16 @@ async fn unexpected_frames_are_ignored_without_refreshing_the_lease() {
         WorkerWireKind::TaskCancel,
         WorkerWireKind::TaskCancelledAck,
     ] {
-        let outcome = dispatch(&state, &worker_id, "conn_live", kind, json!({}), i64::MAX).await;
+        let outcome = dispatch(
+            &state,
+            &worker_id,
+            "conn_live",
+            kind,
+            json!({}),
+            i64::MAX,
+            &mut Liveness::new(0),
+        )
+        .await;
         assert_eq!(outcome, Dispatched::Ignored, "{kind:?}");
     }
     assert_eq!(
@@ -419,4 +440,106 @@ fn transient_heartbeat_storage_errors_are_classified_separately() {
             ..
         }
     ));
+}
+
+/// One empty heartbeat on `conn_live` at `now`.
+async fn beat(
+    state: &HubState,
+    worker_id: &WorkerId,
+    now: i64,
+    liveness: &mut Liveness,
+) -> Dispatched {
+    let kind = WorkerWireKind::WorkerHeartbeat;
+    dispatch(state, worker_id, "conn_live", kind, json!({}), now, liveness).await
+}
+
+/// Heartbeats inside the persistence interval refresh only in-memory liveness; the first one
+/// past it stores the time, and the session end stores the newest heartbeat without
+/// lowering a newer value another session already stored.
+#[tokio::test(flavor = "multi_thread")]
+async fn heartbeats_store_last_seen_at_most_once_per_interval() {
+    let (_home, state, worker_id) = hub_with_worker().await;
+    let _conn = install(&state, &worker_id, "conn_live").await;
+    let admitted = last_seen(&state, &worker_id).await.unwrap();
+    let mut liveness = Liveness::new(admitted);
+
+    let within = admitted + LAST_SEEN_PERSIST_INTERVAL_MS - 1;
+    assert!(matches!(
+        beat(&state, &worker_id, within, &mut liveness).await,
+        Dispatched::Reply { .. }
+    ));
+    assert_eq!(last_seen(&state, &worker_id).await, Some(admitted));
+
+    let due = admitted + LAST_SEEN_PERSIST_INTERVAL_MS;
+    assert!(matches!(
+        beat(&state, &worker_id, due, &mut liveness).await,
+        Dispatched::Reply { .. }
+    ));
+    assert_eq!(last_seen(&state, &worker_id).await, Some(due));
+
+    let latest = due + 5_000;
+    assert!(matches!(
+        beat(&state, &worker_id, latest, &mut liveness).await,
+        Dispatched::Reply { .. }
+    ));
+    assert_eq!(last_seen(&state, &worker_id).await, Some(due));
+    liveness.persist_final(&state, &worker_id).await;
+    assert_eq!(last_seen(&state, &worker_id).await, Some(latest));
+
+    // A late final write from an older session never lowers the stored time.
+    let mut older = Liveness::new(admitted);
+    older.seen_at_ms = admitted + 1;
+    older.persist_final(&state, &worker_id).await;
+    assert_eq!(last_seen(&state, &worker_id).await, Some(latest));
+}
+
+/// The sample is kept in memory as reported, without a Store lookup: attribution is checked
+/// only when a full Task read projects it. An array beyond the bound is a protocol error
+/// and replaces nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_heartbeat_sample_is_kept_as_reported_within_its_bound() {
+    let (_home, state, worker_id) = hub_with_worker().await;
+    let _conn = install(&state, &worker_id, "conn_live").await;
+    let unknown = TaskId::new("0000000000000009");
+    let sample = |count: usize| {
+        json!({
+            "executionStates": vec![json!({ "taskId": unknown, "state": "idle" }); count],
+        })
+    };
+
+    let outcome = dispatch(
+        &state,
+        &worker_id,
+        "conn_live",
+        WorkerWireKind::WorkerHeartbeat,
+        sample(1),
+        now_ms(),
+        &mut Liveness::new(now_ms()),
+    )
+    .await;
+    assert!(matches!(outcome, Dispatched::Reply { .. }));
+    assert_eq!(
+        state.execution_state(&worker_id, "conn_live", &unknown),
+        Some(protocol::ExecutionState::Idle)
+    );
+
+    let outcome = dispatch(
+        &state,
+        &worker_id,
+        "conn_live",
+        WorkerWireKind::WorkerHeartbeat,
+        sample(MAX_EXECUTION_STATES_PER_HEARTBEAT + 1),
+        now_ms(),
+        &mut Liveness::new(now_ms()),
+    )
+    .await;
+    assert_eq!(
+        outcome,
+        Dispatched::ProtocolError("worker.heartbeat carries too many executionStates")
+    );
+    assert_eq!(
+        state.execution_state(&worker_id, "conn_live", &unknown),
+        Some(protocol::ExecutionState::Idle),
+        "a rejected heartbeat replaces nothing"
+    );
 }

@@ -57,18 +57,20 @@ pub fn record_inventory(
     Ok(event)
 }
 
-/// Refresh liveness for a Worker with a live connection.
+/// Store a Worker's last-seen time, never lowering a newer stored value.
 ///
-/// A revoked Worker has no liveness to record: the update touches no row, which the frame
-/// handler treats as a refused session so it closes instead of staying online.
+/// The value is display-only; online state comes from the live connection. A revoked Worker
+/// has no liveness to record: the update touches no row, which the frame handler treats as
+/// a refused session so it closes instead of staying online.
 pub fn touch_worker_seen(
     conn: &rusqlite::Connection,
     worker_id: &WorkerId,
-    now_ms: i64,
+    seen_at_ms: i64,
 ) -> Result<(), StoreError> {
     let changed = conn.execute(
-        "UPDATE workers SET last_seen_at_ms = ?1 WHERE worker_id = ?2 AND revoked = 0",
-        params![now_ms, worker_id.as_str()],
+        "UPDATE workers SET last_seen_at_ms = MAX(COALESCE(last_seen_at_ms, ?1), ?1) \
+         WHERE worker_id = ?2 AND revoked = 0",
+        params![seen_at_ms, worker_id.as_str()],
     )?;
     if changed == 0 {
         return Err(StoreError::Unauthorized);
