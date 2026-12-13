@@ -23,6 +23,8 @@ pub enum Command {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Timer {
     Response(Op),
+    /// A prompt response timed out with no native evidence; see `RECONCILE_BOUND`.
+    Reconcile(Op),
     CloseGrace,
     SettleRecheck,
 }

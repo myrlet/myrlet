@@ -17,6 +17,12 @@ use super::recent::{Fingerprint, Recent, Registered};
 
 /// Bound for one native command response.
 pub const RESPONSE_BOUND: Duration = Duration::from_secs(5);
+/// Reconciliation bound for a prompt whose native state was never established: no ACK, no
+/// turn-start record and no settlement. Once it elapses the execution is ended through the
+/// ordinary close path instead of being held as Running/Closing forever when the Task has no
+/// whole-execution timeout. It is deliberately far above any observed native start latency and
+/// applies only to unresolved control state, never to a turn native evidence established.
+pub const RECONCILE_BOUND: Duration = Duration::from_secs(60);
 /// Grace for the group to exit after stdin closes on settlement.
 pub const CLOSE_GRACE: Duration = Duration::from_secs(10);
 /// Re-check of a settled Pi run that still reports natively queued messages.
@@ -72,9 +78,10 @@ pub struct Machine {
     started: bool,
     turn_active: bool,
     turn_ready: bool,
-    /// Count of native turn-start records observed. A late response for a timed-out idle
-    /// append can tell whether a turn started after the write from this evidence.
-    turn_starts: u64,
+    /// The prompt whose write optimistically started the active turn and which no native
+    /// turn-start record or settlement has reconciled yet. A late response may only release
+    /// the turn it still owns; it never touches a newer turn's state.
+    optimistic_prompt: Option<Op>,
     held: VecDeque<String>,
     native_queued: u32,
     /// A graceful Close was accepted; no new native closing may start until accepted work
@@ -102,7 +109,7 @@ impl Machine {
             started: false,
             turn_active: false,
             turn_ready: false,
-            turn_starts: 0,
+            optimistic_prompt: None,
             held: VecDeque::new(),
             native_queued: 0,
             close_requested: false,
@@ -310,6 +317,30 @@ impl Machine {
             },
         );
         self.out.push(Action::Native { op, command });
+    }
+
+    /// The active turn is the one `op`'s prompt optimistically started and no native record
+    /// has reconciled: only this prompt may release it.
+    fn owns_turn(&self, op: Op) -> bool {
+        self.optimistic_prompt == Some(op)
+    }
+
+    /// Native evidence (a turn-start record or a settlement) has reconciled the optimistic
+    /// turn, so a later response for that prompt no longer owns it.
+    fn corroborate_turn(&mut self, op: Op) {
+        if self.optimistic_prompt == Some(op) {
+            self.optimistic_prompt = None;
+        }
+    }
+
+    /// Release the optimistic turn only when `op` still owns it; an older response must never
+    /// clear the state of a newer turn.
+    fn release_owned_turn(&mut self, op: Op) {
+        if self.optimistic_prompt == Some(op) {
+            self.optimistic_prompt = None;
+            self.turn_active = false;
+            self.turn_ready = false;
+        }
     }
 }
 

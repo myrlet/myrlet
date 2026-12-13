@@ -6,15 +6,32 @@ use std::time::Duration;
 use protocol::{AppendDelivery, CompletionPolicy, ControlOutcome, ControlReason};
 
 use super::{
-    Action, Call, Command, Machine, Purpose, Timer, CLOSE_GRACE, MAX_HELD_MESSAGES, SETTLE_RECHECK,
+    Action, Call, Command, InFlight, Machine, Purpose, Timer, CLOSE_GRACE, MAX_HELD_MESSAGES,
+    SETTLE_RECHECK,
 };
 
 impl Machine {
     /// Issue a prompt that starts a new turn.
+    ///
+    /// The turn is active before the write, so no later prompt can overlap it; it stays
+    /// owned by this prompt until a native turn-start record or settlement corroborates it.
     pub(super) fn begin_turn(&mut self, purpose: Purpose, text: String) {
         self.turn_active = true;
         self.turn_ready = !self.profile.turn_id_required;
-        self.issue(purpose, Command::Prompt(text));
+        self.next_op += 1;
+        let op = self.next_op;
+        self.optimistic_prompt = Some(op);
+        self.inflight.insert(
+            op,
+            InFlight {
+                purpose,
+                timed_out: false,
+            },
+        );
+        self.out.push(Action::Native {
+            op,
+            command: Command::Prompt(text),
+        });
     }
 
     pub(super) fn arm(&mut self, timer: Timer, after: Duration) {
