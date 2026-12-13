@@ -248,6 +248,9 @@ impl Driver {
                 Action::Terminate => self.terminate(),
                 Action::Reply { call, answer } => {
                     if let Some(reply) = self.replies.remove(&call) {
+                        // A waiting caller may sample the driver as soon as the reply wakes
+                        // it. Never expose the previous turn's idle state after accepting input.
+                        publish(&self.machine, &self.published);
                         let _ = reply.send(answer);
                     }
                 }
