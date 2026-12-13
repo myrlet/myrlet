@@ -10,6 +10,7 @@ use clap::builder::{PossibleValuesParser, TypedValueParser};
 #[derive(Debug, Clone)]
 pub enum Target {
     Task(String),
+    Message(String),
     Worker(String),
     Space(String),
     Prompt(String),
@@ -25,6 +26,10 @@ impl Target {
     /// Classify and validate one target token. A token without a known prefix is a Task ID.
     pub fn parse(raw: &str) -> Result<Self, String> {
         match raw.split_once(':') {
+            Some(("message", id)) if protocol::is_message_id(id) => {
+                Ok(Self::Message(id.to_owned()))
+            }
+            Some(("message", _)) => Err("expected message:msg_<32 lowercase hex digits>".into()),
             Some(("worker", id)) => worker_id(id).map(Self::Worker),
             Some(("space", id)) => space_id(id).map(Self::Space),
             Some(("prompt", id)) => prompt_id(id).map(Self::Prompt),
@@ -43,6 +48,7 @@ impl Target {
     pub(super) fn label(&self) -> &'static str {
         match self {
             Self::Task(_) => "Task",
+            Self::Message(_) => "message",
             Self::Worker(_) => "Worker",
             Self::Space(_) => "Space",
             Self::Prompt(_) => "Prompt",

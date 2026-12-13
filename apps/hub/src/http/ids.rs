@@ -4,7 +4,7 @@
 //! a syntactically valid but out-of-scope one still follows the handler's concealment rule
 //! (`404` for a Worker outside its read boundary). Every helper runs after authentication.
 
-use protocol::{is_deliverable_id, is_space_id, TaskId, WorkerId};
+use protocol::{is_deliverable_id, is_message_id, is_space_id, TaskId, WorkerId};
 
 use crate::error::ApiError;
 
@@ -18,6 +18,18 @@ pub fn task_id(raw: String) -> Result<TaskId, ApiError> {
         "taskId",
         "taskId is not a canonical task identifier",
         "task ids are 16 uppercase Crockford Base32 characters",
+    ))
+}
+
+/// Bound one path segment to an opaque Inbox message identifier.
+pub fn message_id(raw: String) -> Result<String, ApiError> {
+    if is_message_id(&raw) {
+        return Ok(raw);
+    }
+    Err(ApiError::invalid_param(
+        "messageId",
+        "messageId is not a valid Inbox message identifier",
+        "message ids are msg_ followed by 32 lowercase hex characters",
     ))
 }
 

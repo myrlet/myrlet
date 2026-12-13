@@ -4,6 +4,7 @@ use super::{
     resource, task, usage, AuthCommand, CheckTarget, CliError, Command, DownloadCommand,
     ImportWorker, LocalTarget, TaskKey, TasksCommand, Verb,
 };
+use super::{Target, UpdateCommand};
 use protocol::{LocalCommand, TaskId};
 
 impl Verb {
@@ -88,11 +89,28 @@ impl Verb {
             } => Ok(tasks(TasksCommand::Activity { id, after, limit })),
             Self::Eligibility { task_id: id } => Ok(tasks(TasksCommand::Eligibility { id })),
             Self::Append {
-                task_id,
+                target,
                 message,
                 steer,
                 request_id,
-            } => task::control(task_id, request_id, Some(message), steer),
+                idempotency_key,
+            } => match target {
+                Target::Task(id) if idempotency_key.is_none() => {
+                    task::control(id, request_id, Some(message), steer)
+                }
+                Target::Task(_) => Err(usage("use --request-id for a live Task append")),
+                Target::Message(id) if !steer && request_id.is_none() => {
+                    Ok(Command::Update(UpdateCommand::Message {
+                        id,
+                        idempotency_key,
+                        request: protocol::UpdateMessageRequest::Append(message),
+                    }))
+                }
+                Target::Message(_) => {
+                    Err(usage("--request-id and --steer apply only to live Tasks"))
+                }
+                _ => Err(usage("append requires a bare Task ID or message:<id>")),
+            },
             Self::Close {
                 task_id,
                 request_id,

@@ -21,6 +21,7 @@ pub mod control;
 pub mod downloads;
 pub mod events;
 pub mod ids;
+pub mod inbox;
 pub mod query;
 pub mod reports;
 mod routes;
@@ -58,6 +59,13 @@ pub(crate) async fn coordination_credential(
     headers: &HeaderMap,
 ) -> Result<store::access::Coordinator, ApiError> {
     let caller = crate::auth::require_global_reader(state, headers).await?;
+    caller_proof(caller, headers)
+}
+
+fn caller_proof(
+    caller: crate::auth::Caller,
+    headers: &HeaderMap,
+) -> Result<store::access::Coordinator, ApiError> {
     match caller {
         crate::auth::Caller::Admin(_) => Ok(store::access::Coordinator::Admin),
         crate::auth::Caller::Worker { worker_id, .. } => {

@@ -1,10 +1,10 @@
-//! Draft creation and the explicit manual trigger.
+//! Draft creation and the release transaction shared by both trigger paths.
 //!
 //! A `draft` captures reusable work without authorizing execution. It is created, edited,
-//! read, and cancelled through the ordinary Task rules, but nothing claims it and no Worker,
-//! elapsed time, or satisfied dependency releases it. Only an authorized manual trigger
-//! moves it to `held`/`queued` by the normal readiness rule; when the draft has `repeat`
-//! set, one successor draft is created in the same transaction.
+//! read, and cancelled through the ordinary Task rules, but nothing claims it and no Worker
+//! or satisfied dependency releases it. An authorized manual trigger, or the Hub's scheduled
+//! release reusing this routine, moves it to `held`/`queued` by the normal readiness rule;
+//! when the draft has `repeat` set, one successor draft is created in the same transaction.
 //!
 //! The exact field-copy rules are owned by
 //! `docs/architecture/task-model.md#draft-capture-trigger-and-repeat`.
@@ -18,12 +18,13 @@ use protocol::{
     TriggerTaskResponse,
 };
 
+use super::scheduling::clear_task_schedule;
 use super::{created_event, insert_new_task, task_status_events};
 use crate::access::Coordinator;
 use crate::capability::validate_required_capabilities as validate_capabilities;
 use crate::error::StoreError;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
-use crate::task_row::load_task;
+use crate::task_row::{load_task, TaskRow};
 use crate::tasks::{
     allocate_task_id, insert_task_with_status, require_authority, transition_task,
     validate_definition, validate_draft_definition, NewTask,
@@ -33,11 +34,7 @@ use crate::{TaskMutation, TriggerOutcome};
 const OP_CREATE: &str = "tasks.draft";
 const OP_TRIGGER: &str = "tasks.trigger";
 
-/// Persist one Task as `draft`. A title suffices; the executable definition is required only
-/// when the Task is manually triggered.
-///
-/// Draft creation uses the same coordinator authentication, tree placement, source link,
-/// capability, Space, and ownership rules as submission; it just never authorizes execution.
+/// A title suffices for manual capture. A schedule requires a complete definition.
 pub fn create_draft(
     conn: &mut Connection,
     idempotency_key: &str,
@@ -46,6 +43,9 @@ pub fn create_draft(
     now_ms: i64,
 ) -> Result<TaskMutation, StoreError> {
     validate_draft_definition(def)?;
+    if def.trigger_at_ms.is_some() && credential.owner().is_none() {
+        return Err(StoreError::ScheduleOwnerRequired);
+    }
     let digest = digest_request(def)?;
     let tx = conn.transaction()?;
     credential.authenticate(&tx)?;
@@ -108,35 +108,8 @@ pub fn trigger_task(
     if row.status != Some(TaskStatus::Draft) {
         return Err(StoreError::InvalidTransition);
     }
-    let definition = row.claim_definition(&tx)?;
-    // Validate the complete executable definition before any write; an incomplete draft is
-    // reported as invalid input and stays a draft with no successor.
-    validate_definition(&definition)?;
-    validate_capabilities(&tx, &definition)?;
-    crate::space::require_space(&tx, &definition)?;
-
-    let status = crate::tasks::released_status(&tx, task_id)?;
-    transition_task(&tx, &row, status, now_ms)?;
-
-    let mut events = task_status_events(task_id, Some(status), now_ms);
-
-    let next_draft_id = if definition.repeat {
-        Some(create_successor_draft(
-            &tx,
-            &row,
-            &definition,
-            now_ms,
-            &mut events,
-        )?)
-    } else {
-        None
-    };
-
-    let response = TriggerTaskResponse {
-        task_id: task_id.clone(),
-        status,
-        next_draft_id,
-    };
+    let successor = prepare_release(&tx, &row, now_ms)?;
+    let (response, events) = release_draft(&tx, &row, successor, now_ms)?;
     record_idempotency(
         &tx,
         IdempotencyScope::new(OP_TRIGGER, caller, idempotency_key),
@@ -148,16 +121,78 @@ pub fn trigger_task(
     Ok((response, events, false))
 }
 
-/// Insert the one successor draft for a repeat trigger and append its `task.created` event.
+/// Validate everything before the first write. The scheduled path may safely disarm on
+/// InvalidInput here. Any error during the subsequent release must roll back instead.
+pub(super) fn prepare_release(
+    tx: &rusqlite::Transaction<'_>,
+    row: &TaskRow,
+    now_ms: i64,
+) -> Result<Option<TaskDefinition>, StoreError> {
+    let mut definition = row.claim_definition(tx)?;
+    definition
+        .validate_schedule()
+        .map_err(|e| StoreError::invalid(e.to_string()))?;
+    let at = definition.trigger_at_ms.take();
+    let interval = definition.repeat_every_seconds.take();
+    validate_definition(&definition)?;
+    validate_capabilities(tx, &definition)?;
+    crate::space::require_space(tx, &definition)?;
+    if !definition.repeat {
+        return Ok(None);
+    }
+
+    // Move the original definition into the successor. The bundle-local reference and
+    // consumed occurrence never follow it. Advance from the planned instant even if early.
+    definition.client_ref = None;
+    if let (Some(at), Some(seconds)) = (at, interval) {
+        // validate_schedule proved a positive interval and nonnegative instant.
+        let period = seconds * 1_000;
+        let floor = now_ms.max(at);
+        let delta = period - (floor - at) % period;
+        let next = floor
+            .checked_add(delta)
+            .ok_or_else(|| StoreError::invalid("repeat instant overflow"))?;
+        definition.trigger_at_ms = Some(next);
+        definition.repeat_every_seconds = Some(seconds);
+        definition
+            .validate_schedule()
+            .map_err(|e| StoreError::invalid(e.to_string()))?;
+    }
+    Ok(Some(definition))
+}
+
+pub(super) fn release_draft(
+    tx: &rusqlite::Transaction<'_>,
+    row: &TaskRow,
+    successor: Option<TaskDefinition>,
+    now_ms: i64,
+) -> Result<(TriggerTaskResponse, Vec<HubEventEnvelope>), StoreError> {
+    let status = crate::tasks::released_status(tx, &row.id)?;
+    transition_task(tx, row, status, now_ms)?;
+    if row.trigger_at_ms.is_some() {
+        clear_task_schedule(tx, &row.id, now_ms)?;
+    }
+    let mut events = task_status_events(&row.id, Some(status), now_ms);
+    let next_draft_id = successor
+        .map(|definition| create_successor_draft(tx, row, &definition, now_ms, &mut events))
+        .transpose()?;
+    Ok((
+        TriggerTaskResponse {
+            task_id: row.id.clone(),
+            status,
+            next_draft_id,
+        },
+        events,
+    ))
+}
+
 fn create_successor_draft(
     tx: &rusqlite::Transaction<'_>,
-    released: &crate::task_row::TaskRow,
-    definition: &TaskDefinition,
+    released: &TaskRow,
+    successor: &TaskDefinition,
     now_ms: i64,
     events: &mut Vec<HubEventEnvelope>,
 ) -> Result<TaskId, StoreError> {
-    let successor = successor_definition(definition);
-    validate_draft_definition(&successor)?;
     let successor_id = allocate_task_id(tx, &mut HashSet::new())?;
     // A root Task is its own tree root; a successor of a root is a new root, so it cannot
     // inherit the released Task's ID. A child successor stays in the released Task's tree.
@@ -174,22 +209,11 @@ fn create_successor_draft(
             depth,
             owner_worker_id: released.owner_worker_id.as_ref(),
         },
-        &successor,
+        successor,
         TaskStatus::Draft,
         now_ms,
     )?;
     let row = load_task(tx, &successor_id)?;
     events.push(created_event(&row, now_ms));
     Ok(successor_id)
-}
-
-/// Copy the reusable definition into a successor draft.
-///
-/// Every client-supplied reusable field is copied verbatim, including `repeat`, ownership,
-/// and Space (carried by the caller). `clientRef` is deliberately cleared because it is a
-/// bundle-local correlation for the original submission.
-fn successor_definition(source: &TaskDefinition) -> TaskDefinition {
-    let mut definition = source.clone();
-    definition.client_ref = None;
-    definition
 }

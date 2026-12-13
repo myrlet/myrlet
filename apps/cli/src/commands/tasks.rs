@@ -51,6 +51,9 @@ pub(super) async fn update<W: Write>(
         prompt,
         routing,
         completion_policy,
+        trigger_at_ms,
+        repeat_every_seconds,
+        repeat,
         file,
     } = command
     else {
@@ -77,7 +80,7 @@ pub(super) async fn update<W: Write>(
     if prompt.is_some() {
         update.prompt = prompt;
     }
-    if routing != protocol::TaskRoutingUpdate::default() {
+    if *routing != protocol::TaskRoutingUpdate::default() {
         let patch = update.routing.get_or_insert_default();
         if routing.required_capabilities.is_some() {
             patch.required_capabilities = routing.required_capabilities;
@@ -92,6 +95,9 @@ pub(super) async fn update<W: Write>(
             patch.preferred_executor_kind = routing.preferred_executor_kind;
         }
     }
+    update.trigger_at_ms = trigger_at_ms.or(update.trigger_at_ms);
+    update.repeat_every_seconds = repeat_every_seconds.or(update.repeat_every_seconds);
+    update.repeat = repeat.or(update.repeat);
     if completion_policy.is_some() {
         update.execution.get_or_insert_default().completion_policy = completion_policy;
     }
@@ -99,7 +105,7 @@ pub(super) async fn update<W: Write>(
     let record = client
         .update_task(&key, &task_id, &update)
         .await
-        .map_err(runtime)?;
+        .map_err(|error| runtime_idempotent(error, &key))?;
     render(stdout, &record, json, |out| {
         output::task_receipt(out, &record)
     })
@@ -107,8 +113,7 @@ pub(super) async fn update<W: Write>(
 
 /// `create task --title <t> [--prompt <p>] [--space <id>] [--repeat]`: save a draft Task.
 ///
-/// A draft is visible, editable, and cancellable but is never authorized for execution; it
-/// is released only by an explicit `trigger`.
+/// Only the direct effective Owner may arm an automatic trigger.
 pub(super) async fn create_draft<W: Write>(
     client: &Client,
     command: CreateCommand,
@@ -121,6 +126,8 @@ pub(super) async fn create_draft<W: Write>(
         prompt,
         space_id,
         repeat,
+        trigger_at_ms,
+        repeat_every_seconds,
     } = command
     else {
         return Err(CliError::Runtime(
@@ -142,6 +149,8 @@ pub(super) async fn create_draft<W: Write>(
         external_references: Vec::new(),
         routing: Default::default(),
         execution: Default::default(),
+        trigger_at_ms,
+        repeat_every_seconds,
         repeat,
         metadata: serde_json::Map::new(),
     };

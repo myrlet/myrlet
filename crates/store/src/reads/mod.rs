@@ -58,14 +58,16 @@ pub fn get_task(conn: &Connection, task_id: &TaskId) -> Result<TaskRecord, Store
     batch::record(conn, &load_task(conn, task_id)?)
 }
 
-/// Account for encoded Task bytes, including JSON escaping. Always include the first
+/// Count bytes after JSON escaping, including the array brackets and separators.
+pub(crate) const PAGE_BYTES: usize = 2 * 1024 * 1024;
+
+/// Always include the first
 /// record so even a single large object cannot strand a keyset cursor.
 fn bounded_page<R, T: serde::Serialize>(
     source: &[R],
     batch_size: usize,
     load: impl Fn(&[R]) -> Result<Vec<T>, StoreError>,
 ) -> Result<Vec<T>, StoreError> {
-    const PAGE_BYTES: usize = 2 * 1024 * 1024;
     let mut page = Vec::new();
     let mut encoded = Vec::new();
     let mut used = 2; // array brackets

@@ -176,7 +176,7 @@ Local Root has no HTTP route. `myrlet --local ...` connects to `$MYRLET_HOME/hub
 | Method & Path | Purpose |
 | --- | --- |
 | `POST /v1/tasks` | Submit one Task, authorizing execution (`Idempotency-Key` required). Returns `SubmitTaskResponse { task, eligible }`. Readiness rules are owned by [Task model — Submission and readiness](task-model.md#submission-and-readiness). |
-| `POST /v1/tasks/drafts` | Create one Task as `draft` without authorizing execution (`Idempotency-Key` required). The body is a `TaskDefinition` in which `title` is required and `prompt` may be omitted or the empty string; every other bound still applies. Returns `201` with a `TaskReceipt`. See [Task model — Draft Capture, Trigger, and Repeat](task-model.md#draft-capture-trigger-and-repeat). |
+| `POST /v1/tasks/drafts` | Create one Task as `draft` without authorizing execution (`Idempotency-Key` required). The body is a `TaskDefinition` in which `title` is required and `prompt` may be blank only for an unscheduled draft. Returns `201` with a `TaskReceipt`. See [Task model — Draft Capture, Trigger, and Repeat](task-model.md#draft-capture-trigger-and-repeat). |
 | `POST /v1/tasks/{id}/trigger` | Manually release an existing `draft` Task under its existing ID (`Idempotency-Key` required). Validates the executable definition and applies the ordinary dependency-readiness rule. Returns `TriggerTaskResponse { taskId, status, nextDraftId }`; `nextDraftId` names the one successor draft created by a repeat draft and is `null` for an ordinary draft. A non-draft, terminal, or already released Task is `409 InvalidTransition`; an incomplete definition is `400 InvalidInput`. |
 | `PATCH /v1/tasks/{id}` | Partial pending edit of mutable `TaskDefinition` fields or `dependencies` on an unclaimed Task (`Idempotency-Key` required), merged inside the Hub transaction; returns a `TaskReceipt`. `kind`, `parentTaskId`, `sourceTaskId`, and `clientRef` are immutable. See [Task model — Edits to an unclaimed Task](task-model.md#edits-to-an-unclaimed-task). |
 | `POST /v1/tasks/{id}/cancel` | Cancel any non-terminal execution Task (`Idempotency-Key` required); a coordination Task is `409 InvalidTransition`. The optional `reason` is at most 4 KiB; a longer value is `400 InvalidInput`. |
@@ -186,10 +186,12 @@ Local Root has no HTTP route. `myrlet --local ...` connects to `$MYRLET_HOME/hub
 
 This tier exposes the Task coordination operations already defined by the [Task model](task-model.md). It does not introduce a separate dispatch or assignment API; Workers still claim queued Tasks, and `preferredWorkerId` remains a soft preference. Draft creation, editing, cancellation, and manual trigger use the same Task write authority and caller-scoped idempotency as the other coordination writes.
 
+Draft creation and PATCH accept `triggerAtMs` and `repeatEverySeconds` under the [Task model](task-model.md#draft-capture-trigger-and-repeat). Read the schedule on the Task definition and Task summaries. Only the [direct effective owner](authorization.md#standing-draft-authority) may arm it. An Admin or ancestor attempting to arm it receives `403 Forbidden`.
+
 A manual trigger returns:
 
 ```json
-{ "taskId": "ABCDEFGHJKMNPQRS", "status": "queued", "nextDraftId": "ABCDEFGHJKMNPQRS" }
+{ "taskId": "ABCDEFGHJKMNPQRS", "status": "queued", "nextDraftId": "ABCDEFGHJKMNPQRT" }
 ```
 
 `status` is `queued` when every declared dependency was already `finished`, otherwise `held`. `nextDraftId` is the one successor draft for a repeat draft and `null` otherwise.
@@ -478,6 +480,12 @@ Snapshot is purely observational and never reserves capacity.
 - `workers.online` counts live connections; `workers.offline` is enrolled minus online; `workers.pendingApproval` counts approved-pending Workers regardless of connectivity.
 - `tasks` counts execution Tasks per stored status, including `draft`; `totals.tasks` is their sum. Coordination Tasks are not counted.
 - `queued` summarises only the `queued` backlog; drafts are never counted there. It reports `count`, `oldestQueuedForMs` (time since the oldest `queued` Task was created, `null` when none; time spent `held` before queuing is included because no queue-entry timestamp is stored), and `dependencyReady` (queued Tasks whose declared dependencies are all `finished`). `dependencyReady` is only the dependency condition: it deliberately ignores Worker connectivity, approval, Slots, and capability fit, so it is never a claimability verdict. The backlog is computed from stored state; it is an observation, not a scheduling promise.
+
+## Operator Inbox
+
+[Inbox authority](authorization.md#inbox-authority) applies to all routes. `POST /v1/inbox` accepts `{ markdown, taskId? }`. `PATCH /v1/inbox/{id}` takes exactly one of `{ markdown }` (replace), `{ append }` (concatenate verbatim), or `{ read }` (boolean). Each write requires `Idempotency-Key` and returns the committed message. Replaying an authorized write returns its original response without changing content or the marker. New content clears `readAtMs`. Content and the combined append result must be nonblank and at most 64 KiB UTF-8.
+
+`GET /v1/inbox/{id}` returns `{ id, senderWorkerId, taskId, markdown, createdAtMs, updatedAtMs, readAtMs }`. `taskId` and `readAtMs` are nullable. `GET /v1/inbox` accepts `limit` (1–50, default 20) and opaque `cursor`, returning `{ messages, nextCursor }` in descending `(createdAtMs, id)` order with a null final cursor. The [encoded page bound](storage.md#fixed-constants) can shorten a page. Reads do not mark messages. Re-fetch visible pages on connection or Admin-only `inbox.changed` with empty payload after commit. The Snapshot contains no messages. Render Markdown as untrusted input and resolve Task references with separate authorized reads.
 
 ## Live invalidation
 

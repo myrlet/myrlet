@@ -84,6 +84,10 @@ pub async fn serve(config: HubConfig) -> Result<(), HubError> {
             }
         }
     };
+    // Server or background failures also end the timers before releasing the data lock.
+    state.begin_shutdown();
+    maintenance.abort();
+    wakeup.abort();
     local_admin::remove_socket(&state.config.home);
     result
 }

@@ -82,6 +82,15 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()>
     writeln!(out, "Space: {}", record.task.space_id)?;
     writeln!(out, "Status: {}", record.state.as_str())?;
     writeln!(out, "Owner: {}", optional(record.owner_worker_id.as_ref()))?;
+    if record.state == protocol::TaskState::Execution(protocol::TaskStatus::Draft) {
+        writeln!(out, "Repeat: {}", record.task.repeat)?;
+        if let Some(at) = record.task.trigger_at_ms {
+            writeln!(out, "TriggerAtMs: {at}")?;
+        }
+        if let Some(interval) = record.task.repeat_every_seconds {
+            writeln!(out, "RepeatEverySeconds: {interval}")?;
+        }
+    }
     writeln!(out, "Root: {}", record.root_task_id)?;
     writeln!(
         out,
@@ -276,6 +285,13 @@ pub fn task_list<W: Write>(out: &mut W, page: &TaskListResponse) -> io::Result<(
             progress,
             blocked
         )?;
+        if let Some(at) = task.trigger_at_ms {
+            writeln!(
+                out,
+                "  TriggerAtMs: {at}  RepeatEverySeconds: {}",
+                optional(task.repeat_every_seconds.as_ref())
+            )?;
+        }
     }
     writeln!(
         out,

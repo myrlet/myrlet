@@ -37,6 +37,25 @@ myrlet --json trigger '<task-id>' --idempotency-key audit-2026-12-08
 
 使用 `--repeat` 时，触发会释放当前任务 ID，并在同一事务中创建一个可编辑的后继草稿。`trigger` 响应通过 `nextDraftId` 返回后继草稿的 ID；被释放的任务保留原 `taskId` 和状态。后继草稿立即可见、可编辑，也可以无限期保持草稿状态；以后触发它会释放它并创建下一个后继草稿。结束或取消已释放的任务绝不会触发后继草稿。用相同幂等键重复同一 `trigger` 请求会返回相同的回执和 `nextDraftId`。创建草稿、触发以及确切的后继字段复制规则由[任务模型 — 创建草稿、触发与重复](../../architecture/task-model.md#draft-capture-trigger-and-repeat)定义。
 
+## 定时触发草稿
+
+使用草稿直属 Owner 的凭据。Admin 创建的草稿没有 Owner，获得授权的 Owner 需要先用 `myrlet take '<task-id>'` 接管。上级任务的 Owner 和 Admin 仍可手动触发或解除定时。CLI 优先使用 Admin 凭据，操作前请核对当前身份。
+
+```bash
+# 五分钟后首次触发，此后每 24 小时一次
+at_ms=$(( ($(date +%s) + 300) * 1000 ))
+myrlet --json create task --title '依赖检查' --prompt '报告过期的依赖包' \
+  --repeat --trigger-at-ms "$at_ms" --repeat-every-seconds 86400
+myrlet --json list tasks --status draft
+myrlet --json show '<task-id>'
+myrlet update '<task-id>' --trigger-at-ms '<新的 Unix 毫秒时间戳>'
+myrlet update '<task-id>' --clear-trigger
+```
+
+列表项和详情中的 `task.task` 都会显示 `triggerAtMs`。单次定时无需 `--repeat`。开启重复但未设间隔时，后继草稿等待手动触发。提前手动触发会消耗当次计划。Hub 恢复后只释放一次逾期任务，后继时间直接推进至未来。下次时间以释放为准，即便当前任务仍是 `held` 也会继续计时，因此不同轮次可能重叠。
+
+取消剩余草稿可终止重复。解除定时则保留草稿供手动触发。接管、降级、撤权或其他主体修改定义会解除定时。Hub 若因定义无效解除定时，可查看诊断信息，修正后重新设置。
+
 ## 提交 Task
 
 **目标：** 创建一个任务并放入队列，或因依赖未满足而保持挂起。

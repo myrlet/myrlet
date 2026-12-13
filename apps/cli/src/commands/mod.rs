@@ -17,6 +17,7 @@ mod admin;
 mod auth;
 mod credential;
 mod download;
+mod inbox;
 mod local;
 mod password;
 mod prompts;
@@ -126,6 +127,36 @@ async fn run_hub<W: Write>(
                 stdout,
             )
             .await
+        }
+        Command::List(ListCommand::Messages { limit, cursor }) => {
+            inbox::list(client, limit, cursor, json, stdout).await
+        }
+        Command::Show(ShowCommand::Message { id }) => {
+            let message = client.get_message(&id).await.map_err(runtime)?;
+            inbox::message(stdout, &message, json)
+        }
+        Command::Create(CreateCommand::Message {
+            request,
+            idempotency_key,
+        }) => {
+            let key = idempotency_key.unwrap_or_else(new_key);
+            let message = client
+                .create_message(&key, &request)
+                .await
+                .map_err(|err| runtime_idempotent(err, &key))?;
+            inbox::message(stdout, &message, json)
+        }
+        Command::Update(UpdateCommand::Message {
+            id,
+            request,
+            idempotency_key,
+        }) => {
+            let key = idempotency_key.unwrap_or_else(new_key);
+            let message = client
+                .update_message(&key, &id, &request)
+                .await
+                .map_err(|err| runtime_idempotent(err, &key))?;
+            inbox::message(stdout, &message, json)
         }
         Command::List(ListCommand::Workers) => workers::list(client, json, stdout).await,
         Command::List(ListCommand::Spaces) => spaces::list(client, json, stdout).await,

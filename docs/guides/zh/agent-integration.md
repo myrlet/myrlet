@@ -17,6 +17,29 @@ export MYRLET_HOME='/var/lib/myrlet-agent'   # 提供 owner 层级的 Worker 凭
 
 Worker 或 Owner Agent 使用位于 `$MYRLET_HOME/worker/credentials.json` 的 Worker 凭据，并继承 Hub 分配的 `worker` 或 `owner` 层级；没有单独的 Agent 凭据。必须提交和协调任务的 Agent 需要 `owner` 层级或 Admin token。绝不要把 token 放进命令参数、已提交文件、任务 Prompt 或日志中。
 
+## 向操作员报告
+
+发送消息使用 Worker 凭据。如果 CLI 选中了 Admin 凭据，请使用目标 Worker 的数据目录，并检查是否设置了 Admin 覆盖凭据。普通 Worker 必须关联自己领取的任务，Owner 可以省略 `--task-id`。关联不会增加任务访问权限。
+
+```bash
+myrlet --json create message --task-id '<任务 ID>' --message '评审因权限不足暂停。' --idempotency-key '<唯一键>'
+myrlet --json append 'message:<消息 ID>' --message '权限已恢复。' --idempotency-key '<另一个唯一键>'
+myrlet --json update 'message:<消息 ID>' --message '评审已恢复，无需处理。'
+```
+
+保存返回的消息 ID。追加操作原样拼接文本，空格或换行需自行提供。若回执丢失，使用同一个键重试原请求。重放会返回最初的回执，需用 `show` 查看当前状态。
+
+操作员可用 Admin 凭据查看共享收件箱，Hub 重启后消息仍在。
+
+```bash
+myrlet --json list messages --limit 20
+myrlet --json show 'message:<消息 ID>'
+myrlet update 'message:<消息 ID>' --read
+myrlet update 'message:<消息 ID>' --unread
+```
+
+查看消息不会自动标为已读。编辑或追加后，消息会重新变为未读。已读不代表批准。可在后台 Owner 的提示词中加入“将已核实的结果和需要我决定的事项发到收件箱。继续观察其他任务，受阻的工作等待我明确答复。”
+
 ## 标准循环
 
 ### 1. 观察

@@ -12,6 +12,9 @@ use super::{truncate_message, ApiError, INTERNAL, UNAUTHORIZED};
 impl From<StoreError> for ApiError {
     fn from(error: StoreError) -> Self {
         let error = match error {
+            StoreError::ScheduleOwnerRequired => {
+                return Self::new(StatusCode::FORBIDDEN, "Forbidden", error.to_string());
+            }
             StoreError::InvalidInput(message) => {
                 return Self::new(
                     StatusCode::BAD_REQUEST,
@@ -134,8 +137,15 @@ impl From<StoreError> for ApiError {
                 "LinkLimitExceeded",
                 "the Task already has the maximum number of Links",
             ),
-            StoreError::InvalidInput(_) => unreachable!("handled before the fixed-message match"),
+            StoreError::InvalidInput(_) | StoreError::ScheduleOwnerRequired => {
+                unreachable!("handled before the fixed-message match")
+            }
             StoreError::Unauthorized => (StatusCode::UNAUTHORIZED, "Unauthorized", UNAUTHORIZED),
+            StoreError::Forbidden => (
+                StatusCode::FORBIDDEN,
+                "Forbidden",
+                "this operation is not available to the authenticated principal",
+            ),
             StoreError::DeviceDenied => (
                 StatusCode::FORBIDDEN,
                 "DeviceAuthorizationDenied",

@@ -37,6 +37,25 @@ myrlet --json trigger '<task-id>' --idempotency-key audit-2026-12-08
 
 With `--repeat`, triggering releases the current Task ID and, in the same transaction, creates one editable successor draft. The `trigger` response returns that successor's ID as `nextDraftId`; the released Task keeps its original `taskId` and status. The successor is visible and editable immediately and may remain a draft indefinitely; triggering it later releases it and creates the next successor. Finishing or cancelling the released Task never triggers the successor. Repeating the same `trigger` request with the same idempotency key returns the same receipt and `nextDraftId`. Draft creation, triggering, and the exact successor field-copy rules are owned by [Task model — Draft Capture, Trigger, and Repeat](../architecture/task-model.md#draft-capture-trigger-and-repeat).
 
+## Schedule a draft
+
+Use the draft's direct Owner credential. An Admin-created draft starts ownerless. An authorized Owner must first use `myrlet take '<task-id>'` before scheduling it. An ancestor Owner or Admin can still trigger manually or disarm it. Check which credential your CLI will use, since an Admin credential takes precedence.
+
+```bash
+# Start five minutes from now, then repeat every 24 hours.
+at_ms=$(( ($(date +%s) + 300) * 1000 ))
+myrlet --json create task --title 'Dependency audit' --prompt 'Report outdated packages' \
+  --repeat --trigger-at-ms "$at_ms" --repeat-every-seconds 86400
+myrlet --json list tasks --status draft
+myrlet --json show '<task-id>'
+myrlet update '<task-id>' --trigger-at-ms '<new-unix-ms>'
+myrlet update '<task-id>' --clear-trigger
+```
+
+Read `triggerAtMs` on the list entry or in `task.task` on a full read. A single instant needs no `--repeat`. A repeating draft without an interval leaves a manual successor. Triggering early consumes that occurrence. After downtime the Hub releases one overdue occurrence and skips ahead to the first future interval. Runs can overlap because release sets the next time, even if the current execution is still `held`.
+
+To stop a chain, cancel the remaining draft. Clearing its trigger instead keeps it available for manual use. Takeover, demotion, revocation or another principal editing the definition removes its schedule. If the Hub disarms invalid work, inspect the Hub diagnostics, correct the draft and explicitly schedule it again.
+
 ## Submit a Task
 
 **Goal:** create one Task and place it in the queue, or hold it on a dependency.

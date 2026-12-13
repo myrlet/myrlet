@@ -16,7 +16,7 @@ macro_rules! task_columns {
     ($($extra:literal),* $(,)?) => {
         concat!(
             "id, parent_task_id, root_task_id, depth, source_task_id, space_id, \
-             title, status, owner_worker_id, claimed_worker_id, slot_id, executor_kind, \
+             title, status, trigger_at_ms, repeat_every_seconds, owner_worker_id, claimed_worker_id, slot_id, executor_kind, \
              claimed_at_ms, cancel_state, cancel_reason, deliverable_result_sha256, \
              deliverable_result_observed_at_ms, deliverable_result_recorded_at_ms, \
              created_at_ms, updated_at_ms, \
@@ -46,6 +46,8 @@ pub struct TaskRow {
     pub source_task_id: Option<TaskId>,
     pub space_id: SpaceId,
     pub title: String,
+    pub trigger_at_ms: Option<i64>,
+    pub repeat_every_seconds: Option<i64>,
     pub definition_json: Option<String>,
     /// NULL denotes the coordination kind. Its display state only exists on reads.
     pub status: Option<TaskStatus>,
@@ -147,6 +149,8 @@ fn read_row(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<TaskRow> {
             .map(TaskId::new),
         space_id: SpaceId::new(row.get::<_, String>("space_id")?),
         title: row.get("title")?,
+        trigger_at_ms: row.get("trigger_at_ms")?,
+        repeat_every_seconds: row.get("repeat_every_seconds")?,
         definition_json: if full {
             row.get("definition_json")?
         } else {

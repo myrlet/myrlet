@@ -16,6 +16,7 @@ use crate::CliError;
 pub(super) fn show(target: Target) -> Result<ShowCommand, CliError> {
     Ok(match target {
         Target::Task(id) => ShowCommand::Task { id },
+        Target::Message(id) => ShowCommand::Message { id },
         Target::Worker(id) => ShowCommand::Worker { id },
         Target::Space(id) => ShowCommand::Space { id },
         Target::Prompt(id) => ShowCommand::Prompt { id },
@@ -24,7 +25,7 @@ pub(super) fn show(target: Target) -> Result<ShowCommand, CliError> {
             return Err(unsupported(
                 "show",
                 &other,
-                "<task-id>, worker:<id>, space:<id>, prompt:<scope>, or policy",
+                "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<scope>, or policy",
             ))
         }
     })
@@ -48,7 +49,7 @@ pub(super) fn delete(target: Target) -> Result<DeleteCommand, CliError> {
 /// `create <target>`; each target accepts only its own flags.
 #[derive(Args)]
 pub(super) struct CreateArgs {
-    /// task, space:<id>, capability:<name>, webtoken, or password
+    /// task, message, space:<id>, capability:<name>, webtoken, or password
     #[arg(value_parser = Target::parse)]
     target: Target,
     /// Draft Task title (required for task)
@@ -59,11 +60,23 @@ pub(super) struct CreateArgs {
     /// Space ID (default general)
     #[arg(long, value_name = "ID", help_heading = "Task")]
     space: Option<SpaceId>,
-    /// Let the manual trigger also create one successor draft
+    /// Create one successor draft at each release
     #[arg(long, help_heading = "Task")]
     repeat: bool,
-    /// Key that makes a retried creation safe; generated when omitted
-    #[arg(long, help_heading = "Task")]
+    /// UTC Unix milliseconds, set by the direct Owner only
+    #[arg(long, help_heading = "Task", value_parser = clap::value_parser!(i64).range(0..))]
+    trigger_at_ms: Option<i64>,
+    /// Fixed release interval for a scheduled repeat draft
+    #[arg(long, help_heading = "Task", requires_all = ["trigger_at_ms", "repeat"], value_parser = clap::value_parser!(i64).range(1..))]
+    repeat_every_seconds: Option<i64>,
+    /// Inbox Markdown
+    #[arg(long, allow_hyphen_values = true, help_heading = "Message")]
+    message: Option<String>,
+    /// Optional for an Owner, required for an ordinary Worker
+    #[arg(long, help_heading = "Message")]
+    task_id: Option<protocol::TaskId>,
+    /// Key for retrying a Task or message creation
+    #[arg(long)]
     idempotency_key: Option<String>,
     /// Space name (required for space:<id>)
     #[arg(long)]
@@ -83,11 +96,39 @@ impl CreateArgs {
             ("--prompt", self.prompt.is_some()),
             ("--space", self.space.is_some()),
             ("--repeat", self.repeat),
-            ("--idempotency-key", self.idempotency_key.is_some()),
+            ("--trigger-at-ms", self.trigger_at_ms.is_some()),
+            (
+                "--repeat-every-seconds",
+                self.repeat_every_seconds.is_some(),
+            ),
         ];
         let name = ("--name", self.name.is_some());
         let description = ("--description", self.description.is_some());
         let local = ("--local", self.local);
+        if matches!(&self.target, Target::Task(word) if word == "message") {
+            reject("create message", &task)?;
+            reject("create message", &[name, description, local])?;
+            return Ok(CreateCommand::Message {
+                request: protocol::CreateMessageRequest {
+                    task_id: self.task_id,
+                    markdown: required(self.message, "create message", "--message")?,
+                },
+                idempotency_key: self.idempotency_key,
+            });
+        }
+        reject(
+            "create",
+            &[
+                ("--task-id", self.task_id.is_some()),
+                ("--message", self.message.is_some()),
+            ],
+        )?;
+        if !matches!(&self.target, Target::Task(word) if word == "task") {
+            reject(
+                "create",
+                &[("--idempotency-key", self.idempotency_key.is_some())],
+            )?;
+        }
         match self.target {
             Target::Task(word) if word == "task" => {
                 reject("create task", &[name, description, local])?;
@@ -97,6 +138,8 @@ impl CreateArgs {
                     prompt: self.prompt,
                     space_id: self.space,
                     repeat: self.repeat,
+                    trigger_at_ms: self.trigger_at_ms,
+                    repeat_every_seconds: self.repeat_every_seconds,
                 })
             }
             Target::Space(id) => {
@@ -138,7 +181,7 @@ impl CreateArgs {
             other => Err(unsupported(
                 "create",
                 &other,
-                "task, space:<id>, capability:<name>, webtoken, or password",
+                "task, message, space:<id>, capability:<name>, webtoken, or password",
             )),
         }
     }
@@ -147,13 +190,22 @@ impl CreateArgs {
 /// `update <target>`; each target accepts only its own flags.
 #[derive(Args)]
 pub(super) struct UpdateArgs {
-    /// <task-id>, worker:<id>, space:<id>, prompt:<scope>, or policy
+    /// <task-id>, message:<id>, worker:<id>, space:<id>, prompt:<scope>, or policy
     #[arg(value_parser = Target::parse)]
     target: Target,
     #[command(flatten, next_help_heading = "Task")]
     task: TaskEdit,
-    /// Key that makes a retried Task edit safe; generated when omitted
-    #[arg(long, help_heading = "Task")]
+    /// Replace the Inbox message body
+    #[arg(long, allow_hyphen_values = true, help_heading = "Message", conflicts_with_all = ["read", "unread"])]
+    message: Option<String>,
+    /// Mark the shared message read (Admin only)
+    #[arg(long, help_heading = "Message", conflicts_with = "unread")]
+    read: bool,
+    /// Mark the shared message unread (Admin only)
+    #[arg(long, help_heading = "Message")]
+    unread: bool,
+    /// Key for retrying a Task or message edit
+    #[arg(long)]
     idempotency_key: Option<String>,
     /// Task: JSON object of fields to change; prompt: UTF-8 Markdown file
     #[arg(long, value_name = "PATH")]
@@ -180,31 +232,59 @@ impl UpdateArgs {
         let tier = ("--permission-tier", self.permission_tier.is_some());
         let roles = ("--role", self.roles.is_some());
         let auto_approve = ("--auto-approve", self.auto_approve.is_some());
-        let (form, inapplicable): (&str, Vec<_>) = match &self.target {
-            Target::Task(_) => ("update <task-id>", vec![name, tier, roles, auto_approve]),
-            Target::Worker(_) => ("update worker:<id>", vec![key, file, auto_approve]),
-            Target::Space(_) => (
-                "update space:<id>",
-                vec![key, file, tier, roles, auto_approve],
-            ),
-            Target::Prompt(_) => (
-                "update prompt:<scope>",
-                vec![key, name, tier, roles, auto_approve],
-            ),
-            Target::Policy => ("update policy", vec![key, file, name, tier, roles]),
-            other => {
-                return Err(unsupported(
+        let (form, inapplicable): (&str, Vec<_>) =
+            match &self.target {
+                Target::Message(_) => (
+                    "update message:<id>",
+                    vec![file, name, tier, roles, auto_approve],
+                ),
+                Target::Task(_) => ("update <task-id>", vec![name, tier, roles, auto_approve]),
+                Target::Worker(_) => ("update worker:<id>", vec![key, file, auto_approve]),
+                Target::Space(_) => (
+                    "update space:<id>",
+                    vec![key, file, tier, roles, auto_approve],
+                ),
+                Target::Prompt(_) => (
+                    "update prompt:<scope>",
+                    vec![key, name, tier, roles, auto_approve],
+                ),
+                Target::Policy => ("update policy", vec![key, file, name, tier, roles]),
+                other => return Err(unsupported(
                     "update",
                     other,
-                    "<task-id>, worker:<id>, space:<id>, prompt:<scope>, or policy",
-                ))
-            }
-        };
+                    "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<scope>, or policy",
+                )),
+            };
         if !matches!(self.target, Target::Task(_)) {
             reject(form, &task)?;
         }
+        if !matches!(self.target, Target::Message(_)) {
+            reject(
+                form,
+                &[
+                    ("--message", self.message.is_some()),
+                    ("--read", self.read),
+                    ("--unread", self.unread),
+                ],
+            )?;
+        }
         reject(form, &inapplicable)?;
         Ok(match self.target {
+            Target::Message(id) => {
+                if self.message.is_none() && !self.read && !self.unread {
+                    return Err(usage(
+                        "update message:<id> requires --message, --read or --unread",
+                    ));
+                }
+                UpdateCommand::Message {
+                    id,
+                    idempotency_key: self.idempotency_key,
+                    request: match self.message {
+                        Some(markdown) => protocol::UpdateMessageRequest::Markdown(markdown),
+                        None => protocol::UpdateMessageRequest::Read(self.read),
+                    },
+                }
+            }
             Target::Task(id) => self.task.into_update(id, self.idempotency_key, self.file)?,
             Target::Worker(id) => {
                 if !(name.1 || tier.1 || roles.1) {

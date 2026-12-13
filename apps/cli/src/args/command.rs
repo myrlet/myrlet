@@ -49,10 +49,13 @@ impl Command {
             | Self::Download(_)
             | Self::Stats
             | Self::Watch { .. } => false,
-            Self::Create(CreateCommand::Task { .. }) => false,
+            Self::Create(CreateCommand::Task { .. } | CreateCommand::Message { .. }) => false,
             Self::Create(CreateCommand::Password) => false,
             Self::Create(_) => true,
             Self::Update(UpdateCommand::Task { .. }) => false,
+            Self::Update(UpdateCommand::Message { request, .. }) => {
+                matches!(request, protocol::UpdateMessageRequest::Read(_))
+            }
             Self::Update(_) | Self::Delete(_) => true,
             Self::Tasks(_) => false,
             Self::Auth(command) => command.requires_admin(),
@@ -115,6 +118,15 @@ pub enum ListCommand {
         #[arg(long)]
         cursor: Option<String>,
     },
+    /// Shared operator Inbox or your own visible messages
+    ///
+    /// Credential: Worker or Owner for sent messages, Admin for all messages.
+    Messages {
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(1..=50))]
+        limit: Option<u8>,
+        #[arg(long)]
+        cursor: Option<String>,
+    },
     /// Enrolled Workers, tier, approval, and scheduling inventory
     ///
     /// Credential: Owner or Admin.
@@ -143,6 +155,7 @@ pub enum ListCommand {
 
 /// `show <target>`.
 pub enum ShowCommand {
+    Message { id: String },
     Task { id: String },
     Worker { id: String },
     Space { id: String },
@@ -159,13 +172,19 @@ pub struct DownloadCommand {
 
 /// `create <target>`.
 pub enum CreateCommand {
-    /// A draft Task: a title suffices and no execution is authorized.
+    Message {
+        request: protocol::CreateMessageRequest,
+        idempotency_key: Option<String>,
+    },
+    /// An unscheduled draft needs only a title.
     Task {
         idempotency_key: Option<String>,
         title: String,
         prompt: Option<String>,
         space_id: Option<protocol::SpaceId>,
         repeat: bool,
+        trigger_at_ms: Option<i64>,
+        repeat_every_seconds: Option<i64>,
     },
     Space {
         id: String,
@@ -184,6 +203,11 @@ pub enum CreateCommand {
 
 /// `update <target>`.
 pub enum UpdateCommand {
+    Message {
+        id: String,
+        request: protocol::UpdateMessageRequest,
+        idempotency_key: Option<String>,
+    },
     Task {
         id: String,
         idempotency_key: Option<String>,
@@ -191,8 +215,11 @@ pub enum UpdateCommand {
         space_id: Option<protocol::SpaceId>,
         title: Option<String>,
         prompt: Option<String>,
-        routing: TaskRoutingUpdate,
+        routing: Box<TaskRoutingUpdate>,
         completion_policy: Option<protocol::CompletionPolicy>,
+        trigger_at_ms: Option<Option<i64>>,
+        repeat_every_seconds: Option<Option<i64>>,
+        repeat: Option<bool>,
         file: Option<String>,
     },
     Worker {

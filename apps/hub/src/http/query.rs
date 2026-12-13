@@ -6,9 +6,9 @@
 use std::collections::HashSet;
 
 use protocol::{
-    TaskArchiveFilter, TaskCursor, TaskListQuery, TaskStatus, TaskTreeDirection,
-    DEFAULT_METRIC_HISTORY_LIMIT, DEFAULT_METRIC_HISTORY_RANGE_MS, MAX_METRIC_HISTORY_LIMIT,
-    MAX_METRIC_HISTORY_RANGE_MS, MAX_TREE_DEPTH,
+    InboxCursor, TaskArchiveFilter, TaskCursor, TaskListQuery, TaskStatus, TaskTreeDirection,
+    DEFAULT_INBOX_LIMIT, DEFAULT_METRIC_HISTORY_LIMIT, DEFAULT_METRIC_HISTORY_RANGE_MS,
+    MAX_INBOX_LIMIT, MAX_METRIC_HISTORY_LIMIT, MAX_METRIC_HISTORY_RANGE_MS, MAX_TREE_DEPTH,
 };
 
 use crate::error::ApiError;
@@ -155,6 +155,30 @@ pub(crate) fn task_activity(query: Vec<(String, String)>) -> Result<ActivityQuer
         }
     }
     Ok(ActivityQuery { after, limit })
+}
+
+/// Parse `limit` and `cursor` for `GET /v1/inbox`.
+pub(crate) fn inbox_list(
+    query: Vec<(String, String)>,
+) -> Result<(usize, Option<InboxCursor>), ApiError> {
+    let mut limit = DEFAULT_INBOX_LIMIT;
+    let mut cursor = None;
+    for (name, value) in unique_pairs(query)? {
+        match name.as_str() {
+            "limit" => limit = bounded_in_range(&value, "limit", 1, MAX_INBOX_LIMIT)?,
+            "cursor" => {
+                cursor = Some(InboxCursor::decode(&value).ok_or_else(|| {
+                    ApiError::invalid_param(
+                        "cursor",
+                        "cursor is not a cursor this Hub issued",
+                        "pass the opaque nextCursor from a previous page",
+                    )
+                })?)
+            }
+            _ => return Err(unknown_query_parameter(&name)),
+        }
+    }
+    Ok((limit, cursor))
 }
 
 /// Parse `fromMs`, `toMs`, `afterSeq`, and `limit` for the Worker metric history route.

@@ -41,6 +41,20 @@ It returns the `# Hub`, `# Space`, `# Worker`, and `# Task` sections in one call
 reusable instruction texts plus the assignment and runtime paths. It reads the local claim
 snapshot, so it works while the Hub is unreachable and never paginates.
 
+## Report to the operator
+
+Use your Worker credential to send verified facts or ask for human input. Attach only Task
+references and findings you are authorized to share. Ordinary Workers must reference a Task
+they claimed. An Owner may omit `--task-id`.
+
+```bash
+myrlet --json create message --task-id '<task-id>' --message 'Review is blocked on access.' --idempotency-key '<unique-key>'
+myrlet --json append 'message:<id>' --message ' Access was restored.' --idempotency-key '<another-key>'
+```
+
+Keep the same key and body when retrying an uncertain write. A read marker conveys no
+approval. Return to watching unaffected work and follow the user's escalation rules.
+
 ## Submit and inspect
 
 Submission authorizes execution; there is no separate dispatch step. Readiness and `blockedBy`
@@ -68,9 +82,9 @@ myrlet --json activity '<task-id>'
 myrlet --json show worker:<worker-id>
 ```
 
-A draft is never claimed or counted as queued; only `trigger` releases it under the same Task
-ID, applying the ordinary readiness rule. Add `--repeat` to `create task` for one editable
-successor draft. `show` includes `blockedBy`, the claim, latest Progress, the one `deliverable`
+A draft keeps its ID when released manually or on schedule. Only its direct effective Owner
+can arm a complete draft with `--trigger-at-ms`. Use `--repeat --repeat-every-seconds <n>`
+for fixed intervals. Runs can overlap. Cancel the remaining draft to stop future releases. `show` includes `blockedBy`, the claim, latest Progress, the one `deliverable`
 object, the run record (an absent `endOutcome` means unknown), and `activityCount`. Download a
 confirmed Artifact with `download`; it verifies the confirmed byte count and SHA-256 and never
 overwrites an existing file. Progress is an observation, not a countdown, and `finished` is
