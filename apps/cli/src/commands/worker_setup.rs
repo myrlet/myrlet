@@ -2,9 +2,9 @@
 
 use std::io::{Read, Write};
 
-use execution::credentials;
 use execution::WorkerConfig;
 use protocol::{InstanceLock, MyrletHome, WorkerCredentials, WorkerId};
+use worker_sdk::credentials;
 
 use super::credential::resolve_home;
 use super::{render, Env};
@@ -69,7 +69,7 @@ pub(super) async fn pair<W: Write, E: Write>(
     // this the warning would be silently lost. It goes to `stderr` before the code is read
     // or sent, so `--json` stdout stays one result object and neither the code nor a
     // credential is ever printed.
-    if let Some(warning) = execution::plaintext_hub_warning(&hub_url) {
+    if let Some(warning) = worker_sdk::tls::plaintext_hub_warning(&hub_url) {
         writeln!(stderr, "{}", crate::output::sanitize_terminal(warning))
             .map_err(|error| CliError::Runtime(error.to_string()))?;
     }

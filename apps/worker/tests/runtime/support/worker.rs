@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 
-use execution::credentials::{save_credentials, WorkerCredentials};
 use execution::WorkerConfig;
 use protocol::{ExecutorKind, MyrletHome, WorkerId};
 use worker::runtime::WorkerRuntime;
+use worker_sdk::credentials::{save_credentials, WorkerCredentials};
 
 use crate::support::{temp_home, write_config, CREDENTIAL, WORKER_ID};
 

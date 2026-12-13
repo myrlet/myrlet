@@ -15,10 +15,31 @@ use std::sync::Arc;
 use execution::{read_result, LocalResultError, LocalTaskRecord, PendingResult};
 use protocol::{result_sha256, ResultReceipt, ResultReportRequest, TaskId};
 
-use super::blocking::{self, BlockingError};
+use super::blocking;
 use super::intent::{classify, next_stamp, PendingIntent};
 use super::RuntimeCore;
-use crate::reporting::ReportError;
+use worker_sdk::reporting::ReportError;
+
+#[derive(Debug, thiserror::Error)]
+pub(super) enum ResultSyncError {
+    #[error(transparent)]
+    Hub(#[from] ReportError),
+    /// No live Hub session; nothing was sent and the local intent stays pending.
+    #[error("no live Hub connection")]
+    NoConnection,
+    /// The local store no longer records the Task, so there is no path or state to write.
+    #[error("task {0} has no local Task record")]
+    NoLocalTask(String),
+    /// The persisted Result observation stamp is already `i64::MAX`; no newer stamp exists.
+    #[error("task {0} Result observation stamp is exhausted")]
+    ResultStampExhausted(String),
+    /// The local Result file could not be read completely; nothing was sent.
+    #[error("local Result for task {0} could not be read: {1}")]
+    LocalRead(String, String),
+    /// The local Task record could not be saved, so nothing was sent. Not a Hub failure.
+    #[error("local Task record could not be saved: {0}")]
+    Local(String),
+}
 
 impl RuntimeCore {
     /// Reconcile the Hub Result with the current local content.
@@ -48,12 +69,12 @@ impl RuntimeCore {
     /// The intent (exact body, digest, and stamp) is persisted before the Hub write, so a
     /// restart never loses it and nothing is sent on unpersisted state. A confirmed receipt
     /// records the digest and clears the intent in one durable update.
-    pub(super) async fn write_result(
+    async fn write_result(
         &self,
         task_id: &TaskId,
         connection_id: &str,
         request: &ResultReportRequest,
-    ) -> Result<ResultReceipt, ReportError> {
+    ) -> Result<ResultReceipt, ResultSyncError> {
         let pending = PendingResult::new(request.observed_at_ms, request.text.clone().flatten());
         let observed_at_ms = request.observed_at_ms;
         blocking::update_record(Arc::clone(&self.store), task_id.clone(), {
@@ -69,8 +90,8 @@ impl RuntimeCore {
             }
         })
         .await
-        .map_err(result_store_error)?
-        .ok_or_else(|| ReportError::NoLocalTask(task_id.to_string()))?;
+        .map_err(|error| ResultSyncError::Local(error.to_string()))?
+        .ok_or_else(|| ResultSyncError::NoLocalTask(task_id.to_string()))?;
         match self
             .reporter
             .post_result(connection_id, task_id, request)
@@ -114,7 +135,7 @@ impl RuntimeCore {
                 {
                     tracing::warn!(%task_id, "result write outcome unknown; the same intent will replay");
                 }
-                Err(error)
+                Err(error.into())
             }
         }
     }
@@ -132,7 +153,7 @@ impl RuntimeCore {
     pub(super) async fn sync_result_now(
         &self,
         task_id: &TaskId,
-    ) -> Result<Option<String>, ReportError> {
+    ) -> Result<Option<String>, ResultSyncError> {
         if self.store.get(task_id).is_none() {
             return Ok(None);
         }
@@ -142,15 +163,15 @@ impl RuntimeCore {
             return Ok(None);
         };
         let Some(connection_id) = self.session.connection_id() else {
-            return Err(ReportError::NoConnection);
+            return Err(ResultSyncError::NoConnection);
         };
         let wanted = read_result(&record.result_path())
             .content()
-            .map_err(|error| ReportError::LocalRead(task_id.to_string(), error.to_string()))?
+            .map_err(|error| ResultSyncError::LocalRead(task_id.to_string(), error.to_string()))?
             .map(str::to_owned);
         let request = classify_result(&record, wanted, true)
-            .map_err(|()| ReportError::ResultStampExhausted(task_id.to_string()))?
-            .ok_or_else(|| ReportError::ResultStampExhausted(task_id.to_string()))?;
+            .map_err(|()| ResultSyncError::ResultStampExhausted(task_id.to_string()))?
+            .ok_or_else(|| ResultSyncError::ResultStampExhausted(task_id.to_string()))?;
         let receipt = self.write_result(task_id, &connection_id, &request).await?;
         Ok(receipt.result_sha256)
     }
@@ -195,7 +216,43 @@ fn classify_result(
     }
 }
 
-/// A local store failure before a Result write never reaches the Hub.
-fn result_store_error(error: BlockingError) -> ReportError {
-    ReportError::Local(error.to_string())
+#[cfg(test)]
+mod tests {
+    use super::ResultSyncError;
+
+    #[test]
+    fn local_preconditions_are_named_without_claiming_a_save_failure() {
+        let cases = [
+            (ResultSyncError::NoConnection, "no live Hub connection"),
+            (
+                ResultSyncError::NoLocalTask("BXEGG8W34WTZTRM8".into()),
+                "task BXEGG8W34WTZTRM8 has no local Task record",
+            ),
+            (
+                ResultSyncError::ResultStampExhausted("BXEGG8W34WTZTRM8".into()),
+                "task BXEGG8W34WTZTRM8 Result observation stamp is exhausted",
+            ),
+            (
+                ResultSyncError::LocalRead("BXEGG8W34WTZTRM8".into(), "file is incomplete".into()),
+                "local Result for task BXEGG8W34WTZTRM8 could not be read: file is incomplete",
+            ),
+            (
+                ResultSyncError::Local("disk full".into()),
+                "local Task record could not be saved: disk full",
+            ),
+        ];
+        for (error, expected) in cases {
+            let message = error.to_string();
+            assert!(
+                message.contains(expected),
+                "{message:?} did not contain {expected:?}"
+            );
+            if !matches!(&error, ResultSyncError::Local(_)) {
+                assert!(
+                    !message.contains("local Task record could not be saved"),
+                    "only an actual save failure may claim one: {message}"
+                );
+            }
+        }
+    }
 }

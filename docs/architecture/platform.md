@@ -4,23 +4,26 @@ This document owns the Cargo workspace layout, crate boundaries, shipped binarie
 
 ## Cargo Workspace Layout and Crate Boundaries
 
-Myrlet uses single-word directory names under `crates/` and `apps/`, shipping three binaries over four shared crates with strict one-way dependencies (zero duplicated domain vs. wire structs):
+Myrlet uses single-word directory names under `crates/` and `apps/`, shipping three binaries over five shared crates with strict one-way dependencies (zero duplicated domain vs. wire structs):
 
 ```text
 crates/protocol (protocol: canonical Task, IDs, enums, HTTP/WSS DTOs & path safety)
    ▲
+   ├── crates/sdk    (worker-sdk: native Worker↔Hub communication — verified TLS, WSS framing, HTTP claim/reporting, connect/hello/welcome handshake, reconnect backoff, and origin-bound credential pairing/storage)
    ├── crates/store  (store: Hub SQLite persistence)
-   ├── crates/worker (execution: Worker per-Task local records, Progress watch, thin Harness adapters, Activity/run parsers, and shared Worker configuration, credential persistence, pairing, and TLS helpers)
+   ├── crates/worker (execution: Worker per-Task local records, Progress watch, thin Harness adapters, Activity/run parsers, and shared Worker configuration)
    └── crates/client (client: transport-neutral HTTP/SSE operation layer + native reqwest/Tokio transport)
          ▲
          └── apps/
              ├── apps/hub    (pkg: hub,    bin: hub)
-             ├── apps/worker (pkg: worker, bin: worker) — the daemon entrypoint over `execution`
-             └── apps/cli    (pkg: myrlet, bin: myrlet) — depends on both `client` and `execution`
+             ├── apps/worker (pkg: worker, bin: worker) — the daemon entrypoint over `execution` and `worker-sdk`
+             └── apps/cli    (pkg: myrlet, bin: myrlet) — depends on `client`, `execution`, and `worker-sdk`
 ```
 
 - No library crate depends on an app crate. `apps/cli` and `crates/client` MUST NOT depend on any GUI framework.
-- `execution` owns shared Worker configuration, credential persistence/pairing, and TLS helpers because `apps/cli` and `apps/worker` both need them; `apps/worker` is the daemon startup binary over that crate.
+- `worker-sdk` owns the reusable Worker-side Hub communication library: TLS certificate verification, WSS transport and frame encoding, HTTP claim and reporting, the registration hello/welcome handshake, the reconnect backoff policy, and origin-bound credential pairing and storage. Its only workspace dependency is `protocol`. It owns no Task lifecycle, Harness adapter, local Task store, execution, cancellation, or process recovery.
+- `execution` owns Worker execution and the shared `WorkerConfig`: per-Task local records, Progress/Result watch, Harness adapters, Activity/run parsers, and process recovery. `apps/cli` and `apps/worker` both consume its configuration surface; the official Worker remains the only owner of the Hub session and execution lifecycle.
+- `worker-sdk` is an internal workspace library. The [Worker protocol](worker-protocol.md) still requires the existing Executor kinds and claim rules. The official Worker owns native control and durable registration before launching a Harness. Third-party executors remain outside `0.1.0`.
 - `protocol` also hosts native-only protocol helpers (filesystem and path-safety checks) that are not usable on a browser target. Because `0.1.0` is native-only, that does not constrain the shipped crates; a browser target would be a future contract change.
 - Production builds MUST NOT bundle test fixtures, demo datasets, or developer component galleries.
 
@@ -46,8 +49,8 @@ Release `0.1.0` ships the three pure-Rust binaries above, the same-origin Web UI
 
 | Surface | Binary / Crate | Scope |
 | --- | --- | --- |
-| **CLI** | `myrlet` (`apps/cli`) | Primary CLI-first coordination, Worker-local setup, execution-local reporting, and administration surface across all three tiers; Hub enforces each Hub operation. `apps/cli` exposes Worker configuration validation, pairing, and credential import over the shared helpers in `execution`; `apps/worker` is the daemon startup binary. Exact syntax and per-command credentials: [CLI reference](../../skills/myrlet/references/cli.md). |
-| **Shared Client SDK** | `client` (`crates/client`) | One `Client` over the native `reqwest`/Tokio transport using canonical `protocol` DTOs. A programmatic client may authenticate with a `worker`, `owner`, or `admin` credential. There is no browser transport and `wasm32-unknown-unknown` is not a supported target. Worker-originated claim and report writes carry the live WSS connection token and belong to the Worker daemon, not the SDK. |
+| **CLI** | `myrlet` (`apps/cli`) | Primary CLI-first coordination, Worker-local setup, execution-local reporting, and administration surface across all three tiers; Hub enforces each Hub operation. `apps/cli` exposes Worker configuration validation over `execution` and pairing and credential import over `worker-sdk`; `apps/worker` is the daemon startup binary. Exact syntax and per-command credentials: [CLI reference](../../skills/myrlet/references/cli.md). |
+| **Shared Client SDK** | `client` (`crates/client`) | One `Client` over the native `reqwest`/Tokio transport using canonical `protocol` DTOs. A programmatic client may authenticate with a `worker`, `owner`, or `admin` credential. There is no browser transport and `wasm32-unknown-unknown` is not a supported target. The Worker uses `worker-sdk` for claims and reports with the live WSS connection token. |
 | **Web UI** | `apps/web` → embedded in `hub` | React/TypeScript/Vite app served same-origin: zero CORS, strict CSP, the shared Web login credential (random token or chosen passphrase) is submitted at the native login form, which issues a separate opaque browser session carried in a persistent HttpOnly cookie. All Web UI access requires Admin. Scope: Hub connection, read-only Task monitor (Canvas, List, and Task Detail inspector: hierarchy, dependencies and blockers, claim, latest Progress, Result and Deliverable Summary, Artifacts and Links, the Activity timeline, the run record, and raw archive download), a Prompts view that creates, edits, and deletes the one Prompt of each scope while labeling the Hub text as the Myrlet default or customized and showing UI-only help for empty Space/Worker scopes, Worker/pairing management, the Capability list, Security & Trust policy, and Admin device approval. Task submission, lifecycle mutations, and live Harness controls belong to the CLI, not the Web UI. |
 | **Agent Skill** | [skills/myrlet/SKILL.md](../../skills/myrlet/SKILL.md) | Concise CLI operating instructions for external Owner Agents and execution Harnesses. An Agent runs under the Worker's OS identity and inherits the Worker's `worker` or `owner` tier; there is no separate Agent credential and none is injected into its environment. Execution-local commands take no Hub credential, while commands that use the Hub authenticate with the Worker credential the Worker holds; see [Authorization — Non-Invasive Harness Boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox). |
 

@@ -1,8 +1,9 @@
 //! A failed or offline observation leaves a gap. There is no replay work.
 use super::RuntimeCore;
-use crate::{metrics::MetricsCollector, reporting::ReportError};
+use crate::metrics::MetricsCollector;
 use protocol::WorkerMetricsReportRequest;
 use std::{sync::Arc, time::Duration};
+use worker_sdk::reporting::ReportError;
 
 impl RuntimeCore {
     pub(super) async fn run_metrics(self: Arc<Self>) {

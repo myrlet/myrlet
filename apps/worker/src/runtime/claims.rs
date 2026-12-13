@@ -105,7 +105,7 @@ impl RuntimeCore {
             }
             Err(error)
                 if error.is_retryable()
-                    || matches!(error, crate::reporting::ReportError::Decode(_)) =>
+                    || matches!(error, worker_sdk::reporting::ReportError::Decode(_)) =>
             {
                 // The outcome is unknown: keep the same Task and Slot so
                 // the session replays this claim after reconnecting. An undecodable success
@@ -113,7 +113,7 @@ impl RuntimeCore {
                 self.session.mark_outcome_unknown();
                 return Err(error.into());
             }
-            Err(error @ crate::reporting::ReportError::StaleWrite(_)) => {
+            Err(error @ worker_sdk::reporting::ReportError::StaleWrite(_)) => {
                 self.session.mark_outcome_unknown();
                 self.stale_write(&attempt.connection_id);
                 return Err(error.into());

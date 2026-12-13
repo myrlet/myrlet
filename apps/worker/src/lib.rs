@@ -1,15 +1,14 @@
-//! Myrlet Worker daemon library: the execution-boundary check, WSS transport, Hub HTTP
-//! reporting, resource metrics, and the runtime that ties them together.
+//! Myrlet Worker daemon library: the execution-boundary check, resource metrics, and the
+//! runtime that ties local execution to the Hub session.
 //!
-//! Worker configuration, credentials, verified TLS, the local Task store, and the Executor
-//! adapters belong to the `execution` crate; this crate drives them and is the only owner of
-//! the Hub session.
+//! Worker↔Hub transport, verified TLS, credential pairing, and HTTP reporting belong to the
+//! `worker-sdk` crate. Worker configuration, the local Task store, and the Executor adapters
+//! belong to `execution`. This crate drives both and is the only owner of the Hub session
+//! and the execution lifecycle.
 
 pub mod boundary;
 mod metrics;
-pub mod reporting;
 pub mod runtime;
-pub mod wss;
 
 pub use runtime::{wait_for_shutdown_signal, RuntimeError, WorkerRuntime};
 

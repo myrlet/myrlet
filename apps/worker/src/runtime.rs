@@ -49,16 +49,17 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use execution::config::{ConfigError, WorkerConfig};
-use execution::credentials::WorkerCredentials;
-use execution::tls::{self, TlsError};
 use execution::{ExecutorAdapter, HandlingEnded, StoreError, TaskStore};
 use protocol::ExecutorKind;
+use protocol::InstanceLock;
 use protocol::{ensure_private_dir, MyrletHome, PathError};
-use protocol::{InstanceLock, WorkerId};
 use tokio::sync::{mpsc, watch, Notify};
-
-use crate::reporting::HubReporter;
-use crate::wss::WssError;
+use worker_sdk::credentials::WorkerCredentials;
+use worker_sdk::reconnect::Backoff;
+use worker_sdk::reporting::HubReporter;
+use worker_sdk::session::HandshakeError;
+use worker_sdk::tls::{self, TlsError};
+use worker_sdk::wss::WssError;
 
 use registry::ActiveTaskRegistry;
 use session_coordinator::SessionCoordinator;
@@ -68,8 +69,6 @@ const REPORT_POLL: Duration = Duration::from_millis(500);
 /// Low-frequency fallback poll for Progress, covering a missed `myrlet progress` notification.
 /// Kept slower than the rest so a periodic read never delays Result/Activity/Finish flushes.
 const PROGRESS_FALLBACK_POLL: Duration = Duration::from_secs(2);
-const INITIAL_BACKOFF: Duration = Duration::from_millis(500);
-const MAX_BACKOFF: Duration = Duration::from_secs(10);
 
 /// Owns one Worker's configuration, credentials, adapters, and reporting tasks.
 ///
@@ -315,27 +314,25 @@ impl RuntimeCore {
         self: &Arc<Self>,
         shutdown: &mut watch::Receiver<bool>,
     ) -> Result<(), RuntimeError> {
-        let mut backoff = INITIAL_BACKOFF;
+        let mut backoff = Backoff::new();
         loop {
             if *shutdown.borrow() {
                 return Ok(());
             }
             match self.session(shutdown).await {
                 Ok(session::Outcome::Shutdown) => return Ok(()),
-                Ok(session::Outcome::Lost) => backoff = INITIAL_BACKOFF,
-                Err(error @ (RuntimeError::WorkerMismatch { .. } | RuntimeError::Boundary(_))) => {
-                    // Identity and execution-boundary failures are not transport failures:
-                    // retrying can never fix them, so the Worker stops instead.
-                    return Err(error);
+                Ok(session::Outcome::Lost) => backoff.reset(),
+                // A Hub that names another Worker, or an execution-boundary violation, is
+                // not a transport failure: retrying can never fix it, so the Worker stops.
+                Err(RuntimeError::Handshake(error)) if error.is_fatal() => {
+                    return Err(RuntimeError::Handshake(error));
                 }
+                Err(error @ RuntimeError::Boundary(_)) => return Err(error),
                 Err(error) => tracing::warn!(%error, "worker session ended with an error"),
             }
             self.session.clear_connection();
             let closed = tokio::select! {
-                () = tokio::time::sleep(backoff) => {
-                    backoff = (backoff * 2).min(MAX_BACKOFF);
-                    false
-                }
+                () = tokio::time::sleep(backoff.next_delay()) => false,
                 changed = shutdown.changed() => changed.is_err(),
             };
             if closed || *shutdown.borrow() {
@@ -361,18 +358,11 @@ pub enum RuntimeError {
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error(transparent)]
-    Report(#[from] crate::reporting::ReportError),
+    Report(#[from] worker_sdk::reporting::ReportError),
     #[error(transparent)]
     Config(#[from] ConfigError),
-    #[error("hub.welcome named worker {reported} but this Worker is {expected}")]
-    WorkerMismatch {
-        reported: WorkerId,
-        expected: WorkerId,
-    },
-    #[error("hub.welcome issued no connection id")]
-    NoConnectionId,
-    #[error("the Hub closed the connection before hub.welcome")]
-    NoWelcome,
+    #[error(transparent)]
+    Handshake(#[from] HandshakeError),
     #[error("worker control socket {path:?} is unusable: {source}")]
     ControlSocket {
         path: PathBuf,
