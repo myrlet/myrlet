@@ -157,9 +157,9 @@ Hub commits the claim ─> replies ClaimTaskResponse
 
 ## Report selection
 
-At startup and after a durable update the Worker indexes Tasks with work outstanding in memory. Active execution, unresolved identity, unacknowledged Finish, cancellation, Progress, Result, Deliverable or required archive keeps work eligible. A final file observation accompanies handling end. Once settled, later file edits need an explicit local command. Retention still uses the slower maintenance sweep and the Hub archive stamp. New persisted intents return to the work set automatically.
+At startup and after a durable update the Worker indexes Tasks with work outstanding in memory. Active execution, unresolved identity, unacknowledged Finish, cancellation, Progress, Result, or Deliverable keeps work eligible. Unconfirmed archives use a separate in-memory index and one sequential transfer loop. Persist the local Finish acknowledgment only after both final file observation attempts. A restart before that point repeats the idempotent Finish and resumes pending writes. Once settled, later file edits need an explicit local command. Retention still uses the slower maintenance sweep and the Hub archive stamp. New persisted intents return to the work set automatically.
 
-On reconnect only an ambiguous claim blocks new admission. The HTTP reporting loop runs independently with at most four concurrent Task reconciliations. A cancellation answer has one WSS acknowledgment path. Pending answers retry round-robin, one every two seconds, even without reconnecting. Only observed group disappearance proves termination.
+On reconnect only an ambiguous claim blocks new admission. The HTTP reporting loop runs independently with at most four concurrent Task reconciliations. A cancellation answer has one WSS acknowledgment path. Pending answers retry round-robin, one every two seconds, even without reconnecting. The original cancel answer is immutable. Only observed group disappearance proves termination.
 
 ## Restart Recovery
 

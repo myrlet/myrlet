@@ -78,6 +78,12 @@ impl CodexParser {
         let Some(obj) = value.as_object() else {
             return;
         };
+        if self.thread_id.is_none() {
+            self.thread_id.clone_from(&facts.session_id);
+            if let Some(turn) = &facts.turn_id {
+                self.turns.insert(turn.clone());
+            }
+        }
         // A JSON-RPC response has `id` and `result`/`error`. A server-to-client request also
         // has an `id` but carries a `method` and no `result`; both are protocol, never
         // Activity. Only a response can supply run facts (the thread identity).
@@ -109,7 +115,7 @@ impl CodexParser {
             .and_then(Value::as_object)
             .and_then(|turn| string_field(turn, "id"))
             .is_some();
-        self.note_turn(result);
+        self.note_turn(result, facts);
         if started_turn {
             self.turn_open = true;
             facts.end_outcome = None;
@@ -171,7 +177,7 @@ impl CodexParser {
             }
             "turn/started" => {
                 if let Some(params) = params {
-                    self.note_turn(params);
+                    self.note_turn(params, facts);
                 }
                 // A new turn voids the previous turn's outcome until its own completion.
                 self.turn_open = true;
@@ -183,7 +189,7 @@ impl CodexParser {
             }
             "turn/completed" => {
                 if let Some(params) = params {
-                    self.note_turn(params);
+                    self.note_turn(params, facts);
                 }
                 self.turn_open = false;
                 if let Some(turn) = params
@@ -275,12 +281,13 @@ impl CodexParser {
     }
 
     /// Record the `turn.id` a reply or turn notification carries.
-    fn note_turn(&mut self, carrier: &Map<String, Value>) {
+    fn note_turn(&mut self, carrier: &Map<String, Value>, facts: &mut RunFacts) {
         let id = carrier
             .get("turn")
             .and_then(Value::as_object)
             .and_then(|turn| string_field(turn, "id"));
         if let Some(id) = id {
+            facts.turn_id = Some(id.to_owned());
             self.turns.insert(id.to_owned());
         }
     }
@@ -318,10 +325,8 @@ impl CodexParser {
         let key = format!("unk:{kind}:{}", subtype.unwrap_or("-"));
         let count = self.unknown.entry(key.clone()).or_insert(0);
         *count += 1;
-        let mut event = ActivityEvent::new(
-            p::ActivityKind::Unknown,
-            p::ActivityData::Unknown(p::UnknownData { count: *count }),
-        );
+        let mut event =
+            ActivityEvent::new(p::ActivityData::Unknown(p::UnknownData { count: *count }));
         event.key = Some(key);
         event.source_type = Some(kind.to_owned());
         event.source_subtype = subtype.map(str::to_owned);

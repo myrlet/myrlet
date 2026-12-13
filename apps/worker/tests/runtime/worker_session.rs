@@ -343,14 +343,10 @@ async fn activity_items_start_at_seq_zero_and_arrive_before_finish() {
         })
         .collect();
     let first = items.iter().find(|item| item.seq == 0).expect("seq 0");
-    assert_eq!(
-        first.kind,
-        protocol::ActivityKind::Lifecycle,
-        "the session boundary is the first observed item; there is no synthetic prompt row"
-    );
+    assert!(matches!(first.data, protocol::ActivityData::Lifecycle(_)));
     let messages: Vec<_> = items
         .iter()
-        .filter(|item| item.kind == protocol::ActivityKind::Message)
+        .filter(|item| matches!(item.data, protocol::ActivityData::Message(_)))
         .collect();
     assert!(
         messages.iter().any(|item| matches!(
@@ -361,11 +357,11 @@ async fn activity_items_start_at_seq_zero_and_arrive_before_finish() {
     );
     let tool: Vec<_> = items
         .iter()
-        .filter(|item| item.kind == protocol::ActivityKind::FileRead)
+        .filter(|item| matches!(&item.data,protocol::ActivityData::ToolCall(d) if d.name=="Read"))
         .collect();
     assert!(tool.iter().any(|item| matches!(
         &item.data,
-        protocol::ActivityData::FileRead(data)
+        protocol::ActivityData::ToolCall(data)
             if data.status == protocol::ActivityStatus::Completed
     )));
     assert!(

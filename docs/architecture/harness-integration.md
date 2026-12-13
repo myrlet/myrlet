@@ -128,42 +128,11 @@ There is exactly one permission mode, and it is unrestricted. Myrlet launches ea
 
 ### Activity Model
 
-The claiming Worker maintains one **Deliverable**, reports one **run record**, one ordered **activity timeline**, and one **raw archive** per Task:
-
-```text
-Task
-├── deliverable                     // one Task-owned container; see Deliverables
-├── run?
-│   ├── executorKind                // claude | codex | pi
-│   ├── model?                      // read from the Harness output only; null when not emitted
-│   ├── sessionId?                  // actual native session/thread id
-│   ├── startedAtMs / endedAtMs     // logical handling start and end, Worker clock
-│   ├── endOutcome?                 // completed | failed | interrupted; absent = unknown
-│   └── usage? { inputTokens?, outputTokens?, cacheReadTokens?, cacheWriteTokens?, reasoningTokens? }
-├── activityCount
-├── activity[] ordered by seq       // Worker-projected ActivityItem records
-└── archive                         // exact compressed stdout, downloaded separately
-```
-
-The Worker interprets Harness stdout. It assigns `seq` from zero in order of first observation and emits the [typed Activity item](hub-api.md#activity-item) for each logical action. The first genuine input or output event is eligible. Empty stdout produces zero items. The Task definition already carries the submitted prompt. Raw capture proceeds independently of parsing, including malformed or unknown records.
-
-Pair starts, updates and completions using native identifiers scoped to the run and parent. Where a provider only supplies a content index, scope it to its enclosing message or turn. Preserve the item's original `seq` when its payload changes. A completion observed alone may carry its reported outcome. Leave its parent or elapsed time absent if the evidence is ambiguous. End an open item as incomplete when handling ends without a matching completion. Persist the correlation state needed to continue pending items after restart. Re-reading an acknowledged prefix must preserve item identities and usage totals.
-
-Coalesce streamed text, tool arguments and tool progress on the owning item before upload. A matching final snapshot supersedes accumulated partial content. Preserve available bounded partial text or tool output on interruption. A repeated transcript snapshot at turn or agent end must not append the same calls, messages or usage twice. Project a previously unseen event or nested subtype as `unknown`, counted by native type and subtype within an identifiable turn (otherwise within the run), at the first occurrence's `seq`.
+Activity is a best-effort display of observations from native stdout. The [wire item](hub-api.md#activity-item) tags its own payload. Keep messages, native session/turn boundaries, bounded reasoning, generic named tool calls and results, native errors and summaries. Tool progress and completion update an existing identity where the native ID is known. Missing starts, gaps, duplicates and late updates are valid. An incomplete observation carries no verdict. Preserve full stdout separately.
 
 ### Source mapping
 
-The mappings below describe the native bidirectional observation semantics. The adapter normalizes each Harness's native events into the same existing Activity kinds; protocol-specific field mappings are validated against real captures before changing a parser. Pre-release, the superseded one-shot CLI event forms are removed rather than kept as a second path. No new Hub Activity kind or telemetry schema is required by this change.
-
-| Source | Projection rules |
-| --- | --- |
-| Claude Code | The first `system/init` supplies the session and model and opens the session once; a bidirectional process re-emits `init` per turn without reopening it. Project assistant text and thinking blocks separately. A nonempty `thinking` string is non-redacted emitted reasoning and becomes the reasoning `text`, bounded by [the fixed reasoning-text bound](storage.md#fixed-constants); a provider-designated `summary` remains the distinct `displaySummary`. Never project a `signature`, a `redacted_thinking` block, encrypted data, or another hidden payload. Match `tool_use`, `tool_result` and `tool_progress` by tool ID and preserve reported parent attribution. Native `Bash`, `Read` and file edits select their specialized kinds. Replayed `user` records echo what the Worker sent: the first is the startup prompt (not an Activity item) and each later one is a genuine `user` message; a tool-result `user` record remains a tool result. Pair `system/task_started` and `system/task_notification` by background task ID. Keep an orphan completion visible. `system/code_change_published` is a standalone notification. `thinking_tokens` provides estimates only where attributable. Each `result` closes one turn and contributes its Summary; an error result emits `error`. `control_request`, `control_response` and `system/session_state_changed` are protocol and connection state only. |
-| Codex | `thread/started` (or the `thread/start` reply) identifies the session and model. `turn/started` and `turn/completed` mark turn boundaries; a `failed` or `interrupted` turn emits an error. Correlate item observations by `item.id`. Project `userMessage`, `agentMessage`, `reasoning` (provider summary only), `commandExecution`, `fileChange`, `mcpToolCall`, `webSearch` and `error` from their typed items; the first `userMessage` is the startup prompt and is not an Activity item, while later ones are `user` messages. A nonzero command exit belongs to the command. JSON-RPC responses, server-to-client requests and non-Activity notifications (`thread/status/changed`, `account/rateLimits/updated`, MCP startup status, warnings, item deltas already folded into the final item) are protocol only. |
-| Pi | Project session, agent and turn boundaries; the `session` record or a `get_state` reply supplies the session id and model. Merge text, thinking and tool-argument start/delta/end observations (`message_update.assistantMessageEvent` included) with the matching final content block. Correlate `tool_execution_start/update/end` by `toolCallId`, including partial output and reported duration. Reconcile duplicate representations in tool-result messages and turn or agent snapshots. The first user message is the startup prompt and is not an Activity item; each later user message is projected once. `response`, `queue_update` and `extension_ui_request` are protocol only. Assistant `stopReason=error` emits an error observation. |
-
-Treat the explicit native operation as evidence: a dedicated read yields `fileRead`, while `cat README.md` in a shell yields `command`. For file changes, derive per-file statistics before discarding edit bodies from the timeline. Count added and removed lines inside successful patch hunks, excluding headers, context and newline markers. A replacement contributes to both counts. Alternatively, diff two complete texts, or count logical lines of a confirmed creation/deletion with its complete content (empty file: zero; a final unterminated line counts). Path-only changes, unknown binary statistics and failed edits have no count. Counts describe a single operation. Never infer changes from shell syntax.
-
-Separate measured duration, reported estimates and observed order. Run-level model, session and usage stay on the run. A reasoning item identifies an emitted block and can independently carry non-redacted text the provider emitted and a provider-designated display summary; the [source mapping](#source-mapping) owns which Harnesses supply each form. Other verbatim reasoning bodies, signatures, file contents, patches and raw deltas stay only in the Task archive. For stderr see [Progress and Result files](#progress-and-result-files). `sessionId` records the actual native Session used; it is not an authorization principal.
+Claude pairs `tool_use`, `tool_progress` and `tool_result` by native ID. Pi pairs `tool_execution_*` and native tool messages. Codex uses item IDs within its thread. All three use `toolCall` including shell commands, reads and edits. Omit file bodies and patch text from structured tool inputs. Keep only emitted non-redacted reasoning and provider-designated summaries. Signatures and encrypted blocks stay in the archive.
 
 ### Run and Summary sources
 
@@ -226,13 +195,7 @@ cancellation, claim, Slot release, scheduling, retry, or Task-watch behavior.
 
 ### Upload and Reads
 
-The existing Hub reporting scope, persisted Run Record, Activity kinds, Deliverable, Usage, Progress, Result and raw archive remain unchanged. Do not synchronize native Session files or add durable execution/interaction telemetry, control history, or separate Session/Turn/Execution tables. Live control transport is independent of reporting. The [live execution observation](worker-protocol.md#live-execution-observation) is ephemeral and separate from the final run record. Maintain a single Activity sequence across turns of the Task.
-
-- **Activity upload**: `POST /v1/worker/tasks/{taskId}/activity` with `{ run?, items: [{ seq, kind, … }], summary? }`. `items` are upserted by `(taskId, seq)`, `run` fields are merged as they become known, and a supplied `summary` replaces `deliverable.summary`. The wire shapes live in [Hub API — Worker reporting](hub-api.md#worker-progress-result-finish-activity-deliverable-and-archive-reporting-http).
-- **Bounded batches**: The Worker sends an ordered prefix of pending items whose exact encoded request stays below the Hub's fixed 2 MiB request-body bound; successive polls drain the rest in order, so a large backlog never blocks Finish behind a permanently rejected oversized POST. The same bound applies to the request's optional `run` and `summary` fields: a Summary or run identifier too large for the request is replaced by an explicit deterministic note stating its encoded size, and the envelope always leaves room for at least one record. The durable Activity checkpoint advances only once the queue is fully drained; a partially acknowledged backlog is re-parsed from the last accepted offset after a restart and re-upserted by `seq`, which is safe because every item is an idempotent upsert. A single item that cannot fit the bound is uploaded as one deterministic placeholder for its `seq` (same `seq` and `kind`, with `omittedBytes` giving the encoded item size in place of its ordinary `data`), so the omission is explicit and the timeline keeps its identity; a record is never silently truncated or retried forever.
-- **Activity storage**: [Storage — Tables](storage.md#tables) owns the stored projection. The Task carries its run fields and Deliverable Summary.
-- **No per-item size limit** on the Hub beyond the fixed request-body bound; the Worker applies the batching rule above.
-- **Activity reads**: Task detail exposes `deliverable.summary` alongside the `run` record and `activityCount`; `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` is paginated by `seq`; the event is `task.activity`; the Snapshot carries only the count. The full Deliverable shape is owned by [Deliverables](deliverables.md).
+Keep one observation window of up to 4 MiB of encoded items per active Task and send batches within the HTTP limit. A failed observation may be dropped. A restart resumes from the saved local byte offset with run facts, sequence allocation and known open correlation IDs. Never replay an accepted prefix to fill gaps. At handling end make at most four attempts within two seconds, then release the tracker. Progress and Result proceed independently. A missing or incomplete final read cannot establish a final native outcome.
 
 ### Raw Task Archive
 
@@ -251,7 +214,7 @@ The plain `process` Executor is kept for tests, demos (including the all-in-one 
 
 - The Deliverable keeps Summary and Result as separate parts. Clients show the Result when present, otherwise the Summary.
 - Activity never changes Task status and is **not** a verdict.
-- Finish is posted after the final activity flush. Archive delivery is independent and may continue after Finish; the local directory is not pruned until it is confirmed and the Hub's archive stamp is 72 hours old.
+- Finish follows a bounded best-effort observation pass. Archive delivery is independent and may continue after Finish; the local directory is not pruned until it is confirmed and the Hub's archive stamp is 72 hours old.
 - There is no extra LLM call and no hooks, plugins, MCP servers, or file injection: reading the Harness's own stdout is non-invasive.
 
 ### Accepted Limitations
@@ -274,4 +237,4 @@ A `Harness` value carries what differs between Harnesses: launch arguments and w
 
 ## Result, Progress, and Activity Convergence
 
-The claiming Worker is the single writer of Progress, Deliverable, Activity, and the Task archive. It serializes reconciliation per Task, rereads current local content on every attempt, compares content hashes so an already confirmed value with no outstanding write causes no new upload, and re-upserts an Activity item only when its stored form changes. The Deliverable parts are independent: updating Summary, Result, one Artifact, or one Link leaves the other parts untouched. The Hub write boundary validates Task claim ownership, the monotonic `observedAtMs` stamp on Progress and Result, ordered `seq` values for Activity, and Artifact length and SHA-256. There is no Deliverable revision counter, history, multi-writer resolution, content CAS, or separate Result missing/clear business state. Activity keeps no history: a `(taskId, seq)` row is replaced in place. The Worker persists staged Artifact bytes and pending intent until Hub confirmation. The HTTP request/response shapes live in [Hub API](hub-api.md) and the full Deliverable semantics live in [Deliverables](deliverables.md).
+The claiming Worker is the single writer of Progress, Deliverable, Activity, and the Task archive. It serializes reconciliation per Task, rereads current local content on every attempt, compares content hashes so an already confirmed value with no outstanding write causes no new upload, and re-upserts an Activity item only when its stored form changes. The Deliverable parts are independent: updating Summary, Result, one Artifact, or one Link leaves the other parts untouched. The Hub write boundary validates Task claim ownership, the monotonic `observedAtMs` stamp on Progress and Result, individual `seq` identities for Activity, and Artifact length and SHA-256. There is no Deliverable revision counter, history, multi-writer resolution, content CAS, or separate Result missing/clear business state. Activity keeps no history: a `(taskId, seq)` row is replaced in place. The Worker persists staged Artifact bytes and pending intent until Hub confirmation. The HTTP request/response shapes live in [Hub API](hub-api.md) and the full Deliverable semantics live in [Deliverables](deliverables.md).

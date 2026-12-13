@@ -10,7 +10,6 @@ use std::time::Duration;
 use execution::RunFacts;
 use execution::{ActivityCheckpoint, LocalTaskRecord, PendingCorrelation, TaskStore};
 use protocol::ensure_private_dir;
-use protocol::ActivityKind;
 use protocol::{SlotId, TaskId};
 use support::{temp_home, write_config, write_script, Report};
 use tokio::sync::watch;
@@ -251,9 +250,6 @@ fn status_label(item: &protocol::ActivityItem) -> String {
     let status = match &item.data {
         ActivityData::Message(data) => Some(data.status),
         ActivityData::Reasoning(data) => Some(data.status),
-        ActivityData::Command(data) => Some(data.status),
-        ActivityData::FileRead(data) => Some(data.status),
-        ActivityData::FileChange(data) => Some(data.status),
         ActivityData::ToolCall(data) => Some(data.status),
         ActivityData::BackgroundTask(data) => Some(data.status),
         _ => None,
@@ -301,9 +297,9 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         pending: vec![PendingCorrelation {
             key: "tool:t1".to_owned(),
             seq: 2,
-            kind: ActivityKind::FileRead,
         }],
         facts: RunFacts {
+            turn_id: None,
             model: Some("model-a".to_owned()),
             session_id: Some("session-a".to_owned()),
             usage: Default::default(),
@@ -365,7 +361,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
     // `nextSeq`), never one the accepted prefix already spent.
     assert!(
         seqs.iter()
-            .any(|(seq, status)| *seq >= 3 && status.contains("None")),
+            .any(|(seq, status)| *seq >= 3 && status.contains("Completed")),
         "the rest of the stream is parsed from the checkpoint, not replayed: {seqs:?}"
     );
     // The accepted prefix is never re-parsed: only the paired completion at its accepted

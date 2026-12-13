@@ -7,12 +7,11 @@ pub(crate) use std::collections::HashSet;
 pub(crate) use std::sync::Arc;
 
 pub(crate) use protocol::{
-    ActivityData, ActivityItem, ActivityKind, ActivityStatus, ActivityUploadRequest,
-    CancelTaskRequest, ClaimTaskRequest, FinishReportRequest, MessageData, MessageRole,
-    PairWorkerRequest, PendingTaskUpdate, PermissionTier, ProgressReportRequest,
-    ResultReportRequest, RunRecord, TaskBundleImportRequest, TaskCancelledPayload, TaskDefinition,
-    TaskId, TaskOwnerChangedPayload, TaskRecord, TaskStatus, TaskTreeDirection, ToolCallData,
-    Usage, WorkerId, WorkerInventory,
+    ActivityData, ActivityItem, ActivityStatus, ActivityUploadRequest, CancelTaskRequest,
+    ClaimTaskRequest, FinishReportRequest, MessageData, MessageRole, PairWorkerRequest,
+    PendingTaskUpdate, PermissionTier, ProgressReportRequest, ResultReportRequest, RunRecord,
+    TaskBundleImportRequest, TaskCancelledPayload, TaskDefinition, TaskId, TaskOwnerChangedPayload,
+    TaskRecord, TaskStatus, TaskTreeDirection, ToolCallData, Usage, WorkerId, WorkerInventory,
 };
 pub(crate) use store::access::CoordinationCredential;
 pub(crate) use store::{HubStore, StoreError};
@@ -218,7 +217,6 @@ pub(crate) fn activity(items: Vec<ActivityItem>) -> ActivityUploadRequest {
 pub(crate) fn prompt(seq: u64, text: &str) -> ActivityItem {
     ActivityItem::new(
         seq,
-        ActivityKind::Message,
         ActivityData::Message(MessageData {
             role: MessageRole::Assistant,
             status: ActivityStatus::Completed,
@@ -231,7 +229,6 @@ pub(crate) fn prompt(seq: u64, text: &str) -> ActivityItem {
 pub(crate) fn tool_call(seq: u64, status: ActivityStatus) -> ActivityItem {
     ActivityItem::new(
         seq,
-        ActivityKind::ToolCall,
         ActivityData::ToolCall(ToolCallData {
             status,
             duration_ms: None,

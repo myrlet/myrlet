@@ -218,8 +218,9 @@ impl RuntimeCore {
     /// Tasks whose adapter execution is still owned locally: not ended and not cancelled.
     fn running_executions(&self) -> Vec<LocalTaskRecord> {
         self.store
-            .load_all()
+            .work_ids()
             .into_iter()
+            .filter_map(|id| self.store.get(&id))
             .filter(|record| {
                 record.execution_ref.is_some()
                     && !record.finish_pending()

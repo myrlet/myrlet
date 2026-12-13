@@ -6,7 +6,7 @@ use protocol as p;
 use super::support::{events, parse, summaries, usage, CLAUDE};
 
 #[test]
-fn claude_stream_projects_the_typed_kinds_with_evidence_based_file_counts() {
+fn claude_stream_projects_native_tool_calls_and_turns() {
     let (projected, facts) = parse(execution::HarnessKind::Claude, CLAUDE);
     let events = events(projected.clone());
 
@@ -67,18 +67,18 @@ fn claude_stream_projects_the_typed_kinds_with_evidence_based_file_counts() {
     // Shell commands: running, then completion on the same key, for both turns.
     let command_runs: Vec<_> = events
         .iter()
-        .filter(|event| matches!(&event.data, p::ActivityData::Command(_)))
+        .filter(|event| matches!(&event.data, p::ActivityData::ToolCall(d) if d.name=="Bash"))
         .collect();
     assert_eq!(command_runs.len(), 4, "start and completion per turn");
     assert_eq!(command_runs[0].status, Some(p::ActivityStatus::Running));
     assert_eq!(command_runs[1].status, Some(p::ActivityStatus::Completed));
     assert!(matches!(
         &command_runs[0].data,
-        p::ActivityData::Command(data) if data.command == "rtk echo hi"
+        p::ActivityData::ToolCall(data) if data.input.as_ref().unwrap()["command"] == "rtk echo hi"
     ));
     assert!(matches!(
         &command_runs[1].data,
-        p::ActivityData::Command(data) if data.output.as_deref() == Some("hi")
+        p::ActivityData::ToolCall(data) if data.output.as_deref() == Some("hi")
     ));
     assert_eq!(command_runs[0].key, command_runs[1].key);
     assert_eq!(command_runs[2].key, command_runs[3].key);

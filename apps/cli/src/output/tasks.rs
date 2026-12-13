@@ -391,42 +391,6 @@ fn activity_item<W: Write>(out: &mut W, item: &ActivityItem) -> io::Result<()> {
             label(&data.status),
             sanitize_terminal(data.display_summary.as_deref().unwrap_or("none"))
         ),
-        ActivityData::Command(data) => writeln!(
-            out,
-            "  [{seq}] command {} exit={} error={} {}",
-            label(&data.status),
-            data.exit_code
-                .map_or("unknown".to_owned(), |code| code.to_string()),
-            error(data.is_error),
-            sanitize_terminal(&data.command)
-        ),
-        ActivityData::FileRead(data) => writeln!(
-            out,
-            "  [{seq}] fileRead {} error={} {}",
-            label(&data.status),
-            error(data.is_error),
-            sanitize_terminal(data.path.as_deref().unwrap_or("unknown"))
-        ),
-        ActivityData::FileChange(data) => {
-            let files = data
-                .files
-                .iter()
-                .map(|file| {
-                    let counts = match (file.added_lines, file.deleted_lines) {
-                        (Some(added), Some(deleted)) => format!(" +{added} -{deleted}"),
-                        _ => String::new(),
-                    };
-                    format!("{}{counts}", sanitize_terminal(&file.path))
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            writeln!(
-                out,
-                "  [{seq}] fileChange {} error={} {files}",
-                label(&data.status),
-                error(data.is_error)
-            )
-        }
         ActivityData::ToolCall(data) => writeln!(
             out,
             "  [{seq}] toolCall {} {} error={} progress={}",
@@ -464,11 +428,8 @@ fn activity_item<W: Write>(out: &mut W, item: &ActivityItem) -> io::Result<()> {
             sanitize_terminal(item.source_type.as_deref().unwrap_or("unknown")),
             data.count
         ),
-        ActivityData::Omitted(data) => writeln!(
-            out,
-            "  [{seq}] {} omittedBytes={}",
-            item.kind.as_str(),
-            data.omitted_bytes
-        ),
+        ActivityData::Omitted(data) => {
+            writeln!(out, "  [{seq}] omittedBytes={}", data.omitted_bytes)
+        }
     }
 }

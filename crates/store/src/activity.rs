@@ -8,8 +8,8 @@
 use rusqlite::{params, Connection};
 
 use protocol::{
-    ActivityItem, ActivityKind, ActivityPage, ActivityUploadReceipt, ActivityUploadRequest,
-    HubEventEnvelope, RunRecord, TaskId, WorkerId,
+    ActivityItem, ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, HubEventEnvelope,
+    RunRecord, TaskId, WorkerId,
 };
 
 use crate::deliverable::EVENT_DELIVERABLE;
@@ -26,11 +26,6 @@ fn stored_i64(value: u64, field: &str) -> Result<i64, StoreError> {
         .map_err(|_| StoreError::invalid(format!("activity {field} is out of range")))
 }
 
-fn parse_kind(raw: &str) -> Result<ActivityKind, StoreError> {
-    ActivityKind::parse(raw)
-        .ok_or_else(|| StoreError::corrupt(format!("unknown stored activity kind {raw}")))
-}
-
 /// The canonical stored form of one item.
 fn payload_json(item: &ActivityItem) -> Result<String, StoreError> {
     serde_json::to_string(item)
@@ -44,15 +39,14 @@ fn upsert_item(
     item: &ActivityItem,
 ) -> Result<bool, StoreError> {
     let seq = stored_i64(item.seq, "sequence")?;
-    let kind = item.kind.as_str();
     let payload = payload_json(item)?;
     let changed = conn.execute(
-        "INSERT INTO task_activity (task_id, seq, kind, payload_json) \
-         VALUES (?1, ?2, ?3, ?4) \
-         ON CONFLICT(task_id, seq) DO UPDATE SET kind = excluded.kind, \
+        "INSERT INTO task_activity (task_id, seq, payload_json) \
+         VALUES (?1, ?2, ?3) \
+         ON CONFLICT(task_id, seq) DO UPDATE SET \
          payload_json = excluded.payload_json \
          WHERE task_activity.payload_json IS NOT excluded.payload_json",
-        params![task_id.as_str(), seq, kind, payload],
+        params![task_id.as_str(), seq, payload],
     )?;
     Ok(changed > 0)
 }
@@ -162,7 +156,7 @@ pub fn read_activity(
         .transpose()?
         .unwrap_or(-1);
     let mut stmt = conn.prepare(
-        "SELECT seq, kind, payload_json FROM task_activity \
+        "SELECT seq, payload_json FROM task_activity \
          WHERE task_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3",
     )?;
     let rows = stmt.query_map(
@@ -171,32 +165,31 @@ pub fn read_activity(
             lower,
             i64::try_from(fetch).unwrap_or(i64::MAX)
         ],
-        |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        },
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
     )?;
     let mut items = Vec::new();
+    let mut bytes = 0;
+    let mut truncated = false;
     for row in rows {
-        let (seq, kind, payload) = row?;
+        let (seq, payload) = row?;
+        bytes += payload.len() + 1;
+        if items.len() >= limit || (!items.is_empty() && bytes > protocol::MAX_REQUEST_BODY_BYTES) {
+            truncated = true;
+            break;
+        }
         let expected_seq = u64::try_from(seq)
             .map_err(|_| StoreError::corrupt("stored activity sequence is negative"))?;
         let item: ActivityItem = serde_json::from_str(&payload).map_err(|error| {
             StoreError::corrupt(format!("stored activity item is unreadable: {error}"))
         })?;
         // The stored discriminator and the full payload must agree with the row.
-        if item.seq != expected_seq || item.kind != parse_kind(&kind)? {
+        if item.seq != expected_seq {
             return Err(StoreError::corrupt(format!(
                 "stored activity row {expected_seq} does not match its payload"
             )));
         }
         items.push(item);
     }
-    let truncated = items.len() > limit;
-    items.truncate(limit);
     // `after` is exclusive, so the last delivered `seq` is the next page's cursor.
     let next_seq = truncated
         .then(|| items.last().map(|item| item.seq))

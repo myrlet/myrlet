@@ -331,10 +331,7 @@ Returns `WorkerResultView { taskId, text, recordedAtMs, resultSha256 }` for the 
   },
   "items": [
     { "seq": 0, "kind": "message", "data": { "role": "assistant", "status": "completed", "text": "I will update the config." } },
-    { "seq": 1, "kind": "fileChange", "data": { "status": "completed", "files": [
-      { "path": "src/config.rs", "action": "modify", "addedLines": 12, "deletedLines": 3 },
-      { "path": "src/main.rs", "action": "modify", "addedLines": null, "deletedLines": null }
-    ] } }
+    { "seq": 3, "kind": "toolCall", "data": { "status": "completed", "name": "Read", "output": "ok" } }
   ],
   "summary": "Optional latest Summary text"
 }
@@ -344,28 +341,11 @@ Returns `WorkerResultView { taskId, text, recordedAtMs, resultSha256 }` for the 
 - **`run` is merged field by field** as it becomes known. `model` and each `usage` token stay `null` when the Harness never emitted them; `executorKind` is `claude`, `codex`, `pi`, or `process`.
 - `summary`, when present, replaces `task.deliverable.summary`; omitting it leaves the stored Summary unchanged. The Activity report still owns the ordered Activity items independently.
 - Activity never changes Task status and is **not** a verdict. It emits `task.activity` when Activity items change and `task.deliverable` when the supplied Summary changes.
-- Activity content has no per-item limit in the stored projection; each request stays under the fixed [request-body bound](storage.md#fixed-constants). The Worker sends an ordered prefix that fits, and a single item too large for one request is uploaded as a deterministic placeholder for its `seq` with `omittedBytes` in place of its `data` ([bounded uploads](harness-integration.md#upload-and-reads)). Activity items are retained with the Task.
-- Finish is posted after the final activity flush.
+- Activity is best effort. An upload may be missing or out of order. `after` is exclusive and `nextSeq` continues from the last returned item. The encoded item page is limited to 2 MiB or one complete item and the requested item count. Refresh from the start to observe earlier updates.
 
 #### Activity item
 
-Worker uploads and Hub reads share one `ActivityItem`: `seq` (nonnegative integer), `kind` (one of the eleven values below) and `data` (the payload for that kind). The request path identifies the Task. Optional common fields are `sourceType`, `sourceSubtype`, `sourceId` (native strings), `parentSeq` (a known logical parent in this Task) and `timestampMs` (source time in Unix milliseconds). The Hub validates the DTO, existing reporting authority and request bounds. It persists and returns this shape without interpreting any Harness format.
-
-In the table, `?` marks an optional field; readers treat absent and null optional values as unknown. Identifiers, labels and text are strings. Milliseconds, line numbers and counts are integers. A tool payload includes `status` and may include `durationMs`, `isError`, and `progress` (bounded text describing the latest observed progress). Tool status is `running`, `completed` or `incomplete`; `completed` can carry an error. Message and reasoning `status` use the same values to distinguish partial content from a completed block. Only the oversized-item placeholder replaces `data` with the single positive integer field `omittedBytes`, as specified in [bounded uploads](harness-integration.md#upload-and-reads).
-
-| `kind` | `data` fields and meaning |
-| --- | --- |
-| `lifecycle` | `scope` (`session`, `agent`, `turn`), `phase` (`start`, `end`, `settled`), `stopReason?`, `willRetry?`, `aborted?`. Boolean flags carry source observations. |
-| `message` | `role` (`assistant`, `user`, `system`), `status`, `text`, `isSynthetic?` (source-reported boolean). Tool results update the owning call. |
-| `reasoning` | `status`, `text?`, `displaySummary?`, `durationMs?`, `estimatedTokens?`. `text` is non-redacted reasoning text the provider emitted, bounded by the Worker; `displaySummary` is a provider-designated summary. The fields are independent, and absent means the provider did not supply that form. A reasoning block can carry only metadata. |
-| `command` | Tool fields, `command` (original invocation), `stdout?`, `stderr?`, `output?` (combined output when separate streams are unavailable), `exitCode?`. |
-| `fileRead` | Tool fields, `path?`, `startLine?` (one-based), `lineLimit?` (requested maximum). |
-| `fileChange` | Tool fields, `files[]` in source order. Each entry has `path`, `action` (`create`, `modify`, `delete`, `rename`, `unknown`), `oldPath?`, `addedLines?` and `deletedLines?`. |
-| `toolCall` | Tool fields, `name`, `input?` (structured JSON), `output?` (bounded text). Covers named tools without a specialized kind. |
-| `backgroundTask` | `taskId` (Harness task ID scoped to this run), `status` (`running`, `completed`, `incomplete`), `description?`, `reportedStatus?`, `summary?`, `durationMs?`. A completion does not imply success. |
-| `notification` | `text`, `action?`, `provider?`, `identifier?`, `url?` for standalone notices such as a published change. |
-| `error` | `text`, `code?` when an explicit Harness, stream or turn error carries one. |
-| `unknown` | `count` (positive integer). `sourceType` is required on this envelope; `sourceSubtype` identifies an unrecognized nested variant when available. |
+`ActivityItem` carries `seq`, a tagged `kind` and its `data`, and optional `parentSeq`, `sourceId`, `sourceType`, `sourceSubtype` and `timestampMs`. The [Rust enum](../../crates/protocol/src/activity.rs) defines `lifecycle`, `message`, `reasoning`, `toolCall`, `backgroundTask`, `notification`, `error`, `unknown` and `omitted`. A tool carries native `name`, `status`, optional `input`, `output`, `isError`, `durationMs` and `progress`. The `omitted` payload reports `omittedBytes`. Read original output via the [raw archive](#raw-task-archive).
 
 ### Worker resource metric reporting
 

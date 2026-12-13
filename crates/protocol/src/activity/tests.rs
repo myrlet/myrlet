@@ -1,38 +1,9 @@
 use super::*;
 
 #[test]
-fn all_eleven_kinds_use_the_closed_camel_case_vocabulary() {
-    let expected = [
-        (ActivityKind::Lifecycle, "lifecycle"),
-        (ActivityKind::Message, "message"),
-        (ActivityKind::Reasoning, "reasoning"),
-        (ActivityKind::Command, "command"),
-        (ActivityKind::FileRead, "fileRead"),
-        (ActivityKind::FileChange, "fileChange"),
-        (ActivityKind::ToolCall, "toolCall"),
-        (ActivityKind::BackgroundTask, "backgroundTask"),
-        (ActivityKind::Notification, "notification"),
-        (ActivityKind::Error, "error"),
-        (ActivityKind::Unknown, "unknown"),
-    ];
-    for (kind, name) in expected {
-        assert_eq!(serde_json::to_value(kind).unwrap(), name);
-        assert_eq!(ActivityKind::parse(name), Some(kind));
-    }
-    for dead in ["prompt", "tool_call", "result", "thinking", "fileWrite"] {
-        assert!(serde_json::from_value::<ActivityKind>(serde_json::json!(dead)).is_err());
-    }
-    assert_eq!(
-        serde_json::to_value(ActivityStatus::Incomplete).unwrap(),
-        "incomplete"
-    );
-}
-
-#[test]
-fn message_and_file_change_round_trip_with_the_kind_selected_payload() {
+fn message_round_trips_with_the_kind_selected_payload() {
     let mut message = ActivityItem::new(
         0,
-        ActivityKind::Message,
         ActivityData::Message(MessageData {
             role: MessageRole::Assistant,
             status: ActivityStatus::Completed,
@@ -52,48 +23,12 @@ fn message_and_file_change_round_trip_with_the_kind_selected_payload() {
         serde_json::from_value::<ActivityItem>(value).unwrap(),
         message
     );
-
-    let change = ActivityItem::new(
-        1,
-        ActivityKind::FileChange,
-        ActivityData::FileChange(FileChangeData {
-            status: ActivityStatus::Completed,
-            duration_ms: Some(12),
-            is_error: None,
-            progress: None,
-            files: vec![
-                FileChange {
-                    path: "src/config.rs".into(),
-                    action: FileAction::Modify,
-                    old_path: None,
-                    added_lines: Some(12),
-                    deleted_lines: Some(3),
-                },
-                FileChange {
-                    path: "src/main.rs".into(),
-                    action: FileAction::Modify,
-                    old_path: None,
-                    added_lines: None,
-                    deleted_lines: None,
-                },
-            ],
-        }),
-    );
-    let value = serde_json::to_value(&change).unwrap();
-    assert_eq!(value["kind"], "fileChange");
-    assert_eq!(value["data"]["files"][0]["addedLines"], 12);
-    assert!(value["data"]["files"][1].get("addedLines").is_none());
-    assert_eq!(
-        serde_json::from_value::<ActivityItem>(value).unwrap(),
-        change
-    );
 }
 
 #[test]
 fn reasoning_text_and_provider_summary_are_independent_optional_fields() {
     let item = ActivityItem::new(
         0,
-        ActivityKind::Reasoning,
         ActivityData::Reasoning(ReasoningData {
             status: ActivityStatus::Completed,
             text: Some("emitted thinking body".into()),
@@ -109,7 +44,6 @@ fn reasoning_text_and_provider_summary_are_independent_optional_fields() {
 
     let text_only = ActivityItem::new(
         1,
-        ActivityKind::Reasoning,
         ActivityData::Reasoning(ReasoningData {
             status: ActivityStatus::Completed,
             text: Some("text only".into()),
@@ -124,28 +58,7 @@ fn reasoning_text_and_provider_summary_are_independent_optional_fields() {
 }
 
 #[test]
-fn zero_and_unknown_line_counts_stay_distinguishable() {
-    let file = |added| FileChange {
-        path: "a".into(),
-        action: FileAction::Create,
-        old_path: None,
-        added_lines: added,
-        deleted_lines: Some(0),
-    };
-    let zero = serde_json::to_value(file(Some(0))).unwrap();
-    let unknown = serde_json::to_value(file(None)).unwrap();
-    assert_eq!(zero["addedLines"], 0);
-    assert!(unknown.get("addedLines").is_none());
-}
-
-#[test]
-fn unknown_requires_a_source_type_and_keeps_its_count() {
-    let raw = serde_json::json!({
-        "seq": 3,
-        "kind": "unknown",
-        "data": { "count": 2 },
-    });
-    assert!(serde_json::from_value::<ActivityItem>(raw).is_err());
+fn unknown_keeps_its_source_and_count() {
     let with_source = serde_json::json!({
         "seq": 3,
         "kind": "unknown",
@@ -153,14 +66,13 @@ fn unknown_requires_a_source_type_and_keeps_its_count() {
         "data": { "count": 2 },
     });
     let item: ActivityItem = serde_json::from_value(with_source).unwrap();
-    assert_eq!(item.kind, ActivityKind::Unknown);
     assert_eq!(item.source_type.as_deref(), Some("new_event"));
     assert_eq!(item.data, ActivityData::Unknown(UnknownData { count: 2 }));
 }
 
 #[test]
 fn an_oversized_item_placeholder_replaces_data_for_any_kind() {
-    let item = ActivityItem::omitted(7, ActivityKind::Command, 3_000_000);
+    let item = ActivityItem::omitted(7, 3_000_000);
     assert!(item.is_omitted());
     let value = serde_json::to_value(&item).unwrap();
     assert_eq!(value["data"]["omittedBytes"], 3_000_000u64);
@@ -196,7 +108,6 @@ fn every_payload_serializes_under_only_the_documented_data_key() {
     let cases = vec![
         ActivityItem::new(
             0,
-            ActivityKind::Lifecycle,
             ActivityData::Lifecycle(LifecycleData {
                 scope: LifecycleScope::Session,
                 phase: LifecyclePhase::Start,
@@ -207,7 +118,6 @@ fn every_payload_serializes_under_only_the_documented_data_key() {
         ),
         ActivityItem::new(
             1,
-            ActivityKind::Reasoning,
             ActivityData::Reasoning(ReasoningData {
                 status: ActivityStatus::Completed,
                 text: Some("reasoning body".into()),
@@ -217,36 +127,7 @@ fn every_payload_serializes_under_only_the_documented_data_key() {
             }),
         ),
         ActivityItem::new(
-            2,
-            ActivityKind::Command,
-            ActivityData::Command(CommandData {
-                status: ActivityStatus::Completed,
-                duration_ms: None,
-                is_error: Some(false),
-                progress: None,
-                command: "ls".into(),
-                stdout: None,
-                stderr: None,
-                output: Some("a".into()),
-                exit_code: Some(0),
-            }),
-        ),
-        ActivityItem::new(
-            3,
-            ActivityKind::FileRead,
-            ActivityData::FileRead(FileReadData {
-                status: ActivityStatus::Running,
-                duration_ms: None,
-                is_error: None,
-                progress: None,
-                path: Some("a".into()),
-                start_line: Some(10),
-                line_limit: Some(20),
-            }),
-        ),
-        ActivityItem::new(
             4,
-            ActivityKind::ToolCall,
             ActivityData::ToolCall(ToolCallData {
                 status: ActivityStatus::Completed,
                 duration_ms: None,
@@ -259,7 +140,6 @@ fn every_payload_serializes_under_only_the_documented_data_key() {
         ),
         ActivityItem::new(
             5,
-            ActivityKind::BackgroundTask,
             ActivityData::BackgroundTask(BackgroundTaskData {
                 task_id: "t1".into(),
                 status: ActivityStatus::Running,
@@ -271,7 +151,6 @@ fn every_payload_serializes_under_only_the_documented_data_key() {
         ),
         ActivityItem::new(
             6,
-            ActivityKind::Notification,
             ActivityData::Notification(NotificationData {
                 text: "published".into(),
                 action: Some("published".into()),
@@ -282,21 +161,16 @@ fn every_payload_serializes_under_only_the_documented_data_key() {
         ),
         ActivityItem::new(
             7,
-            ActivityKind::Error,
             ActivityData::Error(ErrorData {
                 text: "boom".into(),
                 code: Some("E1".into()),
             }),
         ),
-        ActivityItem::new(
-            8,
-            ActivityKind::Unknown,
-            ActivityData::Unknown(UnknownData { count: 1 }),
-        ),
+        ActivityItem::new(8, ActivityData::Unknown(UnknownData { count: 1 })),
     ];
     // `unknown` always carries the native source type it could not project.
     let mut cases = cases;
-    cases[8].source_type = Some("new_event".into());
+    cases[6].source_type = Some("new_event".into());
     for item in &cases {
         let value = serde_json::to_value(item).unwrap();
         assert!(value.get("data").unwrap().is_object(), "{value}");
@@ -387,7 +261,6 @@ fn activity_page_and_receipt_serialize_camel_case() {
         task_id: TaskId::new("task_1"),
         items: vec![ActivityItem::new(
             0,
-            ActivityKind::Message,
             ActivityData::Message(MessageData {
                 role: MessageRole::Assistant,
                 status: ActivityStatus::Completed,

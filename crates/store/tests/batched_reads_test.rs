@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use protocol::{
-    ActivityItem, ActivityKind, ActivityStatus, ActivityUploadRequest, ProgressReportRequest,
+    ActivityItem, ActivityStatus, ActivityUploadRequest, ProgressReportRequest,
     ResultReportRequest, TaskDefinition, TaskId, TaskListQuery, TaskStatus, TaskTreeDirection,
 };
 use store::{HubStore, StoreError};
@@ -46,7 +46,6 @@ fn activity(items: Vec<ActivityItem>) -> ActivityUploadRequest {
 fn prompt(seq: u64, text: &str) -> ActivityItem {
     ActivityItem::new(
         seq,
-        ActivityKind::Message,
         protocol::ActivityData::Message(protocol::MessageData {
             role: protocol::MessageRole::Assistant,
             status: ActivityStatus::Completed,

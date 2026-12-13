@@ -4,11 +4,9 @@ use protocol as p;
 
 use super::CodexParser;
 use crate::activity::{
-    bounded, command_event, error_event, file_change_event, first_string, input_value,
-    message_event, reasoning_event, string_field, text_content, tool_call_event, ActivityEvent,
-    ActivityStatus, Projected,
+    bounded, error_event, first_string, input_value, message_event, reasoning_event, string_field,
+    text_content, tool_call_event, ActivityEvent, ActivityStatus, Projected,
 };
-use crate::harness::file_stats;
 
 impl CodexParser {
     pub(super) fn append_agent_delta(
@@ -123,36 +121,28 @@ impl CodexParser {
                     },
                 )
             }
-            "commandExecution" => {
-                let command = string_field(item, "command")
-                    .map(str::to_owned)
-                    .or_else(|| command_text(&fallback))
-                    .unwrap_or_default();
-                let exit_code = item.get("exitCode").and_then(Value::as_i64);
-                let output = string_field(item, "aggregatedOutput")
-                    .map(str::to_owned)
-                    .or_else(|| command_output(&fallback));
-                let is_error = exit_code.map(|code| code != 0);
-                command_event(
+            "commandExecution" | "fileChange" => {
+                let previous = fallback.as_ref().and_then(|e| match &e.data {
+                    p::ActivityData::ToolCall(data) => Some(data),
+                    _ => None,
+                });
+                let input = item
+                    .get("command")
+                    .map(|command| serde_json::json!({"command":command}))
+                    .or_else(|| previous.and_then(|p| p.input.clone()));
+                tool_call_event(
                     Some(key),
-                    command,
-                    status,
-                    output,
-                    is_error,
-                    exit_code,
-                    item.get("durationMs").and_then(Value::as_u64),
-                )
-            }
-            "fileChange" => {
-                let files = file_changes(item, completed);
-                file_change_event(
-                    Some(key),
-                    p::FileChangeData {
+                    p::ToolCallData {
                         status,
+                        name: kind.into(),
+                        input,
+                        output: string_field(item, "aggregatedOutput").map(str::to_owned),
+                        is_error: item
+                            .get("exitCode")
+                            .and_then(Value::as_i64)
+                            .map(|code| code != 0),
                         duration_ms: item.get("durationMs").and_then(Value::as_u64),
-                        is_error: None,
                         progress: None,
-                        files,
                     },
                 )
             }
@@ -203,10 +193,7 @@ impl CodexParser {
         } else {
             *self.unknown.get(kind).unwrap_or(&1)
         };
-        let mut event = ActivityEvent::new(
-            p::ActivityKind::Unknown,
-            p::ActivityData::Unknown(p::UnknownData { count }),
-        );
+        let mut event = ActivityEvent::new(p::ActivityData::Unknown(p::UnknownData { count }));
         event.key = Some(format!("unk:{kind}:{id}"));
         event.source_type = Some(kind.to_owned());
         event.source_id = Some(id.to_owned());
@@ -302,51 +289,6 @@ fn generic_tool(
     )
 }
 
-/// Per-file entries for a Codex `fileChange`, with counts only from complete patches.
-fn file_changes(item: &Map<String, Value>, completed: bool) -> Vec<p::FileChange> {
-    let Some(changes) = item.get("changes").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    changes
-        .iter()
-        .filter_map(|change| {
-            let change = change.as_object()?;
-            let path = string_field(change, "path")?.to_owned();
-            let kind = change.get("kind").and_then(Value::as_object);
-            let action = match kind
-                .and_then(|kind| string_field(kind, "type"))
-                .unwrap_or("update")
-            {
-                "add" | "create" => p::FileAction::Create,
-                "delete" | "remove" => p::FileAction::Delete,
-                "rename" | "move" => p::FileAction::Rename,
-                "update" | "modify" | "edit" => p::FileAction::Modify,
-                _ => p::FileAction::Unknown,
-            };
-            let old_path = kind.and_then(|kind| first_string(kind, &["move_path", "movePath"]));
-            let counts = if completed {
-                complete_patch_counts(change, &path)
-            } else {
-                None
-            };
-            Some(file_stats::file_change(path, action, old_path, counts))
-        })
-        .collect()
-}
-
-/// A change may embed a per-file unified diff; count it only when the hunk body is present.
-fn complete_patch_counts(change: &Map<String, Value>, path: &str) -> Option<(u64, u64)> {
-    // Count only an explicit `diff` field as evidence. Otherwise the counts stay unknown.
-    let patch = first_string(change, &["diff", "unified_diff", "unifiedDiff"])?;
-    // Codex emits hunk-only diffs (no file headers); the path is the item's own `path`.
-    // A diff that does carry headers is attributed per file, so only accept a matching one.
-    let stats = file_stats::patch_file_counts(&patch);
-    if let Some(stat) = stats.into_iter().find(|stat| stat.path == path) {
-        return Some((stat.added, stat.deleted));
-    }
-    Some(file_stats::hunk_body_counts(&patch))
-}
-
 fn message_text(event: &Option<ActivityEvent>) -> Option<String> {
     match event.as_ref()?.data {
         p::ActivityData::Message(ref data) => Some(data.text.clone()),
@@ -357,20 +299,6 @@ fn message_text(event: &Option<ActivityEvent>) -> Option<String> {
 fn reasoning_summary(event: &Option<ActivityEvent>) -> Option<String> {
     match event.as_ref()?.data {
         p::ActivityData::Reasoning(ref data) => data.display_summary.clone(),
-        _ => None,
-    }
-}
-
-fn command_text(event: &Option<ActivityEvent>) -> Option<String> {
-    match event.as_ref()?.data {
-        p::ActivityData::Command(ref data) => Some(data.command.clone()),
-        _ => None,
-    }
-}
-
-fn command_output(event: &Option<ActivityEvent>) -> Option<String> {
-    match event.as_ref()?.data {
-        p::ActivityData::Command(ref data) => data.output.clone(),
         _ => None,
     }
 }

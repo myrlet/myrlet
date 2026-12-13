@@ -36,7 +36,7 @@ impl RuntimeCore {
         loop {
             ticker.tick().await;
             if self.shutting_down.load(std::sync::atomic::Ordering::SeqCst) {
-                return;
+                continue;
             }
             self.sync_archived_state().await;
             self.prune_settled().await;

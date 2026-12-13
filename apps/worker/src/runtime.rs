@@ -157,6 +157,7 @@ impl WorkerRuntime {
         critical.spawn(self.core.clone().run_report_loop());
         critical.spawn(self.core.clone().run_slot_probe());
         critical.spawn(self.core.clone().run_maintenance());
+        critical.spawn(self.core.clone().run_archives());
         // Resource metrics have their own task and never join the Task report loop.
         let metric_task = tokio::spawn({
             let core = Arc::clone(&self.core);

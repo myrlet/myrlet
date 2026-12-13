@@ -6,12 +6,28 @@ use protocol::TaskId;
 use std::sync::{atomic::Ordering, Arc};
 
 impl RuntimeCore {
-    pub(super) async fn sync_archive(
-        &self,
-        entry: &TaskEntry,
-        record: &LocalTaskRecord,
-        connection_id: &str,
-    ) {
+    // Separate from the control, file reporting and Slot-probe loops.
+    pub(super) async fn run_archives(self: Arc<Self>) {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(3));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            let Some(connection) = self.session.connection_id() else {
+                continue;
+            };
+            for id in self.store.archive_ids() {
+                let entry = self.registry.entry(&id);
+                if entry.archive_blocked.load(Ordering::Relaxed) {
+                    continue;
+                }
+                if let Some(record) = self.store.get(&id) {
+                    self.sync_archive(&entry, &record, &connection).await;
+                }
+            }
+        }
+    }
+
+    async fn sync_archive(&self, entry: &TaskEntry, record: &LocalTaskRecord, connection_id: &str) {
         if self.shutting_down.load(Ordering::SeqCst)
             || entry.archive_blocked.load(Ordering::Relaxed)
             || record.archive_settled()
@@ -40,7 +56,13 @@ impl RuntimeCore {
                 self.mark_archive_confirmed(&record.task_id).await
             }
             Ok(_) => {}
-            Err(error) => self.archive_write_error(&record.task_id, connection_id, &error),
+            Err(ReportError::StaleWrite(_)) => self.stale_write(connection_id),
+            Err(error) => {
+                if !error.is_retryable() {
+                    entry.archive_blocked.store(true, Ordering::Relaxed);
+                }
+                tracing::warn!(task=%record.task_id,%error,"archive not confirmed, preserving source");
+            }
         }
     }
 
@@ -53,33 +75,6 @@ impl RuntimeCore {
             .await
         {
             tracing::warn!(task = %task_id, %error, "archive confirmation was not saved");
-        }
-    }
-
-    /// A superseded connection token drops the live session; every other failure keeps the
-    /// local stdout and retries on a later poll. A non-retryable rejection stays observable at
-    /// warn level without any durable suppression that could strand a recoverable archive.
-    fn archive_write_error(&self, task_id: &TaskId, connection_id: &str, error: &ReportError) {
-        if matches!(error, ReportError::StaleWrite(_)) {
-            self.stale_write(connection_id);
-            return;
-        }
-        if matches!(
-            error,
-            ReportError::Response { status, .. }
-                if (400..500).contains(status) && *status != 408 && *status != 429
-        ) {
-            tracing::warn!(
-                task = %task_id,
-                %error,
-                "the Hub rejected the archive; local stdout is retained and delivery is retried"
-            );
-        } else {
-            tracing::debug!(
-                task = %task_id,
-                %error,
-                "archive delivery deferred until the next poll"
-            );
         }
     }
 }

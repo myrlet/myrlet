@@ -65,7 +65,8 @@ impl RuntimeCore {
                     if self.session.connection_id().is_none() {
                         continue;
                     }
-                    let core = &self; stream::iter(self.store.work_ids()).for_each_concurrent(4, |id| async move {
+                    let core = &self;
+                    stream::iter(self.store.work_ids()).for_each_concurrent(4, |id| async move {
                         core.reconcile_with(&id,false).await;
                     }).await;
                 }
@@ -76,6 +77,7 @@ impl RuntimeCore {
                     // One read per Task per tick inside reconciliation: a durable intent
                     // replays, a changed file sends, and an unchanged one writes nothing.
                     for task_id in self.store.work_ids() {
+                        if self.store.get(&task_id).is_none_or(|r|r.finish_acked() && r.progress_pending.is_none()) {continue;}
                         let outcome = self.reconcile_progress(&task_id).await;
                         outcome.log(&task_id);
                     }
@@ -142,74 +144,63 @@ impl RuntimeCore {
         let Some(record) = self.store.get(task_id) else {
             return;
         };
-        if !record.settled() {
-            self.reconcile_record(&entry, &record, &connection_id).await;
+        // Keep Finish locally pending through both final file observations. If we
+        // stop after Hub acceptance, an idempotent replay completes the pass.
+        if record.settled() {
+            return;
         }
-        self.sync_archive(&entry, &record, &connection_id).await;
-        if with_progress || record.finish_pending() {
-            let outcome = self.reconcile_progress_locked(task_id).await;
-            outcome.log(task_id);
-        }
-    }
-
-    /// The ordered report sequence shared by both reconciliation paths, with the Task lock
-    /// already held.
-    async fn reconcile_record(
-        &self,
-        entry: &Arc<TaskEntry>,
-        record: &LocalTaskRecord,
-        connection_id: &str,
-    ) {
-        // Ordering guarantee: Finish reports that local handling ended; it is not a barrier
-        // for the independent Result sync (`harness-integration.md`: Result sync is
-        // independent of Progress and Finish). The cases are deliberate:
-        // - an explicit `done` only requests Result reconciliation and never authorizes Finish;
-        // - an observed exit posts Finish here, and the final Result attempt below may land
-        //   after it, with its durable intent replaying on a later poll or after a restart;
-        // - a missing/empty Result clears the Hub copy and an unreadable file is retried,
-        //   and neither blocks Finish;
-        // - a transient Result upload failure keeps its intent, so Finish still proceeds.
-        // Making Result delivery a prerequisite for Finish would be a contract change.
-        // Progress runs last on the finish path so a slow Progress write can never delay the
-        // Finish (or Result); the Hub still accepts Progress after `finished`/`cancelled`, and
-        // an unacknowledged snapshot keeps replaying from its durable intent on later polls.
-        let activity_ready = self.upload_activity(entry, record, connection_id).await;
-        if record.finish_pending() && activity_ready {
-            self.post_finish_if_pending(&record.task_id, connection_id)
-                .await;
-        }
-        self.sync_result(record, connection_id).await;
-        self.sync_deliverables(record, connection_id).await;
-    }
-
-    async fn post_finish_if_pending(&self, task_id: &TaskId, connection_id: &str) {
-        match self.reporter.post_finish(connection_id, task_id).await {
-            Ok(_) => {
-                if let Err(error) =
-                    blocking::update_record(Arc::clone(&self.store), task_id.clone(), |record| {
-                        record.mark_finish_acked();
-                        if record.terminal_at_ms.is_none() {
-                            record.terminal_at_ms = Some(crate::now_ms());
-                        }
-                    })
-                    .await
-                {
-                    tracing::warn!(task = %task_id, %error, "acknowledged Finish was not saved");
+        let finish = record.finish_pending();
+        let activity = async {
+            // The last bounded window may take multiple uploads. Unavailable
+            // telemetry never holds Finish indefinitely or delays Result.
+            for _ in 0..if finish { 4 } else { 1 } {
+                if self.upload_activity(&entry, &record, &connection_id).await {
+                    break;
                 }
             }
-            Err(ReportError::StaleWrite(_)) => self.stale_write(connection_id),
-            Err(error) => {
-                // Finish is idempotent. Keep it pending for the next poll without tearing
-                // down a live control socket (it may be carrying the cancellation ACK).
-                tracing::debug!(%task_id, %error, "finish deferred until the next poll");
+        };
+        let files = async {
+            if !record.finish_acked() || record.result_pending.is_some() {
+                self.sync_result(&record, &connection_id).await;
+            }
+            if with_progress || finish || record.progress_pending.is_some() {
+                self.reconcile_progress_locked(task_id).await.log(task_id);
+            }
+        };
+        let handling = async {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), activity).await;
+            if !finish {
+                return false;
+            }
+            entry.drop_activity();
+            match self.reporter.post_finish(&connection_id, task_id).await {
+                Ok(_) => true,
+                Err(ReportError::StaleWrite(_)) => {
+                    self.stale_write(&connection_id);
+                    false
+                }
+                Err(error) => {
+                    tracing::debug!(%task_id,%error,"Finish deferred");
+                    false
+                }
+            }
+        };
+        let (acknowledged, ()) = tokio::join!(handling, files);
+        if acknowledged {
+            if let Err(error) =
+                blocking::update_record(self.store.clone(), task_id.clone(), |record| {
+                    record.mark_finish_acked();
+                    record.terminal_at_ms.get_or_insert_with(crate::now_ms);
+                })
+                .await
+            {
+                tracing::warn!(%task_id,%error,"Finish acknowledgement was not saved");
             }
         }
+        self.sync_deliverables(&record, &connection_id).await;
     }
 
-    /// Upload the run record plus an ordered, size-bounded prefix of the pending Activity
-    /// items. Successive polls drain the rest; the durable checkpoint advances only once the
-    /// queue is fully drained, so a partially drained backlog re-parses from the last
-    /// accepted offset after a restart and re-upserts those `seq`s idempotently.
+    /// One bounded best-effort attempt. Never replay gaps.
     async fn upload_activity(
         &self,
         entry: &Arc<TaskEntry>,
@@ -229,30 +220,20 @@ impl RuntimeCore {
         let Some(upload) = upload else {
             return entry.activity_drained();
         };
-        let disposition = match self
+        let call = self
             .reporter
-            .post_activity(connection_id, &record.task_id, &upload.request)
-            .await
+            .post_activity(connection_id, &record.task_id, &upload.request);
+        let disposition = match tokio::time::timeout(std::time::Duration::from_secs(2), call).await
         {
-            Ok(_) => ActivityDisposition::Accepted,
-            Err(error) => {
-                if !matches!(
-                    self.on_write_error(&record.task_id, connection_id, &error, "activity"),
-                    WriteErrorDisposition::Discard
-                ) {
-                    return false;
+            Ok(Ok(_)) => ActivityDisposition::Accepted,
+            failed => {
+                if matches!(failed, Ok(Err(ReportError::StaleWrite(_)))) {
+                    self.stale_write(connection_id);
                 }
-                // The Hub will never accept this payload (a non-retryable 4xx). Settle it as
-                // rejected so the tracker can drop the batch and Finish is never blocked
-                // forever; the omission stays visible at warn level. Persist a drained
-                // checkpoint so a restart does not replay the same permanently rejected
-                // events.
+                tracing::debug!(task=%record.task_id,"dropping unavailable Activity batch");
                 ActivityDisposition::Rejected
             }
         };
-        // The checkpoint becomes durable only for the final batch that empties the queue. An
-        // earlier partial batch keeps the last accepted offset; a restart then re-parses and
-        // re-upserts already-uploaded `seq`s idempotently.
         if let Some(checkpoint) = upload.checkpoint {
             if let Err(error) = blocking::update_record(
                 Arc::clone(&self.store),
@@ -280,58 +261,6 @@ impl RuntimeCore {
         });
         entry.activity_drained()
     }
-
-    /// Classify a non-fatal write failure: only a superseded token drops the live session.
-    /// Retryable failures keep the durable intent or in-memory queue for the next poll, and a
-    /// permanent 4xx rejection of an Activity batch is reported at warn level so the caller
-    /// can discard it instead of blocking Finish forever.
-    fn on_write_error(
-        &self,
-        task_id: &TaskId,
-        connection_id: &str,
-        error: &ReportError,
-        action: &str,
-    ) -> WriteErrorDisposition {
-        if matches!(error, ReportError::StaleWrite(_)) {
-            self.stale_write(connection_id);
-            tracing::debug!(
-                task = %task_id,
-                %error,
-                action,
-                "report deferred until reconnect with the current token"
-            );
-            return WriteErrorDisposition::Retry;
-        }
-        if matches!(
-            error,
-            ReportError::Response { status, .. }
-                if (400..500).contains(status) && *status != 408 && *status != 429
-        ) {
-            tracing::warn!(
-                task = %task_id,
-                %error,
-                action,
-                "the Hub permanently rejected this report; the batch is discarded so Finish is not blocked"
-            );
-            return WriteErrorDisposition::Discard;
-        }
-        tracing::debug!(
-            task = %task_id,
-            %error,
-            action,
-            "report deferred until the next poll"
-        );
-        WriteErrorDisposition::Retry
-    }
-}
-
-/// What a failed Hub write means for the retained intent or queue.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WriteErrorDisposition {
-    /// Keep the intent/queue and retry on the next poll.
-    Retry,
-    /// The Hub permanently rejected this payload; retrying it cannot succeed.
-    Discard,
 }
 
 /// Conservative per-request Activity budget, below the shared Hub request-body bound.

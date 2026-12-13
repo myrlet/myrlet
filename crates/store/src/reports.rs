@@ -48,8 +48,8 @@ pub fn record_cancellation_report(
         return Ok((false, None));
     }
     // The requested state is already durably present: acknowledge it without a new event.
-    if task.cancel_state == Some(payload.state) {
-        return Ok((true, None));
+    if let Some(original) = task.cancel_state {
+        return Ok((original == payload.state, None));
     }
     tx.execute(
         "UPDATE tasks SET cancel_state = ?1, cancel_reason = COALESCE(?2, cancel_reason) \

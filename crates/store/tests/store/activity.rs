@@ -90,7 +90,7 @@ async fn activity_upserts_by_seq_and_merges_the_run_record() {
 
     let page = store.task_activity(record.id, None, 100).await.unwrap();
     assert_eq!(page.items.len(), 2);
-    assert_eq!(page.items[0].kind, ActivityKind::Message);
+    assert!(matches!(page.items[0].data, ActivityData::Message(_)));
     assert!(matches!(
         &page.items[1].data,
         ActivityData::ToolCall(data)
@@ -107,7 +107,7 @@ async fn reasoning_text_and_display_summary_round_trip_and_upsert_by_seq() {
 
     let stored = ActivityItem {
         seq: 0,
-        kind: ActivityKind::Reasoning,
+
         data: ActivityData::Reasoning(ReasoningData {
             status: ActivityStatus::Completed,
             text: Some("Inspect the configuration before changing it".into()),

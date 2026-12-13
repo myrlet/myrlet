@@ -130,29 +130,10 @@ enum BlockState {
 }
 
 #[derive(Clone)]
-enum ToolState {
-    Command {
-        command: String,
-        progress: Option<String>,
-    },
-    FileRead {
-        path: Option<String>,
-        start_line: Option<u64>,
-        line_limit: Option<u64>,
-        progress: Option<String>,
-    },
-    FileChange {
-        path: String,
-        action: p::FileAction,
-        edits: Vec<(String, String)>,
-        content: Option<String>,
-        progress: Option<String>,
-    },
-    Generic {
-        name: String,
-        input: Option<Value>,
-        progress: Option<String>,
-    },
+struct ToolState {
+    name: String,
+    input: Option<Value>,
+    progress: Option<String>,
 }
 
 impl PiParser {
@@ -282,10 +263,8 @@ impl PiParser {
         let key = format!("pi-unk-type:{kind}:{}", subtype.unwrap_or("-"));
         let count = self.unknown.entry(key.clone()).or_insert(0);
         *count += 1;
-        let mut event = ActivityEvent::new(
-            p::ActivityKind::Unknown,
-            p::ActivityData::Unknown(p::UnknownData { count: *count }),
-        );
+        let mut event =
+            ActivityEvent::new(p::ActivityData::Unknown(p::UnknownData { count: *count }));
         event.key = Some(key);
         event.source_type = Some(kind.to_owned());
         event.source_subtype = subtype.map(str::to_owned);

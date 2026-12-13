@@ -20,7 +20,7 @@
 
 use std::sync::Arc;
 
-use protocol::{CancelState, ExecutionRef};
+use protocol::ExecutionRef;
 
 use execution::{probe_identity, Probe, ProcessIdentity};
 use execution::{ActivityTailer, HarnessKind, LocalTaskRecord};
@@ -47,14 +47,7 @@ impl RuntimeCore {
             if let Some(harness) = HarnessKind::for_kind(record.executor_kind)
                 .filter(|_| submitted && record.submit_error.is_none())
             {
-                // Resume from the durable checkpoint: accepted lines are folded in silently
-                // (to rebuild the parser's own state) and are never uploaded again, while
-                // `next_seq`, unresolved tool pairing, and run facts carry over.
-                let mut tailer = ActivityTailer::new(harness, record.activity.clone());
-                if !tailer.absorb_accepted(&record.events_path()) {
-                    tracing::warn!(task = %record.task_id, offset = record.activity.offset,
-                        "Activity replay blocked; restore the original events.jsonl for automatic retry");
-                }
+                let tailer = ActivityTailer::new(harness, record.activity.clone());
                 entry.seed_activity(ActivityTracker::new(tailer, record.events_path()));
             }
             let Some(execution_ref) = record.execution_ref.clone() else {
@@ -176,17 +169,12 @@ impl RuntimeCore {
 
 /// The one "the original process group is gone" record transition, shared by restart
 /// recovery and the live Slot probe: the Slot may be reused, handling ended, and a recorded
-/// cancel is confirmed without losing its reason.
+/// cancel answer remains immutable.
 pub(super) fn settle_observed_gone(record: &mut LocalTaskRecord) {
     record.group_observed_gone = true;
     // Handling has ended whether or not anyone asked for it: an operator may have killed the
     // group by hand and no exit handler will ever report it for this process.
     record.mark_finish_pending_at(crate::now_ms());
-    if let Some(cancel) = &mut record.cancel {
-        if cancel.state != CancelState::Confirmed {
-            cancel.state = CancelState::Confirmed;
-        }
-    }
 }
 
 /// Probe a recorded `executionRef` without ever signalling an unproven group.
@@ -202,6 +190,7 @@ pub(super) fn probe(execution_ref: &str) -> Probe {
 mod tests {
     use super::*;
     use execution::CancelReport;
+    use protocol::CancelState;
 
     fn record() -> LocalTaskRecord {
         LocalTaskRecord::new(
@@ -239,7 +228,7 @@ mod tests {
             "the observed end time is stamped"
         );
         let cancel = record.cancel.expect("the cancel answer is kept");
-        assert_eq!(cancel.state, CancelState::Confirmed);
+        assert_eq!(cancel.state, CancelState::Uncertain);
         assert_eq!(
             cancel.reason.as_deref(),
             Some("operator request"),

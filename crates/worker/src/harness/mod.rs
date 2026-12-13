@@ -30,8 +30,6 @@ pub(crate) mod pi;
 pub(crate) mod recent;
 pub(crate) mod state;
 
-pub(crate) mod file_stats;
-
 use crate::activity::{Inner, Usage};
 
 pub use crate::activity::ActivityParser;

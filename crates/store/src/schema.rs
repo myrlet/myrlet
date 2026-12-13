@@ -140,7 +140,6 @@ CREATE TABLE IF NOT EXISTS task_progress (
 CREATE TABLE IF NOT EXISTS task_activity (
     task_id      TEXT NOT NULL,
     seq          INTEGER NOT NULL,
-    kind         TEXT NOT NULL,
     payload_json TEXT NOT NULL,
     PRIMARY KEY (task_id, seq)
 );

@@ -6,7 +6,7 @@
 //! Each parser emits [`ActivityEvent`]s. An event with a correlation `key` updates one
 //! logical item: the first observation of a key assigns its `seq`, and later observations
 //! reuse it. The tailer owns `seq` assignment and restart state; the parsers own Harness
-//! field mapping, correlation keys, and evidence-based facts such as file line counts.
+//! native fields and correlation keys.
 
 use std::collections::HashMap;
 
@@ -25,7 +25,6 @@ pub(crate) mod tail;
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActivityEvent {
     pub key: Option<String>,
-    pub kind: protocol::ActivityKind,
     pub data: protocol::ActivityData,
     /// Lifecycle status used to pair starts with completions; `None` for one-shot kinds.
     pub status: Option<ActivityStatus>,
@@ -50,10 +49,9 @@ pub enum Projected {
 
 impl ActivityEvent {
     /// An event whose status comes from its typed payload.
-    pub(crate) fn new(kind: protocol::ActivityKind, data: protocol::ActivityData) -> Self {
+    pub(crate) fn new(data: protocol::ActivityData) -> Self {
         Self {
             key: None,
-            kind,
             status: event_status(&data),
             data,
             source_type: None,
@@ -69,9 +67,6 @@ impl ActivityEvent {
         match &mut self.data {
             protocol::ActivityData::Message(data) => data.status = ActivityStatus::Incomplete,
             protocol::ActivityData::Reasoning(data) => data.status = ActivityStatus::Incomplete,
-            protocol::ActivityData::Command(data) => data.status = ActivityStatus::Incomplete,
-            protocol::ActivityData::FileRead(data) => data.status = ActivityStatus::Incomplete,
-            protocol::ActivityData::FileChange(data) => data.status = ActivityStatus::Incomplete,
             protocol::ActivityData::ToolCall(data) => data.status = ActivityStatus::Incomplete,
             protocol::ActivityData::BackgroundTask(data) => {
                 data.status = ActivityStatus::Incomplete
@@ -89,9 +84,6 @@ fn event_status(data: &protocol::ActivityData) -> Option<ActivityStatus> {
     Some(match data {
         ActivityData::Message(data) => data.status,
         ActivityData::Reasoning(data) => data.status,
-        ActivityData::Command(data) => data.status,
-        ActivityData::FileRead(data) => data.status,
-        ActivityData::FileChange(data) => data.status,
         ActivityData::ToolCall(data) => data.status,
         ActivityData::BackgroundTask(data) => data.status,
         _ => return None,
@@ -105,6 +97,8 @@ pub struct RunFacts {
     pub model: Option<String>,
     pub session_id: Option<String>,
     pub usage: Usage,
+    /// Latest observed native turn, for attributing deltas after restart.
+    pub turn_id: Option<String>,
     /// How the final native turn that ran ended; `None` until a turn's terminal record is
     /// observed (and again when a later turn opens). Persisted so a restarted Worker replays
     /// the same observation instead of guessing
@@ -137,9 +131,7 @@ impl ActivityParser {
     /// A parser resuming from persisted run facts.
     ///
     /// Each parser keeps its own running usage total seeded from `facts.usage`, so a delta
-    /// observed after a restart adds to the persisted total instead of replacing it. A full
-    /// replay of the accepted prefix starts from a fresh parser instead (see
-    /// [`tail::ActivityTailer::absorb_accepted`]), which recomputes the same total once.
+    /// observed after a restart adds to the persisted total instead of replacing it.
     pub fn with_facts(kind: HarnessKind, facts: RunFacts) -> Self {
         let inner = (kind.harness().events.parser)(facts.usage);
         Self { facts, inner }
@@ -256,16 +248,13 @@ pub(crate) fn lifecycle_event(
     scope: protocol::LifecycleScope,
     phase: protocol::LifecyclePhase,
 ) -> ActivityEvent {
-    ActivityEvent::new(
-        protocol::ActivityKind::Lifecycle,
-        protocol::ActivityData::Lifecycle(protocol::LifecycleData {
-            scope,
-            phase,
-            stop_reason: None,
-            will_retry: None,
-            aborted: None,
-        }),
-    )
+    ActivityEvent::new(protocol::ActivityData::Lifecycle(protocol::LifecycleData {
+        scope,
+        phase,
+        stop_reason: None,
+        will_retry: None,
+        aborted: None,
+    }))
 }
 
 pub(crate) fn message_event(
@@ -273,43 +262,31 @@ pub(crate) fn message_event(
     role: protocol::MessageRole,
     text: String,
 ) -> ActivityEvent {
-    let mut event = ActivityEvent::new(
-        protocol::ActivityKind::Message,
-        protocol::ActivityData::Message(protocol::MessageData {
-            role,
-            status: ActivityStatus::Completed,
-            text,
-            is_synthetic: None,
-        }),
-    );
+    let mut event = ActivityEvent::new(protocol::ActivityData::Message(protocol::MessageData {
+        role,
+        status: ActivityStatus::Completed,
+        text,
+        is_synthetic: None,
+    }));
     event.key = key;
     event
 }
 
 pub(crate) fn reasoning_event(key: Option<String>, data: protocol::ReasoningData) -> ActivityEvent {
-    let mut event = ActivityEvent::new(
-        protocol::ActivityKind::Reasoning,
-        protocol::ActivityData::Reasoning(data),
-    );
+    let mut event = ActivityEvent::new(protocol::ActivityData::Reasoning(data));
     event.key = key;
     event
 }
 
 pub(crate) fn error_event(text: impl Into<String>) -> ActivityEvent {
-    ActivityEvent::new(
-        protocol::ActivityKind::Error,
-        protocol::ActivityData::Error(protocol::ErrorData {
-            text: text.into(),
-            code: None,
-        }),
-    )
+    ActivityEvent::new(protocol::ActivityData::Error(protocol::ErrorData {
+        text: text.into(),
+        code: None,
+    }))
 }
 
 pub(crate) fn notification_event(data: protocol::NotificationData) -> ActivityEvent {
-    ActivityEvent::new(
-        protocol::ActivityKind::Notification,
-        protocol::ActivityData::Notification(data),
-    )
+    ActivityEvent::new(protocol::ActivityData::Notification(data))
 }
 
 pub(crate) fn summary(text: impl Into<String>) -> Projected {
@@ -317,59 +294,8 @@ pub(crate) fn summary(text: impl Into<String>) -> Projected {
 }
 
 /// A command item. `output` is the combined stream when separate ones are unavailable.
-pub(crate) fn command_event(
-    key: Option<String>,
-    command: String,
-    status: ActivityStatus,
-    output: Option<String>,
-    is_error: Option<bool>,
-    exit_code: Option<i64>,
-    duration_ms: Option<u64>,
-) -> ActivityEvent {
-    let mut event = ActivityEvent::new(
-        protocol::ActivityKind::Command,
-        protocol::ActivityData::Command(protocol::CommandData {
-            status,
-            duration_ms,
-            is_error,
-            progress: None,
-            command,
-            stdout: None,
-            stderr: None,
-            output,
-            exit_code,
-        }),
-    );
-    event.key = key;
-    event
-}
-
-pub(crate) fn file_read_event(key: Option<String>, data: protocol::FileReadData) -> ActivityEvent {
-    let mut event = ActivityEvent::new(
-        protocol::ActivityKind::FileRead,
-        protocol::ActivityData::FileRead(data),
-    );
-    event.key = key;
-    event
-}
-
-pub(crate) fn file_change_event(
-    key: Option<String>,
-    data: protocol::FileChangeData,
-) -> ActivityEvent {
-    let mut event = ActivityEvent::new(
-        protocol::ActivityKind::FileChange,
-        protocol::ActivityData::FileChange(data),
-    );
-    event.key = key;
-    event
-}
-
 pub(crate) fn tool_call_event(key: Option<String>, data: protocol::ToolCallData) -> ActivityEvent {
-    let mut event = ActivityEvent::new(
-        protocol::ActivityKind::ToolCall,
-        protocol::ActivityData::ToolCall(data),
-    );
+    let mut event = ActivityEvent::new(protocol::ActivityData::ToolCall(data));
     event.key = key;
     event
 }
@@ -378,10 +304,7 @@ pub(crate) fn background_task_event(
     key: Option<String>,
     data: protocol::BackgroundTaskData,
 ) -> ActivityEvent {
-    let mut event = ActivityEvent::new(
-        protocol::ActivityKind::BackgroundTask,
-        protocol::ActivityData::BackgroundTask(data),
-    );
+    let mut event = ActivityEvent::new(protocol::ActivityData::BackgroundTask(data));
     event.key = key;
     event
 }
@@ -392,7 +315,25 @@ pub(crate) fn background_task_event(
 
 /// Tool input reduced to a JSON value for the wire, or `None` when absent/null.
 pub(crate) fn input_value(value: Option<&Value>) -> Option<Value> {
-    value.filter(|value| !value.is_null()).cloned()
+    let value = value.filter(|v| !v.is_null())?;
+    if let Some(fields) = value.as_object() {
+        let mut fields = fields.clone();
+        for key in [
+            "content",
+            "old_string",
+            "new_string",
+            "oldText",
+            "newText",
+            "edits",
+            "patch",
+            "diff",
+        ] {
+            fields.remove(key);
+        }
+        Some(Value::Object(fields))
+    } else {
+        Some(value.clone())
+    }
 }
 
 /// One bounded string: truncate at a UTF-8 boundary and append an explicit marker.

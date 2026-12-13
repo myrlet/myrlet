@@ -48,7 +48,6 @@ fn activity() -> ActivityUploadRequest {
         run: None,
         items: vec![ActivityItem::new(
             0,
-            protocol::ActivityKind::Message,
             protocol::ActivityData::Message(protocol::MessageData {
                 role: protocol::MessageRole::User,
                 status: protocol::ActivityStatus::Completed,

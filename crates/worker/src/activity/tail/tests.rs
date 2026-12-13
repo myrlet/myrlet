@@ -18,9 +18,6 @@ fn status(item: &ActivityItem) -> Option<ActivityStatus> {
     match &item.data {
         ActivityData::Message(data) => Some(data.status),
         ActivityData::Reasoning(data) => Some(data.status),
-        ActivityData::Command(data) => Some(data.status),
-        ActivityData::FileRead(data) => Some(data.status),
-        ActivityData::FileChange(data) => Some(data.status),
         ActivityData::ToolCall(data) => Some(data.status),
         ActivityData::BackgroundTask(data) => Some(data.status),
         _ => None,
@@ -34,12 +31,12 @@ fn assert_message(item: &ActivityItem, text: &str) {
 fn assert_command(item: &ActivityItem, output: Option<&str>) {
     assert!(matches!(
         &item.data,
-        ActivityData::Command(data) if data.output.as_deref() == output
+        ActivityData::ToolCall(data) if data.output.as_deref() == output
     ));
 }
 
 fn assert_file_read(item: &ActivityItem) {
-    assert!(matches!(&item.data, ActivityData::FileRead(_)));
+    assert!(matches!(&item.data, ActivityData::ToolCall(data) if data.name=="Read"));
 }
 
 #[test]
@@ -153,7 +150,6 @@ fn partial_lines_are_deferred_and_a_persisted_offset_resumes() {
         ..ActivityCheckpoint::fresh()
     };
     let mut resumed = ActivityTailer::new(HarnessKind::Claude, checkpoint);
-    resumed.absorb_accepted(&events);
     let next = resumed.poll(&events);
     assert_eq!(next.items.len(), 1);
     assert_eq!(next.items[0].seq, 1);
@@ -176,95 +172,6 @@ fn line(text: &str) -> String {
             "parent_tool_use_id": null,
         })
     )
-}
-
-#[test]
-fn absorb_reads_only_the_accepted_prefix_and_rebuilds_correlation() {
-    let temp = tempfile::tempdir().unwrap();
-    let events = temp.path().join("events.jsonl");
-    let accepted = format!(
-        "{}{}",
-        line("accepted"),
-        json!({"type":"assistant","message":{"content":[
-            {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"long"}}
-        ]},"parent_tool_use_id":null})
-    ) + "\n";
-    // The file already holds much more than what the Hub accepted.
-    std::fs::write(&events, format!("{accepted}{}", line("unaccepted"))).unwrap();
-    let checkpoint = ActivityCheckpoint {
-        offset: accepted.len() as u64,
-        next_seq: 2,
-        ..ActivityCheckpoint::fresh()
-    };
-    let mut tailer = ActivityTailer::new(HarnessKind::Claude, checkpoint);
-    tailer.absorb_accepted(&events);
-    assert_eq!(tailer.checkpoint().offset, accepted.len() as u64);
-    assert_eq!(tailer.facts(), &RunFacts::default());
-    // The accepted tool start is reconstructed as an open item at seq 1.
-    let pending = tailer.checkpoint().pending;
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].key, "tool:t1");
-    assert_eq!(pending[0].seq, 1);
-    let next = tailer.poll(&events);
-    assert_eq!(next.items.len(), 1);
-    assert_message(&next.items[0], "unaccepted");
-    assert_eq!(next.items[0].seq, 2);
-}
-
-#[test]
-fn absorb_survives_a_truncated_file_and_warns() {
-    let temp = tempfile::tempdir().unwrap();
-    let events = temp.path().join("events.jsonl");
-    std::fs::write(&events, line("only")).unwrap();
-    let checkpoint = ActivityCheckpoint {
-        offset: 4096,
-        ..ActivityCheckpoint::fresh()
-    };
-    let mut tailer = ActivityTailer::new(HarnessKind::Claude, checkpoint);
-    tailer.absorb_accepted(&events);
-    assert_eq!(tailer.checkpoint().offset, 4096);
-    let next = tailer.poll(&events);
-    assert!(next.items.is_empty(), "nothing new past a vanished prefix");
-}
-
-#[test]
-fn a_missing_prefix_blocks_live_and_final_reads_until_replay_succeeds() {
-    let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("events.jsonl");
-    let prefix = line("accepted");
-    std::fs::write(&path, &prefix).unwrap();
-    let mut first = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
-    first.poll(&path);
-    let saved = first.checkpoint();
-    std::fs::remove_file(&path).unwrap();
-    let mut resumed = ActivityTailer::new(HarnessKind::Claude, saved.clone());
-    assert!(!resumed.absorb_accepted(&path));
-    assert!(resumed.poll(&path).is_empty());
-    assert!(!resumed.finish(&path).ended);
-    assert_eq!(resumed.checkpoint(), saved);
-    std::fs::write(&path, format!("{prefix}{}", line("new"))).unwrap();
-    let suffix = resumed.poll(&path);
-    assert!(!resumed.replay_pending());
-    assert_eq!(suffix.items.len(), 1);
-    assert_eq!(suffix.items[0].seq, saved.next_seq);
-    assert_message(&suffix.items[0], "new");
-    // After a live read, truncating the file behind the cursor is still not EOF.
-    std::fs::write(&path, &prefix).unwrap();
-    assert!(!resumed.finish(&path).ended);
-    std::fs::write(&path, format!("{prefix}{}", line("new"))).unwrap();
-    assert!(resumed.finish(&path).ended);
-}
-
-#[test]
-fn absorb_is_a_no_op_for_a_fresh_checkpoint() {
-    let temp = tempfile::tempdir().unwrap();
-    let events = temp.path().join("events.jsonl");
-    std::fs::write(&events, line("one")).unwrap();
-    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
-    tailer.absorb_accepted(&events);
-    let next = tailer.poll(&events);
-    assert_eq!(next.items.len(), 1);
-    assert_message(&next.items[0], "one");
 }
 
 #[test]
@@ -374,7 +281,6 @@ fn oversized_partial_line_keeps_its_checkpoint_until_the_newline_arrives() {
     assert_eq!(checkpoint.offset, POLL_READ_LIMIT + 2);
 
     let mut resumed = ActivityTailer::new(HarnessKind::Claude, checkpoint);
-    resumed.absorb_accepted(&events);
     let next = resumed.poll(&events);
     assert_eq!(next.items.len(), 1);
     assert_eq!(next.items[0].seq, 1);
@@ -399,7 +305,6 @@ fn a_checkpoint_keeps_the_open_keys_and_next_seq() {
     assert_eq!(checkpoint.pending.len(), 1);
     assert_eq!(checkpoint.pending[0].key, "tool:t1");
     assert_eq!(checkpoint.pending[0].seq, 0);
-    assert_eq!(checkpoint.pending[0].kind, protocol::ActivityKind::Command);
 }
 
 #[test]
@@ -420,8 +325,7 @@ fn a_file_change_start_and_completion_keep_identity_and_evidence() {
     assert_eq!(start.items[0].seq, 0);
     assert!(matches!(
         &start.items[0].data,
-        ActivityData::FileChange(data)
-            if data.files[0].added_lines.is_none() && data.files[0].deleted_lines.is_none()
+        ActivityData::ToolCall(data) if data.name=="Edit" && data.input.as_ref().unwrap().get("new_string").is_none()
     ));
 
     append(
@@ -434,13 +338,12 @@ fn a_file_change_start_and_completion_keep_identity_and_evidence() {
     assert_eq!(done.items[0].seq, 0);
     assert!(matches!(
         &done.items[0].data,
-        ActivityData::FileChange(data)
-            if data.files[0].added_lines == Some(2) && data.files[0].deleted_lines == Some(1)
+        ActivityData::ToolCall(data) if data.name=="Edit" && data.input.as_ref().unwrap().get("new_string").is_none()
     ));
 }
 
 #[test]
-fn a_failed_edit_keeps_unknown_counts() {
+fn a_failed_edit_keeps_its_error() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
     let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
@@ -462,10 +365,8 @@ fn a_failed_edit_keeps_unknown_counts() {
     let done = tailer.poll(&events);
     assert!(matches!(
         &done.items[0].data,
-        ActivityData::FileChange(data)
+        ActivityData::ToolCall(data)
             if data.is_error == Some(true)
-                && data.files[0].added_lines.is_none()
-                && data.files[0].deleted_lines.is_none()
     ));
 }
 
@@ -491,7 +392,7 @@ fn pi_streaming_deltas_coalesce_and_an_interrupted_message_stays_incomplete() {
     let message_rows: Vec<_> = batch
         .items
         .iter()
-        .filter(|item| item.kind == protocol::ActivityKind::Message)
+        .filter(|item| matches!(item.data, protocol::ActivityData::Message(_)))
         .collect();
     assert_eq!(message_rows.len(), 1, "one row for many deltas");
     assert_message(message_rows[0], "partial text");
@@ -536,7 +437,7 @@ fn pi_repeated_snapshots_do_not_append_messages_or_double_count_usage() {
     let messages: Vec<_> = batch
         .items
         .iter()
-        .filter(|item| item.kind == protocol::ActivityKind::Message)
+        .filter(|item| matches!(item.data, protocol::ActivityData::Message(_)))
         .collect();
     assert_eq!(messages.len(), 1, "the snapshot does not add a second row");
     assert_eq!(
@@ -582,7 +483,7 @@ fn pi_snapshot_reconciles_a_tool_result_without_a_second_row() {
     assert_eq!(status(completed), Some(ActivityStatus::Completed));
     assert!(matches!(
         &completed.data,
-        ActivityData::Command(data) if data.output.as_deref() == Some("hi")
+        ActivityData::ToolCall(data) if data.output.as_deref() == Some("hi")
     ));
     assert_eq!(
         end.items.iter().filter(|item| item.seq == seq).count(),
@@ -609,7 +510,7 @@ fn an_interrupted_tool_keeps_its_bounded_progress_and_becomes_incomplete() {
     let seq = batch.items[0].seq;
     assert!(matches!(
         &batch.items[0].data,
-        ActivityData::Command(data) if data.progress.as_deref() == Some("waiting")
+        ActivityData::ToolCall(data) if data.progress.as_deref() == Some("waiting")
     ));
 
     let end = tailer.finish(&events);
@@ -620,10 +521,10 @@ fn an_interrupted_tool_keeps_its_bounded_progress_and_becomes_incomplete() {
         .expect("the interrupted tool is re-emitted");
     assert!(matches!(
         &item.data,
-        ActivityData::Command(data)
+        ActivityData::ToolCall(data)
             if data.status == ActivityStatus::Incomplete
                 && data.progress.as_deref() == Some("waiting")
-                && data.command == "sleep"
+                && data.input.as_ref().unwrap()["command"] == "sleep"
     ));
 }
 
@@ -647,11 +548,9 @@ fn drain(tailer: &mut ActivityTailer, events: &Path) -> ActivityBatch {
 
 /// Simulate a restart: persist the candidate checkpoint, build a new tailer, and absorb the
 /// accepted prefix exactly as the Worker does on startup.
-fn restart(kind: HarnessKind, tailer: &ActivityTailer, events: &Path) -> ActivityTailer {
+fn restart(kind: HarnessKind, tailer: &ActivityTailer, _events: &Path) -> ActivityTailer {
     let checkpoint = tailer.checkpoint();
-    let mut resumed = ActivityTailer::new(kind, checkpoint);
-    resumed.absorb_accepted(events);
-    resumed
+    ActivityTailer::new(kind, checkpoint)
 }
 
 fn assert_pi_usage(
@@ -687,7 +586,7 @@ fn pi_restart_preserves_usage_and_does_not_duplicate_items() {
     assert!(first
         .items
         .iter()
-        .any(|item| item.kind == protocol::ActivityKind::Message));
+        .any(|item| matches!(item.data, protocol::ActivityData::Message(_))));
     assert_eq!(tailer.facts().usage.input_tokens, Some(10));
 
     // Restart with the accepted prefix, then observe a second turn.
@@ -747,7 +646,7 @@ fn claude_restart_sums_result_usage_once_across_turns() {
         finished
             .items
             .iter()
-            .all(|item| item.kind != protocol::ActivityKind::Message),
+            .all(|item| !matches!(item.data, protocol::ActivityData::Message(_))),
         "result records are not message items"
     );
     let usage = resumed.facts().usage;

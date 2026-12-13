@@ -156,9 +156,11 @@ async fn a_confirmed_hub_archive_cannot_confirm_different_local_stdout() {
 
     // The Hub rejects the mismatch. The Worker retries but must never persist confirmation
     // or delete the local stdout that still differs from the confirmed archive.
-    assert!(
-        support::eventually(|| hub.archive_attempts() > 1, Duration::from_secs(10)).await,
-        "the Worker retried the unconfirmed archive"
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(
+        hub.archive_attempts(),
+        1,
+        "a permanent conflict is not recompressed"
     );
     assert!(
         !support::stored_record(&home, task_id.as_str())

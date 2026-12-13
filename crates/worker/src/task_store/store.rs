@@ -13,13 +13,19 @@ use std::sync::{PoisonError, RwLock};
 struct Index {
     records: BTreeMap<TaskId, LocalTaskRecord>,
     work: BTreeSet<TaskId>,
+    archives: BTreeSet<TaskId>,
 }
 impl Index {
     fn insert(&mut self, record: LocalTaskRecord) {
-        if record.settled() && record.archive_settled() {
+        if record.settled() {
             self.work.remove(&record.task_id);
         } else {
             self.work.insert(record.task_id.clone());
+        }
+        if record.finish_acked() && !record.archive_settled() {
+            self.archives.insert(record.task_id.clone());
+        } else {
+            self.archives.remove(&record.task_id);
         }
         self.records.insert(record.task_id.clone(), record);
     }
@@ -74,6 +80,12 @@ impl TaskStore {
     /// Live or unsettled Tasks only. A new explicit local intent re-enters this set.
     pub fn work_ids(&self) -> Vec<TaskId> {
         self.read().work.iter().cloned().collect()
+    }
+
+    /// Archive delivery has its own slow pass. A confirmed directory is retained
+    /// for cleanup but no longer causes file discovery or HTTP polling.
+    pub fn archive_ids(&self) -> Vec<TaskId> {
+        self.read().archives.iter().cloned().collect()
     }
 
     /// The next unacknowledged cancellation in round-robin order.
@@ -229,6 +241,7 @@ impl TaskStore {
             Err(source) => return Err(StoreError::Io { path: dir, source }),
         }
         index.work.remove(task_id);
+        index.archives.remove(task_id);
         Ok(index.records.remove(task_id).is_some())
     }
 
