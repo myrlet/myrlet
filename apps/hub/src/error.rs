@@ -61,11 +61,13 @@ impl ApiError {
     }
 
     /// HTTP status this error maps to.
+    #[cfg(test)]
     pub fn status(&self) -> StatusCode {
         self.status
     }
 
     /// Stable machine code carried in the error body (for tests and diagnostics).
+    #[cfg(test)]
     pub fn code(&self) -> &'static str {
         self.code
     }

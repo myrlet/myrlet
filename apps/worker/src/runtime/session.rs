@@ -303,7 +303,7 @@ impl RuntimeCore {
     /// Drive one future to completion while keeping the Hub lease alive.
     ///
     /// This is the shared heartbeat policy for serial work that would otherwise run without
-    /// the session loop: claim replay, reconnect report flushes, and adapter cancellation.
+    /// the session loop: claim replay and adapter cancellation.
     /// The future is pinned and polled repeatedly, so cancelling a heartbeat tick never drops
     /// the work in progress.
     pub(super) async fn heartbeat_while<T>(

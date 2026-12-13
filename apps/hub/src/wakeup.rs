@@ -2,7 +2,7 @@
 //!
 //! One background loop ([`spawn_wakeup_loop`]) owns every piece of scheduling state: the scan
 //! position, the per-Task hint rotation, and the refused-Context marks. Other paths only
-//! signal it: [`spawn_wakeup`] requests a coalesced pass, [`context_refused`] reports a
+//! signal it: [`request_wakeup`] requests a coalesced pass, [`context_refused`] reports a
 //! claim refused with `ContextSnapshotTooLarge`, and [`context_changed`] reports a Prompt or
 //! Task edit that may change a Context size. A hint is only an optimization; the claim
 //! transaction remains the final eligibility guard.
@@ -50,7 +50,7 @@ pub(crate) struct WakeupSignals {
 }
 
 /// Request one coalesced wakeup pass.
-pub(crate) fn spawn_wakeup(state: &HubState) {
+pub(crate) fn request_wakeup(state: &HubState) {
     state.wakeup_notify.notify_one();
 }
 
@@ -64,7 +64,7 @@ pub(crate) fn context_refused(state: &HubState, task_id: &TaskId, worker_id: &Wo
 /// A Prompt write or Task edit may have changed a Context: hint refused pairs again.
 pub(crate) fn context_changed(state: &HubState) {
     signals(state).context_changed = true;
-    spawn_wakeup(state);
+    request_wakeup(state);
 }
 
 fn signals(state: &HubState) -> std::sync::MutexGuard<'_, WakeupSignals> {
@@ -324,7 +324,7 @@ mod tests {
         ticker.tick().await;
 
         for _ in 0..16 {
-            spawn_wakeup(&state);
+            request_wakeup(&state);
         }
         tokio::time::timeout(Duration::from_secs(1), wait_for_wakeup(&state, &mut ticker))
             .await

@@ -28,7 +28,7 @@ async fn approve_locally(hub: &Hub, request_id: &str) {
             protocol::LocalAdminCommand::DeviceRequestApprove {
                 request_id: request_id.to_string(),
             },
-            hub::state::now_ms(),
+            protocol::now_ms(),
         )
         .await
         .unwrap();
@@ -99,7 +99,7 @@ async fn device_authorization_terminal_responses_are_stable() {
             protocol::LocalAdminCommand::DeviceRequestDeny {
                 request_id: denied["requestId"].as_str().unwrap().to_string(),
             },
-            hub::state::now_ms(),
+            protocol::now_ms(),
         )
         .await
         .unwrap();
@@ -342,7 +342,7 @@ async fn cancelling_a_login_does_not_release_its_kdf_slot_before_the_derivation_
             protocol::LocalAdminCommand::WebPasswordCreate {
                 verifier: expensive,
             },
-            hub::state::now_ms(),
+            protocol::now_ms(),
         )
         .await
         .unwrap();
@@ -455,7 +455,7 @@ async fn web_login_with_a_chosen_passphrase_issues_a_distinct_session_and_rotati
             protocol::LocalAdminCommand::WebPasswordRotate {
                 verifier: replacement,
             },
-            hub::state::now_ms(),
+            protocol::now_ms(),
         )
         .await
         .unwrap();
@@ -705,7 +705,7 @@ async fn create_web_password(hub: &Hub, passphrase: &str) {
             protocol::LocalAdminCommand::WebPasswordCreate {
                 verifier: protocol::hash_password(passphrase).unwrap(),
             },
-            hub::state::now_ms(),
+            protocol::now_ms(),
         )
         .await
         .unwrap();
@@ -719,7 +719,7 @@ async fn create_web_token(hub: &Hub) -> String {
         .store()
         .run_local_admin(
             protocol::LocalAdminCommand::WebTokenCreate,
-            hub::state::now_ms(),
+            protocol::now_ms(),
         )
         .await
         .unwrap();
@@ -880,10 +880,7 @@ async fn disabling_the_ui_rejects_web_login_and_an_existing_cookie() {
     assert_eq!(hub.get_admin("/v1/snapshot").await.0, 200);
     let (reply, _) = hub
         .store()
-        .run_local_admin(
-            protocol::LocalAdminCommand::DevicesList,
-            hub::state::now_ms(),
-        )
+        .run_local_admin(protocol::LocalAdminCommand::DevicesList, protocol::now_ms())
         .await
         .unwrap();
     assert!(reply.ok);

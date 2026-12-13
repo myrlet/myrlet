@@ -113,8 +113,7 @@ async fn the_safety_tick_ends_a_stream_that_lost_authority_silently() {
     let stream = event_stream(state.clone(), auth, Duration::from_millis(50));
     tokio::pin!(stream);
 
-    // Prove the stream is operational: it delivers every committed event, so the pre-replay
-    // check passed and it is not already dead.
+    // Prove the stream is live before demoting its credential.
     let (_, event, _) = state
         .store
         .create_task(

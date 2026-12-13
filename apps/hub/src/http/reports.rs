@@ -26,7 +26,7 @@ use crate::error::ApiError;
 use crate::http::ids;
 use crate::http::{connection_id, fenced_write, read_bounded_json, run_bounded};
 use crate::state::{now_ms, HubState};
-use crate::wakeup::spawn_wakeup;
+use crate::wakeup::request_wakeup;
 
 /// The authenticated Worker and the connection token it presented for a write.
 pub(super) struct Authorized {
@@ -128,7 +128,7 @@ pub async fn report_finish(
         },
     )
     .await?;
-    spawn_wakeup(&wake);
+    request_wakeup(&wake);
     Ok(response)
 }
 

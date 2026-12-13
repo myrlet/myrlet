@@ -21,7 +21,7 @@ use crate::auth::require_worker;
 use crate::config::HEARTBEAT_INTERVAL_MS;
 use crate::error::ApiError;
 use crate::state::{now_ms, HubState, LiveWorker, Outbound, CONNECTION_QUEUE};
-use crate::wakeup::spawn_wakeup;
+use crate::wakeup::request_wakeup;
 use protocol::LEASE_TTL_MS;
 use replay::{close_after_replay_failure, replay_cancels, ReplayOutcome};
 
@@ -189,7 +189,7 @@ async fn run(state: HubState, worker_id: WorkerId, token: String, mut socket: We
         .await
         {
             Ok(ReplayOutcome::Complete) => {
-                spawn_wakeup(&state);
+                request_wakeup(&state);
                 let mut liveness = frames::Liveness::new(admitted_at_ms);
                 let (code, reason) = lease_loop(
                     &state,

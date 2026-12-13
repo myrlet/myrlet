@@ -80,19 +80,24 @@ fn event_stream(
     let mut rx = state.events_tx.subscribe();
     let mut shutdown = state.shutdown_signal();
     async_stream::stream! {
-        let mut tick=tokio::time::interval(interval);
+        let mut tick = tokio::time::interval(interval);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         tick.tick().await;
         while !*shutdown.borrow() {
-            let next=tokio::select! {
+            let next = tokio::select! {
                 biased;
-                _=shutdown.changed()=>break,
-                _=tick.tick()=>None,
-                message=rx.recv()=>match message {Ok(msg)=>Some(msg),Err(_)=>break},
+                _ = shutdown.changed() => break,
+                _ = tick.tick() => None,
+                message = rx.recv() => match message {
+                    Ok(event) => Some(event),
+                    Err(_) => break,
+                },
             };
-            if !reauthorize(&state,&auth).await || *shutdown.borrow() {break;}
-            if let Some(event)=next {
-                let Ok(frame)=Event::default().event(&event.kind).json_data(&event) else {break};
+            if !reauthorize(&state, &auth).await || *shutdown.borrow() {
+                break;
+            }
+            if let Some(event) = next {
+                let Ok(frame) = Event::default().event(&event.kind).json_data(&event) else { break };
                 yield Ok(frame);
             }
         }

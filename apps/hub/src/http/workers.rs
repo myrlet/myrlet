@@ -17,7 +17,7 @@ use crate::http::ids;
 use crate::http::query;
 use crate::http::{read_bounded_json, reports::worker_write, run_bounded};
 use crate::state::{now_ms, HubState};
-use crate::wakeup::spawn_wakeup;
+use crate::wakeup::request_wakeup;
 use store::StoreError;
 
 /// Claimable Tasks considered per Worker detail read.
@@ -239,7 +239,7 @@ pub async fn rotate_worker(
         state.publish_event(Some(event));
         state.disconnect_worker(&worker_id);
         drop(fence);
-        spawn_wakeup(&state);
+        request_wakeup(&state);
         Ok(Json(rotated).into_response())
     })
     .await
@@ -264,7 +264,7 @@ pub async fn revoke_worker(
         state.publish_event(Some(event));
         state.disconnect_worker(&worker_id);
         drop(fence);
-        spawn_wakeup(&state);
+        request_wakeup(&state);
         Ok(StatusCode::NO_CONTENT.into_response())
     })
     .await
@@ -282,7 +282,7 @@ pub async fn approve_worker(
         let event = state.store.approve_worker(worker_id, now_ms()).await?;
         state.publish_event(Some(event));
         // Clearing the approval gate makes queued Tasks wakeable again.
-        spawn_wakeup(&state);
+        request_wakeup(&state);
         Ok(StatusCode::NO_CONTENT.into_response())
     })
     .await

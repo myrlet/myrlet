@@ -63,8 +63,8 @@ pub fn create_task(
 
 /// Apply pending edits to an unclaimed Task that the caller has authority over.
 ///
-/// Every `TaskDefinition` field except `parentTaskId`, `sourceTaskId`, and `clientRef` may
-/// change; the Hub revalidates sibling rules, rejects cycles, and recomputes readiness.
+/// Kind, identity and parentage stay fixed. Dependency edits revalidate sibling rules,
+/// reject cycles and recompute readiness.
 pub fn update_task(
     conn: &mut Connection,
     idempotency_key: &str,

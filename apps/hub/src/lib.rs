@@ -1,15 +1,15 @@
 //! Myrlet Hub: authenticated HTTP/SSE control plane and the Worker WSS server.
 
-pub mod auth;
-pub mod config;
-pub mod control_relay;
-pub mod error;
-pub mod http;
-pub mod local_admin;
-pub mod maintenance;
-pub mod state;
-pub mod wakeup;
-pub mod ws;
+mod auth;
+mod config;
+mod control_relay;
+mod error;
+mod http;
+mod local_admin;
+mod maintenance;
+mod state;
+mod wakeup;
+mod ws;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,6 +21,7 @@ pub use config::HubConfig;
 pub use error::ConfigError;
 pub use http::build_router;
 pub use state::HubState;
+pub use wakeup::spawn_wakeup_loop;
 
 /// Hub startup or serving failure.
 #[derive(Debug, thiserror::Error)]

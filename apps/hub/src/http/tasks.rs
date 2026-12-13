@@ -20,7 +20,7 @@ use crate::http::ids;
 use crate::http::query;
 use crate::http::{authorize_command, run_command};
 use crate::state::{now_ms, HubState};
-use crate::wakeup::{context_changed, spawn_wakeup};
+use crate::wakeup::{context_changed, request_wakeup};
 use crate::ws::build_hub_frame;
 
 /// `POST /v1/tasks`: submit one Task, which authorizes it for execution.
@@ -42,7 +42,7 @@ pub async fn create_task(
             state.publish_events(events);
             let eligible = record.status == Some(TaskStatus::Queued);
             if eligible {
-                spawn_wakeup(&state);
+                request_wakeup(&state);
             }
             let response = SubmitTaskResponse {
                 task: record,
@@ -103,7 +103,7 @@ pub async fn trigger_task(
                 .await?;
             state.publish_events(events);
             if response.status == TaskStatus::Queued {
-                spawn_wakeup(&state);
+                request_wakeup(&state);
             }
             Ok(Json(response).into_response())
         },
@@ -128,7 +128,7 @@ pub async fn import_bundle(
                 .await?;
             state.publish_events(events);
             if !response.eligible_task_ids.is_empty() {
-                spawn_wakeup(&state);
+                request_wakeup(&state);
             }
             Ok((StatusCode::CREATED, Json(response)).into_response())
         },

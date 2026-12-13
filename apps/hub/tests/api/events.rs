@@ -309,7 +309,7 @@ async fn an_unaffected_stream_keeps_receiving_while_another_is_revoked() {
         hub.store()
             .run_local_admin(
                 protocol::LocalAdminCommand::DeviceRequestApprove { request_id },
-                hub::state::now_ms(),
+                protocol::now_ms(),
             )
             .await
             .unwrap();

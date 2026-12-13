@@ -1,4 +1,4 @@
-//! Dependency graphs, tree depth, promotion, and cooperative finish.
+//! Dependency graphs, tree depth, promotion, and derived coordination state.
 
 use crate::support::*;
 
