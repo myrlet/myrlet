@@ -1,5 +1,5 @@
 //! Whole-object binary writes. The connection fence covers publication only.
-use super::{fenced_write, ids, reports::authorized_write, run_download};
+use super::{fenced_write, ids, reports::authorized_write, run_download_with_limit};
 use crate::{
     error::ApiError,
     state::{now_ms, HubState},
@@ -18,6 +18,20 @@ use protocol::{
 };
 use store::{archive::VerifiedArchive, deliverable::VerifiedArtifact};
 use tokio::io::AsyncWriteExt;
+
+struct Publication {
+    state: HubState,
+    key: (TaskId, String),
+}
+impl Drop for Publication {
+    fn drop(&mut self) {
+        self.state
+            .uploads
+            .lock()
+            .expect("active uploads")
+            .remove(&self.key);
+    }
+}
 
 enum Upload {
     Archive(ArchiveMetadata),
@@ -69,6 +83,23 @@ async fn receive(
 ) -> Result<Response, ApiError> {
     let auth = authorized_write(&state, &headers).await?;
     let worker = auth.worker_id;
+    let reservation = if let Upload::Artifact(id, _) = &upload {
+        let key = (task.clone(), id.clone());
+        if !state
+            .uploads
+            .lock()
+            .expect("active uploads")
+            .insert(key.clone())
+        {
+            return Err(ApiError::service_unavailable());
+        }
+        Some(Publication {
+            state: state.clone(),
+            key,
+        })
+    } else {
+        None
+    };
     state
         .store
         .require_upload(worker.clone(), task.clone())
@@ -103,21 +134,28 @@ async fn receive(
     {
         return Err(ApiError::payload_too_large());
     }
-    let (response, _permit) = run_download(state.clone(), async move {
-        let root = state.config.home.hub_artifacts_dir();
-        protocol::ensure_private_dir(root.parent().ok_or_else(ApiError::internal)?)
-            .map_err(|_| ApiError::internal())?;
-        protocol::ensure_private_dir(&root).map_err(|_| ApiError::internal())?;
-        let (file, path) = tempfile::NamedTempFile::new_in(&root)
-            .map_err(|_| ApiError::internal())?
-            .into_parts();
-        let mut staged = tokio::fs::File::from_std(file);
-        let mut stream = body.into_data_stream();
-        tokio::time::timeout(
-            std::time::Duration::from_millis(crate::config::REQUEST_TIMEOUT_MS),
-            async {
+    let (response, _permit) =
+        run_download_with_limit(state.clone(), protocol::UPLOAD_TIMEOUT, async move {
+            let _reservation = reservation;
+            let root = state.config.home.hub_artifacts_dir();
+            protocol::ensure_private_dir(root.parent().ok_or_else(ApiError::internal)?)
+                .map_err(|_| ApiError::internal())?;
+            protocol::ensure_private_dir(&root).map_err(|_| ApiError::internal())?;
+            let (file, path) = tempfile::Builder::new()
+                .prefix(".myrlet-upload-")
+                .rand_bytes(24)
+                .tempfile_in(&root)
+                .map_err(|_| ApiError::internal())?
+                .into_parts();
+            let mut staged = tokio::fs::File::from_std(file);
+            let mut stream = body.into_data_stream();
+            tokio::time::timeout(protocol::UPLOAD_TIMEOUT, async {
                 let mut received = 0u64;
-                while let Some(chunk) = stream.next().await {
+                while let Some(chunk) =
+                    tokio::time::timeout(std::time::Duration::from_secs(30), stream.next())
+                        .await
+                        .map_err(|_| ApiError::request_timeout())?
+                {
                     let chunk = chunk.map_err(|_| ApiError::bad_request("incomplete upload"))?;
                     received += chunk.len() as u64;
                     if received > limit {
@@ -130,47 +168,47 @@ async fn receive(
                 }
                 staged.flush().await.map_err(|_| ApiError::internal())?;
                 staged.sync_all().await.map_err(|_| ApiError::internal())
-            },
-        )
-        .await
-        .map_err(|_| ApiError::request_timeout())??;
-        drop(staged);
-        let store = state.store.clone();
-        let claimant = worker.clone();
-        let (response, event) = match upload {
-            Upload::Archive(meta) => {
-                let verified = tokio::task::spawn_blocking(move || {
-                    let bytes = std::fs::read(path)
-                        .map_err(|_| store::StoreError::internal("archive staging read failed"))?;
-                    VerifiedArchive::verify(bytes, meta)
-                })
-                .await
-                .map_err(|_| ApiError::internal())??;
-                fenced_write(&state, &worker, &auth.presented, || async move {
-                    let (receipt, event) = store
-                        .publish_archive(claimant, task, verified, now_ms())
-                        .await?;
-                    Ok((Json(receipt).into_response(), event))
-                })
-                .await?
-            }
-            Upload::Artifact(id, meta) => {
-                let verified =
-                    tokio::task::spawn_blocking(move || VerifiedArtifact::verify(path, meta))
-                        .await
-                        .map_err(|_| ApiError::internal())??;
-                fenced_write(&state, &worker, &auth.presented, || async move {
-                    let (receipt, event) = store
-                        .publish_artifact(root, claimant, task, id, verified, now_ms())
-                        .await?;
-                    Ok((Json(receipt).into_response(), event))
-                })
-                .await?
-            }
-        };
-        state.publish_event(event);
-        Ok(response)
-    })
-    .await?;
+            })
+            .await
+            .map_err(|_| ApiError::request_timeout())??;
+            drop(staged);
+            let store = state.store.clone();
+            let claimant = worker.clone();
+            let (response, event) = match upload {
+                Upload::Archive(meta) => {
+                    let verified = tokio::task::spawn_blocking(move || {
+                        let bytes = std::fs::read(path).map_err(|_| {
+                            store::StoreError::internal("archive staging read failed")
+                        })?;
+                        VerifiedArchive::verify(bytes, meta)
+                    })
+                    .await
+                    .map_err(|_| ApiError::internal())??;
+                    fenced_write(&state, &worker, &auth.presented, || async move {
+                        let (receipt, event) = store
+                            .publish_archive(claimant, task, verified, now_ms())
+                            .await?;
+                        Ok((Json(receipt).into_response(), event))
+                    })
+                    .await?
+                }
+                Upload::Artifact(id, meta) => {
+                    let verified =
+                        tokio::task::spawn_blocking(move || VerifiedArtifact::verify(path, meta))
+                            .await
+                            .map_err(|_| ApiError::internal())??;
+                    fenced_write(&state, &worker, &auth.presented, || async move {
+                        let (receipt, event) = store
+                            .publish_artifact(root, claimant, task, id, verified, now_ms())
+                            .await?;
+                        Ok((Json(receipt).into_response(), event))
+                    })
+                    .await?
+                }
+            };
+            state.publish_event(event);
+            Ok(response)
+        })
+        .await?;
     Ok(response)
 }

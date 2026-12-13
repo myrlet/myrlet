@@ -31,7 +31,7 @@ MYRLET_HOME/
         └── artifacts/       # pending Artifact staging copies, keyed by artifactId
 ```
 
-Hub Artifact directories and Worker staging directories are created with mode `0700`; confirmed Hub files and staged Worker files use mode `0600`. The Hub stores only confirmed Artifact bytes at `hub/artifacts/<taskId>/<artifactId>`. Incoming bytes use a private temporary file under the Artifact root and are atomically renamed to the final Artifact ID only after length and SHA-256 verification; temporary files are never exposed for download.
+Hub Artifact directories and Worker staging directories are created with mode `0700`; confirmed Hub files and staged Worker files use mode `0600`. The Hub stores only confirmed Artifact bytes at `hub/artifacts/<taskId>/<artifactId>`. Incoming bytes use private `.myrlet-upload-<24 random characters>` files under the Artifact root and are atomically renamed to the final Artifact ID only after length and SHA-256 verification; temporary files are never exposed for download. These names are reserved for Hub startup cleanup. The Worker stages directly under the exclusive `.staging-art_<32 hex digits>` namespace. A durable reference in `task.json` owns the copy until confirmation. Startup discards only abandoned files with reserved names.
 
 - Harness binaries, Harness configs, Provider Credentials, Sessions, and Workspaces live **outside** `MYRLET_HOME` and are owned by the Harness/operator. The Myrlet Worker identity remains in `worker/credentials.json`.
 - Default logs write to `stdout`/`stderr` for external supervisors (`systemd`, `launchd`, Docker).
@@ -76,6 +76,8 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 | `idempotency_keys` | Replayed submit/import/coordination requests, keyed by `(op, caller, key)` so one caller cannot replay another's committed result. |
 
 The `workers` table's tier, `name`, `roles`, approval, and inventory fields are written only through the paths owned by [Authorization](authorization.md). The `capabilities` table is owned by [Authorization — Capability list](authorization.md#capability-list), the `spaces` table and its `general` seed row by [Spaces](spaces.md), and the `prompts` table by [Scoped Prompts and Context](context.md).
+
+Binary PUTs share the large-transfer permits. Each attempt is bounded to ten minutes and a thirty-second idle read timeout. A concurrent DELETE of an uploading Artifact returns a retryable 503 until the publication finishes.
 
 ### Schema cutover
 

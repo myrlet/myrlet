@@ -215,7 +215,7 @@ async fn an_oversized_context_refusal_clears_the_claim_and_a_later_wakeup_retrie
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_cancellation_ack_releases_the_pinned_adapter_on_its_own() {
+async fn an_unacknowledged_cancel_retries_on_the_current_session() {
     // The Hub fails every `/finish`, so only the cancellation acknowledgement can release
     // the pinned adapter.
     let mut hub = support::start_with_failing_finish().await;
@@ -250,6 +250,11 @@ async fn a_cancellation_ack_releases_the_pinned_adapter_on_its_own() {
             "missing Finish attempt {attempt} on the live connection"
         );
     }
+    hub.send_frame(support::cancelled_ack("DKHV42K6B86VYZFV", false));
+    let retry = wait_for_frame(&mut hub, "task.cancelled", Duration::from_secs(5))
+        .await
+        .expect("pending answer retried without reconnect");
+    assert_eq!(cancelled["payload"], retry["payload"]);
     hub.send_frame(support::cancelled_ack("DKHV42K6B86VYZFV", true));
     // The unacknowledged/acknowledged adapter-pinning distinction is internal; the
     // externally observable outcome is that the Task settles after the ACK.

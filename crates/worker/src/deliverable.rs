@@ -101,7 +101,7 @@ pub fn stage_artifact(
     ensure_private_dir(&artifacts_dir)
         .map_err(|error| io_error(&artifacts_dir, std::io::Error::other(error.to_string())))?;
     let staged_path = crate::task_store::TaskPaths::new(task_dir).artifact_path(artifact_id);
-    let temp = artifacts_dir.join(format!(".staging-{artifact_id}"));
+    let temp = staged_path.clone();
     let mut output = create_private(&temp)?;
 
     let mut hasher = Sha256::new();
@@ -135,13 +135,10 @@ pub fn stage_artifact(
     }
     drop(output);
 
-    // An ID collision must never replace earlier evidence.
-    if let Err(error) = std::fs::hard_link(&temp, &staged_path) {
+    if let Err(error) = sync_dir(&artifacts_dir) {
         let _ = std::fs::remove_file(&temp);
-        return Err(io_error(&staged_path, error));
+        return Err(error);
     }
-    std::fs::remove_file(&temp).map_err(|e| io_error(&temp, e))?;
-    sync_dir(&artifacts_dir)?;
 
     Ok(StagedArtifact {
         name: name.clone(),
@@ -154,7 +151,7 @@ pub fn stage_artifact(
 
 fn create_private(path: &Path) -> Result<std::fs::File, StagingError> {
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -228,6 +225,7 @@ mod tests {
         let staged =
             stage_artifact(&source, &dir.path().join("task_1"), "art_0123").expect("stage");
         assert_eq!(staged.name, "report.md");
+        assert!(stage_artifact(&source, &dir.path().join("task_1"), "art_0123").is_err());
         assert_eq!(staged.media_type.as_deref(), Some("text/markdown"));
         assert_eq!(staged.size_bytes, 9);
         assert_eq!(

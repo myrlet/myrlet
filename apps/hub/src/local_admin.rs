@@ -52,7 +52,14 @@ async fn serve_admin(listener: UnixListener, state: HubState) -> std::io::Result
         tokio::select! {
             _ = shutdown.changed()=>break,
             accepted=listener.accept()=>{
-                let (stream,_)=accepted?;
+                let (stream,_)=match accepted {
+                    Ok(peer)=>peer,
+                    Err(error)=>{
+                        tracing::warn!(%error,"local Root accept failed");
+                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                        continue;
+                    }
+                };
                 if !stream.peer_cred().is_ok_and(|peer|peer.uid()==0) {continue;}
                 if let Err(error)=handle_connection(stream,&state).await {
                     tracing::warn!(%error,"hub-local admin request failed");

@@ -319,3 +319,19 @@ fn settled_history_leaves_work_selection_and_pending_writes_reenter() {
         .unwrap();
     assert!(store.work_ids().is_empty());
 }
+
+#[test]
+fn startup_reaps_only_unowned_private_staging_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (store, _id, dir) = store(&tmp);
+    let root = dir.join("artifacts");
+    ensure_private_dir(&root).unwrap();
+    let abandoned = root.join(format!(".staging-{}", protocol::generate_artifact_id()));
+    let other = root.join("notes");
+    for path in [&abandoned, &other] {
+        protocol::write_private_file_atomic(path, b"evidence").unwrap();
+    }
+    store.reconcile_deliverables().unwrap();
+    assert!(!abandoned.exists());
+    assert_eq!(std::fs::read(&other).unwrap(), b"evidence");
+}

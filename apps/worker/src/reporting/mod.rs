@@ -289,6 +289,7 @@ impl HubReporter {
         let request = self
             .http
             .put(self.task_url(id, resource)?)
+            .timeout(protocol::UPLOAD_TIMEOUT)
             .query(meta)
             .bearer_auth(&self.bearer)
             .header(CONNECTION_ID_HEADER, connection)

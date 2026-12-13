@@ -53,11 +53,7 @@ impl RuntimeCore {
                 "the Artifact path must be absolute; the CLI resolves it against the Harness working directory",
             );
         }
-        let live = record
-            .deliverable_artifacts
-            .iter()
-            .filter(|artifact| !artifact.remove_pending)
-            .count();
+        let live = record.deliverable_artifacts.len();
         if live >= MAX_ARTIFACTS_PER_TASK {
             return LocalReply::rejected(command, "this Task already has the maximum Artifacts");
         }
@@ -200,15 +196,11 @@ impl RuntimeCore {
             return LocalReply::rejected(command, error.to_string());
         }
         let entry = self.registry.entry(task_id);
-        let _guard = entry.reconcile.lock().await;
+        let guard = entry.reconcile.clone().lock_owned().await;
         let Some(record) = self.store.get(task_id) else {
             return LocalReply::rejected(command, "no locally recorded Task has this ID");
         };
-        let live = record
-            .deliverable_links
-            .iter()
-            .filter(|link| !link.remove_pending)
-            .count();
+        let live = record.deliverable_links.len();
         if live >= MAX_LINKS_PER_TASK {
             return LocalReply::rejected(command, "this Task already has the maximum Links");
         }
@@ -220,18 +212,21 @@ impl RuntimeCore {
             registered: false,
             remove_pending: false,
         };
-        let pending_for_write = pending.clone();
-        if let Err(error) =
-            blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
-                record.deliverable_links.push(pending_for_write);
-            })
-            .await
-        {
-            return LocalReply::rejected(
-                command,
-                format!("the Link intent could not be saved: {error}"),
-            );
-        }
+        let id = task_id.clone();
+        let saved = blocking::run_store(self.store.clone(), move |store| {
+            store.update(&id, move |r| r.deliverable_links.push(pending))?;
+            Ok(guard)
+        })
+        .await;
+        let _guard = match saved {
+            Ok(guard) => guard,
+            Err(error) => {
+                return LocalReply::rejected(
+                    command,
+                    format!("the Link intent could not be saved: {error}"),
+                )
+            }
+        };
         let outcome = self.sync_link_locked(task_id, &link_id).await;
         let mut reply = LocalReply::accepted(
             command,

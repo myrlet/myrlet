@@ -269,10 +269,38 @@ impl TaskStore {
                     });
                 }
                 Ok(_) => verify_private_dir(&dir)?,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(source) => return Err(StoreError::Io { path: dir, source }),
             }
 
+            // A completed task.json write is the sole publication boundary. Only
+            // exclusively created staging names can be reaped after interruption.
+            for item in std::fs::read_dir(&dir)
+                .map_err(|source| StoreError::Io {
+                    path: dir.clone(),
+                    source,
+                })?
+                .flatten()
+            {
+                let name = item.file_name();
+                let owned = name
+                    .to_str()
+                    .and_then(|s| s.strip_prefix(".staging-art_"))
+                    .is_some_and(|s| {
+                        s.len() == 32
+                            && s.bytes()
+                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    });
+                if owned
+                    && !record
+                        .deliverable_artifacts
+                        .iter()
+                        .any(|a| a.staged_path == item.path())
+                    && protocol::verify_private_file(&item.path()).is_ok()
+                {
+                    let _ = std::fs::remove_file(item.path());
+                }
+            }
             for artifact in &record.deliverable_artifacts {
                 if artifact.confirmed {
                     // The Hub already holds verified bytes; the staged copy is releasable.

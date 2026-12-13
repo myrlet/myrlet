@@ -197,9 +197,17 @@ pub async fn delete_artifact(
     Path((task_id, artifact_id)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     let root = state.config.home.hub_artifacts_dir();
+    let uploads = state.uploads.clone();
     delete_worker_resource(state, headers, move |store, worker_id, now_ms| async move {
         let task_id = ids::task_id(task_id)?;
-        let artifact_id = ids::artifact_id(artifact_id.clone())?;
+        let artifact_id = ids::artifact_id(artifact_id)?;
+        if uploads
+            .lock()
+            .expect("active uploads")
+            .contains(&(task_id.clone(), artifact_id.clone()))
+        {
+            return Err(ApiError::service_unavailable());
+        }
         Ok(store
             .delete_artifact(root, worker_id, task_id, artifact_id, now_ms)
             .await?)

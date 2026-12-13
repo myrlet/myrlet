@@ -13,6 +13,21 @@ pub fn reconcile_artifacts(
     if verify_private_dir(root).is_err() {
         return Ok(());
     }
+    // Only the private, reserved tempfile namespace belongs to this receiver.
+    for item in std::fs::read_dir(root)
+        .map_err(|e| super::storage::io_error(root, e))?
+        .flatten()
+    {
+        let name = item.file_name();
+        if name
+            .to_str()
+            .and_then(|s| s.strip_prefix(".myrlet-upload-"))
+            .is_some_and(|s| s.len() == 24 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+            && protocol::verify_private_file(&item.path()).is_ok()
+        {
+            let _ = std::fs::remove_file(item.path());
+        }
+    }
     let mut stmt=conn.prepare("SELECT task_id,artifact_id,size_bytes,sha256 FROM task_artifacts WHERE confirmed_at_ms IS NULL")?;
     let rows = stmt.query_map([], |row| {
         Ok((
