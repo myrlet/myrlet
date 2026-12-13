@@ -294,14 +294,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                     let mut remaining = snapshot_failures.lock().unwrap();
                     if *remaining > 0 {
                         *remaining -= 1;
-                        return (
-                            StatusCode::SERVICE_UNAVAILABLE,
-                            Json(json!({
-                                "error": "Unavailable",
-                                "message": "the snapshot is temporarily unavailable",
-                            })),
-                        )
-                            .into_response();
+                        return StatusCode::SERVICE_UNAVAILABLE.into_response();
                     }
                     Json(snapshot_value()).into_response()
                 }

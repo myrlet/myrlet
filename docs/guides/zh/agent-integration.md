@@ -45,9 +45,9 @@ myrlet --json show '<task-id>'
 
 ### 4. 监视
 
-用 `myrlet --json watch` 订阅更新。它在每次连接建立时打印一份新的 Snapshot，然后输出实时失效提示；首次连接和重连后都要刷新 Snapshot 和正在查看的任务。SSE 通知可能丢失，请通过 HTTP 查询确认最新状态。
+用 `myrlet --json watch` 订阅更新。它在每次连接建立时打印一份新的 Snapshot，然后输出变更提示。每次连接后都要重新读取关注的任务。SSE 通知可能丢失，请通过 HTTP 查询确认最新状态。
 
-对已知的一批任务，用 `myrlet --json watch '<task-a>' '<task-b>' --timeout 600` 等待。任一命名任务进入 `finished` 或 `cancelled`（协调任务为派生的 `finished`）时，它打印一个决策对象并以 `0` 退出，未确认的 ID 留在 `remaining`；到达截止时间则以 `8` 退出并输出 `outcome: "timeout"`。重新读取已终止的任务，然后只用 `remaining` 再次等待。具体模式见 [CLI 参考 — Watch](../../../skills/myrlet/references/cli.md#watch)。
+对已知的一批任务，用 `myrlet --json watch '<task-a>' '<task-b>' --timeout 600` 等待。任一命名任务进入 `finished` 或 `cancelled`（协调任务为派生的 `finished`）时，它打印一个决策对象并以 `0` 退出，未确认的 ID 留在 `remaining`。到达截止时间则以 `8` 退出并输出 `outcome: "timeout"`。重新读取已终止的任务，仅在 `remaining` 非空时用其中的 ID 再次等待。具体模式见 [CLI 参考 — Watch](../../../skills/myrlet/references/cli.md#watch)。
 
 ### 5. 让 Worker 领取
 
@@ -75,31 +75,29 @@ myrlet --json show '<task-id>'
 
 ## 作为后台 Owner 运行
 
-后台 Owner 与交互式 Owner 使用同一凭据和命令；Myrlet 不新增独立主体、Hub 侧 Agent 循环或触发器。区别只在于用户不在场时如何工作：它自行观察、决策和行动。
+让现有 Harness 负责循环。明确目标、可管理的任务 ID、截止时间，以及哪些决定需要人来做。Hub 仍按交互式操作的权限检查每次请求。
 
-- **返回点。** 在用户留下任务的工作目录中保持 `myrlet` 可用，并把任务 ID 与当前决策记入一份持久笔记（放在 Owner 自己的工作区，不是任务 Prompt）。新 session 可以靠这份笔记加 `myrlet --json show '<task-id>'` 恢复。
-- **没有推送通道。** 全局 `myrlet --json watch` 流只是尽力而为的提示：每次连接会刷新 Snapshot，但没有任何状态依赖它，也不会重放。必须不漏工作的后台观察应改为轮询权威读取：按有界间隔运行 `myrlet --json show '<task-id>'`（或 `list tasks --status …`）并唤醒 Owner。绝不要把安静的流当成任务仍在运行或已结束的证明。
-- **只等终态。** 定向 `watch` 只在任务进入终态时返回，绝不为 idle、Progress 或 Activity 变化返回。对于 `manual` 结束策略的实时任务，`show` 在领取 Worker 当前上报时会给出运行记录和临时 `executionState`（`running`、`idle`、`closing`）；缺失表示未知。Idle 只是可以接受新一轮输入，不代表完成；应结合 `activity` 和 Deliverable 判断，用 `append` 继续，验收后用 `close` 关闭。
-- **先取事实再行动。** 写入前先读 `show`（状态、claim、Progress、Deliverable、运行记录）、`activity` 和 `eligibility`。`finished` 不是成功判定，Worker 离线或缺少 Progress 也不是失败。每次唤醒只做一个动作：读取 Deliverable、发送一条 `append`、取消并用 `--source-task-id` 提交关联的后续任务、取得所有权，或把控制权交还用户。
-- **如实交还。** 用户回来时，说明运行了什么、哪些任务已终止或被阻塞、有哪些选择。说明你验证了什么，未处理的任务保持原样。
-
-可用于启动后台 Owner session 的提示词：
+例如，保留一次评审的现场，让另一个 Worker 核查结论。替换下面提示词中的占位符后交给 Agent。
 
 ```text
-你是一个后台 Myrlet Owner。只使用 `myrlet` CLI 和已配置好的环境（MYRLET_HOME、
-MYRLET_HUB_URL）。你没有额外权限。
+在 <截止时间> 前跟进 <评审 ID> 和 <核查 ID>。你可以要求修改，达到 <验收条件> 后
+可以关闭评审。发现结论冲突或权限不足时，向我报告并暂停受影响的工作。
 
-目标：<用户留下的目标与任务 ID>。
-循环：用 `myrlet --json show <task-id>` 和 `myrlet --json activity <task-id>` 读取当前状态；
-没有变化就有界休眠后再读。通知流只是提示。绝不从 `finished` 推断成功，绝不假设离线
-Worker 已停止，绝不编造 Progress。
+启动或重连后，运行 myrlet --json list workers，用 myrlet --json show 分别读取两个任务。
+行动前检查交付物和活动记录。在自己的会话中记下请求 ID 和实际回执，便于恢复。
 
-每次唤醒只做一件事：读取 Deliverable、发送一条 `append`、取消并用 `--source-task-id`
-提交关联的后续任务、取得所有权，或停止。对实时 manual 任务，等 `executionState: idle`
-后再 `append`，验收后用 `close` 关闭。
+用 myrlet --json watch <核查 ID> --timeout 60 等待核查。超时后重读两个任务。
+核查结束后检查实际结果，若已取消则报告。手动结束的评审处于 dispatched 时，
+每 10 秒用 show 检查一次顶层 executionState 是否为 idle。字段缺失表示状态未知。
 
-停止时向用户报告：运行了什么、哪些任务已终止或被阻塞、有哪些选择。
+需要修改时，用 myrlet --json append <评审 ID> --message '<已获授权的核查结论>'
+--request-id <唯一 ID> 发送一次。看到新一轮执行的证据再继续，旧的 idle 采样可能仍在。
+若投递结果不确定，先调查，确需重试时复用同一 ID。达到验收条件后运行
+myrlet --json close <评审 ID>，继续等待终态。两个任务都结束或到达截止时间时，
+向我报告证据和仍未确认的事项。
 ```
+
+空闲执行仍占用 Slot，任务保持 `dispatched`。心跳采样不会触发 SSE 提示，定向等待只在终态或超时时给出决策。若需独立的后续工作，从当前清单选择偏好的 Worker，用 `submit --source-task-id <id>` 提交，使用稳定的幂等键，只传递有权分享的上下文，再将新 ID 加入下一次等待。
 
 ## 冲突与失败处理
 

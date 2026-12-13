@@ -83,21 +83,14 @@ async fn stream<W: Write>(
     let mut emitted = 0usize;
     let mut backoff = Backoff::new();
     loop {
-        // Subscribe before reading so a hint that arrives in between is not missed. A
-        // retryable failure at either step discards this connection; the loop backs off
-        // and reconnects, which refreshes the Snapshot again. Fatal errors still stop.
-        let mut stream = match client.open_events().await {
-            Ok(stream) => stream,
-            Err(error) if error.is_retryable() => {
-                tokio::time::sleep(backoff.take()).await;
-                continue;
-            }
-            Err(error) => return Err(runtime(error)),
+        // Subscribe first. If the snapshot fails, discard the stream before backing off.
+        let connect = async {
+            let stream = client.open_events().await?;
+            client.snapshot().await.map(|snapshot| (stream, snapshot))
         };
-        let snapshot = match client.snapshot().await {
-            Ok(snapshot) => snapshot,
+        let (mut stream, snapshot) = match connect.await {
+            Ok(connection) => connection,
             Err(error) if error.is_retryable() => {
-                // Reconnecting drops this stream and refreshes the Snapshot again.
                 tokio::time::sleep(backoff.take()).await;
                 continue;
             }

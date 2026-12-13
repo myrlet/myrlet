@@ -76,42 +76,28 @@ confirmed Artifact with `download`; it verifies the confirmed byte count and SHA
 overwrites an existing file. Progress is an observation, not a countdown, and `finished` is
 never a success verdict. Delivery outputs are registered with `attach` and `link`.
 
-### Watch without polling for terminal states
+### Watch as a background Owner
 
-Global `myrlet --json watch` streams hints and prints a fresh authoritative Snapshot on every
-connection, including after a retryable failure reconnects. Treat Snapshot and event lines as
-hints only: read current state with `show` before acting. Missed signals are not replayed, so
-a quiet stream is never evidence that a Task is running or finished.
-
-For a known batch, start one background targeted wait instead of repeatedly calling `show`:
+Keep the goal, permitted actions, deadline, Task IDs and request IDs in your own session.
+On startup and after reconnect, refresh `list workers` and `show` for tracked Tasks.
+Global `myrlet --json watch` prints a fresh Snapshot on each connection. Use event lines
+as hints to read again. Missed events are never replayed.
 
 ```bash
 myrlet --json watch '<task-a>' '<task-b>' --timeout 600
 ```
 
-It prints exactly one decision object when any named Task becomes terminal (an execution at
-`finished` or `cancelled`, a coordination group at derived `finished`), for example
-`{"outcome":"terminal","terminal":[{"id":"task-a","kind":"execution","status":"finished"}],"remaining":["task-b"]}`.
-Review the terminal Tasks with `show`, then re-arm with only `remaining`. `--timeout` exits `8`
-with `outcome: "timeout"`. A targeted wait is terminal-only: it never returns on idle, Progress,
-or Activity changes. Statuses come from a fresh authoritative read, so unrelated cluster events
-do not wake the wait.
+A targeted wait prints one decision when any named Task is terminal. Inspect each entry in
+`terminal` with `show` and re-arm only for nonempty `remaining`. Exit `8` means timeout.
+Recheck current state and your deadline before waiting again.
 
-For a live `manual` completion Task, wait for idle by polling `myrlet --json show '<task-id>'`
-at a bounded interval and reading the optional top-level `executionState` (`running`, `idle`,
-`closing`; absent = unknown). Idle is availability for a new turn, not completion. Read
-`activity` and the Deliverable, then send one `append`; `close` when the work is accepted. Never
-infer success from `finished` or termination from an offline Worker.
-
-### Work as a background Owner
-
-A background Owner uses the same operations and authority as an interactive one. Record the
-Task IDs and current decision in a durable note outside Task prompts, then loop: read
-authoritative state (`show`, `activity`, `eligibility`), wait (targeted `watch` or a bounded
-`show` poll, since notifications are hints), and take one action per wake: read a Deliverable,
-send one `append`, cancel and submit a linked follow-up with `--source-task-id`, take ownership,
-or stop and report to the user. State what you verified; leave untouched Tasks untouched. See
-the [Owner Agent guide](https://github.com/myrlet/myrlet/blob/main/docs/guides/agent-integration.md#run-as-a-background-owner).
+A `manual` execution can stay `dispatched` and hold its Slot after a turn. Heartbeat samples
+do not wake either watch. Check the optional top-level `executionState` with
+`myrlet --json show '<task-id>'` periodically, for example every 10 seconds. Missing means unknown. At `idle`,
+review the latest Activity and Deliverable before an authorized `append` or `close`. Wait for
+new evidence before acting again because an idle sample can outlast the turn it describes.
+For independent follow-ups, use `submit --source-task-id` with a stable idempotency key and
+track the new ID. Report blockers and uncertain outcomes to the user within the agreed scope.
 
 ## Change pending work and cancel
 

@@ -136,12 +136,12 @@ async fn global_watch_reconnects_when_the_snapshot_read_is_retryable() {
         ["snapshot", "event"],
         "{events}"
     );
-    let snapshot_reads = hub
-        .all()
-        .iter()
-        .filter(|request| request.path == "/v1/snapshot")
-        .count();
-    assert_eq!(snapshot_reads, 2);
+    let requests = hub.all();
+    let paths: Vec<_> = requests.iter().map(|r| r.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        ["/v1/events", "/v1/snapshot", "/v1/events", "/v1/snapshot"]
+    );
 }
 
 #[tokio::test]

@@ -45,9 +45,9 @@ A `held` Task names its blocking dependency IDs and statuses in `blockedBy`. To 
 
 ### 4. Watch
 
-Subscribe with `myrlet --json watch`. It prints a fresh Snapshot each time a connection opens, then live invalidations; refresh the Snapshot and visible Tasks on every connection. SSE hints may be lost. Read current state over HTTP before acting.
+Subscribe with `myrlet --json watch`. It prints a fresh Snapshot each time a connection opens, then live invalidations. Re-read tracked Tasks on each connection and before acting. SSE hints may be lost.
 
-For a known batch, wait with `myrlet --json watch '<task-a>' '<task-b>' --timeout 600`. It prints one decision object when any named Task is `finished` or `cancelled` (a coordination group when derived `finished`), exits `0`, and leaves every unverified ID in `remaining`; reaching the deadline exits `8` with `outcome: "timeout"`. Re-read the terminal Tasks and re-arm with only `remaining`. Exact modes are in the [CLI reference — Watch](../../skills/myrlet/references/cli.md#watch).
+For a known batch, wait with `myrlet --json watch '<task-a>' '<task-b>' --timeout 600`. It prints one decision object when any named Task is `finished` or `cancelled` (a coordination group when derived `finished`), exits `0`, and leaves every unverified ID in `remaining`. Reaching the deadline exits `8` with `outcome: "timeout"`. Re-read the terminal Tasks and wait again only if `remaining` contains IDs. Exact modes are in the [CLI reference — Watch](../../skills/myrlet/references/cli.md#watch).
 
 ### 5. Let Workers claim
 
@@ -75,32 +75,34 @@ Read the latest Harness-authored Progress, the Task's one Deliverable (`delivera
 
 ## Run as a background Owner
 
-A background Owner uses the same credential and commands as an interactive one; Myrlet adds no separate principal, Hub-side Agent loop, or trigger. The difference is only how it works while the user is absent: it observes, decides, and acts on its own schedule.
+Run the loop in your existing Harness. Give it a goal, the Task IDs it may manage, a time limit and a clear boundary for decisions that need you. The Hub checks the same permissions as it does for interactive use.
 
-- **Return point.** Keep the `myrlet` CLI and the configured environment (`MYRLET_HOME`, `MYRLET_HUB_URL`) available, and record the Task IDs and the current decision in a durable note (a file in the Owner's own workspace, not a Task prompt). A fresh session can resume from the note plus `myrlet --json show '<task-id>'`.
-- **No push channel.** The global `myrlet --json watch` stream is a best-effort hint: it refreshes a Snapshot on every connection, but no state depends on it and nothing is replayed. Background observation that must not miss work polls authoritative reads instead: `myrlet --json show '<task-id>'` (or `list tasks --status …`) at a bounded interval, and wakes the Owner. Never treat a quiet stream as proof that a Task is still running or has finished.
-- **Terminal-only waits.** A targeted `watch` returns only when a Task is terminal, never on idle, Progress, or Activity changes. For a live `manual` completion Task, `show` reports the run record and the ephemeral `executionState` (`running`, `idle`, `closing`) when the claiming Worker currently reports it; absent means unknown. Idle is availability for a new turn, not completion; decide with `activity` and the Deliverable, and continue with `append`, then `close` when the work is accepted.
-- **Observe, read, decide, act.** Use `show` (status, claim, Progress, Deliverable, run record), `activity`, and `eligibility` before writing. `finished` is not a success verdict, and an offline Worker or missing Progress is not failure. One cycle per wake: observe, read the Deliverable, decide, then take exactly one action — send one `append`, cancel and submit a linked follow-up with `--source-task-id`, take ownership, or return to watching.
-- **Hand back honestly.** When the user is present again, summarize what ran, what remains terminal or blocked, and the options. State what you verified and leave Tasks you did not act on untouched.
-
-A reusable opening prompt for a background Owner session:
+For example, keep a review open while a second Worker checks the findings. Replace the placeholders in this prompt before handing it to your Agent.
 
 ```text
-You are a background Myrlet Owner. Use only the `myrlet` CLI and the environment already
-configured (MYRLET_HOME, MYRLET_HUB_URL). You hold no extra authority.
+Monitor <review-id> and <check-id> until <deadline>. You may ask for a revision
+and close the review once <acceptance criteria> are met. Report conflicting
+findings or missing access to me and pause the affected work.
 
-Goal: <goal and Task IDs the user left>.
-Loop: read current state with `myrlet --json show <task-id>` and `myrlet --json activity
-<task-id>`; if nothing changed, wait with a bounded sleep and read again. Notification
-streams are hints only. Never infer success from `finished`, never assume an offline Worker
-stopped, and never fabricate Progress.
+On startup or reconnect, use myrlet --json list workers and myrlet --json show
+for both IDs. Check the Deliverable and activity before acting. Record each
+request ID and observed reply in your own session so you can resume safely.
 
-Per wake, do one thing: read a Deliverable, send one `append`, cancel and submit a linked
-follow-up with `--source-task-id`, take ownership, or stop. For a live manual Task, wait for
-`executionState: idle` before `append`, then `close` when the work is accepted.
+Wait for the check with myrlet --json watch <check-id> --timeout 60. On timeout,
+read both Tasks again. On finish, inspect the actual result. If cancelled, report
+it. For the manual review, check show every 10 seconds while dispatched. Look
+for top-level executionState equal to idle. Missing samples mean unknown.
 
-Report to the user when you stop: what ran, what is terminal or blocked, and the options.
+If a revision is needed, send the relevant authorized findings once with
+myrlet --json append <review-id> --message '<findings>' --request-id <unique-id>.
+Look for evidence of the new turn before acting again. A previous idle sample
+can still be visible. If delivery is uncertain, investigate before retrying
+with the same ID. Once satisfied, use myrlet --json close <review-id> and wait
+for terminal status. Report the evidence and any remaining uncertainty at the
+deadline or when both Tasks end.
 ```
+
+An idle turn holds its Slot and stays `dispatched`. Its heartbeat sample produces no SSE hint. A targeted wait wakes only on terminal status or timeout. For independent follow-up work, check the current Worker inventory for a suitable preference and use `submit --source-task-id <id>` with a stable idempotency key and only the authorized Context. Add its ID to the next watch.
 
 ## Conflict and failure handling
 
