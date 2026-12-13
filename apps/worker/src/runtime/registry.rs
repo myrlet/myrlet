@@ -19,7 +19,6 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use execution::CompressedArchive;
 use protocol::TaskId;
 
 use super::activity::ActivityTracker;
@@ -28,12 +27,10 @@ use super::activity::ActivityTracker;
 pub(super) struct TaskEntry {
     /// Incremental Activity state, present only for a Harness Executor.
     activity: Mutex<Option<ActivityTracker>>,
-    /// Transient compressed stdout archive, computed once per delivery episode so a large
-    /// archive is not recompressed on every poll while its upload is retried. Never persisted;
-    /// released on Hub confirmation or when the Task entry is pruned.
-    archive: Mutex<Option<Arc<CompressedArchive>>>,
+    /// Oversized evidence is retained locally and never recompressed by this process.
+    pub(super) archive_blocked: AtomicBool,
     /// The one independent async lock serializing all reconciliation of this Task.
-    pub(super) reconcile: tokio::sync::Mutex<()>,
+    pub(super) reconcile: Arc<tokio::sync::Mutex<()>>,
     /// Held while the registered Task is being launched (`admission.rs`), so cancellation
     /// waits for the execution it must cancel.
     pub(super) admission: Arc<tokio::sync::Mutex<()>>,
@@ -48,8 +45,8 @@ impl TaskEntry {
     fn new() -> Self {
         Self {
             activity: Mutex::new(None),
-            archive: Mutex::new(None),
-            reconcile: tokio::sync::Mutex::new(()),
+            archive_blocked: AtomicBool::new(false),
+            reconcile: Arc::default(),
             admission: Arc::default(),
             control: tokio::sync::Mutex::new(()),
             control_lost: AtomicBool::new(false),
@@ -79,24 +76,6 @@ impl TaskEntry {
             .unwrap_or_else(PoisonError::into_inner)
             .as_mut()
             .map(f)
-    }
-
-    /// The transient compressed archive for this Task, if one was already built.
-    pub(super) fn archive(&self) -> Option<Arc<CompressedArchive>> {
-        self.archive
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    /// Cache the compressed archive for retries within this process.
-    pub(super) fn seed_archive(&self, archive: Arc<CompressedArchive>) {
-        *self.archive.lock().unwrap_or_else(PoisonError::into_inner) = Some(archive);
-    }
-
-    /// Release the cached archive once it no longer needs delivery.
-    pub(super) fn clear_archive(&self) {
-        *self.archive.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     pub(super) fn activity_drained(&self) -> bool {
@@ -203,26 +182,5 @@ mod tests {
         tracker.refresh(false);
         entry.seed_activity(tracker);
         assert!(!entry.activity_drained());
-    }
-
-    /// The transient archive cache is per Task and can be released once delivery no longer
-    /// needs it, so unrelated Tasks never share or retain each other's compressed stdout.
-    #[tokio::test]
-    async fn the_archive_cache_is_per_task_and_clearable() {
-        let registry = ActiveTaskRegistry::default();
-        let first = registry.entry(&TaskId::new("VDEF9MW1430B91M0"));
-        let second = registry.entry(&TaskId::new("B1HVFTVC1MGC2PSK"));
-        let archive = Arc::new(execution::CompressedArchive {
-            raw_length: 1,
-            raw_sha256: "00".repeat(32),
-            compressed: vec![1, 2, 3],
-        });
-
-        first.seed_archive(Arc::clone(&archive));
-        assert_eq!(first.archive().unwrap().compressed, vec![1, 2, 3]);
-        assert!(second.archive().is_none());
-
-        first.clear_archive();
-        assert!(first.archive().is_none());
     }
 }

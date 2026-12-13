@@ -135,12 +135,12 @@ pub fn stage_artifact(
     }
     drop(output);
 
-    // A named staged copy already there is either the same Artifact from a previous attempt
-    // or an unreferenced leftover; replace it atomically with this validated snapshot.
-    if let Err(error) = std::fs::rename(&temp, &staged_path) {
+    // An ID collision must never replace earlier evidence.
+    if let Err(error) = std::fs::hard_link(&temp, &staged_path) {
         let _ = std::fs::remove_file(&temp);
         return Err(io_error(&staged_path, error));
     }
+    std::fs::remove_file(&temp).map_err(|e| io_error(&temp, e))?;
     sync_dir(&artifacts_dir)?;
 
     Ok(StagedArtifact {

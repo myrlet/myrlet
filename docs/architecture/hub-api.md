@@ -224,11 +224,8 @@ A manual trigger returns:
 | `GET /v1/worker/tasks/{taskId}/result` | Read the current Hub Result copy for this Worker's own Task (`myrlet result <task-id> --status` comparison; no write). |
 | `POST /v1/worker/tasks/{taskId}/finish` | Report Worker end of handling for a Task claimed by this Worker. |
 | `POST /v1/worker/tasks/{taskId}/activity` | Upload Harness Activity items, the optional run record, and the optional Summary for a Task claimed by this Worker. |
-| `POST /v1/worker/tasks/{taskId}/archive/chunks` | Append one bounded chunk of the compressed Harness stdout archive. |
-| `POST /v1/worker/tasks/{taskId}/archive/finalize` | Verify the declared uncompressed length and SHA-256 and confirm the one archive. |
-| `PUT /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}` | Register Artifact metadata and begin or resume an upload. |
-| `POST /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}/chunks` | Append one bounded Artifact byte chunk. |
-| `POST /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}/finalize` | Verify Artifact length and SHA-256 and publish it. |
+| `PUT /v1/worker/tasks/{taskId}/archive` | Publish a whole gzip stdout archive. |
+| `PUT /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}` | Publish a whole Artifact. |
 | `DELETE /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}` | Remove a pending or confirmed Artifact. |
 | `PUT /v1/worker/tasks/{taskId}/deliverable/links/{linkId}` | Register the identified Link metadata. |
 | `DELETE /v1/worker/tasks/{taskId}/deliverable/links/{linkId}` | Remove a Link. |
@@ -433,50 +430,9 @@ The Task detail response exposes one Deliverable object as defined by [Deliverab
 
 #### Artifact upload
 
-Register or resume an Artifact with:
+`PUT /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}` takes the complete binary file as `application/octet-stream` with URL-encoded query parameters `name`, optional `mediaType`, `sizeBytes` and lowercase hex `sha256`. An empty file has an empty body and the SHA-256 of zero bytes. The receipt is `{ taskId, artifactId, confirmed: true }`.
 
-~~~json
-PUT /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}
-{
-  "name": "architecture.pdf",
-  "mediaType": "application/pdf",
-  "sizeBytes": 102400,
-  "sha256": "..."
-}
-~~~
-
-- The Worker generates the opaque Artifact ID. The name is a display basename, never a storage path; path separators are rejected. The optional media type is untrusted metadata.
-- The response is `ArtifactUploadReceipt { taskId, artifactId, receivedBytes, confirmed }`. Repeating the same ID and metadata is idempotent and reports the current acknowledged prefix. Reusing an ID with different metadata returns `409 ArtifactConflict`.
-- Only the claiming Worker may register or upload an Artifact. The Hub checks the Task claim and current connection token on every write.
-- An unconfirmed Artifact is not included in Task detail and cannot be downloaded.
-
-Append bytes with:
-
-~~~json
-POST /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}/chunks
-{
-  "offset": 0,
-  "dataBase64": "..."
-}
-~~~
-
-- Chunks are bounded by the fixed decoded chunk limit in [Storage](storage.md#fixed-constants).
-- The Hub owns the acknowledged prefix. Each chunk response returns the updated `ArtifactUploadReceipt` and `receivedBytes`. A repeated or overlapping chunk must match the bytes already stored. A gap returns `409 ArtifactOffsetGap`; conflicting bytes return `409 ArtifactConflict`.
-- A retry may resend from offset zero. The Hub acknowledges the already accepted prefix and accepts only matching bytes.
-
-Finalize with:
-
-~~~json
-POST /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}/finalize
-{}
-~~~
-
-- The Hub verifies the exact declared byte length and SHA-256, then atomically publishes the file. A mismatch returns `409 ArtifactVerificationFailed` and discards the receiving bytes.
-- Repeating finalization for an already confirmed Artifact is idempotent.
-- The confirmed Artifact is stored by Hub and exposed in the Task's Deliverable metadata. Its bytes are downloaded separately through `GET /v1/tasks/{taskId}/deliverable/artifacts/{artifactId}`.
-- Downloads require full Task read authorization and return `application/octet-stream` with `Content-Disposition: attachment`.
-
-`DELETE /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}` removes a pending or confirmed Artifact and its Hub metadata/file. A changed Deliverable emits the invalidation event described below.
+Both Artifact and archive PUTs require the claiming Worker and its current connection. The Hub bounds the incoming stream, stages it privately and verifies content outside the database writer, then fences the publishing transaction against connection replacement. Retry the same whole object after a transfer failure or lost receipt. An ID cannot refer to different content. A failed verification never publishes metadata or a download. Downloads keep the [full Task read boundary](authorization.md#task-read-visibility). Delete by ID with the corresponding Worker DELETE route.
 
 #### Link registration
 
@@ -500,47 +456,18 @@ PUT /v1/worker/tasks/{taskId}/deliverable/links/{linkId}
 - `400 InvalidInput` — invalid Artifact filename/media-type metadata or invalid Link URL/title.
 - `404 NotFound` — missing Task outside the caller's visibility, or an Artifact that is absent or not yet confirmed.
 - `409 ArtifactConflict` — an Artifact ID is reused with different metadata or bytes.
-- `409 ArtifactOffsetGap` — a chunk starts beyond the acknowledged prefix.
 - `409 ArtifactVerificationFailed` — final byte length or SHA-256 does not match the registration.
 - `409 ArtifactLimitExceeded` / `409 LinkLimitExceeded` — the per-Task collection limit is reached.
-- `413 ArtifactTooLarge` — a file, aggregate Task total, or chunk exceeds its fixed size bound.
+- `413 ArtifactTooLarge` — a file or aggregate Task total exceeds its fixed size bound.
 - `409 LinkConflict` — a Link ID is reused with different metadata.
 
 Any change to Summary, Result, Artifact metadata, or Link metadata emits `task.deliverable { taskId }`. This includes Result-originated changes and Result clears; the payload has no source-specific fields. The event is an invalidation hint; clients refresh Task detail. Activity item changes continue to emit `task.activity`. Event payloads never contain Result text, Link URLs, Artifact metadata, or Artifact bytes.
 
 ### Raw Task archive
 
-The exact Harness stdout bytes are preserved separately from the Activity projection. Wire shapes:
+`PUT /v1/worker/tasks/{taskId}/archive` takes one complete gzip stream as `application/octet-stream`. URL-encoded `rawLength` and `rawSha256` describe the uncompressed bytes. The Worker sends no outbound control records in this file. On success the response is `{ taskId, confirmed: true }` and the Hub invalidates `task.archive`. A conflicting verified archive returns `409 ArchiveConflict`. A malformed stream, trailing bytes, or mismatched length or digest returns `409 ArchiveVerificationFailed`. Limits are in [storage](storage.md#fixed-constants).
 
-```json
-// POST /v1/worker/tasks/{taskId}/archive/chunks
-{ "offset": 0, "dataBase64": "H4sI…" }
-```
-
-```json
-// 200 receipt
-{ "taskId": "ABCDEFGHJKMNPQRS", "receivedBytes": 524288, "confirmed": false }
-```
-
-- `offset` is a byte offset in the gzip stream. A chunk at or overlapping the acknowledged prefix must match its stored bytes; it then extends the prefix or is an idempotent duplicate. An offset-zero chunk that conflicts with an unconfirmed prefix replaces it, so a changed or corrupt partial transfer converges. A gap returns `409 ArchiveOffsetGap`; a conflict above offset zero returns `409 ArchiveConflict`. A chunk may not exceed `MAX_ARCHIVE_CHUNK_BYTES`, and the total compressed stream may not exceed `MAX_ARCHIVE_COMPRESSED_BYTES` (see [Storage and configuration](storage.md#fixed-constants)); a larger decoded chunk is `400 InvalidInput` and an over-bound stream is `413 ArchiveTooLarge`.
-- Once confirmed, later chunks are ignored and the archive is immutable.
-
-```json
-// POST /v1/worker/tasks/{taskId}/archive/finalize
-{ "rawLength": 1048576, "rawSha256": "…64 lowercase hex…" }
-```
-
-```json
-// 200 receipt
-{ "taskId": "ABCDEFGHJKMNPQRS", "confirmed": true }
-```
-
-- The Hub rejects a declared `rawLength` above `MAX_ARCHIVE_UNCOMPRESSED_BYTES` with `413 ArchiveTooLarge`, then decompresses its stored stream within the fixed bounds and verifies both the uncompressed length and SHA-256 **before** confirming. A mismatch is `409 ArchiveVerificationFailed` and discards the receiving bytes. A repeated finalization with the same declaration is an idempotent duplicate; a different declaration is `409 ArchiveConflict`.
-- Confirmation emits one `task.archive` invalidation event.
-- `GET /v1/tasks/{taskId}/archive` returns the exact uncompressed bytes (`application/octet-stream`) with the full Task read boundary. An absent or unconfirmed archive is `404 NotFound`. The bytes are never embedded in Task detail, a Task summary, the Snapshot, or a related summary.
-- A confirmed or partial archive is never deleted by Hub retention; the Hub does not physically delete Task-associated data. Only the Worker's local runtime directory follows the archive lifecycle ([Storage — Worker Task-directory retention](storage.md#worker-task-directory-retention)).
-
-The Activity model, field sources, token normalization, and the not-collected list are owned by [Harness integration — Activity capture](harness-integration.md#activity-capture).
+`GET /v1/tasks/{id}/archive` serves the exact uncompressed bytes, including non-JSON output and an unterminated final line. Missing content returns 404. Both download routes set `Content-Length` and a quoted SHA-256 `ETag`.
 
 ## Global Snapshot
 

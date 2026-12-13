@@ -27,7 +27,7 @@ pub use adapter::{
     build_startup_prompt, AdapterError, ExecutorAdapter, HandlingEnded, SpawnSpec, StdinMode,
     SubmitRequest, EXIT_CHANNEL_CAPACITY,
 };
-pub use archive::{chunk_at, compress_events, CompressedArchive};
+pub use archive::{compress_events, CompressedArchive};
 pub use config::{ConfigError, ExecutorConfig, WorkerConfig};
 pub use credentials::{CredentialsError, WorkerCredentials};
 pub use deliverable::{stage_artifact, StagedArtifact, StagingError};

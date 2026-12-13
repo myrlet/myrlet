@@ -1,6 +1,5 @@
 //! Deliverable Artifact upload/download and Link writes over the Hub HTTP surface.
 
-use base64::Engine;
 use reqwest::Client;
 
 use crate::common::*;
@@ -25,54 +24,21 @@ async fn put_artifact(
     artifact_id: &str,
     body: &str,
 ) -> (u16, serde_json::Value) {
-    hub.request_with(
-        "PUT",
-        &format!("/v1/worker/tasks/{task_id}/deliverable/artifacts/{artifact_id}"),
-        Some(credential),
-        None,
-        Some(body),
-        Some(connection),
-    )
-    .await
-}
-
-async fn post_chunk(
-    hub: &Hub,
-    credential: &str,
-    connection: &str,
-    task_id: &str,
-    artifact_id: &str,
-    offset: u64,
-    bytes: &[u8],
-) -> (u16, serde_json::Value) {
-    let body = serde_json::json!({
-        "offset": offset,
-        "dataBase64": base64::engine::general_purpose::STANDARD.encode(bytes),
-    })
-    .to_string();
-    hub.post_worker(
-        &format!("/v1/worker/tasks/{task_id}/deliverable/artifacts/{artifact_id}/chunks"),
-        credential,
-        connection,
-        &body,
-    )
-    .await
-}
-
-async fn finalize(
-    hub: &Hub,
-    credential: &str,
-    connection: &str,
-    task_id: &str,
-    artifact_id: &str,
-) -> (u16, serde_json::Value) {
-    hub.post_worker(
-        &format!("/v1/worker/tasks/{task_id}/deliverable/artifacts/{artifact_id}/finalize"),
-        credential,
-        connection,
-        "{}",
-    )
-    .await
+    let meta: protocol::ArtifactRegistrationRequest = serde_json::from_str(body).unwrap();
+    let response = Client::new()
+        .put(format!(
+            "{}/v1/worker/tasks/{task_id}/deliverable/artifacts/{artifact_id}",
+            hub.base
+        ))
+        .query(&meta)
+        .header("content-type", "application/octet-stream")
+        .header(protocol::CONNECTION_ID_HEADER, connection)
+        .bearer_auth(credential)
+        .body(if meta.size_bytes == 0 { &[][..] } else { BYTES })
+        .send()
+        .await
+        .unwrap();
+    (response.status().as_u16(), response.json().await.unwrap())
 }
 
 async fn download(hub: &Hub, task_id: &str, artifact_id: &str, token: &str) -> (u16, Vec<u8>) {
@@ -110,58 +76,18 @@ async fn artifact_upload_confirms_and_downloads_with_task_read_authorization() {
     )
     .await;
     assert_eq!(registered.0, 200, "{}", registered.1);
-    assert_eq!(registered.1["receivedBytes"], 0);
-    assert_eq!(registered.1["confirmed"], false);
-
-    // An unconfirmed Artifact is neither in Task detail nor downloadable.
-    let (status, body) = download(&hub, &task_id, "art_download", ADMIN).await;
-    assert_eq!(status, 404, "unconfirmed is concealed: {body:?}");
-    let (_, task) = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
-    assert_eq!(
-        task["task"]["deliverable"]["artifacts"],
-        serde_json::json!([])
-    );
-
-    let split = BYTES.len() / 2;
-    let first = post_chunk(
+    assert_eq!(registered.1["confirmed"], true);
+    let mismatch = put_artifact(
         &hub,
         &credential,
         &connection,
         &task_id,
-        "art_download",
-        0,
-        &BYTES[..split],
+        "art_bad",
+        &metadata("report.txt", &vec![0; BYTES.len()]),
     )
     .await;
-    assert_eq!(first.0, 200, "{}", first.1);
-    assert_eq!(first.1["receivedBytes"], split);
-    let repeated = post_chunk(
-        &hub,
-        &credential,
-        &connection,
-        &task_id,
-        "art_download",
-        0,
-        &BYTES[..split],
-    )
-    .await;
-    assert_eq!(repeated.1["receivedBytes"], split);
-    let rest = post_chunk(
-        &hub,
-        &credential,
-        &connection,
-        &task_id,
-        "art_download",
-        split as u64,
-        &BYTES[split..],
-    )
-    .await;
-    assert_eq!(rest.0, 200, "{}", rest.1);
-
-    let confirmed = finalize(&hub, &credential, &connection, &task_id, "art_download").await;
-    assert_eq!(confirmed.0, 200, "{}", confirmed.1);
-    assert_eq!(confirmed.1["confirmed"], true);
-
+    assert_eq!(mismatch.0, 409);
+    assert_eq!(download(&hub, &task_id, "art_bad", ADMIN).await.0, 404);
     // Owner/Admin and the claiming Worker may download the exact bytes.
     for token in [ADMIN, credential.as_str()] {
         let (status, bytes) = download(&hub, &task_id, "art_download", token).await;
@@ -318,7 +244,7 @@ async fn links_register_and_remove_through_the_worker_surface() {
 }
 
 #[tokio::test]
-async fn zero_byte_artifact_finalizes_and_downloads_empty_bytes() {
+async fn zero_byte_artifact_publishes_and_downloads_empty_bytes() {
     let hub = start().await;
     let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
     let task_id = hub
@@ -335,15 +261,7 @@ async fn zero_byte_artifact_finalizes_and_downloads_empty_bytes() {
     )
     .await;
     assert_eq!(registered.0, 200, "{}", registered.1);
-    assert_eq!(registered.1["receivedBytes"], 0);
-    assert_eq!(registered.1["confirmed"], false);
-
-    // The Worker sends no chunk for an empty file; finalization must still verify it.
-    let confirmed = finalize(&hub, &credential, &connection, &task_id, "art_empty").await;
-    assert_eq!(confirmed.0, 200, "{}", confirmed.1);
-    assert_eq!(confirmed.1["confirmed"], true);
-    assert_eq!(confirmed.1["receivedBytes"], 0);
-
+    assert_eq!(registered.1["confirmed"], true);
     let (status, bytes) = download(&hub, &task_id, "art_empty", ADMIN).await;
     assert_eq!(status, 200);
     assert!(

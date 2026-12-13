@@ -521,44 +521,6 @@ async fn a_truncated_staged_copy_is_discarded_as_unrecoverable() {
     support::stop_worker(worker, shutdown).await;
 }
 
-/// A Hub that already holds the verified bytes confirms at registration; a staged copy that
-/// has since vanished must not turn that confirmation into a failure.
-#[tokio::test(flavor = "multi_thread")]
-async fn an_already_confirmed_artifact_reconciles_without_its_staged_copy() {
-    let mut hub = support::start_confirming_artifacts_on_put().await;
-    let (_directory, home) = support::temp_home();
-    let dir = task_dir(&home, "EEEE5555FFFF6666");
-    let missing = dir.join("artifacts").join("art_done");
-    let artifact = PendingArtifact {
-        artifact_id: "art_done".into(),
-        name: "done.bin".into(),
-        media_type: None,
-        size_bytes: 8,
-        sha256: protocol::sha256_hex(b"abcdefgh"),
-        staged_path: missing.clone(),
-        confirmed: false,
-        remove_pending: false,
-    };
-    assert!(!missing.exists());
-    seed_task(&home, "EEEE5555FFFF6666", vec![artifact], Vec::new());
-    let (worker, shutdown) = start_worker(&mut hub, &home, true).await;
-
-    assert!(
-        support::eventually(
-            || stored(&home, "EEEE5555FFFF6666")
-                .deliverable_artifacts
-                .iter()
-                .any(|artifact| artifact.artifact_id == "art_done" && artifact.confirmed),
-            Duration::from_secs(10),
-        )
-        .await,
-        "a Hub-confirmed Artifact is reconciled to confirmed: {:?}",
-        stored(&home, "EEEE5555FFFF6666").deliverable_artifacts
-    );
-
-    support::stop_worker(worker, shutdown).await;
-}
-
 /// A Deliverable write rejected with `409 StaleWrite` must drop the superseded session and
 /// reconnect under the fresh token — the same recovery every other report path performs. The
 /// rejection's error field names the Task, so the connection token must come from the write

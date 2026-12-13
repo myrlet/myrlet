@@ -107,11 +107,8 @@ pub fn build_router(state: HubState) -> Router {
         "/v1/worker/tasks/:task_id/finish" => post(reports::report_finish),
         "/v1/worker/tasks/:task_id/result" => get(reports::read_result).post(reports::report_result),
         "/v1/worker/tasks/:task_id/activity" => post(reports::report_activity),
-        "/v1/worker/tasks/:task_id/archive/chunks" => post(reports::report_archive_chunk),
-        "/v1/worker/tasks/:task_id/archive/finalize" => post(reports::report_archive_finalize),
-        "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id" => put(reports::register_artifact).delete(reports::delete_artifact),
-        "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id/chunks" => post(reports::report_artifact_chunk),
-        "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id/finalize" => post(reports::finalize_artifact),
+        "/v1/worker/tasks/:task_id/archive" => put(super::uploads::archive),
+        "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id" => put(super::uploads::artifact).delete(reports::delete_artifact),
         "/v1/worker/tasks/:task_id/deliverable/links/:link_id" => put(reports::register_link).delete(reports::delete_link),
     }
     .fallback(ui::serve_ui)

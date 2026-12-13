@@ -2,22 +2,15 @@
 //!
 //! The archive is parser-independent: it reads the bytes as-is, including malformed lines,
 //! unknown event types, and a final line without a newline. The gzip header is the default
-//! (zero mtime), so recompressing the same file after a restart yields the same bytes and a
-//! partially acknowledged upload can resume from its offset. Both the raw and compressed
-//! streams are bounded by fixed constants; an oversized stream is refused before any upload,
-//! never truncated.
+//! (zero mtime), so a retry produces the same whole object.
 
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
 
-use base64::Engine;
 use flate2::write::GzEncoder;
 use flate2::Compression;
-use protocol::{
-    hex_lower, ArchiveChunkRequest, MAX_ARCHIVE_CHUNK_BYTES, MAX_ARCHIVE_COMPRESSED_BYTES,
-    MAX_ARCHIVE_UNCOMPRESSED_BYTES,
-};
+use protocol::{hex_lower, MAX_ARCHIVE_COMPRESSED_BYTES, MAX_ARCHIVE_UNCOMPRESSED_BYTES};
 use sha2::{Digest, Sha256};
 
 /// One compressed archive plus the exact uncompressed facts used for final verification.
@@ -63,6 +56,9 @@ pub fn compress_events(path: &Path) -> std::io::Result<CompressedArchive> {
                 }
                 hasher.update(&buffer[..read]);
                 encoder.write_all(&buffer[..read])?;
+                if encoder.get_ref().len() as u64 > MAX_ARCHIVE_COMPRESSED_BYTES {
+                    return Err(too_large("compressed archive exceeds the size limit"));
+                }
             }
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -78,24 +74,6 @@ pub fn compress_events(path: &Path) -> std::io::Result<CompressedArchive> {
         raw_length,
         raw_sha256: hex_lower(hasher.finalize()),
         compressed,
-    })
-}
-
-/// One bounded wire chunk at a compressed byte offset.
-///
-/// `None` when `offset` is at or past the end of the stream. A caller that lost its upload
-/// progress can request offset zero again to learn the Hub-acknowledged prefix from the
-/// receipt.
-pub fn chunk_at(compressed: &[u8], offset: u64) -> Option<ArchiveChunkRequest> {
-    let start = usize::try_from(offset).ok()?;
-    let remaining = compressed.get(start..)?;
-    if remaining.is_empty() {
-        return None;
-    }
-    let end = remaining.len().min(MAX_ARCHIVE_CHUNK_BYTES);
-    Some(ArchiveChunkRequest {
-        offset,
-        data_base64: base64::engine::general_purpose::STANDARD.encode(&remaining[..end]),
     })
 }
 
@@ -132,37 +110,6 @@ mod tests {
         assert_eq!(first.raw_sha256, protocol::sha256_hex(b""));
         assert_eq!(first.compressed, second.compressed, "gzip is deterministic");
         assert!(decompress(&first.compressed).is_empty());
-    }
-
-    #[test]
-    fn chunks_are_bounded_and_cover_the_stream_in_order() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("events.jsonl");
-        let mut raw = vec![0u8; MAX_ARCHIVE_CHUNK_BYTES * 2 + 17];
-        let mut state = 1u32;
-        for byte in &mut raw {
-            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            *byte = (state >> 24) as u8;
-        }
-        std::fs::write(&path, &raw).unwrap();
-        let archive = compress_events(&path).unwrap();
-        let mut joined = Vec::new();
-        let mut offset = 0u64;
-        let mut seen = 0;
-        while let Some(chunk) = chunk_at(&archive.compressed, offset) {
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(chunk.data_base64.as_bytes())
-                .unwrap();
-            assert!(!bytes.is_empty());
-            assert!(bytes.len() <= MAX_ARCHIVE_CHUNK_BYTES);
-            assert_eq!(chunk.offset, offset);
-            offset += bytes.len() as u64;
-            seen += 1;
-            joined.extend_from_slice(&bytes);
-        }
-        assert!(seen >= 2);
-        assert_eq!(joined, archive.compressed);
-        assert!(chunk_at(&archive.compressed, offset).is_none());
     }
 
     #[test]

@@ -31,7 +31,7 @@ MYRLET_HOME/
         └── artifacts/       # pending Artifact staging copies, keyed by artifactId
 ```
 
-Hub Artifact directories and Worker staging directories are created with mode `0700`; confirmed Hub files and staged Worker files use mode `0600`. The Hub stores only confirmed Artifact bytes at `hub/artifacts/<taskId>/<artifactId>`. Receiving bytes use a temporary file in the same Task directory and are atomically renamed to the final Artifact ID only after length and SHA-256 verification; temporary files are never exposed for download.
+Hub Artifact directories and Worker staging directories are created with mode `0700`; confirmed Hub files and staged Worker files use mode `0600`. The Hub stores only confirmed Artifact bytes at `hub/artifacts/<taskId>/<artifactId>`. Incoming bytes use a private temporary file under the Artifact root and are atomically renamed to the final Artifact ID only after length and SHA-256 verification; temporary files are never exposed for download.
 
 - Harness binaries, Harness configs, Provider Credentials, Sessions, and Workspaces live **outside** `MYRLET_HOME` and are owned by the Harness/operator. The Myrlet Worker identity remains in `worker/credentials.json`.
 - Default logs write to `stdout`/`stderr` for external supervisors (`systemd`, `launchd`, Docker).
@@ -62,8 +62,8 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 | `task_deps` | Sibling dependency edges. |
 | `task_progress` | One latest Progress row per Task (Task ID, the normalized step document, Worker observation stamp, latest and first Hub receipt times). There is no whole-Task estimate, per-turn segment or Progress history. |
 | `task_activity` | One row per `(task_id, seq)` holding the [canonical Activity item](hub-api.md#activity-item). The single writer replaces the stored projection on upsert. |
-| `task_archives` | One compressed Harness stdout archive per Task, verified by uncompressed length and SHA-256. `data` is a capacity buffer written through SQLite incremental BLOB I/O, and the acknowledged contiguous prefix is stored separately. A row exists while chunks are received and after verification; the Hub never deletes it through Task retention. |
-| `task_artifacts` | Artifact metadata and upload checkpoint (`artifact_id`, display `name`, optional `media_type`, declared size, SHA-256, acknowledged prefix, registration time, nullable confirmation time). Unconfirmed rows are not exposed in Task detail; confirmed bytes live under `hub/artifacts/{taskId}/{artifactId}`. |
+| `task_archives` | One verified gzip BLOB per Task with raw length, SHA-256 and confirmation time. |
+| `task_artifacts` | Publication intent with display metadata, length and SHA-256. A nullable confirmation time controls visibility. Startup verifies only interrupted publications. Confirmed entries survive lost or corrupt files. Downloads verify bytes on access and return 404 if unavailable. |
 | `task_links` | Link metadata (`task_id`, `link_id`, optional `title`, absolute HTTP(S) `url`). |
 | `admin_credentials` | Independently revocable remote Admin CLI credentials (`credential_id`, SHA-256 `token_hash`, `created_at_ms`). Revocation deletes the credential row; no plaintext token is stored. Owned by [Admin credential lifecycle](authorization.md#admin-credential-lifecycle). |
 | `admin_device_requests` | Short-lived one-time Device Authorization requests: `request_id`, SHA-256 `device_code_hash`, non-secret display `user_code`, status (`pending`, `approved`, `denied`, or `consumed`), and expiry. Approval moves a `pending` request to `approved`; successful redemption creates the Admin CLI credential and marks the request `consumed` in one writer transaction. The user code is never a credential. |
@@ -89,10 +89,10 @@ The single writer periodically sweeps retained rows to bound their growth withou
 - `admin_device_requests` rows, including denied and consumed requests, are retained through their original expiry plus the Device Authorization terminal retention period ([Fixed constants](#fixed-constants)), then swept. Expiry is derived from `expires_at_ms`; no additional expiry state or tombstone table is needed. Retained terminal rows cannot be approved or redeemed again. Admin CLI credentials remain until explicitly revoked; the shared Web login credential verifier remains in `hub_settings` and browser sessions remain in `web_admin_sessions` until the credential is rotated or cleared, or that browser logs out.
 - `idempotency_keys` rows older than the idempotency retention period are deleted; no caller replays a key that old, so the same key re-applies as a fresh command rather than conflicting.
 - Terminal Tasks whose `terminal_at_ms` is at least [the archive delay](#fixed-constants) old are marked with `archived_at_ms`. The stamp is written once and never moved by later sweeps, so archival is idempotent.
-- Abandoned unconfirmed Artifact uploads are deleted after the fixed Artifact upload retention. Deleting an unconfirmed upload never deletes or rewrites the Task, its Activity, or its Deliverable. Confirmed Artifact rows and files do not expire.
+- Abandoned intents without published content are removed after the fixed Artifact upload retention. Deleting an unconfirmed upload never deletes or rewrites the Task, its Activity, or its Deliverable. Confirmed Artifact rows and files do not expire.
 - `worker_metric_samples` rows are deleted once their Hub `accepted_at_ms` is older than the fixed 30-day raw-history retention. Every sample inside that window is retained at full resolution: there is no downsampling, rollup, or coalescing, and the latest projection remains available until its row is swept.
 
-The Task archive lifecycle never deletes a Task row or any Task-associated data: Task definition and history, dependencies, Progress, Activity and tool-call records, Result, the confirmed or partial Raw Harness Archive, and Deliverables / Artifacts are all retained. The global housekeeping above is independent of that lifecycle.
+The Task archive lifecycle never deletes a Task row or any Task-associated data: Task definition and history, dependencies, Progress, Activity and tool-call records, Result, the confirmed Raw Harness Archive, and Deliverables / Artifacts are all retained. The global housekeeping above is independent of that lifecycle.
 
 Retention deletes only rows that can no longer be observed or replayed; it never rewrites Task, Worker, or capability facts.
 
@@ -140,7 +140,6 @@ executors:
   - kind: claude
     path: /usr/local/bin/claude
     models: [claude-sonnet-5-5, claude-opus-5-5]
-    # Optional: read-only observation of this Task's native Session.
   - kind: codex
     models: [gpt-5-codex]
   - kind: process
@@ -211,7 +210,7 @@ These bounds are fixed and are not configurable.
 | Bundle request body | 1 MiB | Maximum Bundle import request body. |
 | Request timeout | 30 s | Maximum command request duration (health, SSE, WSS excluded). For archive and Artifact downloads it bounds response preparation (Store load, verification, decompression, file read), not the streamed body; a timed-out preparation keeps its download permit until the running blocking work exits. |
 | Concurrent requests | 128 | Maximum concurrent commands (over-limit returns `413` / `408` / `503`). |
-| Concurrent downloads | 4 | Maximum concurrent raw archive and Artifact downloads, which may each buffer the fixed 128 MiB bound; over-limit returns `503`. |
+| Concurrent transfers | 4 | Shared between binary uploads and raw archive and Artifact downloads, which may each buffer the fixed 128 MiB bound; over-limit returns `503`. |
 | Pairing-code retention | 24 h | Redeemed or expired `enrollment_codes` rows are swept after this age. |
 | Device Authorization lifetime | 10 min | From request creation to expiry; approval does not extend it. |
 | Device Authorization polling interval | 5 s | Minimum interval the CLI waits between poll requests. |
@@ -223,8 +222,7 @@ These bounds are fixed and are not configurable.
 | Control reply timeout | 15 s | How long the Hub waits for the claiming Worker's `task.control_result` before answering `uncertain`. |
 | Worker Task-directory retention | 72 h after `archived_at_ms` | A settled per-Task directory is pruned this long after the Hub's archive stamp, and only after required archive confirmation, no pending Deliverable writes, and no staged Artifact files. |
 | Task archive delay | 24 h after `terminal_at_ms` | A terminal (`finished` or `cancelled`) Task is marked Archived by the Hub this long after its first terminal observation. |
-| Task archive chunk | 512 KiB compressed | Maximum decoded compressed bytes in one archive chunk request; the fixed request-body bound still applies. |
-| Task archive compressed size | 32 MiB | Maximum total compressed Harness stdout archive; a chunk that would exceed it returns `413 ArchiveTooLarge`. |
+| Task archive compressed size | 32 MiB | Maximum total compressed Harness stdout archive; a stream that would exceed it returns `413 ArchiveTooLarge`. |
 | Task archive uncompressed size | 128 MiB | Maximum decompressed Harness stdout archive, enforced by the Hub independently of the Worker-declared `rawLength`; a larger declaration returns `413 ArchiveTooLarge`. |
 | Snapshot page | 500 Tasks | Maximum Task summaries in one Snapshot. |
 | Progress size | 64 KiB file / 16 KiB compact report | Worker bounds the raw `progress.json` and the compact UTF-8 encoding of its known fields (the ordered step array). The HTTP request body has its own bound above. |
@@ -234,11 +232,10 @@ These bounds are fixed and are not configurable.
 | Links per Task | 32 | Maximum Links in one Deliverable. |
 | Artifact file size | 128 MiB | Maximum size of one Artifact. |
 | Artifact bytes per Task | 512 MiB | Maximum aggregate size of confirmed and receiving Artifacts. |
-| Artifact upload chunk | 512 KiB | Maximum decoded bytes in one Artifact chunk; the fixed request-body bound still applies. |
 | Artifact filename | 255 UTF-8 bytes | Maximum stored display filename; never used as a filesystem path. |
 | Link title | 256 characters | Maximum optional display title. |
 | Link URL | 2048 UTF-8 bytes | Maximum absolute HTTP(S) URL. |
-| Artifact upload retention | 24 h | Abandoned unconfirmed uploads are swept after this age; confirmed Artifacts never expire. |
+| Artifact upload retention | 24 h | Abandoned intents without content are swept after this age; confirmed Artifacts never expire. |
 | Metric sample cadence | 10 s | Fixed Worker sampling interval; `intervalMs` records the actual elapsed measurement window. |
 | Metric freshness budget | 30 s | A latest sample accepted within this window is `fresh`, otherwise `stale`; no sample is `neverReported`. |
 | Metric raw retention | 30 d | Every accepted `worker_metric_samples` row is kept at full resolution for 30 days after `accepted_at_ms`, then swept. |

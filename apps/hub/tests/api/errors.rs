@@ -309,30 +309,11 @@ async fn method_not_allowed_advertises_the_exact_allow_per_registered_route() {
             format!("/v1/worker/tasks/{task_id}/activity"),
             "POST",
         ),
-        (
-            "GET",
-            format!("/v1/worker/tasks/{task_id}/archive/chunks"),
-            "POST",
-        ),
-        (
-            "GET",
-            format!("/v1/worker/tasks/{task_id}/archive/finalize"),
-            "POST",
-        ),
+        ("GET", format!("/v1/worker/tasks/{task_id}/archive"), "PUT"),
         (
             "GET",
             format!("/v1/worker/tasks/{task_id}/deliverable/artifacts/art_1"),
             "PUT, DELETE",
-        ),
-        (
-            "GET",
-            format!("/v1/worker/tasks/{task_id}/deliverable/artifacts/art_1/chunks"),
-            "POST",
-        ),
-        (
-            "GET",
-            format!("/v1/worker/tasks/{task_id}/deliverable/artifacts/art_1/finalize"),
-            "POST",
         ),
         (
             "GET",

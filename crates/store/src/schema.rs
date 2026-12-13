@@ -145,19 +145,13 @@ CREATE TABLE IF NOT EXISTS task_activity (
     PRIMARY KEY (task_id, seq)
 );
 
--- One losslessly compressed archive per Task. Rows exist only while bytes are being
--- received or after final verification. The Hub never deletes Task-associated archive
--- data through Task retention; the archive lives as long as its Task row.
-CREATE TABLE IF NOT EXISTS task_archives (
-    task_id         TEXT PRIMARY KEY NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-    compression     TEXT NOT NULL,
-    data            BLOB NOT NULL,
-    received_bytes  INTEGER NOT NULL DEFAULT 0,
-    raw_length      INTEGER,
-    raw_sha256      TEXT,
-    created_at_ms   INTEGER NOT NULL,
-    updated_at_ms   INTEGER NOT NULL,
-    confirmed_at_ms INTEGER
+-- Only verified whole archives enter SQLite.
+CREATE TABLE task_archives (
+    task_id TEXT PRIMARY KEY NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    data BLOB NOT NULL,
+    raw_length INTEGER NOT NULL,
+    raw_sha256 TEXT NOT NULL,
+    confirmed_at_ms INTEGER NOT NULL
 );
 
 -- One row per Artifact of a Task's one Deliverable. Bytes live under
@@ -169,7 +163,6 @@ CREATE TABLE IF NOT EXISTS task_artifacts (
     media_type      TEXT,
     size_bytes      INTEGER NOT NULL,
     sha256          TEXT NOT NULL,
-    received_bytes  INTEGER NOT NULL DEFAULT 0,
     created_at_ms   INTEGER NOT NULL,
     confirmed_at_ms INTEGER,
     PRIMARY KEY (task_id, artifact_id)

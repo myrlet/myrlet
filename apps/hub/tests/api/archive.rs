@@ -3,7 +3,6 @@
 
 use std::io::Write;
 
-use base64::Engine;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 
@@ -15,47 +14,47 @@ fn gzip(bytes: &[u8]) -> Vec<u8> {
     encoder.finish().unwrap()
 }
 
-async fn upload_chunk(
+async fn upload(
     hub: &Hub,
     credential: &str,
     connection: &str,
-    task_id: &str,
-    offset: u64,
-    chunk: &[u8],
+    id: &str,
+    raw: &[u8],
 ) -> (u16, Value) {
-    let body = json!({
-        "offset": offset,
-        "dataBase64": base64::engine::general_purpose::STANDARD.encode(chunk),
-    })
-    .to_string();
-    hub.post_worker(
-        &format!("/v1/worker/tasks/{task_id}/archive/chunks"),
+    send(
+        hub,
         credential,
         connection,
-        &body,
+        id,
+        gzip(raw),
+        raw.len() as u64,
+        protocol::sha256_hex(raw),
     )
     .await
 }
-
-async fn finalize(
+async fn send(
     hub: &Hub,
     credential: &str,
     connection: &str,
-    task_id: &str,
-    raw: &[u8],
+    id: &str,
+    bytes: Vec<u8>,
+    raw_length: u64,
+    raw_sha256: String,
 ) -> (u16, Value) {
-    let body = json!({
-        "rawLength": raw.len(),
-        "rawSha256": protocol::sha256_hex(raw),
-    })
-    .to_string();
-    hub.post_worker(
-        &format!("/v1/worker/tasks/{task_id}/archive/finalize"),
-        credential,
-        connection,
-        &body,
-    )
-    .await
+    let res = reqwest::Client::new()
+        .put(format!("{}/v1/worker/tasks/{id}/archive", hub.base))
+        .query(&protocol::ArchiveMetadata {
+            raw_length,
+            raw_sha256,
+        })
+        .bearer_auth(credential)
+        .header(protocol::CONNECTION_ID_HEADER, connection)
+        .header("content-type", "application/octet-stream")
+        .body(bytes)
+        .send()
+        .await
+        .unwrap();
+    (res.status().as_u16(), res.json().await.unwrap())
 }
 
 async fn get_bytes(hub: &Hub, path: &str, token: &str) -> (u16, Vec<u8>) {
@@ -84,48 +83,27 @@ async fn an_authorized_download_reproduces_the_exact_stdout_bytes() {
         .await;
     let path = format!("/v1/tasks/{task_id}/archive");
 
-    // An interrupted transfer: upload the first chunk twice, then resume at its offset.
-    let compressed = gzip(RAW);
-    let split = compressed.len() / 2;
-    let first = upload_chunk(
-        &hub,
-        &credential,
-        &connection,
-        &task_id,
-        0,
-        &compressed[..split],
-    )
-    .await;
-    assert_eq!(first.0, 200, "{}", first.1);
-    assert_eq!(first.1["receivedBytes"], split);
-    let repeated = upload_chunk(
-        &hub,
-        &credential,
-        &connection,
-        &task_id,
-        0,
-        &compressed[..split],
-    )
-    .await;
-    assert_eq!(repeated.0, 200, "{}", repeated.1);
-    assert_eq!(repeated.1["receivedBytes"], split);
-    let resumed = upload_chunk(
-        &hub,
-        &credential,
-        &connection,
-        &task_id,
-        split as u64,
-        &compressed[split..],
-    )
-    .await;
-    assert_eq!(resumed.0, 200, "{}", resumed.1);
-    assert_eq!(resumed.1["receivedBytes"], compressed.len());
-
-    let confirmed = finalize(&hub, &credential, &connection, &task_id, RAW).await;
+    let mut short = gzip(RAW);
+    short.truncate(short.len() / 2);
+    assert_eq!(
+        send(
+            &hub,
+            &credential,
+            &connection,
+            &task_id,
+            short,
+            RAW.len() as u64,
+            protocol::sha256_hex(RAW)
+        )
+        .await
+        .0,
+        409
+    );
+    let confirmed = upload(&hub, &credential, &connection, &task_id, RAW).await;
     assert_eq!(confirmed.0, 200, "{}", confirmed.1);
     assert_eq!(confirmed.1["confirmed"], true);
-    // A repeated finalization is an idempotent duplicate and advertises no expiry.
-    let again = finalize(&hub, &credential, &connection, &task_id, RAW).await;
+    // A repeated upload is an idempotent duplicate and advertises no expiry.
+    let again = upload(&hub, &credential, &connection, &task_id, RAW).await;
     assert_eq!(again.0, 200, "{}", again.1);
     assert_eq!(again.1["confirmed"], true);
     assert!(again.1.get("expiresAtMs").is_none());
@@ -153,23 +131,16 @@ async fn a_checksum_mismatch_is_rejected_and_never_becomes_downloadable() {
     let task_id = hub
         .claim_one(&mut socket, &credential, &connection, "bad-archive")
         .await;
-    let compressed = gzip(b"hello");
-    let uploaded = upload_chunk(&hub, &credential, &connection, &task_id, 0, &compressed).await;
-    assert_eq!(uploaded.0, 200, "{}", uploaded.1);
-
-    let body = json!({
-        "rawLength": 5,
-        "rawSha256": "0".repeat(64),
-    })
-    .to_string();
-    let wrong = hub
-        .post_worker(
-            &format!("/v1/worker/tasks/{task_id}/archive/finalize"),
-            &credential,
-            &connection,
-            &body,
-        )
-        .await;
+    let wrong = send(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        gzip(b"hello"),
+        5,
+        "0".repeat(64),
+    )
+    .await;
     assert_eq!(wrong.0, 409, "{}", wrong.1);
     assert_eq!(wrong.1["error"], "ArchiveVerificationFailed");
     let (status, _) = get_bytes(&hub, &format!("/v1/tasks/{task_id}/archive"), ADMIN).await;
@@ -183,10 +154,7 @@ async fn empty_stdout_round_trips_as_zero_bytes() {
     let task_id = hub
         .claim_one(&mut socket, &credential, &connection, "empty-archive")
         .await;
-    let compressed = gzip(b"");
-    let uploaded = upload_chunk(&hub, &credential, &connection, &task_id, 0, &compressed).await;
-    assert_eq!(uploaded.0, 200, "{}", uploaded.1);
-    let confirmed = finalize(&hub, &credential, &connection, &task_id, b"").await;
+    let confirmed = upload(&hub, &credential, &connection, &task_id, b"").await;
     assert_eq!(confirmed.0, 200, "{}", confirmed.1);
     assert_eq!(confirmed.1["confirmed"], true);
 
@@ -202,9 +170,7 @@ async fn retention_sweeps_never_delete_the_archive_or_the_task() {
     let task_id = hub
         .claim_one(&mut socket, &credential, &connection, "retained-archive")
         .await;
-    let compressed = gzip(b"x");
-    upload_chunk(&hub, &credential, &connection, &task_id, 0, &compressed).await;
-    let confirmed = finalize(&hub, &credential, &connection, &task_id, b"x").await;
+    let confirmed = upload(&hub, &credential, &connection, &task_id, b"x").await;
     assert_eq!(confirmed.0, 200, "{}", confirmed.1);
 
     // Sweep far past any former expiry: Hub retention must not delete Task archive data.
@@ -228,73 +194,25 @@ async fn retention_sweeps_never_delete_the_archive_or_the_task() {
 }
 
 #[tokio::test]
-async fn a_conflicting_offset_zero_prefix_is_replaced_and_converges() {
-    let hub = start().await;
-    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
-    let task_id = hub
-        .claim_one(&mut socket, &credential, &connection, "conflicting-archive")
-        .await;
-
-    let first = b"the first attempt";
-    let second = b"a completely different second attempt";
-    let first_upload =
-        upload_chunk(&hub, &credential, &connection, &task_id, 0, &gzip(first)).await;
-    assert_eq!(first_upload.0, 200, "{}", first_upload.1);
-
-    // Offset zero is authoritative for an unconfirmed prefix, so a changed or corrupt partial
-    // stream is replaced instead of conflicting forever.
-    let replaced = upload_chunk(&hub, &credential, &connection, &task_id, 0, &gzip(second)).await;
-    assert_eq!(replaced.0, 200, "{}", replaced.1);
-    assert_eq!(replaced.1["receivedBytes"], gzip(second).len());
-
-    let confirmed = finalize(&hub, &credential, &connection, &task_id, second).await;
-    assert_eq!(confirmed.0, 200, "{}", confirmed.1);
-    assert_eq!(confirmed.1["confirmed"], true);
-
-    let (status, bytes) = get_bytes(&hub, &format!("/v1/tasks/{task_id}/archive"), ADMIN).await;
-    assert_eq!(status, 200);
-    assert_eq!(bytes, second);
-}
-
-#[tokio::test]
 async fn an_oversized_declared_archive_is_rejected_without_confirmation() {
     let hub = start().await;
     let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
     let task_id = hub
         .claim_one(&mut socket, &credential, &connection, "oversized-archive")
         .await;
-    let uploaded = upload_chunk(&hub, &credential, &connection, &task_id, 0, &gzip(b"small")).await;
-    assert_eq!(uploaded.0, 200, "{}", uploaded.1);
-
-    let body = json!({
-        "rawLength": protocol::MAX_ARCHIVE_UNCOMPRESSED_BYTES + 1,
-        "rawSha256": protocol::sha256_hex(b"small"),
-    })
-    .to_string();
-    let rejected = hub
-        .post_worker(
-            &format!("/v1/worker/tasks/{task_id}/archive/finalize"),
-            &credential,
-            &connection,
-            &body,
-        )
-        .await;
+    let rejected = send(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        gzip(b"small"),
+        protocol::MAX_ARCHIVE_UNCOMPRESSED_BYTES + 1,
+        protocol::sha256_hex(b"small"),
+    )
+    .await;
     assert_eq!(rejected.0, 413, "{}", rejected.1);
     assert_eq!(rejected.1["error"], "ArchiveTooLarge");
 
     let (status, _) = get_bytes(&hub, &format!("/v1/tasks/{task_id}/archive"), ADMIN).await;
     assert_eq!(status, 404, "an oversized archive is never confirmed");
-}
-
-#[tokio::test]
-async fn an_oversized_chunk_is_rejected_before_storage() {
-    let hub = start().await;
-    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
-    let task_id = hub
-        .claim_one(&mut socket, &credential, &connection, "oversized-chunk")
-        .await;
-    let bytes = vec![b'z'; protocol::MAX_ARCHIVE_CHUNK_BYTES + 1];
-    let rejected = upload_chunk(&hub, &credential, &connection, &task_id, 0, &bytes).await;
-    assert_eq!(rejected.0, 400, "{}", rejected.1);
-    assert_eq!(rejected.1["error"], "InvalidInput");
 }

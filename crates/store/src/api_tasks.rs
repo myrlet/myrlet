@@ -5,10 +5,9 @@ use std::collections::HashSet;
 #[cfg(any(test, feature = "test-support"))]
 use protocol::EligibilityDiagnostics;
 use protocol::{
-    ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, ArchiveChunkReceipt,
-    ArchiveChunkRequest, ArchiveFinalizeReceipt, ArchiveFinalizeRequest, ArtifactChunkRequest,
-    ArtifactRegistrationRequest, ArtifactUploadReceipt, CancelTaskRequest, CapabilityListResponse,
-    ClaimTaskRequest, ClaimTaskResponse, GlobalSnapshot, HubEventEnvelope, LinkRegistrationReceipt,
+    ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, ArchiveReceipt,
+    ArtifactUploadReceipt, CancelTaskRequest, CapabilityListResponse, ClaimTaskRequest,
+    ClaimTaskResponse, GlobalSnapshot, HubEventEnvelope, LinkRegistrationReceipt,
     LinkRegistrationRequest, PendingTaskUpdate, StatsResponse, TaskBundleImportRequest, TaskCursor,
     TaskDefinition, TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse,
     TaskRecord, TaskTreeDirection, TaskTreeResponse, TriggerTaskRequest, WorkerId,
@@ -137,58 +136,14 @@ store_facade! {
     }
 
     // Raw Harness stdout archive reporting and reads.
-    record_archive_chunk(
-        worker_id: WorkerId,
-        task_id: TaskId,
-        request: ArchiveChunkRequest,
-        now_ms: i64,
-    ) -> ArchiveChunkReceipt {
-        archive::record_archive_chunk(conn, &worker_id, &task_id, &request, now_ms)
+    require_upload(worker_id:WorkerId,task_id:TaskId) -> () {
+        crate::access::require_upload(conn,&worker_id,&task_id)
     }
-    finalize_archive(
-        worker_id: WorkerId,
-        task_id: TaskId,
-        request: ArchiveFinalizeRequest,
-        now_ms: i64,
-    ) -> (ArchiveFinalizeReceipt, Option<HubEventEnvelope>) {
-        archive::finalize_archive(conn, &worker_id, &task_id, &request, now_ms)
+    publish_archive(worker_id:WorkerId,task_id:TaskId,upload:archive::VerifiedArchive,now_ms:i64) -> (ArchiveReceipt,Option<HubEventEnvelope>) {
+        archive::publish(conn,&worker_id,&task_id,upload,now_ms)
     }
-
-    // Deliverable Artifacts and Links.
-    register_artifact(
-        root: std::path::PathBuf,
-        worker_id: WorkerId,
-        task_id: TaskId,
-        artifact_id: String,
-        request: ArtifactRegistrationRequest,
-        now_ms: i64,
-    ) -> (ArtifactUploadReceipt, Vec<HubEventEnvelope>) {
-        deliverable::register_artifact(
-            conn, &root, &worker_id, &task_id, &artifact_id, &request, now_ms,
-        )
-        .map(|(receipt, event)| (receipt, event.into_iter().collect()))
-    }
-    record_artifact_chunk(
-        root: std::path::PathBuf,
-        worker_id: WorkerId,
-        task_id: TaskId,
-        artifact_id: String,
-        request: ArtifactChunkRequest,
-        now_ms: i64,
-    ) -> ArtifactUploadReceipt {
-        deliverable::record_artifact_chunk(
-            conn, &root, &worker_id, &task_id, &artifact_id, &request, now_ms,
-        )
-    }
-    finalize_artifact(
-        root: std::path::PathBuf,
-        worker_id: WorkerId,
-        task_id: TaskId,
-        artifact_id: String,
-        now_ms: i64,
-    ) -> (ArtifactUploadReceipt, Vec<HubEventEnvelope>) {
-        deliverable::finalize_artifact(conn, &root, &worker_id, &task_id, &artifact_id, now_ms)
-            .map(|(receipt, event)| (receipt, event.into_iter().collect()))
+    publish_artifact(root:std::path::PathBuf,worker_id:WorkerId,task_id:TaskId,artifact_id:String,upload:deliverable::VerifiedArtifact,now_ms:i64) -> (ArtifactUploadReceipt,Option<HubEventEnvelope>) {
+        deliverable::publish(conn,&root,&worker_id,&task_id,&artifact_id,upload,now_ms)
     }
     delete_artifact(
         root: std::path::PathBuf,
@@ -332,10 +287,7 @@ impl HubStore {
             .await
     }
 
-    /// Reconcile interrupted Artifact uploads and finalization against SQLite and files.
-    ///
-    /// Called once before the Hub serves, so a confirmed row never exposes a missing or
-    /// unverified file and an interrupted upload resumes from its acknowledged prefix.
+    /// Recover interrupted publications before serving.
     pub async fn reconcile_artifacts(
         &self,
         artifacts_root: std::path::PathBuf,

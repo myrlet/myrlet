@@ -100,3 +100,16 @@ pub(crate) fn authenticated_coordinator<'a>(
     require_coordinator(conn, Some(&credential.worker_id))?;
     Ok(Some(&credential.worker_id))
 }
+
+/// Cheap claimant check for streaming ingress, repeated at publication.
+pub(crate) fn require_upload(
+    conn: &Connection,
+    worker: &WorkerId,
+    id: &protocol::TaskId,
+) -> Result<(), StoreError> {
+    require_active_worker(conn, worker)?;
+    if !crate::scoped::worker_claimed(conn, worker, id)? {
+        return Err(StoreError::Unauthorized);
+    }
+    Ok(())
+}

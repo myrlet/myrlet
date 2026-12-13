@@ -4,10 +4,9 @@
 use std::io::Write;
 use std::sync::Arc;
 
-use base64::Engine;
 use flate2::write::GzEncoder;
 use flate2::Compression;
-use protocol::{sha256_hex, ArchiveChunkRequest, ArchiveFinalizeRequest, MAX_ARCHIVE_CHUNK_BYTES};
+use protocol::{sha256_hex, ArchiveMetadata};
 use store::HubStore;
 
 #[path = "common/mod.rs"]
@@ -41,28 +40,16 @@ async fn a_large_archive_reads_outside_the_writer_permit() {
     // observable, instead of merely asserting that both calls eventually succeed.
     let raw = vec![0u8; 32 * 1024 * 1024];
     let compressed = gzip(&raw);
-    let mut offset = 0u64;
-    for chunk in compressed.chunks(MAX_ARCHIVE_CHUNK_BYTES) {
-        let request = ArchiveChunkRequest {
-            offset,
-            data_base64: base64::engine::general_purpose::STANDARD.encode(chunk),
-        };
-        store
-            .record_archive_chunk(worker.clone(), task_id.clone(), request, T0 + 1)
-            .await
-            .unwrap();
-        offset += chunk.len() as u64;
-    }
+    let verified = store::archive::VerifiedArchive::verify(
+        compressed,
+        ArchiveMetadata {
+            raw_length: raw.len() as u64,
+            raw_sha256: sha256_hex(&raw),
+        },
+    )
+    .unwrap();
     store
-        .finalize_archive(
-            worker.clone(),
-            task_id.clone(),
-            ArchiveFinalizeRequest {
-                raw_length: raw.len() as u64,
-                raw_sha256: sha256_hex(&raw),
-            },
-            T0 + 2,
-        )
+        .publish_archive(worker.clone(), task_id.clone(), verified, T0 + 2)
         .await
         .unwrap();
 

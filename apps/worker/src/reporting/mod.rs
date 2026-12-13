@@ -8,8 +8,7 @@ use error::claim_conflict;
 pub use error::ReportError;
 
 use protocol::{
-    ActivityUploadReceipt, ActivityUploadRequest, ArchiveChunkReceipt, ArchiveChunkRequest,
-    ArchiveFinalizeReceipt, ArchiveFinalizeRequest, ArtifactChunkRequest,
+    ActivityUploadReceipt, ActivityUploadRequest, ArchiveMetadata, ArchiveReceipt,
     ArtifactRegistrationRequest, ArtifactUploadReceipt, LinkRegistrationReceipt,
     LinkRegistrationRequest,
 };
@@ -137,37 +136,6 @@ impl HubReporter {
             .map_err(|error| ReportError::Decode(format!("invalid metrics receipt: {error}")))
     }
 
-    /// Append one bounded chunk of the compressed stdout archive
-    /// (`POST .../archive/chunks`). A repeated chunk at an acknowledged offset is safe.
-    pub async fn post_archive_chunk(
-        &self,
-        connection_id: &str,
-        task_id: &TaskId,
-        request: &ArchiveChunkRequest,
-    ) -> Result<ArchiveChunkReceipt, ReportError> {
-        let body = self
-            .post(connection_id, task_id, "archive/chunks", request)
-            .await?;
-        serde_json::from_slice(&body)
-            .map_err(|error| ReportError::Decode(format!("invalid archive chunk receipt: {error}")))
-    }
-
-    /// Declare the uncompressed length and SHA-256 so the Hub verifies and confirms the one
-    /// archive (`POST .../archive/finalize`).
-    pub async fn finalize_archive(
-        &self,
-        connection_id: &str,
-        task_id: &TaskId,
-        request: &ArchiveFinalizeRequest,
-    ) -> Result<ArchiveFinalizeReceipt, ReportError> {
-        let body = self
-            .post(connection_id, task_id, "archive/finalize", request)
-            .await?;
-        serde_json::from_slice(&body).map_err(|error| {
-            ReportError::Decode(format!("invalid archive finalize receipt: {error}"))
-        })
-    }
-
     /// Serialized by the Task reconciliation lock.
     pub async fn post_finish(
         &self,
@@ -287,6 +255,14 @@ impl HubReporter {
         if let Some(body) = body {
             builder = builder.json(body);
         }
+        self.send(task_id, builder).await
+    }
+
+    async fn send(
+        &self,
+        task_id: &TaskId,
+        builder: reqwest::RequestBuilder,
+    ) -> Result<Vec<u8>, ReportError> {
         let response = builder
             .send()
             .await
@@ -302,66 +278,62 @@ impl HubReporter {
         Ok(bytes.to_vec())
     }
 
-    /// Register or resume one Artifact; the receipt reports the acknowledged prefix.
-    pub async fn put_artifact(
+    async fn put_bytes<T: serde::de::DeserializeOwned>(
         &self,
-        connection_id: &str,
-        task_id: &TaskId,
-        artifact_id: &str,
-        request: &ArtifactRegistrationRequest,
-    ) -> Result<ArtifactUploadReceipt, ReportError> {
-        let body = self
-            .request(
-                reqwest::Method::PUT,
-                connection_id,
-                task_id,
-                &artifact_endpoint(artifact_id),
-                Some(request),
-            )
-            .await?;
-        serde_json::from_slice(&body)
-            .map_err(|error| ReportError::Decode(format!("invalid Artifact receipt: {error}")))
+        connection: &str,
+        id: &TaskId,
+        resource: &str,
+        meta: &impl Serialize,
+        body: reqwest::Body,
+    ) -> Result<T, ReportError> {
+        let request = self
+            .http
+            .put(self.task_url(id, resource)?)
+            .query(meta)
+            .bearer_auth(&self.bearer)
+            .header(CONNECTION_ID_HEADER, connection)
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .body(body);
+        let response = self.send(id, request).await?;
+        serde_json::from_slice(&response).map_err(|e| ReportError::Decode(e.to_string()))
     }
 
-    /// Append one Artifact byte chunk.
-    pub async fn post_artifact_chunk(
+    pub(crate) async fn put_archive(
         &self,
-        connection_id: &str,
-        task_id: &TaskId,
-        artifact_id: &str,
-        request: &ArtifactChunkRequest,
-    ) -> Result<ArtifactUploadReceipt, ReportError> {
-        let body = self
-            .request(
-                reqwest::Method::POST,
-                connection_id,
-                task_id,
-                &format!("{}/chunks", artifact_endpoint(artifact_id)),
-                Some(request),
-            )
-            .await?;
-        serde_json::from_slice(&body)
-            .map_err(|error| ReportError::Decode(format!("invalid Artifact receipt: {error}")))
+        connection: &str,
+        id: &TaskId,
+        archive: execution::CompressedArchive,
+    ) -> Result<ArchiveReceipt, ReportError> {
+        let meta = ArchiveMetadata {
+            raw_length: archive.raw_length,
+            raw_sha256: archive.raw_sha256,
+        };
+        self.put_bytes(connection, id, "archive", &meta, archive.compressed.into())
+            .await
     }
 
-    /// Verify and publish one Artifact.
-    pub async fn finalize_artifact(
+    pub(crate) async fn put_artifact(
         &self,
-        connection_id: &str,
-        task_id: &TaskId,
-        artifact_id: &str,
+        connection: &str,
+        id: &TaskId,
+        artifact: &execution::PendingArtifact,
     ) -> Result<ArtifactUploadReceipt, ReportError> {
-        let body = self
-            .request(
-                reqwest::Method::POST,
-                connection_id,
-                task_id,
-                &format!("{}/finalize", artifact_endpoint(artifact_id)),
-                Some(&serde_json::json!({})),
-            )
-            .await?;
-        serde_json::from_slice(&body)
-            .map_err(|error| ReportError::Decode(format!("invalid Artifact receipt: {error}")))
+        let file = protocol::open_private_read(&artifact.staged_path)
+            .map_err(|e| ReportError::Local(e.to_string()))?;
+        let meta = ArtifactRegistrationRequest {
+            name: artifact.name.clone(),
+            media_type: artifact.media_type.clone(),
+            size_bytes: artifact.size_bytes,
+            sha256: artifact.sha256.clone(),
+        };
+        self.put_bytes(
+            connection,
+            id,
+            &artifact_endpoint(&artifact.artifact_id),
+            &meta,
+            tokio::fs::File::from_std(file).into(),
+        )
+        .await
     }
 
     /// Remove one pending or confirmed Artifact.

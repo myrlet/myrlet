@@ -1,0 +1,176 @@
+//! Whole-object binary writes. The connection fence covers publication only.
+use super::{fenced_write, ids, reports::authorized_write, run_download};
+use crate::{
+    error::ApiError,
+    state::{now_ms, HubState},
+};
+use axum::{
+    body::Body,
+    extract::{Path, Query, State},
+    http::{header, HeaderMap},
+    response::{IntoResponse, Response},
+    Json,
+};
+use futures::StreamExt;
+use protocol::{
+    ArchiveMetadata, ArtifactRegistrationRequest, TaskId, MAX_ARCHIVE_COMPRESSED_BYTES,
+    MAX_ARTIFACT_BYTES,
+};
+use store::{archive::VerifiedArchive, deliverable::VerifiedArtifact};
+use tokio::io::AsyncWriteExt;
+
+enum Upload {
+    Archive(ArchiveMetadata),
+    Artifact(String, ArtifactRegistrationRequest),
+}
+
+pub(super) async fn archive(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path(task): Path<String>,
+    query: Result<Query<ArchiveMetadata>, axum::extract::rejection::QueryRejection>,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let Query(metadata) = query.map_err(|_| ApiError::bad_request("invalid archive metadata"))?;
+    receive(
+        state,
+        headers,
+        ids::task_id(task)?,
+        Upload::Archive(metadata),
+        body,
+    )
+    .await
+}
+
+pub(super) async fn artifact(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path((task, id)): Path<(String, String)>,
+    query: Result<Query<ArtifactRegistrationRequest>, axum::extract::rejection::QueryRejection>,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let Query(metadata) = query.map_err(|_| ApiError::bad_request("invalid artifact metadata"))?;
+    receive(
+        state,
+        headers,
+        ids::task_id(task)?,
+        Upload::Artifact(ids::artifact_id(id)?, metadata),
+        body,
+    )
+    .await
+}
+
+async fn receive(
+    state: HubState,
+    headers: HeaderMap,
+    task: TaskId,
+    upload: Upload,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let auth = authorized_write(&state, &headers).await?;
+    let worker = auth.worker_id;
+    state
+        .store
+        .require_upload(worker.clone(), task.clone())
+        .await?;
+    let limit = match &upload {
+        Upload::Archive(_) => MAX_ARCHIVE_COMPRESSED_BYTES,
+        Upload::Artifact(_, meta) => {
+            if meta.size_bytes > MAX_ARTIFACT_BYTES {
+                return Err(ApiError::payload_too_large());
+            }
+            meta.validate().map_err(|e| {
+                ApiError::invalid_field(
+                    "metadata",
+                    e.to_string(),
+                    "use a display basename, valid size and SHA-256",
+                )
+            })?;
+            meta.size_bytes
+        }
+    };
+    if headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|h| h.to_str().ok())
+        != Some("application/octet-stream")
+    {
+        return Err(ApiError::bad_request("expected application/octet-stream"));
+    }
+    if headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|h| h.to_str().ok()?.parse::<u64>().ok())
+        .is_some_and(|len| len > limit)
+    {
+        return Err(ApiError::payload_too_large());
+    }
+    let (response, _permit) = run_download(state.clone(), async move {
+        let root = state.config.home.hub_artifacts_dir();
+        protocol::ensure_private_dir(root.parent().ok_or_else(ApiError::internal)?)
+            .map_err(|_| ApiError::internal())?;
+        protocol::ensure_private_dir(&root).map_err(|_| ApiError::internal())?;
+        let (file, path) = tempfile::NamedTempFile::new_in(&root)
+            .map_err(|_| ApiError::internal())?
+            .into_parts();
+        let mut staged = tokio::fs::File::from_std(file);
+        let mut stream = body.into_data_stream();
+        tokio::time::timeout(
+            std::time::Duration::from_millis(crate::config::REQUEST_TIMEOUT_MS),
+            async {
+                let mut received = 0u64;
+                while let Some(chunk) = stream.next().await {
+                    let chunk = chunk.map_err(|_| ApiError::bad_request("incomplete upload"))?;
+                    received += chunk.len() as u64;
+                    if received > limit {
+                        return Err(ApiError::payload_too_large());
+                    }
+                    staged
+                        .write_all(&chunk)
+                        .await
+                        .map_err(|_| ApiError::internal())?;
+                }
+                staged.flush().await.map_err(|_| ApiError::internal())?;
+                staged.sync_all().await.map_err(|_| ApiError::internal())
+            },
+        )
+        .await
+        .map_err(|_| ApiError::request_timeout())??;
+        drop(staged);
+        let store = state.store.clone();
+        let claimant = worker.clone();
+        let (response, event) = match upload {
+            Upload::Archive(meta) => {
+                let verified = tokio::task::spawn_blocking(move || {
+                    let bytes = std::fs::read(path)
+                        .map_err(|_| store::StoreError::internal("archive staging read failed"))?;
+                    VerifiedArchive::verify(bytes, meta)
+                })
+                .await
+                .map_err(|_| ApiError::internal())??;
+                fenced_write(&state, &worker, &auth.presented, || async move {
+                    let (receipt, event) = store
+                        .publish_archive(claimant, task, verified, now_ms())
+                        .await?;
+                    Ok((Json(receipt).into_response(), event))
+                })
+                .await?
+            }
+            Upload::Artifact(id, meta) => {
+                let verified =
+                    tokio::task::spawn_blocking(move || VerifiedArtifact::verify(path, meta))
+                        .await
+                        .map_err(|_| ApiError::internal())??;
+                fenced_write(&state, &worker, &auth.presented, || async move {
+                    let (receipt, event) = store
+                        .publish_artifact(root, claimant, task, id, verified, now_ms())
+                        .await?;
+                    Ok((Json(receipt).into_response(), event))
+                })
+                .await?
+            }
+        };
+        state.publish_event(event);
+        Ok(response)
+    })
+    .await?;
+    Ok(response)
+}

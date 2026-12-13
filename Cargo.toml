@@ -47,11 +47,10 @@ rand = "0.8"
 libc = "0.2"
 tempfile = "3.27"
 tower = { version = "0.5", features = ["util"] }
-base64 = "0.22"
 flate2 = "1.0"
 
 # Storage
-rusqlite = { version = "0.41.1", features = ["blob", "bundled"] }
+rusqlite = { version = "0.41.1", features = ["bundled"] }
 
 # HTTP / WSS / TLS
 axum = { version = "0.7", features = ["macros", "ws"] }

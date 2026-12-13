@@ -1,54 +1,65 @@
-//! Artifact registration, chunked upload, finalization, download, and deletion.
-
-use std::fs::{self, OpenOptions};
-use std::io::{Seek, SeekFrom, Write};
+//! Publication of a privately staged, verified whole Artifact.
+use std::fs;
 use std::path::Path;
+use tempfile::TempPath;
 
 use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
 
 use protocol::{
-    hex_lower, is_deliverable_id, ArtifactChunkRequest, ArtifactRegistrationRequest,
-    ArtifactUploadReceipt, ArtifactValidationError, HubEventEnvelope, TaskId, WorkerId,
-    MAX_ARTIFACTS_PER_TASK, MAX_ARTIFACT_BYTES, MAX_ARTIFACT_TOTAL_BYTES,
+    hex_lower, is_deliverable_id, ArtifactRegistrationRequest, ArtifactUploadReceipt,
+    ArtifactValidationError, HubEventEnvelope, TaskId, WorkerId, MAX_ARTIFACTS_PER_TASK,
+    MAX_ARTIFACT_BYTES, MAX_ARTIFACT_TOTAL_BYTES,
 };
 
-use super::storage::{
-    decode_chunk, ensure_empty_receiving, ensure_task_dir, final_path, io_error, load_artifact,
-    receipt, receiving_path, sync_dir, verifies,
-};
+use super::storage::{ensure_task_dir, final_path, io_error, load_artifact, sync_dir, verifies};
 use super::{ArtifactDownload, ArtifactMetadata, EVENT_DELIVERABLE};
 use crate::error::StoreError;
 use crate::events::invalidation;
 use crate::task_row::load_task;
 
-/// Register Artifact metadata and begin or resume its upload.
-///
-/// Repeating the same ID and metadata is idempotent and reports the acknowledged prefix.
-/// Reusing an ID with different metadata is `ArtifactConflict`.
-pub fn register_artifact(
+pub struct VerifiedArtifact {
+    path: TempPath,
+    meta: ArtifactRegistrationRequest,
+}
+impl VerifiedArtifact {
+    pub fn verify(path: TempPath, meta: ArtifactRegistrationRequest) -> Result<Self, StoreError> {
+        meta.validate().map_err(|error| match error {
+            ArtifactValidationError::TooLarge => StoreError::ArtifactTooLarge,
+            other => StoreError::invalid(other.to_string()),
+        })?;
+        if !verifies(&path, meta.size_bytes, &meta.sha256)? {
+            return Err(StoreError::ArtifactVerificationFailed);
+        }
+        Ok(Self { path, meta })
+    }
+}
+
+pub(crate) fn publish(
     conn: &mut Connection,
     root: &Path,
     worker_id: &WorkerId,
     task_id: &TaskId,
     artifact_id: &str,
-    request: &ArtifactRegistrationRequest,
+    upload: VerifiedArtifact,
     now_ms: i64,
 ) -> Result<(ArtifactUploadReceipt, Option<HubEventEnvelope>), StoreError> {
-    request.validate().map_err(|error| match error {
-        ArtifactValidationError::TooLarge => StoreError::ArtifactTooLarge,
-        other => StoreError::invalid(other.to_string()),
-    })?;
     if !is_deliverable_id(artifact_id) {
-        return Err(StoreError::invalid("Artifact ID is not valid"));
+        return Err(StoreError::invalid("invalid Artifact ID"));
     }
-    if !task_id.is_canonical() {
-        return Err(StoreError::NotFound);
-    }
+    let VerifiedArtifact {
+        path,
+        meta: request,
+    } = upload;
+    let receipt = ArtifactUploadReceipt {
+        task_id: task_id.clone(),
+        artifact_id: artifact_id.into(),
+        confirmed: true,
+    };
     let tx = conn.transaction()?;
-    let task = load_task(&tx, task_id)?;
-    crate::access::require_claimant(&tx, &task, worker_id)?;
-
+    crate::access::require_upload(&tx, worker_id, task_id)?;
+    let dir = ensure_task_dir(root, task_id)?;
+    let published = final_path(root, task_id, artifact_id)?;
     if let Some(stored) = load_artifact(&tx, task_id, artifact_id)? {
         if stored.name != request.name
             || stored.media_type != request.media_type
@@ -57,245 +68,71 @@ pub fn register_artifact(
         {
             return Err(StoreError::ArtifactConflict);
         }
-        if stored.size_bytes == 0 && !stored.confirmed {
-            ensure_empty_receiving(root, task_id, artifact_id)?;
+        // Only replace a path already owned by this exact durable declaration.
+        // A retry repairs lost confirmed content, including a damaged private file.
+        protocol::verify_private_file(&published)?;
+        path.persist(&published)
+            .map_err(|e| io_error(&published, e.error))?;
+        sync_dir(&dir)?;
+        if stored.confirmed {
+            return Ok((receipt, None));
         }
+        tx.execute(
+            "UPDATE task_artifacts SET confirmed_at_ms=?1 WHERE task_id=?2 AND artifact_id=?3",
+            params![now_ms, task_id.as_str(), artifact_id],
+        )?;
         tx.commit()?;
         return Ok((
-            receipt(
-                task_id,
-                artifact_id,
-                stored.received_bytes,
-                stored.confirmed,
-            ),
-            None,
+            receipt,
+            Some(invalidation(
+                EVENT_DELIVERABLE,
+                serde_json::json!({"taskId":task_id}),
+                now_ms,
+            )),
         ));
-    }
-
-    let (count, total): (i64, i64) = tx.query_row(
-        "SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) FROM task_artifacts WHERE task_id = ?1",
-        params![task_id.as_str()],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    let count = u64::try_from(count).unwrap_or(u64::MAX);
-    let total = u64::try_from(total).unwrap_or(u64::MAX);
-    if count >= MAX_ARTIFACTS_PER_TASK as u64 {
-        return Err(StoreError::ArtifactLimitExceeded);
-    }
-    let new_total = total.saturating_add(request.size_bytes);
-    if request.size_bytes > MAX_ARTIFACT_BYTES || new_total > MAX_ARTIFACT_TOTAL_BYTES {
-        return Err(StoreError::ArtifactTooLarge);
-    }
-
-    // A stale receiving file for an ID that has no row is unreferenced; discard it so the
-    // acknowledged prefix starts at zero.
-    let temp = receiving_path(root, task_id, artifact_id)?;
-    let _ = fs::remove_file(&temp);
-
-    tx.execute(
-        "INSERT INTO task_artifacts \
-         (task_id, artifact_id, name, media_type, size_bytes, sha256, received_bytes, \
-          created_at_ms, confirmed_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, NULL)",
-        params![
-            task_id.as_str(),
-            artifact_id,
-            request.name,
-            request.media_type,
-            i64::try_from(request.size_bytes)
-                .map_err(|_| StoreError::invalid("Artifact size is out of range"))?,
-            request.sha256,
-            now_ms
-        ],
-    )?;
-    if request.size_bytes == 0 {
-        // No chunk will follow, so the verifier needs the real empty receiver now.
-        ensure_empty_receiving(root, task_id, artifact_id)?;
-    }
-    let event = invalidation(
-        EVENT_DELIVERABLE,
-        serde_json::json!({ "taskId": task_id.as_str() }),
-        now_ms,
-    );
-    tx.commit()?;
-    Ok((receipt(task_id, artifact_id, 0, false), Some(event)))
-}
-
-/// Append one bounded Artifact chunk, acknowledging only durable bytes.
-///
-/// A repeated or overlapping chunk must match the bytes already stored: a gap is
-/// `ArtifactOffsetGap` and a conflicting byte is `ArtifactConflict`.
-pub fn record_artifact_chunk(
-    conn: &mut Connection,
-    root: &Path,
-    worker_id: &WorkerId,
-    task_id: &TaskId,
-    artifact_id: &str,
-    request: &ArtifactChunkRequest,
-    _now_ms: i64,
-) -> Result<ArtifactUploadReceipt, StoreError> {
-    let chunk = decode_chunk(request)?;
-    let tx = conn.transaction()?;
-    let task = load_task(&tx, task_id)?;
-    crate::access::require_claimant(&tx, &task, worker_id)?;
-    let stored = load_artifact(&tx, task_id, artifact_id)?.ok_or(StoreError::NotFound)?;
-    if stored.confirmed {
-        tx.commit()?;
-        return Ok(receipt(task_id, artifact_id, stored.size_bytes, true));
-    }
-
-    let accepted = usize::try_from(stored.received_bytes)
-        .map_err(|_| StoreError::corrupt("stored Artifact offset is out of range"))?;
-    let offset = usize::try_from(request.offset)
-        .map_err(|_| StoreError::invalid("Artifact chunk offset is out of range"))?;
-    if offset > accepted {
-        return Err(StoreError::ArtifactOffsetGap);
-    }
-    let end = offset
-        .checked_add(chunk.len())
-        .ok_or(StoreError::ArtifactTooLarge)?;
-    if end as u64 > stored.size_bytes {
-        return Err(StoreError::ArtifactTooLarge);
-    }
-
-    let temp = receiving_path(root, task_id, artifact_id)?;
-    ensure_task_dir(root, task_id)?;
-    protocol::verify_private_file(&temp)?;
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(&temp)
-        .map_err(|source| io_error(&temp, source))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(fs::Permissions::from_mode(0o600))
-            .map_err(|source| io_error(&temp, source))?;
-    }
-    // The receiving file must never be shorter than the acknowledged prefix.
-    let file_len = file
-        .metadata()
-        .map_err(|source| io_error(&temp, source))?
-        .len();
-    if file_len < stored.received_bytes {
-        file.set_len(0).map_err(|source| io_error(&temp, source))?;
-        tx.execute(
-            "UPDATE task_artifacts SET received_bytes = 0 WHERE task_id = ?1 AND artifact_id = ?2",
-            params![task_id.as_str(), artifact_id],
-        )?;
-        tx.commit()?;
-        return Err(StoreError::ArtifactOffsetGap);
-    }
-    if file_len > stored.received_bytes {
-        // Bytes written before a crash without their acknowledgement are not accepted.
-        file.set_len(stored.received_bytes)
-            .map_err(|source| io_error(&temp, source))?;
-    }
-
-    // Compare the overlap with already accepted bytes before extending the file.
-    let overlap = chunk.len().min(accepted.saturating_sub(offset));
-    if overlap > 0 {
-        let mut existing = vec![0u8; overlap];
-        file.seek(SeekFrom::Start(offset as u64))
-            .map_err(|source| io_error(&temp, source))?;
-        std::io::Read::read_exact(&mut file, &mut existing)
-            .map_err(|source| io_error(&temp, source))?;
-        if existing != chunk[..overlap] {
+    } else {
+        if published
+            .try_exists()
+            .map_err(|e| io_error(&published, e))?
+        {
             return Err(StoreError::ArtifactConflict);
         }
-    }
-    if end <= accepted {
-        // Entirely a replay of accepted bytes.
-        tx.commit()?;
-        return Ok(receipt(task_id, artifact_id, stored.received_bytes, false));
-    }
-
-    let write_at = accepted.max(offset);
-    let from = write_at - offset;
-    file.seek(SeekFrom::Start(write_at as u64))
-        .map_err(|source| io_error(&temp, source))?;
-    file.write_all(&chunk[from..])
-        .and_then(|()| file.sync_all())
-        .map_err(|source| io_error(&temp, source))?;
-    let received_bytes = write_at as u64 + (chunk.len() - from) as u64;
-    tx.execute(
-        "UPDATE task_artifacts SET received_bytes = ?1 WHERE task_id = ?2 AND artifact_id = ?3",
-        params![
-            i64::try_from(received_bytes)
-                .map_err(|_| StoreError::invalid("Artifact length is out of range"))?,
-            task_id.as_str(),
-            artifact_id
-        ],
-    )?;
-    tx.commit()?;
-    Ok(receipt(task_id, artifact_id, received_bytes, false))
-}
-
-/// Verify the exact declared length and SHA-256, then atomically publish the Artifact.
-///
-/// A verification failure discards the receiving bytes; repeating finalization for an
-/// already confirmed Artifact is idempotent.
-pub fn finalize_artifact(
-    conn: &mut Connection,
-    root: &Path,
-    worker_id: &WorkerId,
-    task_id: &TaskId,
-    artifact_id: &str,
-    now_ms: i64,
-) -> Result<(ArtifactUploadReceipt, Option<HubEventEnvelope>), StoreError> {
-    let tx = conn.transaction()?;
-    let task = load_task(&tx, task_id)?;
-    crate::access::require_claimant(&tx, &task, worker_id)?;
-    let stored = load_artifact(&tx, task_id, artifact_id)?.ok_or(StoreError::NotFound)?;
-    if stored.confirmed {
-        tx.commit()?;
-        return Ok((receipt(task_id, artifact_id, stored.size_bytes, true), None));
-    }
-
-    let temp = receiving_path(root, task_id, artifact_id)?;
-    if stored.size_bytes == 0 {
-        // A zero-byte upload sends no chunk; ensure the verifier has an empty receiver.
-        ensure_empty_receiving(root, task_id, artifact_id)?;
-    }
-    let verified = stored.received_bytes == stored.size_bytes
-        && verifies(&temp, stored.size_bytes, &stored.sha256)?;
-    if !verified {
-        let _ = fs::remove_file(&temp);
-        tx.execute(
-            "UPDATE task_artifacts SET received_bytes = 0 WHERE task_id = ?1 AND artifact_id = ?2",
-            params![task_id.as_str(), artifact_id],
+        let (count, total): (i64, i64) = tx.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) FROM task_artifacts WHERE task_id = ?1",
+            params![task_id.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        tx.commit()?;
-        return Err(StoreError::ArtifactVerificationFailed);
-    }
+        let count = u64::try_from(count).unwrap_or(u64::MAX);
+        let total = u64::try_from(total).unwrap_or(u64::MAX);
+        if count >= MAX_ARTIFACTS_PER_TASK as u64 {
+            return Err(StoreError::ArtifactLimitExceeded);
+        }
+        let new_total = total.saturating_add(request.size_bytes);
+        if request.size_bytes > MAX_ARTIFACT_BYTES || new_total > MAX_ARTIFACT_TOTAL_BYTES {
+            return Err(StoreError::ArtifactTooLarge);
+        }
 
-    let dir = ensure_task_dir(root, task_id)?;
-    let published = final_path(root, task_id, artifact_id)?;
-    protocol::verify_private_file(&published)?;
-    fs::rename(&temp, &published).map_err(|source| io_error(&published, source))?;
+        tx.execute("INSERT INTO task_artifacts(task_id,artifact_id,name,media_type,size_bytes,sha256,created_at_ms) VALUES (?1,?2,?3,?4,?5,?6,?7)",params![task_id.as_str(),artifact_id,request.name,request.media_type,request.size_bytes as i64,request.sha256,now_ms])?;
+    }
+    // Commit intent first. A crash after rename is recoverable without scanning confirmed bytes.
+    tx.commit()?;
+    path.persist_noclobber(&published)
+        .map_err(|e| io_error(&published, e.error))?;
     sync_dir(&dir)?;
-    tx.execute(
-        "UPDATE task_artifacts SET confirmed_at_ms = ?1, received_bytes = size_bytes \
-         WHERE task_id = ?2 AND artifact_id = ?3",
+    conn.execute(
+        "UPDATE task_artifacts SET confirmed_at_ms=?1 WHERE task_id=?2 AND artifact_id=?3",
         params![now_ms, task_id.as_str(), artifact_id],
     )?;
-    let event = invalidation(
-        EVENT_DELIVERABLE,
-        serde_json::json!({ "taskId": task_id.as_str() }),
-        now_ms,
-    );
-    tx.commit()?;
     Ok((
-        receipt(task_id, artifact_id, stored.size_bytes, true),
-        Some(event),
+        receipt,
+        Some(invalidation(
+            EVENT_DELIVERABLE,
+            serde_json::json!({"taskId":task_id}),
+            now_ms,
+        )),
     ))
 }
 
-/// Remove one pending or confirmed Artifact and its bytes; affects nothing else.
 pub fn delete_artifact(
     conn: &mut Connection,
     root: &Path,
@@ -304,7 +141,6 @@ pub fn delete_artifact(
     artifact_id: &str,
     now_ms: i64,
 ) -> Result<Option<HubEventEnvelope>, StoreError> {
-    let receiving = receiving_path(root, task_id, artifact_id)?;
     let published = final_path(root, task_id, artifact_id)?;
     let tx = conn.transaction()?;
     let task = load_task(&tx, task_id)?;
@@ -325,10 +161,14 @@ pub fn delete_artifact(
     );
     tx.commit()?;
 
-    // The row is gone, so these files are unreferenced. Cleanup is best effort; startup
-    // reconciliation removes any orphan left by a failure here.
-    let _ = fs::remove_file(&receiving);
-    let _ = fs::remove_file(&published);
+    if protocol::verify_private_dir(root).is_ok()
+        && published
+            .parent()
+            .is_some_and(|dir| protocol::verify_private_dir(dir).is_ok())
+        && protocol::verify_private_file(&published).is_ok()
+    {
+        let _ = fs::remove_file(&published);
+    }
     Ok(Some(event))
 }
 
@@ -366,6 +206,9 @@ pub fn read_artifact_file(
     metadata: ArtifactMetadata,
 ) -> Result<Option<ArtifactDownload>, StoreError> {
     let path = final_path(root, task_id, artifact_id)?;
+    if protocol::verify_private_dir(root).is_err() {
+        return Ok(None);
+    }
     let mut file = match protocol::open_private_read(&path) {
         Ok(file) => file,
         Err(_) => return Ok(None),

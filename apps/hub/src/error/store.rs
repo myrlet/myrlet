@@ -89,11 +89,6 @@ impl From<StoreError> for ApiError {
                     ),
                 );
             }
-            StoreError::ArchiveOffsetGap => (
-                StatusCode::CONFLICT,
-                "ArchiveOffsetGap",
-                "the archive chunk offset leaves a gap; resume from the acknowledged offset",
-            ),
             StoreError::ArchiveConflict => (
                 StatusCode::CONFLICT,
                 "ArchiveConflict",
@@ -113,11 +108,6 @@ impl From<StoreError> for ApiError {
                 StatusCode::CONFLICT,
                 "ArtifactConflict",
                 "the Artifact ID was reused with different metadata or bytes",
-            ),
-            StoreError::ArtifactOffsetGap => (
-                StatusCode::CONFLICT,
-                "ArtifactOffsetGap",
-                "the Artifact chunk offset leaves a gap; resume from the acknowledged offset",
             ),
             StoreError::ArtifactVerificationFailed => (
                 StatusCode::CONFLICT,

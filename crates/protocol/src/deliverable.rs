@@ -21,8 +21,6 @@ pub const MAX_LINKS_PER_TASK: usize = 32;
 pub const MAX_ARTIFACT_BYTES: u64 = 128 * 1024 * 1024;
 /// Maximum aggregate declared and verified Artifact bytes per Task.
 pub const MAX_ARTIFACT_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
-/// Maximum decoded bytes in one Artifact upload chunk.
-pub const MAX_ARTIFACT_CHUNK_BYTES: usize = 512 * 1024;
 /// Maximum stored display filename; never used as a filesystem path.
 pub const MAX_ARTIFACT_NAME_BYTES: usize = 255;
 /// Maximum optional Link display title.
@@ -112,30 +110,12 @@ impl ArtifactRegistrationRequest {
     }
 }
 
-/// `POST .../deliverable/artifacts/{artifactId}/chunks` request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ArtifactChunkRequest {
-    /// Byte offset in the Artifact stream.
-    pub offset: u64,
-    /// Base64 of the raw bytes (standard alphabet, padded).
-    pub data_base64: String,
-}
-
-/// `POST .../deliverable/artifacts/{artifactId}/finalize` request; it carries no body.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ArtifactFinalizeRequest {}
-
-/// Acknowledgement of an Artifact registration, chunk, or finalization.
+/// A publication receipt, returned only after content verification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArtifactUploadReceipt {
     pub task_id: TaskId,
     pub artifact_id: String,
-    /// Contiguous bytes durably accepted so far.
-    pub received_bytes: u64,
-    /// Whether the Hub has verified and published the Artifact.
     pub confirmed: bool,
 }
 
