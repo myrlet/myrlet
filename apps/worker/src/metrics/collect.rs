@@ -46,11 +46,6 @@ impl MetricsCollector {
         }
     }
 
-    /// The boundary this collector reports.
-    pub fn scope(&self) -> MetricScope {
-        self.scope
-    }
-
     /// Collect one sample. The caller supplies the persistent `sampleSeq`; `intervalMs` is
     /// measured from the previous collection attempt, and rates are `None` on the first
     /// sample or after a counter reset.
@@ -594,7 +589,7 @@ mod tests {
             ),
         ]);
         let mut collector = MetricsCollector::new(directory.path(), directory.path());
-        assert_eq!(collector.scope(), MetricScope::Container);
+        assert_eq!(collector.scope, MetricScope::Container);
 
         let first = collector.collect(1, 1_000);
         assert_eq!(first.memory.used_bytes, Some(2_048));
@@ -655,7 +650,7 @@ mod tests {
             ),
         ]);
         let mut collector = MetricsCollector::new(directory.path(), directory.path());
-        assert_eq!(collector.scope(), MetricScope::Container);
+        assert_eq!(collector.scope, MetricScope::Container);
 
         let first = collector.collect(1, 1_000);
         // The first sample has no counter baseline, so rates are unknown, not zero.
@@ -805,7 +800,7 @@ mod tests {
             ("proc/stat", "cpu  1 0 1 8 0 0 0 0 0 0\n"),
         ]);
         let collector = MetricsCollector::new(directory.path(), directory.path());
-        assert_eq!(collector.scope(), MetricScope::Host);
+        assert_eq!(collector.scope, MetricScope::Host);
         let membership = membership(directory.path());
         let (used, capacity) = read_memory(directory.path(), MetricScope::Host, &membership);
         assert_eq!(used, Some(750 * 1024));

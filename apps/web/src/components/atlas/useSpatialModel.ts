@@ -60,7 +60,7 @@ export function useSpatialModel(
       const placed = group.tasks
         .map((task) => {
           const pos = positions.get(task.id);
-          return pos ? { pos, height: nodeHeightFor(task.status) } : null;
+          return pos ? { pos, height: nodeHeightFor(task) } : null;
         })
         .filter((entry): entry is { pos: AtlasPosition; height: number } => entry !== null);
       if (placed.length === 0) return group;
@@ -82,7 +82,7 @@ export function useSpatialModel(
       const placed = spatial.standalone
         .map((task) => {
           const pos = positions.get(task.id);
-          return pos ? { pos, height: nodeHeightFor(task.status) } : null;
+          return pos ? { pos, height: nodeHeightFor(task) } : null;
         })
         .filter((entry): entry is { pos: AtlasPosition; height: number } => entry !== null);
       if (placed.length > 0) {

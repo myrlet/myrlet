@@ -11,7 +11,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Ban, CheckCircle2, ChevronRight, Search, X } from "lucide-react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
-import { CANCEL_STATE_LABELS, formatDuration } from "../../format";
+import { CANCEL_STATE_LABELS, formatDuration, taskStateMeta } from "../../format";
 import { workerLabel } from "../../model/workerPresence";
 import { shortId } from "../../model/shortId";
 import { selectTaskPresentation } from "../../model/taskPresentation";
@@ -77,7 +77,7 @@ export function StandaloneHistoryLedger({
   const [archiveChoice, setIncluded] = useState<boolean | null>(null);
   const included = archiveChoice ?? archiveOnly;
   const archivedCount = finished.filter(isTaskArchived).length + cancelled.filter(isTaskArchived).length;
-  const matches = (task: SnapshotTaskSummary) => (included || !isTaskArchived(task)) && (!term || [task.title, task.id, task.status, workerName(task)].some(value => value.toLowerCase().includes(term)));
+  const matches = (task: SnapshotTaskSummary) => (included || !isTaskArchived(task)) && (!term || [task.title, task.id, taskStateMeta(task).label, workerName(task)].some(value => value.toLowerCase().includes(term)));
   const finishedRows = finished.filter(matches);
   const cancelledRows = cancelled.filter(matches);
   useLayoutEffect(() => {
@@ -104,6 +104,9 @@ export function StandaloneHistoryLedger({
         <Icon size={13} className="history-ledger-icon" data-tone={task.status} aria-hidden="true" />
         <span className="history-ledger-row-title" data-cancelled={cancelled || undefined}>
           {model.archived && <span className="list-panel-archived-tag mr-1">Archived</span>}
+          {task.kind === "coordination" && (
+            <span className="list-panel-archived-tag mr-1" title={taskStateMeta(task).description}>Group</span>
+          )}
           <span>{model.title}</span> {warning && <small className="history-ledger-warn" title={CANCEL_STATE_LABELS[warning]}>{warning === "uncertain" ? "Uncertain" : "Failed"}</small>}
         </span>
         <span className="history-ledger-worker truncate" title={task.claimedWorkerId ?? undefined}>{model.worker.kind === "preferred" ? `Pref ${model.worker.label}` : workerName(task)}</span>

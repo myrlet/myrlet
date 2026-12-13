@@ -96,3 +96,31 @@ async fn shutdown_ends_an_open_sse_stream() {
     drain_until_end(&mut stream).await;
     wait_clean_exit(&mut hub.0, "the hub", SHUTDOWN_BOUND);
 }
+
+#[tokio::test]
+async fn a_stalled_request_body_cannot_extend_the_server_drain_deadline() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (hub_bin, _, _) = binaries();
+    let directory = tempfile::tempdir().unwrap();
+    let home = directory.path().join("home");
+    protocol::ensure_private_dir(&home).unwrap();
+    let port = free_port();
+    write_hub_yaml_with(&home, port, "shutdownTimeoutMs: 250\n");
+    crate::harness::prepare_seeded_home(&home, &hub_url(port));
+    let mut hub = spawn_daemon(&hub_bin, &[("MYRLET_HOME", home.to_str().unwrap())]);
+    wait_healthy(&hub_url(port)).await;
+    let mut client = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let headers = format!("POST /v1/tasks HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {ADMIN_TOKEN}\r\nIdempotency-Key: stalled\r\nExpect: 100-continue\r\nContent-Length: 512\r\n\r\n");
+    client.write_all(headers.as_bytes()).await.unwrap();
+    // Ensure the request reached the authenticated body reader before signalling.
+    let mut response = [0; 12];
+    tokio::time::timeout(SHUTDOWN_BOUND, client.read_exact(&mut response))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&response, b"HTTP/1.1 100");
+    terminate(&hub.0);
+    wait_clean_exit(&mut hub.0, "hub with stalled body", Duration::from_secs(3));
+}

@@ -60,6 +60,7 @@ function CompactRow({
       className="atlas-compact-row"
       data-task-id={task.id}
       data-status={task.status}
+      data-kind={task.kind}
       data-selected={selected}
       data-relation-focus={relationFocus}
       data-related={related && !selected ? "true" : undefined}
@@ -73,7 +74,7 @@ function CompactRow({
         aria-label={taskCardAriaParts(presentation).join(" — ")}
         onClick={() => onSelectTask(task.id)}
       >
-        <TaskStatusBadge status={task.status} variant="icon" />
+        <TaskStatusBadge state={task} variant="icon" />
         <span className="atlas-compact-title" title={title}>
           {title}
         </span>

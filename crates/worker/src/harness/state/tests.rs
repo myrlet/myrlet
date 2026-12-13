@@ -45,7 +45,7 @@ macro_rules! drive {
 /// Simulate every native write succeeding; returns all actions, writes included.
 fn deliver(machine: &mut Machine, actions: Vec<Action>) -> Vec<Action> {
     let mut all = Vec::new();
-    let mut queue: VecDeque<Action> = actions.into();
+    let mut queue: std::collections::VecDeque<Action> = actions.into();
     while let Some(action) = queue.pop_front() {
         if let Action::Native { op, .. } = &action {
             queue.extend(machine.written(*op, Written::Ok));
@@ -149,9 +149,8 @@ fn settlement_without_pending_work_closes_then_terminates_after_grace() {
 #[test]
 fn manual_settlement_stays_live_and_idle_without_closing() {
     for kind in [HarnessKind::Pi, HarnessKind::Claude, HarnessKind::Codex] {
-        let mut machine = idle_manual(kind);
+        let machine = idle_manual(kind);
         // No EOF, no close-grace timer, and no termination merely because a turn ended.
-        assert!(!closes(&machine.timer(Timer::SettleRecheck)));
         assert_eq!(machine.execution_state(), Some(ExecutionState::Idle));
     }
 }
@@ -227,37 +226,16 @@ fn an_idle_steer_is_rejected_without_starting_a_turn() {
 }
 
 #[test]
-fn a_pending_follow_up_is_drained_before_a_manual_execution_idles() {
-    // A follow-up accepted while a turn is active stays pending at settlement.
-    let mut machine = started_policy(HarnessKind::Claude, CompletionPolicy::Manual);
-    let follow = machine.control(1, &follow("f", "later"));
-    assert_eq!(reply(&follow, 1).reason, Some(ControlReason::HeldByWorker));
-    let actions = drive!(machine, machine.native(Native::Settled));
-    assert_eq!(commands(&actions)[0].1, Command::Prompt("later".into()));
-    assert!(!closes(&actions), "manual drains, then idles");
-    let settled = machine.native(Native::Settled);
-    assert!(!closes(&settled));
-    assert_eq!(machine.execution_state(), Some(ExecutionState::Idle));
-}
-
-#[test]
-fn claude_steers_are_unsupported_and_follow_ups_are_held_until_result() {
-    let mut machine = started(HarnessKind::Claude);
-    let steer = machine.control(1, &steer("s", "x"));
-    assert_eq!(reply(&steer, 1).outcome, ControlOutcome::Unsupported);
-    assert_eq!(reply(&steer, 1).reason, Some(ControlReason::NotSupported));
-    let follow = machine.control(2, &append("f", "later", None));
-    let answer = reply(&follow, 2);
-    assert_eq!(
-        (answer.outcome, answer.delivery),
-        (ControlOutcome::Accepted, Some(AppendDelivery::FollowUp))
-    );
-    assert_eq!(answer.reason, Some(ControlReason::HeldByWorker));
-    assert!(commands(&follow).is_empty());
-    let next = drive!(machine, machine.native(Native::Settled));
-    assert_eq!(commands(&next)[0].1, Command::Prompt("later".into()));
-    assert!(!closes(&next));
-    assert!(closes(&machine.native(Native::Settled)));
+fn unsupported_active_appends_are_never_buffered() {
+    for kind in [HarnessKind::Claude, HarnessKind::Codex] {
+        let mut machine = started(kind);
+        let actions = machine.control(1, &follow("f", "later"));
+        assert_eq!(reply(&actions, 1).outcome, ControlOutcome::Unsupported);
+        assert!(commands(&actions).is_empty());
+        let settled = machine.native(Native::Settled);
+        assert!(closes(&settled));
+        assert!(commands(&settled).is_empty());
+    }
 }
 
 #[test]
@@ -287,7 +265,7 @@ fn native_steering_is_answered_from_the_harness_response() {
 }
 
 #[test]
-fn a_pi_follow_up_racing_settlement_is_never_lost() {
+fn native_refusal_does_not_start_a_synthetic_turn() {
     let mut machine = started(HarnessKind::Pi);
     let actions = drive!(machine, machine.control(1, &follow("f", "more")));
     let (op, command) = commands(&actions)[0].clone();
@@ -301,35 +279,21 @@ fn a_pi_follow_up_racing_settlement_is_never_lost() {
             result: Err("idle".into()),
         }),
     );
-    assert_eq!(reply(&refused, 1).reason, Some(ControlReason::HeldByWorker));
-    assert_eq!(commands(&refused)[0].1, Command::Prompt("more".into()));
+    assert_eq!(reply(&refused, 1).outcome, ControlOutcome::Rejected);
+    assert!(commands(&refused).is_empty());
 }
 
 #[test]
-fn pi_messages_left_queued_after_settlement_are_recovered() {
+fn pi_queue_belongs_to_the_native_process() {
     let mut machine = started(HarnessKind::Pi);
     machine.native(Native::QueueChanged(1));
-    let settled = machine.native(Native::Settled);
-    assert!(settled.contains(&Action::Arm {
-        timer: Timer::SettleRecheck,
-        after: SETTLE_RECHECK
-    }));
-    assert!(!closes(&settled));
-    assert_eq!(machine.execution_state(), Some(ExecutionState::Running));
-    let actions = drive!(machine, machine.timer(Timer::SettleRecheck));
-    let (clear, command) = commands(&actions)[0].clone();
-    assert_eq!(command, Command::ClearQueue);
-    let next = drive!(
-        machine,
-        machine.native(Native::Response {
-            op: clear,
-            result: Ok(NativeReply {
-                handled: false,
-                cleared: vec!["late".into()],
-            }),
-        }),
-    );
-    assert_eq!(commands(&next)[0].1, Command::Prompt("late".into()));
+    assert!(!closes(&machine.native(Native::Settled)));
+    let busy = machine.control(1, &follow("f", "later"));
+    assert_eq!(reply(&busy, 1).reason, Some(ControlReason::ControlBusy));
+    assert!(commands(&busy).is_empty());
+    machine.native(Native::TurnStarted);
+    machine.native(Native::QueueChanged(0));
+    assert!(closes(&machine.native(Native::Settled)));
 }
 
 #[test]
@@ -487,11 +451,8 @@ fn an_idle_close_closes_immediately_and_rejects_later_appends() {
 }
 
 #[test]
-fn a_running_close_drains_the_active_turn_and_held_follow_ups() {
+fn a_running_close_drains_the_active_turn() {
     let mut machine = started_policy(HarnessKind::Claude, CompletionPolicy::Manual);
-    // Accept a follow-up while the turn is active: it is held for the next turn.
-    let held = machine.control(1, &follow("f", "queued"));
-    assert_eq!(reply(&held, 1).reason, Some(ControlReason::HeldByWorker));
     // Close while running: latch, answer accepted, but do not interrupt the active turn.
     let actions = machine.control(2, &close("c"));
     assert_eq!(reply(&actions, 2).outcome, ControlOutcome::Accepted);
@@ -500,11 +461,6 @@ fn a_running_close_drains_the_active_turn_and_held_follow_ups() {
     let rejected = machine.control(3, &follow("g", "too late"));
     assert_eq!(reply(&rejected, 3).reason, Some(ControlReason::Closing));
     assert_eq!(machine.execution_state(), Some(ExecutionState::Closing));
-    // Settlement drains the held follow-up first.
-    let drained = drive!(machine, machine.native(Native::Settled));
-    assert_eq!(commands(&drained)[0].1, Command::Prompt("queued".into()));
-    assert!(!closes(&drained), "the drained turn must finish too");
-    // The drained turn settles, and only then does closing start exactly once.
     let closing = machine.native(Native::Settled);
     assert!(closes(&closing));
 }
@@ -604,10 +560,7 @@ fn a_handled_idle_append_clears_the_turn_and_keeps_close_working() {
     let (op, _) = commands(&actions)[0].clone();
     let handled = machine.native(Native::Response {
         op,
-        result: Ok(NativeReply {
-            handled: true,
-            cleared: Vec::new(),
-        }),
+        result: Ok(NativeReply { handled: true }),
     });
     assert_eq!(reply(&handled, 1).outcome, ControlOutcome::Accepted);
     assert_eq!(
@@ -713,21 +666,12 @@ fn a_start_before_the_ack_timeout_keeps_the_running_turn() {
     let timed_out = machine.timer(Timer::Response(op));
     assert_eq!(reply(&timed_out, 1).outcome, ControlOutcome::Uncertain);
     assert_eq!(machine.execution_state(), Some(ExecutionState::Running));
-    // A further append is held (Pi/Codex) or queued behind the running turn, never written.
+    // A new active follow-up cannot be delivered by Codex.
     let later = machine.control(2, &follow("b", "more"));
-    assert_eq!(reply(&later, 2).reason, Some(ControlReason::HeldByWorker));
+    assert_eq!(reply(&later, 2).reason, Some(ControlReason::NotSupported));
     assert!(commands(&later).is_empty(), "no concurrent native prompt");
-    // Close waits for the running turn; settlement drains the accepted follow-up first and
-    // only a second settlement closes.
     let closed = machine.control(3, &close("c"));
     assert!(!closes(&closed));
-    let drained = machine.native(Native::Settled);
-    assert_eq!(
-        commands(&drained)[0].1,
-        Command::Prompt("more".into()),
-        "the accepted follow-up runs before closing"
-    );
-    assert!(!closes(&drained));
     assert!(closes(&machine.native(Native::Settled)));
 }
 
@@ -766,10 +710,7 @@ fn a_late_handled_response_after_close_and_timeout_drains_the_latched_close() {
     assert!(!closes(&closed));
     let late = machine.native(Native::Response {
         op,
-        result: Ok(NativeReply {
-            handled: true,
-            cleared: Vec::new(),
-        }),
+        result: Ok(NativeReply { handled: true }),
     });
     assert!(closes(&late), "a handled no-run drains the Close");
 }
@@ -877,51 +818,6 @@ fn a_settlement_before_the_ack_keeps_the_execution_idle() {
     assert!(closes(&closed));
 }
 
-/// While the Worker is recovering Pi's natively queued messages, an append is held rather
-/// than started ahead of the recovery; the cleared messages run first, in order.
-#[test]
-fn a_queued_message_is_recovered_before_a_new_idle_append() {
-    for policy in [CompletionPolicy::Manual, CompletionPolicy::Auto] {
-        let mut machine = started_policy(HarnessKind::Pi, policy);
-        machine.native(Native::QueueChanged(1));
-        machine.native(Native::Settled);
-        // The recheck starts the native queue withdrawal, which is now in flight.
-        let recovery = drive!(machine, machine.timer(Timer::SettleRecheck));
-        let (clear, command) = commands(&recovery)[0].clone();
-        assert_eq!(command, Command::ClearQueue);
-        // An append arriving during recovery is held, not started ahead of it.
-        let appended = machine.control(1, &follow("f", "new"));
-        assert!(
-            commands(&appended).is_empty(),
-            "{policy:?}: the queued work recovers first"
-        );
-        assert_eq!(
-            reply(&appended, 1).reason,
-            Some(ControlReason::HeldByWorker)
-        );
-        // The cleared message runs before the newly appended one.
-        let restored = drive!(
-            machine,
-            machine.native(Native::Response {
-                op: clear,
-                result: Ok(NativeReply {
-                    handled: false,
-                    cleared: vec!["old".into()],
-                }),
-            }),
-        );
-        assert_eq!(
-            commands(&restored)[0].1,
-            Command::Prompt("old".into()),
-            "{policy:?}: the recovered message runs first"
-        );
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Bounded reconciliation of a prompt whose native state was never established.
-// ---------------------------------------------------------------------------
-
 fn has_reconcile(actions: &[Action], op: Op) -> bool {
     actions.iter().any(|action| {
         matches!(
@@ -995,10 +891,7 @@ fn a_late_definitive_response_reconciles_before_the_reconcile_bound() {
         let late = machine.native(Native::Response {
             op,
             result: if handled {
-                Ok(NativeReply {
-                    handled: true,
-                    cleared: Vec::new(),
-                })
+                Ok(NativeReply { handled: true })
             } else {
                 Err("no free turn".into())
             },
@@ -1054,21 +947,4 @@ fn a_delayed_ack_does_not_settle_an_unreconciled_turn() {
     assert_eq!(machine.execution_state(), Some(ExecutionState::Running));
     assert!(!closes(&machine.native(Native::Settled)));
     assert_eq!(machine.execution_state(), Some(ExecutionState::Idle));
-}
-
-/// The bound never terminates a turn that accepted work is still draining: a latched Close
-/// with an in-flight accepted follow-up waits for it rather than cutting it off.
-#[test]
-fn reconciliation_preserves_accepted_work_before_terminating() {
-    // Claude holds follow-ups in the Worker, so the accepted message is genuinely pending.
-    let mut machine = started_policy(HarnessKind::Claude, CompletionPolicy::Manual);
-    let held = machine.control(1, &follow("f", "queued"));
-    assert_eq!(reply(&held, 1).reason, Some(ControlReason::HeldByWorker));
-    let closed = machine.control(2, &close("c"));
-    assert_eq!(reply(&closed, 2).outcome, ControlOutcome::Accepted);
-    let drained = drive!(machine, machine.native(Native::Settled));
-    assert_eq!(commands(&drained)[0].1, Command::Prompt("queued".into()));
-    assert!(!closes(&drained), "the accepted follow-up must run first");
-    let closing = machine.native(Native::Settled);
-    assert!(closes(&closing), "only after the drained work settles");
 }

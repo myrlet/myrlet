@@ -4,9 +4,32 @@ use super::filesystem::{canonical_task_dir, load_record, TASK_RECORD};
 use super::LocalTaskRecord;
 use protocol::{ensure_private_dir, verify_private_dir, write_private_file_atomic, PathError};
 use protocol::{ExecutionRef, SlotId, TaskId};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{PoisonError, RwLock};
+
+/// Both indexes change only after the durable write succeeds.
+#[derive(Debug, Default)]
+struct Index {
+    records: BTreeMap<TaskId, LocalTaskRecord>,
+    work: BTreeSet<TaskId>,
+    archives: BTreeSet<TaskId>,
+}
+impl Index {
+    fn insert(&mut self, record: LocalTaskRecord) {
+        if record.settled() {
+            self.work.remove(&record.task_id);
+        } else {
+            self.work.insert(record.task_id.clone());
+        }
+        if record.finish_acked() && !record.archive_settled() {
+            self.archives.insert(record.task_id.clone());
+        } else {
+            self.archives.remove(&record.task_id);
+        }
+        self.records.insert(record.task_id.clone(), record);
+    }
+}
 
 /// Per-Task store rooted at `worker/tasks/`: an in-memory index loaded once at startup,
 /// with write-through on every change. Slot selection, report flushes, and cancels read
@@ -14,7 +37,7 @@ use std::sync::{PoisonError, RwLock};
 #[derive(Debug)]
 pub struct TaskStore {
     tasks_dir: PathBuf,
-    index: RwLock<BTreeMap<TaskId, LocalTaskRecord>>,
+    index: RwLock<Index>,
 }
 
 impl TaskStore {
@@ -22,7 +45,7 @@ impl TaskStore {
     /// Corrupt or unsafe records fail closed instead of being silently dropped.
     pub fn open(tasks_dir: PathBuf) -> Result<Self, StoreError> {
         ensure_private_dir(&tasks_dir)?;
-        let mut index = BTreeMap::new();
+        let mut index = Index::default();
         for entry in std::fs::read_dir(&tasks_dir).map_err(|source| StoreError::Io {
             path: tasks_dir.clone(),
             source,
@@ -34,7 +57,7 @@ impl TaskStore {
                 })?
                 .path();
             if let Some(record) = load_record(&tasks_dir, &dir)? {
-                index.insert(record.task_id.clone(), record);
+                index.insert(record);
             }
         }
         Ok(Self {
@@ -46,17 +69,43 @@ impl TaskStore {
     /// Every retained record, ordered by `taskId`. Callers that only need identity or a
     /// count must use [`Self::task_ids`] or [`Self::len`] instead of cloning full records.
     pub fn load_all(&self) -> Vec<LocalTaskRecord> {
-        self.read().values().cloned().collect()
+        self.read().records.values().cloned().collect()
     }
 
     /// Every retained Task ID, ordered by `taskId`.
     pub fn task_ids(&self) -> Vec<TaskId> {
-        self.read().keys().cloned().collect()
+        self.read().records.keys().cloned().collect()
+    }
+
+    /// Live or unsettled Tasks only. A new explicit local intent re-enters this set.
+    pub fn work_ids(&self) -> Vec<TaskId> {
+        self.read().work.iter().cloned().collect()
+    }
+
+    /// Archive delivery has its own slow pass. A confirmed directory is retained
+    /// for cleanup but no longer causes file discovery or HTTP polling.
+    pub fn archive_ids(&self) -> Vec<TaskId> {
+        self.read().archives.iter().cloned().collect()
+    }
+
+    /// The next unacknowledged cancellation in round-robin order.
+    pub fn pending_cancel(&self, after: Option<&TaskId>) -> Option<(TaskId, super::CancelReport)> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        let index = self.read();
+        let start = after.map_or(Unbounded, Excluded);
+        index
+            .work
+            .range((start, Unbounded))
+            .chain(index.work.iter().take_while(|id| Some(*id) <= after))
+            .find_map(|id| {
+                let cancel = index.records.get(id)?.cancel.as_ref()?;
+                (!cancel.acked).then(|| (id.clone(), cancel.clone()))
+            })
     }
 
     /// Number of retained Task records.
     pub fn len(&self) -> usize {
-        self.read().len()
+        self.read().records.len()
     }
 
     /// Whether the store retains no Task records.
@@ -67,7 +116,7 @@ impl TaskStore {
     /// The recorded process group for one Task that still needs a disappearance probe.
     pub fn pending_group_probe(&self, task_id: &TaskId) -> Option<ExecutionRef> {
         let index = self.read();
-        let record = index.get(task_id)?;
+        let record = index.records.get(task_id)?;
         (!record.group_observed_gone)
             .then(|| record.execution_ref.clone())
             .flatten()
@@ -75,7 +124,7 @@ impl TaskStore {
 
     /// One retained Task, or `None` when this Worker never registered it.
     pub fn get(&self, task_id: &TaskId) -> Option<LocalTaskRecord> {
-        self.read().get(task_id).cloned()
+        self.read().records.get(task_id).cloned()
     }
 
     /// Durably register a claimed Task **before** invoking the Harness. Returns `false`
@@ -83,11 +132,11 @@ impl TaskStore {
     /// a second execution.
     pub fn register_if_absent(&self, record: LocalTaskRecord) -> Result<bool, StoreError> {
         let mut index = self.write_guard();
-        if index.contains_key(&record.task_id) {
+        if index.records.contains_key(&record.task_id) {
             return Ok(false);
         }
         self.write(&record)?;
-        index.insert(record.task_id.clone(), record);
+        index.insert(record);
         Ok(true)
     }
 
@@ -104,7 +153,7 @@ impl TaskStore {
         mutate: impl FnOnce(&mut LocalTaskRecord),
     ) -> Result<Option<LocalTaskRecord>, StoreError> {
         let mut index = self.write_guard();
-        let Some(record) = index.get(task_id) else {
+        let Some(record) = index.records.get(task_id) else {
             return Ok(None);
         };
         let mut next = record.clone();
@@ -114,14 +163,17 @@ impl TaskStore {
             return Ok(Some(next));
         }
         self.write(&next)?;
-        index.insert(task_id.clone(), next.clone());
+        index.insert(next.clone());
         Ok(Some(next))
     }
 
     /// Slots still occupied by local handling.
     pub fn occupied_slots(&self) -> Vec<SlotId> {
-        self.read()
-            .values()
+        let index = self.read();
+        index
+            .work
+            .iter()
+            .filter_map(|id| index.records.get(id))
             .filter(|record| record.occupies_slot())
             .map(|record| record.slot_id.clone())
             .collect()
@@ -129,8 +181,11 @@ impl TaskStore {
 
     /// Task IDs still bound to this Worker (no acknowledged Finish), for `worker.hello`.
     pub fn retained_task_ids(&self) -> Vec<TaskId> {
-        self.read()
-            .values()
+        let index = self.read();
+        index
+            .work
+            .iter()
+            .filter_map(|id| index.records.get(id))
             .filter(|record| !record.finish_acked())
             .map(|record| record.task_id.clone())
             .collect()
@@ -185,7 +240,9 @@ impl TaskStore {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(source) => return Err(StoreError::Io { path: dir, source }),
         }
-        Ok(index.remove(task_id).is_some())
+        index.work.remove(task_id);
+        index.archives.remove(task_id);
+        Ok(index.records.remove(task_id).is_some())
     }
 
     /// Reconcile local Artifact staging after a restart.
@@ -212,10 +269,38 @@ impl TaskStore {
                     });
                 }
                 Ok(_) => verify_private_dir(&dir)?,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(source) => return Err(StoreError::Io { path: dir, source }),
             }
 
+            // A completed task.json write is the sole publication boundary. Only
+            // exclusively created staging names can be reaped after interruption.
+            for item in std::fs::read_dir(&dir)
+                .map_err(|source| StoreError::Io {
+                    path: dir.clone(),
+                    source,
+                })?
+                .flatten()
+            {
+                let name = item.file_name();
+                let owned = name
+                    .to_str()
+                    .and_then(|s| s.strip_prefix(".staging-art_"))
+                    .is_some_and(|s| {
+                        s.len() == 32
+                            && s.bytes()
+                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    });
+                if owned
+                    && !record
+                        .deliverable_artifacts
+                        .iter()
+                        .any(|a| a.staged_path == item.path())
+                    && protocol::verify_private_file(&item.path()).is_ok()
+                {
+                    let _ = std::fs::remove_file(item.path());
+                }
+            }
             for artifact in &record.deliverable_artifacts {
                 if artifact.confirmed {
                     // The Hub already holds verified bytes; the staged copy is releasable.
@@ -236,11 +321,11 @@ impl TaskStore {
         Ok(dir)
     }
 
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, BTreeMap<TaskId, LocalTaskRecord>> {
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, Index> {
         self.index.read().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn write_guard(&self) -> std::sync::RwLockWriteGuard<'_, BTreeMap<TaskId, LocalTaskRecord>> {
+    fn write_guard(&self) -> std::sync::RwLockWriteGuard<'_, Index> {
         self.index.write().unwrap_or_else(PoisonError::into_inner)
     }
 

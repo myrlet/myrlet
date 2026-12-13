@@ -362,10 +362,8 @@ impl PiParser {
                 let key = format!("pi-unk:{msg_key}:{index}:{other}");
                 let count = self.unknown.entry(key.clone()).or_insert(0);
                 *count += 1;
-                let mut event = ActivityEvent::new(
-                    p::ActivityKind::Unknown,
-                    p::ActivityData::Unknown(p::UnknownData { count: *count }),
-                );
+                let mut event =
+                    ActivityEvent::new(p::ActivityData::Unknown(p::UnknownData { count: *count }));
                 event.key = Some(key);
                 event.source_type = Some("message".to_owned());
                 event.source_subtype = Some(other.to_owned());

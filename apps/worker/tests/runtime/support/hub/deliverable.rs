@@ -4,12 +4,11 @@
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
-use base64::Engine;
 use serde_json::{json, Value};
 
 use protocol::{
-    ArtifactChunkRequest, ArtifactRegistrationRequest, ArtifactUploadReceipt,
-    LinkRegistrationReceipt, LinkRegistrationRequest, TaskId,
+    ArtifactRegistrationRequest, ArtifactUploadReceipt, LinkRegistrationReceipt,
+    LinkRegistrationRequest, TaskId,
 };
 
 use super::auth::{bearer_ok, connection_ok, stale_write, unauthorized};
@@ -37,7 +36,8 @@ pub(super) async fn artifact_put(
     State(state): State<HubState>,
     Path((task_id, artifact_id)): Path<(String, String)>,
     headers: HeaderMap,
-    Json(body): Json<ArtifactRegistrationRequest>,
+    axum::extract::Query(body): axum::extract::Query<ArtifactRegistrationRequest>,
+    bytes: axum::body::Bytes,
 ) -> (StatusCode, Json<Value>) {
     if !bearer_ok(&headers) {
         return unauthorized();
@@ -48,101 +48,23 @@ pub(super) async fn artifact_put(
     if let Some(rejection) = deliverable_rejection(state.deliverable_mode, "ArtifactConflict") {
         return rejection;
     }
-    state
-        .deliverable_artifacts
-        .lock()
-        .unwrap()
-        .insert(artifact_id.clone(), (body.size_bytes, 0));
-    let receipt = ArtifactUploadReceipt {
-        task_id: TaskId::new(task_id),
-        artifact_id,
-        received_bytes: 0,
-        // A Hub that already holds the verified bytes confirms at registration.
-        confirmed: state.confirm_artifacts_on_put,
-    };
-    (
-        StatusCode::OK,
-        Json(serde_json::to_value(receipt).expect("artifact receipt json")),
-    )
-}
-
-pub(super) async fn artifact_chunk(
-    State(state): State<HubState>,
-    Path((task_id, artifact_id)): Path<(String, String)>,
-    headers: HeaderMap,
-    Json(body): Json<ArtifactChunkRequest>,
-) -> (StatusCode, Json<Value>) {
-    if !bearer_ok(&headers) {
-        return unauthorized();
-    }
-    if !connection_ok(&state, &headers) {
-        return stale_write();
-    }
-    if let Some(rejection) = deliverable_rejection(state.deliverable_mode, "ArtifactConflict") {
-        return rejection;
-    }
-    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(body.data_base64.as_bytes())
-    else {
+    if bytes.len() as u64 != body.size_bytes || protocol::sha256_hex(&bytes) != body.sha256 {
         return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "InvalidInput", "message": "chunk is not base64" })),
+            StatusCode::CONFLICT,
+            Json(json!({"error":"ArtifactVerificationFailed"})),
         );
-    };
-    let received_bytes = {
-        let mut artifacts = state.deliverable_artifacts.lock().unwrap();
-        let entry = artifacts.entry(artifact_id.clone()).or_insert((0, 0));
-        entry.1 = body.offset.saturating_add(bytes.len() as u64);
-        entry.1
-    };
+    }
     let receipt = ArtifactUploadReceipt {
         task_id: TaskId::new(task_id),
         artifact_id,
-        received_bytes,
-        confirmed: false,
-    };
-    (
-        StatusCode::OK,
-        Json(serde_json::to_value(receipt).expect("artifact chunk receipt json")),
-    )
-}
-
-pub(super) async fn artifact_finalize(
-    State(state): State<HubState>,
-    Path((task_id, artifact_id)): Path<(String, String)>,
-    headers: HeaderMap,
-) -> (StatusCode, Json<Value>) {
-    if !bearer_ok(&headers) {
-        return unauthorized();
-    }
-    if !connection_ok(&state, &headers) {
-        return stale_write();
-    }
-    if let Some(rejection) =
-        deliverable_rejection(state.deliverable_mode, "ArtifactVerificationFailed")
-    {
-        return rejection;
-    }
-    let size_bytes = state
-        .deliverable_artifacts
-        .lock()
-        .unwrap()
-        .get(&artifact_id)
-        .map_or(0, |(size, _)| *size);
-    let receipt = ArtifactUploadReceipt {
-        task_id: TaskId::new(task_id),
-        artifact_id,
-        received_bytes: size_bytes,
         confirmed: true,
     };
-    (
-        StatusCode::OK,
-        Json(serde_json::to_value(receipt).expect("artifact finalize receipt json")),
-    )
+    (StatusCode::OK, Json(serde_json::to_value(receipt).unwrap()))
 }
 
 pub(super) async fn artifact_delete(
     State(state): State<HubState>,
-    Path((_task_id, artifact_id)): Path<(String, String)>,
+    Path((_task_id, _artifact_id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> (StatusCode, Json<Value>) {
     if !bearer_ok(&headers) {
@@ -154,11 +76,6 @@ pub(super) async fn artifact_delete(
     if let Some(rejection) = deliverable_rejection(state.deliverable_mode, "ArtifactConflict") {
         return rejection;
     }
-    state
-        .deliverable_artifacts
-        .lock()
-        .unwrap()
-        .remove(&artifact_id);
     (StatusCode::NO_CONTENT, Json(Value::Null))
 }
 

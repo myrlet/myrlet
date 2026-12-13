@@ -14,18 +14,18 @@ use std::collections::HashSet;
 use rusqlite::Connection;
 
 use protocol::{
-    HubEventEnvelope, TaskDefinition, TaskId, TaskRecord, TaskStatus, TriggerTaskRequest,
+    HubEventEnvelope, TaskDefinition, TaskId, TaskReceipt, TaskStatus, TriggerTaskRequest,
     TriggerTaskResponse,
 };
 
 use super::{created_event, insert_new_task, task_status_events};
-use crate::access::{authenticated_coordinator, CoordinationCredential};
+use crate::access::Coordinator;
 use crate::capability::validate_required_capabilities as validate_capabilities;
 use crate::error::StoreError;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
 use crate::tasks::{
-    allocate_task_id, build_record, insert_task_with_status, require_authority, transition_task,
+    allocate_task_id, insert_task_with_status, require_authority, transition_task,
     validate_definition, validate_draft_definition, NewTask,
 };
 use crate::{TaskMutation, TriggerOutcome};
@@ -42,24 +42,25 @@ pub fn create_draft(
     conn: &mut Connection,
     idempotency_key: &str,
     def: &TaskDefinition,
-    credential: Option<&CoordinationCredential>,
+    credential: &Coordinator,
     now_ms: i64,
 ) -> Result<TaskMutation, StoreError> {
     validate_draft_definition(def)?;
     let digest = digest_request(def)?;
     let tx = conn.transaction()?;
-    let owner_worker_id = authenticated_coordinator(&tx, credential)?;
+    credential.authenticate(&tx)?;
+    let owner_worker_id = credential.owner();
     if let Some(hit) = check_idempotency(
         &tx,
         IdempotencyScope::new(OP_CREATE, owner_worker_id, idempotency_key),
         &digest,
     )? {
-        let record: TaskRecord = serde_json::from_str(&hit.response_json)?;
+        let record: TaskReceipt = serde_json::from_str(&hit.response_json)?;
         return Ok((record, Vec::new(), true));
     }
-    let row = insert_new_task(&tx, def, owner_worker_id, TaskStatus::Draft, now_ms)?;
-    let events = vec![created_event(&tx, &row, now_ms)?];
-    let record = build_record(&tx, &row)?;
+    let row = insert_new_task(&tx, def, credential, TaskStatus::Draft, now_ms)?;
+    let events = vec![created_event(&row, now_ms)];
+    let record = row.receipt();
     record_idempotency(
         &tx,
         IdempotencyScope::new(OP_CREATE, owner_worker_id, idempotency_key),
@@ -82,7 +83,7 @@ pub fn trigger_task(
     idempotency_key: &str,
     task_id: &TaskId,
     request: &TriggerTaskRequest,
-    credential: Option<&CoordinationCredential>,
+    credential: &Coordinator,
     now_ms: i64,
 ) -> Result<TriggerOutcome, StoreError> {
     let digest = digest_request(&serde_json::json!({
@@ -90,7 +91,8 @@ pub fn trigger_task(
         "request": request,
     }))?;
     let tx = conn.transaction()?;
-    let caller = authenticated_coordinator(&tx, credential)?;
+    credential.authenticate(&tx)?;
+    let caller = credential.owner();
     if let Some(hit) = check_idempotency(
         &tx,
         IdempotencyScope::new(OP_TRIGGER, caller, idempotency_key),
@@ -99,14 +101,14 @@ pub fn trigger_task(
         let response: TriggerTaskResponse = serde_json::from_str(&hit.response_json)?;
         return Ok((response, Vec::new(), true));
     }
-    require_authority(&tx, task_id, caller)?;
+    require_authority(&tx, task_id, credential)?;
     let row = load_task(&tx, task_id)?;
     // Terminal and already released Tasks cannot be triggered again. The single writer
     // makes a concurrent distinct trigger lose here after the winner commits.
-    if row.status != TaskStatus::Draft {
+    if row.status != Some(TaskStatus::Draft) {
         return Err(StoreError::InvalidTransition);
     }
-    let definition = row.definition()?;
+    let definition = row.claim_definition(&tx)?;
     // Validate the complete executable definition before any write; an incomplete draft is
     // reported as invalid input and stays a draft with no successor.
     validate_definition(&definition)?;
@@ -116,7 +118,7 @@ pub fn trigger_task(
     let status = crate::tasks::released_status(&tx, task_id)?;
     transition_task(&tx, &row, status, now_ms)?;
 
-    let mut events = task_status_events(&tx, task_id, status, now_ms)?;
+    let mut events = task_status_events(task_id, Some(status), now_ms);
 
     let next_draft_id = if definition.repeat {
         Some(create_successor_draft(
@@ -177,7 +179,7 @@ fn create_successor_draft(
         now_ms,
     )?;
     let row = load_task(tx, &successor_id)?;
-    events.push(created_event(tx, &row, now_ms)?);
+    events.push(created_event(&row, now_ms));
     Ok(successor_id)
 }
 

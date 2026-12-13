@@ -134,17 +134,18 @@ async fn open_session(
     startup_prompt: String,
 ) -> Result<(), open::OpenFailure> {
     match harness.launch.handshake {
+        crate::harness::Handshake::None => {}
         // Codex opens its thread through the App Server handshake.
         crate::harness::Handshake::AppServer => open::codex(driver, task_dir, model).await?,
-        crate::harness::Handshake::None => {}
-    }
-    // The run record's Session ID and model come from Pi's `get_state` reply.
-    if harness.launch.query_state
-        && !driver
-            .write(&crate::harness::pi::codec::Codec::get_state())
-            .await
-    {
-        return Err(open::OpenFailure::Undelivered);
+        // The run record's Session ID and model come from Pi's `get_state` reply.
+        crate::harness::Handshake::QueryState => {
+            if !driver
+                .write(&crate::harness::pi::codec::Codec::get_state())
+                .await
+            {
+                return Err(open::OpenFailure::Undelivered);
+            }
+        }
     }
     let actions = driver.machine.start(startup_prompt);
     driver.perform(actions).await;
@@ -370,7 +371,9 @@ mod tests {
     /// Once the stdout follower is lost, admission closes deterministically before any process
     /// termination: the driver publishes `closing` while the execution is still live, rejects a
     /// fresh Append with `Closing`, never advertises idle, and never writes the append natively.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    // Run admission on the current thread. The spawned termination task cannot race
+    // these synchronous transitions, and gets to run as soon as we await the exit.
+    #[tokio::test]
     async fn a_lost_stdout_follower_gates_admission_before_termination() {
         use protocol::{ControlOperation, ControlOutcome, ControlReason, TaskControlPayload};
 
@@ -378,13 +381,11 @@ mod tests {
         let dir = temp.path().join("task");
         protocol::ensure_private_dir(&dir).unwrap();
         let runner = ProcessRunner::new();
-        let (on_exit, _exited) = mpsc::channel(1);
-        // A native process that records everything it reads and ignores SIGTERM, so ordinary
-        // termination cannot win a timing race: the pre-termination window is deterministic
-        // until the runner's grace escalates to SIGKILL.
+        let (on_exit, mut exited) = mpsc::channel(1);
+        // Stay alive on EOF until the driver requests termination.
         let args = [
             "-c".to_owned(),
-            "trap '' TERM; while IFS= read -r line; do printf '%s\\n' \"$line\" >> stdin.log; done; exec sleep 60"
+            "while IFS= read -r line; do printf '%s\\n' \"$line\" >> stdin.log; done; exec sleep 60"
                 .to_owned(),
         ];
         let spec = SpawnSpec {
@@ -421,6 +422,14 @@ mod tests {
         // Hand over the startup prompt exactly as `open_session` does, then observe the loss.
         let actions = driver.machine.start("go".into());
         driver.perform(actions).await;
+        let log = dir.join("stdin.log");
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !std::fs::read_to_string(&log).is_ok_and(|text| text.contains("go")) {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the live process recorded its startup input");
         driver.on_follower_lost().await;
 
         // The pre-termination window: Closing is published, the process is still running, and
@@ -461,25 +470,13 @@ mod tests {
             ExecutionPhase::Running,
             "the rejection happened while the execution was still live"
         );
-        // Nothing was written to the native process for the rejected append.
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        let stdin = std::fs::read_to_string(dir.join("stdin.log")).unwrap_or_default();
-        assert!(
-            !stdin.contains("must not be accepted"),
-            "the rejected append never reached the native process: {stdin:?}"
-        );
-        // Ordinary termination still converges afterwards.
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_secs(15), async {
-                driver
-                    .phase
-                    .wait_for(|phase| *phase != ExecutionPhase::Running)
-                    .await
-                    .is_ok()
-            })
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(15), exited.recv())
             .await
-            .is_ok(),
-            "the execution still terminates"
-        );
+            .expect("the execution terminates")
+            .expect("the runner observed group exit");
+        assert_eq!(ended.execution_ref, execution_ref);
+        assert_eq!(*driver.phase.borrow(), ExecutionPhase::Ended);
+        let stdin = std::fs::read_to_string(log).unwrap();
+        assert!(!stdin.contains("must not be accepted"), "{stdin:?}");
     }
 }

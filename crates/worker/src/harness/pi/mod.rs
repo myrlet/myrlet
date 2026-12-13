@@ -5,11 +5,10 @@ pub(crate) mod codec;
 
 use crate::activity::Inner;
 
-use super::{Events, Handshake, Harness, HarnessKind, Launch, Layout, ModelArg};
+use super::{Events, Handshake, Harness, Launch, ModelArg};
 
 pub(super) fn harness() -> Harness {
     Harness {
-        kind: HarnessKind::Pi,
         launch: &LAUNCH,
         profile: super::state::Profile {
             steer: true,
@@ -21,7 +20,6 @@ pub(super) fn harness() -> Harness {
             codec: || super::codec::Codec::Pi(codec::Codec::default()),
             parser: |usage| Inner::Pi(activity::PiParser::new(usage)),
         },
-        session_layout: Layout::Pi,
     }
 }
 
@@ -29,6 +27,5 @@ static LAUNCH: Launch = Launch {
     args: &["--mode", "rpc"],
     model: ModelArg::Cli,
     // The run record's Session ID and model come from Pi's `get_state` reply.
-    query_state: true,
-    handshake: Handshake::None,
+    handshake: Handshake::QueryState,
 };

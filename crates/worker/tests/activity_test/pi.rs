@@ -30,7 +30,7 @@ fn pi_stream_reconciles_tool_representations_and_counts_completed_edits() {
         let runs: Vec<_> = events
             .iter()
             .filter(|event| {
-                matches!(&event.data, p::ActivityData::Command(data) if data.command == command)
+                matches!(&event.data, p::ActivityData::ToolCall(data) if data.input.as_ref().unwrap()["command"] == command)
             })
             .collect();
         assert!(!runs.is_empty(), "{command}");
@@ -38,7 +38,7 @@ fn pi_stream_reconciles_tool_representations_and_counts_completed_edits() {
         assert!(runs.iter().all(|event| event.key == key), "{command}");
         assert!(runs.iter().any(|event| matches!(
             &event.data,
-            p::ActivityData::Command(data)
+            p::ActivityData::ToolCall(data)
                 if data.status == p::ActivityStatus::Completed
                     && data.is_error == Some(false)
                     && data.duration_ms.is_some()
@@ -236,7 +236,7 @@ fn pi_thinking_without_a_designated_summary_projects_no_display_text() {
 }
 
 #[test]
-fn pi_completion_only_observation_is_still_visible_with_its_specialized_kind() {
+fn pi_completion_only_observation_is_still_visible_with_its_native_name() {
     let stream = [
         json!({"type":"tool_execution_end","toolCallId":"b1","toolName":"bash",
                "args":{"command":"echo hi"},
@@ -251,13 +251,13 @@ fn pi_completion_only_observation_is_still_visible_with_its_specialized_kind() {
     let events = events(projected);
     let command = events
         .iter()
-        .find(|event| matches!(event.data, p::ActivityData::Command(_)))
+        .find(|event| matches!(event.data, p::ActivityData::ToolCall(_)))
         .expect("a completion-only bash call is visible");
     assert!(matches!(
         &command.data,
-        p::ActivityData::Command(data)
+        p::ActivityData::ToolCall(data)
             if data.status == p::ActivityStatus::Completed
-                && data.command == "echo hi"
+                && data.input.as_ref().unwrap()["command"] == "echo hi"
                 && data.output.as_deref() == Some("hi")
                 && data.duration_ms == Some(15)
     ));

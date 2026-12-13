@@ -19,7 +19,6 @@ use crate::activity;
 use crate::error::StoreError;
 use crate::reads;
 use crate::task_row::load_task;
-use crate::tasks::build_record;
 
 /// Maximum number of one-hop related Tasks returned with a Worker-scoped read.
 pub const MAX_RELATED_SUMMARIES: usize = 200;
@@ -170,7 +169,7 @@ pub fn task_tree_for_worker(
     let (related, related_truncated) = related_summaries(conn, task_id)?;
     Ok(Some(TaskTreeResponse {
         root_task_id: row.root_task_id.clone(),
-        tasks: vec![build_record(conn, &row)?],
+        tasks: vec![crate::reads::record(conn, &row)?],
         related,
         related_truncated,
         truncated: false,

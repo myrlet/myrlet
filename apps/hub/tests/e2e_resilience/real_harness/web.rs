@@ -144,7 +144,10 @@ async fn web_detail_observation(kind: &'static str) {
         "message": "Also include WEB-OK in your final reply.", "delivery": "followUp"
     });
     let append = web.append(&id, request.clone()).await;
-    assert_eq!(append["outcome"], "accepted", "append: {append}");
+    assert!(
+        super::interaction::active_follow_up(kind, &append),
+        "append: {append}"
+    );
     let retry = web.append(&id, request).await;
     assert_eq!(
         (retry["outcome"].clone(), retry["reason"].clone()),

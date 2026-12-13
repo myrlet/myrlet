@@ -18,6 +18,9 @@ pub async fn stats(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     require_global_reader(&state, &headers).await?;
-    let overview = state.store.stats(state.online_map(), now_ms()).await?;
-    Ok(Json(overview).into_response())
+    crate::http::read_page(&state, async {
+        let overview = state.store.stats(state.online_map(), now_ms()).await?;
+        Ok(Json(overview).into_response())
+    })
+    .await
 }

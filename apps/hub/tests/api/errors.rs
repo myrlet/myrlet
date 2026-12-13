@@ -203,9 +203,8 @@ async fn method_not_allowed_advertises_the_exact_allow_per_registered_route() {
     // its 405 must carry. Static routes (`tasks/drafts`, `workers/connect`, `workers/claim`)
     // must not be shadowed by their parameterized siblings.
     let cases = [
-        ("POST", "/health".to_string(), "GET, HEAD"),
         ("POST", "/v1/health".to_string(), "GET, HEAD"),
-        ("GET", "/v1/pair".to_string(), "POST"),
+        ("GET", "/v1/worker/pair".to_string(), "POST"),
         ("GET", "/v1/auth/device-requests".to_string(), "POST"),
         ("GET", "/v1/auth/device-token".to_string(), "POST"),
         ("GET", "/v1/auth/web/login".to_string(), "POST"),
@@ -229,13 +228,12 @@ async fn method_not_allowed_advertises_the_exact_allow_per_registered_route() {
         ("POST", "/v1/events".to_string(), "GET, HEAD"),
         ("DELETE", "/v1/tasks".to_string(), "GET, HEAD, POST"),
         ("PATCH", "/v1/tasks/drafts".to_string(), "POST"),
-        ("DELETE", format!("/v1/tasks/{task_id}"), "GET, HEAD, POST"),
+        ("DELETE", format!("/v1/tasks/{task_id}"), "GET, HEAD, PATCH"),
         ("POST", format!("/v1/tasks/{task_id}/tree"), "GET, HEAD"),
         // Keep the empty ID segment: Axum matched the tree route, not the Task route.
         ("POST", "/v1/tasks//tree".to_string(), "GET, HEAD"),
         ("GET", format!("/v1/tasks/{task_id}/trigger"), "POST"),
         ("GET", format!("/v1/tasks/{task_id}/cancel"), "POST"),
-        ("GET", format!("/v1/tasks/{task_id}/finish"), "POST"),
         ("GET", format!("/v1/tasks/{task_id}/owner"), "POST"),
         ("PATCH", format!("/v1/tasks/{task_id}/control"), "POST"),
         (
@@ -267,8 +265,8 @@ async fn method_not_allowed_advertises_the_exact_allow_per_registered_route() {
         ),
         ("GET", "/v1/enrollment-codes".to_string(), "POST"),
         ("POST", "/v1/workers".to_string(), "GET, HEAD"),
-        ("POST", "/v1/workers/connect".to_string(), "GET, HEAD"),
-        ("GET", "/v1/workers/claim".to_string(), "POST"),
+        ("POST", "/v1/worker/connect".to_string(), "GET, HEAD"),
+        ("GET", "/v1/worker/claim".to_string(), "POST"),
         (
             "DELETE",
             "/v1/workers/0000000000000000".to_string(),
@@ -310,30 +308,11 @@ async fn method_not_allowed_advertises_the_exact_allow_per_registered_route() {
             format!("/v1/worker/tasks/{task_id}/activity"),
             "POST",
         ),
-        (
-            "GET",
-            format!("/v1/worker/tasks/{task_id}/archive/chunks"),
-            "POST",
-        ),
-        (
-            "GET",
-            format!("/v1/worker/tasks/{task_id}/archive/finalize"),
-            "POST",
-        ),
+        ("GET", format!("/v1/worker/tasks/{task_id}/archive"), "PUT"),
         (
             "GET",
             format!("/v1/worker/tasks/{task_id}/deliverable/artifacts/art_1"),
             "PUT, DELETE",
-        ),
-        (
-            "GET",
-            format!("/v1/worker/tasks/{task_id}/deliverable/artifacts/art_1/chunks"),
-            "POST",
-        ),
-        (
-            "GET",
-            format!("/v1/worker/tasks/{task_id}/deliverable/artifacts/art_1/finalize"),
-            "POST",
         ),
         (
             "GET",

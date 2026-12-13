@@ -3,7 +3,7 @@
 //! keeps serving the accepted history locally while the Worker or the Hub restarts.
 //!
 //! The fixed 10-second cadence makes this scenario deliberately slower than the Task
-//! scenarios; every wait is bounded and observes a real process or persisted spool file.
+//! scenarios; every wait is bounded and observes a real process.
 //!
 //! Resource sampling reads Linux `/proc` and cgroup counters, so this scenario runs on
 //! Linux only; non-Linux platforms report no CPU usage by design.
@@ -66,7 +66,7 @@ async fn history(hub_url: &str, worker_id: &str) -> Value {
 }
 
 #[tokio::test]
-async fn a_real_worker_samples_under_load_and_replays_across_restarts() {
+async fn a_real_worker_samples_under_load_and_resumes_across_restarts() {
     let (hub_bin, worker_bin, cli_bin) = binaries();
     let directory = tempfile::tempdir().expect("temp dir");
     let home = directory.path().join("home");
@@ -169,7 +169,7 @@ async fn a_real_worker_samples_under_load_and_replays_across_restarts() {
         json!(offline_seq)
     );
 
-    // 5. Restart the Worker: its persistent sequence advances rather than resetting.
+    // 5. Restart the Worker: fresh samples use later keys.
     worker = spawn_daemon(&worker_bin, &[("MYRLET_HOME", home_env), SHARED_BOUNDARY]);
     poll(
         "the restarted worker to come online",
@@ -185,36 +185,22 @@ async fn a_real_worker_samples_under_load_and_replays_across_restarts() {
         },
     );
 
-    // 6. Take the Hub down while the Worker keeps sampling. The durable spool must hold the
-    //    new sample, and the restarted Hub must receive it when the Worker reconnects.
+    // No pending queue builds up through a full offline sampling interval.
     shutdown(&mut hub.0, "hub");
-    let spool_path = home.join("worker/metrics-spool.json");
-    let pending_seq = poll(
-        "the worker to spool a sample while the Hub is down",
-        Duration::from_secs(30),
-        || {
-            let bytes = std::fs::read(&spool_path).ok()?;
-            let spool: Value = serde_json::from_slice(&bytes).ok()?;
-            let newest = spool["samples"]
-                .as_array()?
-                .iter()
-                .filter_map(|sample| sample["sampleSeq"].as_u64())
-                .max()?;
-            (newest > seq_after_worker_restart).then_some(newest)
-        },
-    );
+    tokio::time::sleep(Duration::from_secs(11)).await;
+    assert!(!home.join("worker/metrics-spool.json").exists());
     hub = start_hub_on_port(&hub_bin, &home, port).await;
-    let replayed = poll(
-        "the spooled sample to replay after the Hub restarts",
+    let resumed = poll(
+        "new measurements to resume after the Hub restarts",
         Duration::from_secs(45),
         || {
             let seq = latest_sample(&admin)["sampleSeq"].as_u64().unwrap_or(0);
-            (seq >= pending_seq).then_some(seq)
+            (seq > seq_after_worker_restart).then_some(seq)
         },
     );
-    assert!(replayed >= pending_seq);
+    assert!(resumed > seq_after_worker_restart);
 
-    // 7. A final Hub restart with the Worker stopped still serves the replayed history.
+    // 7. A final Hub restart with the Worker stopped still serves the resumed history.
     shutdown(&mut worker.0, "worker");
     shutdown(&mut hub.0, "hub");
     let _final_hub = start_hub_on_port(&hub_bin, &home, port).await;
@@ -224,6 +210,6 @@ async fn a_real_worker_samples_under_load_and_replays_across_restarts() {
         retained["metrics"]["latest"]["sampleSeq"]
             .as_u64()
             .unwrap_or(0)
-            >= pending_seq
+            >= resumed
     );
 }

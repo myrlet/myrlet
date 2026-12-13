@@ -31,16 +31,12 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 export interface EventLoopOptions {
   readonly client: HubClient;
   readonly signal: AbortSignal;
-  readonly getCursor: () => number;
   readonly isLive: () => boolean;
-  readonly onOpen: (reconnected: boolean) => void;
+  readonly onOpen: () => void;
   readonly onEvent: (event: HubEventEnvelope) => void;
   /** The stream stopped; the caller may clear its "open" ref. */
   readonly onClosed?: () => void;
   readonly onUnauthorized: () => void;
-  /** Re-read the Snapshot after `410 CursorExpired`; `true` reopens immediately. */
-  readonly onCursorExpired: () => Promise<boolean>;
-  readonly onResynced: () => void;
   readonly setConnection: (status: "reconnecting") => void;
 }
 
@@ -48,29 +44,23 @@ export interface EventLoopOptions {
 export async function runEventLoop({
   client,
   signal,
-  getCursor,
   isLive,
   onOpen,
   onEvent,
   onClosed,
   onUnauthorized,
-  onCursorExpired,
-  onResynced,
   setConnection,
 }: EventLoopOptions): Promise<void> {
   let attempt = 0;
 
   while (!signal.aborted && isLive()) {
-    const cursor = getCursor();
     const outcome = await client.openEvents(
-      cursor > 0 ? cursor : null,
       signal,
       {
         onOpen: () => {
-          const reconnected = attempt > 0;
           attempt = 0;
           if (!signal.aborted && isLive()) {
-            onOpen(reconnected);
+            onOpen();
           }
         },
         onEvent: (envelope) => {
@@ -93,20 +83,6 @@ export async function runEventLoop({
     }
     if (outcome === "aborted") {
       return;
-    }
-
-    if (outcome === "cursor_expired") {
-      attempt = 0;
-      setConnection("reconnecting");
-      const reloaded = await onCursorExpired();
-      if (signal.aborted || !isLive()) {
-        return;
-      }
-      if (reloaded) {
-        onResynced();
-        // Reopen SSE from the fresh cursor; `onOpen` marks connected.
-        continue;
-      }
     }
 
     attempt = Math.min(attempt + 1, MAX_BACKOFF_ATTEMPT);

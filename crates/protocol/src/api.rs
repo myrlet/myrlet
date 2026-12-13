@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::id::{SpaceId, TaskId, WorkerId};
 use crate::snapshot::{SnapshotTaskSummary, SnapshotWorker};
-use crate::task::{RelatedTaskSummary, TaskExecution, TaskRecord, TaskRouting, TaskStatus};
+use crate::task::{RelatedTaskSummary, TaskRecord, TaskStatus};
 use crate::ws::ExecutionState;
 
 /// Maximum accepted JSON request body for Hub HTTP writes.
@@ -83,7 +83,7 @@ impl fmt::Debug for CreateEnrollmentCodeResponse {
     }
 }
 
-/// `POST /v1/pair` request.
+/// `POST /v1/worker/pair` request.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PairWorkerRequest {
@@ -101,11 +101,20 @@ impl fmt::Debug for PairWorkerRequest {
     }
 }
 
+/// Outcome at commit time. Group state is derived on reads, never frozen in a receipt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskReceipt {
+    pub id: TaskId,
+    pub status: Option<TaskStatus>,
+    pub owner_worker_id: Option<WorkerId>,
+}
+
 /// `POST /v1/tasks` response: the authorized Task and whether it became `queued`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubmitTaskResponse {
-    pub task: TaskRecord,
+    pub task: TaskReceipt,
     /// `true` when every prerequisite was already `finished` and the Task is `queued`.
     pub eligible: bool,
 }
@@ -126,6 +135,52 @@ pub struct TriggerTaskResponse {
     pub status: TaskStatus,
     /// The one successor draft created for a repeat draft; `null` for an ordinary draft.
     pub next_draft_id: Option<TaskId>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskRoutingUpdate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_capabilities: Option<Vec<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub preferred_worker_id: Option<Option<WorkerId>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub preferred_role: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub preferred_executor_kind: Option<Option<crate::ExecutorKind>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskExecutionUpdate {
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub preferred_model: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub timeout_seconds: Option<Option<u64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion_policy: Option<crate::CompletionPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameters: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 /// Fields a principal with authority may still change while a Task is unclaimed: every
@@ -160,9 +215,9 @@ pub struct PendingTaskUpdate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_references: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub routing: Option<TaskRouting>,
+    pub routing: Option<TaskRoutingUpdate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub execution: Option<TaskExecution>,
+    pub execution: Option<TaskExecutionUpdate>,
     /// Draft-only manual-repeat setting; an absent field leaves the stored value unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeat: Option<bool>,
@@ -208,11 +263,6 @@ impl CancelTaskRequest {
         Ok(())
     }
 }
-
-/// `POST /v1/tasks/{id}/finish` request for a coordination-only Task.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FinishTaskRequest {}
 
 /// `POST /v1/tasks/{id}/owner` request: take ownership. It carries no fields.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -343,7 +393,7 @@ impl TaskCursor {
     }
 }
 
-/// `GET /v1/tasks` response: bounded Task summaries plus the Snapshot event cursor.
+/// `GET /v1/tasks` response: bounded Task summaries.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskListResponse {
@@ -353,7 +403,6 @@ pub struct TaskListResponse {
     /// Opaque cursor for the next page; `null` on the last page.
     #[serde(default)]
     pub next_cursor: Option<String>,
-    pub event_cursor: u64,
 }
 
 /// `GET /v1/workers` response.
@@ -522,7 +571,6 @@ mod tests {
             serde_json::from_str::<CancelTaskRequest>(r#"{"unknownField":3,"reason":"stop"}"#)
                 .is_err()
         );
-        assert!(serde_json::from_str::<FinishTaskRequest>(r#"{"unknownField":3}"#).is_err());
         assert_eq!(
             serde_json::from_str::<TakeOwnershipRequest>("{}").unwrap(),
             TakeOwnershipRequest {}
@@ -562,7 +610,7 @@ mod tests {
             dependencies: Vec::new(),
             blocked_by: Vec::new(),
             title: "Related".into(),
-            status: TaskStatus::Queued,
+            state: crate::TaskState::Execution(TaskStatus::Queued),
         };
         let value = serde_json::to_value(TaskReadResponse::Related {
             summary: summary.clone(),

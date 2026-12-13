@@ -58,7 +58,7 @@ async fn update_worker_sets_each_present_attribute() {
     )
     .await;
     assert_eq!(code, ExitCode::from(2u8));
-    assert!(err.contains("worker or owner"), "{err}");
+    assert!(err.contains("possible values: worker, owner"), "{err}");
 }
 
 #[tokio::test]
@@ -102,7 +102,7 @@ async fn capabilities_list_create_and_delete() {
 async fn cancel_sends_one_request_with_a_worker_bearer_token() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", &url);
 
     let (code, _, err) =
         run_with_home(&["cancel", "QD4DP96DK78W5V6Z"], &url, None, home.path()).await;
@@ -120,7 +120,7 @@ async fn cancel_sends_one_request_with_a_worker_bearer_token() {
 async fn cancel_surfaces_the_hub_forbidden_response() {
     let hub = Hub::with_cancel_reply(CancelReply::Forbidden);
     let url = start(hub.clone()).await;
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", &url);
 
     let (code, _, err) =
         run_with_home(&["cancel", "QD4DP96DK78W5V6Z"], &url, None, home.path()).await;
@@ -144,7 +144,7 @@ async fn cancel_surfaces_the_hub_forbidden_response() {
 async fn hub_error_details_are_appended_to_human_output() {
     let hub = Hub::with_cancel_reply(CancelReply::InvalidInput);
     let url = start(hub.clone()).await;
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", &url);
 
     let (code, _, err) =
         run_with_home(&["cancel", "QD4DP96DK78W5V6Z"], &url, None, home.path()).await;

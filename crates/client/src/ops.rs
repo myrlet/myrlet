@@ -3,11 +3,11 @@
 use std::fmt;
 
 use protocol::{
-    ActivityPage, CancelTaskRequest, FinishTaskRequest, GlobalSnapshot, HealthResponse,
-    PendingTaskUpdate, StatsResponse, TakeOwnershipRequest, TaskArchiveFilter,
-    TaskBundleImportRequest, TaskBundleImportResponse, TaskDefinition, TaskEligibility, TaskId,
-    TaskListQuery, TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection,
-    TaskTreeResponse, TriggerTaskRequest, TriggerTaskResponse, SNAPSHOT_SCHEMA_VERSION,
+    ActivityPage, CancelTaskRequest, GlobalSnapshot, HealthResponse, PendingTaskUpdate,
+    StatsResponse, TakeOwnershipRequest, TaskArchiveFilter, TaskBundleImportRequest,
+    TaskBundleImportResponse, TaskDefinition, TaskEligibility, TaskId, TaskListQuery,
+    TaskListResponse, TaskReadResponse, TaskReceipt, TaskTreeDirection, TaskTreeResponse,
+    TriggerTaskRequest, TriggerTaskResponse, SNAPSHOT_SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
 use tokio::io::AsyncWriteExt;
@@ -59,7 +59,7 @@ impl Client {
     pub async fn health(&self) -> Result<HealthResponse, ClientError> {
         decode_direct(
             &self
-                .exchange("GET", "/v1/health", false, None, None)
+                .exchange(reqwest::Method::GET, "/v1/health", false, None, None)
                 .await?,
         )
     }
@@ -125,7 +125,7 @@ impl Client {
         &self,
         idempotency_key: &str,
         def: &TaskDefinition,
-    ) -> Result<TaskRecord, ClientError> {
+    ) -> Result<TaskReceipt, ClientError> {
         let body = self
             .post("/v1/tasks", Some(idempotency_key), encode_json(def))
             .await?;
@@ -139,7 +139,7 @@ impl Client {
         &self,
         idempotency_key: &str,
         def: &TaskDefinition,
-    ) -> Result<TaskRecord, ClientError> {
+    ) -> Result<TaskReceipt, ClientError> {
         let body = self
             .post("/v1/tasks/drafts", Some(idempotency_key), encode_json(def))
             .await?;
@@ -224,12 +224,7 @@ impl Client {
             .map_err(|error| ClientError::Transport(error.to_string()))?;
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
-            let body = response
-                .bytes()
-                .await
-                .map_err(|error| ClientError::Transport(error.to_string()))?
-                .to_vec();
-            return Err(ClientError::from_http_response(status, &body));
+            return Err(transport::http_error(response).await);
         }
         let mut written = 0u64;
         while let Some(chunk) = response
@@ -285,19 +280,25 @@ impl Client {
         decode_direct(&self.get(&format!("/v1/tasks/{id}/eligibility")).await?)
     }
 
-    /// Apply edits to an unclaimed Task (`POST /v1/tasks/{id}`); no version fence.
+    /// Apply edits to an unclaimed Task (`PATCH /v1/tasks/{id}`); no version fence.
     pub async fn update_task(
         &self,
         idempotency_key: &str,
         id: &TaskId,
         req: &PendingTaskUpdate,
-    ) -> Result<TaskRecord, ClientError> {
+    ) -> Result<TaskReceipt, ClientError> {
         if !id.is_canonical() {
             return Err(invalid_id());
         }
         let path = format!("/v1/tasks/{id}");
         let body = self
-            .post(&path, Some(idempotency_key), encode_json(req))
+            .exchange(
+                reqwest::Method::PATCH,
+                &path,
+                true,
+                Some(idempotency_key),
+                Some(encode_json(req)),
+            )
             .await?;
         decode_direct(&body)
     }
@@ -308,28 +309,11 @@ impl Client {
         idempotency_key: &str,
         id: &TaskId,
         req: &CancelTaskRequest,
-    ) -> Result<TaskRecord, ClientError> {
+    ) -> Result<TaskReceipt, ClientError> {
         if !id.is_canonical() {
             return Err(invalid_id());
         }
         let path = format!("/v1/tasks/{id}/cancel");
-        let body = self
-            .post(&path, Some(idempotency_key), encode_json(req))
-            .await?;
-        decode_direct(&body)
-    }
-
-    /// Finish a coordination-only Task (`POST /v1/tasks/{id}/finish`).
-    pub async fn finish_task(
-        &self,
-        idempotency_key: &str,
-        id: &TaskId,
-        req: &FinishTaskRequest,
-    ) -> Result<TaskRecord, ClientError> {
-        if !id.is_canonical() {
-            return Err(invalid_id());
-        }
-        let path = format!("/v1/tasks/{id}/finish");
         let body = self
             .post(&path, Some(idempotency_key), encode_json(req))
             .await?;
@@ -341,7 +325,7 @@ impl Client {
         &self,
         idempotency_key: &str,
         id: &TaskId,
-    ) -> Result<TaskRecord, ClientError> {
+    ) -> Result<TaskReceipt, ClientError> {
         if !id.is_canonical() {
             return Err(invalid_id());
         }
@@ -379,8 +363,9 @@ impl Client {
     }
 
     /// Authenticated `GET` returning the raw body on a 2xx status.
-    pub(crate) async fn get(&self, path: &str) -> Result<Vec<u8>, ClientError> {
-        self.exchange("GET", path, true, None, None).await
+    pub(crate) async fn get(&self, path: &str) -> Result<bytes::Bytes, ClientError> {
+        self.exchange(reqwest::Method::GET, path, true, None, None)
+            .await
     }
 
     /// Authenticated `POST` with an explicit optional idempotency key and request body.
@@ -389,40 +374,40 @@ impl Client {
         path: &str,
         idempotency_key: Option<&str>,
         body: Vec<u8>,
-    ) -> Result<Vec<u8>, ClientError> {
-        self.exchange("POST", path, true, idempotency_key, Some(body))
-            .await
+    ) -> Result<bytes::Bytes, ClientError> {
+        self.exchange(
+            reqwest::Method::POST,
+            path,
+            true,
+            idempotency_key,
+            Some(body),
+        )
+        .await
     }
 
-    /// Resumable SSE stream (`GET /v1/events`), resuming from `cursor` when given.
-    pub async fn open_events(&self, cursor: Option<u64>) -> Result<EventStream, ClientError> {
+    /// Open a live subscription before refreshing the snapshot.
+    pub async fn open_events(&self) -> Result<EventStream, ClientError> {
         let url = format!("{}/v1/events", self.base_url);
-        let cursor = cursor.map(|seq| seq.to_string());
-        transport::open_sse(&self.http, &url, &self.bearer, cursor.as_deref()).await
+        transport::open_sse(&self.http, &url, &self.bearer).await
     }
 
     /// Send one request and map non-2xx responses onto typed [`ClientError`]s.
     pub(crate) async fn exchange(
         &self,
-        method: &str,
+        method: reqwest::Method,
         path: &str,
         authenticated: bool,
         idempotency_key: Option<&str>,
         body: Option<Vec<u8>>,
-    ) -> Result<Vec<u8>, ClientError> {
+    ) -> Result<bytes::Bytes, ClientError> {
         let url = format!("{}{path}", self.base_url);
         let bearer = authenticated.then_some(self.bearer.as_str());
-        let (status, body) =
-            transport::send(&self.http, method, &url, bearer, idempotency_key, body).await?;
-        if (200..300).contains(&status) {
-            return Ok(body);
-        }
-        Err(ClientError::from_http_response(status, &body))
+        transport::send(&self.http, method, &url, bearer, idempotency_key, body).await
     }
 }
 
 /// Single-pass JSON decode into a canonical DTO (never routes through `serde_json::Value`).
-pub fn decode_direct<R: DeserializeOwned>(body: &[u8]) -> Result<R, ClientError> {
+pub(crate) fn decode_direct<R: DeserializeOwned>(body: &[u8]) -> Result<R, ClientError> {
     serde_json::from_slice(body).map_err(|error| ClientError::Decode(error.to_string()))
 }
 
@@ -437,10 +422,18 @@ pub(crate) fn invalid_id() -> ClientError {
 
 /// Require an absolute `http(s)` Hub URL with no query or fragment; trailing `/` is trimmed.
 fn normalize_base_url(raw: &str) -> Result<String, ClientError> {
-    let parsed = url::Url::parse(raw).map_err(|_| ClientError::InvalidUrl(raw.to_string()))?;
+    let parsed = url::Url::parse(raw)
+        .map_err(|_| ClientError::InvalidUrl("expected an HTTP(S) Hub URL".into()))?;
     let absolute = matches!(parsed.scheme(), "http" | "https") && parsed.host().is_some();
-    if !absolute || parsed.query().is_some() || parsed.fragment().is_some() {
-        return Err(ClientError::InvalidUrl(raw.to_string()));
+    if !absolute
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err(ClientError::InvalidUrl(
+            "expected an HTTP(S) Hub URL".into(),
+        ));
     }
     Ok(parsed.as_str().trim_end_matches('/').to_string())
 }

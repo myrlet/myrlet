@@ -45,11 +45,11 @@ Admin 有三种凭据面，由[授权 — Admin 凭据生命周期](../../archit
 三者的规则：
 
 - 把它们放在独立的可信操作者环境中。
-- 绝不把它们暴露给 Worker 或 Harness 环境。Worker 不会向 Harness 注入 Admin 凭据。
+- 绝不把它们暴露给 Worker 或 Harness 环境。Worker 不会向 Harness 注入 Admin 凭据，并会从其环境中移除 `MYRLET_ADMIN_TOKEN`。
 - 不要把它们放进任务 Prompt、命令、仓库文件、镜像或日志中。
 - `MYRLET_ADMIN_TOKEN` 仍是仅供 CLI 用于非交互场景的可选覆盖；它是普通的可吊销 Admin 凭据，绝不授予 Local Root。
 
-Worker 或 Owner Agent 使用位于 `$MYRLET_HOME/worker/credentials.json` 的 Worker 凭据，并继承 Hub 分配的层级。没有单独的 Agent 凭据。
+Worker 或 Owner Agent 使用位于 `$MYRLET_HOME/worker/credentials.json` 的 Worker 凭据，并继承 Hub 分配的层级。该文件把凭据绑定到配对或导入时的 Hub 来源，Worker 和 CLI 拒绝把它发送到其他来源。没有单独的 Agent 凭据。
 
 要恢复访问，请在 Hub 主机上使用 Local Root：
 

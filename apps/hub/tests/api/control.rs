@@ -89,10 +89,6 @@ async fn claimed(hub: &Hub) -> (String, String, Socket, String) {
     (worker_id, credential, socket, task_id)
 }
 
-async fn event_cursor(hub: &Hub) -> u64 {
-    hub.store().latest_seq().await.unwrap()
-}
-
 #[tokio::test]
 async fn control_needs_task_write_authority_and_a_valid_body() {
     let hub = start().await;
@@ -204,7 +200,7 @@ async fn an_offline_claiming_worker_is_unavailable() {
 async fn a_correlated_reply_round_trips_and_nothing_is_persisted() {
     let hub = start().await;
     let (worker_id, _credential, mut socket, task_id) = claimed(&hub).await;
-    let before = event_cursor(&hub).await;
+    let mut changes = hub.state().events_tx.subscribe();
 
     let request = spawn_request(&hub, "POST", &task_id, ADMIN, Some(APPEND));
     let frame = next_control(&mut socket).await;
@@ -215,7 +211,7 @@ async fn a_correlated_reply_round_trips_and_nothing_is_persisted() {
     let message_id = frame["messageId"].as_str().unwrap().to_owned();
     let reply = json!({
         "taskId": task_id, "requestId": "req_append", "operation": "append",
-        "outcome": "accepted", "delivery": "followUp", "reason": "heldByWorker",
+        "outcome": "accepted", "delivery": "followUp", "reason": null,
     });
     send_json(
         &mut socket,
@@ -226,14 +222,13 @@ async fn a_correlated_reply_round_trips_and_nothing_is_persisted() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["outcome"], "accepted");
     assert_eq!(body["delivery"], "followUp");
-    assert_eq!(body["reason"], "heldByWorker");
+    assert!(body["reason"].is_null());
     assert!(body.get("state").is_none(), "append carries no live state");
 
-    assert_eq!(
-        event_cursor(&hub).await,
-        before,
-        "a control request writes no event"
-    );
+    assert!(matches!(
+        changes.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
     let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
     assert_eq!(shown.1["task"]["status"], "dispatched");
     assert_eq!(
@@ -372,7 +367,7 @@ async fn claimed_policy(hub: &Hub, policy: &str) -> (String, String, Socket, Str
     assert_eq!(wakeup["payload"]["taskId"], task_id);
     let claimed = hub
         .post_worker(
-            "/v1/workers/claim",
+            "/v1/worker/claim",
             &credential,
             &connection,
             &claim_body(&task_id),
@@ -401,7 +396,7 @@ async fn close_relays_one_correlated_request_with_write_authority() {
     assert_eq!(status, 403, "{body}");
     assert_eq!(body["error"], "NotTaskOwner");
 
-    let before = event_cursor(&hub).await;
+    let mut changes = hub.state().events_tx.subscribe();
     let request = spawn_request(&hub, "POST", &task_id, ADMIN, Some(CLOSE));
     let frame = next_control(&mut socket).await;
     assert_eq!(frame["payload"]["operation"], "close");
@@ -422,11 +417,10 @@ async fn close_relays_one_correlated_request_with_write_authority() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["outcome"], "accepted");
     assert!(body.get("delivery").is_none(), "close carries no delivery");
-    assert_eq!(
-        event_cursor(&hub).await,
-        before,
-        "an accepted close writes no event and never means Finish"
-    );
+    assert!(matches!(
+        changes.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
     let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
     assert_eq!(shown.1["task"]["status"], "dispatched");
 }

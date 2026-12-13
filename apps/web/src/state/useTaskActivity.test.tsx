@@ -47,19 +47,18 @@ function toolItem(
 
 function statusOf(entry: ActivityItem): string | null {
   const data = entry.data;
-  if ("omittedBytes" in data) return null;
   return "status" in data ? data.status : null;
 }
 
 function outputOf(entry: ActivityItem): string | null {
-  if (entry.kind === "toolCall" && !("omittedBytes" in entry.data)) {
+  if (entry.kind === "toolCall") {
     return entry.data.output ?? null;
   }
   return null;
 }
 
 function textOf(entry: ActivityItem): string | null {
-  if (entry.kind === "message" && !("omittedBytes" in entry.data)) {
+  if (entry.kind === "message") {
     return entry.data.text;
   }
   return null;
@@ -76,7 +75,7 @@ function activityClient(reads: Pick<HubClient, "getTaskActivity">): HubClient {
 }
 
 function fakeClient(items: ActivityItem[]): HubClient {
-  const page: TaskActivityResponse = { taskId: "t1", items, truncated: false };
+  const page: TaskActivityResponse = { taskId: "t1", items, nextSeq: null, truncated: false };
   return activityClient({ getTaskActivity: vi.fn(async () => page) });
 }
 
@@ -242,6 +241,30 @@ describe("useTaskActivity paging", () => {
     expect(result.current.items.map((entry) => entry.seq)).toEqual(
       all.slice(0, 400).map(({ seq }) => seq),
     );
+  });
+
+  it("follows short pages across gaps and sees late arrivals and corrections", async () => {
+    const client = pagingClient();
+    const get = vi.fn()
+      .mockResolvedValueOnce(activityPage([messageItem(2, "start"), toolItem(50, "build", "running")], 50))
+      .mockResolvedValueOnce(activityPage([messageItem(2, "start")], 2))
+      .mockResolvedValueOnce(activityPage([messageItem(7, "late")], 7))
+      .mockResolvedValueOnce(activityPage([messageItem(19, "late")], 19))
+      .mockResolvedValueOnce(activityPage([toolItem(50, "build", "completed"), messageItem(90, "more")]))
+      .mockResolvedValueOnce(activityPage([messageItem(90, "more")]));
+    client.getTaskActivity = get;
+    const clientRef = { current: client };
+    const { result } = renderHook(() => useTaskActivity({ taskId: "t1", clientRef }));
+    await act(async () => result.current.retry());
+    await act(async () => result.current.retry());
+    expect(get.mock.calls.map((call) => call[1])).toEqual([null, null, 2, 7, 19]);
+    expect(result.current.items.map((item) => item.seq)).toEqual([2, 7, 19, 50]);
+    expect(statusOf(result.current.items[3])).toBe("completed");
+    expect(result.current.hasMore).toBe(true);
+    await act(async () => result.current.loadMore());
+    expect(get).toHaveBeenLastCalledWith("t1", 50, 200, SIGNAL);
+    expect(result.current.items.at(-1)?.seq).toBe(90);
+    expect(result.current.hasMore).toBe(false);
   });
 
   it("reports a read failure, keeps the last items, and retries the same read", async () => {

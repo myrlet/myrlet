@@ -75,12 +75,12 @@ pub async fn start_with_config(adjust: impl FnOnce(&mut HubConfig)) -> Hub {
         .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let _wakeup = hub::wakeup::spawn_wakeup_loop(&state);
+    let _wakeup = hub::spawn_wakeup_loop(&state);
     let served = state.clone();
     tokio::spawn(async move { axum::serve(listener, build_router(served)).await.unwrap() });
     Hub {
         base: format!("http://{address}"),
-        connect_url: format!("ws://{address}/v1/workers/connect"),
+        connect_url: format!("ws://{address}/v1/worker/connect"),
         state: Some(state),
         _home: home,
     }
@@ -120,11 +120,8 @@ impl Hub {
     }
 
     /// Open the global SSE stream authenticated by the Web Admin cookie.
-    pub async fn open_events_cookie(&self, cookie: &str, cursor: Option<u64>) -> SseStream {
-        let path = match cursor {
-            Some(seq) => format!("/v1/events?cursor={seq}"),
-            None => "/v1/events".to_string(),
-        };
+    pub async fn open_events_cookie(&self, cookie: &str) -> SseStream {
+        let path = "/v1/events";
         let response = reqwest::Client::new()
             .get(format!("{}{path}", self.base))
             .header("Cookie", cookie)
@@ -268,7 +265,7 @@ impl Hub {
         assert_eq!(issued.0, 200, "{}", issued.1);
         let body = json!({ "enrollmentCode": issued.1["enrollmentCode"] }).to_string();
         let paired = self
-            .request("POST", "/v1/pair", None, None, Some(&body))
+            .request("POST", "/v1/worker/pair", None, None, Some(&body))
             .await;
         assert!(paired.0 == 200, "pairing failed");
         let worker_id = paired.1["workerId"].as_str().unwrap().to_string();
@@ -289,7 +286,7 @@ impl Hub {
         assert_eq!(issued.0, 200, "{}", issued.1);
         let body = json!({ "enrollmentCode": issued.1["enrollmentCode"] }).to_string();
         let paired = self
-            .request("POST", "/v1/pair", None, None, Some(&body))
+            .request("POST", "/v1/worker/pair", None, None, Some(&body))
             .await;
         assert!(paired.0 == 200, "pairing failed");
         let body = &paired.1;
@@ -406,7 +403,7 @@ impl Hub {
 
         let claim = json!({ "taskId": task_id, "slotId": "slot-1" }).to_string();
         let claimed = self
-            .post_worker("/v1/workers/claim", credential, connection, &claim)
+            .post_worker("/v1/worker/claim", credential, connection, &claim)
             .await;
         assert_eq!(claimed.0, 200, "{}", claimed.1);
         task_id
@@ -573,16 +570,13 @@ pub async fn wait_for_task(stream: &mut SseStream, task_id: &str, timeout: Durat
 }
 
 /// Open the global SSE stream as `token` and assert it was authorized.
-pub async fn open_events(hub: &Hub, token: &str, cursor: Option<u64>) -> SseStream {
-    open_events_to(hub, &hub.base, token, cursor).await
+pub async fn open_events(hub: &Hub, token: &str) -> SseStream {
+    open_events_to(hub, &hub.base, token).await
 }
 
 /// Open the global SSE stream against an alternate base URL (a backpressure proxy).
-pub async fn open_events_to(hub: &Hub, base: &str, token: &str, cursor: Option<u64>) -> SseStream {
-    let path = match cursor {
-        Some(seq) => format!("/v1/events?cursor={seq}"),
-        None => "/v1/events".to_string(),
-    };
+pub async fn open_events_to(hub: &Hub, base: &str, token: &str) -> SseStream {
+    let path = "/v1/events";
     let response = reqwest::Client::new()
         .get(format!("{base}{path}"))
         .bearer_auth(token)

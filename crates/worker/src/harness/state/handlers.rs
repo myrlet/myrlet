@@ -3,7 +3,7 @@
 use protocol::{AppendDelivery, ControlOutcome, ControlReason};
 
 use super::{
-    Action, Command, InFlight, Machine, NativeReply, Op, Purpose, Timer, Written, RECONCILE_BOUND,
+    Action, InFlight, Machine, NativeReply, Op, Purpose, Timer, Written, RECONCILE_BOUND,
     RESPONSE_BOUND,
 };
 
@@ -171,23 +171,20 @@ impl Machine {
                 }
             },
             Purpose::Steer { .. } => {}
-            Purpose::FollowUp { call, text } => match result {
+            Purpose::FollowUp { call } => match result {
                 Ok(_) if !timed_out => self.reply(
                     call,
                     ControlOutcome::Accepted,
                     Some(AppendDelivery::FollowUp),
                     None,
                 ),
-                Ok(_) => {}
-                // The Harness refused to queue it: the Worker holds it for the next turn.
-                Err(_) if timed_out => {
-                    self.held.push_back(text);
-                }
-                Err(_) => self.hold(call, text),
-            },
-            Purpose::ClearForRecovery => match result {
-                Ok(reply) => self.restore_cleared(reply.cleared),
-                Err(_) => self.start_closing(),
+                Err(_) if !timed_out => self.reply(
+                    call,
+                    ControlOutcome::Rejected,
+                    None,
+                    Some(ControlReason::NativeRejected),
+                ),
+                _ => {}
             },
         }
         self.advance();
@@ -217,20 +214,6 @@ impl Machine {
             Timer::Response(op) => self.response_timed_out(op),
             Timer::Reconcile(op) => self.reconcile_timed_out(op),
             Timer::CloseGrace => self.out.push(Action::Terminate),
-            Timer::SettleRecheck => {
-                let recovering = self
-                    .inflight
-                    .values()
-                    .any(|flight| flight.purpose == Purpose::ClearForRecovery);
-                let idle = !self.turn_active && !self.closing;
-                if idle && self.native_queued > 0 && !recovering {
-                    // Pi left accepted messages queued without running them: take them back
-                    // so they are delivered as the next turn instead of being lost.
-                    self.issue(Purpose::ClearForRecovery, Command::ClearQueue);
-                } else {
-                    self.advance();
-                }
-            }
         }
     }
 
@@ -284,25 +267,13 @@ impl Machine {
                     Some(ControlReason::NativeDeliveryUnknown),
                 );
             }
-            Purpose::ClearForRecovery => {
-                self.inflight.remove(&op);
-                self.start_closing();
-            }
             Purpose::Prompt => {
-                // The startup or Worker-held prompt was written but never acknowledged. Its
+                // The startup prompt was written but never acknowledged. Its
                 // turn stays active (no idle, no overlap); a start/settlement reconciles it,
                 // and the reconciliation timer bounds the case where none ever arrives.
                 self.arm(Timer::Reconcile(op), RECONCILE_BOUND);
             }
         }
         self.advance();
-    }
-
-    /// Natively queued texts withdrawn by `clear_queue` run before anything held later.
-    fn restore_cleared(&mut self, cleared: Vec<String>) {
-        for text in cleared.into_iter().rev() {
-            self.held.push_front(text);
-        }
-        self.native_queued = 0;
     }
 }

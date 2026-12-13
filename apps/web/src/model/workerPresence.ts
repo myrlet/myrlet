@@ -1,21 +1,13 @@
-/**
- * Live Worker presence.
- *
- * A Worker is online only while the Hub still reports it connected, its
- * credentials have not been revoked, and an Admin has approved it for
- * scheduling; a missing record is offline. A pending Worker is connected but
- * deliberately not shown as online, because the Hub sends it no work.
- */
-
 import type { WorkerRecord } from "../api/types";
 
+/** Connectivity is a live Hub fact. Persisted last-seen and metric timestamps may lag. */
 export function isWorkerOnline(worker: WorkerRecord | undefined): boolean {
-  return (
-    worker !== undefined &&
-    worker.online &&
-    !worker.revoked &&
-    worker.approval === "approved"
-  );
+  return !!worker?.online && !worker.revoked;
+}
+
+/** Only approved, connected Workers contribute scheduling capacity. */
+export function isWorkerSchedulable(worker: WorkerRecord): boolean {
+  return isWorkerOnline(worker) && worker.approval === "approved";
 }
 
 /** Display name for a Worker, falling back to a short form of its ID. */

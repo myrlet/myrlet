@@ -5,32 +5,20 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
-const helpSource = await readFile(path.join(repoRoot, 'apps/cli/src/help.rs'), 'utf8');
+const referenceSource = await readFile(
+  path.join(repoRoot, 'skills/myrlet/references/cli.md'),
+  'utf8'
+);
 
-// The grouped `myrlet --help` summary is the single source of command words.
-// Parse only the command sections; the USAGE preamble and EXAMPLES list
-// contain prose and example invocations, not command definitions.
-export function summaryCommandWords(source) {
-  const summary = source.match(/pub const SUMMARY: &str = "\\\n([\s\S]*?)";\n/);
-  assert.ok(summary, 'apps/cli/src/help.rs must contain the SUMMARY help block');
-  const commandSections = new Set([
-    'RESOURCE MANAGEMENT',
-    'TASK COORDINATION',
-    'EXECUTION',
-    'WORKER SETUP',
-    'ADMINISTRATION',
-  ]);
+// The CLI reference tables are the single documented source of command words;
+// the CLI's own tests prove they match the commands in `myrlet --help`.
+export function referenceCommandWords(source) {
   const words = new Set();
-  let inCommands = false;
-  for (const line of summary[1].split('\n')) {
-    if (/^[A-Z][A-Z ]+(?:\(.*\))?$/.test(line)) {
-      inCommands = commandSections.has(line.replace(/\s*\(.*\)$/, '').trim());
-      continue;
-    }
-    if (!inCommands) continue;
-    const command = line.match(/^ {2}([a-z][a-z-]*) +\S/);
-    if (command) words.add(command[1]);
+  for (const line of source.split('\n')) {
+    const row = line.match(/^\| `myrlet ([a-z][a-z-]*)/);
+    if (row) words.add(row[1]);
   }
+  assert.ok(words.size > 0, 'skills/myrlet/references/cli.md must contain command rows');
   return words;
 }
 
@@ -119,8 +107,8 @@ export function commandErrors(markdown, allowed) {
   return errors;
 }
 
-test('the command allowlist is parsed from the CLI help summary', () => {
-  const commands = summaryCommandWords(helpSource);
+test('the command allowlist is parsed from the CLI reference', () => {
+  const commands = referenceCommandWords(referenceSource);
   for (const command of [
     'list',
     'show',
@@ -132,9 +120,9 @@ test('the command allowlist is parsed from the CLI help summary', () => {
     'done',
     'revoke',
   ]) {
-    assert.ok(commands.has(command), `SUMMARY is missing ${command}`);
+    assert.ok(commands.has(command), `the CLI reference is missing ${command}`);
   }
-  assert.ok(commands.size >= 33, `SUMMARY parsed only ${commands.size} commands`);
+  assert.ok(commands.size >= 33, `the CLI reference lists only ${commands.size} commands`);
   assert.equal(commands.has('tasks'), false, 'tasks is not a command word');
 });
 
@@ -150,7 +138,7 @@ async function markdownFiles(dir) {
 }
 
 test('every myrlet example in the guides and Skill uses one flat command word', async () => {
-  const allowed = summaryCommandWords(helpSource);
+  const allowed = referenceCommandWords(referenceSource);
   const errors = [];
   for (const file of [
     ...(await markdownFiles(path.join(repoRoot, 'docs/guides'))),
@@ -181,7 +169,7 @@ test('the scanner rejects removed command forms', () => {
 });
 
 test('the scanner accepts flat commands, paths, sudo, and command substitution', () => {
-  const allowed = summaryCommandWords(helpSource);
+  const allowed = referenceCommandWords(referenceSource);
   const markdown = [
     '```bash',
     '# comment with `myrlet tasks submit` never counts',

@@ -12,8 +12,7 @@ use protocol::{
 };
 
 use crate::{
-    enrollment, execution_state, fleet, inventory, metrics, progress, reports, result, settings,
-    AuthenticatedWorker,
+    enrollment, fleet, inventory, metrics, progress, reports, result, settings, AuthenticatedWorker,
 };
 
 store_facade! {
@@ -63,15 +62,8 @@ store_facade! {
     {
         inventory::record_inventory(conn, &worker_id, &inventory, now_ms)
     }
-    touch_worker_seen(worker_id: WorkerId, now_ms: i64) -> () {
-        inventory::touch_worker_seen(conn, &worker_id, now_ms)
-    }
-    validate_execution_states(
-        worker_id: WorkerId,
-        samples: Vec<protocol::ExecutionStateSample>,
-    ) -> Vec<protocol::ExecutionStateSample>
-    {
-        execution_state::validate_execution_states(conn, &worker_id, samples)
+    touch_worker_seen(worker_id: WorkerId, seen_at_ms: i64) -> () {
+        inventory::touch_worker_seen(conn, &worker_id, seen_at_ms)
     }
     update_worker_attributes(worker_id: WorkerId, request: WorkerUpdateRequest, now_ms: i64)
         -> (WorkerUpdateResponse, Option<HubEventEnvelope>)
@@ -87,10 +79,10 @@ store_facade! {
     get_worker(worker_id: WorkerId, online_map: HashSet<WorkerId>) -> SnapshotWorker {
         inventory::get_worker(conn, &worker_id, &online_map)
     }
-    worker_detail(worker_id: WorkerId, online_map: HashSet<WorkerId>, caller: Option<WorkerId>, claimable_limit: usize)
+    worker_detail(worker_id: WorkerId, online_map: HashSet<WorkerId>, caller:crate::access::WorkerView, claimable_limit: usize)
         -> WorkerDetailView
     {
-        inventory::worker_detail_view(conn, &worker_id, &online_map, caller.as_ref(), claimable_limit)
+        inventory::worker_detail_view(conn, &worker_id, &online_map, caller, claimable_limit)
     }
 
     // Worker resource metric history.

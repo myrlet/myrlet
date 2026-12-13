@@ -16,6 +16,12 @@
 //! frame was already read therefore performs no heartbeat write, cancellation mutation, or
 //! reply-driven ACK transition (`worker-protocol.md#current-connection`).
 //!
+//! A heartbeat reads nothing from the Store. Its execution-state sample is kept in memory as
+//! reported and is attributed only when a full Task read checks it against the real Task.
+//! Online state is the live connection itself; the stored `last_seen_at_ms` is a display
+//! value written at admission, at most once per [`LAST_SEEN_PERSIST_INTERVAL_MS`] while the
+//! session stays current, and once more when it ends.
+//!
 //! The mutation is separated from the socket so the fencing decision can be exercised
 //! without a live WebSocket.
 
@@ -31,6 +37,50 @@ use store::StoreError;
 
 use super::{build_hub_frame, send_message};
 use crate::state::{now_ms, HubState};
+
+/// The bounded number of execution-state entries one heartbeat may carry; one per Slot at
+/// most, so a larger array is a protocol error.
+const MAX_EXECUTION_STATES_PER_HEARTBEAT: usize = 256;
+
+/// Minimum interval between stored `last_seen_at_ms` writes while a session stays current.
+const LAST_SEEN_PERSIST_INTERVAL_MS: i64 = 60_000;
+
+/// One session's liveness: the newest accepted heartbeat and the newest stored value.
+#[derive(Debug)]
+pub(super) struct Liveness {
+    seen_at_ms: i64,
+    persisted_at_ms: i64,
+}
+
+impl Liveness {
+    /// Admission already stored `admitted_at_ms` as the Worker's last-seen time.
+    pub(super) fn new(admitted_at_ms: i64) -> Self {
+        Self {
+            seen_at_ms: admitted_at_ms,
+            persisted_at_ms: admitted_at_ms,
+        }
+    }
+
+    fn persist_due(&self, now: i64) -> bool {
+        now.saturating_sub(self.persisted_at_ms) >= LAST_SEEN_PERSIST_INTERVAL_MS
+    }
+
+    /// Store the newest accepted heartbeat once the session has ended. The write never
+    /// lowers a newer value a replacement session stored, and a revoked Worker stores none.
+    pub(super) async fn persist_final(self, state: &HubState, worker_id: &WorkerId) {
+        if self.seen_at_ms <= self.persisted_at_ms {
+            return;
+        }
+        match state
+            .store
+            .touch_worker_seen(worker_id.clone(), self.seen_at_ms)
+            .await
+        {
+            Ok(()) | Err(StoreError::Unauthorized) => {}
+            Err(error) => tracing::warn!(%error, %worker_id, "could not store last-seen time"),
+        }
+    }
+}
 
 /// Outcome of handling one inbound Worker WSS frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +118,7 @@ pub(super) async fn handle_frame(
     connection_id: &str,
     text: &str,
     deadline: tokio::time::Instant,
+    liveness: &mut Liveness,
 ) -> FrameOutcome {
     let frame = match parse_envelope(text, worker_id) {
         Ok(frame) => frame,
@@ -90,6 +141,7 @@ pub(super) async fn handle_frame(
         frame.kind,
         frame.payload,
         now,
+        liveness,
     )
     .await
     {
@@ -142,6 +194,7 @@ pub(super) async fn dispatch(
     kind: WorkerWireKind,
     payload: Value,
     now: i64,
+    liveness: &mut Liveness,
 ) -> Dispatched {
     match kind {
         WorkerWireKind::WorkerHeartbeat => {
@@ -152,7 +205,7 @@ pub(super) async fn dispatch(
                 tracing::warn!(%worker_id, "worker.heartbeat payload is invalid");
                 return Dispatched::ProtocolError("worker.heartbeat payload is invalid");
             };
-            heartbeat(state, worker_id, connection_id, payload, now).await
+            heartbeat(state, worker_id, connection_id, payload, now, liveness).await
         }
         WorkerWireKind::TaskCancelled => {
             cancelled(state, worker_id, connection_id, payload, now).await
@@ -162,58 +215,57 @@ pub(super) async fn dispatch(
     }
 }
 
-/// Record liveness **only** while this session is still current, then acknowledge.
+/// Accept liveness **only** while this session is still current, then acknowledge.
 ///
-/// A refused liveness write (for example a Worker revoked since it connected) closes the
-/// session instead of answering `hub.heartbeat_ack`, so an untrusted session cannot stay
-/// online on its unchanged in-memory connection. A transient Store failure is different:
-/// nothing was committed, so no ACK is sent and the lease is not refreshed; the session
-/// closes through the ordinary lease expiry if liveness cannot be recorded in time.
+/// The sample replaces this connection's previous one under the per-Worker fence, so a
+/// superseded session can neither extend the lease nor publish a stale sample. When a
+/// last-seen write is due and the Store refuses it (for example a Worker revoked since it
+/// connected), the session closes instead of answering `hub.heartbeat_ack`. A transient
+/// Store failure sends no ACK and does not refresh the lease; the session closes through
+/// the ordinary lease expiry if liveness cannot be recorded in time.
 async fn heartbeat(
     state: &HubState,
     worker_id: &WorkerId,
     connection_id: &str,
     payload: WorkerHeartbeatPayload,
     now: i64,
+    liveness: &mut Liveness,
 ) -> Dispatched {
-    let worker = worker_id.clone();
     let samples = payload.execution_states;
-    // The observation replacement and the liveness write share the per-Worker fence, so a
-    // superseded session can neither extend the lease nor publish a stale sample: the
-    // sample is stored inside the fence, after the current-connection re-check. An oversized
-    // or malformed observation refreshes neither.
+    if samples.len() > MAX_EXECUTION_STATES_PER_HEARTBEAT {
+        tracing::warn!(
+            %worker_id,
+            reported = samples.len(),
+            "worker.heartbeat carries too many executionStates"
+        );
+        return Dispatched::ProtocolError("worker.heartbeat carries too many executionStates");
+    }
+    let persist = liveness.persist_due(now);
+    let worker = worker_id.clone();
     let recorded = state
         .fenced(worker_id, connection_id, || async move {
-            let filtered = state
-                .store
-                .validate_execution_states(worker.clone(), samples)
-                .await?;
-            state.store.touch_worker_seen(worker, now).await?;
+            if persist {
+                state.store.touch_worker_seen(worker, now).await?;
+            }
             // Every heartbeat replaces the sample, so an entry the Worker stopped reporting
             // is cleared rather than left as a stale `idle`.
-            state.set_execution_states(worker_id, connection_id, Some(filtered));
+            state.set_execution_states(worker_id, connection_id, Some(samples));
             Ok::<_, StoreError>(())
         })
         .await;
     let Some(recorded) = recorded else {
         return Dispatched::Superseded;
     };
-    match recorded {
-        Ok(()) => heartbeat_ack(now),
-        Err(error) => heartbeat_outcome(Err(error), worker_id, now),
+    if recorded.is_ok() {
+        liveness.seen_at_ms = now;
+        if persist {
+            liveness.persisted_at_ms = now;
+        }
     }
+    heartbeat_outcome(recorded, worker_id, now)
 }
 
-fn heartbeat_ack(now: i64) -> Dispatched {
-    Dispatched::Reply {
-        kind: WorkerWireKind::HubHeartbeatAck,
-        payload: to_value(HubHeartbeatAckPayload {
-            server_time_ms: now,
-        }),
-    }
-}
-
-/// Translate one liveness write result without claiming an uncommitted observation.
+/// Translate one liveness result without claiming an uncommitted observation.
 fn heartbeat_outcome(
     recorded: Result<(), StoreError>,
     worker_id: &WorkerId,

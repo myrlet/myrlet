@@ -23,7 +23,6 @@ pub const MAX_TAGS: usize = 64;
 pub const MAX_TAG_CHARS: usize = 64;
 pub const MAX_DEPENDENCIES: usize = 64;
 pub const MAX_EXTERNAL_REFERENCES: usize = 32;
-pub const MAX_REQUIRED_CAPABILITIES: usize = 32;
 /// Upper bound on the optional immutable `clientRef` correlation string, in bytes.
 pub const MAX_CLIENT_REF_BYTES: usize = 128;
 /// Upper bound on the soft `routing.preferredRole` string, in characters; matches the
@@ -32,6 +31,48 @@ pub const MAX_PREFERRED_ROLE_CHARS: usize = 64;
 /// Upper bound on the soft `execution.preferredModel` string, in bytes; matches the
 /// reported model-name bound.
 pub const MAX_PREFERRED_MODEL_BYTES: usize = 128;
+
+/// Submission chooses the kind once. Parentage never determines it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TaskKind {
+    #[default]
+    Execution,
+    Coordination,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CoordinationState {
+    Pending,
+    Active,
+    Finished,
+}
+
+/// Flattened onto each read projection. Only executions have a lifecycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "status", rename_all = "camelCase")]
+pub enum TaskState {
+    Execution(TaskStatus),
+    Coordination(CoordinationState),
+}
+
+impl TaskState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Execution(status) => status.as_str(),
+            Self::Coordination(CoordinationState::Pending) => "pending",
+            Self::Coordination(CoordinationState::Active) => "active",
+            Self::Coordination(CoordinationState::Finished) => "finished",
+        }
+    }
+    pub fn is_terminal(self) -> bool {
+        match self {
+            Self::Execution(status) => status.is_terminal(),
+            Self::Coordination(state) => state == CoordinationState::Finished,
+        }
+    }
+}
 
 /// The six Hub-owned Task states; no `running` and no success/failure verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -59,9 +100,7 @@ impl TaskStatus {
     /// `finished`, and leaves it `held` otherwise. An explicit manual trigger releases a
     /// `draft` to `queued` or `held` by the same readiness rule. A committed claim moves a
     /// `queued` Task to `dispatched`. An edit that makes a `queued` Task wait on a
-    /// non-`finished` dependency moves it back to `held`. An unclaimed coordination-only
-    /// Task may be finished directly from `held` or `queued`; the store enforces that it
-    /// was never claimed. A `draft` is never finishable and is never claimed.
+    /// non-`finished` dependency moves it back to `held`.
     pub fn can_transition_to(&self, next: TaskStatus) -> bool {
         use TaskStatus::*;
         if next == Cancelled {
@@ -75,7 +114,6 @@ impl TaskStatus {
                 | (Queued, Held)
                 | (Queued, Dispatched)
                 | (Dispatched, Finished)
-                | (Held | Queued, Finished)
         )
     }
 }
@@ -208,6 +246,8 @@ pub struct TaskExecution {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TaskDefinition {
+    #[serde(default)]
+    pub kind: TaskKind,
     pub client_ref: Option<String>,
     pub parent_task_id: Option<TaskId>,
     pub source_task_id: Option<TaskId>,
@@ -248,7 +288,15 @@ fn is_false(value: &bool) -> bool {
 impl TaskDefinition {
     /// Validate an executable definition before the Hub authorizes execution.
     pub fn validate(&self) -> Result<(), TaskValidationError> {
-        self.validate_common(true)
+        if self.kind == TaskKind::Coordination
+            && (!self.dependencies.is_empty()
+                || self.repeat
+                || self.execution != TaskExecution::default()
+                || self.routing != TaskRouting::default())
+        {
+            return Err(TaskValidationError::InvalidCoordination);
+        }
+        self.validate_common(self.kind == TaskKind::Execution)
     }
 
     /// The configured eligibility predicate for this definition's routing and completion
@@ -256,13 +304,18 @@ impl TaskDefinition {
     /// Executor kind. Shared by wakeup, claim admission, eligibility diagnostics and the
     /// Admin `claimableTaskIds` projection so they can never disagree.
     pub fn is_supported_by(&self, inventory: &WorkerInventory) -> bool {
-        self.routing
-            .is_supported_by(inventory, self.execution.completion_policy)
+        self.kind == TaskKind::Execution
+            && self
+                .routing
+                .is_supported_by(inventory, self.execution.completion_policy)
     }
 
     /// Validate a draft definition: every bound applies, but a blank prompt is allowed
     /// until the Task is triggered.
     pub fn validate_draft(&self) -> Result<(), TaskValidationError> {
+        if self.kind == TaskKind::Coordination {
+            return Err(TaskValidationError::InvalidCoordination);
+        }
         self.validate_common(false)
     }
 
@@ -310,8 +363,16 @@ impl TaskDefinition {
         if self.external_references.len() > MAX_EXTERNAL_REFERENCES {
             return Err(TaskValidationError::TooManyExternalReferences);
         }
-        if self.routing.required_capabilities.len() > MAX_REQUIRED_CAPABILITIES {
+        if self.routing.required_capabilities.len() > crate::MAX_WORKER_CAPABILITIES {
             return Err(TaskValidationError::TooManyRequiredCapabilities);
+        }
+        if self
+            .routing
+            .required_capabilities
+            .iter()
+            .any(|name| !crate::is_capability_name(name))
+        {
+            return Err(TaskValidationError::InvalidCapability);
         }
         if let Some(role) = &self.routing.preferred_role {
             if role.chars().count() > MAX_PREFERRED_ROLE_CHARS {
@@ -340,6 +401,10 @@ pub fn default_space_id() -> SpaceId {
 /// Rejection reasons for an invalid [`TaskDefinition`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum TaskValidationError {
+    #[error(
+        "coordination tasks cannot be drafts or specify dependencies, routing, execution or repeat"
+    )]
+    InvalidCoordination,
     #[error("title must not be empty")]
     EmptyTitle,
     #[error("title exceeds the maximum length")]
@@ -366,6 +431,8 @@ pub enum TaskValidationError {
     TooManyExternalReferences,
     #[error("too many required capabilities")]
     TooManyRequiredCapabilities,
+    #[error("invalid capability name")]
+    InvalidCapability,
     #[error("routing.preferredRole exceeds the maximum length")]
     PreferredRoleTooLong,
     #[error("routing.preferredWorkerId must be a canonical Worker ID")]
@@ -406,7 +473,8 @@ pub struct TaskRecord {
     pub id: TaskId,
     pub root_task_id: TaskId,
     pub depth: u8,
-    pub status: TaskStatus,
+    #[serde(flatten)]
+    pub state: TaskState,
     /// Stored owner; `null` for a Task submitted by the Admin.
     pub owner_worker_id: Option<WorkerId>,
     pub created_at_ms: i64,
@@ -468,7 +536,8 @@ pub struct RelatedTaskSummary {
     #[serde(default)]
     pub blocked_by: Vec<BlockingDependency>,
     pub title: String,
-    pub status: TaskStatus,
+    #[serde(flatten)]
+    pub state: TaskState,
 }
 
 /// `task.owner_changed` event payload, written on every takeover.
@@ -494,8 +563,25 @@ mod tests {
     }
 
     #[test]
+    fn requirements_fit_a_single_inventory() {
+        let mut def = definition();
+        def.routing.required_capabilities = (0..crate::MAX_WORKER_CAPABILITIES)
+            .map(|i| format!("cap-{i}"))
+            .collect();
+        def.validate().unwrap();
+        def.routing.required_capabilities.push("extra".into());
+        assert_eq!(
+            def.validate(),
+            Err(TaskValidationError::TooManyRequiredCapabilities)
+        );
+        def.routing.required_capabilities = vec!["BAD".into()];
+        assert_eq!(def.validate(), Err(TaskValidationError::InvalidCapability));
+    }
+
+    #[test]
     fn draft_definitions_accept_a_title_only_but_executable_ones_do_not() {
         let draft = TaskDefinition {
+            kind: Default::default(),
             title: "Center the empty canvas".into(),
             prompt: String::new(),
             client_ref: None,
@@ -562,9 +648,9 @@ mod tests {
         assert!(!TaskStatus::Held.can_transition_to(TaskStatus::Draft));
         assert!(TaskStatus::Held.can_transition_to(TaskStatus::Queued));
         assert!(!TaskStatus::Held.can_transition_to(TaskStatus::Dispatched));
-        assert!(TaskStatus::Held.can_transition_to(TaskStatus::Finished));
+        assert!(!TaskStatus::Held.can_transition_to(TaskStatus::Finished));
         assert!(TaskStatus::Queued.can_transition_to(TaskStatus::Held));
-        assert!(TaskStatus::Queued.can_transition_to(TaskStatus::Finished));
+        assert!(!TaskStatus::Queued.can_transition_to(TaskStatus::Finished));
         assert!(TaskStatus::Queued.can_transition_to(TaskStatus::Dispatched));
         assert!(TaskStatus::Dispatched.can_transition_to(TaskStatus::Finished));
         assert!(TaskStatus::Dispatched.can_transition_to(TaskStatus::Cancelled));
@@ -583,11 +669,9 @@ mod tests {
             (Draft, Queued),
             (Draft, Cancelled),
             (Held, Queued),
-            (Held, Finished),
             (Held, Cancelled),
             (Queued, Held),
             (Queued, Dispatched),
-            (Queued, Finished),
             (Queued, Cancelled),
             (Dispatched, Finished),
             (Dispatched, Cancelled),

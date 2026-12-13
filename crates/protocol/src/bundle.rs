@@ -1,7 +1,7 @@
-//! Atomic Task Bundle import: up to 100 `held` Tasks with bundle-local references.
+//! Atomic Task Bundle import: up to 100 Tasks with bundle-local references.
 
 use crate::id::TaskId;
-use crate::task::{TaskDefinition, TaskRecord, TaskValidationError};
+use crate::task::{TaskDefinition, TaskValidationError};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use thiserror::Error;
@@ -11,20 +11,20 @@ pub const MAX_TREE_DEPTH: u8 = 5;
 
 /// Bundle import request; creates and submit-authorizes every Task in one transaction.
 ///
-/// Each Task lands in `queued`, or stays `held` while any prerequisite would not be
-/// `finished` after this transaction. Import never picks a Worker and never claims a Task.
+/// Executions become `queued` or `held` according to dependency readiness. Coordination
+/// state is derived. Import never picks a Worker or claims a Task.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TaskBundleImportRequest {
     pub tasks: Vec<TaskDefinition>,
 }
 
-/// Bundle import response with resolved local references and created records.
+/// Bundle import response with resolved local references and receipts in input order.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskBundleImportResponse {
     pub client_ref_to_task_id: BTreeMap<String, TaskId>,
-    pub tasks: Vec<TaskRecord>,
+    pub tasks: Vec<crate::TaskReceipt>,
     /// Task IDs that are `queued` and claimable immediately.
     #[serde(default)]
     pub eligible_task_ids: Vec<TaskId>,

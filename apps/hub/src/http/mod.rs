@@ -29,6 +29,7 @@ pub mod spaces;
 pub mod stats;
 pub mod tasks;
 pub mod ui;
+mod uploads;
 pub mod workers;
 
 /// Upper bound of an accepted `Idempotency-Key` or `Myrlet-Connection-Id` value.
@@ -41,11 +42,11 @@ pub use routes::build_router;
 ///
 /// Task coordination is available to the Admin principal and to an `owner`-tier Worker
 /// credential; a `worker`-tier credential receives `403`. The returned identity is the
-/// coordination credential (`None` for Admin), rechecked at the Store write boundary.
+/// explicit coordinator, rechecked at the Store write boundary.
 pub(crate) async fn authorize_command(
     state: &HubState,
     headers: &HeaderMap,
-) -> Result<(String, Option<store::access::CoordinationCredential>), ApiError> {
+) -> Result<(String, store::access::Coordinator), ApiError> {
     let credential = coordination_credential(state, headers).await?;
     Ok((idempotency_key(headers)?, credential))
 }
@@ -55,18 +56,15 @@ pub(crate) async fn authorize_command(
 pub(crate) async fn coordination_credential(
     state: &HubState,
     headers: &HeaderMap,
-) -> Result<Option<store::access::CoordinationCredential>, ApiError> {
+) -> Result<store::access::Coordinator, ApiError> {
     let caller = crate::auth::require_global_reader(state, headers).await?;
-    caller
-        .worker_id()
-        .map(|worker_id| {
+    match caller {
+        crate::auth::Caller::Admin(_) => Ok(store::access::Coordinator::Admin),
+        crate::auth::Caller::Worker { worker_id, .. } => {
             let bearer = crate::auth::extract_bearer(headers).ok_or_else(ApiError::unauthorized)?;
-            Ok::<_, ApiError>(store::access::CoordinationCredential::new(
-                worker_id.clone(),
-                bearer,
-            ))
-        })
-        .transpose()
+            Ok(store::access::Coordinator::worker(worker_id, bearer))
+        }
+    }
 }
 
 fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {
@@ -178,6 +176,34 @@ fn serde_field_name(message: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Limit concurrent large JSON reads through the last body chunk. Store work that is
+/// already running synchronously cannot be interrupted by the preparation timeout.
+async fn read_page(
+    state: &HubState,
+    read: impl Future<Output = Result<Response, ApiError>>,
+) -> Result<Response, ApiError> {
+    if state.is_shutting_down() {
+        return Err(ApiError::service_unavailable());
+    }
+    let permit = state
+        .read_permits
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ApiError::service_unavailable())?;
+    let response = tokio::time::timeout(Duration::from_millis(REQUEST_TIMEOUT_MS), read)
+        .await
+        .map_err(|_| ApiError::request_timeout())??;
+    let (parts, body) = response.into_parts();
+    let stream = async_stream::stream! {
+        let _permit = permit;
+        let mut chunks = body.into_data_stream();
+        while let Some(chunk) = chunks.next().await {
+            yield chunk;
+        }
+    };
+    Ok(Response::from_parts(parts, Body::from_stream(stream)))
 }
 
 /// Run one bounded command under a concurrency permit and the request timeout.

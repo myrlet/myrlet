@@ -27,25 +27,6 @@ pub fn require_active_worker(
     Ok(worker)
 }
 
-/// Require a coordination caller's authority as it stands in this transaction.
-///
-/// `None` is the Admin principal. A Worker principal must still be unrevoked and
-/// `owner`-tier: a revoked credential is `Unauthorized`, while a demoted one loses
-/// coordination authority even though it keeps the stored `ownerWorkerId`.
-pub fn require_coordinator(
-    conn: &Connection,
-    worker_id: Option<&WorkerId>,
-) -> Result<(), StoreError> {
-    let Some(worker_id) = worker_id else {
-        return Ok(());
-    };
-    let worker = require_active_worker(conn, worker_id)?;
-    if !worker.permission_tier.is_global() {
-        return Err(StoreError::OwnerTierRequired);
-    }
-    Ok(())
-}
-
 /// Require the authenticated Worker to be unrevoked and the Task's claimant.
 pub fn require_claimant(
     conn: &Connection,
@@ -59,44 +40,71 @@ pub fn require_claimant(
     Ok(())
 }
 
-/// Proof of the credential actually presented by one authenticated coordination caller.
-/// The digest is private and is never written to logs or returned on the wire.
+/// The Hub admits Admin credentials at the HTTP boundary. A Worker credential
+/// must also survive rotation, revocation and tier changes while waiting to write.
 #[derive(Clone)]
-pub struct CoordinationCredential {
+pub enum Coordinator {
+    Admin,
+    Worker(WorkerProof),
+}
+
+#[derive(Clone)]
+pub struct WorkerProof {
     worker_id: WorkerId,
     digest: String,
 }
 
-impl CoordinationCredential {
-    pub fn new(worker_id: WorkerId, bearer: &str) -> Self {
-        Self {
+impl Coordinator {
+    pub fn worker(worker_id: WorkerId, bearer: &str) -> Self {
+        Self::Worker(WorkerProof {
             worker_id,
             digest: protocol::sha256_hex(bearer.as_bytes()),
+        })
+    }
+    pub(crate) fn owner(&self) -> Option<&WorkerId> {
+        match self {
+            Self::Admin => None,
+            Self::Worker(proof) => Some(&proof.worker_id),
         }
+    }
+    pub(crate) fn authenticate(&self, conn: &Connection) -> Result<(), StoreError> {
+        let Self::Worker(proof) = self else {
+            return Ok(());
+        };
+        let (digest, tier): (String, String) = conn
+            .query_row(
+                "SELECT token_sha256,permission_tier FROM workers WHERE worker_id=?1 AND revoked=0",
+                [proof.worker_id.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or(StoreError::Unauthorized)?;
+        if !bool::from(digest.as_bytes().ct_eq(proof.digest.as_bytes())) {
+            return Err(StoreError::Unauthorized);
+        }
+        if !crate::workers::parse_permission_tier(&tier)?.is_global() {
+            return Err(StoreError::OwnerTierRequired);
+        }
+        Ok(())
     }
 }
 
-/// Recheck the original bearer and current authority inside the command transaction,
-/// before even looking up an idempotent reply. Admin has no Worker credential.
-pub(crate) fn authenticated_coordinator<'a>(
+/// The two visibility levels of a global Worker detail read.
+#[derive(Clone, Copy)]
+pub enum WorkerView {
+    Admin,
+    Owner,
+}
+
+/// Cheap claimant check for streaming ingress, repeated at publication.
+pub(crate) fn require_upload(
     conn: &Connection,
-    credential: Option<&'a CoordinationCredential>,
-) -> Result<Option<&'a WorkerId>, StoreError> {
-    let Some(credential) = credential else {
-        return Ok(None);
-    };
-    let stored: Option<String> = conn
-        .query_row(
-            "SELECT token_sha256 FROM workers WHERE worker_id = ?1 AND revoked = 0",
-            [credential.worker_id.as_str()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if !stored
-        .is_some_and(|digest| bool::from(digest.as_bytes().ct_eq(credential.digest.as_bytes())))
-    {
+    worker: &WorkerId,
+    id: &protocol::TaskId,
+) -> Result<(), StoreError> {
+    require_active_worker(conn, worker)?;
+    if !crate::scoped::worker_claimed(conn, worker, id)? {
         return Err(StoreError::Unauthorized);
     }
-    require_coordinator(conn, Some(&credential.worker_id))?;
-    Ok(Some(&credential.worker_id))
+    Ok(())
 }

@@ -7,6 +7,9 @@
  * - Every terminal Task (`finished`, `cancelled`) that belongs to a connected
  *   non-archived Topology Island (parent/child, dependency, or source edge to any Task in scope).
  *
+ * - Every unfinished coordination group (`pending`, `active`); a finished group
+ *   follows the terminal rule.
+ *
  * Standalone History Ledger holds:
  * - Archived and isolated terminal Tasks (all terminal Tasks in By Worker) (`finished`, `cancelled`) with no graph edges,
  *   sorted newest-first so the infinite canvas stays spacious and focused on
@@ -15,19 +18,16 @@
 
 import { visitTaskSources } from "./topologyGraph";
 import { isTaskArchived } from "./taskFilters";
+import { isTaskTerminal } from "./taskState";
 import type { SnapshotTaskSummary } from "../api/types";
 
 export interface TopologyPartition {
   /** Tasks rendered on the infinite 2D Topology canvas. */
   readonly canvasTasks: SnapshotTaskSummary[];
-  /** Standalone finished Tasks for the bottom History Ledger (newest first). */
+  /** Standalone finished executions and groups for the bottom History Ledger (newest first). */
   readonly standaloneFinished: SnapshotTaskSummary[];
   /** Standalone cancelled Tasks for the nested Cancelled ledger section (newest first). */
   readonly standaloneCancelled: SnapshotTaskSummary[];
-}
-
-function isTerminal(status: SnapshotTaskSummary["status"]): boolean {
-  return status === "finished" || status === "cancelled";
 }
 
 function newestFirst(a: SnapshotTaskSummary, b: SnapshotTaskSummary): number {
@@ -61,12 +61,12 @@ export function partitionTopologyTasks(
   const standaloneCancelled: SnapshotTaskSummary[] = [];
 
   for (const task of tasks) {
-    if (!isTerminal(task.status) || connectedIds.has(task.id)) {
+    if (!isTaskTerminal(task) || connectedIds.has(task.id)) {
       canvasTasks.push(task);
-    } else if (task.status === "finished") {
-      standaloneFinished.push(task);
-    } else {
+    } else if (task.kind === "execution" && task.status === "cancelled") {
       standaloneCancelled.push(task);
+    } else {
+      standaloneFinished.push(task);
     }
   }
 

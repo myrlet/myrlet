@@ -7,9 +7,9 @@ use crate::context::ClaimContextSnapshot;
 use crate::id::{SlotId, TaskId};
 use crate::inventory::ExecutorKind;
 use crate::snapshot::SnapshotWorker;
-use crate::task::{BlockingDependency, TaskRecord};
+use crate::task::{BlockingDependency, TaskDefinition};
 
-/// `POST /v1/workers/claim` request: claim one `queued` Task for one local Slot.
+/// `POST /v1/worker/claim` request: claim one `queued` Task for one local Slot.
 ///
 /// The current connection token travels in the `Myrlet-Connection-Id` header, not the body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,14 +22,17 @@ pub struct ClaimTaskRequest {
     pub executor_kind: Option<ExecutorKind>,
 }
 
-/// `POST /v1/workers/claim` response: the one committed claim, written onto the Task.
+/// `POST /v1/worker/claim` response: the one committed claim, written onto the Task.
 ///
 /// `context` is the scoped Prompt snapshot captured by the first committed claim
 /// and returned unchanged on replay; it is never part of a Task read or the Snapshot.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaimTaskResponse {
-    pub task: TaskRecord,
+    pub task_id: TaskId,
+    pub slot_id: SlotId,
+    pub executor_kind: ExecutorKind,
+    pub task: TaskDefinition,
     pub context: ClaimContextSnapshot,
 }
 
@@ -102,52 +105,7 @@ pub struct WorkerDetailView {
 mod tests {
     use super::*;
     use crate::id::{SpaceId, WorkerId};
-    use crate::task::{TaskDefinition, TaskStatus};
     use crate::trust::{PermissionTier, WorkerApprovalStatus};
-
-    fn record() -> TaskRecord {
-        TaskRecord {
-            id: TaskId::new("task_01"),
-            root_task_id: TaskId::new("task_01"),
-            depth: 1,
-            status: TaskStatus::Queued,
-            owner_worker_id: None,
-            created_at_ms: 1,
-            updated_at_ms: 1,
-            terminal_at_ms: None,
-            archived_at_ms: None,
-            finished_at_ms: None,
-            task: TaskDefinition {
-                client_ref: None,
-                parent_task_id: None,
-                source_task_id: None,
-                dependencies: Vec::new(),
-                space_id: SpaceId::new("general"),
-                tags: Vec::new(),
-                title: "t".into(),
-                prompt: "p".into(),
-                input: None,
-                expected_output: None,
-                external_references: Vec::new(),
-                routing: Default::default(),
-                execution: Default::default(),
-                repeat: false,
-                metadata: Default::default(),
-            },
-            blocked_by: Vec::new(),
-            claimed_worker_id: None,
-            slot_id: None,
-            executor_kind: None,
-            claimed_at_ms: None,
-            cancel_state: None,
-            cancel_reason: None,
-            deliverable: Default::default(),
-            progress: None,
-            activity_count: 0,
-            run: None,
-            subtree: Default::default(),
-        }
-    }
 
     fn snapshot_worker() -> SnapshotWorker {
         SnapshotWorker {
@@ -179,9 +137,12 @@ mod tests {
     }
 
     #[test]
-    fn claim_response_nests_only_the_task() {
+    fn claim_response_only_carries_launch_inputs() {
         let value = serde_json::to_value(ClaimTaskResponse {
-            task: record(),
+            task_id: TaskId::new("task_01"),
+            slot_id: "slot-1".into(),
+            executor_kind: ExecutorKind::Claude,
+            task: serde_json::from_value(serde_json::json!({"title":"test","prompt":"p"})).unwrap(),
             context: ClaimContextSnapshot {
                 space_id: SpaceId::new("general"),
                 worker_id: crate::id::WorkerId::new("0123456789AB0000"),
@@ -191,7 +152,8 @@ mod tests {
             },
         })
         .unwrap();
-        assert_eq!(value["task"]["status"], "queued");
+        assert_eq!(value["executorKind"], "claude");
+        assert!(value["task"].get("deliverable").is_none());
         assert_eq!(value["context"]["spaceId"], "general");
         assert_eq!(value["context"]["hubPrompt"], "hub");
         assert!(value["context"]["spacePrompt"].is_null());

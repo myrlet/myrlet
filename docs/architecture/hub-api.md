@@ -30,9 +30,9 @@ A `400 InvalidInput` names the offending `param` or `field` where the Hub can id
 
 `401 Unauthorized` means the credential is missing, unknown, revoked, or otherwise invalid; it never names a tier. For bearer-authenticated CLI and Worker requests, it distinguishes a missing `Authorization` header, a header that is not `Bearer <token>`, and an unknown token in its `message`. Browser requests authenticate with the Web Admin cookie and receive `401` when that cookie is missing, invalid, or revoked. `403 Forbidden` means the credential authenticated but its authority is insufficient. A tier denial carries `requiredTier` / `currentTier`; an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields. `404 NotFound` may conceal a Task outside a Worker's visibility boundary. A `405 MethodNotAllowed` carries an `Allow` header listing the methods the matched route accepts.
 
-Space catalog failures use `409 SpaceExists`, `409 SpaceProtected`, and `409 SpaceInUse`, or `400 InvalidInput` for invalid fields. A Task referencing an unknown `spaceId` is `400 InvalidInput`. A first claim whose Context snapshot exceeds the fixed budget leaves the Task `queued` and returns `409 ContextSnapshotTooLarge`, naming the measured size and limit in its message. Deliverable and Artifact validation, size, offset, and integrity errors are defined in [Deliverable Artifact and Link reporting](#deliverable-artifact-and-link-reporting).
+Space catalog failures use `409 SpaceExists`, `409 SpaceProtected`, and `409 SpaceInUse`, or `400 InvalidInput` for invalid fields. A Task referencing an unknown `spaceId` is `400 InvalidInput`. A first claim whose Context snapshot exceeds the fixed budget leaves the Task `queued` and returns `409 ContextSnapshotTooLarge`, naming the measured size and limit in its message. Deliverable and Artifact validation, size, and integrity errors are defined in [Deliverable Artifact and Link reporting](#deliverable-artifact-and-link-reporting).
 
-Capability management returns `409 CapabilityExists` when the name is already listed and `409 CapabilityInUse` when a non-terminal Task still requires it. An `Idempotency-Key` is scoped to the effective caller (the Admin principal, or the Worker's `workerId`) and the operation: repeating the same key with the same request body replays the stored response, while reusing it with a different body returns `409 IdempotencyConflict`. Transport and server failures use `413 PayloadTooLarge` for a body above the configured ingress bound, `408 RequestTimeout` when a request exceeds the configured timeout, `503 ServiceUnavailable` while the Hub is not accepting new commands, and `500 InternalError` with a `requestId` correlating the Hub log; no internal SQLite, I/O, or filesystem cause is echoed.
+Capability management returns `409 CapabilityExists` when the name is already listed and `409 CapabilityInUse` when a non-terminal Task still requires it. An `Idempotency-Key` is scoped to the effective caller (the Admin principal, or the Worker's `workerId`) and the operation: repeating the same key with the same request body returns the original outcome, even after later state changes, while reusing it with a different body returns `409 IdempotencyConflict`. Transport and server failures use `413 PayloadTooLarge` for a body above the configured ingress bound, `408 RequestTimeout` when a request exceeds the configured timeout, `503 ServiceUnavailable` while the Hub is not accepting new commands, and `500 InternalError` with a `requestId` correlating the Hub log; no internal SQLite, I/O, or filesystem cause is echoed.
 
 ## Authorization on the Wire
 
@@ -65,7 +65,7 @@ Admin CLI bearer credentials and the Web Admin cookie authenticate the same dist
 - The full variant carries the complete `task` record and the bounded `related` list; it has **no** `summary` key.
 - The related variant carries **only** `summary`, with no `task`, `related`, or `relatedTruncated`.
 - The presence of `task` versus `summary` is the discriminant; a client must not read `summary` on a full read or `task` on a related read.
-- `related` carries one-hop relatives as limited summaries (identifiers, `parentTaskId`, `depth`, `title`, `status`, `dependencies`, `blockedBy`) — never the prompt, input, expected output, external references, metadata, claim, Progress, Deliverable, run record, or Activity.
+- `related` carries one-hop relatives as limited summaries (identifiers, `parentTaskId`, `depth`, `title`, `kind`, `status`, `dependencies`, `blockedBy`) — never the prompt, input, expected output, external references, metadata, claim, Progress, Deliverable, run record, or Activity.
 - `related` is bounded to `200` entries ordered by `(createdAtMs, id)`, read through the parent and reverse-dependency indexes. When a Task has more direct relatives than that page, `relatedTruncated` is `true`; the response is never silently short.
 - Owner/Admin global Task reads return `related: []` and `relatedTruncated: false`; global readers already enumerate every Task, so the Hub does not run a second relation query. The bounded relation page is populated only for the claiming Worker.
 - Visibility anchors on the Task's claim and never expands recursively from a related Task.
@@ -90,9 +90,10 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 
 `GET /v1/tasks` accepts optional filters and keyset pagination and keeps its bounded newest-first default:
 
-- Filters: `status` (one of the six Task states), `parentTaskId`, `spaceId`, `claimedWorkerId`, `ownerWorkerId`, and `archived`. Filters combine with `AND`; an absent filter is not applied. `spaceId` is an exact match against the Task's referenced [Space](spaces.md). `archived` is `include` (default; no archive predicate), `exclude` (`archived_at_ms IS NULL`), or `only` (`archived_at_ms IS NOT NULL`). A `status=draft` filter selects drafts explicitly; an unfiltered list and the Snapshot also include them. Only the Active/queued backlog, wakeup, and claim candidates exclude drafts, and no queued count includes them.
+- Filters: `status` (one of the six execution states; a status-filtered page never contains a coordination Task), `parentTaskId`, `spaceId`, `claimedWorkerId`, `ownerWorkerId`, and `archived`. Filters combine with `AND`; an absent filter is not applied. `spaceId` is an exact match against the Task's referenced [Space](spaces.md). `archived` is `include` (default; no archive predicate), `exclude` (`archived_at_ms IS NULL`), or `only` (`archived_at_ms IS NOT NULL`). A `status=draft` filter selects drafts explicitly; an unfiltered list and the Snapshot also include them. Only the Active/queued backlog, wakeup, and claim candidates exclude drafts, and no queued count includes them.
 - Pagination: `limit` (`1..=2000`, default `500`) and `cursor`. A `limit` outside the range is `400 InvalidInput` naming `limit`; it is never clamped. The cursor is the opaque `nextCursor` a previous response returned. The page is ordered by `(createdAtMs DESC, id DESC)`; the cursor encodes the last returned `(createdAtMs, id)`, so a page continues strictly after it without offset drift as new Tasks arrive.
-- Every page reports `totalTasks` (the total matching the filters, not the page), `truncated` (whether more matches remain), `nextCursor` (`null` on the last page), and `eventCursor`. A Task summary shape is unchanged from the Snapshot summary.
+- Snapshot, list and tree reads stop at the [Task page byte bound](storage.md#fixed-constants) or the requested item limit, whichever comes first. The first item is always returned when available. For a clipped tree, page through direct children by `parentTaskId` and fetch individual details.
+- Every page reports `totalTasks` (the total matching the filters, not the page), `truncated` (whether more matches remain), `nextCursor` (`null` on the last page). A Task summary shape is unchanged from the Snapshot summary.
 - An unknown or repeated Task list query parameter, unknown `status` or `archived` value, or malformed `cursor` is a `400`; filtering never bypasses authorization (the route stays Owner/Admin).
 
 ### Eligibility diagnostics
@@ -113,16 +114,15 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 
 | Method & Path | Purpose |
 | --- | --- |
-| `GET /health` | Process liveness probe (unauthenticated, unbounded). |
 | `GET /v1/health` | Unauthenticated liveness response `{ status }`. |
-| `POST /v1/pair` | Redeem a one-time pairing code (`{ enrollmentCode, workerId }`) for `{ workerId, credential }` in one step (body/timeout/concurrency bounded). |
+| `POST /v1/worker/pair` | Redeem a one-time pairing code (`{ enrollmentCode, workerId }`) for `{ workerId, credential }` in one step (body/timeout/concurrency bounded). |
 
 ### Embedded Web UI (Admin-only)
 
 `hub` embeds the built React/TypeScript/Vite Client (`apps/web`) in its binary and serves it from the Hub origin, so the browser talks to the same origin as the API (zero CORS).
 
 - The embedded Web UI requires the Hub's shared Web login credential at a native login form and then uses the separate opaque browser session carried in a same-origin HttpOnly cookie; it does not expose Worker-tier or Owner-tier access. A future Desktop shell must use an explicitly defined secure authentication transport; it does not inherit the browser-cookie contract by assumption. Programmatic HTTP clients use an Admin CLI bearer credential or a `worker` / `owner` credential; the Hub enforces authorization per route.
-- `GET`/`HEAD` on any path outside `/v1/*` and `/health` serves a static asset; unknown non-asset paths fall back to `index.html` for client-side (SPA) routing.
+- `GET`/`HEAD` on any path outside `/v1/*` serves a static asset; unknown non-asset paths fall back to `index.html` for client-side (SPA) routing.
 - Enabled by default (`uiEnabled: true`); set `uiEnabled: false` in `hub/hub.yaml` to disable it, after which UI paths return the JSON `404 NotFound` error body.
 - `/v1/*` NEVER falls back to HTML: an unknown `/v1/*` path always returns the JSON `404 NotFound` error body, whether or not the UI is enabled.
 - Every UI response carries strict security headers: `Content-Security-Policy` (self-only scripts and connections, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, and `X-Frame-Options: DENY`. `same-origin` withholds the referrer from every cross-origin request; `no-referrer` cannot be used because Chromium sends `Origin: null` on the native login form POST, which the Hub's same-origin check rejects.
@@ -149,15 +149,15 @@ Local Root has no HTTP route. `myrlet --local ...` connects to `$MYRLET_HOME/hub
 
 | Method & Path | Authorization and purpose |
 | --- | --- |
-| `GET /v1/snapshot` | Owner/Admin. Primary global read view: cluster/Worker inventory, bounded Task summaries, current claims & Progress summaries, and current `eventCursor`. |
+| `GET /v1/snapshot` | Owner/Admin. Primary global read view: cluster/Worker inventory, bounded Task summaries, current claims & Progress summaries. |
 | `GET /v1/tasks` | Owner/Admin. Bounded global Task summaries; filters, ordering, and keyset pagination are owned by [Task list filters and pagination](#task-list-filters-and-pagination). |
 | `GET /v1/tasks/{id}` | Owner/Admin may read any Task in full. Worker may read its claimed Task in full, or a directly related Task as a limited summary. |
 | `GET /v1/tasks/{id}/tree` | Owner/Admin may read the bounded tree. Worker access is anchored to its claimed Task and returns only the anchor Task plus the fixed one-hop related-Task page. Optional `?direction=ancestors\|descendants` (default `descendants`), `?maxDepth=<1..5>` (default `5`), and `?limit=<1..500>` (default `200`) bound the global walk; an unknown or repeated parameter, an unknown direction, or an out-of-range `maxDepth` / `limit` is `400 InvalidInput` (never clamped), and `truncated` reports whether the bound clipped the tree. A Worker-scoped read rejects `direction`, `maxDepth`, and `limit` with `400 InvalidInput` because its response is always the fixed anchor page. |
 | `GET /v1/tasks/{id}/eligibility` | Owner/Admin may inspect any Task. Worker may inspect only its claimed Task or a directly related Task. Diagnostics are owned by [Eligibility diagnostics](#eligibility-diagnostics). |
-| `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` | Owner/Admin for any Task; the claiming Worker for its own Task. Paginated Activity timeline ordered by `seq`. `after` and `limit` are the only accepted query parameters; an unknown or repeated parameter or an out-of-range `limit` (`1..=1000`, default `200`) is `400 InvalidInput`. |
+| `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` | Owner/Admin for any Task; the claiming Worker for its own Task. Paginated Activity timeline ordered by `seq`. Pages stop at 2 MiB of items or the requested limit. Continue with `nextSeq`. `after` and `limit` are the only accepted query parameters; an unknown or repeated parameter or an out-of-range `limit` (`1..=1000`, default `200`) is `400 InvalidInput`. |
 | `GET /v1/tasks/{id}/archive` | Owner/Admin for any Task; the claiming Worker for its own Task. The exact uncompressed Harness stdout bytes; `404` when absent or unconfirmed. Never included in summaries or related reads. |
 | `GET /v1/tasks/{taskId}/deliverable/artifacts/{artifactId}` | Owner/Admin for any Task; the claiming Worker for its own Task. Downloads one confirmed Artifact as an attachment. |
-| `GET /v1/events` | Owner/Admin. Resumable global SSE invalidation stream (`Last-Event-ID` or `?cursor=<seq>`; `cursor` is the only accepted query parameter). Worker-tier credentials do not receive it. Credential revalidation, trust signals, and stream termination are owned by [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers). |
+| `GET /v1/events` | Owner/Admin. [Live invalidation](#live-invalidation) only. |
 | `GET /v1/workers` | Owner/Admin. The shared operational list view. Each entry is `SnapshotWorker`: connectivity and approval status, scheduling-relevant inventory (`slots`, `capabilities`, ordered `executors` with their advisory `models`), the derived `unknownCapabilities` list, the latest resource-metric sample with freshness, `permissionTier`, and the Worker `name` and `roles`. The list omits the three detail-only fields — `claimableTaskIds`, `createdAtMs`, and `rotatedAtMs` — which appear only on `GET /v1/workers/{id}`. For an Owner, `claimableTaskIds` is an empty list and both timestamps are absent; Admin additionally receives the credential lifecycle times. |
 | `GET /v1/workers/{id}` | Owner/Admin. Returns `WorkerDetailView`: `worker` is the same `SnapshotWorker` entry as the list, including the latest resource-metric sample and freshness, and `claimableTaskIds` is always present — an empty `[]` for an Owner. Admin additionally receives the credential lifecycle times: `createdAtMs` is always present in the Admin view, while `rotatedAtMs` is omitted (not `null`) until a rotation timestamp exists, and `claimableTaskIds` carries the bounded list of that Worker's claimable Task IDs (empty when it may not claim), using the same configured eligibility predicate as wakeup, claim admission and `onlineEligibleWorkerCount` (plus queued/dependency readiness), including completion-policy Executor compatibility. See [Wakeup and claim](worker-protocol.md#wakeup-and-claim). |
 | `GET /v1/workers/{id}/metrics/history` | Owner/Admin. Bounded, paginated raw resource-metric history over a requested observation-time range, ordered by `sampleSeq`. Served entirely from Hub storage; the Hub never contacts the Worker. |
@@ -171,14 +171,15 @@ Local Root has no HTTP route. `myrlet --local ...` connects to `$MYRLET_HOME/hub
 
 ### Task Coordination (Owner-tier Worker credential or Admin, subject to Task ownership)
 
+`TaskReceipt` carries `{ id, status, ownerWorkerId }` at commit. `status` is null for coordination groups. Read current state by ID after a write. Draft creation, edits, cancellation and takeover return this receipt directly. Submission nests it as `task` alongside `eligible`. Import returns receipts in input order as `tasks`, plus `eligibleTaskIds` and `clientRefToTaskId`. Replaying a key returns the original outcome even after later state changes. Detail, list and related reads expose `kind` and `status` together as defined in the [Task model](task-model.md#coordination-only-parents).
+
 | Method & Path | Purpose |
 | --- | --- |
 | `POST /v1/tasks` | Submit one Task, authorizing execution (`Idempotency-Key` required). Returns `SubmitTaskResponse { task, eligible }`. Readiness rules are owned by [Task model — Submission and readiness](task-model.md#submission-and-readiness). |
-| `POST /v1/tasks/drafts` | Create one Task as `draft` without authorizing execution (`Idempotency-Key` required). The body is a `TaskDefinition` in which `title` is required and `prompt` may be omitted or the empty string; every other bound still applies. Returns `201` with the created `TaskRecord`. See [Task model — Draft Capture, Trigger, and Repeat](task-model.md#draft-capture-trigger-and-repeat). |
+| `POST /v1/tasks/drafts` | Create one Task as `draft` without authorizing execution (`Idempotency-Key` required). The body is a `TaskDefinition` in which `title` is required and `prompt` may be omitted or the empty string; every other bound still applies. Returns `201` with a `TaskReceipt`. See [Task model — Draft Capture, Trigger, and Repeat](task-model.md#draft-capture-trigger-and-repeat). |
 | `POST /v1/tasks/{id}/trigger` | Manually release an existing `draft` Task under its existing ID (`Idempotency-Key` required). Validates the executable definition and applies the ordinary dependency-readiness rule. Returns `TriggerTaskResponse { taskId, status, nextDraftId }`; `nextDraftId` names the one successor draft created by a repeat draft and is `null` for an ordinary draft. A non-draft, terminal, or already released Task is `409 InvalidTransition`; an incomplete definition is `400 InvalidInput`. |
-| `POST /v1/tasks/{id}` | Pending edit of any mutable `TaskDefinition` field or `dependencies` on an unclaimed Task (`Idempotency-Key` required); `parentTaskId`, `sourceTaskId`, and `clientRef` are immutable. See [Task model — Edits to an unclaimed Task](task-model.md#edits-to-an-unclaimed-task). |
-| `POST /v1/tasks/{id}/cancel` | Cancel any non-terminal Task (`Idempotency-Key` required). The optional `reason` is at most 4 KiB; a longer value is `400 InvalidInput`. |
-| `POST /v1/tasks/{id}/finish` | Explicitly finish a coordination-only Task that was never claimed (`Idempotency-Key` required). |
+| `PATCH /v1/tasks/{id}` | Partial pending edit of mutable `TaskDefinition` fields or `dependencies` on an unclaimed Task (`Idempotency-Key` required), merged inside the Hub transaction; returns a `TaskReceipt`. `kind`, `parentTaskId`, `sourceTaskId`, and `clientRef` are immutable. See [Task model — Edits to an unclaimed Task](task-model.md#edits-to-an-unclaimed-task). |
+| `POST /v1/tasks/{id}/cancel` | Cancel any non-terminal execution Task (`Idempotency-Key` required); a coordination Task is `409 InvalidTransition`. The optional `reason` is at most 4 KiB; a longer value is `400 InvalidInput`. |
 | `POST /v1/tasks/{id}/control` | Relay one live `append` or graceful `close` request to the claiming Worker's live native execution. See [Live Task control](#live-task-control). |
 | `POST /v1/tasks/{id}/owner` | Take ownership of a Task (`Idempotency-Key` required); emits `task.owner_changed`. See [Authorization — Task ownership](authorization.md#task-ownership). |
 | `POST /v1/task-bundles/import` | Atomically submit up to 100 Tasks with local `clientRef` resolution (`Idempotency-Key`). See [Task model — Task Bundle Import](task-model.md#task-bundle-import). |
@@ -215,19 +216,16 @@ A manual trigger returns:
 
 | Method & Path | Purpose |
 | --- | --- |
-| `GET /v1/workers/connect` | Authenticated Worker WSS upgrade endpoint. |
-| `POST /v1/workers/claim` | Explicitly claim one `queued` Task for one Slot. |
+| `GET /v1/worker/connect` | Authenticated Worker WSS upgrade endpoint. |
+| `POST /v1/worker/claim` | Explicitly claim one `queued` Task for one Slot. |
 | `POST /v1/worker/metrics` | Append a bounded batch of Worker resource-metric samples for the authenticated Worker. |
 | `POST /v1/worker/tasks/{taskId}/progress` | Report latest Harness-authored Progress for a Task claimed by this Worker. |
 | `POST /v1/worker/tasks/{taskId}/result` | Reconcile the Task's latest Markdown Result, or clear it, for a Task claimed by this Worker. |
 | `GET /v1/worker/tasks/{taskId}/result` | Read the current Hub Result copy for this Worker's own Task (`myrlet result <task-id> --status` comparison; no write). |
 | `POST /v1/worker/tasks/{taskId}/finish` | Report Worker end of handling for a Task claimed by this Worker. |
 | `POST /v1/worker/tasks/{taskId}/activity` | Upload Harness Activity items, the optional run record, and the optional Summary for a Task claimed by this Worker. |
-| `POST /v1/worker/tasks/{taskId}/archive/chunks` | Append one bounded chunk of the compressed Harness stdout archive. |
-| `POST /v1/worker/tasks/{taskId}/archive/finalize` | Verify the declared uncompressed length and SHA-256 and confirm the one archive. |
-| `PUT /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}` | Register Artifact metadata and begin or resume an upload. |
-| `POST /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}/chunks` | Append one bounded Artifact byte chunk. |
-| `POST /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}/finalize` | Verify Artifact length and SHA-256 and publish it. |
+| `PUT /v1/worker/tasks/{taskId}/archive` | Publish a whole gzip stdout archive. |
+| `PUT /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}` | Publish a whole Artifact. |
 | `DELETE /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}` | Remove a pending or confirmed Artifact. |
 | `PUT /v1/worker/tasks/{taskId}/deliverable/links/{linkId}` | Register the identified Link metadata. |
 | `DELETE /v1/worker/tasks/{taskId}/deliverable/links/{linkId}` | Remove a Link. |
@@ -250,17 +248,17 @@ The Admin principal is not accepted on Worker Control & Reporting routes.
 - Returns `200 TaskControlReply`:
 
 ```json
-{ "taskId": "ABCDEFGHJKMNPQRS", "requestId": "req_7f3c", "operation": "append", "outcome": "accepted", "delivery": "followUp", "reason": "heldByWorker" }
+{ "taskId": "ABCDEFGHJKMNPQRS", "requestId": "req_7f3c", "operation": "append", "outcome": "accepted", "delivery": "followUp" }
 ```
 
-Close replies use the same envelope without `delivery`; `accepted` acknowledges the graceful drain request, never Finish. Close applies to live interactive executions under either policy. The existing `finish` route remains coordination-only; Cancel remains immediate termination.
+Close replies use the same envelope without `delivery`; `accepted` acknowledges the graceful drain request, never Finish. Close applies to live interactive executions under either policy. Cancel requests immediate termination.
 
 - A Task that is not `dispatched` answers `rejected` (`taskNotDispatched`); a `process` Executor answers `unsupported` (`notInteractive`); an offline claiming Worker answers `unavailable` (`workerOffline`); no Worker answer within the fixed control reply timeout answers `uncertain` (`replyTimeout`). The full outcome vocabulary is owned by [Worker protocol — Live Harness Control](worker-protocol.md#live-harness-control).
 - There is no separate control status route or pause/resume operation. No event, Task column or durable idempotency record is written for Append or Close; the optional full Task `executionState` is separately sampled and ephemeral. Appended messages appear in the Task's Activity timeline once emitted by the Harness. Both operations act only on the same live Task execution; neither restores or reuses another Task's native Session.
 
 ## Claiming a Task
 
-`POST /v1/workers/claim`
+`POST /v1/worker/claim`
 
 ```json
 { "taskId": "ABCDEFGHJKMNPQRS", "slotId": "slot-1", "executorKind": null }
@@ -270,8 +268,8 @@ Close replies use the same envelope without `delivery`; `accepted` acknowledges 
 - The Hub also requires Worker approval. In the same transaction it rechecks: Task `queued` with every dependency `finished`, no existing claim for the Task, `slotId` within `slot-1`…`slot-N` (from the latest reported inventory), every `requiredCapabilities` entry present in the Worker's reported capabilities, and any requested `executorKind` configured on the Worker (from the latest reported inventory) and compatible with the completion policy.
 - If `executorKind` is omitted the Hub resolves the Task's `preferredExecutorKind` when configured and compatible, else the Worker's first compatible configured kind; a preference never blocks a claim. A Process claim for manual completion or absence of a compatible kind is `409 InvalidTransition`, without committing the claim.
 - The claim is committed by writing the claim fields onto the Task and moving it to `dispatched`. The single-writer transaction lets one racing claim win. A losing claimant receives `409 InvalidTransition` / `409 AlreadyClaimed`.
-- Replaying the claim for a Task still `dispatched` and claimed by the same Worker and Slot returns the existing Task. Terminal Tasks return `409 AlreadyClaimed`. A different Worker or Slot cannot recover that claim.
-- Returns `ClaimTaskResponse { task, context }`. The **first committed claim** reads the Hub Prompt, the Task's Space Prompt, and the claiming Worker's Prompt and captures them on the Task row in the claim transaction as one snapshot (`spaceId`, `workerId`, and the three optional texts). The fixed 192 KiB serialized `TaskDefinition` + snapshot budget is checked before the claim commits; a larger Context leaves the Task `queued` and returns `409 ContextSnapshotTooLarge`. A replayed claim returns the stored snapshot byte for byte even if a Prompt has since changed. It is delivered only here, to the claiming Worker; the captured snapshot never appears on Task reads, Task lists, the Snapshot, Worker inventory, or SSE payloads. See [Scoped Prompts and Context](context.md#claim-snapshot).
+- Replaying the claim for a Task still `dispatched` and claimed by the same Worker and Slot returns the same claim response. Terminal Tasks return `409 AlreadyClaimed`. A different Worker or Slot cannot recover that claim.
+- Returns `ClaimTaskResponse { taskId, slotId, executorKind, task, context }`. `task` contains the complete definition with explicit sibling IDs. The reply omits the read projection. The **first committed claim** reads the Hub Prompt, the Task's Space Prompt, and the claiming Worker's Prompt and captures them on the Task row in the claim transaction as one snapshot (`spaceId`, `workerId`, and the three optional texts). The fixed 192 KiB serialized `TaskDefinition` + snapshot budget is checked before the claim commits; a larger Context leaves the Task `queued` and returns `409 ContextSnapshotTooLarge`. A replayed claim returns the stored snapshot byte for byte even if a Prompt has since changed. It is delivered only here, to the claiming Worker; the captured snapshot never appears on Task reads, Task lists, the Snapshot, Worker inventory, or SSE payloads. See [Scoped Prompts and Context](context.md#claim-snapshot).
 
 ## Worker Progress, Result, Finish, Activity, Deliverable, and Archive Reporting (HTTP)
 
@@ -285,7 +283,7 @@ Progress, Result, Finish, Activity, Deliverable writes, and the raw archive are 
 
 - The Worker forwards the [validated report](harness-integration.md#progress-steps) and adds `observedAtMs` for write ordering. The Hub checks the HTTP body limit, envelope shape and wire types, authenticated claim ownership, current connection and observation stamp. Full step validation runs once at the Worker boundary.
 - Hub stores **one latest-value row per Task**.
-- The observation stamp alone decides order: equal `observedAtMs` is an idempotent duplicate, an older one is rejected so retries cannot move Progress backwards, and every newer one is stored — even if its content is unchanged — so the stored watermark always advances. Suppressing unchanged content is the Worker's job; the Hub never compares report bodies.
+- For Progress and Result, an equal `observedAtMs` is a duplicate only for the same canonical document or Result digest (including absence). Conflicts and older stamps return `409 StaleObservation`. A newer stamp advances the watermark even when content is unchanged.
 - Returns `ProgressReceipt { taskId, acceptedAtMs, firstAcceptedAtMs, duplicate }`.
 - The first accepted report sets immutable `firstAcceptedAtMs` on the receipt. Even an all-pending snapshot proves only that the Harness has reported.
 - Progress never changes Task status and remains accepted even after cancellation.
@@ -333,10 +331,7 @@ Returns `WorkerResultView { taskId, text, recordedAtMs, resultSha256 }` for the 
   },
   "items": [
     { "seq": 0, "kind": "message", "data": { "role": "assistant", "status": "completed", "text": "I will update the config." } },
-    { "seq": 1, "kind": "fileChange", "data": { "status": "completed", "files": [
-      { "path": "src/config.rs", "action": "modify", "addedLines": 12, "deletedLines": 3 },
-      { "path": "src/main.rs", "action": "modify", "addedLines": null, "deletedLines": null }
-    ] } }
+    { "seq": 3, "kind": "toolCall", "data": { "status": "completed", "name": "Read", "output": "ok" } }
   ],
   "summary": "Optional latest Summary text"
 }
@@ -346,28 +341,11 @@ Returns `WorkerResultView { taskId, text, recordedAtMs, resultSha256 }` for the 
 - **`run` is merged field by field** as it becomes known. `model` and each `usage` token stay `null` when the Harness never emitted them; `executorKind` is `claude`, `codex`, `pi`, or `process`.
 - `summary`, when present, replaces `task.deliverable.summary`; omitting it leaves the stored Summary unchanged. The Activity report still owns the ordered Activity items independently.
 - Activity never changes Task status and is **not** a verdict. It emits `task.activity` when Activity items change and `task.deliverable` when the supplied Summary changes.
-- Activity content has no per-item limit in the stored projection; each request stays under the fixed [request-body bound](storage.md#fixed-constants). The Worker sends an ordered prefix that fits, and a single item too large for one request is uploaded as a deterministic placeholder for its `seq` with `omittedBytes` in place of its `data` ([bounded uploads](harness-integration.md#upload-and-reads)). Activity items are retained with the Task.
-- Finish is posted after the final activity flush.
+- Activity is best effort. An upload may be missing or out of order. `after` is exclusive and `nextSeq` continues from the last returned item. The encoded item page is limited to 2 MiB or one complete item and the requested item count. Refresh from the start to observe earlier updates.
 
 #### Activity item
 
-Worker uploads and Hub reads share one `ActivityItem`: `seq` (nonnegative integer), `kind` (one of the eleven values below) and `data` (the payload for that kind). The request path identifies the Task. Optional common fields are `sourceType`, `sourceSubtype`, `sourceId` (native strings), `parentSeq` (a known logical parent in this Task) and `timestampMs` (source time in Unix milliseconds). The Hub validates the DTO, existing reporting authority and request bounds. It persists and returns this shape without interpreting any Harness format.
-
-In the table, `?` marks an optional field; readers treat absent and null optional values as unknown. Identifiers, labels and text are strings. Milliseconds, line numbers and counts are integers. A tool payload includes `status` and may include `durationMs`, `isError`, and `progress` (bounded text describing the latest observed progress). Tool status is `running`, `completed` or `incomplete`; `completed` can carry an error. Message and reasoning `status` use the same values to distinguish partial content from a completed block. Only the oversized-item placeholder replaces `data` with the single positive integer field `omittedBytes`, as specified in [bounded uploads](harness-integration.md#upload-and-reads).
-
-| `kind` | `data` fields and meaning |
-| --- | --- |
-| `lifecycle` | `scope` (`session`, `agent`, `turn`), `phase` (`start`, `end`, `settled`), `stopReason?`, `willRetry?`, `aborted?`. Boolean flags carry source observations. |
-| `message` | `role` (`assistant`, `user`, `system`), `status`, `text`, `isSynthetic?` (source-reported boolean). Tool results update the owning call. |
-| `reasoning` | `status`, `text?`, `displaySummary?`, `durationMs?`, `estimatedTokens?`. `text` is non-redacted reasoning text the provider emitted, bounded by the Worker; `displaySummary` is a provider-designated summary. The fields are independent, and absent means the provider did not supply that form. A reasoning block can carry only metadata. |
-| `command` | Tool fields, `command` (original invocation), `stdout?`, `stderr?`, `output?` (combined output when separate streams are unavailable), `exitCode?`. |
-| `fileRead` | Tool fields, `path?`, `startLine?` (one-based), `lineLimit?` (requested maximum). |
-| `fileChange` | Tool fields, `files[]` in source order. Each entry has `path`, `action` (`create`, `modify`, `delete`, `rename`, `unknown`), `oldPath?`, `addedLines?` and `deletedLines?`. |
-| `toolCall` | Tool fields, `name`, `input?` (structured JSON), `output?` (bounded text). Covers named tools without a specialized kind. |
-| `backgroundTask` | `taskId` (Harness task ID scoped to this run), `status` (`running`, `completed`, `incomplete`), `description?`, `reportedStatus?`, `summary?`, `durationMs?`. A completion does not imply success. |
-| `notification` | `text`, `action?`, `provider?`, `identifier?`, `url?` for standalone notices such as a published change. |
-| `error` | `text`, `code?` when an explicit Harness, stream or turn error carries one. |
-| `unknown` | `count` (positive integer). `sourceType` is required on this envelope; `sourceSubtype` identifies an unrecognized nested variant when available. |
+`ActivityItem` carries `seq`, a tagged `kind` and its `data`, and optional `parentSeq`, `sourceId`, `sourceType`, `sourceSubtype` and `timestampMs`. The [Rust enum](../../crates/protocol/src/activity.rs) defines `lifecycle`, `message`, `reasoning`, `toolCall`, `backgroundTask`, `notification`, `error`, `unknown` and `omitted`. A tool carries native `name`, `status`, optional `input`, `output`, `isError`, `durationMs` and `progress`. The `omitted` payload reports `omittedBytes`. Read original output via the [raw archive](#raw-task-archive).
 
 ### Worker resource metric reporting
 
@@ -432,50 +410,9 @@ The Task detail response exposes one Deliverable object as defined by [Deliverab
 
 #### Artifact upload
 
-Register or resume an Artifact with:
+`PUT /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}` takes the complete binary file as `application/octet-stream` with URL-encoded query parameters `name`, optional `mediaType`, `sizeBytes` and lowercase hex `sha256`. An empty file has an empty body and the SHA-256 of zero bytes. The receipt is `{ taskId, artifactId, confirmed: true }`.
 
-~~~json
-PUT /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}
-{
-  "name": "architecture.pdf",
-  "mediaType": "application/pdf",
-  "sizeBytes": 102400,
-  "sha256": "..."
-}
-~~~
-
-- The Worker generates the opaque Artifact ID. The name is a display basename, never a storage path; path separators are rejected. The optional media type is untrusted metadata.
-- The response is `ArtifactUploadReceipt { taskId, artifactId, receivedBytes, confirmed }`. Repeating the same ID and metadata is idempotent and reports the current acknowledged prefix. Reusing an ID with different metadata returns `409 ArtifactConflict`.
-- Only the claiming Worker may register or upload an Artifact. The Hub checks the Task claim and current connection token on every write.
-- An unconfirmed Artifact is not included in Task detail and cannot be downloaded.
-
-Append bytes with:
-
-~~~json
-POST /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}/chunks
-{
-  "offset": 0,
-  "dataBase64": "..."
-}
-~~~
-
-- Chunks are bounded by the fixed decoded chunk limit in [Storage](storage.md#fixed-constants).
-- The Hub owns the acknowledged prefix. Each chunk response returns the updated `ArtifactUploadReceipt` and `receivedBytes`. A repeated or overlapping chunk must match the bytes already stored. A gap returns `409 ArtifactOffsetGap`; conflicting bytes return `409 ArtifactConflict`.
-- A retry may resend from offset zero. The Hub acknowledges the already accepted prefix and accepts only matching bytes.
-
-Finalize with:
-
-~~~json
-POST /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}/finalize
-{}
-~~~
-
-- The Hub verifies the exact declared byte length and SHA-256, then atomically publishes the file. A mismatch returns `409 ArtifactVerificationFailed` and discards the receiving bytes.
-- Repeating finalization for an already confirmed Artifact is idempotent.
-- The confirmed Artifact is stored by Hub and exposed in the Task's Deliverable metadata. Its bytes are downloaded separately through `GET /v1/tasks/{taskId}/deliverable/artifacts/{artifactId}`.
-- Downloads require full Task read authorization and return `application/octet-stream` with `Content-Disposition: attachment`.
-
-`DELETE /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}` removes a pending or confirmed Artifact and its Hub metadata/file. A changed Deliverable emits the invalidation event described below.
+Both Artifact and archive PUTs require the claiming Worker and its current connection. The Hub bounds the incoming stream, stages it privately and verifies content outside the database writer, then fences the publishing transaction against connection replacement. Retry the same whole object after a transfer failure or lost receipt. An ID cannot refer to different content. A failed verification never publishes metadata or a download. Downloads keep the [full Task read boundary](authorization.md#task-read-visibility). Delete by ID with the corresponding Worker DELETE route.
 
 #### Link registration
 
@@ -499,55 +436,26 @@ PUT /v1/worker/tasks/{taskId}/deliverable/links/{linkId}
 - `400 InvalidInput` — invalid Artifact filename/media-type metadata or invalid Link URL/title.
 - `404 NotFound` — missing Task outside the caller's visibility, or an Artifact that is absent or not yet confirmed.
 - `409 ArtifactConflict` — an Artifact ID is reused with different metadata or bytes.
-- `409 ArtifactOffsetGap` — a chunk starts beyond the acknowledged prefix.
 - `409 ArtifactVerificationFailed` — final byte length or SHA-256 does not match the registration.
 - `409 ArtifactLimitExceeded` / `409 LinkLimitExceeded` — the per-Task collection limit is reached.
-- `413 ArtifactTooLarge` — a file, aggregate Task total, or chunk exceeds its fixed size bound.
+- `413 ArtifactTooLarge` — a file or aggregate Task total exceeds its fixed size bound.
 - `409 LinkConflict` — a Link ID is reused with different metadata.
 
 Any change to Summary, Result, Artifact metadata, or Link metadata emits `task.deliverable { taskId }`. This includes Result-originated changes and Result clears; the payload has no source-specific fields. The event is an invalidation hint; clients refresh Task detail. Activity item changes continue to emit `task.activity`. Event payloads never contain Result text, Link URLs, Artifact metadata, or Artifact bytes.
 
 ### Raw Task archive
 
-The exact Harness stdout bytes are preserved separately from the Activity projection. Wire shapes:
+`PUT /v1/worker/tasks/{taskId}/archive` takes one complete gzip stream as `application/octet-stream`. URL-encoded `rawLength` and `rawSha256` describe the uncompressed bytes. The Worker sends no outbound control records in this file. On success the response is `{ taskId, confirmed: true }` and the Hub invalidates `task.archive`. A conflicting verified archive returns `409 ArchiveConflict`. A malformed stream, trailing bytes, or mismatched length or digest returns `409 ArchiveVerificationFailed`. Limits are in [storage](storage.md#fixed-constants).
 
-```json
-// POST /v1/worker/tasks/{taskId}/archive/chunks
-{ "offset": 0, "dataBase64": "H4sI…" }
-```
-
-```json
-// 200 receipt
-{ "taskId": "ABCDEFGHJKMNPQRS", "receivedBytes": 524288, "confirmed": false }
-```
-
-- `offset` is a byte offset in the gzip stream. A chunk at or overlapping the acknowledged prefix must match its stored bytes; it then extends the prefix or is an idempotent duplicate. An offset-zero chunk that conflicts with an unconfirmed prefix replaces it, so a changed or corrupt partial transfer converges. A gap returns `409 ArchiveOffsetGap`; a conflict above offset zero returns `409 ArchiveConflict`. A chunk may not exceed `MAX_ARCHIVE_CHUNK_BYTES`, and the total compressed stream may not exceed `MAX_ARCHIVE_COMPRESSED_BYTES` (see [Storage and configuration](storage.md#fixed-constants)); a larger decoded chunk is `400 InvalidInput` and an over-bound stream is `413 ArchiveTooLarge`.
-- Once confirmed, later chunks are ignored and the archive is immutable.
-
-```json
-// POST /v1/worker/tasks/{taskId}/archive/finalize
-{ "rawLength": 1048576, "rawSha256": "…64 lowercase hex…" }
-```
-
-```json
-// 200 receipt
-{ "taskId": "ABCDEFGHJKMNPQRS", "confirmed": true }
-```
-
-- The Hub rejects a declared `rawLength` above `MAX_ARCHIVE_UNCOMPRESSED_BYTES` with `413 ArchiveTooLarge`, then decompresses its stored stream within the fixed bounds and verifies both the uncompressed length and SHA-256 **before** confirming. A mismatch is `409 ArchiveVerificationFailed` and discards the receiving bytes. A repeated finalization with the same declaration is an idempotent duplicate; a different declaration is `409 ArchiveConflict`.
-- Confirmation emits one `task.archive` invalidation event.
-- `GET /v1/tasks/{taskId}/archive` returns the exact uncompressed bytes (`application/octet-stream`) with the full Task read boundary. An absent or unconfirmed archive is `404 NotFound`. The bytes are never embedded in Task detail, a Task summary, the Snapshot, or a related summary.
-- A confirmed or partial archive is never deleted by Hub retention; the Hub does not physically delete Task-associated data. Only the Worker's local runtime directory follows the archive lifecycle ([Storage — Worker Task-directory retention](storage.md#worker-task-directory-retention)).
-
-The Activity model, field sources, token normalization, and the not-collected list are owned by [Harness integration — Activity capture](harness-integration.md#activity-capture).
+`GET /v1/tasks/{id}/archive` serves the exact uncompressed bytes, including non-JSON output and an unterminated final line. Missing content returns 404. Both download routes set `Content-Length` and a quoted SHA-256 `ETag`.
 
 ## Global Snapshot
 
 `GET /v1/snapshot` builds a consistent read from Hub SQLite and in-memory Worker connection state without calling Workers synchronously. It returns:
 
-- `schemaVersion` (`"myrlet.snapshot/v1"`), `generatedAtMs`, `eventCursor`, and `tasksTruncated` (boolean + total count when Task summaries exceed the Snapshot page bound of 500 per [Storage and configuration](storage.md#fixed-constants));
+- `schemaVersion` (`"myrlet.snapshot/v1"`), `generatedAtMs`, and `tasksTruncated` (boolean + total count when Task summaries exceed the Snapshot page bound of 500 per [Storage and configuration](storage.md#fixed-constants));
 - connected/disconnected Workers with approval status, permission tier, Hub-stored `name` and `roles`, scheduling inventory (`slots`, `capabilities`, ordered `executors` with their advisory `models`, and the derived `unknownCapabilities` list), observation timestamps, and a `metrics` projection carrying only the latest accepted resource sample plus `freshness`. The Snapshot never embeds raw metric history and never calls a Worker. The Snapshot is a bounded, potentially stale **observation** read model, not a concurrency authority;
-- Task summaries (status, hierarchy, `spaceId`, `dependencies`, `blockedBy`, claim summary, `progressSummary`, `activityCount`, and the lifecycle stamp `archivedAtMs`). Summaries never carry Activity item bodies, Deliverable contents or metadata, or any claim-captured context.
+- Task summaries (`kind` and `status`, hierarchy, `spaceId`, `dependencies`, `blockedBy`, claim summary, `progressSummary`, `activityCount`, and the lifecycle stamp `archivedAtMs`). Summaries never carry Activity item bodies, Deliverable contents or metadata, or any claim-captured context.
 
 The archival maintenance sweep writes only the `archivedAtMs` lifecycle stamp; it is not a Task status transition and emits no invalidation event. A long-lived client learns a newly archived stamp on its next Snapshot refresh.
 
@@ -568,22 +476,19 @@ Snapshot is purely observational and never reserves capacity.
 ```
 
 - `workers.online` counts live connections; `workers.offline` is enrolled minus online; `workers.pendingApproval` counts approved-pending Workers regardless of connectivity.
-- `tasks` counts Tasks per stored status, including `draft`; `totals.tasks` is their sum.
+- `tasks` counts execution Tasks per stored status, including `draft`; `totals.tasks` is their sum. Coordination Tasks are not counted.
 - `queued` summarises only the `queued` backlog; drafts are never counted there. It reports `count`, `oldestQueuedForMs` (time since the oldest `queued` Task was created, `null` when none; time spent `held` before queuing is included because no queue-entry timestamp is stored), and `dependencyReady` (queued Tasks whose declared dependencies are all `finished`). `dependencyReady` is only the dependency condition: it deliberately ignores Worker connectivity, approval, Slots, and capability fit, so it is never a claimability verdict. The backlog is computed from stored state; it is an observation, not a scheduling promise.
 
-## Event Log and SSE
+## Live invalidation
 
-Hub writes one row per committed event to its single append-only `hub_events` table inside each state-transition transaction, then immediately publishes **every** event that transaction committed — zero, one, or several, in durable sequence order — to an in-process `broadcast` channel after commit. A transaction that rolls back publishes nothing. There is no separate multi-table polling Outbox worker.
+`GET /v1/events` opens an authenticated live SSE subscription. On every open, including reconnect, fetch `GET /v1/snapshot` and refresh visible detail, Activity and metric queries. Coalesce hints by resource and repeat a read if a change arrived during it. Never apply payloads as authoritative patches. Refresh on visibility recovery and on explicit reload. A failed authentication requires a new login or an authorized credential.
 
-- Kinds are complete against the store's `EVENT_*` constants: the Task lifecycle transitions `task.created`, `task.queued`, `task.updated`, `task.dispatched`, `task.finished`, and `task.cancelled`; `task.owner_changed`; `task.progress { taskId, observedAtMs, receivedAtMs }`; `task.activity`; `task.deliverable`; `task.archive`; `task.cancel_reported { taskId, state, reason }`; `capability.changed { name, removed }`; `space.changed { id, removed }`; Worker trust changes `worker.paired { workerId, approval }`, `worker.approved { workerId, approval, changed }`, `worker.rotated { workerId }`, `worker.revoked { workerId }`, `worker.updated { workerId, changedFields }`, `worker.inventory_reported { workerId }`, and `worker.metrics_reported { workerId, sampleSeq, accepted }`; the Security & Trust policy change `settings.security_trust { requireWorkerApproval }`; and Admin trust changes `admin.credential_revoked { credentialId }` and `admin.web_token_changed` (no secret material). A draft creation emits `task.created` with `status: "draft"`. A manual trigger emits `task.updated` with the released status and `task.queued` when readiness is satisfied; a repeat trigger also emits `task.created` for the successor draft. No separate trigger event kind exists.
-- `task.owner_changed` payload: `{ taskId, previousOwnerWorkerId, ownerWorkerId, byAdmin }`. It is written on every takeover. The fixed retention window and the single stored owner make this a bounded record, not a permanent audit trail.
-- Deleting an `admin_credentials` row commits `admin.credential_revoked { credentialId }`; rotating or clearing the single shared Web login credential (`web_admin_token_hash`, whichever mode) commits `admin.web_token_changed` and deletes every `web_admin_sessions` row in the same transaction. Logging out one browser session deletes just that `web_admin_sessions` row and, when it existed, commits the same `admin.web_token_changed` invalidation so Admin streams revalidate promptly; streams of other sessions revalidate successfully and keep running. Revoke-all commits both invalidations. These events contain no secret material and are published only after the state transaction commits.
-- Admin SSE handlers subscribe to the in-process event broadcast before their initial authorization check and replay. They revalidate the original credential on a matching invalidation before writing another protected frame; a stream whose subscription reports lag/closure terminates fail-closed. The 60-second safety tick is a backstop, not the primary revocation mechanism. A revoked credential is rejected for new requests immediately after commit.
-- SSE frames are **invalidation hints**, not authoritative state. Clients refresh Snapshot or Task detail when needed.
-- Clients reconnect with `Last-Event-ID` or `?cursor=<seq>`. Unknown or repeated query parameters are `400 InvalidInput` in every case, whether or not the header is present, and `cursor` may appear at most once. `Last-Event-ID` takes precedence when present: a present-but-unreadable header is `400 InvalidInput` and never falls back to the query cursor. Only when the header is absent must the `cursor` value be a nonnegative integer (`400 InvalidInput` otherwise). Hub backfills from `hub_events` up to the fixed retention window of 10,000 events (see [Storage and configuration](storage.md#fixed-constants)); if the cursor falls behind retention, Hub fails closed with `410 CursorExpired` so the client reloads `GET /v1/snapshot`. A cursor ahead of the latest committed sequence returns `400 InvalidInput`.
+The event name is `kind`. JSON data contains `kind`, `createdAtMs` and `payload`. Store mutations return invalidations to the caller for publication after commit. An unsuccessful transaction publishes nothing. There is no durable log, sequence, replay, gap detection or delivery guarantee. Query parameters and `Last-Event-ID` are rejected. The Hub retains a shared ring of 128 live signals. A lagging subscriber disconnects and recovers with HTTP. See [stream authorization](authorization.md#principals-and-permission-tiers).
+
+The [Store kind list](../../crates/store/src/events.rs) identifies the wire kinds. `task.*` refreshes the named Task, relevant lists, relationships and ancestors. `worker.*` refreshes the fleet and the named Worker. Metric and Activity changes refresh the respective visible series. Catalog, settings and credential signals invalidate their own resources.
 
 ## Ingress Bounds and Shutdown
 
 - Authenticated routes verify the bearer token or browser session cookie **before** reading/parsing request bodies (`401` on invalid credentials). `POST /v1/auth/web/login` is the sole bounded-body exception because the submitted Web login credential is the secret being verified; it requires same-origin `Origin`, enforces the 8 KiB form limit, reads that body outside the global command pool before taking a four-slot KDF permit, keeps the permit with the blocking derivation, and never logs the body. Device polling authenticates `Authorization: Device <deviceCode>` before reading a body and has no body.
-- Command requests enforce the fixed [ingress bounds](storage.md#fixed-constants) for body size, request timeout, and concurrency. The raw archive and Artifact download routes use a separate fixed download pool because each may buffer up to the fixed byte bound; their timeout bounds response preparation only, while the streamed body is bounded by holding the download permit for its lifetime. `/health`, `/v1/health`, SSE, and WSS are excluded from request timeout and concurrency permits.
-- On `SIGTERM` / `SIGINT`, Hub stops admitting new mutations, drains in-flight requests up to `shutdownTimeoutMs` in `hub.yaml` (default 30 s per [Overridable defaults](storage.md#overridable-defaults)), and closes sockets cleanly without fabricating terminal Task outcomes.
+- Command requests enforce the fixed [ingress bounds](storage.md#fixed-constants) for body size, request timeout, and concurrency. The raw archive and Artifact download routes use a separate fixed download pool because each may buffer up to the fixed byte bound; their timeout bounds response preparation only, while the streamed body is bounded by holding the download permit for its lifetime. `/v1/health`, SSE, and WSS are excluded from request timeout and concurrency permits.
+- On `SIGTERM` / `SIGINT`, Hub stops admitting new mutations, drains in-flight requests up to `shutdownTimeoutMs` in `hub.yaml` (default 30 s per [Overridable defaults](storage.md#overridable-defaults)), and closes connections. The deadline covers the HTTP server, including streams. The process can exit while synchronous work is still running. A timeout proves neither rollback nor completion.

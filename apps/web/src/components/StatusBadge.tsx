@@ -18,8 +18,8 @@
  * Worker connectivity keeps its own hairline dot and pill frame.
  */
 
-import type { TaskStatus, WorkerApprovalStatus } from "../api/types";
-import { TASK_STATUS_META } from "../format";
+import type { TaskState, TaskStatus, WorkerApprovalStatus } from "../api/types";
+import { taskStateMeta } from "../format";
 
 const marks = {
   /* Dashed square + baseline — captured but not released for execution. */
@@ -64,15 +64,18 @@ const marks = {
   ),
 } satisfies Record<TaskStatus, React.ReactElement>;
 
-/** Fixed status anchor shared by the Atlas and the Slot grid. */
-export function TaskCardStatus({ status, className = "", children }: {
-  readonly status: TaskStatus;
+/**
+ * Fixed status anchor shared by the Atlas and the Slot grid. A coordination
+ * state draws its tone's mark; its label names the group.
+ */
+export function TaskCardStatus({ state, className = "", children }: {
+  readonly state: TaskState;
   readonly className?: string;
   readonly children?: React.ReactNode;
 }) {
-  const label = TASK_STATUS_META[status].label;
-  return <span className={`task-card-status ${className}`} data-status={status} aria-label={label} title={label}>
-    {children ?? <TaskStatusIcon status={status} size={12} />}
+  const { label, tone } = taskStateMeta(state);
+  return <span className={`task-card-status ${className}`} data-status={tone} data-kind={state.kind} aria-label={label} title={label}>
+    {children ?? <TaskStatusIcon status={tone} size={12} />}
   </span>;
 }
 
@@ -103,7 +106,8 @@ export function TaskStatusIcon({
 }
 
 export interface TaskStatusBadgeProps {
-  status: TaskStatus;
+  /** The served pair; a coordination state reuses its tone's mark with a group label. */
+  state: TaskState;
   /**
    * `labeled` pairs the icon with the visible Chinese label; `icon` renders a
    * 16px icon whose Chinese name lives in `aria-label` and `title`.
@@ -114,11 +118,11 @@ export interface TaskStatusBadgeProps {
 }
 
 export function TaskStatusBadge({
-  status,
+  state,
   variant = "labeled",
   compact = false,
 }: TaskStatusBadgeProps) {
-  const meta = TASK_STATUS_META[status];
+  const meta = taskStateMeta(state);
 
   if (variant === "icon") {
     return (
@@ -127,11 +131,12 @@ export function TaskStatusBadge({
         data-variant="icon"
         data-tone={meta.tone}
         data-terminal={meta.terminal}
+        data-kind={state.kind}
         role="img"
         aria-label={meta.label}
         title={`${meta.label} — ${meta.description}`}
       >
-        <TaskStatusIcon status={status} />
+        <TaskStatusIcon status={meta.tone} />
       </span>
     );
   }
@@ -143,9 +148,10 @@ export function TaskStatusBadge({
       data-tone={meta.tone}
       data-terminal={meta.terminal}
       data-compact={compact ? "true" : undefined}
+      data-kind={state.kind}
       title={meta.description}
     >
-      <TaskStatusIcon status={status} />
+      <TaskStatusIcon status={meta.tone} />
       <span className="status-label">{meta.label}</span>
     </span>
   );

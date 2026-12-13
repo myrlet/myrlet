@@ -79,7 +79,7 @@ fn diagnostics(
                         .is_some_and(|inventory| inventory.has_executor(kind))
                 })
         });
-    let queued_for_ms = (row.status == TaskStatus::Queued)
+    let queued_for_ms = (row.status == Some(TaskStatus::Queued))
         .then(|| u64::try_from(now_ms.saturating_sub(row.created_at_ms).max(0)).unwrap_or(0));
 
     Ok(EligibilityDiagnostics {

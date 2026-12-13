@@ -12,20 +12,18 @@
 
 use crate::id::TaskId;
 use crate::inventory::ExecutorKind;
-use serde::de::{MapAccess, Visitor};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::fmt;
+use serde::{Deserialize, Serialize};
 
 /// One Activity timeline item. `seq` is assigned in order of first observation.
 ///
 /// The request path identifies the Task. `seq` and `kind` are always present; `data` is the
 /// typed payload selected by `kind`. The remaining fields are optional provenance: absent and
 /// null both mean unknown.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ActivityItem {
     pub seq: u64,
-    pub kind: ActivityKind,
+    #[serde(flatten)]
     pub data: ActivityData,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_type: Option<String>,
@@ -43,10 +41,9 @@ pub struct ActivityItem {
 
 impl ActivityItem {
     /// Build an item from its kind-selected payload and provenance.
-    pub fn new(seq: u64, kind: ActivityKind, data: ActivityData) -> Self {
+    pub fn new(seq: u64, data: ActivityData) -> Self {
         Self {
             seq,
-            kind,
             data,
             source_type: None,
             source_subtype: None,
@@ -56,52 +53,15 @@ impl ActivityItem {
         }
     }
 
-    /// The documented oversized-item placeholder: the same `seq` and `kind` with only the
+    /// The documented oversized-item placeholder: the same `seq` with only the
     /// encoded item size in place of its ordinary `data`.
-    pub fn omitted(seq: u64, kind: ActivityKind, omitted_bytes: u64) -> Self {
-        Self::new(
-            seq,
-            kind,
-            ActivityData::Omitted(OmittedData { omitted_bytes }),
-        )
+    pub fn omitted(seq: u64, omitted_bytes: u64) -> Self {
+        Self::new(seq, ActivityData::Omitted(OmittedData { omitted_bytes }))
     }
 
     /// Whether the payload is the oversized-item placeholder rather than an ordinary payload.
     pub fn is_omitted(&self) -> bool {
         matches!(self.data, ActivityData::Omitted(_))
-    }
-}
-
-/// The eleven closed Activity kinds. Each selects exactly one payload shape.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ActivityKind {
-    Lifecycle,
-    Message,
-    Reasoning,
-    Command,
-    FileRead,
-    FileChange,
-    ToolCall,
-    BackgroundTask,
-    Notification,
-    Error,
-    Unknown,
-}
-
-wire_tokens! {
-    ActivityKind {
-        Lifecycle => "lifecycle",
-        Message => "message",
-        Reasoning => "reasoning",
-        Command => "command",
-        FileRead => "fileRead",
-        FileChange => "fileChange",
-        ToolCall => "toolCall",
-        BackgroundTask => "backgroundTask",
-        Notification => "notification",
-        Error => "error",
-        Unknown => "unknown",
     }
 }
 
@@ -115,15 +75,18 @@ pub enum ActivityStatus {
     Incomplete,
 }
 
-/// Typed payload selected by [`ActivityKind`].
-#[derive(Debug, Clone, PartialEq)]
+/// One discriminator owns the wire kind and payload together.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "data",
+    rename_all = "camelCase",
+    deny_unknown_fields
+)]
 pub enum ActivityData {
     Lifecycle(LifecycleData),
     Message(MessageData),
     Reasoning(ReasoningData),
-    Command(CommandData),
-    FileRead(FileReadData),
-    FileChange(FileChangeData),
     ToolCall(ToolCallData),
     BackgroundTask(BackgroundTaskData),
     Notification(NotificationData),
@@ -197,87 +160,6 @@ pub struct ReasoningData {
     pub duration_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimated_tokens: Option<u64>,
-}
-
-/// `command`: a shell invocation and its observed output.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CommandData {
-    pub status: ActivityStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub duration_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub is_error: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub progress: Option<String>,
-    pub command: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stdout: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stderr: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exit_code: Option<i64>,
-}
-
-/// `fileRead`: an explicit file-read tool.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FileReadData {
-    pub status: ActivityStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub duration_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub is_error: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub progress: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
-    /// One-based first requested line.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub start_line: Option<u64>,
-    /// Requested maximum number of lines.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub line_limit: Option<u64>,
-}
-
-/// `fileChange`: one file-changing operation with an ordered per-path list.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FileChangeData {
-    pub status: ActivityStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub duration_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub is_error: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub progress: Option<String>,
-    pub files: Vec<FileChange>,
-}
-
-/// One path in a `fileChange`, with evidence-based line counts when available.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FileChange {
-    pub path: String,
-    pub action: FileAction,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub old_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub added_lines: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deleted_lines: Option<u64>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FileAction {
-    Create,
-    Modify,
-    Delete,
-    Rename,
-    Unknown,
 }
 
 /// `toolCall`: a named tool without a specialized kind.
@@ -354,133 +236,6 @@ pub struct UnknownData {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OmittedData {
     pub omitted_bytes: u64,
-}
-
-// ---------------------------------------------------------------------------
-// Serialization: `data` is the bare payload object selected by `kind`.
-// ---------------------------------------------------------------------------
-
-impl Serialize for ActivityData {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            ActivityData::Lifecycle(data) => data.serialize(serializer),
-            ActivityData::Message(data) => data.serialize(serializer),
-            ActivityData::Reasoning(data) => data.serialize(serializer),
-            ActivityData::Command(data) => data.serialize(serializer),
-            ActivityData::FileRead(data) => data.serialize(serializer),
-            ActivityData::FileChange(data) => data.serialize(serializer),
-            ActivityData::ToolCall(data) => data.serialize(serializer),
-            ActivityData::BackgroundTask(data) => data.serialize(serializer),
-            ActivityData::Notification(data) => data.serialize(serializer),
-            ActivityData::Error(data) => data.serialize(serializer),
-            ActivityData::Unknown(data) => data.serialize(serializer),
-            ActivityData::Omitted(data) => data.serialize(serializer),
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Deserialization: read `kind`, then decode `data` into its matching payload.
-// ---------------------------------------------------------------------------
-
-const KNOWN_FIELDS: &[&str] = &[
-    "seq",
-    "kind",
-    "data",
-    "sourceType",
-    "sourceSubtype",
-    "sourceId",
-    "parentSeq",
-    "timestampMs",
-];
-
-impl<'de> Deserialize<'de> for ActivityItem {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_map(ActivityItemVisitor)
-    }
-}
-
-struct ActivityItemVisitor;
-
-impl<'de> Visitor<'de> for ActivityItemVisitor {
-    type Value = ActivityItem;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("an ActivityItem object")
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<ActivityItem, A::Error> {
-        let mut seq: Option<u64> = None;
-        let mut kind: Option<ActivityKind> = None;
-        let mut data: Option<serde_json::Value> = None;
-        let mut source_type = None;
-        let mut source_subtype = None;
-        let mut source_id = None;
-        let mut parent_seq = None;
-        let mut timestamp_ms = None;
-        while let Some(key) = map.next_key::<String>()? {
-            match key.as_str() {
-                "seq" => seq = Some(map.next_value()?),
-                "kind" => kind = Some(map.next_value()?),
-                "data" => data = Some(map.next_value()?),
-                "sourceType" => source_type = map.next_value()?,
-                "sourceSubtype" => source_subtype = map.next_value()?,
-                "sourceId" => source_id = map.next_value()?,
-                "parentSeq" => parent_seq = map.next_value()?,
-                "timestampMs" => timestamp_ms = map.next_value()?,
-                other => {
-                    return Err(serde::de::Error::unknown_field(other, KNOWN_FIELDS));
-                }
-            }
-        }
-        let seq = seq.ok_or_else(|| serde::de::Error::missing_field("seq"))?;
-        let kind = kind.ok_or_else(|| serde::de::Error::missing_field("kind"))?;
-        let data = data.ok_or_else(|| serde::de::Error::missing_field("data"))?;
-        if kind == ActivityKind::Unknown && source_type.is_none() {
-            return Err(serde::de::Error::custom(
-                "an unknown Activity item requires sourceType",
-            ));
-        }
-        let data = decode_data(kind, data).map_err(serde::de::Error::custom)?;
-        Ok(ActivityItem {
-            seq,
-            kind,
-            data,
-            source_type,
-            source_subtype,
-            source_id,
-            parent_seq,
-            timestamp_ms,
-        })
-    }
-}
-
-/// Decode a payload for `kind`, or the oversized placeholder.
-fn decode_data(kind: ActivityKind, value: serde_json::Value) -> Result<ActivityData, String> {
-    // The placeholder replaces `data` for any kind with one positive integer field.
-    if let serde_json::Value::Object(map) = &value {
-        if map.len() == 1 && map.contains_key("omittedBytes") {
-            let omitted = serde_json::from_value::<OmittedData>(value)
-                .map_err(|error| format!("invalid omittedBytes placeholder: {error}"))?;
-            return Ok(ActivityData::Omitted(omitted));
-        }
-    }
-    fn parse<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T, String> {
-        serde_json::from_value(value).map_err(|error| error.to_string())
-    }
-    Ok(match kind {
-        ActivityKind::Lifecycle => ActivityData::Lifecycle(parse(value)?),
-        ActivityKind::Message => ActivityData::Message(parse(value)?),
-        ActivityKind::Reasoning => ActivityData::Reasoning(parse(value)?),
-        ActivityKind::Command => ActivityData::Command(parse(value)?),
-        ActivityKind::FileRead => ActivityData::FileRead(parse(value)?),
-        ActivityKind::FileChange => ActivityData::FileChange(parse(value)?),
-        ActivityKind::ToolCall => ActivityData::ToolCall(parse(value)?),
-        ActivityKind::BackgroundTask => ActivityData::BackgroundTask(parse(value)?),
-        ActivityKind::Notification => ActivityData::Notification(parse(value)?),
-        ActivityKind::Error => ActivityData::Error(parse(value)?),
-        ActivityKind::Unknown => ActivityData::Unknown(parse(value)?),
-    })
 }
 
 /// How the final native Harness turn that ran ended

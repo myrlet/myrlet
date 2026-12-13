@@ -4,7 +4,6 @@ use std::{io::Write, process::ExitCode};
 
 pub mod args;
 pub mod commands;
-mod help;
 pub mod output;
 
 /// A CLI failure, mapped to a stable process exit code.
@@ -89,8 +88,7 @@ async fn dispatch<W: Write, E: Write, F: Fn(&str) -> Option<String>>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<(), CliError> {
-    if let args::Command::Help(command) = &parsed.command {
-        let text = command.and_then(args::help_for).unwrap_or(help::SUMMARY);
+    if let args::Command::Help(text) = &parsed.command {
         return stdout
             .write_all(text.as_bytes())
             .map_err(|error| CliError::Runtime(error.to_string()));

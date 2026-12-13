@@ -125,7 +125,7 @@ pub fn hub_ws_url(hub_http_url: &str) -> Result<String, TlsError> {
         });
     }
     let base = url.path().trim_end_matches('/').to_owned();
-    url.set_path(&format!("{base}/v1/workers/connect"));
+    url.set_path(&format!("{base}/v1/worker/connect"));
     url.set_query(None);
     url.set_fragment(None);
     Ok(url.to_string())

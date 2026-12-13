@@ -9,6 +9,7 @@ import { canvasSelection, useWorkspaceStore } from "../../state/useWorkspaceStor
 import type { TaskStatus } from "../../api/types";
 import type { SnapshotTaskSummary } from "../../api/types";
 import { TASK_STATUS_META } from "../../format";
+import { statusSetIncludes } from "../../model/taskFilters";
 import { partitionTopologyTasks } from "../../model/topologyPartition";
 import { workerLabel } from "../../model/workerPresence";
 import { TaskGraphView } from "../TaskGraphView";
@@ -65,7 +66,7 @@ export function WorkspaceViewStack({
     [projection, scopedTasks, topology],
   );
   const matchingCards = useMemo(
-    () => topology.canvasTasks.filter((task) => !statuses.size || statuses.has(task.status)),
+    () => topology.canvasTasks.filter((task) => !statuses.size || statusSetIncludes(statuses, task)),
     [topology, statuses],
   );
   const canvasTaskIds = useMemo(() => new Set(matchingCards.map((task) => task.id)), [matchingCards]);

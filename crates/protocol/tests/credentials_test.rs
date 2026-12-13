@@ -19,7 +19,7 @@ fn private_parent(root: &Path) -> PathBuf {
 fn write_credentials(path: &Path, mode: u32) {
     fs::write(
         path,
-        r#"{"workerId":"0000000000000000","credential":"secret-token"}"#,
+        r#"{"hubOrigin":"https://example.test","credentials":{"workerId":"0000000000000000","credential":"secret-token"}}"#,
     )
     .expect("write credentials");
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("chmod");
@@ -31,7 +31,8 @@ fn loads_a_credential_from_a_private_parent_and_file() {
     let path = private_parent(directory.path()).join("credentials.json");
     write_credentials(&path, 0o600);
 
-    let credentials = load_worker_credentials(&path).expect("private credentials load");
+    let credentials =
+        load_worker_credentials(&path, "https://example.test").expect("private credentials load");
     assert_eq!(credentials.worker_id.as_str(), "0000000000000000");
     assert_eq!(credentials.credential, "secret-token");
 }
@@ -42,13 +43,13 @@ fn an_absent_credential_is_reported_as_missing() {
     let parent = private_parent(directory.path());
     let path = parent.join("credentials.json");
     assert!(matches!(
-        load_worker_credentials(&path),
+        load_worker_credentials(&path,"https://example.test"),
         Err(CredentialsError::Missing(reported)) if reported == path
     ));
 
     let absent_parent = directory.path().join("unpaired").join("credentials.json");
     assert!(matches!(
-        load_worker_credentials(&absent_parent),
+        load_worker_credentials(&absent_parent, "https://example.test"),
         Err(CredentialsError::Missing(_))
     ));
 }
@@ -63,7 +64,7 @@ fn refuses_a_permissive_parent_directory() {
     write_credentials(&path, 0o600);
 
     assert!(matches!(
-        load_worker_credentials(&path),
+        load_worker_credentials(&path, "https://example.test"),
         Err(CredentialsError::Path(PathError::PermissiveMode {
             mode: 0o755,
             ..
@@ -78,7 +79,7 @@ fn refuses_a_permissive_credential_file() {
     write_credentials(&path, 0o644);
 
     assert!(matches!(
-        load_worker_credentials(&path),
+        load_worker_credentials(&path, "https://example.test"),
         Err(CredentialsError::Path(PathError::PermissiveMode {
             mode: 0o644,
             ..
@@ -96,7 +97,7 @@ fn refuses_a_symlinked_credential_file() {
     symlink(&target, &path).expect("symlink credentials");
 
     assert!(matches!(
-        load_worker_credentials(&path),
+        load_worker_credentials(&path,"https://example.test"),
         Err(CredentialsError::Path(PathError::Symlink { path: rejected }))
             if rejected == path
     ));

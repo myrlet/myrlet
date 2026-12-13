@@ -8,13 +8,13 @@
 use rusqlite::{params, Connection};
 
 use protocol::{
-    ActivityItem, ActivityKind, ActivityPage, ActivityUploadReceipt, ActivityUploadRequest,
-    ExecutorKind, HubEventEnvelope, RunEndOutcome, RunRecord, TaskId, WorkerId,
+    ActivityItem, ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, HubEventEnvelope,
+    RunRecord, TaskId, WorkerId,
 };
 
 use crate::deliverable::EVENT_DELIVERABLE;
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::task_row::{load_task, TaskRow};
 
 pub const EVENT_ACTIVITY: &str = "task.activity";
@@ -24,11 +24,6 @@ pub const EVENT_ACTIVITY: &str = "task.activity";
 fn stored_i64(value: u64, field: &str) -> Result<i64, StoreError> {
     i64::try_from(value)
         .map_err(|_| StoreError::invalid(format!("activity {field} is out of range")))
-}
-
-fn parse_kind(raw: &str) -> Result<ActivityKind, StoreError> {
-    ActivityKind::parse(raw)
-        .ok_or_else(|| StoreError::corrupt(format!("unknown stored activity kind {raw}")))
 }
 
 /// The canonical stored form of one item.
@@ -44,15 +39,14 @@ fn upsert_item(
     item: &ActivityItem,
 ) -> Result<bool, StoreError> {
     let seq = stored_i64(item.seq, "sequence")?;
-    let kind = item.kind.as_str();
     let payload = payload_json(item)?;
     let changed = conn.execute(
-        "INSERT INTO task_activity (task_id, seq, kind, payload_json) \
-         VALUES (?1, ?2, ?3, ?4) \
-         ON CONFLICT(task_id, seq) DO UPDATE SET kind = excluded.kind, \
+        "INSERT INTO task_activity (task_id, seq, payload_json) \
+         VALUES (?1, ?2, ?3) \
+         ON CONFLICT(task_id, seq) DO UPDATE SET \
          payload_json = excluded.payload_json \
          WHERE task_activity.payload_json IS NOT excluded.payload_json",
-        params![task_id.as_str(), seq, kind, payload],
+        params![task_id.as_str(), seq, payload],
     )?;
     Ok(changed > 0)
 }
@@ -63,64 +57,28 @@ fn merge_run(
     task: &TaskRow,
     run: &RunRecord,
 ) -> Result<bool, StoreError> {
-    let mut next = task.run.clone();
-    next.executor_kind = Some(run.executor_kind);
-    if run.model.is_some() {
-        next.model = run.model.clone();
+    let mut next = run.clone();
+    if let Some(old) = &task.run {
+        next.model = next.model.or_else(|| old.model.clone());
+        next.session_id = next.session_id.or_else(|| old.session_id.clone());
+        next.started_at_ms = next.started_at_ms.or(old.started_at_ms);
+        next.ended_at_ms = next.ended_at_ms.or(old.ended_at_ms);
+        next.end_outcome = next.end_outcome.or(old.end_outcome);
+        if let Some(previous) = old.usage {
+            let usage = next.usage.get_or_insert_default();
+            usage.input_tokens = usage.input_tokens.or(previous.input_tokens);
+            usage.output_tokens = usage.output_tokens.or(previous.output_tokens);
+            usage.cache_read_tokens = usage.cache_read_tokens.or(previous.cache_read_tokens);
+            usage.cache_write_tokens = usage.cache_write_tokens.or(previous.cache_write_tokens);
+            usage.reasoning_tokens = usage.reasoning_tokens.or(previous.reasoning_tokens);
+        }
+        if &next == old {
+            return Ok(false);
+        }
     }
-    if run.session_id.is_some() {
-        next.session_id = run.session_id.clone();
-    }
-    if run.started_at_ms.is_some() {
-        next.started_at_ms = run.started_at_ms;
-    }
-    if run.ended_at_ms.is_some() {
-        next.ended_at_ms = run.ended_at_ms;
-    }
-    // The outcome is an observation of the final native turn: the Worker reports it only at
-    // handling end, so a present value is conclusive and replaces the stored one. An absent
-    // value never clears an observed outcome.
-    if run.end_outcome.is_some() {
-        next.end_outcome = run.end_outcome;
-    }
-    let (usage_in, usage_out, cache_read, cache_write, reasoning) = match &run.usage {
-        Some(usage) => (
-            usage.input_tokens,
-            usage.output_tokens,
-            usage.cache_read_tokens,
-            usage.cache_write_tokens,
-            usage.reasoning_tokens,
-        ),
-        None => (None, None, None, None, None),
-    };
-    next.usage_input_tokens = usage_in.or(next.usage_input_tokens);
-    next.usage_output_tokens = usage_out.or(next.usage_output_tokens);
-    next.usage_cache_read_tokens = cache_read.or(next.usage_cache_read_tokens);
-    next.usage_cache_write_tokens = cache_write.or(next.usage_cache_write_tokens);
-    next.usage_reasoning_tokens = reasoning.or(next.usage_reasoning_tokens);
-    if next == task.run {
-        return Ok(false);
-    }
-    let usage = |count: Option<u64>| count.map(|n| stored_i64(n, "usage count")).transpose();
     tx.execute(
-        "UPDATE tasks SET run_executor_kind = ?1, run_model = ?2, run_session_id = ?3, \
-         run_started_at_ms = ?4, run_ended_at_ms = ?5, run_end_outcome = ?6, \
-         usage_input_tokens = ?7, usage_output_tokens = ?8, usage_cache_read_tokens = ?9, \
-         usage_cache_write_tokens = ?10, usage_reasoning_tokens = ?11 WHERE id = ?12",
-        params![
-            next.executor_kind.map(ExecutorKind::as_str),
-            next.model,
-            next.session_id,
-            next.started_at_ms,
-            next.ended_at_ms,
-            next.end_outcome.map(RunEndOutcome::as_str),
-            usage(next.usage_input_tokens)?,
-            usage(next.usage_output_tokens)?,
-            usage(next.usage_cache_read_tokens)?,
-            usage(next.usage_cache_write_tokens)?,
-            usage(next.usage_reasoning_tokens)?,
-            task.id.as_str()
-        ],
+        "UPDATE tasks SET run_json = ?1 WHERE id = ?2",
+        params![serde_json::to_string(&next)?, task.id.as_str()],
     )?;
     Ok(true)
 }
@@ -147,12 +105,11 @@ pub fn record_activity(
     }
     let mut events = Vec::new();
     if activity_changed {
-        events.push(insert_event(
-            &tx,
+        events.push(invalidation(
             EVENT_ACTIVITY,
-            &serde_json::json!({ "taskId": task_id.as_str() }),
+            serde_json::json!({ "taskId": task_id.as_str() }),
             now_ms,
-        )?);
+        ));
     }
     // The Summary is the Deliverable's Summary part, not an Activity item: it emits its own
     // invalidation kind and leaves the ordered Activity timeline untouched.
@@ -164,12 +121,11 @@ pub fn record_activity(
                 params![summary, task_id.as_str()],
             )?;
             summary_changed = true;
-            events.push(insert_event(
-                &tx,
+            events.push(invalidation(
                 EVENT_DELIVERABLE,
-                &serde_json::json!({ "taskId": task_id.as_str() }),
+                serde_json::json!({ "taskId": task_id.as_str() }),
                 now_ms,
-            )?);
+            ));
         }
     }
     tx.commit()?;
@@ -200,7 +156,7 @@ pub fn read_activity(
         .transpose()?
         .unwrap_or(-1);
     let mut stmt = conn.prepare(
-        "SELECT seq, kind, payload_json FROM task_activity \
+        "SELECT seq, payload_json FROM task_activity \
          WHERE task_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3",
     )?;
     let rows = stmt.query_map(
@@ -209,32 +165,31 @@ pub fn read_activity(
             lower,
             i64::try_from(fetch).unwrap_or(i64::MAX)
         ],
-        |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        },
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
     )?;
     let mut items = Vec::new();
+    let mut bytes = 0;
+    let mut truncated = false;
     for row in rows {
-        let (seq, kind, payload) = row?;
+        let (seq, payload) = row?;
+        bytes += payload.len() + 1;
+        if items.len() >= limit || (!items.is_empty() && bytes > protocol::MAX_REQUEST_BODY_BYTES) {
+            truncated = true;
+            break;
+        }
         let expected_seq = u64::try_from(seq)
             .map_err(|_| StoreError::corrupt("stored activity sequence is negative"))?;
         let item: ActivityItem = serde_json::from_str(&payload).map_err(|error| {
             StoreError::corrupt(format!("stored activity item is unreadable: {error}"))
         })?;
         // The stored discriminator and the full payload must agree with the row.
-        if item.seq != expected_seq || item.kind != parse_kind(&kind)? {
+        if item.seq != expected_seq {
             return Err(StoreError::corrupt(format!(
                 "stored activity row {expected_seq} does not match its payload"
             )));
         }
         items.push(item);
     }
-    let truncated = items.len() > limit;
-    items.truncate(limit);
     // `after` is exclusive, so the last delivered `seq` is the next page's cursor.
     let next_seq = truncated
         .then(|| items.last().map(|item| item.seq))

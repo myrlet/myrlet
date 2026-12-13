@@ -42,7 +42,13 @@ impl Client {
         let path = format!("/v1/prompts/{id}");
         decode_direct(
             &self
-                .exchange("PUT", &path, true, None, Some(encode_json(request)))
+                .exchange(
+                    reqwest::Method::PUT,
+                    &path,
+                    true,
+                    None,
+                    Some(encode_json(request)),
+                )
                 .await?,
         )
     }
@@ -51,6 +57,10 @@ impl Client {
     pub async fn delete_prompt(&self, id: &str) -> Result<DeletePromptResponse, ClientError> {
         let id = prompt_segment(id)?;
         let path = format!("/v1/prompts/{id}");
-        decode_direct(&self.exchange("DELETE", &path, true, None, None).await?)
+        decode_direct(
+            &self
+                .exchange(reqwest::Method::DELETE, &path, true, None, None)
+                .await?,
+        )
     }
 }

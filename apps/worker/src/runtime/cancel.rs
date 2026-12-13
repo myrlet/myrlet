@@ -1,10 +1,5 @@
 //! Cancellation relay, Slot release, and the restart-safe drain.
 //!
-//! Every committed Task keeps the adapter that admitted it in the registry entry, so a
-//! `worker.yaml` reload never strands a running execution's cancellation or reporting path.
-//! That pin is bounded by the Task's own lifecycle: the reference is released once the Hub
-//! accepts the Finish or a cancel answer, and never grows with completed work.
-//!
 //! Cancellation is deliberately one-shot. The first `task.cancel` runs the adapter's
 //! `cancel`; every later request re-sends the recorded answer instead of calling the adapter
 //! again. `Confirmed` ends the group, `Failed` / `Unsupported` / `Uncertain` are recorded and
@@ -52,11 +47,6 @@ impl RuntimeCore {
         // keeping the lease alive, so the answer is about the real execution.
         let launched = Arc::clone(&entry.admission).lock_owned();
         let _launched = self.heartbeat_while(ticker, sink, launched).await?;
-        // The per-Task reconcile lock may be held by an in-flight HTTP report. Keep the
-        // session lease alive while waiting for it, exactly as for the admission lock.
-        let _guard = self
-            .heartbeat_while(ticker, sink, entry.reconcile.lock())
-            .await?;
         let Some(record) = self.store.get(&cancel.task_id) else {
             return self
                 .send_cancelled(sink, &cancel.task_id, CancelState::Uncertain, cancel.reason)
@@ -124,16 +114,11 @@ impl RuntimeCore {
             .await
     }
 
-    /// The Hub stored a cancel report; handling has ended for this Task, so it no longer
-    /// needs its pinned adapter. Slot reuse is a separate rule ([`LocalTaskRecord::occupies_slot`]):
-    /// an unconfirmed cancellation keeps the Slot but never the adapter, which would otherwise
-    /// stay leaked until a Finish that can no longer come.
+    /// Acknowledgment records delivery. Slot release still needs observed termination.
     pub(super) async fn mark_cancel_acked(&self, task_id: &TaskId, recorded: bool) {
         if !recorded {
             return;
         }
-        let entry = self.registry.entry(task_id);
-        let _guard = entry.reconcile.lock().await;
         match blocking::update_record(Arc::clone(&self.store), task_id.clone(), |record| {
             if let Some(cancel) = &mut record.cancel {
                 cancel.acked = true;
@@ -144,42 +129,18 @@ impl RuntimeCore {
         })
         .await
         {
-            Ok(Some(_)) => self.release_adapter(task_id),
-            Ok(None) => {}
+            Ok(_) => {}
             Err(error) => {
                 tracing::warn!(task = %task_id, %error, "acknowledged cancel was not saved")
             }
         }
     }
 
-    /// A Hub-confirmed Finish, or a replayed one, ends this Task's adapter need.
-    pub(super) fn release_finished_adapter(&self, task_id: &TaskId) {
-        if self
-            .store
-            .get(task_id)
-            .is_some_and(|record| record.finish_acked())
-        {
-            self.release_adapter(task_id);
-        }
-    }
-
-    /// Release the pinned adapter for one Task, if this process holds one.
-    pub(super) fn release_adapter(&self, task_id: &TaskId) {
-        if let Some(entry) = self.registry.get(task_id) {
-            entry.release_adapter();
-        }
-    }
-
-    /// Adapter for one Task: the one that admitted it, else the configured adapter for its
-    /// recorded Executor kind.
     pub(super) fn adapter_for_record(
         &self,
         record: &LocalTaskRecord,
     ) -> Option<Arc<dyn ExecutorAdapter>> {
-        self.registry
-            .get(&record.task_id)
-            .and_then(|entry| entry.adapter())
-            .or_else(|| self.state().adapters.get(&record.executor_kind).cloned())
+        self.adapters.get(&record.executor_kind).cloned()
     }
 
     /// Wait for owned executions to end, then cancel what still runs, all inside one absolute
@@ -257,8 +218,9 @@ impl RuntimeCore {
     /// Tasks whose adapter execution is still owned locally: not ended and not cancelled.
     fn running_executions(&self) -> Vec<LocalTaskRecord> {
         self.store
-            .load_all()
+            .work_ids()
             .into_iter()
+            .filter_map(|id| self.store.get(&id))
             .filter(|record| {
                 record.execution_ref.is_some()
                     && !record.finish_pending()

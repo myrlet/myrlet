@@ -17,29 +17,6 @@ use serde_json::{json, Value};
 use crate::support::events::events_route;
 use crate::support::fixtures::*;
 
-/// How the stub answers `GET /v1/events`.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum EventsMode {
-    /// Replay two events and close, as a plain Hub would.
-    #[default]
-    Replay,
-    /// Replay from `Last-Event-ID`, delivering one further event on each reconnect.
-    Resume,
-    /// Reject the first request with `410 CursorExpired`, then deliver one event.
-    ExpireFirst,
-    /// Never send a frame and keep the response open, as a quiet stream.
-    Quiet,
-    /// Send only an unrelated event first; later requests finish `targeted_task`.
-    UnrelatedThenTerminal,
-    /// Finish `targeted_task` when the first request arrives, then send its event.
-    TerminalOnFirstEvent,
-    /// Finish `targeted_task` when the first request arrives, then answer `410`.
-    ExpireAfterTerminal,
-    /// Deliver one unrelated event, finish `targeted_task`, then fail the stream body so
-    /// the client sees a retryable transport error and reconnects from the delivered cursor.
-    TransientFailure,
-}
-
 /// How the stub answers `POST /v1/tasks`.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum SubmitReply {
@@ -84,8 +61,6 @@ pub(crate) struct Hub {
     pub(crate) device_token_reply: Arc<Mutex<DeviceTokenReply>>,
     /// Structured `input` the stub reports on every full Task read.
     pub(crate) task_input: Arc<Mutex<Option<Value>>>,
-    pub(crate) events_mode: Arc<Mutex<EventsMode>>,
-    pub(crate) events_requests: Arc<Mutex<usize>>,
     pub(crate) submit_reply: Arc<Mutex<SubmitReply>>,
     pub(crate) cancel_reply: Arc<Mutex<CancelReply>>,
     /// Per-Task status this stub reports; absent IDs keep the default `R1DX502S605EFK24` record.
@@ -96,10 +71,6 @@ pub(crate) struct Hub {
     pub(crate) forbidden_tasks: Arc<Mutex<HashSet<String>>>,
     /// Per-Task delay before a full Task read answers, used to exercise the deadline.
     pub(crate) task_read_delays: Arc<Mutex<HashMap<String, std::time::Duration>>>,
-    /// Overrides the `eventCursor` every Task list returns.
-    pub(crate) task_cursor: Arc<Mutex<Option<u64>>>,
-    /// The `(id, status)` a targeted event mode finishes and reports.
-    pub(crate) targeted_task: Arc<Mutex<Option<(String, String)>>>,
     /// One confirmed Artifact advertised on Task detail and served by its download route.
     pub(crate) artifact: Arc<Mutex<Option<ArtifactStub>>>,
 }
@@ -204,12 +175,10 @@ pub(crate) fn router(hub: Hub) -> Router {
     let task_input = Arc::clone(&hub.task_input);
     let submit_reply = Arc::clone(&hub.submit_reply);
     let cancel_reply = Arc::clone(&hub.cancel_reply);
-    let event_hub = hub.clone();
     let task_statuses = Arc::clone(&hub.task_statuses);
     let missing_tasks = Arc::clone(&hub.missing_tasks);
     let forbidden_tasks = Arc::clone(&hub.forbidden_tasks);
     let task_read_delays = Arc::clone(&hub.task_read_delays);
-    let task_cursor = Arc::clone(&hub.task_cursor);
     let device_token_reply = Arc::clone(&hub.device_token_reply);
     let task_read_artifact = Arc::clone(&hub.artifact);
     let download_artifact = Arc::clone(&hub.artifact);
@@ -400,10 +369,8 @@ pub(crate) fn router(hub: Hub) -> Router {
                         || (operation == "close" && request_id == "req_reject");
                     let (outcome, reason) = if rejected {
                         ("rejected", Some("closing"))
-                    } else if operation == "close" {
-                        ("accepted", None)
                     } else {
-                        ("accepted", Some("heldByWorker"))
+                        ("accepted", None)
                     };
                     Json(control_reply(&id, &request_id, &operation, outcome, reason))
                 },
@@ -411,22 +378,13 @@ pub(crate) fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/tasks",
-            get(move || {
-                let task_cursor = Arc::clone(&task_cursor);
-                async move {
-                    let mut list = task_list();
-                    if let Some(cursor) = *task_cursor.lock().unwrap() {
-                        list["eventCursor"] = json!(cursor);
-                    }
-                    Json(list)
-                }
-            })
+            get(|| async {Json(task_list())})
             .post(move || {
                 let submit_reply = Arc::clone(&submit_reply);
                 async move {
                     match *submit_reply.lock().unwrap() {
                         SubmitReply::Ok => Json(json!({
-                            "task": task("queued", Value::Null),
+                            "task": receipt("queued"),
                             "eligible": true,
                         }))
                         .into_response(),
@@ -450,7 +408,7 @@ pub(crate) fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/tasks/drafts",
-            post(|| async { Json(task("draft", Value::Null)) }),
+            post(|| async { Json(receipt("draft")) }),
         )
         .route(
             "/v1/tasks/:id/trigger",
@@ -523,7 +481,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                     Json(read).into_response()
                 }
             })
-            .post(|| async { Json(task("queued", Value::Null)) }),
+            .patch(|| async { Json(receipt("queued")) }),
         )
         .route(
             "/v1/tasks/:id/deliverable/artifacts/:artifact_id",
@@ -606,8 +564,8 @@ pub(crate) fn router(hub: Hub) -> Router {
                               "data": { "role": "assistant", "status": "completed", "text": "do the thing" } },
                             { "seq": 1, "kind": "toolCall",
                               "data": { "status": "completed", "name": "Read" } },
-                            { "seq": 2, "kind": "command",
-                              "data": { "status": "completed", "command": "cargo test", "exitCode": 1, "isError": true } },
+                            { "seq": 2, "kind": "toolCall",
+                              "data": { "status": "completed", "name": "Bash", "input": { "command": "cargo test" }, "isError": true } },
                             { "seq": 3, "kind": "error", "data": { "text": "the model call failed" } },
                             { "seq": 4, "kind": "notification", "data": { "text": "background task completed" } }
                         ],
@@ -619,7 +577,7 @@ pub(crate) fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/tasks/:id/owner",
-            post(|| async { Json(task("queued", Value::Null)) }),
+            post(|| async { Json(receipt("queued")) }),
         )
         .route(
             "/v1/tasks/:id/cancel",
@@ -627,7 +585,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                 let cancel_reply = Arc::clone(&cancel_reply);
                 async move {
                     match *cancel_reply.lock().unwrap() {
-                        CancelReply::Ok => Json(task("cancelled", Value::Null)).into_response(),
+                        CancelReply::Ok => Json(receipt("cancelled")).into_response(),
                         CancelReply::Forbidden => (
                             StatusCode::FORBIDDEN,
                             Json(json!({
@@ -654,15 +612,11 @@ pub(crate) fn router(hub: Hub) -> Router {
             }),
         )
         .route(
-            "/v1/tasks/:id/finish",
-            post(|| async { Json(task("finished", Value::Null)) }),
-        )
-        .route(
             "/v1/task-bundles/import",
             post(|| async {
                 Json(json!({
                     "clientRefToTaskId": { "a": "R1DX502S605EFK24" },
-                    "tasks": [task("queued", Value::Null)],
+                    "tasks": [receipt("queued")],
                     "eligibleTaskIds": ["R1DX502S605EFK24"],
                 }))
             }),
@@ -759,15 +713,12 @@ pub(crate) fn router(hub: Hub) -> Router {
             ),
         )
         .route(
-            "/v1/events",
-            get(
-                move |headers: axum::http::HeaderMap| {
-                    let hub = event_hub.clone();
-                    async move { events_route(hub, headers).await }
-                },
-            ),
-        )
+            "/v1/events",get(events_route))
         .layer(axum::middleware::from_fn_with_state(hub, capture))
+}
+
+fn receipt(status: &str) -> Value {
+    json!({"id":"R1DX502S605EFK24","status":status,"ownerWorkerId":"0000000000000000"})
 }
 
 pub(crate) async fn start(hub: Hub) -> String {

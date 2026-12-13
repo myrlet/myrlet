@@ -6,10 +6,10 @@
 import { describe, expect, it } from "vitest";
 
 import type { SnapshotTaskSummary } from "../api/types";
-import { makeSnapshot, makeTaskRecord } from "../test/fixtures";
+import { makeSnapshot, makeTaskRecord, type SnapshotOverrides } from "../test/fixtures";
 import { buildTaskTreeRows, taskTitle } from "./taskTree";
 
-function summary(overrides: Partial<SnapshotTaskSummary> & { id: string }): SnapshotTaskSummary {
+function summary(overrides: SnapshotOverrides & { id: string }): SnapshotTaskSummary {
   return makeSnapshot(overrides.id, {
     createdAtMs: 1_700_000_000_000,
     updatedAtMs: 1_700_000_000_000,
@@ -78,6 +78,31 @@ describe("buildTaskTreeRows", () => {
       ["root", 0],
       ["child", 1],
     ]);
+  });
+
+  it("never lets a status filter select a group, whose finished differs from an execution's", () => {
+    const tasks = [
+      summary({ id: "group", kind: "coordination", status: "finished" }),
+      summary({ id: "done", parentTaskId: "group", depth: 2, status: "finished" }),
+      summary({ id: "lone", kind: "coordination", status: "finished" }),
+    ];
+
+    const rows = buildTaskTreeRows(tasks, new Set(), { statuses: new Set(["finished"]) });
+    expect(rows.map((row) => [row.id, row.kind, row.status, row.matchesFilter])).toEqual([
+      ["group", "coordination", "finished", false],
+      ["done", "execution", "finished", true],
+    ]);
+  });
+
+  it("keeps an unfinished group in the Active perspective and drops a finished one", () => {
+    const tasks = [
+      summary({ id: "pending", kind: "coordination", status: "pending", createdAtMs: 1 }),
+      summary({ id: "active", kind: "coordination", status: "active", createdAtMs: 2 }),
+      summary({ id: "ended", kind: "coordination", status: "finished", createdAtMs: 3 }),
+    ];
+
+    const rows = buildTaskTreeRows(tasks, new Set(), { perspective: "active" });
+    expect(rows.map((row) => row.id)).toEqual(["pending", "active"]);
   });
 
   it("reads the title through either wire shape", () => {

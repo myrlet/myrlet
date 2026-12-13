@@ -12,10 +12,12 @@
 //!                                                           `- pi
 //! ```
 //!
-//! Adding a Harness means adding one module here that constructs a [`Harness`], plus a
+//! [`HarnessKind::for_kind`] is the one place that decides whether an Executor kind is a
+//! native interactive Harness; a plain `process` Executor has none. Adding a Harness means
+//! adding one module here that constructs a [`Harness`], its [`HarnessKind`] variant, and a
 //! variant in each small closed dispatch enum it plugs into ([`codec::Codec`],
-//! [`crate::activity::Inner`], and [`Layout`]). Shared execution and reporting code does not
-//! change, and no provider branches spread into unrelated Worker components.
+//! [`crate::activity::Inner`]). Shared execution and reporting code does not change, and no
+//! provider branches spread into unrelated Worker components.
 
 use protocol::ExecutorKind;
 
@@ -30,11 +32,7 @@ pub(crate) mod pi;
 pub(crate) mod recent;
 pub(crate) mod state;
 
-pub(crate) mod file_stats;
-
 use crate::activity::{Inner, Usage};
-
-pub use crate::activity::ActivityParser;
 
 /// The Harness families with a native headless bidirectional interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,7 +43,8 @@ pub enum HarnessKind {
 }
 
 impl HarnessKind {
-    /// The Harness family for a configured kind, or `None` for plain `process`.
+    /// The Harness family for a configured kind, or `None` for plain `process`: the one
+    /// decision whether an Executor has a native interactive interface and Activity.
     pub fn for_kind(kind: ExecutorKind) -> Option<Self> {
         match kind {
             ExecutorKind::Claude => Some(Self::Claude),
@@ -55,7 +54,7 @@ impl HarnessKind {
         }
     }
 
-    /// Adapter kind for this family.
+    /// Adapter kind for this family; the inverse of [`Self::for_kind`].
     pub fn executor_kind(self) -> ExecutorKind {
         match self {
             Self::Claude => ExecutorKind::Claude,
@@ -82,15 +81,12 @@ impl HarnessKind {
 /// Everything one Harness family owns.
 #[derive(Debug, Clone, Copy)]
 pub struct Harness {
-    pub kind: HarnessKind,
     /// The documented headless bidirectional invocation.
     pub launch: &'static Launch,
     /// Append behavior verified against this Harness.
     pub profile: state::Profile,
     /// Native stream codec and Activity parser constructors.
     pub events: Events,
-    /// Native Session file layout for optional, read-only path resolution.
-    pub session_layout: Layout,
 }
 
 /// Launch arguments for one Harness.
@@ -100,9 +96,7 @@ pub struct Launch {
     pub args: &'static [&'static str],
     /// Where a `preferredModel` is passed: as a CLI flag, or on the native thread request.
     pub model: ModelArg,
-    /// Whether the handshake asks for the native Session state before the first prompt.
-    pub query_state: bool,
-    /// An extra Harness-native handshake before the startup prompt.
+    /// The Harness-native exchange before the startup prompt.
     pub handshake: Handshake,
 }
 
@@ -115,13 +109,15 @@ pub enum ModelArg {
     SessionOpen,
 }
 
-/// A Session-open handshake a Harness needs before it accepts a prompt.
+/// What a Harness needs before it accepts the startup prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Handshake {
-    /// The startup prompt is the first native record (Claude Code, Pi).
+    /// The startup prompt is the first native record (Claude Code).
     None,
     /// JSON-RPC `initialize` → `initialized` → `thread/start` (Codex App Server).
     AppServer,
+    /// One `get_state` query whose reply names the native Session and model (Pi).
+    QueryState,
 }
 
 /// Constructor hooks for the native stream codec and the Activity parser.
@@ -132,24 +128,9 @@ pub struct Events {
     pub parser: fn(Usage) -> Inner,
 }
 
-/// How a Harness derives its on-disk Session file from its working directory.
-#[derive(Debug, Clone, Copy)]
-pub enum Layout {
-    /// Pi: `--<cwd with / -> ->--/<timestamp>_<sessionId>.jsonl`.
-    Pi,
-    /// Claude Code: `<cwd with /, . and space -> ->/<sessionId>.jsonl`.
-    Claude,
-    /// Codex: `YYYY/MM/DD/rollout-<timestamp>-<sessionId>.jsonl`, no cwd component.
-    Codex,
-}
-
 /// Resolve `kind`'s launch arguments, with the requested model where it takes one.
 pub fn launch_args(kind: HarnessKind, model: Option<&str>) -> Vec<String> {
-    launch_args_for(&kind.harness(), model)
-}
-
-/// Resolve one Harness value's launch argument vector.
-pub fn launch_args_for(harness: &Harness, model: Option<&str>) -> Vec<String> {
+    let harness = kind.harness();
     let mut args: Vec<String> = harness
         .launch
         .args
@@ -168,11 +149,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_kind_resolves_to_its_own_harness() {
+    fn executor_and_harness_kinds_map_both_ways() {
         for kind in [HarnessKind::Claude, HarnessKind::Codex, HarnessKind::Pi] {
-            assert_eq!(kind.harness().kind, kind);
-            assert_eq!(kind.harness().kind.executor_kind(), kind.executor_kind());
+            assert_eq!(HarnessKind::for_kind(kind.executor_kind()), Some(kind));
         }
+        assert_eq!(HarnessKind::for_kind(ExecutorKind::Process), None);
     }
 
     #[test]
@@ -232,21 +213,5 @@ mod tests {
         assert!(codex.steer && !codex.native_follow_up && codex.turn_id_required);
         let pi = HarnessKind::Pi.harness().profile;
         assert!(pi.steer && pi.native_follow_up && !pi.turn_id_required);
-    }
-
-    #[test]
-    fn every_kind_names_a_session_layout() {
-        assert!(matches!(
-            HarnessKind::Claude.harness().session_layout,
-            Layout::Claude
-        ));
-        assert!(matches!(
-            HarnessKind::Codex.harness().session_layout,
-            Layout::Codex
-        ));
-        assert!(matches!(
-            HarnessKind::Pi.harness().session_layout,
-            Layout::Pi
-        ));
     }
 }

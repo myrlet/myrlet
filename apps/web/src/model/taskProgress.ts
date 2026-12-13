@@ -35,9 +35,10 @@ const NO_PROGRESS: TaskProgressPresentation = {
   ariaText: "No progress reported",
 };
 
+/** `status` is the execution status; a coordination Task passes `null` and reports no Progress. */
 export function progressPresentation(
   summary: ProgressSummary | null,
-  status: TaskStatus,
+  status: TaskStatus | null,
   steps?: readonly ProgressStep[] | null,
 ): TaskProgressPresentation {
   if (summary === null) {

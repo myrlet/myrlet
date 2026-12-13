@@ -1,0 +1,84 @@
+{
+  "taskId": "ABCDEFGHJKMNPQ02",
+  "items": [
+    {
+      "seq": 0,
+      "kind": "lifecycle",
+      "data": { "scope": "session", "phase": "start" },
+      "sourceType": "system",
+      "sourceSubtype": "init",
+      "timestampMs": 1797120311000
+    },
+    {
+      "seq": 1,
+      "kind": "message",
+      "data": {
+        "role": "assistant",
+        "status": "completed",
+        "text": "I will verify the packaged release."
+      },
+      "sourceType": "assistant"
+    },
+    {
+      "seq": 2,
+      "kind": "reasoning",
+      "data": {
+        "status": "completed",
+        "displaySummary": "Planning the verification order.",
+        "durationMs": 1200
+      }
+    },
+    {
+      "seq": 4,
+      "kind": "toolCall",
+      "data": {
+        "status": "completed",
+        "durationMs": 5300,
+        "isError": false,
+        "name": "Bash",
+        "input": { "command": "sha256sum release.tar.gz" },
+        "output": "bbbbbbbb  release.tar.gz"
+      },
+      "sourceId": "toolu_01",
+      "parentSeq": 1
+    },
+    {
+      "seq": 5,
+      "kind": "backgroundTask",
+      "data": {
+        "taskId": "bg_1",
+        "status": "running",
+        "description": "Smoke test",
+        "reportedStatus": "in_progress"
+      }
+    },
+    {
+      "seq": 6,
+      "kind": "notification",
+      "data": {
+        "text": "Opened pull request",
+        "provider": "github",
+        "identifier": "#12",
+        "url": "https://example.com/pull/12"
+      }
+    },
+    {
+      "seq": 7,
+      "kind": "error",
+      "data": { "text": "Provider overloaded", "code": "overloaded_error" }
+    },
+    {
+      "seq": 9,
+      "kind": "unknown",
+      "data": { "count": 2 },
+      "sourceType": "new_event"
+    },
+    {
+      "seq": 10,
+      "kind": "omitted",
+      "data": { "omittedBytes": 3000000 }
+    }
+  ],
+  "nextSeq": 10,
+  "truncated": true
+}

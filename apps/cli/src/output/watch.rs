@@ -2,7 +2,7 @@
 
 use std::io::{self, Write};
 
-use protocol::TaskStatus;
+use protocol::TaskState;
 use serde::Serialize;
 
 use super::{sanitize_terminal, to_json};
@@ -29,7 +29,8 @@ impl WatchOutcome {
 #[serde(rename_all = "camelCase")]
 pub struct WatchTerminal {
     pub id: String,
-    pub status: TaskStatus,
+    #[serde(flatten)]
+    pub status: TaskState,
 }
 
 /// The compact decision object a targeted `watch` emits on terminal or timeout.

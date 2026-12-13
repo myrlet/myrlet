@@ -57,9 +57,8 @@ macro_rules! routes {
 pub fn build_router(state: HubState) -> Router {
     let guard = axum::middleware::from_fn_with_state(state.clone(), auth::same_origin_guard);
     routes! { guard;
-        "/health" => get(workers::health),
         "/v1/health" => get(workers::health),
-        "/v1/pair" => post(workers::pair_worker),
+        "/v1/worker/pair" => post(workers::pair_worker),
         "/v1/auth/device-requests" => post(auth::create_device_request),
         "/v1/auth/device-token" => post(auth::device_token),
         "/v1/auth/web/login" => post(auth::web_login),
@@ -75,11 +74,10 @@ pub fn build_router(state: HubState) -> Router {
         "/v1/events" => get(events::events),
         "/v1/tasks" => get(tasks::list_tasks).post(tasks::create_task),
         "/v1/tasks/drafts" => post(tasks::create_draft),
-        "/v1/tasks/:id" => get(tasks::get_task).post(tasks::update_task),
+        "/v1/tasks/:id" => get(tasks::get_task).patch(tasks::update_task),
         "/v1/tasks/:id/tree" => get(tasks::get_task_tree),
         "/v1/tasks/:id/trigger" => post(tasks::trigger_task),
         "/v1/tasks/:id/cancel" => post(tasks::cancel_task),
-        "/v1/tasks/:id/finish" => post(tasks::finish_task),
         "/v1/tasks/:id/owner" => post(tasks::take_ownership),
         "/v1/tasks/:id/control" => post(control::task_control),
         "/v1/tasks/:id/eligibility" => get(tasks::task_eligibility),
@@ -95,8 +93,8 @@ pub fn build_router(state: HubState) -> Router {
         "/v1/spaces/:id" => get(spaces::get_space).patch(spaces::update_space).delete(spaces::remove_space),
         "/v1/enrollment-codes" => post(workers::create_enrollment_code),
         "/v1/workers" => get(workers::list_workers),
-        "/v1/workers/connect" => get(crate::ws::connect_worker),
-        "/v1/workers/claim" => post(workers::claim_task),
+        "/v1/worker/connect" => get(crate::ws::connect_worker),
+        "/v1/worker/claim" => post(workers::claim_task),
         "/v1/worker/metrics" => post(workers::report_metrics),
         "/v1/workers/:id/metrics/history" => get(workers::worker_metrics_history),
         "/v1/workers/:id" => get(workers::get_worker).patch(workers::update_worker),
@@ -108,11 +106,8 @@ pub fn build_router(state: HubState) -> Router {
         "/v1/worker/tasks/:task_id/finish" => post(reports::report_finish),
         "/v1/worker/tasks/:task_id/result" => get(reports::read_result).post(reports::report_result),
         "/v1/worker/tasks/:task_id/activity" => post(reports::report_activity),
-        "/v1/worker/tasks/:task_id/archive/chunks" => post(reports::report_archive_chunk),
-        "/v1/worker/tasks/:task_id/archive/finalize" => post(reports::report_archive_finalize),
-        "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id" => put(reports::register_artifact).delete(reports::delete_artifact),
-        "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id/chunks" => post(reports::report_artifact_chunk),
-        "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id/finalize" => post(reports::finalize_artifact),
+        "/v1/worker/tasks/:task_id/archive" => put(super::uploads::archive),
+        "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id" => put(super::uploads::artifact).delete(reports::delete_artifact),
         "/v1/worker/tasks/:task_id/deliverable/links/:link_id" => put(reports::register_link).delete(reports::delete_link),
     }
     .fallback(ui::serve_ui)

@@ -15,7 +15,7 @@ use protocol::{
 };
 
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::metrics;
 use crate::workers::{
     list_worker_rows, load_worker, WorkerRow, EVENT_WORKER_INVENTORY_REPORTED, EVENT_WORKER_UPDATED,
@@ -45,12 +45,11 @@ pub fn record_inventory(
         params![inventory_json, now_ms, worker_id.as_str()],
     )?;
     let event = if changed {
-        Some(insert_event(
-            &tx,
+        Some(invalidation(
             EVENT_WORKER_INVENTORY_REPORTED,
-            &serde_json::json!({ "workerId": worker_id.as_str() }),
+            serde_json::json!({ "workerId": worker_id.as_str() }),
             now_ms,
-        )?)
+        ))
     } else {
         None
     };
@@ -58,18 +57,20 @@ pub fn record_inventory(
     Ok(event)
 }
 
-/// Refresh liveness for a Worker with a live connection.
+/// Store a Worker's last-seen time, never lowering a newer stored value.
 ///
-/// A revoked Worker has no liveness to record: the update touches no row, which the frame
-/// handler treats as a refused session so it closes instead of staying online.
+/// The value is display-only; online state comes from the live connection. A revoked Worker
+/// has no liveness to record: the update touches no row, which the frame handler treats as
+/// a refused session so it closes instead of staying online.
 pub fn touch_worker_seen(
     conn: &rusqlite::Connection,
     worker_id: &WorkerId,
-    now_ms: i64,
+    seen_at_ms: i64,
 ) -> Result<(), StoreError> {
     let changed = conn.execute(
-        "UPDATE workers SET last_seen_at_ms = ?1 WHERE worker_id = ?2 AND revoked = 0",
-        params![now_ms, worker_id.as_str()],
+        "UPDATE workers SET last_seen_at_ms = MAX(COALESCE(last_seen_at_ms, ?1), ?1) \
+         WHERE worker_id = ?2 AND revoked = 0",
+        params![seen_at_ms, worker_id.as_str()],
     )?;
     if changed == 0 {
         return Err(StoreError::Unauthorized);
@@ -125,15 +126,14 @@ pub fn update_worker_attributes(
     let event = if changed_fields.is_empty() {
         None
     } else {
-        Some(insert_event(
-            &tx,
+        Some(invalidation(
             EVENT_WORKER_UPDATED,
-            &serde_json::to_value(WorkerUpdatedPayload {
+            serde_json::to_value(WorkerUpdatedPayload {
                 worker_id: worker_id.clone(),
                 changed_fields,
             })?,
             now_ms,
-        )?)
+        ))
     };
     tx.commit()?;
     Ok((
@@ -350,16 +350,14 @@ pub fn get_worker(
 /// One Worker's detail. The Owner view carries status, inventory, `name`/`roles`, and
 /// permission tier; the Admin view adds credential lifecycle times and claimable Task IDs.
 ///
-/// `caller` follows the store's caller convention: `None` is the Admin principal, and
-/// `Some(worker_id)` is a Worker principal (the Hub admits only global readers here).
 pub fn worker_detail_view(
     conn: &rusqlite::Connection,
     worker_id: &WorkerId,
     online_map: &HashSet<WorkerId>,
-    caller: Option<&WorkerId>,
+    caller: crate::access::WorkerView,
     claimable_limit: usize,
 ) -> Result<WorkerDetailView, StoreError> {
-    let admin = caller.is_none();
+    let admin = matches!(caller, crate::access::WorkerView::Admin);
     let row = load_worker(conn, worker_id)?;
     let claimable_task_ids = if admin && row.may_claim() {
         crate::reads::claimable_for_worker(conn, row.inventory()?.as_ref(), claimable_limit)?

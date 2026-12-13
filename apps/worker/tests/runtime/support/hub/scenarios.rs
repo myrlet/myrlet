@@ -27,16 +27,6 @@ pub async fn start_with_deliverable_mode(mode: DeliverableMode) -> StubHub {
     .await
 }
 
-/// A stub Hub that confirms an Artifact at registration, before any chunk arrives, as a Hub
-/// already holding the verified bytes would.
-pub async fn start_confirming_artifacts_on_put() -> StubHub {
-    launch(Options {
-        confirm_artifacts_on_put: true,
-        ..Options::default()
-    })
-    .await
-}
-
 /// A stub Hub whose first welcome advertises a stale connection token, so the first Progress
 /// write is rejected and the Worker must reconnect and retry with the new one.
 pub async fn start_with_stale_first_connection() -> StubHub {
@@ -212,6 +202,7 @@ pub async fn start_with_progress_gate_once(gate: Arc<tokio::sync::Notify>) -> St
     launch(Options {
         progress_gate: Some(gate),
         progress_gate_once: true,
+        ack_heartbeats: true,
         ..Options::default()
     })
     .await

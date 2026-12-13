@@ -14,28 +14,42 @@ use protocol::{
 };
 
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::task_row::{load_task, TaskRow};
 use crate::tasks::{self, EVENT_TASK_FINISHED};
 
 pub const EVENT_PROGRESS: &str = "task.progress";
 
+/// One stamp identifies one observation, including an explicit Result clear.
+pub(crate) fn check_stamp(incoming: i64, stored: i64, identical: bool) -> Result<(), StoreError> {
+    if incoming < stored || (incoming == stored && !identical) {
+        return Err(StoreError::StaleWrite);
+    }
+    Ok(())
+}
+
 /// The write-side columns of the latest Progress row: stamps only, no report body.
 struct ProgressMeta {
+    identical: bool,
     observed_at_ms: i64,
     first_accepted_at_ms: i64,
     received_at_ms: i64,
 }
 
 /// The stored stamps needed to order one write against the latest accepted report.
-fn load_meta(conn: &Connection, task_id: &TaskId) -> Result<Option<ProgressMeta>, StoreError> {
+fn load_meta(
+    conn: &Connection,
+    task_id: &TaskId,
+    document: &str,
+) -> Result<Option<ProgressMeta>, StoreError> {
     let raw = conn
         .query_row(
-            "SELECT observed_at_ms, first_accepted_at_ms, received_at_ms \
+            "SELECT observed_at_ms, first_accepted_at_ms, received_at_ms, document_json = ?2 \
              FROM task_progress WHERE task_id = ?1",
-            params![task_id.as_str()],
+            params![task_id.as_str(), document],
             |row| {
                 Ok(ProgressMeta {
+                    identical: row.get(3)?,
                     observed_at_ms: row.get(0)?,
                     first_accepted_at_ms: row.get(1)?,
                     received_at_ms: row.get(2)?,
@@ -69,8 +83,7 @@ pub fn record_progress(
     .map_err(|_| StoreError::invalid("progress report is not valid UTF-8"))?;
     let tx = conn.transaction()?;
     claimed_task(&tx, worker_id, task_id)?;
-    // Ordering needs only the stamps; the stored document is never re-read or re-encoded.
-    let existing = load_meta(&tx, task_id)?;
+    let existing = load_meta(&tx, task_id, &document_json)?;
 
     let receipt = match existing {
         None => {
@@ -93,13 +106,7 @@ pub fn record_progress(
             }
         }
         Some(row) => {
-            // Only the stamp decides convergence: equal is an idempotent duplicate and an
-            // older one is fenced out. A newer stamp is persisted even when its content
-            // matches, advancing the watermark so a delayed lower stamp cannot slip in.
-            // The Worker, not the Hub, suppresses unchanged content.
-            if request.observed_at_ms < row.observed_at_ms {
-                return Err(StoreError::StaleWrite);
-            }
+            check_stamp(request.observed_at_ms, row.observed_at_ms, row.identical)?;
             if request.observed_at_ms == row.observed_at_ms {
                 return Ok((
                     ProgressReceipt {
@@ -131,16 +138,15 @@ pub fn record_progress(
         }
     };
 
-    let event = insert_event(
-        &tx,
+    let event = invalidation(
         EVENT_PROGRESS,
-        &serde_json::json!({
+        serde_json::json!({
             "taskId": task_id.as_str(),
             "observedAtMs": request.observed_at_ms,
             "receivedAtMs": now_ms,
         }),
         now_ms,
-    )?;
+    );
     tx.commit()?;
     Ok((receipt, Some(event)))
 }
@@ -167,7 +173,7 @@ fn claimed_task(
 
 /// Record the end of Worker handling; `cancelled` is never overwritten and replay is a no-op.
 ///
-/// Returns every event the transaction committed in durable sequence order: the
+/// Returns every event the transaction committed: the
 /// `task.finished` transition followed by one `task.queued` per promoted dependent.
 pub fn record_finish(
     conn: &mut Connection,
@@ -178,7 +184,7 @@ pub fn record_finish(
 ) -> Result<(FinishReceipt, Vec<HubEventEnvelope>), StoreError> {
     let tx = conn.transaction()?;
     let task = claimed_task(&tx, worker_id, task_id)?;
-    if task.status == TaskStatus::Cancelled {
+    if task.status == Some(TaskStatus::Cancelled) {
         return Ok((
             FinishReceipt {
                 task_id: task.id,
@@ -188,29 +194,28 @@ pub fn record_finish(
             Vec::new(),
         ));
     }
-    if task.status == TaskStatus::Finished {
+    if task.status == Some(TaskStatus::Finished) {
         return Ok((
             FinishReceipt {
                 task_id: task.id,
-                task_status: task.status,
+                task_status: TaskStatus::Finished,
                 changed: false,
             },
             Vec::new(),
         ));
     }
-    if task.status != TaskStatus::Dispatched {
+    if task.status != Some(TaskStatus::Dispatched) {
         return Err(StoreError::InvalidTransition);
     }
     tasks::transition_task(&tx, &task, TaskStatus::Finished, now_ms)?;
-    let mut events = vec![insert_event(
-        &tx,
+    let mut events = vec![invalidation(
         EVENT_TASK_FINISHED,
-        &serde_json::json!({
+        serde_json::json!({
             "taskId": task.id.as_str(),
             "status": TaskStatus::Finished.as_str(),
         }),
         now_ms,
-    )?];
+    )];
     events.extend(crate::commands::promote_siblings(&tx, &task, now_ms)?);
     tx.commit()?;
     Ok((

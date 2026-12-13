@@ -53,7 +53,7 @@ export function AtlasCardLayer({
             summaryOnly={summaryOnly}
             key={task.id} task={task} x={position.x} y={position.y}
             cardWidth={cardMetrics?.width}
-            cardHeight={cardMetrics ? projectedCardHeight(task.status, cardMetrics) : undefined}
+            cardHeight={cardMetrics ? projectedCardHeight(task, cardMetrics) : undefined}
             selected={task.id === selectedTaskId} hovered={task.id === hoveredTaskId}
             dragging={task.id === draggingTaskId} density={density}
             /* A filtered-out card is muted by the filter, not doubled up with

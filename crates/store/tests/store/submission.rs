@@ -6,15 +6,25 @@ use crate::support::*;
 async fn submission_authorizes_ready_tasks_and_holds_blocked_ones() {
     let store = HubStore::open_in_memory().unwrap();
     let root = submit(&store, "root", definition("root")).await;
-    assert_eq!(root.status, TaskStatus::Queued);
+    assert_eq!(
+        root.state,
+        protocol::TaskState::Execution(TaskStatus::Queued)
+    );
 
     let first = submit(&store, "a", child("a", &root.id)).await;
-    assert_eq!(first.status, TaskStatus::Queued, "no prerequisites yet");
+    assert_eq!(
+        first.state,
+        protocol::TaskState::Execution(TaskStatus::Queued),
+        "no prerequisites yet"
+    );
 
     let mut blocked_definition = child("b", &root.id);
     blocked_definition.dependencies = vec![first.id.clone()];
     let blocked = submit(&store, "b", blocked_definition).await;
-    assert_eq!(blocked.status, TaskStatus::Held);
+    assert_eq!(
+        blocked.state,
+        protocol::TaskState::Execution(TaskStatus::Held)
+    );
     assert_eq!(blocked.blocked_by.len(), 1);
     assert_eq!(blocked.blocked_by[0].task_id, first.id);
     assert_eq!(blocked.blocked_by[0].status, TaskStatus::Queued);
@@ -33,7 +43,7 @@ async fn idempotency_is_scoped_to_the_effective_caller() {
         .create_task(
             "shared".into(),
             definition("one"),
-            Some(CoordinationCredential::new(worker(), &token)),
+            Coordinator::worker(worker(), &token),
             T0,
         )
         .await
@@ -43,7 +53,7 @@ async fn idempotency_is_scoped_to_the_effective_caller() {
         .create_task(
             "shared".into(),
             definition("one"),
-            Some(CoordinationCredential::new(worker(), &token)),
+            Coordinator::worker(worker(), &token),
             T0,
         )
         .await
@@ -57,7 +67,7 @@ async fn idempotency_is_scoped_to_the_effective_caller() {
         .create_task(
             "shared".into(),
             definition("one"),
-            Some(CoordinationCredential::new(other(), &other_token)),
+            Coordinator::worker(other(), &other_token),
             T0,
         )
         .await
@@ -68,7 +78,12 @@ async fn idempotency_is_scoped_to_the_effective_caller() {
 
     // The Admin principal is a distinct caller from every Worker too.
     let (admin_task, _, replay) = store
-        .create_task("shared".into(), definition("one"), None, T0)
+        .create_task(
+            "shared".into(),
+            definition("one"),
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     assert!(!replay);
@@ -89,7 +104,13 @@ async fn an_unclaimed_task_accepts_edits_to_any_mutable_field() {
     }))
     .unwrap();
     store
-        .update_task("edit".into(), root.id.clone(), request, None, T0)
+        .update_task(
+            "edit".into(),
+            root.id.clone(),
+            request,
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     let edited = store.get_task(root.id.clone()).await.unwrap();
@@ -109,7 +130,14 @@ async fn an_unlisted_required_capability_is_rejected_on_submission() {
         "routing": { "requiredCapabilities": ["gpu"] },
     }))
     .unwrap();
-    let refused = store.create_task("gpu".into(), demanding, None, T0).await;
+    let refused = store
+        .create_task(
+            "gpu".into(),
+            demanding,
+            store::access::Coordinator::Admin,
+            T0,
+        )
+        .await;
     assert!(matches!(refused, Err(StoreError::InvalidInput(_))));
 }
 
@@ -132,8 +160,8 @@ async fn an_unmet_listed_capability_keeps_the_task_queued() {
     let unmet = store.claim_task(worker(), claim(&record.id), T0).await;
     assert!(matches!(unmet, Err(StoreError::InvalidTransition)));
     assert_eq!(
-        store.get_task(record.id).await.unwrap().status,
-        TaskStatus::Queued
+        store.get_task(record.id).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Queued)
     );
 }
 
@@ -143,7 +171,12 @@ async fn a_retrying_task_must_reference_an_existing_source() {
     let mut dangling = definition("dangling source");
     dangling.source_task_id = Some(TaskId::new("task_missing"));
     let refused = store
-        .create_task("dangling".into(), dangling, None, T0)
+        .create_task(
+            "dangling".into(),
+            dangling,
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await;
     assert!(matches!(refused, Err(StoreError::InvalidInput(_))));
     assert!(
@@ -156,7 +189,12 @@ async fn a_retrying_task_must_reference_an_existing_source() {
     }))
     .unwrap();
     let refused_bundle = store
-        .import_bundle("dangling-bundle".into(), bad_bundle, None, T0)
+        .import_bundle(
+            "dangling-bundle".into(),
+            bad_bundle,
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await;
     assert!(matches!(refused_bundle, Err(StoreError::InvalidInput(_))));
 
@@ -167,10 +205,13 @@ async fn a_retrying_task_must_reference_an_existing_source() {
     let created = submit(&store, "retry", retry).await;
     assert_ne!(created.id, source.id);
     assert_eq!(created.task.source_task_id, Some(source.id.clone()));
-    assert_eq!(created.status, TaskStatus::Queued);
     assert_eq!(
-        store.get_task(source.id).await.unwrap().status,
-        TaskStatus::Queued,
+        created.state,
+        protocol::TaskState::Execution(TaskStatus::Queued)
+    );
+    assert_eq!(
+        store.get_task(source.id).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Queued),
         "a business retry never cancels or replaces its source"
     );
 }
@@ -179,7 +220,12 @@ async fn a_retrying_task_must_reference_an_existing_source() {
 async fn bundle_import_is_atomic_and_authorizes_within_one_transaction() {
     let store = HubStore::open_in_memory().unwrap();
     let (response, events, replay) = store
-        .import_bundle("bundle".into(), bundle_request(), None, T0)
+        .import_bundle(
+            "bundle".into(),
+            bundle_request(),
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     assert!(events.len() >= 3 && !replay);
@@ -192,10 +238,18 @@ async fn bundle_import_is_atomic_and_authorizes_within_one_transaction() {
         "b waits on a"
     );
     let blocked = store.get_task(second.clone()).await.unwrap();
-    assert_eq!((blocked.depth, blocked.status), (2, TaskStatus::Held));
+    assert_eq!(
+        (blocked.depth, blocked.state),
+        (2, protocol::TaskState::Execution(TaskStatus::Held))
+    );
     assert_eq!(blocked.task.dependencies, vec![first]);
     let (replayed, events, replay) = store
-        .import_bundle("bundle".into(), bundle_request(), None, T0)
+        .import_bundle(
+            "bundle".into(),
+            bundle_request(),
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     assert!(replay && events.is_empty());
@@ -205,7 +259,12 @@ async fn bundle_import_is_atomic_and_authorizes_within_one_transaction() {
     }))
     .unwrap();
     let failed = store
-        .import_bundle("bundle-bad".into(), bad, None, T0)
+        .import_bundle(
+            "bundle-bad".into(),
+            bad,
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await;
     assert!(matches!(failed, Err(StoreError::NotFound)));
     let snapshot = store.list_snapshot(HashSet::new(), 100, T0).await.unwrap();
@@ -216,18 +275,33 @@ async fn bundle_import_is_atomic_and_authorizes_within_one_transaction() {
 async fn submission_is_idempotent_and_conflicting_reuse_is_refused() {
     let store = HubStore::open_in_memory().unwrap();
     let first = store
-        .create_task("same-key".into(), definition("one"), None, T0)
+        .create_task(
+            "same-key".into(),
+            definition("one"),
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap()
         .0;
     let (replayed, event, replay) = store
-        .create_task("same-key".into(), definition("one"), None, T0)
+        .create_task(
+            "same-key".into(),
+            definition("one"),
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     assert!(replay && event.is_empty());
     assert_eq!(replayed.id, first.id);
     let conflict = store
-        .create_task("same-key".into(), definition("two"), None, T0)
+        .create_task(
+            "same-key".into(),
+            definition("two"),
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await;
     assert!(matches!(conflict, Err(StoreError::IdempotencyConflict)));
 }
@@ -295,17 +369,20 @@ async fn task_list_total_stays_constant_across_pages() {
 async fn bundle_rejects_a_client_ref_that_shadows_a_stored_task_id() {
     let store = HubStore::open_in_memory().unwrap();
     let existing = submit(&store, "existing", definition("existing")).await;
-    let before = store.latest_seq().await.unwrap();
     let mut alias = definition("shadow");
     alias.client_ref = Some(existing.id.as_str().to_owned());
     let request = TaskBundleImportRequest {
         tasks: vec![alias, definition("other")],
     };
     let result = store
-        .import_bundle("shadow".into(), request, None, T0)
+        .import_bundle(
+            "shadow".into(),
+            request,
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await;
     assert!(matches!(result, Err(StoreError::InvalidInput(_))));
-    assert_eq!(store.latest_seq().await.unwrap(), before);
     assert!(store.get_task(existing.id).await.is_ok());
 }
 
@@ -322,7 +399,12 @@ async fn bundle_import_preserves_the_completion_policy() {
     }))
     .unwrap();
     let (response, _, _) = store
-        .import_bundle("bundle".into(), request, None, T0)
+        .import_bundle(
+            "bundle".into(),
+            request,
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     let auto = store

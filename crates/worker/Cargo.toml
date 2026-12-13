@@ -7,7 +7,6 @@ repository.workspace = true
 
 [dependencies]
 async-trait.workspace = true
-base64.workspace = true
 flate2.workspace = true
 libc.workspace = true
 protocol.workspace = true

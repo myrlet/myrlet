@@ -27,14 +27,14 @@ fn codex_stream_projects_turns_items_and_command_exit() {
     let ls = events
         .iter()
         .filter(|event| {
-            matches!(&event.data, p::ActivityData::Command(data) if data.command.contains("echo hi"))
+            matches!(&event.data, p::ActivityData::ToolCall(data) if data.input.as_ref().and_then(|v|v["command"].as_str()).unwrap_or_default().contains("echo hi"))
         })
         .collect::<Vec<_>>();
     assert_eq!(ls.len(), 2);
     assert!(matches!(
         &ls[1].data,
-        p::ActivityData::Command(data)
-            if data.exit_code == Some(0) && data.is_error == Some(false)
+        p::ActivityData::ToolCall(data)
+            if data.is_error == Some(false)
                 && data.output.as_deref() == Some("hi\n")
     ));
     assert_eq!(ls[0].key, ls[1].key);
@@ -42,26 +42,10 @@ fn codex_stream_projects_turns_items_and_command_exit() {
     // The second turn's command.
     assert!(events.iter().any(|event| matches!(
         &event.data,
-        p::ActivityData::Command(data) if data.command.contains("echo bye")
+        p::ActivityData::ToolCall(data) if data.input.as_ref().and_then(|v|v["command"].as_str()).unwrap_or_default().contains("echo bye")
     )));
 
-    // A `fileChange` keeps its path, nested kind, and hunk-body line counts.
-    let change = events
-        .iter()
-        .find(|event| {
-            matches!(&event.data, p::ActivityData::FileChange(data)
-                if data.status == p::ActivityStatus::Completed)
-        })
-        .expect("completed file change");
-    match &change.data {
-        p::ActivityData::FileChange(data) => {
-            assert_eq!(data.files[0].path, "/work/notes.txt");
-            assert_eq!(data.files[0].action, p::FileAction::Modify);
-            assert_eq!(data.files[0].added_lines, Some(1));
-            assert_eq!(data.files[0].deleted_lines, Some(1));
-        }
-        _ => unreachable!(),
-    }
+    assert!(events.iter().any(|event| matches!(&event.data,p::ActivityData::ToolCall(data) if data.name=="fileChange" && data.status==p::ActivityStatus::Completed)));
 
     // The echoed startup prompt is excluded; the second user turn is projected once.
     let user_text: Vec<&str> = events
@@ -312,7 +296,7 @@ fn codex_agent_delta_targeting_a_non_message_item_is_ignored() {
     let command_events: Vec<_> = events
         .iter()
         .filter(|event| {
-            matches!(&event.data, p::ActivityData::Command(data) if data.command == "sleep 1")
+            matches!(&event.data, p::ActivityData::ToolCall(data) if data.input.as_ref().unwrap()["command"] == "sleep 1")
         })
         .collect();
     assert_eq!(

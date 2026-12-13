@@ -1,14 +1,7 @@
 //! In-memory Activity state for the Tasks this process is handling.
 //!
-//! The queue advances on acceptance or explicit permanent rejection. A transient
-//! failure leaves the batch pending. Restart replays the unsettled suffix using
-//! idempotent `(taskId, seq)` upserts.
-//!
-//! Uploads are bounded by the encoded request size: the Hub caps request bodies at 2 MiB, so
-//! one backlog is drained as an ordered prefix rather than one oversized POST. The checkpoint
-//! advances only once the queue is fully drained; a partially drained batch is acknowledged
-//! in memory only, so a restart re-parses from the last accepted offset and re-upserts the
-//! already-uploaded `seq`s idempotently.
+//! Buffer one bounded observation window. Failed observations can be lost.
+//! Restart uses the saved offset and facts without re-parsing prior output.
 //!
 //! Items start at `seq 0` in emission order. The synthetic startup prompt is not an Activity
 //! item: the submitted Task prompt lives on the Task and the exact raw stdout lives in the
@@ -19,9 +12,8 @@ use std::path::PathBuf;
 use execution::ActivityCheckpoint;
 use execution::ActivityTailer;
 use execution::LocalTaskRecord;
-use execution::RunEndOutcome;
 use execution::RunFacts;
-use protocol::{ActivityItem, ActivityUploadRequest, RunRecord};
+use protocol::{ActivityItem, ActivityUploadRequest, RunEndOutcome, RunRecord};
 
 /// One bounded upload: the encoded request and the checkpoint to persist once the whole queue
 /// is drained.
@@ -74,6 +66,9 @@ impl ActivityTracker {
 
     /// Parse new complete lines, or finalize the stream once handling has ended.
     pub(crate) fn refresh(&mut self, finish: bool) {
+        if !self.queue.is_empty() {
+            return;
+        }
         let batch = if finish && !self.finalized {
             self.tailer.finish(&self.events_path)
         } else if self.finalized {
@@ -82,7 +77,20 @@ impl ActivityTracker {
             self.tailer.poll(&self.events_path)
         };
         self.finalized = batch.ended;
-        self.queue.extend(batch.items);
+        let mut bytes = 0usize;
+        for item in batch.items {
+            let size = item_wire_len(&item);
+            let item = if size > protocol::MAX_REQUEST_BODY_BYTES {
+                oversized_placeholder(&item, size)
+            } else {
+                item
+            };
+            bytes = bytes.saturating_add(item_wire_len(&item) + 1);
+            if bytes > 4 * 1024 * 1024 {
+                break;
+            }
+            self.queue.push(item);
+        }
         if let Some(summary) = batch.summary {
             self.summary = Some(summary);
         }
@@ -101,9 +109,6 @@ impl ActivityTracker {
         run: Option<RunRecord>,
         max_bytes: usize,
     ) -> Option<ActivityUpload> {
-        if self.tailer.replay_pending() {
-            return None;
-        }
         let run_only = self.queue.is_empty() && self.summary.is_none();
         // Skip serialization for ordinary idle polls.
         if run_only && (run.is_none() || (!self.finalized && self.last_run == run)) {
@@ -318,10 +323,7 @@ fn split_prefix(
 /// `kind`, its source provenance, and the documented `omittedBytes` placeholder in place of
 /// the ordinary `data`.
 fn oversized_placeholder(item: &ActivityItem, bytes: usize) -> ActivityItem {
-    let mut placeholder = ActivityItem::omitted(item.seq, item.kind, bytes as u64);
-    placeholder.source_type = item.source_type.clone();
-    placeholder.source_subtype = item.source_subtype.clone();
-    placeholder.source_id = item.source_id.clone();
+    let mut placeholder = ActivityItem::omitted(item.seq, bytes as u64);
     placeholder.parent_seq = item.parent_seq;
     placeholder.timestamp_ms = item.timestamp_ms;
     placeholder
@@ -330,12 +332,11 @@ fn oversized_placeholder(item: &ActivityItem, bytes: usize) -> ActivityItem {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::{ActivityData, ActivityKind, ActivityStatus, MessageData, MessageRole};
+    use protocol::{ActivityData, ActivityStatus, MessageData, MessageRole};
 
     fn message(seq: u64, text: String) -> ActivityItem {
         ActivityItem::new(
             seq,
-            ActivityKind::Message,
             ActivityData::Message(MessageData {
                 role: MessageRole::Assistant,
                 status: ActivityStatus::Completed,
@@ -517,7 +518,7 @@ mod tests {
         let (count, batch) = split_prefix(&[huge, small.clone()], 10, 512);
         assert!(count >= 1, "the oversized record still advances the queue");
         assert_eq!(batch[0].seq, 7, "the placeholder keeps the record's seq");
-        assert_eq!(batch[0].kind, ActivityKind::Message);
+        assert!(batch[0].is_omitted());
         assert!(
             batch[0].is_omitted(),
             "the payload is replaced by the documented placeholder"
@@ -626,6 +627,15 @@ mod outcome_tests {
         );
         tracker.refresh(false);
         assert_eq!(tracker.facts().end_outcome, Some(RunEndOutcome::Failed));
+        let batch = tracker
+            .take_batch(None, protocol::MAX_REQUEST_BODY_BYTES)
+            .unwrap();
+        tracker.settle(
+            super::ActivityDisposition::Accepted,
+            batch.covered,
+            None,
+            false,
+        );
         std::fs::remove_file(&path).unwrap();
         tracker.refresh(true);
         assert!(tracker.run_record(&record(true)).end_outcome.is_none());

@@ -15,7 +15,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Build a verifying `reqwest` client.
 pub(crate) fn client(ca_file: Option<&std::path::Path>) -> Result<reqwest::Client, ClientError> {
-    let mut builder = reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT);
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none());
     if let Some(path) = ca_file {
         let pem = std::fs::read(path).map_err(|error| ClientError::Transport(error.to_string()))?;
         let certificates = reqwest::Certificate::from_pem_bundle(&pem).map_err(transport_error)?;
@@ -32,13 +34,12 @@ pub(crate) fn client(ca_file: Option<&std::path::Path>) -> Result<reqwest::Clien
 /// Send one request; `bearer` and `idempotency_key` are omitted when `None`.
 pub(crate) async fn send(
     http: &reqwest::Client,
-    method: &str,
+    method: reqwest::Method,
     url: &str,
     bearer: Option<&str>,
     idempotency_key: Option<&str>,
     body: Option<Vec<u8>>,
-) -> Result<(u16, Vec<u8>), ClientError> {
-    let method = method_for(method)?;
+) -> Result<bytes::Bytes, ClientError> {
     let mut request = http.request(method, url);
     if let Some(bearer) = bearer {
         request = request.bearer_auth(bearer);
@@ -51,40 +52,50 @@ pub(crate) async fn send(
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body);
     }
-    execute(request).await
+    execute(request, |status| (200..300).contains(&status)).await
 }
 
-/// Send one bodyless request with a caller-supplied `Authorization` value.
-///
-/// This is the `Device` scheme, not a bearer token, so the header is attached verbatim.
-pub(crate) async fn send_with_authorization(
-    http: &reqwest::Client,
-    method: &str,
-    url: &str,
-    authorization: &str,
-) -> Result<(u16, Vec<u8>), ClientError> {
-    let method = method_for(method)?;
-    let request = http
-        .request(method, url)
-        .header(reqwest::header::AUTHORIZATION, authorization);
-    execute(request).await
-}
-
-/// Send one prepared request under the fixed command bound and split status from body.
-async fn execute(request: reqwest::RequestBuilder) -> Result<(u16, Vec<u8>), ClientError> {
+/// Bound the body before decoding. Error bodies have a smaller budget and a stalled
+/// error body on a long-lived SSE or download request still has a deadline.
+pub(crate) async fn execute(
+    request: reqwest::RequestBuilder,
+    success: impl FnOnce(u16) -> bool,
+) -> Result<bytes::Bytes, ClientError> {
     let response = request
         .timeout(REQUEST_TIMEOUT)
         .send()
         .await
         .map_err(transport_error)?;
-    let status = response.status().as_u16();
-    let body = response.bytes().await.map_err(transport_error)?.to_vec();
-    Ok((status, body))
+    if !success(response.status().as_u16()) {
+        return Err(http_error(response).await);
+    }
+    read_body(response, 32 * 1024 * 1024).await
 }
 
-fn method_for(method: &str) -> Result<reqwest::Method, ClientError> {
-    reqwest::Method::from_bytes(method.as_bytes())
-        .map_err(|error| ClientError::Transport(format!("invalid HTTP method: {error}")))
+pub(crate) async fn http_error(response: reqwest::Response) -> ClientError {
+    let status = response.status().as_u16();
+    let body = tokio::time::timeout(REQUEST_TIMEOUT, read_body(response, 16 * 1024))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default();
+    ClientError::from_http_response(status, &body)
+}
+
+async fn read_body(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<bytes::Bytes, ClientError> {
+    let mut body = bytes::BytesMut::new();
+    while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
+        if chunk.len() > limit - body.len() {
+            return Err(ClientError::Decode(
+                "Hub reply exceeds the response limit".into(),
+            ));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body.freeze())
 }
 
 /// Open the Hub SSE stream and pump decoded events into a bounded receiver.
@@ -96,26 +107,21 @@ pub(crate) async fn open_sse(
     http: &reqwest::Client,
     url: &str,
     bearer: &str,
-    last_event_id: Option<&str>,
 ) -> Result<EventStream, ClientError> {
-    let mut request = http
+    let request = http
         .get(url)
         .bearer_auth(bearer)
         .header(reqwest::header::ACCEPT, "text/event-stream");
-    if let Some(id) = last_event_id {
-        request = request.header("Last-Event-ID", id);
-    }
     let response = request.send().await.map_err(transport_error)?;
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
-        let body = response.bytes().await.map_err(transport_error)?;
-        return Err(ClientError::from_http_response(status, &body));
+        return Err(http_error(response).await);
     }
     Ok(stream::connect(response))
 }
 
 fn transport_error(error: reqwest::Error) -> ClientError {
-    ClientError::Transport(error.to_string())
+    ClientError::Transport(error.without_url().to_string())
 }
 
 #[cfg(test)]

@@ -153,4 +153,4 @@ myrlet --json delete prompt:worker:<worker-id>
 
 ## Worker 配置
 
-调度清单（`slots`、`capabilities`、`executors`，以及每个 Executor 的参考性 `models`）位于 `worker.yaml`，而不在 Hub 中。用 `myrlet check config` 验证更改；有效的调度变更会让 Worker 重新连接并立即生效。参见[`worker.yaml`](../../architecture/storage.md#workeryaml)和[调度变更重载](../../architecture/worker-protocol.md#scheduling-change-reload)。
+修改 `worker.yaml` 后，先运行 `myrlet check config`，等正在执行的任务结束后重启 Worker。Hub 使用新连接在 `worker.hello` 中报告的清单。

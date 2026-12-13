@@ -1,11 +1,3 @@
-/**
- * Fetch-based SSE transport: bearer and resume headers, frame parsing, and the
- * terminal outcomes the Hub can report.
- *
- * Recovered from the parked UI suite; it exercises the current transport rather
- * than any removed UI selector.
- */
-
 import { describe, expect, it, vi } from "vitest";
 
 import { HubClient } from "./client";
@@ -52,7 +44,7 @@ function streamResponse(chunks: readonly string[]): Response {
 describe("HubClient.openEvents", () => {
   const noopHandlers = { onEvent: () => undefined };
 
-  it("sends the HttpOnly-cookie credentials and Last-Event-ID and parses streamed frames", async () => {
+  it("subscribes with cookies and accepts split live frames", async () => {
     let seenUrl = "";
     let seenInit: RequestInit = {};
     stubFetch((url, init) => {
@@ -60,8 +52,10 @@ describe("HubClient.openEvents", () => {
       seenInit = init;
       return streamResponse([
         ": keepalive\n\n",
-        'id: 7\ndata: {"seq":7,"kind":"task.created","createdAtMs":1,"payload":{"taskId":"t1"}}\n\n',
-        'id: 8\ndata: {"seq":8,"kind":"task.updated","createdAtMs":2,"payload":null}\n\n',
+        'event: task.created\r\ndata: {"kind":"task.created","createdAtMs":1,',
+        '"payload":{"taskId":"t1"}}\r\n\r\n',
+        'data: {"kind":"task.updated",\ndata: "createdAtMs":2,"payload":null}\n\n',
+        'data: {"kind":"task.activity","createdAtMs":3,"payload":{}}',
       ]);
     });
 
@@ -69,7 +63,7 @@ describe("HubClient.openEvents", () => {
     const events: HubEventEnvelope[] = [];
     const onOpen = vi.fn();
 
-    const outcome = await client.openEvents(42, new AbortController().signal, {
+    const outcome = await client.openEvents(new AbortController().signal, {
       ...noopHandlers,
       onOpen,
       onEvent: (event) => events.push(event),
@@ -81,52 +75,28 @@ describe("HubClient.openEvents", () => {
 
     const headers = seenInit.headers as Record<string, string>;
     expect(headers.Authorization).toBeUndefined();
-    expect(headers["Last-Event-ID"]).toBe("42");
+    expect(headers["Last-Event-ID"]).toBeUndefined();
     expect(headers.Accept).toBe("text/event-stream");
     expect(seenInit.credentials).toBe("same-origin");
 
-    expect(events.map((event) => event.seq)).toEqual([7, 8]);
+    expect(events.map((event) => event.kind)).toEqual(["task.created", "task.updated"]);
     expect(events[0]?.kind).toBe("task.created");
-    vi.unstubAllGlobals();
-  });
-
-  it("reports an expired cursor on HTTP 410", async () => {
-    stubFetch(() =>
-      jsonResponse({ error: "CursorExpired", message: "Cursor fell outside retention." }, 410),
-    );
-
-    const onCursorExpired = vi.fn();
-    const onUnauthorized = vi.fn();
-    const client = new HubClient({ baseUrl: "" });
-
-    const outcome = await client.openEvents(null, new AbortController().signal, {
-      ...noopHandlers,
-      onCursorExpired,
-      onUnauthorized,
-    });
-
-    expect(outcome).toBe("cursor_expired");
-    expect(onCursorExpired).toHaveBeenCalledTimes(1);
-    expect(onUnauthorized).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
 
   it("reports an unauthorized session on HTTP 401", async () => {
     stubFetch(() => jsonResponse({ error: "Unauthorized", message: "Invalid token." }, 401));
 
-    const onCursorExpired = vi.fn();
-    const onUnauthorized = vi.fn();
+    const onOpen = vi.fn();
     const client = new HubClient({ baseUrl: "" });
 
-    const outcome = await client.openEvents(null, new AbortController().signal, {
+    const outcome = await client.openEvents(new AbortController().signal, {
       ...noopHandlers,
-      onCursorExpired,
-      onUnauthorized,
+      onOpen,
     });
 
     expect(outcome).toBe("unauthorized");
-    expect(onUnauthorized).toHaveBeenCalledTimes(1);
-    expect(onCursorExpired).not.toHaveBeenCalled();
+    expect(onOpen).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
 });

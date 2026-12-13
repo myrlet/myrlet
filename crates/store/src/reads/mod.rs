@@ -18,7 +18,6 @@ use protocol::{
 };
 
 use crate::error::StoreError;
-use crate::events::latest_seq;
 use crate::inventory;
 use crate::task_row::{list_task_rows, load_task, TaskRow};
 use list::count_filtered_tasks;
@@ -32,11 +31,20 @@ pub use list::{explain_global_task_list, list_filtered_task_rows};
 /// tree larger than this is fetched in successive chunks of this size.
 pub const PARAM_CHUNK: usize = 500;
 
+/// Full rows include Result, link metadata and potentially large definition inputs.
+const RECORD_BATCH: usize = 16;
+
 /// Smallest bound `claimable_for_worker` inspects per keyset batch.
 const CLAIM_SCAN_BATCH: usize = 256;
 
 /// One Task record assembled from the same batched derived data as every other read.
 pub(crate) use batch::record;
+
+pub(crate) fn dependencies(conn: &Connection, id: &TaskId) -> Result<Vec<TaskId>, StoreError> {
+    Ok(batch::load_dependencies(conn, std::slice::from_ref(id))?
+        .remove(id)
+        .unwrap_or_default())
+}
 
 /// Declared dependencies that are not yet `finished`, from the shared batched projection.
 pub(crate) use batch::blocked_dependencies;
@@ -48,6 +56,31 @@ pub(crate) use batch::related_summaries;
 /// and subtree counts. Snapshot and list reads never attach the Result text.
 pub fn get_task(conn: &Connection, task_id: &TaskId) -> Result<TaskRecord, StoreError> {
     batch::record(conn, &load_task(conn, task_id)?)
+}
+
+/// Account for encoded Task bytes, including JSON escaping. Always include the first
+/// record so even a single large object cannot strand a keyset cursor.
+fn bounded_page<R, T: serde::Serialize>(
+    source: &[R],
+    batch_size: usize,
+    load: impl Fn(&[R]) -> Result<Vec<T>, StoreError>,
+) -> Result<Vec<T>, StoreError> {
+    const PAGE_BYTES: usize = 2 * 1024 * 1024;
+    let mut page = Vec::new();
+    let mut encoded = Vec::new();
+    let mut used = 2; // array brackets
+    for chunk in source.chunks(batch_size) {
+        for item in load(chunk)? {
+            encoded.clear();
+            serde_json::to_writer(&mut encoded, &item)?;
+            used += encoded.len() + usize::from(!page.is_empty());
+            if used > PAGE_BYTES && !page.is_empty() {
+                return Ok(page);
+            }
+            page.push(item);
+        }
+    }
+    Ok(page)
 }
 
 /// Bounded ancestor or descendant traversal; there is no view-fingerprint cursor.
@@ -128,17 +161,23 @@ pub fn get_task_tree(
             }
         }
     }
-    let rows = batch::load_rows_by_ids(conn, &ids, batch::Projection::Record)?;
+    // A full Task may include large Result and Deliverable bodies. Only materialize a
+    // small batch at a time, stopping as soon as the page is full.
+    let tasks = bounded_page(&ids, RECORD_BATCH, |ids| {
+        let rows = batch::load_rows_by_ids(conn, ids, batch::Projection::Record)?;
+        batch::records(conn, &rows)
+    })?;
+    truncated |= tasks.len() < ids.len();
     Ok(TaskTreeResponse {
         root_task_id: start.root_task_id,
-        tasks: batch::records(conn, &rows)?,
+        tasks,
         related: Vec::new(),
         related_truncated: false,
         truncated,
     })
 }
 
-/// Consistent cluster read: Workers plus a bounded page of newest Tasks and the event cursor.
+/// Consistent cluster read: Workers plus a bounded page of newest Tasks.
 pub fn list_snapshot(
     conn: &Connection,
     online_map: &HashSet<WorkerId>,
@@ -148,11 +187,10 @@ pub fn list_snapshot(
     let total: i64 = conn.query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))?;
     let total_tasks = u64::try_from(total).unwrap_or(0);
     let rows = list_task_rows(conn, max_tasks)?;
-    let tasks = batch::summaries(conn, &rows)?;
+    let tasks = bounded_page(&rows, PARAM_CHUNK, |chunk| batch::summaries(conn, chunk))?;
     Ok(GlobalSnapshot {
         schema_version: SNAPSHOT_SCHEMA_VERSION.to_string(),
         generated_at_ms: now_ms,
-        event_cursor: latest_seq(conn)?,
         tasks_truncated: total_tasks > tasks.len() as u64,
         total_tasks,
         workers: inventory::list_workers(conn, online_map)?,
@@ -171,23 +209,19 @@ pub fn list_tasks(
 ) -> Result<TaskListResponse, StoreError> {
     let total_tasks = count_filtered_tasks(conn, query)?;
     let (rows, truncated) = list::list_filtered_task_rows(conn, query)?;
-    let next_cursor = truncated
-        .then(|| {
-            rows.last().map(|row| {
-                TaskCursor {
-                    created_at_ms: row.created_at_ms,
-                    id: row.id.clone(),
-                }
-                .encode()
-            })
-        })
-        .flatten();
-    let tasks = batch::summaries(conn, &rows)?;
+    let tasks = bounded_page(&rows, PARAM_CHUNK, |chunk| batch::summaries(conn, chunk))?;
+    let truncated = truncated || tasks.len() < rows.len();
+    let next_cursor = tasks.last().filter(|_| truncated).map(|task| {
+        TaskCursor {
+            created_at_ms: task.created_at_ms,
+            id: task.id.clone(),
+        }
+        .encode()
+    });
     Ok(TaskListResponse {
         truncated,
         total_tasks,
         next_cursor,
-        event_cursor: latest_seq(conn)?,
         tasks,
     })
 }
@@ -203,7 +237,7 @@ pub(crate) fn eligibility(
     diagnostics: EligibilityDiagnostics,
 ) -> Result<TaskEligibility, StoreError> {
     let blocked_by: Vec<BlockingDependency> = blocked_dependencies(conn, &row.id)?;
-    let claimable = row.status == TaskStatus::Queued && blocked_by.is_empty();
+    let claimable = row.status == Some(TaskStatus::Queued) && blocked_by.is_empty();
     Ok(TaskEligibility {
         task_id: row.id.clone(),
         claimable,

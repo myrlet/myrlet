@@ -2,9 +2,7 @@
 //!
 //! Every read model first loads its Task rows, collects the unique Task IDs, and then
 //! fetches all derived data in a fixed number of statements per ID chunk: blocking
-//! dependencies, latest Progress documents, Activity counts, and subtree counts. Summary
-//! projections also load declared dependency IDs; a full Task record already carries them
-//! in its stored definition, so that query is skipped. Query count therefore stays constant
+//! dependencies, latest Progress documents, Activity counts, and subtree counts. Query count therefore stays constant
 //! as the page grows, apart from explicit parameter chunking at [`PARAM_CHUNK`].
 
 use std::collections::{HashMap, HashSet};
@@ -25,6 +23,7 @@ use crate::task_row::{summary_row, task_row, TaskRow, TASK_COLUMNS, TASK_SUMMARY
 /// Every derived field one bounded page or tree needs, fetched in batch.
 #[derive(Default)]
 pub(crate) struct Derived {
+    groups: HashMap<TaskId, protocol::CoordinationState>,
     dependencies: HashMap<TaskId, Vec<TaskId>>,
     blocked_by: HashMap<TaskId, Vec<BlockingDependency>>,
     documents: HashMap<TaskId, ProgressFileDocument>,
@@ -44,9 +43,6 @@ pub(crate) enum Projection {
 impl Derived {
     /// Fetch every derived field for the unique IDs of `rows`.
     ///
-    /// Declared dependency IDs and Deliverable metadata are loaded only for the projection
-    /// that consumes them: a full Task record reads dependencies from its definition and is
-    /// the only projection that carries Deliverable metadata.
     pub(crate) fn load(
         conn: &Connection,
         rows: &[TaskRow],
@@ -58,10 +54,8 @@ impl Derived {
         }
         let is_record = matches!(projection, Projection::Record);
         Ok(Self {
-            dependencies: match projection {
-                Projection::Summary => load_dependencies(conn, &ids)?,
-                Projection::Record => HashMap::new(),
-            },
+            groups: coordination_states(conn, rows)?,
+            dependencies: load_dependencies(conn, &ids)?,
             blocked_by: load_blocked_dependencies(conn, &ids)?,
             documents: load_progress_documents(conn, &ids)?,
             activity_counts: load_activity_counts(conn, &ids)?,
@@ -91,7 +85,7 @@ impl Derived {
             blocked_by: self.blocked_by.remove(id).unwrap_or_default(),
             space_id: row.space_id.clone(),
             title: row.title.clone(),
-            status: row.status,
+            state: state(row, &self.groups),
             created_at_ms: row.created_at_ms,
             updated_at_ms: row.updated_at_ms,
             finished_at_ms: row.finished_at_ms,
@@ -112,14 +106,17 @@ impl Derived {
             id: row.id.clone(),
             root_task_id: row.root_task_id.clone(),
             depth: row.depth,
-            status: row.status,
+            state: state(row, &self.groups),
             owner_worker_id: row.owner_worker_id.clone(),
             created_at_ms: row.created_at_ms,
             updated_at_ms: row.updated_at_ms,
             terminal_at_ms: row.terminal_at_ms,
             archived_at_ms: row.archived_at_ms,
             finished_at_ms: row.finished_at_ms,
-            task: row.definition()?,
+            task: protocol::TaskDefinition {
+                dependencies: self.dependencies.remove(id).unwrap_or_default(),
+                ..row.definition()?
+            },
             blocked_by: self.blocked_by.remove(id).unwrap_or_default(),
             claimed_worker_id: row.claimed_worker_id.clone(),
             slot_id: row.slot_id.clone(),
@@ -135,7 +132,7 @@ impl Derived {
             },
             progress: self.documents.remove(id).map(|document| document.progress),
             activity_count: self.activity_counts.remove(id).unwrap_or(0),
-            run: row.run.run_record(),
+            run: row.run.clone(),
             subtree: self.subtrees.remove(id).unwrap_or_default(),
         })
     }
@@ -181,6 +178,7 @@ pub(crate) fn related_summaries(
     ids: &[TaskId],
 ) -> Result<Vec<RelatedTaskSummary>, StoreError> {
     let rows = load_rows_by_ids(conn, ids, Projection::Summary)?;
+    let groups = coordination_states(conn, &rows)?;
     let dependencies = load_dependencies(conn, ids)?;
     let blocked_by = load_blocked_dependencies(conn, ids)?;
     Ok(rows
@@ -190,9 +188,9 @@ pub(crate) fn related_summaries(
             depth: row.depth,
             dependencies: dependencies.get(&row.id).cloned().unwrap_or_default(),
             blocked_by: blocked_by.get(&row.id).cloned().unwrap_or_default(),
+            state: state(&row, &groups),
             id: row.id,
             title: row.title,
-            status: row.status,
         })
         .collect())
 }
@@ -254,7 +252,7 @@ fn placeholders(count: usize) -> String {
 }
 
 /// Declared dependency IDs per Task, ascending.
-fn load_dependencies(
+pub(super) fn load_dependencies(
     conn: &Connection,
     ids: &[TaskId],
 ) -> Result<HashMap<TaskId, Vec<TaskId>>, StoreError> {
@@ -463,6 +461,60 @@ fn load_links(
     Ok(map)
 }
 
+fn state(
+    row: &TaskRow,
+    groups: &HashMap<TaskId, protocol::CoordinationState>,
+) -> protocol::TaskState {
+    match row.status {
+        Some(status) => protocol::TaskState::Execution(status),
+        None => protocol::TaskState::Coordination(
+            groups
+                .get(&row.id)
+                .copied()
+                .unwrap_or(protocol::CoordinationState::Pending),
+        ),
+    }
+}
+
+/// Follow only coordination parents. An execution child contributes its own
+/// lifecycle even when it has children. Empty nested groups block completion.
+fn coordination_states(
+    conn: &Connection,
+    rows: &[TaskRow],
+) -> Result<HashMap<TaskId, protocol::CoordinationState>, StoreError> {
+    use protocol::CoordinationState;
+    let ids: Vec<_> = rows
+        .iter()
+        .filter(|r| r.status.is_none())
+        .map(|r| r.id.as_str())
+        .collect();
+    let mut groups = HashMap::new();
+    for chunk in ids.chunks(PARAM_CHUNK) {
+        let marks = placeholders(chunk.len());
+        let mut stmt = conn.prepare(&format!("WITH RECURSIVE branch(root,id,status) AS (
+            SELECT parent_task_id,id,status FROM tasks WHERE parent_task_id IN ({marks})
+            UNION ALL SELECT b.root,t.id,t.status FROM branch b JOIN tasks t ON t.parent_task_id=b.id WHERE b.status IS NULL
+        ) SELECT root, MAX(status IS 'dispatched'), MIN(COALESCE(status IN ('finished','cancelled'),0)) FROM branch b
+          WHERE status IS NOT NULL OR NOT EXISTS (SELECT 1 FROM tasks t WHERE t.parent_task_id=b.id)
+          GROUP BY root"))?;
+        let values = stmt.query_map(params_from_iter(chunk), |r| {
+            let state = if r.get::<_, bool>(1)? {
+                CoordinationState::Active
+            } else if r.get::<_, bool>(2)? {
+                CoordinationState::Finished
+            } else {
+                CoordinationState::Pending
+            };
+            Ok((TaskId::new(r.get::<_, String>(0)?), state))
+        })?;
+        for item in values {
+            let (id, state) = item?;
+            groups.insert(id, state);
+        }
+    }
+    Ok(groups)
+}
+
 /// Subtree counts for every requested root in one recursive query per ID chunk.
 ///
 /// The anchor seeds `(root_id, id)` pairs, so one traversal serves every root. `UNION`
@@ -487,7 +539,7 @@ fn load_subtree_counts(
                  UNION \
                  SELECT s.root_id, t.id FROM tasks t JOIN subtree s ON t.parent_task_id = s.id \
              ) \
-             SELECT s.root_id, COUNT(t.id), \
+             SELECT s.root_id, COUNT(t.status), \
                     COALESCE(SUM(t.status = 'draft'), 0), \
                     COALESCE(SUM(t.status = 'held'), 0), \
                     COALESCE(SUM(t.status = 'queued'), 0), \

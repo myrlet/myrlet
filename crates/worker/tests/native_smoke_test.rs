@@ -70,7 +70,6 @@ async fn smoke(kind: HarnessKind) {
                 task_id: TaskId::new("32YQH2PWA21JHMMV"),
                 task,
                 task_dir: task_dir.clone(),
-                executor_kind: kind.executor_kind(),
                 startup_prompt: PROMPT.to_owned(),
                 hub_url: None,
                 hub_ca_file: None,
@@ -219,7 +218,6 @@ async fn manual_idle(kind: HarnessKind) {
                 task_id: task_id.clone(),
                 task,
                 task_dir: task_dir.clone(),
-                executor_kind: kind.executor_kind(),
                 startup_prompt: format!(
                     "Remember the token {token}. Reply with one short sentence. Do not use any tools."
                 ),

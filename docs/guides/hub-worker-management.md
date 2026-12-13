@@ -153,4 +153,4 @@ The first committed claim snapshots the three Prompt texts together with the Tas
 
 ## Worker configuration
 
-Scheduling inventory (`slots`, `capabilities`, `executors`, and each Executor's advisory `models`) lives in `worker.yaml`, not in the Hub. Validate changes with `myrlet check config`; a valid scheduling change reconnects the Worker and applies immediately. See [`worker.yaml`](../architecture/storage.md#workeryaml) and [Scheduling-change reload](../architecture/worker-protocol.md#scheduling-change-reload).
+After changing `worker.yaml`, run `myrlet check config`, drain existing work and restart the Worker. The Hub uses the inventory reported in `worker.hello` on the new connection.

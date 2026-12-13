@@ -1,90 +1,143 @@
 [
   {
     "task": {
-      "id": "ABCDEFGHJKMNPQRS",
-      "rootTaskId": "ABCDEFGHJKMNPQRS",
-      "depth": 0,
-      "status": "finished",
-      "ownerWorkerId": "A1B2C3D4E5F60000",
-      "createdAtMs": 1764000000000,
-      "updatedAtMs": 1764000900000,
-      "terminalAtMs": 1764000900000,
-      "archivedAtMs": 1764087300000,
-      "finishedAtMs": 1764000900000,
+      "id": "ABCDEFGHJKMNPQ02",
+      "rootTaskId": "ABCDEFGHJKMNPQ00",
+      "depth": 2,
+      "kind": "execution",
+      "status": "dispatched",
+      "ownerWorkerId": null,
+      "createdAtMs": 1797120000200,
+      "updatedAtMs": 1797120310000,
+      "terminalAtMs": null,
+      "archivedAtMs": null,
+      "finishedAtMs": null,
       "task": {
-        "clientRef": "audit-17",
-        "parentTaskId": null,
+        "kind": "execution",
+        "clientRef": "verify",
+        "parentTaskId": "ABCDEFGHJKMNPQ00",
         "sourceTaskId": null,
-        "dependencies": [],
+        "dependencies": ["ABCDEFGHJKMNPQ01"],
         "spaceId": "general",
-        "tags": ["audit"],
-        "title": "Cross-check the Web wire fixtures",
-        "prompt": "Produce the report.",
+        "tags": ["release"],
+        "title": "Verify release artifacts",
+        "prompt": "Verify the packaged release.",
         "input": null,
         "expectedOutput": null,
-        "externalReferences": ["https://example.com/issues/97"],
+        "externalReferences": [],
         "routing": {
           "requiredCapabilities": ["shell"],
-          "preferredWorkerId": "A1B2C3D4E5F60000",
-          "preferredRole": "builder",
-          "preferredExecutorKind": "claude"
+          "preferredWorkerId": null,
+          "preferredRole": null,
+          "preferredExecutorKind": null
         },
         "execution": {
-          "preferredModel": "claude-sonnet-5-5",
-          "timeoutSeconds": 900,
+          "timeoutSeconds": null,
           "completionPolicy": "manual",
-          "parameters": { "temperature": 0.2 }
+          "parameters": {}
         },
-        "metadata": { "audit": "AUD-17" }
+        "metadata": {}
       },
       "blockedBy": [],
-      "claimedWorkerId": "A1B2C3D4E5F60000",
+      "claimedWorkerId": "0123456789ABCDEF",
       "slotId": "slot-1",
       "executorKind": "claude",
-      "claimedAtMs": 1764000005000,
+      "claimedAtMs": 1797120310000,
       "cancelState": null,
       "cancelReason": null,
       "deliverable": {
-        "summary": "Fixtures verified.",
+        "summary": null,
         "result": null,
         "artifacts": [],
         "links": []
       },
-      "progress": null,
-      "activityCount": 12,
-      "run": null,
+      "progress": [
+        {
+          "index": 1,
+          "title": "Download artifacts",
+          "status": "done",
+          "estimateMin": 1,
+          "startedAtMs": 1797120320000,
+          "endedAtMs": 1797120350000
+        },
+        {
+          "index": 2,
+          "title": "Check signatures",
+          "status": "running",
+          "estimateMin": 3,
+          "startedAtMs": 1797120350000
+        },
+        {
+          "index": 3,
+          "title": "Smoke test",
+          "status": "pending",
+          "estimateMin": 5
+        }
+      ],
+      "activityCount": 9,
+      "run": {
+        "executorKind": "claude",
+        "model": "claude-sonnet-5-5",
+        "sessionId": "01a24ec8-5108-72c3-b127-dcf5aca3d2ef",
+        "startedAtMs": 1797120311000,
+        "endedAtMs": null,
+        "usage": null
+      },
       "subtree": {
-        "total": 2,
+        "total": 1,
         "draft": 0,
         "held": 0,
-        "queued": 1,
-        "dispatched": 0,
-        "finished": 1,
+        "queued": 0,
+        "dispatched": 1,
+        "finished": 0,
         "cancelled": 0
       }
     },
     "related": [
       {
-        "id": "ABCDEFGHJKMNPQRT",
-        "parentTaskId": "ABCDEFGHJKMNPQRS",
+        "id": "ABCDEFGHJKMNPQ00",
+        "parentTaskId": null,
         "depth": 1,
         "dependencies": [],
         "blockedBy": [],
-        "title": "Related task",
-        "status": "queued"
+        "title": "Release 0.1.0",
+        "kind": "coordination",
+        "status": "active"
+      },
+      {
+        "id": "ABCDEFGHJKMNPQ01",
+        "parentTaskId": "ABCDEFGHJKMNPQ00",
+        "depth": 2,
+        "dependencies": [],
+        "blockedBy": [],
+        "title": "Build release artifacts",
+        "kind": "execution",
+        "status": "finished"
+      },
+      {
+        "id": "ABCDEFGHJKMNPQ03",
+        "parentTaskId": "ABCDEFGHJKMNPQ00",
+        "depth": 2,
+        "dependencies": ["ABCDEFGHJKMNPQ02"],
+        "blockedBy": [{ "taskId": "ABCDEFGHJKMNPQ02", "status": "dispatched" }],
+        "title": "Publish release notes",
+        "kind": "execution",
+        "status": "held"
       }
     ],
-    "relatedTruncated": false
+    "relatedTruncated": false,
+    "executionState": "idle"
   },
   {
     "summary": {
-      "id": "ABCDEFGHJKMNPQRT",
-      "parentTaskId": "ABCDEFGHJKMNPQRS",
+      "id": "ABCDEFGHJKMNPQ00",
+      "parentTaskId": null,
       "depth": 1,
-      "dependencies": ["ABCDEFGHJKMNPQRS"],
+      "dependencies": [],
       "blockedBy": [],
-      "title": "Related task",
-      "status": "queued"
+      "title": "Release 0.1.0",
+      "kind": "coordination",
+      "status": "active"
     }
   }
 ]

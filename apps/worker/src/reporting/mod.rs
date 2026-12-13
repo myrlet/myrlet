@@ -2,17 +2,13 @@
 //! and outcome-free Finish. Every write carries the Worker credential plus the current
 //! `Myrlet-Connection-Id` token; a superseded token is `409 StaleWrite`.
 
-use std::collections::HashSet;
-use std::sync::{Arc, Mutex, PoisonError};
-
 mod error;
 
 use error::claim_conflict;
 pub use error::ReportError;
 
 use protocol::{
-    ActivityUploadReceipt, ActivityUploadRequest, ArchiveChunkReceipt, ArchiveChunkRequest,
-    ArchiveFinalizeReceipt, ArchiveFinalizeRequest, ArtifactChunkRequest,
+    ActivityUploadReceipt, ActivityUploadRequest, ArchiveMetadata, ArchiveReceipt,
     ArtifactRegistrationRequest, ArtifactUploadReceipt, LinkRegistrationReceipt,
     LinkRegistrationRequest,
 };
@@ -24,28 +20,12 @@ use protocol::{
 };
 use serde::Serialize;
 
-/// Duplicate-finish guard: one in-flight `/finish` per Task, released on drop.
-struct FinishGuard {
-    in_flight: Arc<Mutex<HashSet<TaskId>>>,
-    task_id: TaskId,
-}
-
-impl Drop for FinishGuard {
-    fn drop(&mut self) {
-        self.in_flight
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.task_id);
-    }
-}
-
 /// Worker-authenticated HTTP reporter for one Hub.
 #[derive(Clone)]
 pub struct HubReporter {
     hub_url: String,
     bearer: String,
     http: reqwest::Client,
-    in_flight_finish: Arc<Mutex<HashSet<TaskId>>>,
 }
 
 /// The Worker write path suffix for one Artifact.
@@ -63,31 +43,23 @@ impl HubReporter {
             hub_url: hub_url.into(),
             bearer: bearer.into(),
             http,
-            in_flight_finish: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
     /// Ask the Hub to commit one claim. `Ok(None)` means this Worker lost the race.
-    pub async fn claim(
+    pub(crate) async fn claim(
         &self,
         connection_id: &str,
         request: &ClaimTaskRequest,
     ) -> Result<Option<ClaimTaskResponse>, ReportError> {
-        let url = format!("{}/v1/workers/claim", self.base_url());
+        let url = format!("{}/v1/worker/claim", self.base_url());
         let response = self
             .http
             .post(url)
             .bearer_auth(&self.bearer)
             .header(CONNECTION_ID_HEADER, connection_id)
-            .json(request)
-            .send()
-            .await
-            .map_err(|error| ReportError::Transport(error.to_string()))?;
-        let status = response.status();
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|error| ReportError::Transport(error.to_string()))?;
+            .json(request);
+        let (status, bytes) = receive(response).await?;
         if status.is_success() {
             return serde_json::from_slice(&bytes)
                 .map(Some)
@@ -116,7 +88,7 @@ impl HubReporter {
 
     /// Upload Activity items, the run record, and the optional Summary
     /// (`POST .../activity`, upserted by `(taskId, seq)`).
-    pub async fn post_activity(
+    pub(crate) async fn post_activity(
         &self,
         connection_id: &str,
         task_id: &TaskId,
@@ -130,7 +102,7 @@ impl HubReporter {
     }
 
     /// Append one bounded batch of resource samples (`POST /v1/worker/metrics`).
-    pub async fn post_metrics(
+    pub(crate) async fn post_metrics(
         &self,
         connection_id: &str,
         request: &WorkerMetricsReportRequest,
@@ -141,15 +113,8 @@ impl HubReporter {
             .post(url)
             .bearer_auth(&self.bearer)
             .header(CONNECTION_ID_HEADER, connection_id)
-            .json(request)
-            .send()
-            .await
-            .map_err(|error| ReportError::Transport(error.to_string()))?;
-        let status = response.status();
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|error| ReportError::Transport(error.to_string()))?;
+            .json(request);
+        let (status, bytes) = receive(response).await?;
         if !status.is_success() {
             return Err(self.classify("metrics", status.as_u16(), &bytes));
         }
@@ -157,62 +122,18 @@ impl HubReporter {
             .map_err(|error| ReportError::Decode(format!("invalid metrics receipt: {error}")))
     }
 
-    /// Append one bounded chunk of the compressed stdout archive
-    /// (`POST .../archive/chunks`). A repeated chunk at an acknowledged offset is safe.
-    pub async fn post_archive_chunk(
-        &self,
-        connection_id: &str,
-        task_id: &TaskId,
-        request: &ArchiveChunkRequest,
-    ) -> Result<ArchiveChunkReceipt, ReportError> {
-        let body = self
-            .post(connection_id, task_id, "archive/chunks", request)
-            .await?;
-        serde_json::from_slice(&body)
-            .map_err(|error| ReportError::Decode(format!("invalid archive chunk receipt: {error}")))
-    }
-
-    /// Declare the uncompressed length and SHA-256 so the Hub verifies and confirms the one
-    /// archive (`POST .../archive/finalize`).
-    pub async fn finalize_archive(
-        &self,
-        connection_id: &str,
-        task_id: &TaskId,
-        request: &ArchiveFinalizeRequest,
-    ) -> Result<ArchiveFinalizeReceipt, ReportError> {
-        let body = self
-            .post(connection_id, task_id, "archive/finalize", request)
-            .await?;
-        serde_json::from_slice(&body).map_err(|error| {
-            ReportError::Decode(format!("invalid archive finalize receipt: {error}"))
-        })
-    }
-
-    /// Report end of handling (`POST .../finish`). `Ok(None)` means an identical report    /// is already in flight for this Task, so this call did not post anything.
+    /// Serialized by the Task reconciliation lock.
     pub async fn post_finish(
         &self,
         connection_id: &str,
         task_id: &TaskId,
-    ) -> Result<Option<FinishReceipt>, ReportError> {
-        {
-            let mut in_flight = self
-                .in_flight_finish
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if !in_flight.insert(task_id.clone()) {
-                return Ok(None);
-            }
-        }
-        let _guard = FinishGuard {
-            in_flight: Arc::clone(&self.in_flight_finish),
-            task_id: task_id.clone(),
-        };
+    ) -> Result<FinishReceipt, ReportError> {
         let body = self
             .post(connection_id, task_id, "finish", &FinishReportRequest {})
             .await?;
         let receipt: FinishReceipt = serde_json::from_slice(&body)
             .map_err(|error| ReportError::Decode(format!("invalid Finish receipt: {error}")))?;
-        Ok(Some(receipt))
+        Ok(receipt)
     }
 
     /// Reconcile the Hub copy with the current local Result (`Some` writes, `None` clears).
@@ -229,20 +150,13 @@ impl HubReporter {
     }
 
     /// Read the Hub's current Result copy for one owned Task without writing.
-    pub async fn get_result(&self, task_id: &TaskId) -> Result<WorkerResultView, ReportError> {
+    pub(crate) async fn get_result(
+        &self,
+        task_id: &TaskId,
+    ) -> Result<WorkerResultView, ReportError> {
         let url = self.task_url(task_id, "result")?;
-        let response = self
-            .http
-            .get(url)
-            .bearer_auth(&self.bearer)
-            .send()
-            .await
-            .map_err(|error| ReportError::Transport(error.to_string()))?;
-        let status = response.status();
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|error| ReportError::Transport(error.to_string()))?;
+        let response = self.http.get(url).bearer_auth(&self.bearer);
+        let (status, bytes) = receive(response).await?;
         if !status.is_success() {
             return Err(self.classify(task_id.as_str(), status.as_u16(), &bytes));
         }
@@ -254,23 +168,16 @@ impl HubReporter {
     ///
     /// This is the existing Worker-scoped Task read; the Hub returns the full Task only to
     /// its claimant. `None` means the Task is outside this Worker's visibility.
-    pub async fn get_task(&self, task_id: &TaskId) -> Result<Option<TaskRecord>, ReportError> {
+    pub(crate) async fn get_task(
+        &self,
+        task_id: &TaskId,
+    ) -> Result<Option<TaskRecord>, ReportError> {
         if !task_id.is_canonical() {
             return Err(ReportError::InvalidTaskId(task_id.to_string()));
         }
         let url = format!("{}/v1/tasks/{task_id}", self.base_url());
-        let response = self
-            .http
-            .get(url)
-            .bearer_auth(&self.bearer)
-            .send()
-            .await
-            .map_err(|error| ReportError::Transport(error.to_string()))?;
-        let status = response.status();
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|error| ReportError::Transport(error.to_string()))?;
+        let response = self.http.get(url).bearer_auth(&self.bearer);
+        let (status, bytes) = receive(response).await?;
         if status.as_u16() == 404 {
             return Ok(None);
         }
@@ -291,7 +198,7 @@ impl HubReporter {
         task_id: &TaskId,
         action: &str,
         body: &B,
-    ) -> Result<Vec<u8>, ReportError> {
+    ) -> Result<bytes::Bytes, ReportError> {
         self.request(
             reqwest::Method::POST,
             connection_id,
@@ -310,7 +217,7 @@ impl HubReporter {
         task_id: &TaskId,
         action: &str,
         body: Option<&B>,
-    ) -> Result<Vec<u8>, ReportError> {
+    ) -> Result<bytes::Bytes, ReportError> {
         let url = self.task_url(task_id, action)?;
         let mut builder = self
             .http
@@ -320,85 +227,82 @@ impl HubReporter {
         if let Some(body) = body {
             builder = builder.json(body);
         }
-        let response = builder
-            .send()
-            .await
-            .map_err(|error| ReportError::Transport(error.to_string()))?;
-        let status = response.status();
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|error| ReportError::Transport(error.to_string()))?;
+        self.send(task_id, builder).await
+    }
+
+    async fn send(
+        &self,
+        task_id: &TaskId,
+        builder: reqwest::RequestBuilder,
+    ) -> Result<bytes::Bytes, ReportError> {
+        let (status, bytes) = receive(builder).await?;
         if !status.is_success() {
             return Err(self.classify(task_id.as_str(), status.as_u16(), &bytes));
         }
-        Ok(bytes.to_vec())
+        Ok(bytes)
     }
 
-    /// Register or resume one Artifact; the receipt reports the acknowledged prefix.
-    pub async fn put_artifact(
+    async fn put_bytes<T: serde::de::DeserializeOwned>(
         &self,
-        connection_id: &str,
-        task_id: &TaskId,
-        artifact_id: &str,
-        request: &ArtifactRegistrationRequest,
-    ) -> Result<ArtifactUploadReceipt, ReportError> {
-        let body = self
-            .request(
-                reqwest::Method::PUT,
-                connection_id,
-                task_id,
-                &artifact_endpoint(artifact_id),
-                Some(request),
-            )
-            .await?;
-        serde_json::from_slice(&body)
-            .map_err(|error| ReportError::Decode(format!("invalid Artifact receipt: {error}")))
+        connection: &str,
+        id: &TaskId,
+        resource: &str,
+        meta: &impl Serialize,
+        body: reqwest::Body,
+    ) -> Result<T, ReportError> {
+        let request = self
+            .http
+            .put(self.task_url(id, resource)?)
+            .timeout(protocol::UPLOAD_TIMEOUT)
+            .query(meta)
+            .bearer_auth(&self.bearer)
+            .header(CONNECTION_ID_HEADER, connection)
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .body(body);
+        let response = self.send(id, request).await?;
+        serde_json::from_slice(&response).map_err(|e| ReportError::Decode(e.to_string()))
     }
 
-    /// Append one Artifact byte chunk.
-    pub async fn post_artifact_chunk(
+    pub(crate) async fn put_archive(
         &self,
-        connection_id: &str,
-        task_id: &TaskId,
-        artifact_id: &str,
-        request: &ArtifactChunkRequest,
-    ) -> Result<ArtifactUploadReceipt, ReportError> {
-        let body = self
-            .request(
-                reqwest::Method::POST,
-                connection_id,
-                task_id,
-                &format!("{}/chunks", artifact_endpoint(artifact_id)),
-                Some(request),
-            )
-            .await?;
-        serde_json::from_slice(&body)
-            .map_err(|error| ReportError::Decode(format!("invalid Artifact receipt: {error}")))
+        connection: &str,
+        id: &TaskId,
+        archive: execution::CompressedArchive,
+    ) -> Result<ArchiveReceipt, ReportError> {
+        let meta = ArchiveMetadata {
+            raw_length: archive.raw_length,
+            raw_sha256: archive.raw_sha256,
+        };
+        self.put_bytes(connection, id, "archive", &meta, archive.compressed.into())
+            .await
     }
 
-    /// Verify and publish one Artifact.
-    pub async fn finalize_artifact(
+    pub(crate) async fn put_artifact(
         &self,
-        connection_id: &str,
-        task_id: &TaskId,
-        artifact_id: &str,
+        connection: &str,
+        id: &TaskId,
+        artifact: &execution::PendingArtifact,
     ) -> Result<ArtifactUploadReceipt, ReportError> {
-        let body = self
-            .request(
-                reqwest::Method::POST,
-                connection_id,
-                task_id,
-                &format!("{}/finalize", artifact_endpoint(artifact_id)),
-                Some(&serde_json::json!({})),
-            )
-            .await?;
-        serde_json::from_slice(&body)
-            .map_err(|error| ReportError::Decode(format!("invalid Artifact receipt: {error}")))
+        let file = protocol::open_private_read(&artifact.staged_path)
+            .map_err(|e| ReportError::Local(e.to_string()))?;
+        let meta = ArtifactRegistrationRequest {
+            name: artifact.name.clone(),
+            media_type: artifact.media_type.clone(),
+            size_bytes: artifact.size_bytes,
+            sha256: artifact.sha256.clone(),
+        };
+        self.put_bytes(
+            connection,
+            id,
+            &artifact_endpoint(&artifact.artifact_id),
+            &meta,
+            tokio::fs::File::from_std(file).into(),
+        )
+        .await
     }
 
     /// Remove one pending or confirmed Artifact.
-    pub async fn delete_artifact(
+    pub(crate) async fn delete_artifact(
         &self,
         connection_id: &str,
         task_id: &TaskId,
@@ -416,7 +320,7 @@ impl HubReporter {
     }
 
     /// Register one Link.
-    pub async fn put_link(
+    pub(crate) async fn put_link(
         &self,
         connection_id: &str,
         task_id: &TaskId,
@@ -437,7 +341,7 @@ impl HubReporter {
     }
 
     /// Remove one Link.
-    pub async fn delete_link(
+    pub(crate) async fn delete_link(
         &self,
         connection_id: &str,
         task_id: &TaskId,
@@ -483,11 +387,40 @@ impl HubReporter {
                     code: parsed.as_ref().map(|error| error.error.clone()),
                     message: parsed
                         .map(|error| error.message)
-                        .unwrap_or_else(|| String::from_utf8_lossy(body).into_owned()),
+                        .unwrap_or_else(|| format!("Hub returned HTTP {status}")),
                 }
             }
         }
     }
+}
+
+async fn receive(
+    request: reqwest::RequestBuilder,
+) -> Result<(reqwest::StatusCode, bytes::Bytes), ReportError> {
+    let mut response = request.send().await.map_err(transport_error)?;
+    let status = response.status();
+    let limit = if status.is_success() {
+        2 * 1024 * 1024
+    } else {
+        16 * 1024
+    };
+    let mut bytes = bytes::BytesMut::new();
+    while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
+        if chunk.len() > limit - bytes.len() {
+            if !status.is_success() {
+                return Ok((status, bytes::Bytes::new()));
+            }
+            return Err(ReportError::Decode(
+                "Hub reply exceeds the response limit".into(),
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok((status, bytes.freeze()))
+}
+
+fn transport_error(error: reqwest::Error) -> ReportError {
+    ReportError::Transport(error.without_url().to_string())
 }
 
 #[cfg(test)]

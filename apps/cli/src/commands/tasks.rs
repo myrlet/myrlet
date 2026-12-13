@@ -4,9 +4,8 @@ use std::io::Write;
 
 use client::Client;
 use protocol::{
-    CancelTaskRequest, ControlOutcome, FinishTaskRequest, PendingTaskUpdate,
-    TaskBundleImportRequest, TaskControlReply, TaskDefinition, TaskId, TaskListQuery,
-    TaskReadResponse, TriggerTaskRequest,
+    CancelTaskRequest, ControlOutcome, PendingTaskUpdate, TaskBundleImportRequest,
+    TaskControlReply, TaskDefinition, TaskId, TaskListQuery, TaskReadResponse, TriggerTaskRequest,
 };
 
 use super::{new_key, read_json, render, runtime, runtime_idempotent};
@@ -78,30 +77,23 @@ pub(super) async fn update<W: Write>(
     if prompt.is_some() {
         update.prompt = prompt;
     }
-    // A routing edit is partial on the command line but the Hub replaces the stored routing
-    // wholesale, so merge it onto the Task's current routing first.
-    // A routing or completion-policy edit is partial on the command line but the Hub
-    // replaces the stored routing/execution wholesale, so merge onto the Task's current state.
-    if !routing.is_empty() || completion_policy.is_some() {
-        let read = client.get_task(&task_id).await.map_err(runtime)?;
-        let record = match read {
-            TaskReadResponse::Full { task, .. } => task,
-            TaskReadResponse::Related { .. } => {
-                return Err(CliError::Runtime(
-                    "the Task is not readable in full; this edit needs its current definition"
-                        .to_string(),
-                ))
-            }
-        };
-        if !routing.is_empty() {
-            let current = update.routing.clone().unwrap_or(record.task.routing);
-            update.routing = Some(routing.apply_to(&current));
+    if routing != protocol::TaskRoutingUpdate::default() {
+        let patch = update.routing.get_or_insert_default();
+        if routing.required_capabilities.is_some() {
+            patch.required_capabilities = routing.required_capabilities;
         }
-        if let Some(policy) = completion_policy {
-            let mut execution = update.execution.clone().unwrap_or(record.task.execution);
-            execution.completion_policy = policy;
-            update.execution = Some(execution);
+        if routing.preferred_worker_id.is_some() {
+            patch.preferred_worker_id = routing.preferred_worker_id;
         }
+        if routing.preferred_role.is_some() {
+            patch.preferred_role = routing.preferred_role;
+        }
+        if routing.preferred_executor_kind.is_some() {
+            patch.preferred_executor_kind = routing.preferred_executor_kind;
+        }
+    }
+    if completion_policy.is_some() {
+        update.execution.get_or_insert_default().completion_policy = completion_policy;
     }
     let key = idempotency_key.unwrap_or_else(new_key);
     let record = client
@@ -109,7 +101,7 @@ pub(super) async fn update<W: Write>(
         .await
         .map_err(runtime)?;
     render(stdout, &record, json, |out| {
-        output::task_record(out, &record)
+        output::task_receipt(out, &record)
     })
 }
 
@@ -136,6 +128,7 @@ pub(super) async fn create_draft<W: Write>(
         ));
     };
     let definition = TaskDefinition {
+        kind: Default::default(),
         client_ref: None,
         parent_task_id: None,
         source_task_id: None,
@@ -158,7 +151,7 @@ pub(super) async fn create_draft<W: Write>(
         .await
         .map_err(|error| runtime_idempotent(error, &key))?;
     render(stdout, &record, json, |out| {
-        output::task_record(out, &record)
+        output::task_receipt(out, &record)
     })
 }
 
@@ -218,7 +211,7 @@ pub(super) async fn coordinate<W: Write>(
                 .await
                 .map_err(|error| runtime_idempotent(error, &key))?;
             render(stdout, &record, json, |out| {
-                output::task_record(out, &record)
+                output::task_receipt(out, &record)
             })
         }
         TasksCommand::Retry {
@@ -239,6 +232,9 @@ pub(super) async fn coordinate<W: Write>(
             };
             // A retry repeats the source definition as a brand-new Task; it never touches
             // the source itself and always links back to it.
+            if source.task.kind == protocol::TaskKind::Coordination {
+                return Err(CliError::Usage("retry requires an execution task".into()));
+            }
             let mut definition = source.task;
             definition.client_ref = None;
             definition.source_task_id = Some(source_id);
@@ -248,7 +244,7 @@ pub(super) async fn coordinate<W: Write>(
                 .await
                 .map_err(|error| runtime_idempotent(error, &key))?;
             render(stdout, &record, json, |out| {
-                output::task_record(out, &record)
+                output::task_receipt(out, &record)
             })
         }
         TasksCommand::Import {
@@ -290,20 +286,7 @@ pub(super) async fn coordinate<W: Write>(
                 .await
                 .map_err(runtime)?;
             render(stdout, &record, json, |out| {
-                output::task_record(out, &record)
-            })
-        }
-        TasksCommand::Finish {
-            id,
-            idempotency_key,
-        } => {
-            let key = idempotency_key.unwrap_or_else(new_key);
-            let record = client
-                .finish_task(&key, &TaskId::new(id), &FinishTaskRequest {})
-                .await
-                .map_err(runtime)?;
-            render(stdout, &record, json, |out| {
-                output::task_record(out, &record)
+                output::task_receipt(out, &record)
             })
         }
         TasksCommand::Take {
@@ -316,7 +299,7 @@ pub(super) async fn coordinate<W: Write>(
                 .await
                 .map_err(runtime)?;
             render(stdout, &record, json, |out| {
-                output::task_record(out, &record)
+                output::task_receipt(out, &record)
             })
         }
         TasksCommand::Append { id, request } | TasksCommand::Close { id, request } => {

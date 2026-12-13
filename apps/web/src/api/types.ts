@@ -20,8 +20,11 @@ export type SpaceId = string;
 /* Task                                                                   */
 /* --------------------------------------------------------------------- */
 
+/** Submission chooses the kind once; parentage never determines it. */
+export type TaskKind = "execution" | "coordination";
+
 /**
- * The six Hub-owned Task states; no `running` and no success/failure verdict.
+ * The six Hub-owned execution states; no `running` and no success/failure verdict.
  * A `draft` captures work without authorizing execution; only an explicit
  * manual trigger releases it.
  */
@@ -33,7 +36,25 @@ export type TaskStatus =
   | "finished"
   | "cancelled";
 
-/** Derived per-status counts for a Task subtree; never changes the Parent's status. */
+/**
+ * A coordination Task's state, derived by the Hub from all of its children on
+ * every read. It has no lifecycle, claim, or terminal stamp of its own.
+ */
+export type CoordinationState = "pending" | "active" | "finished";
+
+/**
+ * The `kind` and `status` pair flattened onto every Task read projection. Branch
+ * on `kind` first: `finished` exists in both vocabularies and means different things.
+ */
+export type TaskState =
+  | { kind: "execution"; status: TaskStatus }
+  | { kind: "coordination"; status: CoordinationState };
+
+/**
+ * Derived per-status counts of the executions in a Task subtree; never changes
+ * the Parent's status. An execution counts itself; a coordination Task is not in
+ * its own `total`.
+ */
 export interface SubtreeCounts {
   total: number;
   draft: number;
@@ -69,7 +90,7 @@ export interface TaskExecutionHints {
   timeoutSeconds?: number | null;
   /**
    * When the Worker begins closing the live native execution (`auto` or `manual`).
-   * Omitted means `auto`, the backward-compatible automatic closing on settlement.
+   * Omitted means `auto`, automatic closing on settlement.
    */
   completionPolicy?: ExecutionCompletionPolicy;
   parameters?: Record<string, unknown>;
@@ -83,6 +104,8 @@ export type ExecutionCompletionPolicy = "auto" | "manual";
 export type ExecutionState = "running" | "idle" | "closing";
 
 export interface TaskDefinition {
+  /** The submitted kind, repeated from the record's `kind`. */
+  kind: TaskKind;
   clientRef: string | null;
   parentTaskId: TaskId | null;
   sourceTaskId: TaskId | null;
@@ -175,9 +198,8 @@ export type ActivityStatus = "running" | "completed" | "incomplete";
 export type LifecycleScope = "session" | "agent" | "turn";
 export type LifecyclePhase = "start" | "end" | "settled";
 export type MessageRole = "assistant" | "user" | "system";
-export type FileAction = "create" | "modify" | "delete" | "rename" | "unknown";
 
-/** The oversized-item placeholder; it replaces any kind's ordinary payload. */
+/** The oversized-item placeholder: only the encoded item size, no original kind. */
 export interface OmittedData {
   omittedBytes: number;
 }
@@ -206,50 +228,17 @@ export interface ReasoningData {
   estimatedTokens?: number | null;
 }
 
-export interface CommandData {
-  status: ActivityStatus;
-  durationMs?: number | null;
-  isError?: boolean | null;
-  progress?: string | null;
-  command: string;
-  stdout?: string | null;
-  stderr?: string | null;
-  output?: string | null;
-  exitCode?: number | null;
-}
-
-export interface FileReadData {
-  status: ActivityStatus;
-  durationMs?: number | null;
-  isError?: boolean | null;
-  progress?: string | null;
-  path?: string | null;
-  startLine?: number | null;
-  lineLimit?: number | null;
-}
-
-export interface FileChange {
-  path: string;
-  action: FileAction;
-  oldPath?: string | null;
-  addedLines?: number | null;
-  deletedLines?: number | null;
-}
-
-export interface FileChangeData {
-  status: ActivityStatus;
-  durationMs?: number | null;
-  isError?: boolean | null;
-  progress?: string | null;
-  files: FileChange[];
-}
-
+/**
+ * A Harness tool call, including shell commands, file reads and edits. `name` is the Harness's
+ * native display text; its vocabulary differs per Harness and never selects a renderer.
+ */
 export interface ToolCallData {
   status: ActivityStatus;
   durationMs?: number | null;
   isError?: boolean | null;
   progress?: string | null;
   name: string;
+  /** Structured tool input; file contents are removed before projection. */
   input?: unknown;
   output?: string | null;
 }
@@ -293,44 +282,37 @@ export interface ActivityEnvelope {
 }
 
 /**
- * One Activity timeline item, ordered by `seq` and upserted by `(taskId, seq)`.
+ * One Activity timeline item, ordered by `seq` and upserted by `(taskId, seq)`. `seq` has gaps,
+ * and a later read can replace an item under the same `seq`.
  *
- * Each kind's `data` may instead be an `OmittedData` placeholder when the item itself was too
- * large to upload; renderers must handle both.
+ * `kind` and `data` are one tagged pair. An individually oversized item is its own `omitted`
+ * kind and does not keep its original kind.
  */
 export type ActivityItem = ActivityEnvelope &
   (
-    | { kind: "lifecycle"; data: LifecycleData | OmittedData }
-    | { kind: "message"; data: MessageData | OmittedData }
-    | { kind: "reasoning"; data: ReasoningData | OmittedData }
-    | { kind: "command"; data: CommandData | OmittedData }
-    | { kind: "fileRead"; data: FileReadData | OmittedData }
-    | { kind: "fileChange"; data: FileChangeData | OmittedData }
-    | { kind: "toolCall"; data: ToolCallData | OmittedData }
-    | { kind: "backgroundTask"; data: BackgroundTaskData | OmittedData }
-    | { kind: "notification"; data: NotificationData | OmittedData }
-    | { kind: "error"; data: ErrorData | OmittedData }
-    | { kind: "unknown"; data: UnknownData | OmittedData }
+    | { kind: "lifecycle"; data: LifecycleData }
+    | { kind: "message"; data: MessageData }
+    | { kind: "reasoning"; data: ReasoningData }
+    | { kind: "toolCall"; data: ToolCallData }
+    | { kind: "backgroundTask"; data: BackgroundTaskData }
+    | { kind: "notification"; data: NotificationData }
+    | { kind: "error"; data: ErrorData }
+    | { kind: "unknown"; data: UnknownData }
+    | { kind: "omitted"; data: OmittedData }
   );
 
 /** Each Activity kind selects one of the wire payloads above. */
 export type ActivityKind = ActivityItem["kind"];
 
-/** `true` when `data` is the oversized-item placeholder rather than an ordinary payload. */
-export function isOmitted(data: unknown): data is OmittedData {
-  return (
-    typeof data === "object" &&
-    data !== null &&
-    typeof (data as OmittedData).omittedBytes === "number"
-  );
-}
-
-/** `GET /v1/tasks/{id}/activity` page, ordered by `seq`. */
+/** `GET /v1/tasks/{id}/activity` (`ActivityPage`), ordered by `seq`. */
 export interface TaskActivityResponse {
   taskId: TaskId;
   items: ActivityItem[];
-  /** Cursor to pass as `after` for the next page; present only when more items exist. */
-  nextSeq?: number | null;
+  /**
+   * Cursor to pass as `after` for the next page; `null` on the last page. A page can also end
+   * at its byte bound below `limit`, so continue whenever this is set.
+   */
+  nextSeq: number | null;
   /** `true` when Activity items exist beyond this page. */
   truncated: boolean;
 }
@@ -374,25 +356,30 @@ export interface Deliverable {
 }
 
 /** Authoritative Hub-owned Task record returned by `GET /v1/tasks/{id}`. */
-export interface TaskRecord {
+export type TaskRecord = TaskRecordFields & TaskState;
+
+/** Every Task record member except the flattened `kind` and `status` pair. */
+export interface TaskRecordFields {
   id: TaskId;
   rootTaskId: TaskId;
   depth: number;
-  status: TaskStatus;
   /** Stored owner; authority follows [Authorization — Task ownership]. */
   ownerWorkerId: WorkerId | null;
   createdAtMs: number;
   updatedAtMs: number;
   /**
-   * When the Hub first observed this Task terminal (`finished` or `cancelled`);
-   * `null` only for legacy rows that predate the lifecycle stamp.
+   * When the Hub first observed this execution terminal (`finished` or `cancelled`);
+   * `null` for a coordination Task, even while it displays `finished`, and for
+   * executions that have not reached a terminal state.
    */
   terminalAtMs: number | null;
   /**
-   * When the Hub marked the terminal Task Archived, 24 hours after
-   * `terminalAtMs`. Archived is a lifecycle attribute, not a `status`.
+   * When the Hub marked the terminal execution Archived, 24 hours after
+   * `terminalAtMs`. Archived is a lifecycle attribute, not a `status`. Always
+   * `null` for a coordination Task.
    */
   archivedAtMs: number | null;
+  /** When the execution stored `finished`; always `null` for a coordination Task. */
   finishedAtMs: number | null;
   task: TaskDefinition;
   /** Claim fields committed by the one claim; all absent until `dispatched`. */
@@ -416,8 +403,11 @@ export interface TaskRecord {
   subtree: SubtreeCounts;
 }
 
-/** Bounded Task read model embedded in the Global Snapshot. */
-export interface SnapshotTaskSummary {
+/** Bounded Task read model embedded in the Global Snapshot and the Task list. */
+export type SnapshotTaskSummary = SnapshotTaskSummaryFields & TaskState;
+
+/** Every Snapshot Task summary member except the flattened `kind` and `status` pair. */
+export interface SnapshotTaskSummaryFields {
   id: TaskId;
   parentTaskId: TaskId | null;
   rootTaskId: TaskId;
@@ -428,11 +418,13 @@ export interface SnapshotTaskSummary {
   blockedBy: BlockingDependency[];
   spaceId: SpaceId;
   title: string;
-  status: TaskStatus;
   createdAtMs: number;
   updatedAtMs: number;
   finishedAtMs: number | null;
-  /** The Hub's once-written archival stamp; `null` before the maintenance sweep archives it. */
+  /**
+   * The Hub's once-written archival stamp; `null` before the maintenance sweep
+   * archives it, and always `null` for a coordination Task.
+   */
   archivedAtMs: number | null;
   /** Claim summary; absent until a Worker claims the Task. */
   claimedWorkerId: WorkerId | null;
@@ -446,6 +438,14 @@ export interface SnapshotTaskSummary {
   subtree: SubtreeCounts;
 }
 
+/** GET /v1/tasks uses an opaque keyset cursor. A byte-limited page can be short. */
+export interface TaskListResponse {
+  tasks: SnapshotTaskSummary[];
+  totalTasks: number;
+  truncated: boolean;
+  nextCursor: string | null;
+}
+
 /** Direction of a bounded Task tree read. */
 export type TaskTreeDirection = "ancestors" | "descendants";
 
@@ -455,14 +455,16 @@ export type TaskTreeDirection = "ancestors" | "descendants";
  * The Web UI is Admin-only and always reads global Task records, so it normally sees an
  * empty list here; the shape exists so a Worker-tier client's response decodes cleanly.
  */
-export interface RelatedTaskSummary {
+export type RelatedTaskSummary = RelatedTaskSummaryFields & TaskState;
+
+/** Every related Task summary member except the flattened `kind` and `status` pair. */
+export interface RelatedTaskSummaryFields {
   id: TaskId;
   parentTaskId: TaskId | null;
   depth: number;
   dependencies: TaskId[];
   blockedBy: BlockingDependency[];
   title: string;
-  status: TaskStatus;
 }
 
 /**
@@ -706,7 +708,6 @@ export interface GlobalSnapshot {
   /** Always `"myrlet.snapshot/v1"`. */
   schemaVersion: string;
   generatedAtMs: number;
-  eventCursor: number;
   tasksTruncated: boolean;
   totalTasks: number;
   workers: WorkerRecord[];
@@ -716,8 +717,7 @@ export interface GlobalSnapshot {
 /**
  * Hub SSE event kinds emitted by the Hub store. Frames are invalidation hints,
  * never authoritative state: refresh the Snapshot or Task detail instead of
- * trusting the payload. `admin.*` frames only trigger server-side credential
- * revalidation; the Web never needs to refresh view state for them.
+ * trusting the payload.
  */
 export type HubEventKind =
   | "task.created"
@@ -745,9 +745,8 @@ export type HubEventKind =
   | "admin.credential_revoked"
   | "admin.web_token_changed";
 
-/** One invalidation hint replayed on the Hub SSE event stream. */
+/** One live invalidation. Refetch the current resource after a hint. */
 export interface HubEventEnvelope {
-  seq: number;
   kind: HubEventKind;
   createdAtMs: number;
   payload: unknown;
@@ -804,7 +803,10 @@ export interface RemovePromptResponse {
 /* Task commands                                                          */
 /* --------------------------------------------------------------------- */
 
-/** One declared prerequisite that keeps a Task `held`, with its current status. */
+/**
+ * One declared prerequisite that keeps a Task `held`, with its current status.
+ * Dependencies only ever name executions.
+ */
 export interface BlockingDependency {
   taskId: TaskId;
   status: TaskStatus;

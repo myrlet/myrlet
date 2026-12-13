@@ -110,7 +110,14 @@ pub(super) fn import<W: Write>(
         .map_err(|error| CliError::Runtime(format!("invalid credential document: {error}")))?;
     let home = resolve_worker_home(env)?;
     let _lock = InstanceLock::acquire(&home.worker_lock()).map_err(runtime)?;
-    credentials::save_credentials(&home.worker_credentials(), &credentials).map_err(runtime)?;
+    let path = home.worker_config();
+    let hub = if path.exists() {
+        WorkerConfig::load(&path).map_err(runtime)?.hub
+    } else {
+        env.hub_url.to_owned()
+    };
+    credentials::save_credentials(&home.worker_credentials(), &credentials, &hub)
+        .map_err(runtime)?;
     let receipt = serde_json::json!({ "workerId": credentials.worker_id.clone() });
     render(stdout, &receipt, json, |out| {
         writeln!(out, "Imported credential for {}", credentials.worker_id)

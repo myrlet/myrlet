@@ -17,6 +17,7 @@ import {
   minimapScaleFor,
   worldPointFromMinimap,
 } from "./atlasViewport";
+import { taskStateMeta } from "../../format";
 import { NODE_WIDTH, nodeHeightFor } from "../workAtlasLayout";
 import type { AtlasFramingBounds, AtlasLayout, AtlasPosition } from "../workAtlasLayout";
 
@@ -88,14 +89,14 @@ export function AtlasMinimap({
             <span
               key={node.task.id}
               className="atlas-minimap-node"
-              data-tone={node.task.status}
+              data-tone={taskStateMeta(node.task).tone}
               aria-hidden="true"
               style={{
                 position: "absolute",
                 left: point.x,
                 top: point.y,
                 width: Math.max(2, NODE_WIDTH * minimapScale),
-                height: Math.max(2, nodeHeightFor(node.task.status) * minimapScale),
+                height: Math.max(2, nodeHeightFor(node.task) * minimapScale),
               }}
             />
           );

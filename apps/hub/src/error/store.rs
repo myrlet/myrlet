@@ -89,15 +89,10 @@ impl From<StoreError> for ApiError {
                     ),
                 );
             }
-            StoreError::ArchiveOffsetGap => (
-                StatusCode::CONFLICT,
-                "ArchiveOffsetGap",
-                "the archive chunk offset leaves a gap; resume from the acknowledged offset",
-            ),
             StoreError::ArchiveConflict => (
                 StatusCode::CONFLICT,
                 "ArchiveConflict",
-                "the archive chunk conflicts with already accepted bytes",
+                "the archive conflicts with already confirmed content",
             ),
             StoreError::ArchiveTooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
@@ -114,11 +109,6 @@ impl From<StoreError> for ApiError {
                 "ArtifactConflict",
                 "the Artifact ID was reused with different metadata or bytes",
             ),
-            StoreError::ArtifactOffsetGap => (
-                StatusCode::CONFLICT,
-                "ArtifactOffsetGap",
-                "the Artifact chunk offset leaves a gap; resume from the acknowledged offset",
-            ),
             StoreError::ArtifactVerificationFailed => (
                 StatusCode::CONFLICT,
                 "ArtifactVerificationFailed",
@@ -132,7 +122,7 @@ impl From<StoreError> for ApiError {
             StoreError::ArtifactTooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "ArtifactTooLarge",
-                "the Artifact or chunk exceeds a fixed size bound",
+                "the Artifact or aggregate Task total exceeds a fixed size bound",
             ),
             StoreError::LinkConflict => (
                 StatusCode::CONFLICT,
@@ -145,11 +135,6 @@ impl From<StoreError> for ApiError {
                 "the Task already has the maximum number of Links",
             ),
             StoreError::InvalidInput(_) => unreachable!("handled before the fixed-message match"),
-            StoreError::CursorExpired => (
-                StatusCode::GONE,
-                "CursorExpired",
-                "the event cursor is older than the retained window; reload the snapshot",
-            ),
             StoreError::Unauthorized => (StatusCode::UNAUTHORIZED, "Unauthorized", UNAUTHORIZED),
             StoreError::DeviceDenied => (
                 StatusCode::FORBIDDEN,

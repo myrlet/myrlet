@@ -36,7 +36,7 @@ impl Client {
         }
         let body = self
             .exchange(
-                "DELETE",
+                reqwest::Method::DELETE,
                 &format!("/v1/capabilities/{name}"),
                 true,
                 None,

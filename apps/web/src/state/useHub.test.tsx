@@ -50,6 +50,8 @@ vi.mock("../api/client", async (importOriginal) => {
       this.baseUrl = options.baseUrl;
     }
 
+    async listCapabilities() { return { capabilities: [] }; }
+
     getSnapshot(signal?: AbortSignal): Promise<GlobalSnapshot> {
       return control.snapshot(this, signal);
     }
@@ -77,11 +79,11 @@ vi.mock("../api/client", async (importOriginal) => {
     }
 
     openEvents(
-      cursor: number | null,
+
       signal: AbortSignal,
       handlers: StreamHandlers,
     ): Promise<string> {
-      return control.openEvents(this, cursor, signal, handlers);
+      return control.openEvents(this, signal, handlers);
     }
   }
 
@@ -90,11 +92,10 @@ vi.mock("../api/client", async (importOriginal) => {
 
 const RECONNECT_BASE_MS = 1_000;
 
-function snapshot(eventCursor: number): GlobalSnapshot {
+function snapshot(generatedAtMs: number): GlobalSnapshot {
   return {
     schemaVersion: "myrlet.snapshot/v1",
-    generatedAtMs: 1,
-    eventCursor,
+    generatedAtMs,
     tasksTruncated: false,
     totalTasks: 0,
     workers: [],
@@ -140,7 +141,7 @@ beforeEach(() => {
   control.openEvents.mockImplementation(
     (
       _client: unknown,
-      _cursor: number | null,
+
       signal: AbortSignal,
       handlers: StreamHandlers,
     ) =>
@@ -184,7 +185,7 @@ describe("useHub Snapshot refresh recovery", () => {
     expect(result.current.restoreFailed).toBe(true);
     expect(control[stage].mock.calls[0][1].aborted).toBe(true);
     expect(result.current.session).toBeNull();
-    expect(control.openEvents).not.toHaveBeenCalled();
+    expect(control.openEvents).toHaveBeenCalledTimes(1);
     await connect(result);
     expect(result.current.restoreFailed).toBe(false);
   });
@@ -202,33 +203,6 @@ describe("useHub Snapshot refresh recovery", () => {
   });
 
   it("loads the Space catalog after login and reloads it on a stream resync", async () => {
-    let endFirstStream: (outcome: string) => void = () => undefined;
-    control.openEvents
-      .mockImplementationOnce(
-        (
-          _client: unknown,
-          _cursor: number | null,
-          _signal: AbortSignal,
-          handlers: { onOpen?: () => void },
-        ) =>
-          new Promise<string>((resolve) => {
-            handlers.onOpen?.();
-            endFirstStream = resolve;
-          }),
-      )
-      .mockImplementationOnce(
-        (
-          _client: unknown,
-          _cursor: number | null,
-          signal: AbortSignal,
-          handlers: { onOpen?: () => void },
-        ) =>
-          new Promise<string>((resolve) => {
-            handlers.onOpen?.();
-            signal.addEventListener("abort", () => resolve("aborted"), { once: true });
-          }),
-      );
-
     control.spaces.mockResolvedValueOnce({
       spaces: [space("general", "General"), space("empty", "Empty")],
     });
@@ -250,7 +224,7 @@ describe("useHub Snapshot refresh recovery", () => {
     });
     control.snapshot.mockResolvedValueOnce(snapshot(2));
     await act(async () => {
-      endFirstStream("disconnected");
+      resolveOpenOutcome("disconnected");
       await Promise.resolve();
     });
     await act(async () => {
@@ -274,7 +248,7 @@ describe("useHub Snapshot refresh recovery", () => {
 
     expect(result.current.connection).toBe("reconnecting");
     // The last known Snapshot stays visible rather than being fabricated away.
-    expect(result.current.snapshot?.eventCursor).toBe(1);
+    expect(result.current.snapshot?.generatedAtMs).toBe(1);
 
     control.snapshot.mockResolvedValueOnce(snapshot(2));
     await act(async () => {
@@ -282,43 +256,16 @@ describe("useHub Snapshot refresh recovery", () => {
     });
 
     expect(result.current.connection).toBe("connected");
-    expect(result.current.snapshot?.eventCursor).toBe(2);
+    expect(result.current.snapshot?.generatedAtMs).toBe(2);
   });
 
   it("re-reads the Snapshot when the SSE stream reconnects", async () => {
-    let endFirstStream: (outcome: string) => void = () => undefined;
-    control.openEvents
-      .mockImplementationOnce(
-        (
-          _client: unknown,
-          _cursor: number | null,
-          _signal: AbortSignal,
-          handlers: { onOpen?: () => void },
-        ) =>
-          new Promise<string>((resolve) => {
-            handlers.onOpen?.();
-            endFirstStream = resolve;
-          }),
-      )
-      .mockImplementationOnce(
-        (
-          _client: unknown,
-          _cursor: number | null,
-          signal: AbortSignal,
-          handlers: { onOpen?: () => void },
-        ) =>
-          new Promise<string>((resolve) => {
-            handlers.onOpen?.();
-            signal.addEventListener("abort", () => resolve("aborted"), { once: true });
-          }),
-      );
-
     const { result } = renderHook(() => useHub());
     await connect(result);
 
     control.snapshot.mockResolvedValueOnce(snapshot(2));
     await act(async () => {
-      endFirstStream("disconnected");
+      resolveOpenOutcome("disconnected");
       await Promise.resolve();
     });
     expect(result.current.connection).toBe("reconnecting");
@@ -328,7 +275,7 @@ describe("useHub Snapshot refresh recovery", () => {
     });
 
     // The reconnect is not "connected" with stale data: it re-reads the Snapshot.
-    expect(result.current.snapshot?.eventCursor).toBe(2);
+    expect(result.current.snapshot?.generatedAtMs).toBe(2);
     expect(result.current.connection).toBe("connected");
   });
 
@@ -440,7 +387,7 @@ describe("useHub Snapshot refresh recovery", () => {
       const connected = await result.current.restore();
       expect(connected).toBe(true);
     });
-    expect(result.current.snapshot?.eventCursor).toBe(2);
+    expect(result.current.snapshot?.generatedAtMs).toBe(2);
 
     await act(async () => {
       rejectRefresh(new HubApiError(503, "ServiceUnavailable", "old session failed"));
@@ -449,7 +396,7 @@ describe("useHub Snapshot refresh recovery", () => {
 
     // The replaced session's failure must not degrade the live one or queue a retry.
     expect(result.current.connection).toBe("connected");
-    expect(result.current.snapshot?.eventCursor).toBe(2);
+    expect(result.current.snapshot?.generatedAtMs).toBe(2);
 
     const reads = control.snapshot.mock.calls.length;
     await act(async () => {
@@ -473,7 +420,7 @@ function deferred<T>(): Deferred<T> {
 }
 
 function envelope(seq: number, kind: HubEventEnvelope["kind"]): HubEventEnvelope {
-  return { seq, kind, createdAtMs: seq, payload: { taskId: "task-1" } };
+  return { kind, createdAtMs: seq, payload: { taskId: "task-1" } };
 }
 
 async function emitEvent(event: HubEventEnvelope): Promise<void> {
@@ -486,38 +433,69 @@ async function emitEvent(event: HubEventEnvelope): Promise<void> {
 }
 
 describe("useHub Snapshot freshness", () => {
-  it("does not let a late, older Snapshot overwrite a newer committed one", async () => {
+  it("waits for an authenticated subscription and preserves hints during initial load", async () => {
+    let open: () => void = () => undefined;
+    control.openEvents.mockImplementationOnce((_client, _signal, handlers) => {
+      open = handlers.onOpen;
+      streamHandlers = handlers;
+      return new Promise(() => {});
+    });
+    const initial = deferred<GlobalSnapshot>();
+    control.snapshot.mockReturnValueOnce(initial.promise).mockResolvedValue(snapshot(2));
+    const { result } = renderHook(() => useHub());
+    expect(control.snapshot).not.toHaveBeenCalled();
+    await act(async () => open());
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    await emitEvent(envelope(1, "task.created"));
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    await act(async () => initial.resolve(snapshot(1)));
+    await act(async () => vi.advanceTimersByTimeAsync(150));
+    expect(result.current.snapshot?.generatedAtMs).toBe(2);
+    expect(control.snapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it("times out an unopened stream and never starts an unauthenticated read", async () => {
+    control.openEvents.mockImplementationOnce(() => new Promise(() => {}));
+    const { result } = renderHook(() => useHub());
+    await act(async () => vi.advanceTimersByTimeAsync(10_000));
+    expect(control.openEvents.mock.calls[0][1].aborted).toBe(true);
+    expect(control.snapshot).not.toHaveBeenCalled();
+    expect(result.current.restoreFailed).toBe(true);
+    await connect(result);
+  });
+
+  it("ends a rejected subscription without reading the Snapshot", async () => {
+    control.openEvents.mockResolvedValueOnce("unauthorized");
+    const { result } = renderHook(() => useHub());
+    await act(async () => {});
+    expect(control.snapshot).not.toHaveBeenCalled();
+    expect(result.current.restoring).toBe(false);
+    expect(result.current.restoreFailed).toBe(false);
+    expect(result.current.session).toBeNull();
+  });
+
+  it("coalesces a reconnect during a read and refreshes visible resources on return", async () => {
     const { result } = renderHook(() => useHub());
     await connect(result);
-
-    // A manual refresh starts a Snapshot read that will resolve last.
+    await act(async () => result.current.selectTask("task-1"));
     const older = deferred<GlobalSnapshot>();
-    control.snapshot.mockImplementationOnce(() => older.promise);
-    control.snapshot.mockResolvedValue(snapshot(9));
-
-    control.snapshot.mockClear();
-    let refreshDone: Promise<void> = Promise.resolve();
-    act(() => {
-      refreshDone = result.current.refresh();
-    });
+    control.snapshot.mockClear().mockReturnValueOnce(older.promise).mockResolvedValue(snapshot(9));
+    let done!: Promise<void>;
+    act(() => { done = result.current.refresh(); });
+    await act(async () => resolveOpenOutcome("ended"));
+    await act(async () => vi.advanceTimersByTimeAsync(RECONNECT_BASE_MS));
     expect(control.snapshot).toHaveBeenCalledTimes(1);
-
-    // The stream reports an expired cursor: that path re-reads the Snapshot
-    // directly, concurrently with the in-flight manual refresh.
-    await act(async () => {
-      resolveOpenOutcome("cursor_expired");
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(result.current.snapshot?.eventCursor).toBe(9);
-
-    // The older read resolves last; it describes older content and must lose.
-    await act(async () => {
-      older.resolve(snapshot(2));
-      await refreshDone;
-    });
-    expect(result.current.snapshot?.eventCursor).toBe(9);
+    await act(async () => { older.resolve(snapshot(2)); await done; });
+    expect(control.snapshot).toHaveBeenCalledTimes(2);
+    expect(result.current.snapshot?.generatedAtMs).toBe(9);
     expect(result.current.connection).toBe("connected");
+    const revision = result.current.refreshRevision;
+    const activityRevision = result.current.activityHint?.revision;
+    control.tree.mockClear();
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(result.current.refreshRevision).toBe(revision + 1);
+    expect(result.current.activityHint?.revision).not.toBe(activityRevision);
+    expect(control.tree).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -536,9 +514,7 @@ describe("useHub SSE invalidation scope", () => {
 
     await emitEvent(envelope(2, "task.activity"));
 
-    // A detail-only hint cannot change the Snapshot, so it neither reads it nor
-    // waits behind one.
-    expect(control.snapshot).not.toHaveBeenCalled();
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
     expect(control.task).toHaveBeenCalledTimes(1);
     expect(control.tree).not.toHaveBeenCalled();
     // Settings are not part of every refresh.
@@ -597,7 +573,7 @@ describe("useHub SSE invalidation scope", () => {
       await vi.advanceTimersByTimeAsync(150);
     });
 
-    expect(control.snapshot).not.toHaveBeenCalled();
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
     expect(control.task).toHaveBeenCalledTimes(1);
     expect(control.tree).not.toHaveBeenCalled();
   });
@@ -665,7 +641,20 @@ describe("useHub SSE invalidation scope", () => {
     expect(control.task).toHaveBeenCalledTimes(2);
   });
 
-  it("advances the cursor for a metrics hint without a Snapshot read when no view renders metrics", async () => {
+  it("only invalidates the visible archive and never downloads files on a hint", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    await act(async () => result.current.selectTask("task-1"));
+    control.task.mockClear();
+    await emitEvent({ ...envelope(2, "task.archive"), payload: { taskId: "task-2" } });
+    expect(result.current.archiveRevision).toBe(0);
+    expect(control.task).not.toHaveBeenCalled();
+    await emitEvent(envelope(3, "task.archive"));
+    expect(result.current.archiveRevision).toBe(1);
+    expect(control.task).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips metrics reads without a mounted consumer", async () => {
     const { result } = renderHook(() => useHub());
     await connect(result);
     control.snapshot.mockClear();
@@ -678,7 +667,6 @@ describe("useHub SSE invalidation scope", () => {
     });
 
     expect(control.snapshot).not.toHaveBeenCalled();
-    expect(result.current.eventCursor).toBe(40);
   });
 
   it("reads the current Snapshot as soon as a metrics view opens", async () => {

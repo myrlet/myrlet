@@ -6,7 +6,10 @@ export type WorkspaceHub = Pick<
   ReturnType<typeof useHub>,
   | "connection"
   | "session"
-  | "eventCursor"
+  | "refreshRevision"
+  | "workerRevision"
+  | "archiveRevision"
+  | "accessRevision"
   | "snapshot"
   | "tasks"
   | "workers"

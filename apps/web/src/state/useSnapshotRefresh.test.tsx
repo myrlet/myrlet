@@ -36,11 +36,10 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject };
 }
 
-function snapshot(eventCursor: number): GlobalSnapshot {
+function snapshot(generatedAtMs: number): GlobalSnapshot {
   return {
     schemaVersion: "myrlet.snapshot/v1",
-    generatedAtMs: eventCursor,
-    eventCursor,
+    generatedAtMs,
     tasksTruncated: false,
     totalTasks: 0,
     workers: [],
@@ -275,6 +274,23 @@ describe("useSnapshotRefresh intent merging", () => {
     // trailing intent is exactly one full read.
     expect(refreshSelected).toHaveBeenCalledTimes(1);
     expect(refreshSelected).toHaveBeenCalledWith(true);
+  });
+
+  it("keeps a failed full refresh when a narrower hint arrives during backoff", async () => {
+    vi.useFakeTimers();
+    const { result, reads, refreshSelected, loadSettings } = setup();
+    await act(async () => {
+      const first = result.current.refreshAll({ settings: true });
+      reads[0].reject(new HubApiError(503, "Unavailable", "restarting"));
+      await first;
+      const second = result.current.refreshAll({ selected: "none", snapshot: true });
+      reads[1].resolve(snapshot(2));
+      await second;
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    expect(reads).toHaveLength(2);
+    expect(refreshSelected).toHaveBeenCalledWith(true);
+    expect(loadSettings).toHaveBeenCalledTimes(1);
   });
 
   it("retries a failed Snapshot refresh at its original full scope", async () => {

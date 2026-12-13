@@ -109,9 +109,9 @@ myrlet --json approve worker:<worker-id>
 
 批准只影响之后的决定，绝不追溯作用于已提交的 claim。轮换保留批准决定；吊销 Worker 并重新配对同一 ID 会重新开始批准流程。相同的操作也位于 Web UI 的 Workers 页面；**Settings → Security & Trust** 编辑策略。权限层级、轮换、吊销和 capability 见 [Hub 与 Worker 管理](hub-worker-management.md)。
 
-### Worker 配置重载
+### 应用 Worker 配置
 
-Worker 会监视 `worker.yaml`。无效编辑会在本地被拒绝，最后一个有效的运行时配置保持生效。有效的调度变更会让 Worker 重新连接，新的 `worker.hello` 清单立即生效；飞行中的工作不受影响。完整重载规则由[调度变更重载](../../architecture/worker-protocol.md#scheduling-change-reload)定义。
+修改 `worker.yaml` 后，先运行 `myrlet check config`，等正在执行的任务结束后重启 Worker。Hub 使用新连接在 `worker.hello` 中报告的清单。
 
 ### Worker TLS
 
@@ -215,10 +215,10 @@ docker run -d --name myrlet-worker --restart unless-stopped \
   -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge
 ```
 
-批准 `pair` 打印的 ID，并确认 `myrlet --json list workers` 显示它在线。对于真实 Harness，请按 [Harness 设置](harness-setup.md)所述，使可执行文件及其凭据在容器内可用，并准备其任务所需的任何仓库检出。如需为该可选的位置设置提供 Harness 的原生 Session 根目录，请挂载该目录（当 Harness 独立写入时使用只读挂载），并设置 Executor 的 `sessionDir`；目前尚无 Task 解析它。参见[指向原生 Session 存储](harness-setup.md#指向原生-session-存储可选)。
+批准 `pair` 打印的 ID，并确认 `myrlet --json list workers` 显示它在线。对于真实 Harness，请按 [Harness 设置](harness-setup.md)所述，使可执行文件及其凭据在容器内可用，并准备其任务所需的任何仓库检出。
 
 ### 就绪与健康
 
-`GET /health`（以及 `/v1/health`）是容器健康检查使用的未认证存活探针。调度就绪是另一项事实：Worker 在 `GET /v1/workers` 中以 `online: true` 和 `approval: "approved"` 出现。待批准的 Worker 是健康的，但不领取任何工作。监控参见[运维](operations.md)。
+`GET /v1/health`是容器健康检查使用的未认证存活探针。调度就绪是另一项事实：Worker 在 `GET /v1/workers` 中以 `online: true` 和 `approval: "approved"` 出现。待批准的 Worker 是健康的，但不领取任何工作。监控参见[运维](operations.md)。
 
 镜像由 [`.github/workflows/docker.yml`](../../../.github/workflows/docker.yml) 在 `main`（标签 `edge` 和 `sha-*`）和 `v*` 标签（`latest` 和 semver）上发布；拉取请求会构建但不推送，以验证 Dockerfile。让 Hub 与 Worker 保持在同一标签或摘要上。

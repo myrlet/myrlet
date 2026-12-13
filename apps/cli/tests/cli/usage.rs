@@ -1,4 +1,7 @@
 //! Global flags, flat-command grammar, help coverage, and usage errors.
+//!
+//! clap renders help and syntax errors; assertions match only the stable parts (quoted
+//! names, exit codes, JSON shape), never clap's exact wording or layout.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,7 +22,6 @@ const COMMANDS: &[&str] = &[
     "trigger",
     "cancel",
     "retry",
-    "finish",
     "take",
     "tree",
     "activity",
@@ -53,7 +55,7 @@ async fn json_flag_anywhere_and_usage_errors() {
     let (before, _) = ok(&["--json", "list", "tasks"], &url).await;
     let before: Value = serde_json::from_str(&before).unwrap();
     assert_eq!(before["totalTasks"], 1);
-    assert_eq!(before["eventCursor"], 41);
+    assert!(before.get("eventCursor").is_none());
     let (after, _) = ok(&["list", "tasks", "--json"], &url).await;
     let after: Value = serde_json::from_str(&after).unwrap();
     assert_eq!(after["tasks"][0]["id"], "R1DX502S605EFK24");
@@ -115,16 +117,13 @@ async fn unknown_commands_and_flags_suggest_the_closest_name() {
 
     let (code, _, err) = ok_err(&["lst", "tasks"], &url).await;
     assert_eq!(code, ExitCode::from(2u8));
-    assert!(err.contains("unknown command \"lst\""), "{err}");
-    assert!(err.contains("did you mean \"list\""), "{err}");
+    assert!(err.contains("'lst'"), "{err}");
+    assert!(err.contains("'list'"), "{err}");
 
     let (code, _, err) = ok_err(&["list", "tasks", "--stat", "queued"], &url).await;
     assert_eq!(code, ExitCode::from(2u8));
-    assert!(
-        err.contains("unknown flag \"--stat\" for list tasks"),
-        "{err}"
-    );
-    assert!(err.contains("did you mean \"--status\""), "{err}");
+    assert!(err.contains("'--stat'"), "{err}");
+    assert!(err.contains("'--status'"), "{err}");
 
     // `--local` on a command that is not Hub-local Root is a usage error.
     for args in [
@@ -166,13 +165,30 @@ async fn locator_and_command_target_errors_are_usage_errors() {
                 "--password",
                 "leaked-on-argv",
             ],
-            "unknown flag",
+            "'--password'",
         ),
         (vec!["revoke", "--all"], "requires --local"),
+        (
+            vec!["create", "space:ops", "--name", "Ops", "--title", "T"],
+            "--title does not apply",
+        ),
+        (
+            vec!["update", "space:ops", "--name", "Ops", "--file", "x.md"],
+            "--file does not apply",
+        ),
+        (
+            vec!["update", "R1DX502S605EFK24", "--auto-approve", "true"],
+            "--auto-approve does not apply",
+        ),
+        (
+            vec!["update", "worker:0000000000000000", "--title", "T"],
+            "--title does not apply",
+        ),
     ] {
         let (code, _, err) = ok_err(&args, &url).await;
         assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
         assert!(err.contains(needle), "{args:?}: {err}");
+        assert!(!err.contains("leaked-on-argv"), "{args:?}: {err}");
     }
     assert!(hub.all().is_empty(), "usage errors never reach the Hub");
 }
@@ -206,7 +222,10 @@ async fn repeated_single_value_flags_are_usage_errors() {
     ] {
         let (code, _, err) = run(&args, Some("http://127.0.0.1:1"), Some("admin-token")).await;
         assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
-        assert!(err.contains("may only be given once"), "{args:?}: {err}");
+        assert!(
+            err.contains("cannot be used multiple times"),
+            "{args:?}: {err}"
+        );
     }
 }
 
@@ -219,7 +238,7 @@ async fn global_flags_parse_only_in_flag_position() {
 
     let (out, _) = ok(&["cancel", "R1DX502S605EFK24", "--reason", "--help"], &url).await;
     assert!(out.starts_with("Task: R1DX502S605EFK24"), "{out}");
-    assert!(!out.contains("USAGE"), "{out}");
+    assert!(!out.contains("Usage:"), "{out}");
     assert_eq!(hub.all().pop().unwrap().body["reason"], "--help");
 
     let (out, _) = ok(&["cancel", "R1DX502S605EFK24", "--reason", "--json"], &url).await;
@@ -228,10 +247,10 @@ async fn global_flags_parse_only_in_flag_position() {
     assert_eq!(hub.all().pop().unwrap().body["reason"], "--json");
 
     // Help in any flag position prints a reference, even without a target. A bare
-    // `--help` prints the grouped summary; a known command prints its own usage.
+    // `--help` prints the command list; a known command prints its own usage.
     for args in [vec!["--help"], vec!["-h"]] {
         let (out, _) = ok(&args, &url).await;
-        assert!(out.contains("USAGE"), "{args:?}: {out}");
+        assert!(out.contains("Usage:"), "{args:?}: {out}");
     }
     for (args, needle) in [
         (vec!["show", "--help"], "myrlet show"),
@@ -253,11 +272,16 @@ async fn json_usage_errors_are_single_json_objects() {
     assert!(error["error"]["message"]
         .as_str()
         .unwrap()
-        .contains("unknown command"));
+        .contains("'bogus'"));
 
-    // `--json` counts only where a flag name is expected, so a trailing one after an
-    // unknown command is never reached.
-    let (code, _, err) = run(&["bogus", "--json"], None, None).await;
+    // A domain rule failure after a successful parse keeps the JSON format too.
+    let (code, _, err) = run(&["create", "webtoken", "--json"], None, None).await;
+    assert_eq!(code, ExitCode::from(2u8), "{err}");
+    let error: Value = serde_json::from_str(err.trim()).expect("stderr is valid JSON");
+    assert_eq!(error["error"]["code"], "UsageError");
+
+    // Without `--json` a usage error is one human line block, never a JSON object.
+    let (code, _, err) = run(&["bogus"], None, None).await;
     assert_eq!(code, ExitCode::from(2u8), "{err}");
     assert!(err.starts_with("error: "), "{err}");
     assert!(serde_json::from_str::<Value>(err.trim()).is_err(), "{err}");
@@ -294,13 +318,9 @@ async fn help_lists_every_command_exactly_once() {
         documented, expected,
         "cli.md and --help disagree on the command set"
     );
-    assert!(
-        help.contains("Run 'myrlet <command> --help' for its flags."),
-        "the grouped summary must point at per-command help: {help}"
-    );
 }
 
-/// Every flag documented for a command appears in that command's own `--help`.
+/// Every flag documented for a command form appears in that form's own `--help`.
 #[tokio::test]
 async fn per_command_help_lists_every_documented_flag() {
     let reference = std::fs::read_to_string(
@@ -309,31 +329,34 @@ async fn per_command_help_lists_every_documented_flag() {
     )
     .unwrap();
     let documented = documented_flags(&reference);
+    let commands: BTreeSet<&str> = documented.keys().map(|path| path[0].as_str()).collect();
     assert_eq!(
-        documented.len(),
-        COMMANDS.len(),
-        "cli.md documents a different command set: {documented:?}"
+        commands,
+        COMMANDS.iter().copied().collect::<BTreeSet<_>>(),
+        "cli.md documents a different command set"
     );
 
-    for (command, flags) in &documented {
-        let (code, out, err) = run(&[command, "--help"], None, None).await;
-        assert_eq!(code, ExitCode::SUCCESS, "`{command} --help`: {err}");
+    for (path, flags) in &documented {
+        let mut args: Vec<&str> = path.iter().map(String::as_str).collect();
+        args.push("--help");
+        let (code, out, err) = run(&args, None, None).await;
+        assert_eq!(code, ExitCode::SUCCESS, "`{args:?}`: {err}");
         assert!(
-            out.contains(&format!("myrlet {command}")),
-            "`{command} --help` omits its usage line: {out}"
+            out.contains(&format!("myrlet {}", path[0])),
+            "`{args:?}` omits its usage line: {out}"
         );
         assert!(
             out.contains("Credential:"),
-            "`{command} --help` omits its credential: {out}"
+            "`{args:?}` omits its credential: {out}"
         );
         for flag in flags {
-            assert!(out.contains(flag), "`{command} --help` omits {flag}: {out}");
+            assert!(out.contains(flag), "`{args:?}` omits {flag}: {out}");
         }
     }
 }
 
-/// `-h` after a known command prints that command's usage, and an unknown command with
-/// `--help` still prints the grouped summary.
+/// `-h` after a known command prints that command's usage; an unknown command with
+/// `--help` is still a usage error.
 #[tokio::test]
 async fn short_help_and_unknown_command_help() {
     let (code, out, err) = run(&["submit", "-h"], None, None).await;
@@ -341,17 +364,14 @@ async fn short_help_and_unknown_command_help() {
     assert!(out.contains("--timeout-seconds"), "{out}");
 
     let (code, out, err) = run(&["bogus", "--help"], None, None).await;
-    assert_eq!(code, ExitCode::SUCCESS, "{err}");
-    assert!(out.contains("RESOURCE MANAGEMENT"), "{out}");
-    assert!(
-        out.contains("Run 'myrlet <command> --help' for its flags."),
-        "{out}"
-    );
+    assert_eq!(code, ExitCode::from(2u8), "{err}");
+    assert!(out.is_empty(), "{out}");
 }
 
-/// Every flag documented in a `| \`myrlet …\`` table row, grouped by first command word.
-fn documented_flags(reference: &str) -> BTreeMap<String, BTreeSet<String>> {
-    let mut commands: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+/// Every flag documented in a `| \`myrlet …\`` table row, grouped by the leading literal
+/// words of the form (`list tasks`, `import worker`, `show`, …).
+fn documented_flags(reference: &str) -> BTreeMap<Vec<String>, BTreeSet<String>> {
+    let mut commands: BTreeMap<Vec<String>, BTreeSet<String>> = BTreeMap::new();
     for row in reference
         .lines()
         .filter(|line| line.starts_with("| `myrlet "))
@@ -361,17 +381,18 @@ fn documented_flags(reference: &str) -> BTreeMap<String, BTreeSet<String>> {
             continue;
         };
         let cell = cell.replace('`', "");
-        let Some(command) = cell
-            .trim()
-            .strip_prefix("myrlet ")
-            .and_then(|rest| rest.split_whitespace().next())
-        else {
+        let Some(rest) = cell.trim().strip_prefix("myrlet ") else {
             continue;
         };
-        commands
-            .entry(command.to_string())
-            .or_default()
-            .extend(flags_in(&cell));
+        let path: Vec<String> = rest
+            .split_whitespace()
+            .take_while(|word| word.bytes().all(|byte| byte.is_ascii_lowercase()))
+            .map(str::to_string)
+            .collect();
+        if path.is_empty() {
+            continue;
+        }
+        commands.entry(path).or_default().extend(flags_in(&cell));
     }
     commands
 }

@@ -182,7 +182,10 @@ async fn a_declared_dependency_is_visible_in_both_directions() {
     let TaskReadResponse::Full { task, .. } = after_finish else {
         panic!("a finished claim still reads in full");
     };
-    assert_eq!(task.status, protocol::TaskStatus::Finished);
+    assert_eq!(
+        task.state,
+        protocol::TaskState::Execution(protocol::TaskStatus::Finished)
+    );
 }
 
 #[tokio::test]
@@ -368,10 +371,7 @@ async fn an_owner_submitted_task_is_owned_by_it_and_authorizes_its_worker() {
         .create_task(
             "owned".into(),
             definition("Owned"),
-            Some(store::access::CoordinationCredential::new(
-                worker_id.clone(),
-                &credential,
-            )),
+            store::access::Coordinator::worker(worker_id.clone(), &credential),
             T0,
         )
         .await

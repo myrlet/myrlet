@@ -224,7 +224,7 @@ fn an_unpaired_tool_start_is_emitted_running() {
     assert_eq!(events[0].status, Some(p::ActivityStatus::Running));
     assert!(matches!(
         &events[0].data,
-        p::ActivityData::Command(data) if data.command == "true"
+        p::ActivityData::ToolCall(data) if data.input.as_ref().unwrap()["command"] == "true"
     ));
 }
 
@@ -278,44 +278,6 @@ fn repeated_unknown_native_types_share_one_item_and_grow_their_count() {
         p::ActivityData::Unknown(data) if data.count == 2
     ));
     assert_eq!(unknown[0].source_type.as_deref(), Some("mystery"));
-}
-
-#[test]
-fn a_write_counts_a_final_unterminated_line_and_an_empty_file_as_zero() {
-    let stream = [
-        json!({"type":"assistant","message":{"content":[
-            {"type":"tool_use","id":"w1","name":"Write","input":{"file_path":"a","content":"one\ntwo"}}
-        ]},"parent_tool_use_id":null}),
-        json!({"type":"user","message":{"content":[
-            {"type":"tool_result","tool_use_id":"w1","content":"ok","is_error":false}
-        ]},"parent_tool_use_id":null}),
-        json!({"type":"assistant","message":{"content":[
-            {"type":"tool_use","id":"w2","name":"Write","input":{"file_path":"b","content":""}}
-        ]},"parent_tool_use_id":null}),
-        json!({"type":"user","message":{"content":[
-            {"type":"tool_result","tool_use_id":"w2","content":"ok","is_error":false}
-        ]},"parent_tool_use_id":null}),
-    ]
-    .iter()
-    .map(ToString::to_string)
-    .collect::<Vec<_>>()
-    .join("\n");
-    let (projected, _) = parse(execution::HarnessKind::Claude, &stream);
-    let events = events(projected);
-    let completed: Vec<_> = events
-        .iter()
-        .filter_map(|event| match &event.data {
-            p::ActivityData::FileChange(data) if data.status == p::ActivityStatus::Completed => {
-                Some(data)
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(completed.len(), 2);
-    assert_eq!(completed[0].files[0].added_lines, Some(2));
-    assert_eq!(completed[0].files[0].deleted_lines, Some(0));
-    assert_eq!(completed[1].files[0].added_lines, Some(0));
-    assert_eq!(completed[1].files[0].deleted_lines, Some(0));
 }
 
 #[test]

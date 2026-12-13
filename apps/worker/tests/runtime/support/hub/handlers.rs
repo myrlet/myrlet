@@ -329,7 +329,7 @@ pub(super) fn stub_task(
         id: task_id.clone(),
         root_task_id: task_id.clone(),
         depth: 1,
-        status: TaskStatus::Dispatched,
+        state: protocol::TaskState::Execution(TaskStatus::Dispatched),
         owner_worker_id: None,
         created_at_ms: 1,
         updated_at_ms: 1,

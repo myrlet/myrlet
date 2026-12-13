@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use execution::{stage_artifact, LocalTaskRecord, PendingArtifact, PendingLink, StagedArtifact};
+use execution::{stage_artifact, LocalTaskRecord, PendingArtifact, PendingLink};
 use protocol::{
     generate_artifact_id, generate_link_id, DeliverableOutcome, LinkRegistrationRequest,
     LocalCommand, LocalReply, TaskId, MAX_ARTIFACTS_PER_TASK, MAX_ARTIFACT_TOTAL_BYTES,
@@ -41,6 +41,8 @@ impl RuntimeCore {
         task_id: &TaskId,
         raw_path: &str,
     ) -> LocalReply {
+        let entry = self.registry.entry(task_id);
+        let guard = entry.reconcile.clone().lock_owned().await;
         let Some(record) = self.store.get(task_id) else {
             return LocalReply::rejected(command, "no locally recorded Task has this ID");
         };
@@ -51,11 +53,7 @@ impl RuntimeCore {
                 "the Artifact path must be absolute; the CLI resolves it against the Harness working directory",
             );
         }
-        let live = record
-            .deliverable_artifacts
-            .iter()
-            .filter(|artifact| !artifact.remove_pending)
-            .count();
+        let live = record.deliverable_artifacts.len();
         if live >= MAX_ARTIFACTS_PER_TASK {
             return LocalReply::rejected(command, "this Task already has the maximum Artifacts");
         }
@@ -63,55 +61,49 @@ impl RuntimeCore {
         let source = path.to_path_buf();
         let task_dir = record.task_dir.clone();
         let id = artifact_id.clone();
-        let staged = match tokio::task::spawn_blocking(move || {
-            stage_artifact(&source, &task_dir, &id)
-        })
-        .await
-        {
-            Ok(Ok(staged)) => staged,
-            Ok(Err(error)) => return LocalReply::rejected(command, error.to_string()),
-            Err(error) => {
-                return LocalReply::rejected(command, format!("Artifact staging failed: {error}"))
+        let store = self.store.clone();
+        // A socket deadline cannot cancel a blocking copy. Keep admission and its
+        // permit together until either task.json owns the file or it is removed.
+        let saved = tokio::task::spawn_blocking(move || {
+            let staged = stage_artifact(&source, &task_dir, &id).map_err(|e| e.to_string())?;
+            let existing: u64 = record
+                .deliverable_artifacts
+                .iter()
+                .map(|a| a.size_bytes)
+                .sum();
+            if existing.saturating_add(staged.size_bytes) > MAX_ARTIFACT_TOTAL_BYTES {
+                let _ = std::fs::remove_file(&staged.staged_path);
+                return Err(
+                    "this Task's Artifacts would exceed the aggregate size bound".to_string(),
+                );
             }
+            let pending = PendingArtifact {
+                artifact_id: id,
+                name: staged.name,
+                media_type: staged.media_type,
+                size_bytes: staged.size_bytes,
+                sha256: staged.sha256.clone(),
+                staged_path: staged.staged_path.clone(),
+                confirmed: false,
+                remove_pending: false,
+            };
+            if !matches!(
+                store.update(&record.task_id, move |r| r
+                    .deliverable_artifacts
+                    .push(pending)),
+                Ok(Some(_))
+            ) {
+                let _ = std::fs::remove_file(staged.staged_path);
+                return Err("the Artifact intent could not be saved".into());
+            }
+            Ok((guard, staged.sha256))
+        })
+        .await;
+        let (_guard, digest) = match saved {
+            Ok(Ok(result)) => result,
+            Ok(Err(reason)) => return LocalReply::rejected(command, reason),
+            Err(error) => return LocalReply::rejected(command, error.to_string()),
         };
-        if self.aggregate_too_large(&record, &staged) {
-            let _ = tokio::fs::remove_file(&staged.staged_path).await;
-            return LocalReply::rejected(
-                command,
-                "this Task's Artifacts would exceed the aggregate size bound",
-            );
-        }
-
-        let entry = self.registry.entry(task_id);
-        let _guard = entry.reconcile.lock().await;
-        if self.store.get(task_id).is_none() {
-            let _ = tokio::fs::remove_file(&staged.staged_path).await;
-            return LocalReply::rejected(command, "the local Task record disappeared");
-        }
-        let pending = PendingArtifact {
-            artifact_id: artifact_id.clone(),
-            name: staged.name.clone(),
-            media_type: staged.media_type.clone(),
-            size_bytes: staged.size_bytes,
-            sha256: staged.sha256.clone(),
-            staged_path: staged.staged_path.clone(),
-            confirmed: false,
-            remove_pending: false,
-        };
-        let pending_for_write = pending.clone();
-        let saved =
-            blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
-                record.deliverable_artifacts.push(pending_for_write);
-            })
-            .await;
-        if let Err(error) = saved {
-            let _ = tokio::fs::remove_file(&staged.staged_path).await;
-            return LocalReply::rejected(
-                command,
-                format!("the Artifact intent could not be saved: {error}"),
-            );
-        }
-
         let outcome = self.sync_artifact_locked(task_id, &artifact_id).await;
         let mut reply = LocalReply::accepted(
             command,
@@ -129,7 +121,7 @@ impl RuntimeCore {
         reply.hub_confirmed = Some(outcome == DeliverableOutcome::Confirmed);
         reply.deliverable_outcome = Some(outcome);
         reply.artifact_id = Some(artifact_id);
-        reply.local_sha256 = Some(staged.sha256);
+        reply.local_sha256 = Some(digest);
         reply
     }
 
@@ -203,23 +195,16 @@ impl RuntimeCore {
         if let Err(error) = request.validate() {
             return LocalReply::rejected(command, error.to_string());
         }
+        let entry = self.registry.entry(task_id);
+        let guard = entry.reconcile.clone().lock_owned().await;
         let Some(record) = self.store.get(task_id) else {
             return LocalReply::rejected(command, "no locally recorded Task has this ID");
         };
-        let live = record
-            .deliverable_links
-            .iter()
-            .filter(|link| !link.remove_pending)
-            .count();
+        let live = record.deliverable_links.len();
         if live >= MAX_LINKS_PER_TASK {
             return LocalReply::rejected(command, "this Task already has the maximum Links");
         }
         let link_id = self.next_link_id(&record);
-        let entry = self.registry.entry(task_id);
-        let _guard = entry.reconcile.lock().await;
-        if self.store.get(task_id).is_none() {
-            return LocalReply::rejected(command, "the local Task record disappeared");
-        }
         let pending = PendingLink {
             link_id: link_id.clone(),
             title: request.title,
@@ -227,18 +212,21 @@ impl RuntimeCore {
             registered: false,
             remove_pending: false,
         };
-        let pending_for_write = pending.clone();
-        if let Err(error) =
-            blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
-                record.deliverable_links.push(pending_for_write);
-            })
-            .await
-        {
-            return LocalReply::rejected(
-                command,
-                format!("the Link intent could not be saved: {error}"),
-            );
-        }
+        let id = task_id.clone();
+        let saved = blocking::run_store(self.store.clone(), move |store| {
+            store.update(&id, move |r| r.deliverable_links.push(pending))?;
+            Ok(guard)
+        })
+        .await;
+        let _guard = match saved {
+            Ok(guard) => guard,
+            Err(error) => {
+                return LocalReply::rejected(
+                    command,
+                    format!("the Link intent could not be saved: {error}"),
+                )
+            }
+        };
         let outcome = self.sync_link_locked(task_id, &link_id).await;
         let mut reply = LocalReply::accepted(
             command,
@@ -338,15 +326,5 @@ impl RuntimeCore {
                 return id;
             }
         }
-    }
-
-    fn aggregate_too_large(&self, record: &LocalTaskRecord, staged: &StagedArtifact) -> bool {
-        let existing: u64 = record
-            .deliverable_artifacts
-            .iter()
-            .filter(|artifact| !artifact.remove_pending)
-            .map(|artifact| artifact.size_bytes)
-            .sum();
-        existing.saturating_add(staged.size_bytes) > MAX_ARTIFACT_TOTAL_BYTES
     }
 }

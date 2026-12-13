@@ -46,7 +46,7 @@ export function TaskContext({
       <header>
         <h2>{m.title}</h2>
         <div className="bench-facts" title={m.relativeTime}>
-          <span className="task-dot" data-status={m.status} />
+          <span className="task-dot" data-status={m.statusTone} data-kind={m.kind} />
           {m.statusLabel}
           {m.worker.kind === "assigned" && <span className="truncate">· {worker}</span>}
           {duration && <span>· {duration}</span>}
@@ -54,12 +54,14 @@ export function TaskContext({
         </div>
       </header>
       <div className="context-rows">
-        <div className="context-row">
-          <span>Worker</span>
-          <span className="truncate" title={m.worker.title}>
-            {worker}
-          </span>
-        </div>
+        {m.worker.kind !== "none" && (
+          <div className="context-row">
+            <span>Worker</span>
+            <span className="truncate" title={m.worker.title}>
+              {worker}
+            </span>
+          </div>
+        )}
         {executor && m.executorKind && (
           <div className="context-row">
             <span>Harness</span>
@@ -69,7 +71,7 @@ export function TaskContext({
             </span>
           </div>
         )}
-        {!!task.progress?.length && (
+        {task.kind === "execution" && !!task.progress?.length && (
           <PlanSection steps={task.progress} status={task.status} live={connected && m.worker.online !== false} />
         )}
         <div className="context-row">
@@ -136,7 +138,7 @@ export function TaskContext({
       <Relations
         task={task}
         tree={hub.selectedTree}
-        snapshotTasks={hub.tasks}
+        snapshotTasks={hub.selectedTree?.childSummaries ? [...hub.tasks, ...hub.selectedTree.childSummaries] : hub.tasks}
         snapshotTruncated={hub.snapshot?.tasksTruncated}
         onSelectTask={onSelect}
       />

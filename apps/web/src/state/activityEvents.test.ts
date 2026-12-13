@@ -10,7 +10,7 @@ import type { HubEventEnvelope } from "../api/types";
 import { activityTaskId } from "./activityEvents";
 
 function envelope(kind: HubEventEnvelope["kind"], payload: unknown): HubEventEnvelope {
-  return { seq: 1, kind, createdAtMs: 1, payload };
+  return { kind, createdAtMs: 1, payload };
 }
 
 describe("activityTaskId", () => {

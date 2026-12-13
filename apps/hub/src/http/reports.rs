@@ -15,10 +15,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use protocol::{
-    ArtifactChunkRequest, ArtifactFinalizeRequest, ArtifactRegistrationRequest, HubEventEnvelope,
-    LinkRegistrationRequest, WorkerId,
-};
+use protocol::{HubEventEnvelope, LinkRegistrationRequest, WorkerId};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use store::HubStore;
@@ -29,18 +26,21 @@ use crate::error::ApiError;
 use crate::http::ids;
 use crate::http::{connection_id, fenced_write, read_bounded_json, run_bounded};
 use crate::state::{now_ms, HubState};
-use crate::wakeup::spawn_wakeup;
+use crate::wakeup::request_wakeup;
 
 /// The authenticated Worker and the connection token it presented for a write.
-struct Authorized {
-    worker_id: WorkerId,
-    presented: String,
+pub(super) struct Authorized {
+    pub(super) worker_id: WorkerId,
+    pub(super) presented: String,
 }
 
 /// Verify the Worker credential and reject a token that is already superseded. The request
 /// body is read only after this cheap, unfenced check; the authoritative re-check happens
 /// inside the fence at the mutation boundary.
-async fn authorized_write(state: &HubState, headers: &HeaderMap) -> Result<Authorized, ApiError> {
+pub(super) async fn authorized_write(
+    state: &HubState,
+    headers: &HeaderMap,
+) -> Result<Authorized, ApiError> {
     let worker = auth::require_worker(state, headers).await?;
     let presented = connection_id(headers)?;
     if !state.is_current_connection(&worker.worker_id, &presented) {
@@ -128,7 +128,7 @@ pub async fn report_finish(
         },
     )
     .await?;
-    spawn_wakeup(&wake);
+    request_wakeup(&wake);
     Ok(response)
 }
 
@@ -176,50 +176,6 @@ pub async fn report_activity(
     .await
 }
 
-/// `POST /v1/worker/tasks/{taskId}/archive/chunks`: append one compressed stdout chunk.
-pub async fn report_archive_chunk(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    Path(task_id): Path<String>,
-    body: Body,
-) -> Result<Response, ApiError> {
-    worker_write(
-        state,
-        headers,
-        body,
-        move |store, worker_id, request, now_ms| async move {
-            let task_id = ids::task_id(task_id)?;
-            Ok(store
-                .record_archive_chunk(worker_id, task_id, request, now_ms)
-                .await
-                .map(|receipt| (receipt, Vec::new()))?)
-        },
-    )
-    .await
-}
-
-/// `POST /v1/worker/tasks/{taskId}/archive/finalize`: verify and confirm the one archive.
-pub async fn report_archive_finalize(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    Path(task_id): Path<String>,
-    body: Body,
-) -> Result<Response, ApiError> {
-    worker_write(
-        state,
-        headers,
-        body,
-        move |store, worker_id, request, now_ms| async move {
-            let task_id = ids::task_id(task_id)?;
-            Ok(store
-                .finalize_archive(worker_id, task_id, request, now_ms)
-                .await
-                .map(|(receipt, event)| (receipt, event.into_iter().collect()))?)
-        },
-    )
-    .await
-}
-
 /// `GET /v1/worker/tasks/{taskId}/result`: current Hub copy for a comparison.
 ///
 /// This is a read, so it needs no connection token, only the Task's own Worker credential.
@@ -234,76 +190,6 @@ pub async fn read_result(
     Ok(Json(view).into_response())
 }
 
-/// `PUT /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}`.
-pub async fn register_artifact(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    Path((task_id, artifact_id)): Path<(String, String)>,
-    body: Body,
-) -> Result<Response, ApiError> {
-    let root = state.config.home.hub_artifacts_dir();
-    worker_write(
-        state,
-        headers,
-        body,
-        move |store, worker_id, request: ArtifactRegistrationRequest, now_ms| async move {
-            let task_id = ids::task_id(task_id)?;
-            let artifact_id = ids::artifact_id(artifact_id.clone())?;
-            Ok(store
-                .register_artifact(root, worker_id, task_id, artifact_id, request, now_ms)
-                .await?)
-        },
-    )
-    .await
-}
-
-/// `POST /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}/chunks`.
-pub async fn report_artifact_chunk(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    Path((task_id, artifact_id)): Path<(String, String)>,
-    body: Body,
-) -> Result<Response, ApiError> {
-    let root = state.config.home.hub_artifacts_dir();
-    worker_write(
-        state,
-        headers,
-        body,
-        move |store, worker_id, request: ArtifactChunkRequest, now_ms| async move {
-            let task_id = ids::task_id(task_id)?;
-            let artifact_id = ids::artifact_id(artifact_id.clone())?;
-            Ok(store
-                .record_artifact_chunk(root, worker_id, task_id, artifact_id, request, now_ms)
-                .await
-                .map(|receipt| (receipt, Vec::new()))?)
-        },
-    )
-    .await
-}
-
-/// `POST /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}/finalize`.
-pub async fn finalize_artifact(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    Path((task_id, artifact_id)): Path<(String, String)>,
-    body: Body,
-) -> Result<Response, ApiError> {
-    let root = state.config.home.hub_artifacts_dir();
-    worker_write(
-        state,
-        headers,
-        body,
-        move |store, worker_id, _request: ArtifactFinalizeRequest, now_ms| async move {
-            let task_id = ids::task_id(task_id)?;
-            let artifact_id = ids::artifact_id(artifact_id.clone())?;
-            Ok(store
-                .finalize_artifact(root, worker_id, task_id, artifact_id, now_ms)
-                .await?)
-        },
-    )
-    .await
-}
-
 /// `DELETE /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}`.
 pub async fn delete_artifact(
     State(state): State<HubState>,
@@ -311,9 +197,19 @@ pub async fn delete_artifact(
     Path((task_id, artifact_id)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     let root = state.config.home.hub_artifacts_dir();
+    let uploads = state.uploads.clone();
     delete_worker_resource(state, headers, move |store, worker_id, now_ms| async move {
         let task_id = ids::task_id(task_id)?;
-        let artifact_id = ids::artifact_id(artifact_id.clone())?;
+        let artifact_id = ids::artifact_id(artifact_id)?;
+        if uploads
+            .lock()
+            .expect("active uploads")
+            .contains(&(task_id.clone(), artifact_id.clone()))
+        {
+            // A foreign Worker must not be able to probe another Task's uploads.
+            store.require_upload(worker_id, task_id).await?;
+            return Err(ApiError::service_unavailable());
+        }
         Ok(store
             .delete_artifact(root, worker_id, task_id, artifact_id, now_ms)
             .await?)

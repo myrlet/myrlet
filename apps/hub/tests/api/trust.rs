@@ -200,7 +200,7 @@ async fn a_pending_worker_cannot_claim_and_approval_is_idempotent() {
     let task_id = queued_task(&hub, "pending", "Trust").await;
     let refused = hub
         .post_worker(
-            "/v1/workers/claim",
+            "/v1/worker/claim",
             &credential,
             &connection,
             &claim_body(&task_id),
@@ -227,7 +227,7 @@ async fn a_pending_worker_cannot_claim_and_approval_is_idempotent() {
     let _ = read_frame(&mut socket).await;
     let claimed = hub
         .post_worker(
-            "/v1/workers/claim",
+            "/v1/worker/claim",
             &credential,
             &connection,
             &claim_body(&task_id),
@@ -354,7 +354,7 @@ async fn a_worker_attribute_change_is_observable_by_another_connected_client() {
     let (worker_id, _credential) = hub.pair().await;
 
     // Subscribe before the change so no committed event can fall between the two.
-    let mut stream = common::open_events(&hub, ADMIN, None).await;
+    let mut stream = common::open_events(&hub, ADMIN).await;
 
     let patched = hub
         .patch_admin(

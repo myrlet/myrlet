@@ -1,7 +1,7 @@
 import type { WorkerRecord } from "../api/types";
 import type { TaskTreeSource } from "./taskIndex";
 import { shortId } from "./shortId";
-import { isWorkerOnline, workerLabel } from "./workerPresence";
+import { isWorkerOnline, isWorkerSchedulable, workerLabel } from "./workerPresence";
 
 /**
  * A Worker can satisfy a hard capability requirement only while it is online,
@@ -9,7 +9,7 @@ import { isWorkerOnline, workerLabel } from "./workerPresence";
  * name. A missing inventory satisfies nothing (zero facts are not a match).
  */
 export function workerMeetsCapabilities(worker: WorkerRecord, required: readonly string[]): boolean {
-  if (!isWorkerOnline(worker)) return false;
+  if (!isWorkerSchedulable(worker)) return false;
   const reported = worker.inventory?.capabilities ?? [];
   const unknown = worker.unknownCapabilities ?? [];
   return required.every((capability) => reported.includes(capability) && !unknown.includes(capability));
@@ -41,7 +41,8 @@ export function matchCapabilities(workers: readonly WorkerRecord[], required: re
   return { eligible, missing };
 }
 
-export type TaskWorkerKind = "assigned" | "preferred" | "unclaimed";
+/** `none` is a coordination Task, which is never claimed and has no routing. */
+export type TaskWorkerKind = "assigned" | "preferred" | "unclaimed" | "none";
 
 export interface TaskWorkerPresentation {
   readonly kind: TaskWorkerKind;
@@ -61,6 +62,17 @@ export function workerPresentation(
 ): TaskWorkerPresentation {
   const claimedWorkerId = task.claimedWorkerId;
   const slotId = task.slotId;
+
+  if (task.kind === "coordination") {
+    return {
+      kind: "none",
+      workerId: null,
+      label: "",
+      online: null,
+      slotId: null,
+      title: "Coordination group; it is never claimed by a Worker",
+    };
+  }
 
   if (claimedWorkerId !== null) {
     const record = workerById.get(claimedWorkerId);

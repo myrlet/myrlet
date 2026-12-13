@@ -5,7 +5,7 @@ use rusqlite::{params, Connection, Transaction};
 use protocol::{HubEventEnvelope, SecurityTrustSettings, UpdateSecurityTrustRequest};
 
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 
 pub const EVENT_SECURITY_TRUST_UPDATED: &str = "settings.security_trust";
 
@@ -39,14 +39,13 @@ pub fn update_settings(
     let current = load_settings(&tx)?;
     let next = request.clone().merged_over(current);
     write_settings(&tx, next)?;
-    let event = insert_event(
-        &tx,
+    let event = invalidation(
         EVENT_SECURITY_TRUST_UPDATED,
-        &serde_json::json!({
+        serde_json::json!({
             "requireWorkerApproval": next.require_worker_approval,
         }),
         now_ms,
-    )?;
+    );
     tx.commit()?;
     Ok((next, event))
 }

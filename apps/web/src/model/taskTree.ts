@@ -7,10 +7,11 @@
  * no formatting, no transport — `format.ts` stays a fact-wording module.
  */
 
-import type { TaskRecord, TaskStatus } from "../api/types";
-import { ACTIVE_STATUSES, taskComparator, type TaskPerspective, type TaskSort } from "./taskFilters";
+import type { TaskRecord, TaskState, TaskStatus } from "../api/types";
+import { isTaskActive, statusSetIncludes, taskComparator, type TaskPerspective, type TaskSort } from "./taskFilters";
 import { indexTasks, taskParentId } from "./taskIndex";
 import type { TaskTreeSource } from "./taskIndex";
+import { taskStateOf } from "./taskState";
 
 export interface TaskFilter {
   /** A multi-select status set; empty or absent means no status narrowing. */
@@ -19,13 +20,15 @@ export interface TaskFilter {
   readonly perspective?: TaskPerspective;
 }
 
-export interface TreeRow {
+/** One outline row; it carries the record's served `kind` and `status` pair. */
+export type TreeRow = TreeRowFields & TaskState;
+
+interface TreeRowFields {
   /** The underlying wire record (Snapshot summary or full Task record). */
   readonly task: TaskTreeSource;
   readonly id: string;
   readonly parentTaskId: string | null;
   readonly title: string;
-  readonly status: TaskStatus;
   /** 0-based visual depth inside the rendered tree (Root = 0). */
   readonly depth: number;
   /** Whether the loaded data contains at least one child of this Task. */
@@ -67,10 +70,10 @@ function sourceMatches(
   statusSet: ReadonlySet<TaskStatus> | null,
   perspective: TaskPerspective,
 ): boolean {
-  if (perspective === "active" && !ACTIVE_STATUSES.includes(task.status)) {
+  if (perspective === "active" && !isTaskActive(task)) {
     return false;
   }
-  return statusSet === null || statusSet.has(task.status);
+  return statusSet === null || statusSetIncludes(statusSet, task);
 }
 
 /**
@@ -161,7 +164,7 @@ export function buildTaskTreeRows(
       id: task.id,
       parentTaskId: taskParentId(task),
       title: taskTitle(task),
-      status: task.status,
+      ...taskStateOf(task),
       depth,
       hasChildren: allChildren.length > 0,
       childCount: allChildren.length,

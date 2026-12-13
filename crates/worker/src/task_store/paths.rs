@@ -31,7 +31,7 @@ impl<'a> TaskPaths<'a> {
 
     /// One staged Artifact copy; the ID must already be validated as a safe path segment.
     pub(crate) fn artifact_path(self, artifact_id: &str) -> PathBuf {
-        self.artifacts_dir().join(artifact_id)
+        self.artifacts_dir().join(format!(".staging-{artifact_id}"))
     }
 
     pub(crate) fn progress_path(self) -> PathBuf {

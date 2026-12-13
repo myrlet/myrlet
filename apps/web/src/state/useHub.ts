@@ -9,8 +9,8 @@
  *   commands, and composes session cleanup for the hooks above.
  * - The Web login credential (token or passphrase) is never in JavaScript. The Hub
  *   issues a separate opaque browser session in the HttpOnly `myrlet_admin` cookie,
- *   which persists across reloads and browser restarts. Restoring a session is one
- *   credentialed Snapshot read; a rejected cookie simply shows the login gate.
+ *   which persists across reloads and browser restarts. Restoration subscribes before
+ *   the first Snapshot read; a rejected cookie simply shows the login gate.
  * - SSE frames are invalidation hints. On each hint we debounce a lightweight
  *   Snapshot refresh (plus a silent selected Task refresh) rather than trusting
  *   the frame payload as state.
@@ -89,7 +89,10 @@ export function useHub() {
 
   const [snapshot, setSnapshot] = useState<GlobalSnapshot | null>(null);
   const [lastSyncedAtMs, setLastSyncedAtMs] = useState<number | null>(null);
-  const [eventCursor, setEventCursor] = useState(0);
+  const [refreshRevision, setRefreshRevision] = useState(0);
+  const [accessRevision, setAccessRevision] = useState(0);
+  const [archiveRevision, setArchiveRevision] = useState(0);
+  const [workerRevision, setWorkerRevision] = useState(0);
   /** Bumped whenever Worker view data must be dropped with the session. */
   const [viewGeneration, setViewGeneration] = useState(0);
   /** Bumped when a `capability.changed` hint asks for a fresh list read. */
@@ -109,7 +112,6 @@ export function useHub() {
   const resetActivityHintsRef = useRef<() => void>(() => undefined);
   /** The outstanding logout request, so overlapping calls issue exactly one request. */
   const logoutInFlightRef = useRef<Promise<void> | null>(null);
-  const cursorRef = useRef(0);
   /** Accumulated invalidation scope for the debounced Snapshot refresh. */
   const refreshIntentRef = useRef<Required<RefreshOptions>>(NO_REFRESH);
   /** Whether a mounted view currently renders latest Worker metrics. */
@@ -131,12 +133,10 @@ export function useHub() {
   const clearViewData = useCallback(() => {
     cancelRefreshRetryRef.current();
     streamOpenRef.current = false;
-    cursorRef.current = 0;
     refreshIntentRef.current = NO_REFRESH;
     metricsVisibleRef.current = false;
     setSnapshot(null);
     setLastSyncedAtMs(null);
-    setEventCursor(0);
     clearSettingsRef.current();
     setCapabilityRevision(0);
     setSpaceRevision(0);
@@ -163,6 +163,7 @@ export function useHub() {
       }
       clearViewData();
       setSession(null);
+      setRestoring(false);
       setConnection("disconnected");
       setError("The Hub rejected the Web Admin session. Sign in again.");
       return true;
@@ -197,12 +198,8 @@ export function useHub() {
   }, [clearViewData, resetDetail]);
 
   const applySnapshot = useCallback((next: GlobalSnapshot) => {
-    // A Snapshot read can race the SSE stream; the cursor never rewinds.
-    const cursor = Math.max(cursorRef.current, next.eventCursor);
-    cursorRef.current = cursor;
     setSnapshot(next);
     setLastSyncedAtMs(Date.now());
-    setEventCursor(cursor);
   }, []);
 
   const {
@@ -224,7 +221,7 @@ export function useHub() {
   } = useSecurityTrust({ clientRef, failSession });
   clearSettingsRef.current = clearSettings;
 
-  const { reloadSnapshot, refreshAll, clearRetry } = useSnapshotRefresh({
+  const { refreshAll, clearRetry } = useSnapshotRefresh({
     clientRef,
     streamOpenRef,
     failSession,
@@ -235,13 +232,9 @@ export function useHub() {
   });
   cancelRefreshRetryRef.current = clearRetry;
 
-  /**
-   * Queue the accumulated invalidation behind the debounce. A neutral intent
-   * (only hints no mounted view consumes) leaves the cursor advanced and reads
-   * nothing.
-   */
+  /** Retain hints during restore and debounce later bursts behind the first hint. */
   const scheduleRefresh = useCallback(() => {
-    if (refreshTimerRef.current !== null) {
+    if (restoreRef.current || refreshTimerRef.current !== null) {
       // Later hints merge into the pending intent; they never extend its deadline.
       return;
     }
@@ -279,25 +272,23 @@ export function useHub() {
 
   const handleEvent = useCallback(
     (envelope: HubEventEnvelope) => {
-      if (envelope.seq > cursorRef.current) {
-        cursorRef.current = envelope.seq;
-        setEventCursor(envelope.seq);
+      if (envelope.kind.startsWith("worker.") && envelope.kind !== "worker.metrics_reported") {
+        setWorkerRevision((value) => value + 1);
       }
-
-      // A capability change only invalidates the list; re-read it rather than
-      // trusting the payload. Everything else refreshes the Snapshot below.
+      if (envelope.kind === "admin.credential_revoked") {
+        setAccessRevision((value) => value + 1);
+      }
       if (envelope.kind === "capability.changed") {
         setCapabilityRevision((revision) => revision + 1);
       }
       if (envelope.kind === "space.changed") {
         setSpaceRevision((revision) => revision + 1);
       }
+      if (envelope.kind === "task.archive" && eventTaskId(envelope) === selectedIdRef.current) {
+        setArchiveRevision((value) => value + 1);
+      }
       noteActivityHint(envelope);
 
-      // The frame is an invalidation hint: cursor tracking and the debounced
-      // Snapshot refresh below are the whole contract, no event log is kept.
-      // The kind decides how much of the selected Task read is worth repeating;
-      // bursts merge into one debounced refresh with the widest scope seen.
       refreshIntentRef.current = mergeIntent(
         refreshIntentRef.current,
         refreshIntentFor(envelope.kind, {
@@ -311,46 +302,58 @@ export function useHub() {
     [noteActivityHint, scheduleRefresh],
   );
 
-  const startEventStream = useCallback(
-    (client: HubClient) => {
-      streamRef.current?.abort();
-      const controller = new AbortController();
-      streamRef.current = controller;
-      const isLive = () => clientRef.current === client;
+  const refresh = useCallback(() => {
+    if (!clientRef.current || restoreRef.current) return Promise.resolve();
+    setRefreshRevision((value) => value + 1);
+    setSpaceRevision((value) => value + 1);
+    setCapabilityRevision((value) => value + 1);
+    noteActivityReconnect();
+    return refreshAll({ selected: "full", settings: true });
+  }, [noteActivityReconnect, refreshAll]);
 
+  useEffect(() => {
+    const visible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    document.addEventListener("visibilitychange", visible);
+    return () => document.removeEventListener("visibilitychange", visible);
+  }, [refresh]);
+
+  /** Keep the subscription open while loading the initial view. Reconnects always
+   * invalidate every visible resource, even if no frame arrives afterwards. */
+  const subscribe = useCallback((client: HubClient, controller: AbortController) => {
+    streamRef.current?.abort();
+    streamRef.current = controller;
+    const { signal } = controller;
+    const isLive = () => clientRef.current === client && !signal.aborted;
+    return new Promise<void>((resolve, reject) => {
+      let opened = false;
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
       void runEventLoop({
-        client,
-        signal: controller.signal,
-        getCursor: () => cursorRef.current,
-        isLive,
-        onOpen: (reconnected) => {
+        client, signal, isLive,
+        onOpen: () => {
           streamOpenRef.current = true;
-          setConnection("connected");
-          // A reconnect may have missed hints while the stream was down.
-          noteActivityReconnect();
-          if (reconnected) {
-            // Re-read the Snapshot so a refresh that failed while the stream
-            // was down cannot leave stale state marked connected. A reconnect
-            // may also have missed a policy change.
-            void refreshAll({ settings: true });
+          if (!opened) {
+            opened = true;
+            resolve();
+          } else if (restoreRef.current) {
+            refreshIntentRef.current = { selected: "full", settings: true, snapshot: true };
+          } else {
+            void refresh();
           }
         },
         onEvent: handleEvent,
         onClosed: () => {
-          if (streamRef.current === controller) {
-            streamOpenRef.current = false;
-          }
+          if (streamRef.current === controller) streamOpenRef.current = false;
         },
-        onUnauthorized: () => failSession(client),
-        onCursorExpired: async () => (await reloadSnapshot(client)) === "applied",
-        onResynced: () => {
-          void refreshSelected();
+        onUnauthorized: () => {
+          if (opened) failSession(client);
+          else reject(new HubApiError(401, "Unauthorized", "Sign in to the Hub."));
         },
-        setConnection: (status) => setConnection(status),
-      });
-    },
-    [failSession, handleEvent, noteActivityReconnect, refreshAll, refreshSelected, reloadSnapshot],
-  );
+        setConnection,
+      }).catch(reject);
+    });
+  }, [failSession, handleEvent, refresh]);
 
   const disconnect = useCallback(() => {
     clientRef.current = null;
@@ -367,25 +370,21 @@ export function useHub() {
     setError(null);
   }, [resetViewState]);
 
-  /**
-   * Restore the session the Hub's HttpOnly cookie already carries.
-   *
-   * The token is never in JavaScript, so a page reload reconnects by making one
-   * credentialed read: a valid cookie yields the Snapshot and the workspace mounts;
-   * a missing or rejected cookie leaves the login gate in place. There is no Hub
-   * origin picker because the cookie is same-origin only.
-   */
+  /** Subscribe before reading so changes during the initial request cause a trailing read. */
   const restore = useCallback(async (): Promise<boolean> => {
     restoreRef.current?.abort();
     const controller = new AbortController();
     restoreRef.current = controller;
     const client = new HubClient({ baseUrl: defaultBaseUrl() });
     clientRef.current = client;
+    clearRetry();
     setRestoring(true);
     setRestoreFailed(false);
     setConnection("connecting");
     setError(null);
     try {
+      await restoreRead(() => subscribe(client, controller), controller);
+      if (clientRef.current !== client) return false;
       const initial = await restoreRead((signal) => client.getSnapshot(signal), controller);
       if (clientRef.current !== client) {
         return false;
@@ -397,9 +396,12 @@ export function useHub() {
       }
       setSession({ baseUrl: client.baseUrl });
       setRestoring(false);
-      startEventStream(client);
+      setConnection(streamOpenRef.current ? "connected" : "reconnecting");
+      setRefreshRevision((value) => value + 1);
+      setSpaceRevision((value) => value + 1);
       return true;
     } catch (connectError) {
+      controller.abort();
       if (clientRef.current !== client) {
         return false;
       }
@@ -415,9 +417,12 @@ export function useHub() {
       }
       return false;
     } finally {
-      if (restoreRef.current === controller) restoreRef.current = null;
+      if (restoreRef.current === controller) {
+        restoreRef.current = null;
+        if (clientRef.current === client) scheduleRefresh();
+      }
     }
-  }, [applySnapshot, loadSettings, resetViewState, startEventStream]);
+  }, [applySnapshot, clearRetry, loadSettings, resetViewState, scheduleRefresh, subscribe]);
 
   const showSignIn = useCallback(() => {
     setRestoring(false);
@@ -546,7 +551,6 @@ export function useHub() {
     viewGeneration,
     failSession,
     revision: spaceRevision,
-    connected: connection === "connected",
   });
 
   /** Merge a Security & Trust patch; the Hub echoes the stored policy. */
@@ -570,12 +574,6 @@ export function useHub() {
   const workers = useMemo(
     () => snapshot?.workers ?? EMPTY_WORKERS,
     [snapshot],
-  );
-
-  /** Manual refresh: the operator asked for the whole readable surface. */
-  const refresh = useCallback(
-    () => refreshAll({ selected: "full", settings: true }),
-    [refreshAll],
   );
 
   useEffect(() => {
@@ -616,7 +614,10 @@ export function useHub() {
     lastSyncedAtMs,
     tasks,
     workers,
-    eventCursor,
+    refreshRevision,
+    workerRevision,
+    archiveRevision,
+    accessRevision: accessRevision + refreshRevision,
     refresh,
     /** Whether a mounted view renders latest Worker metrics; opening one reads the Snapshot. */
     setMetricsVisible,

@@ -32,7 +32,10 @@ async fn submit_authorizes_ready_work_and_holds_blocked_work() {
     assert_eq!(blocked.0, 201, "{}", blocked.1);
     assert_eq!(blocked.1["task"]["status"], "held");
     assert_eq!(blocked.1["eligible"], false);
-    assert_eq!(blocked.1["task"]["blockedBy"][0]["taskId"], first_id);
+    assert!(blocked.1["task"].get("blockedBy").is_none());
+    let id = blocked.1["task"]["id"].as_str().unwrap();
+    let shown = hub.get_admin(&format!("/v1/tasks/{id}")).await;
+    assert_eq!(shown.1["task"]["blockedBy"][0]["taskId"], first_id);
 }
 
 #[tokio::test]
@@ -62,21 +65,22 @@ async fn waking_a_worker_creates_no_claim_and_a_claim_commits_one() {
     // The Worker claims by Task ID and Slot ID; the Hub commits the sole claim.
     let claim = json!({ "taskId": task_id, "slotId": "slot-1" }).to_string();
     let claimed = hub
-        .post_worker("/v1/workers/claim", &credential, &connection, &claim)
+        .post_worker("/v1/worker/claim", &credential, &connection, &claim)
         .await;
     assert_eq!(claimed.0, 200, "{}", claimed.1);
-    assert_eq!(claimed.1["task"]["status"], "dispatched");
-    assert_eq!(claimed.1["task"]["slotId"], "slot-1");
-    assert_eq!(claimed.1["task"]["claimedWorkerId"], _worker_id);
-    assert_eq!(claimed.1["task"]["executorKind"], "claude");
+    assert_eq!(claimed.1["taskId"], task_id);
+    assert!(claimed.1["task"].get("deliverable").is_none());
+    assert_eq!(claimed.1["slotId"], "slot-1");
+    assert_eq!(claimed.1["context"]["workerId"], _worker_id);
+    assert_eq!(claimed.1["executorKind"], "claude");
     assert!(claimed.1.get("delivery").is_none());
 
     // The winning Worker can replay its claim without committing another one.
     let repeated = hub
-        .post_worker("/v1/workers/claim", &credential, &connection, &claim)
+        .post_worker("/v1/worker/claim", &credential, &connection, &claim)
         .await;
     assert_eq!(repeated.0, 200, "{}", repeated.1);
-    assert_eq!(repeated.1["task"]["id"], claimed.1["task"]["id"]);
+    assert_eq!(repeated.1, claimed.1);
     let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
     assert_eq!(shown.1["task"]["claimedWorkerId"], _worker_id);
 }
@@ -94,7 +98,7 @@ async fn ineligible_slots_and_unmet_capabilities_are_claim_conflicts() {
     let slotless_id = created.1["task"]["id"].as_str().unwrap().to_string();
     let missing_slot = json!({ "taskId": slotless_id, "slotId": "slot-2" }).to_string();
     let refused = hub
-        .post_worker("/v1/workers/claim", &credential, &connection, &missing_slot)
+        .post_worker("/v1/worker/claim", &credential, &connection, &missing_slot)
         .await;
     assert_eq!(refused.0, 409, "{}", refused.1);
     assert_eq!(refused.1["error"], "InvalidTransition");
@@ -162,13 +166,10 @@ async fn a_queued_task_beyond_the_first_scan_page_still_receives_a_wakeup() {
     assert_eq!(created.0, 201, "{}", created.1);
     let eligible_id = created.1["task"]["id"].as_str().unwrap().to_string();
 
-    // Drain whatever the background scan already hinted, then run the bounded scan a few
-    // times: the first page is the ineligible prefix, so only a later pass reaches the newer
-    // Task once the scan advances and wraps.
-    let state = hub.state.clone().unwrap();
+    // The background loop owns the bounded scan: a page holding only the ineligible prefix
+    // sends nothing, so the newer Task's hint arrives only once the scan advances or wraps.
     let mut hinted = false;
     for _ in 0..4 {
-        hub::wakeup::wake_once(&state).await;
         let frame = common::read_frame(&mut socket).await;
         if frame["kind"] == "hub.wakeup" && frame["payload"]["taskId"] == eligible_id.as_str() {
             hinted = true;
@@ -202,15 +203,21 @@ async fn a_finished_prerequisite_releases_only_ready_dependents() {
     let second_id = second.1["task"]["id"].as_str().unwrap().to_string();
     assert_eq!(second.1["task"]["status"], "held");
 
-    // Finish the coordination-only prerequisite; its dependent becomes eligible.
+    let (_, credential, _socket, connection) = hub.enrolled().await;
+    let claim = json!({"taskId": first_id,"slotId":"slot-1"}).to_string();
+    let claimed = hub
+        .post_worker("/v1/worker/claim", &credential, &connection, &claim)
+        .await;
+    assert_eq!(claimed.0, 200);
     let closed = hub
-        .post_admin(
-            &format!("/v1/tasks/{first_id}/finish"),
-            Some("close-first"),
-            Some("{}"),
+        .post_worker(
+            &format!("/v1/worker/tasks/{first_id}/finish"),
+            &credential,
+            &connection,
+            "{}",
         )
         .await;
-    assert_eq!(closed.0, 200, "{}", closed.1);
+    assert_eq!(closed.0, 200);
     let released = hub.get_admin(&format!("/v1/tasks/{second_id}")).await;
     assert_eq!(released.1["task"]["status"], "queued");
     assert_eq!(released.1["task"]["blockedBy"].as_array().unwrap().len(), 0);
@@ -272,13 +279,8 @@ async fn wakeup_rotates_past_two_silent_workers() {
     assert!(state["claimedWorkerId"].is_null());
     let claim = json!({ "taskId": id, "slotId": "slot-1" }).to_string();
     let claimed = hub
-        .post_worker(
-            "/v1/workers/claim",
-            &workers[2].1,
-            &third_connection,
-            &claim,
-        )
+        .post_worker("/v1/worker/claim", &workers[2].1, &third_connection, &claim)
         .await;
     assert_eq!(claimed.0, 200, "{}", claimed.1);
-    assert_eq!(claimed.1["task"]["claimedWorkerId"], workers[2].0);
+    assert_eq!(claimed.1["context"]["workerId"], workers[2].0);
 }

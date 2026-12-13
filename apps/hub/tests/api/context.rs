@@ -85,7 +85,7 @@ async fn admin_cruds_scoped_prompts_and_a_claim_captures_the_three() {
 
     let claim = json!({ "taskId": task_id, "slotId": "slot-1" }).to_string();
     let claimed = hub
-        .post_worker("/v1/workers/claim", &credential, &connection, &claim)
+        .post_worker("/v1/worker/claim", &credential, &connection, &claim)
         .await;
     assert_eq!(claimed.0, 200, "{}", claimed.1);
     let context = &claimed.1["context"];
@@ -98,7 +98,7 @@ async fn admin_cruds_scoped_prompts_and_a_claim_captures_the_three() {
     // A later Prompt edit cannot rewrite the replayed claim.
     put(&hub, "/v1/prompts/hub", r#"{"text":"Edited."}"#).await;
     let replay = hub
-        .post_worker("/v1/workers/claim", &credential, &connection, &claim)
+        .post_worker("/v1/worker/claim", &credential, &connection, &claim)
         .await;
     assert_eq!(replay.0, 200, "{}", replay.1);
     assert_eq!(replay.1["context"], claimed.1["context"]);
@@ -255,7 +255,7 @@ async fn a_snapshot_over_the_api_budget_leaves_the_task_unclaimed() {
     assert_eq!(read_frame(&mut socket).await["kind"], "hub.wakeup");
     let claim = json!({ "taskId": task_id, "slotId": "slot-1" }).to_string();
     let rejected = hub
-        .post_worker("/v1/workers/claim", &credential, &connection, &claim)
+        .post_worker("/v1/worker/claim", &credential, &connection, &claim)
         .await;
     assert_eq!(rejected.0, 409, "{}", rejected.1);
     assert_eq!(rejected.1["error"], "ContextSnapshotTooLarge");
@@ -314,7 +314,7 @@ async fn an_oversized_claim_stops_wakeups_until_the_context_fits_again() {
 
     let claim = json!({ "taskId": task_id, "slotId": "slot-1" }).to_string();
     let rejected = hub
-        .post_worker("/v1/workers/claim", &credential, &connection, &claim)
+        .post_worker("/v1/worker/claim", &credential, &connection, &claim)
         .await;
     assert_eq!(rejected.0, 409, "{}", rejected.1);
     assert_eq!(rejected.1["error"], "ContextSnapshotTooLarge");
@@ -336,9 +336,13 @@ async fn an_oversized_claim_stops_wakeups_until_the_context_fits_again() {
         "a corrected Context is hinted again"
     );
     let accepted = hub
-        .post_worker("/v1/workers/claim", &credential, &connection, &claim)
+        .post_worker("/v1/worker/claim", &credential, &connection, &claim)
         .await;
     assert_eq!(accepted.0, 200, "{}", accepted.1);
-    assert_eq!(accepted.1["task"]["status"], "dispatched");
+    assert_eq!(accepted.1["taskId"], task_id);
+    assert_eq!(
+        hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["task"]["status"],
+        "dispatched"
+    );
     assert!(accepted.1["context"]["workerPrompt"].is_null());
 }

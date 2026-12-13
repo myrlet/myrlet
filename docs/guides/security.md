@@ -45,11 +45,11 @@ Admin has three credential surfaces, owned by [Authorization — Admin credentia
 Rules for all three:
 
 - Keep them in a separate trusted operator environment.
-- Never expose them to a Worker or Harness environment. The Worker does not inject Admin credentials into Harnesses.
+- Never expose them to a Worker or Harness environment. The Worker does not inject Admin credentials into Harnesses and removes `MYRLET_ADMIN_TOKEN` from their environment.
 - Do not put them in Task prompts, commands, repository files, images, or logs.
 - `MYRLET_ADMIN_TOKEN` remains an optional CLI-only override for non-interactive use; it is an ordinary revocable Admin credential and never grants Local Root.
 
-A Worker or Owner Agent uses its Worker's credential at `$MYRLET_HOME/worker/credentials.json` and inherits the Hub-assigned tier. There is no separate Agent credential.
+A Worker or Owner Agent uses its Worker's credential at `$MYRLET_HOME/worker/credentials.json` and inherits the Hub-assigned tier. The file binds the credential to the Hub origin it was paired or imported for, and the Worker and CLI refuse to send it anywhere else. There is no separate Agent credential.
 
 To recover access, use Local Root on the Hub host:
 

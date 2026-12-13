@@ -1,0 +1,71 @@
+{
+  "tasks": [
+    {
+      "id": "ABCDEFGHJKMNPQ03",
+      "parentTaskId": "ABCDEFGHJKMNPQ00",
+      "rootTaskId": "ABCDEFGHJKMNPQ00",
+      "depth": 2,
+      "sourceTaskId": null,
+      "dependencies": ["ABCDEFGHJKMNPQ02"],
+      "blockedBy": [{ "taskId": "ABCDEFGHJKMNPQ02", "status": "dispatched" }],
+      "spaceId": "general",
+      "title": "Publish release notes",
+      "kind": "execution",
+      "status": "held",
+      "createdAtMs": 1797120000300,
+      "updatedAtMs": 1797120000300,
+      "finishedAtMs": null,
+      "archivedAtMs": null,
+      "claimedWorkerId": null,
+      "slotId": null,
+      "executorKind": null,
+      "cancelState": null,
+      "progressSummary": null,
+      "activityCount": 0,
+      "subtree": {
+        "total": 1,
+        "draft": 0,
+        "held": 1,
+        "queued": 0,
+        "dispatched": 0,
+        "finished": 0,
+        "cancelled": 0
+      }
+    },
+    {
+      "id": "ABCDEFGHJKMNPQ02",
+      "parentTaskId": "ABCDEFGHJKMNPQ00",
+      "rootTaskId": "ABCDEFGHJKMNPQ00",
+      "depth": 2,
+      "sourceTaskId": null,
+      "dependencies": ["ABCDEFGHJKMNPQ01"],
+      "blockedBy": [],
+      "spaceId": "general",
+      "title": "Verify release artifacts",
+      "kind": "execution",
+      "status": "dispatched",
+      "createdAtMs": 1797120000200,
+      "updatedAtMs": 1797120310000,
+      "finishedAtMs": null,
+      "archivedAtMs": null,
+      "claimedWorkerId": "0123456789ABCDEF",
+      "slotId": "slot-1",
+      "executorKind": "claude",
+      "cancelState": null,
+      "progressSummary": { "resolvedSteps": 1, "totalSteps": 3, "percentage": 33 },
+      "activityCount": 9,
+      "subtree": {
+        "total": 1,
+        "draft": 0,
+        "held": 0,
+        "queued": 0,
+        "dispatched": 1,
+        "finished": 0,
+        "cancelled": 0
+      }
+    }
+  ],
+  "totalTasks": 3,
+  "truncated": true,
+  "nextCursor": "1797120000200:ABCDEFGHJKMNPQ02"
+}

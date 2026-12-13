@@ -16,10 +16,9 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use protocol::{ActivityItem, ActivityKind, ActivityStatus};
+use protocol::{ActivityItem, ActivityStatus};
 
-use super::{message_event, ActivityEvent, Projected, RunFacts};
-use crate::harness::ActivityParser;
+use super::{message_event, ActivityEvent, ActivityParser, Projected, RunFacts};
 use crate::HarnessKind;
 
 /// One poll's worth of newly observed Activity plus the state to persist after upload.
@@ -45,14 +44,8 @@ impl ActivityBatch {
     }
 }
 
-/// Durable Activity checkpoint for one Task, persisted in `task.json` after every accepted
-/// upload.
-///
-/// The byte offset alone is not enough to resume: sequence numbers must never be reused (the
-/// Hub upserts by `(taskId, seq)`), a logical item whose start was acknowledged still needs its
-/// later completion paired to the same seq, and the run facts already uploaded must not be lost
-/// when the file prefix is never re-read. Correlation state is rebuilt deterministically by
-/// replaying the accepted prefix. Until it is readable the original checkpoint is preserved.
+/// A display checkpoint. Restart resumes from the observed offset with the
+/// last run facts and outstanding identities. Never replay historical bytes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ActivityCheckpoint {
@@ -72,7 +65,6 @@ pub struct ActivityCheckpoint {
 pub struct PendingCorrelation {
     pub key: String,
     pub seq: u64,
-    pub kind: ActivityKind,
 }
 
 impl ActivityCheckpoint {
@@ -93,7 +85,6 @@ struct OpenItem {
 }
 
 pub struct ActivityTailer {
-    kind: HarnessKind,
     parser: ActivityParser,
     /// Correlation key → the `seq` first assigned to it.
     seq_by_key: HashMap<String, u64>,
@@ -104,44 +95,35 @@ pub struct ActivityTailer {
     oversized_scan: Option<u64>,
     next_seq: u64,
     finalized: bool,
-    /// A nonzero restart offset cannot be used until the matching parser is restored.
-    replay_pending: Option<Vec<PendingCorrelation>>,
 }
 
 impl ActivityTailer {
     pub fn new(kind: HarnessKind, checkpoint: ActivityCheckpoint) -> Self {
-        let replay_pending = (checkpoint.offset != 0).then_some(checkpoint.pending);
+        let seq_by_key = checkpoint
+            .pending
+            .into_iter()
+            .map(|p| (p.key, p.seq))
+            .collect();
         Self {
-            kind,
             parser: ActivityParser::with_facts(kind, checkpoint.facts),
-            seq_by_key: HashMap::new(),
+            seq_by_key,
             open: HashMap::new(),
             offset: checkpoint.offset,
             oversized_scan: None,
             next_seq: checkpoint.next_seq,
             finalized: false,
-            replay_pending,
         }
     }
 
     /// Candidate checkpoint covering everything read so far; persist only after all read entries
     /// have been accepted.
     pub fn checkpoint(&self) -> ActivityCheckpoint {
-        if let Some(pending) = &self.replay_pending {
-            return ActivityCheckpoint {
-                offset: self.offset,
-                next_seq: self.next_seq,
-                pending: pending.clone(),
-                facts: self.parser.facts().clone(),
-            };
-        }
         let mut pending: Vec<_> = self
             .open
             .iter()
             .map(|(key, item)| PendingCorrelation {
                 key: key.clone(),
                 seq: item.seq,
-                kind: item.event.kind,
             })
             .collect();
         pending.sort_by_key(|entry| entry.seq);
@@ -151,51 +133,6 @@ impl ActivityTailer {
             pending,
             facts: self.parser.facts().clone(),
         }
-    }
-
-    /// Fold lines the Hub already accepted into the parser without emitting them, rebuilding
-    /// the correlation state for a stream that was partially uploaded before this process
-    /// started. Re-reading them recreates the same `seq → key` mapping deterministically, so a
-    /// later completion updates the accepted row instead of creating a duplicate.
-    /// A failed attempt leaves the checkpoint intact for the next poll.
-    pub fn absorb_accepted(&mut self, events_path: &Path) -> bool {
-        if self.replay_pending.is_none() {
-            return true;
-        }
-        // Build a replacement incrementally. A short or unreadable prefix must leave
-        // the durable facts and pending correlations intact.
-        let mut replay = Self::new(self.kind, ActivityCheckpoint::fresh());
-        while replay.offset < self.offset {
-            let before = replay.offset;
-            let chunk = match read_new_lines(
-                events_path,
-                &mut replay.offset,
-                &mut replay.oversized_scan,
-                self.offset,
-            ) {
-                Ok(chunk) => chunk,
-                Err(error) => {
-                    tracing::warn!(%error, path = %events_path.display(), "accepted prefix could not be re-read");
-                    return false;
-                }
-            };
-            if replay.offset == before && !chunk.more {
-                tracing::warn!(path = %events_path.display(), "incomplete accepted Activity prefix");
-                return false;
-            }
-            replay.apply_chunk(chunk, false);
-        }
-        self.parser = replay.parser;
-        self.seq_by_key = replay.seq_by_key;
-        self.open = replay.open;
-        self.next_seq = self.next_seq.max(replay.next_seq);
-        self.replay_pending = None;
-        true
-    }
-
-    /// No new report or checkpoint may supersede the original evidence while this is true.
-    pub fn replay_pending(&self) -> bool {
-        self.replay_pending.is_some()
     }
 
     /// Run-time facts observed so far (model, session, usage).
@@ -209,7 +146,7 @@ impl ActivityTailer {
         self.poll_chunk(events_path).0
     }
 
-    fn apply_chunk(&mut self, chunk: ReadChunk, emit: bool) -> ActivityBatch {
+    fn apply_chunk(&mut self, chunk: ReadChunk) -> ActivityBatch {
         let mut batch = ActivityBatch::default();
         let mut events = Vec::new();
         if chunk.omitted {
@@ -220,14 +157,11 @@ impl ActivityTailer {
                 events.extend(self.parser.push_line(line));
             }
         }
-        self.assign(events, &mut batch, emit);
+        self.assign(events, &mut batch);
         self.fill_state(batch)
     }
 
     fn poll_chunk(&mut self, events_path: &Path) -> (ActivityBatch, bool) {
-        if !self.absorb_accepted(events_path) {
-            return (self.fill_state(ActivityBatch::default()), true);
-        }
         match read_new_lines(
             events_path,
             &mut self.offset,
@@ -239,7 +173,7 @@ impl ActivityTailer {
                     tracing::warn!(path = %events_path.display(), offset = self.offset, "oversized events.jsonl record omitted");
                 }
                 let more = chunk.more;
-                (self.apply_chunk(chunk, true), more)
+                (self.apply_chunk(chunk), more)
             }
             Err(error) => {
                 // A failed final read has not established EOF. Retry on the existing poll.
@@ -264,7 +198,7 @@ impl ActivityTailer {
         }
         self.finalized = true;
         let tail = self.parser.finish();
-        self.assign(tail, &mut batch, true);
+        self.assign(tail, &mut batch);
         self.finalize_open(&mut batch);
         batch.ended = true;
         self.fill_state(batch)
@@ -285,16 +219,12 @@ impl ActivityTailer {
 
     /// Assign `seq` values and update correlation state for a batch of parsed events.
     ///
-    /// With `emit == false` the events are only folded into the correlation maps, which is how
-    /// an accepted prefix is replayed on restart.
-    fn assign(&mut self, events: Vec<Projected>, batch: &mut ActivityBatch, emit: bool) {
+    fn assign(&mut self, events: Vec<Projected>, batch: &mut ActivityBatch) {
         let mut positions: HashMap<u64, usize> = HashMap::new();
         for projected in events {
             match projected {
                 Projected::Summary(text) => {
-                    if emit {
-                        batch.summary = Some(text);
-                    }
+                    batch.summary = Some(text);
                 }
                 Projected::Item(event) => {
                     let seq = match &event.key {
@@ -309,7 +239,7 @@ impl ActivityTailer {
                         None => self.take_seq(),
                     };
                     self.track_open(&event, seq);
-                    if emit {
+                    {
                         let item = to_item(event, seq, &self.seq_by_key);
                         match positions.get(&seq) {
                             Some(index) => batch.items[*index] = item,
@@ -389,7 +319,6 @@ fn to_item(event: ActivityEvent, seq: u64, seq_by_key: &HashMap<String, u64>) ->
         .and_then(|key| seq_by_key.get(key).copied());
     ActivityItem {
         seq,
-        kind: event.kind,
         data: event.data,
         source_type: event.source_type,
         source_subtype: event.source_subtype,

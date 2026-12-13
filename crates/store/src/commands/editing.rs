@@ -2,19 +2,16 @@
 
 use rusqlite::{params, Connection, Transaction};
 
-use protocol::{
-    PendingTaskUpdate, SubmitTaskResponse, TaskDefinition, TaskId, TaskRecord, TaskStatus,
-};
+use protocol::{PendingTaskUpdate, TaskDefinition, TaskId, TaskReceipt, TaskStatus};
 
 use super::{created_event, insert_new_task, queue_event, task_status_events};
-use crate::access::{authenticated_coordinator, CoordinationCredential};
+use crate::access::Coordinator;
 use crate::capability::validate_required_capabilities as validate_capabilities;
 use crate::error::StoreError;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
 use crate::tasks::{
-    build_record, recompute_readiness, require_authority, validate_definition,
-    validate_draft_definition,
+    recompute_readiness, require_authority, validate_definition, validate_draft_definition,
 };
 use crate::TaskMutation;
 
@@ -29,33 +26,30 @@ pub fn create_task(
     conn: &mut Connection,
     idempotency_key: &str,
     def: &TaskDefinition,
-    credential: Option<&CoordinationCredential>,
+    credential: &Coordinator,
     now_ms: i64,
 ) -> Result<TaskMutation, StoreError> {
     validate_definition(def)?;
     let digest = digest_request(def)?;
     let tx = conn.transaction()?;
-    let owner_worker_id = authenticated_coordinator(&tx, credential)?;
+    credential.authenticate(&tx)?;
+    let owner_worker_id = credential.owner();
     if let Some(hit) = check_idempotency(
         &tx,
         IdempotencyScope::new(OP_CREATE, owner_worker_id, idempotency_key),
         &digest,
     )? {
-        let response: SubmitTaskResponse = serde_json::from_str(&hit.response_json)?;
-        return Ok((response.task, Vec::new(), true));
+        let response: TaskReceipt = serde_json::from_str(&hit.response_json)?;
+        return Ok((response, Vec::new(), true));
     }
-    let row = insert_new_task(&tx, def, owner_worker_id, TaskStatus::Held, now_ms)?;
+    let row = insert_new_task(&tx, def, credential, TaskStatus::Held, now_ms)?;
     // Submission itself authorizes execution: the new rows decide `held` vs `queued`.
     let row = recompute_readiness(&tx, &row, now_ms)?;
-    let mut events = vec![created_event(&tx, &row, now_ms)?];
-    if row.status == TaskStatus::Queued {
-        events.push(queue_event(&tx, &row.id, now_ms)?);
+    let mut events = vec![created_event(&row, now_ms)];
+    if row.status == Some(TaskStatus::Queued) {
+        events.push(queue_event(&row.id, now_ms));
     }
-    let record = build_record(&tx, &row)?;
-    let response = SubmitTaskResponse {
-        task: record,
-        eligible: row.status == TaskStatus::Queued,
-    };
+    let response = row.receipt();
     record_idempotency(
         &tx,
         IdempotencyScope::new(OP_CREATE, owner_worker_id, idempotency_key),
@@ -64,19 +58,19 @@ pub fn create_task(
         now_ms,
     )?;
     tx.commit()?;
-    Ok((response.task, events, false))
+    Ok((response, events, false))
 }
 
 /// Apply pending edits to an unclaimed Task that the caller has authority over.
 ///
-/// Every `TaskDefinition` field except `parentTaskId`, `sourceTaskId`, and `clientRef` may
-/// change; the Hub revalidates sibling rules, rejects cycles, and recomputes readiness.
+/// Kind, identity and parentage stay fixed. Dependency edits revalidate sibling rules,
+/// reject cycles and recompute readiness.
 pub fn update_task(
     conn: &mut Connection,
     idempotency_key: &str,
     task_id: &TaskId,
     request: &PendingTaskUpdate,
-    credential: Option<&CoordinationCredential>,
+    credential: &Coordinator,
     now_ms: i64,
 ) -> Result<TaskMutation, StoreError> {
     let digest = digest_request(&serde_json::json!({
@@ -84,25 +78,34 @@ pub fn update_task(
         "request": request,
     }))?;
     let tx = conn.transaction()?;
-    let caller = authenticated_coordinator(&tx, credential)?;
+    credential.authenticate(&tx)?;
+    let caller = credential.owner();
     if let Some(hit) = check_idempotency(
         &tx,
         IdempotencyScope::new(OP_UPDATE, caller, idempotency_key),
         &digest,
     )? {
-        let record: TaskRecord = serde_json::from_str(&hit.response_json)?;
+        let record: TaskReceipt = serde_json::from_str(&hit.response_json)?;
         return Ok((record, Vec::new(), true));
     }
-    require_authority(&tx, task_id, caller)?;
+    require_authority(&tx, task_id, credential)?;
     let row = load_task(&tx, task_id)?;
     // A claimed or terminal Task keeps the execution context it was claimed with, so an
     // edit that races a claim fails here.
-    if row.status.is_terminal() || row.status == TaskStatus::Dispatched {
+    if row.status.is_some_and(|s| s.is_terminal()) || row.status == Some(TaskStatus::Dispatched) {
         return Err(StoreError::InvalidTransition);
     }
     let mut def = row.definition()?;
+    let edges_changed = if let Some(next) = &request.dependencies {
+        let current = crate::reads::dependencies(&tx, task_id)?;
+        let mut proposed = next.clone();
+        proposed.sort_unstable();
+        proposed != current
+    } else {
+        false
+    };
     apply_pending_update(&mut def, request);
-    if row.status == TaskStatus::Draft {
+    if row.status == Some(TaskStatus::Draft) {
         // A draft has not been authorized yet, so it may still lack its prompt.
         validate_draft_definition(&def)?;
     } else {
@@ -110,9 +113,11 @@ pub fn update_task(
     }
     validate_capabilities(&tx, &def)?;
     crate::space::require_space(&tx, &def)?;
-    connect_dependencies(&tx, task_id, &def.parent_task_id, &def.dependencies)?;
+    if edges_changed {
+        connect_dependencies(&tx, task_id, &def.parent_task_id, &def.dependencies)?;
+    }
     tx.execute(
-        "UPDATE tasks SET definition_json = ?1, space_id = ?2, title = ?3, updated_at_ms = ?4 \
+        "UPDATE tasks SET definition_json = json_remove(?1,'$.dependencies'), space_id = ?2, title = ?3, updated_at_ms = ?4 \
          WHERE id = ?5",
         params![
             serde_json::to_string(&def)?,
@@ -122,9 +127,14 @@ pub fn update_task(
             task_id.as_str()
         ],
     )?;
-    let row = recompute_readiness(&tx, &load_task(&tx, task_id)?, now_ms)?;
-    let events = task_status_events(&tx, task_id, row.status, now_ms)?;
-    let record = build_record(&tx, &row)?;
+    let row = load_task(&tx, task_id)?;
+    let row = if edges_changed {
+        recompute_readiness(&tx, &row, now_ms)?
+    } else {
+        row
+    };
+    let events = task_status_events(task_id, row.status, now_ms);
+    let record = row.receipt();
     record_idempotency(
         &tx,
         IdempotencyScope::new(OP_UPDATE, caller, idempotency_key),
@@ -163,10 +173,32 @@ fn apply_pending_update(def: &mut TaskDefinition, update: &PendingTaskUpdate) {
         def.external_references = value;
     }
     if let Some(value) = update.routing {
-        def.routing = value;
+        if let Some(caps) = value.required_capabilities {
+            def.routing.required_capabilities = caps;
+        }
+        if let Some(worker) = value.preferred_worker_id {
+            def.routing.preferred_worker_id = worker;
+        }
+        if let Some(role) = value.preferred_role {
+            def.routing.preferred_role = role;
+        }
+        if let Some(kind) = value.preferred_executor_kind {
+            def.routing.preferred_executor_kind = kind;
+        }
     }
     if let Some(value) = update.execution {
-        def.execution = value;
+        if let Some(model) = value.preferred_model {
+            def.execution.preferred_model = model;
+        }
+        if let Some(timeout) = value.timeout_seconds {
+            def.execution.timeout_seconds = timeout;
+        }
+        if let Some(policy) = value.completion_policy {
+            def.execution.completion_policy = policy;
+        }
+        if let Some(params) = value.parameters {
+            def.execution.parameters = params;
+        }
     }
     if let Some(value) = update.repeat {
         def.repeat = value;
@@ -188,9 +220,9 @@ fn connect_dependencies(
             return Err(StoreError::invalid("a task cannot depend on itself"));
         }
         let dep = load_task(tx, dependency)?;
-        if &dep.parent_task_id != parent_task_id {
+        if dep.status.is_none() || &dep.parent_task_id != parent_task_id {
             return Err(StoreError::invalid(
-                "dependencies must share the same parent task",
+                "dependencies must be execution siblings",
             ));
         }
         if depends_on(tx, dependency, task_id)? {

@@ -2,15 +2,13 @@
 //! ordered Executor adapters (`storage.md`).
 //!
 //! YAML only: environment variables never override it. `hub`, `hubCaFile`,
-//! `shutdownTimeoutMs`, and Executor `path` / `args` / `sessionDir` stay local and are never
+//! `shutdownTimeoutMs`, and Executor `path` / `args` stay local and are never
 //! reported; only the derived inventory (`slots`, `capabilities`, ordered `executors` with
 //! their advisory model lists) leaves the Worker.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use crate::{ExecutorAdapter, HarnessCliAdapter, HarnessKind, ProcessAdapter};
 use protocol::open_private_read;
 use protocol::{
     is_capability_name, ExecutorInventory, ExecutorKind, InventoryValidationError, WorkerInventory,
@@ -44,8 +42,7 @@ pub struct WorkerConfig {
 }
 
 /// One configured Harness adapter: `kind`, an optional local `path`, `args` only for
-/// the plain `process` Executor, an optional operator-maintained `models` list, and an
-/// optional operator-supplied native Session directory.
+/// the plain `process` Executor, an optional operator-maintained `models` list.
 /// There is no Executor `id` and no Executor timeout.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -62,13 +59,6 @@ pub struct ExecutorConfig {
     /// Harness default; Myrlet never probes, installs, or validates a Task value against it.
     #[serde(default)]
     pub models: Vec<String>,
-    /// Operator-supplied root of this Harness's native Session storage. Myrlet only
-    /// *locates* the single Session associated with a claimed Task and confirms it is
-    /// readable; it never reads Session records, never reports this path, never writes or
-    /// deletes native files, and does not manage Session persistence. A missing or
-    /// unreadable directory never affects execution.
-    #[serde(default)]
-    pub session_dir: Option<PathBuf>,
 }
 
 impl WorkerConfig {
@@ -94,9 +84,17 @@ impl WorkerConfig {
         let url = Url::parse(self.hub.trim()).map_err(|error| ConfigError::InvalidHubUrl {
             message: error.to_string(),
         })?;
-        if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        if !matches!(url.scheme(), "http" | "https")
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
             return Err(ConfigError::InvalidHubUrl {
-                message: "hub must be an http(s) URL with a host".to_owned(),
+                message:
+                    "hub must be an http(s) URL with a host and no userinfo, query or fragment"
+                        .to_owned(),
             });
         }
         if self.slots > MAX_SLOTS {
@@ -129,29 +127,6 @@ impl WorkerConfig {
                 return Err(ConfigError::EmptyPath {
                     kind: executor.kind.as_str(),
                 });
-            }
-            if let Some(session_dir) = &executor.session_dir {
-                if executor.kind == ExecutorKind::Process {
-                    return Err(ConfigError::SessionDirForProcess);
-                }
-                if session_dir.as_os_str().is_empty() {
-                    return Err(ConfigError::EmptySessionDir {
-                        kind: executor.kind.as_str(),
-                    });
-                }
-                if !session_dir.is_absolute() {
-                    return Err(ConfigError::RelativeSessionDir {
-                        kind: executor.kind.as_str(),
-                    });
-                }
-                if session_dir
-                    .components()
-                    .any(|component| component == std::path::Component::ParentDir)
-                {
-                    return Err(ConfigError::SessionDirTraversal {
-                        kind: executor.kind.as_str(),
-                    });
-                }
             }
             let mut models = HashSet::with_capacity(executor.models.len());
             for model in &executor.models {
@@ -212,54 +187,10 @@ impl WorkerConfig {
             .collect()
     }
 
-    /// Enabled adapters keyed by Executor kind.
-    pub fn build_adapters(&self) -> Vec<(ExecutorKind, Arc<dyn ExecutorAdapter>)> {
-        self.executors
-            .iter()
-            .map(|executor| (executor.kind, executor.build()))
-            .collect()
-    }
-
-    /// The Executor selected when a claim omits a kind: the Task's preference when this
-    /// Worker configures it, else the first configured Executor.
-    pub fn resolve_kind(&self, preferred: Option<ExecutorKind>) -> Option<ExecutorKind> {
-        preferred
-            .filter(|kind| self.executors.iter().any(|executor| executor.kind == *kind))
-            .or_else(|| self.executors.first().map(|executor| executor.kind))
-    }
-
-    /// The operator-supplied native Session directory of one Executor kind, if configured.
-    /// The path stays local to the Worker; it is never part of the reported inventory.
-    pub fn session_dir(&self, kind: ExecutorKind) -> Option<&Path> {
-        self.executors
-            .iter()
-            .find(|executor| executor.kind == kind)
-            .and_then(|executor| executor.session_dir.as_deref())
-    }
-
     /// Graceful shutdown drain bound in milliseconds (default 30 s).
     pub fn shutdown_timeout_ms(&self) -> u64 {
         self.shutdown_timeout_ms
             .unwrap_or(DEFAULT_SHUTDOWN_TIMEOUT_MS)
-    }
-}
-
-impl ExecutorConfig {
-    /// Instantiate the adapter for this Executor.
-    pub fn build(&self) -> Arc<dyn ExecutorAdapter> {
-        let harness = match self.kind {
-            ExecutorKind::Claude => Some(HarnessKind::Claude),
-            ExecutorKind::Codex => Some(HarnessKind::Codex),
-            ExecutorKind::Pi => Some(HarnessKind::Pi),
-            ExecutorKind::Process => None,
-        };
-        match harness {
-            Some(kind) => Arc::new(HarnessCliAdapter::new(kind, self.path.clone())),
-            None => Arc::new(ProcessAdapter::new(
-                self.path.clone(),
-                self.args.clone().unwrap_or_default(),
-            )),
-        }
     }
 }
 
@@ -290,16 +221,6 @@ pub enum ConfigError {
     EmptyModelName { kind: &'static str },
     #[error("executor kind {kind:?} declares the model {model:?} more than once")]
     DuplicateModelName { kind: &'static str, model: String },
-    #[error("the plain process executor has no native Session and must not declare sessionDir")]
-    SessionDirForProcess,
-    #[error("executor kind {kind:?} has an empty sessionDir")]
-    EmptySessionDir { kind: &'static str },
-    #[error("executor kind {kind:?} sessionDir must be an absolute path")]
-    RelativeSessionDir { kind: &'static str },
-    #[error(
-        "executor kind {kind:?} sessionDir must not contain parent-directory (`..`) components"
-    )]
-    SessionDirTraversal { kind: &'static str },
     #[error("worker.yaml has slots but configures no executor")]
     NoExecutor,
     #[error("capability name {name:?} is not a valid capability name")]

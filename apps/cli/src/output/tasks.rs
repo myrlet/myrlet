@@ -41,7 +41,7 @@ pub fn task_read<W: Write>(out: &mut W, read: &TaskReadResponse) -> io::Result<(
                         out,
                         "  {}  {}  {}",
                         related.id,
-                        related.status.as_str(),
+                        related.state.as_str(),
                         truncate(&sanitize_terminal(&related.title), 40)
                     )?;
                 }
@@ -58,11 +58,21 @@ pub fn task_read<W: Write>(out: &mut W, read: &TaskReadResponse) -> io::Result<(
 fn related_summary<W: Write>(out: &mut W, summary: &RelatedTaskSummary) -> io::Result<()> {
     writeln!(out, "Task: {}", summary.id)?;
     writeln!(out, "Title: {}", sanitize_terminal(&summary.title))?;
-    writeln!(out, "Status: {}", summary.status.as_str())?;
+    writeln!(out, "Status: {}", summary.state.as_str())?;
     writeln!(out, "Parent: {}", optional(summary.parent_task_id.as_ref()))?;
     writeln!(out, "Depth: {}", summary.depth)?;
     writeln!(out, "Dependencies: {}", list(&summary.dependencies))?;
     writeln!(out, "Summary: limited one-hop related-Task view")
+}
+
+pub fn task_receipt<W: Write>(out: &mut W, receipt: &protocol::TaskReceipt) -> io::Result<()> {
+    writeln!(out, "Task: {}", receipt.id)?;
+    if let Some(status) = receipt.status {
+        writeln!(out, "Status: {}", status.as_str())?;
+    } else {
+        writeln!(out, "Kind: coordination")?;
+    }
+    writeln!(out, "Owner: {}", optional(receipt.owner_worker_id.as_ref()))
 }
 
 /// Print one authoritative Task record, including its claim, run record, and activity count.
@@ -70,7 +80,7 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()>
     writeln!(out, "Task: {}", record.id)?;
     writeln!(out, "Title: {}", sanitize_terminal(&record.task.title))?;
     writeln!(out, "Space: {}", record.task.space_id)?;
-    writeln!(out, "Status: {}", record.status.as_str())?;
+    writeln!(out, "Status: {}", record.state.as_str())?;
     writeln!(out, "Owner: {}", optional(record.owner_worker_id.as_ref()))?;
     writeln!(out, "Root: {}", record.root_task_id)?;
     writeln!(
@@ -258,7 +268,7 @@ pub fn task_list<W: Write>(out: &mut W, page: &TaskListResponse) -> io::Result<(
             out,
             "{:<36} {:<10} {:<20} {:>8} {:<16}  {:<24}{}{}",
             task.id,
-            task.status.as_str(),
+            task.state.as_str(),
             claim,
             task.activity_count,
             task.space_id,
@@ -283,7 +293,7 @@ pub fn task_tree<W: Write>(out: &mut W, tree: &TaskTreeResponse) -> io::Result<(
             out,
             "{indent}{}  {}  {}",
             task.id,
-            task.status.as_str(),
+            task.state.as_str(),
             sanitize_terminal(&task.task.title)
         )?;
     }
@@ -292,7 +302,7 @@ pub fn task_tree<W: Write>(out: &mut W, tree: &TaskTreeResponse) -> io::Result<(
             out,
             "  related {}  {}  {}",
             related.id,
-            related.status.as_str(),
+            related.state.as_str(),
             truncate(&sanitize_terminal(&related.title), 40)
         )?;
     }
@@ -326,7 +336,9 @@ pub fn bundle_import<W: Write>(out: &mut W, response: &TaskBundleImportResponse)
             .tasks
             .iter()
             .find(|task| &task.id == id)
-            .map_or("unknown", |task| task.status.as_str());
+            .map_or("unknown", |task| {
+                task.status.map_or("coordination", |status| status.as_str())
+            });
         writeln!(
             out,
             "  {} -> {id} ({status})",
@@ -379,42 +391,6 @@ fn activity_item<W: Write>(out: &mut W, item: &ActivityItem) -> io::Result<()> {
             label(&data.status),
             sanitize_terminal(data.display_summary.as_deref().unwrap_or("none"))
         ),
-        ActivityData::Command(data) => writeln!(
-            out,
-            "  [{seq}] command {} exit={} error={} {}",
-            label(&data.status),
-            data.exit_code
-                .map_or("unknown".to_owned(), |code| code.to_string()),
-            error(data.is_error),
-            sanitize_terminal(&data.command)
-        ),
-        ActivityData::FileRead(data) => writeln!(
-            out,
-            "  [{seq}] fileRead {} error={} {}",
-            label(&data.status),
-            error(data.is_error),
-            sanitize_terminal(data.path.as_deref().unwrap_or("unknown"))
-        ),
-        ActivityData::FileChange(data) => {
-            let files = data
-                .files
-                .iter()
-                .map(|file| {
-                    let counts = match (file.added_lines, file.deleted_lines) {
-                        (Some(added), Some(deleted)) => format!(" +{added} -{deleted}"),
-                        _ => String::new(),
-                    };
-                    format!("{}{counts}", sanitize_terminal(&file.path))
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            writeln!(
-                out,
-                "  [{seq}] fileChange {} error={} {files}",
-                label(&data.status),
-                error(data.is_error)
-            )
-        }
         ActivityData::ToolCall(data) => writeln!(
             out,
             "  [{seq}] toolCall {} {} error={} progress={}",
@@ -452,11 +428,8 @@ fn activity_item<W: Write>(out: &mut W, item: &ActivityItem) -> io::Result<()> {
             sanitize_terminal(item.source_type.as_deref().unwrap_or("unknown")),
             data.count
         ),
-        ActivityData::Omitted(data) => writeln!(
-            out,
-            "  [{seq}] {} omittedBytes={}",
-            item.kind.as_str(),
-            data.omitted_bytes
-        ),
+        ActivityData::Omitted(data) => {
+            writeln!(out, "  [{seq}] omittedBytes={}", data.omitted_bytes)
+        }
     }
 }

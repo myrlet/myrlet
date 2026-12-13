@@ -31,8 +31,8 @@ pub use self::workers::{
     approved, enrollment, revoked, rotate, worker_detail, worker_list, worker_updated,
 };
 pub use tasks::{
-    bundle_import, task_activity, task_eligibility, task_list, task_read, task_record, task_tree,
-    task_trigger,
+    bundle_import, task_activity, task_eligibility, task_list, task_read, task_receipt,
+    task_record, task_tree, task_trigger,
 };
 pub use watch::{watch_decision, WatchDecision, WatchOutcome, WatchTerminal};
 
@@ -148,10 +148,9 @@ pub fn snapshot_line<W: Write>(
     }
     writeln!(
         out,
-        "snapshot: {} task(s), {} worker(s), eventCursor {}",
+        "snapshot: {} task(s), {} worker(s)",
         snapshot.total_tasks,
         snapshot.workers.len(),
-        snapshot.event_cursor
     )
 }
 
@@ -165,9 +164,5 @@ pub fn event_line<W: Write>(
         let payload = serde_json::json!({ "type": "event", "event": event });
         return to_json(out, &payload);
     }
-    writeln!(
-        out,
-        "event {} {} at {}",
-        event.seq, event.kind, event.created_at_ms
-    )
+    writeln!(out, "event {} at {}", event.kind, event.created_at_ms)
 }

@@ -76,7 +76,7 @@ impl Codec {
                 "turn/steer",
                 json!({"threadId": thread, "expectedTurnId": self.turn_id.clone()?, "input": input(message)}),
             ),
-            Command::FollowUp(_) | Command::ClearQueue => return None,
+            Command::FollowUp(_) => return None,
         };
         let (id, bytes) = self.request(method, params);
         self.pending.insert(id, op);

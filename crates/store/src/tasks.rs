@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use protocol::{
-    BlockingDependency, TaskDefinition, TaskId, TaskRecord, TaskStatus, TaskValidationError,
-    WorkerId, MAX_TREE_DEPTH,
+    BlockingDependency, TaskDefinition, TaskId, TaskStatus, TaskValidationError, WorkerId,
+    MAX_TREE_DEPTH,
 };
 
 use crate::error::StoreError;
@@ -73,7 +73,7 @@ pub fn place_new_task(
     tx: &Transaction<'_>,
     def: &TaskDefinition,
     id: &TaskId,
-    owner_worker_id: Option<&WorkerId>,
+    owner_worker_id: &crate::access::Coordinator,
 ) -> Result<(TaskId, u8), StoreError> {
     let (root_task_id, depth) = match &def.parent_task_id {
         Some(parent_id) => {
@@ -87,18 +87,13 @@ pub fn place_new_task(
             }
             (parent.root_task_id, parent.depth + 1)
         }
-        None => {
-            // A root Task is a coordination write: the Worker must still be an unrevoked
-            // owner-tier principal in this transaction.
-            crate::access::require_coordinator(tx, owner_worker_id)?;
-            (id.clone(), 1)
-        }
+        None => (id.clone(), 1),
     };
     for dependency in &def.dependencies {
         let dep = load_task(tx, dependency)?;
-        if dep.parent_task_id != def.parent_task_id {
+        if dep.status.is_none() || dep.parent_task_id != def.parent_task_id {
             return Err(StoreError::invalid(
-                "dependencies must share the same parent task",
+                "dependencies must be execution siblings",
             ));
         }
     }
@@ -139,7 +134,7 @@ pub fn insert_task_with_status(
     tx.execute(
         "INSERT INTO tasks (id, parent_task_id, root_task_id, depth, source_task_id, space_id, \
          title, definition_json, status, owner_worker_id, created_at_ms, updated_at_ms, \
-         finished_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, NULL)",
+         finished_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, json_remove(?8,'$.dependencies'), ?9, ?10, ?11, ?11, NULL)",
         params![
             id.as_str(),
             def.parent_task_id.as_ref().map(TaskId::as_str),
@@ -149,7 +144,7 @@ pub fn insert_task_with_status(
             def.space_id.as_str(),
             def.title,
             serde_json::to_string(def)?,
-            status.as_str(),
+            (def.kind == protocol::TaskKind::Execution).then(|| status.as_str()),
             owner_worker_id.map(WorkerId::as_str),
             now_ms
         ],
@@ -227,15 +222,13 @@ pub fn transition_task(
     next: TaskStatus,
     now_ms: i64,
 ) -> Result<(), StoreError> {
-    if !row.status.can_transition_to(next) {
+    if !row
+        .status
+        .is_some_and(|status| status.can_transition_to(next))
+    {
         return Err(StoreError::InvalidTransition);
     }
     write_task_state(tx, row, next, now_ms)
-}
-
-/// Build the authoritative Task record from the single assembly path in `reads`.
-pub fn build_record(conn: &Connection, row: &TaskRow) -> Result<TaskRecord, StoreError> {
-    reads::record(conn, row)
 }
 
 /// Declared dependencies whose status is not `finished`, with that status.
@@ -276,14 +269,11 @@ pub fn recompute_readiness(
     row: &TaskRow,
     now_ms: i64,
 ) -> Result<TaskRow, StoreError> {
-    if row.status == TaskStatus::Draft
-        || row.status.is_terminal()
-        || row.status == TaskStatus::Dispatched
-    {
+    if !matches!(row.status, Some(TaskStatus::Held | TaskStatus::Queued)) {
         return Ok(row.clone());
     }
     let target = released_status(tx, &row.id)?;
-    if target == row.status {
+    if Some(target) == row.status {
         return Ok(row.clone());
     }
     // Readiness is a lifecycle transition like any other, so it must pass the same
@@ -354,13 +344,11 @@ pub fn effective_owner(
 pub fn require_authority(
     conn: &Connection,
     task_id: &TaskId,
-    worker_id: Option<&WorkerId>,
+    caller: &crate::access::Coordinator,
 ) -> Result<(), StoreError> {
-    let Some(worker_id) = worker_id else {
-        return Ok(()); // the Admin principal may perform every coordination action
+    let Some(worker_id) = caller.owner() else {
+        return Ok(());
     };
-    // Recheck the caller's current trust and tier with the write, not the earlier snapshot.
-    crate::access::require_coordinator(conn, Some(worker_id))?;
     if effective_owner(conn, task_id, worker_id)? {
         return Ok(());
     }

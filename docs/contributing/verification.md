@@ -58,8 +58,9 @@ Start with the suite that crosses the boundary you changed. The [local build ste
 
 | What you need to verify | Where to look |
 | --- | --- |
+| Shared Rust and Web projections | `cargo test -p protocol --test web_contract` and `src/test/protocolContract.test.ts` in the Web suite check the [same wire fixtures](../../apps/web/src/test/fixtures/protocol/). `cargo test -p protocol --test command_contract` checks write requests, receipts and control replies. |
 | The CLI submits a Task, the Hub dispatches it, and the Worker reports Progress and Result | [Cross-process scenarios](../../apps/hub/tests/e2e_resilience/), including [the process fixture](../../apps/hub/tests/e2e_resilience/e2e_process.rs) |
-| Hub HTTP/WSS authorization, connection fencing, Activity, or SSE replay | [Hub API tests](../../apps/hub/tests/api/) |
+| Hub HTTP/WSS authorization, connection fencing, Activity, or SSE invalidation | [Hub API tests](../../apps/hub/tests/api/) |
 | A Worker reconnects, recovers after a restart, or retries an unacknowledged report | [Worker runtime tests](../../apps/worker/tests/runtime/) |
 | An adapter interprets Harness output or a local Task record survives recovery | [Worker core](../../crates/worker/src/activity/) and [Worker integration tests](../../crates/worker/tests/) |
 | A state transition or ownership check commits atomically | [Store tests](../../crates/store/tests/) |
@@ -131,7 +132,7 @@ The capture, reply, and budget rules are owned by [Scoped Prompts and Context â€
 
 ### Boundaries these scenarios pin down
 
-- The atomic pickup exchange covers competing Workers, concurrent cancellation, and a crash between claim and Harness launch. A coordination-only parent closes with `myrlet finish <task-id>` once its own work is done.
+- The atomic pickup exchange covers competing Workers, concurrent cancellation, and a crash between claim and Harness launch. Coordination groups reflect child execution and cancellation without a command.
 - Local Worker signaling and its acknowledgment boundary: a duplicate `done` for an old Task leaves a newer Task on the same Slot untouched.
 - Digest inputs are the exact Markdown bytes; the Hub enforces Task ownership and the monotonic `observedAtMs` stamp at its write boundary.
 - Global reads and operator bootstrap: a Harness can read Tasks but cannot cancel one or rotate a credential. Bearer, Task ownership, current-connection, and file-safety checks are preserved.

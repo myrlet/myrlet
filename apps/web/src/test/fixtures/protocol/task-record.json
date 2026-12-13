@@ -1,60 +1,61 @@
 {
-  "id": "ABCDEFGHJKMNPQRS",
-  "rootTaskId": "ABCDEFGHJKMNPQRS",
-  "depth": 0,
+  "id": "ABCDEFGHJKMNPQ01",
+  "rootTaskId": "ABCDEFGHJKMNPQ00",
+  "depth": 2,
+  "kind": "execution",
   "status": "finished",
-  "ownerWorkerId": "A1B2C3D4E5F60000",
-  "createdAtMs": 1764000000000,
-  "updatedAtMs": 1764000900000,
-  "terminalAtMs": 1764000900000,
-  "archivedAtMs": 1764087300000,
-  "finishedAtMs": 1764000900000,
+  "ownerWorkerId": null,
+  "createdAtMs": 1797120000100,
+  "updatedAtMs": 1797120300000,
+  "terminalAtMs": 1797120300000,
+  "archivedAtMs": 1797206700000,
+  "finishedAtMs": 1797120300000,
   "task": {
-    "clientRef": "audit-17",
-    "parentTaskId": null,
+    "kind": "execution",
+    "clientRef": "build",
+    "parentTaskId": "ABCDEFGHJKMNPQ00",
     "sourceTaskId": null,
     "dependencies": [],
     "spaceId": "general",
-    "tags": ["audit"],
-    "title": "Cross-check the Web wire fixtures",
-    "prompt": "Produce the report.",
+    "tags": ["release"],
+    "title": "Build release artifacts",
+    "prompt": "Build and package the release.",
     "input": null,
     "expectedOutput": null,
-    "externalReferences": ["https://example.com/issues/97"],
+    "externalReferences": [],
     "routing": {
       "requiredCapabilities": ["shell"],
-      "preferredWorkerId": "A1B2C3D4E5F60000",
+      "preferredWorkerId": null,
       "preferredRole": "builder",
       "preferredExecutorKind": "claude"
     },
     "execution": {
       "preferredModel": "claude-sonnet-5-5",
       "timeoutSeconds": 900,
-      "completionPolicy": "manual",
-      "parameters": { "temperature": 0.2 }
+      "parameters": {}
     },
-    "metadata": { "audit": "AUD-17" }
+    "metadata": {}
   },
   "blockedBy": [],
-  "claimedWorkerId": "A1B2C3D4E5F60000",
+  "claimedWorkerId": "0123456789ABCDEF",
   "slotId": "slot-1",
   "executorKind": "claude",
-  "claimedAtMs": 1764000005000,
+  "claimedAtMs": 1797120005000,
   "cancelState": null,
   "cancelReason": null,
   "deliverable": {
-    "summary": "Fixtures verified.",
+    "summary": "Packaged the release.",
     "result": {
-      "markdown": "# Report\n\nAll checks pass.",
+      "markdown": "# Build\n\nAll targets built.",
       "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "recordedAtMs": 1764000890000
+      "recordedAtMs": 1797120290000
     },
     "artifacts": [
       {
         "id": "art_0123456789abcdef0123456789abcdef",
-        "name": "report.md",
-        "mediaType": "text/markdown",
-        "sizeBytes": 26,
+        "name": "release.tar.gz",
+        "mediaType": "application/gzip",
+        "sizeBytes": 1048576,
         "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
       }
     ],
@@ -69,20 +70,20 @@
   "progress": [
     {
       "index": 1,
-      "title": "Write fixtures",
+      "title": "Build",
       "status": "done",
-      "detail": "All contract files",
-      "estimateMin": 10,
-      "startedAtMs": 1764000010000,
-      "endedAtMs": 1764000300000
+      "estimateMin": 5,
+      "startedAtMs": 1797120010000,
+      "endedAtMs": 1797120200000
     },
     {
       "index": 2,
-      "title": "Verify",
+      "title": "Package",
       "status": "done",
-      "estimateMin": 5,
-      "startedAtMs": 1764000300000,
-      "endedAtMs": 1764000900000
+      "detail": "release.tar.gz",
+      "estimateMin": 2,
+      "startedAtMs": 1797120200000,
+      "endedAtMs": 1797120290000
     }
   ],
   "activityCount": 12,
@@ -90,8 +91,8 @@
     "executorKind": "claude",
     "model": "claude-sonnet-5-5",
     "sessionId": "01a24ec8-5108-72c3-b127-dcf5aca3d2ee",
-    "startedAtMs": 1764000005000,
-    "endedAtMs": 1764000900000,
+    "startedAtMs": 1797120005000,
+    "endedAtMs": 1797120295000,
     "endOutcome": "completed",
     "usage": {
       "inputTokens": 1000,

@@ -175,7 +175,6 @@ async fn run_hub<W: Write>(
         Command::Tasks(command) => tasks::coordinate(client, command, json, stdout).await,
         Command::Stats => setup::stats(client, json, stdout).await,
         Command::Watch {
-            cursor,
             limit,
             targets,
             timeout_seconds,
@@ -183,7 +182,6 @@ async fn run_hub<W: Write>(
             watch::watch(
                 client,
                 watch::Request {
-                    cursor,
                     limit,
                     targets,
                     timeout_seconds,
@@ -298,7 +296,6 @@ fn error_may_have_committed(error: &ClientError) -> bool {
         ClientError::Http { status, .. } => matches!(*status, 408 | 429) || *status >= 500,
         ClientError::InvalidUrl(_)
         | ClientError::InvalidArgument(_)
-        | ClientError::CursorExpired
         | ClientError::Unauthorized(_)
         | ClientError::Write(_)
         | ClientError::StreamOverflow => false,

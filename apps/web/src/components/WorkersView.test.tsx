@@ -10,7 +10,7 @@ import { useWorkspaceStore } from "../state/useWorkspaceStore";
  * the one-time secret is not resurrected later.
  */
 
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -236,5 +236,59 @@ describe("WorkersView one-time credential", () => {
     });
     expect(screen.getByRole("option", { name: /Pending Box/ })).toBeTruthy();
     expect(screen.queryByRole("option", { name: /Build Host/ })).toBeNull();
+  });
+});
+
+describe("WorkersView live detail refresh", () => {
+  it("rereads the open Worker detail on refresh and Worker revisions without hiding the last read", async () => {
+    const queued = makeSnapshot("task_claimable_live", { title: "Claim me", status: "queued" });
+    let finish!: () => void;
+    const fetchDetail = vi
+      .fn()
+      .mockResolvedValueOnce({ ...workerDetail(ALPHA), claimableTaskIds: [] })
+      .mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            finish = () => done({ ...workerDetail(ALPHA), claimableTaskIds: [queued.id] });
+          }),
+      )
+      .mockResolvedValue({ ...workerDetail(ALPHA), claimableTaskIds: [queued.id] });
+    const view = (refreshRevision: number, workerRevision: number) => (
+      <WorkersView
+        workers={[ALPHA]}
+        tasks={[queued]}
+        canManage
+        refreshRevision={refreshRevision}
+        workerRevision={workerRevision}
+        onApproveWorker={async () => undefined}
+        onRotateWorker={async () => ({ workerId: ALPHA.workerId, credential: ROTATED })}
+        onRevokeWorker={async () => undefined}
+        onUpdateWorker={async (workerId) => ({ workerId, permissionTier: "worker", name: null, roles: [] })}
+        onFetchWorkerDetail={fetchDetail}
+        onSelectTask={() => undefined}
+        onOpenPairing={() => undefined}
+        onCopyText={() => undefined}
+      />
+    );
+    const { rerender } = render(view(0, 0));
+    await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+    expect(fetchDetail).toHaveBeenCalledTimes(1);
+    expect(screen.queryByLabelText("Claimable queue")).toBeNull();
+
+    // A Worker change hint rereads the detail in the background.
+    rerender(view(0, 1));
+    expect(fetchDetail).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Loading…")).toBeNull();
+    // A burst while that read is in flight runs exactly one more read afterwards.
+    rerender(view(1, 1));
+    rerender(view(2, 2));
+    expect(fetchDetail).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      finish();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(fetchDetail).toHaveBeenCalledTimes(3));
+    expect(await screen.findByLabelText("Claimable queue")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Claim me" })).toBeTruthy();
   });
 });

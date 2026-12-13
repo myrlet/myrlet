@@ -6,13 +6,14 @@ use crate::support;
 
 use std::os::unix::fs::PermissionsExt;
 
+use execution::credentials::{load_credentials, save_credentials};
+use execution::tls::{build_http_client, build_tls_config, hub_ws_url};
+use execution::WorkerConfig;
 use protocol::write_private_file_atomic;
 use protocol::{ResultReportRequest, TaskId};
 use support::{temp_home, write_config, Report, CONNECTION_ID, CREDENTIAL};
-use worker::credentials::{load_credentials, save_credentials};
 use worker::reporting::{HubReporter, ReportError};
-use worker::tls::{build_http_client, build_tls_config, hub_ws_url};
-use worker::{WorkerConfig, WorkerRuntime};
+use worker::WorkerRuntime;
 
 const VALID_YAML: &str = r#"
 hub: "http://127.0.0.1:4140"
@@ -66,7 +67,7 @@ fn flat_worker_yaml_derives_slots_and_inventory() {
     assert!(inventory
         .models_for(protocol::ExecutorKind::Process)
         .is_empty());
-    assert_eq!(config.build_adapters().len(), 3);
+    assert_eq!(execution::build_adapters(&config.executors).len(), 3);
 }
 
 #[test]
@@ -132,26 +133,37 @@ fn credentials_are_private_and_fail_closed() {
     let path = home.worker_credentials();
     let credentials = support::credentials();
 
-    save_credentials(&path, &credentials).expect("save credentials");
+    save_credentials(&path, &credentials, "https://example.test").expect("save credentials");
     let mode = std::fs::metadata(&path)
         .expect("metadata")
         .permissions()
         .mode()
         & 0o777;
     assert_eq!(mode, 0o600, "credentials must be owner-only");
-    assert_eq!(load_credentials(&path).expect("load"), credentials);
+    assert_eq!(
+        load_credentials(&path, "https://example.test").expect("load"),
+        credentials
+    );
+    assert!(load_credentials(&path, "http://example.test").is_err());
+    assert!(load_credentials(&path, "https://example.test:8443").is_err());
     let debug = format!("{credentials:?}");
     assert!(debug.contains("<redacted>"), "Debug must redact: {debug}");
     assert!(!debug.contains(CREDENTIAL), "Debug leaked the credential");
 
     std::fs::remove_file(&path).expect("remove credentials");
-    assert!(load_credentials(&path).is_err(), "missing must fail closed");
+    assert!(
+        load_credentials(&path, "https://example.test").is_err(),
+        "missing must fail closed"
+    );
     write_private_file_atomic(&path, b"{not json").expect("write corrupt");
-    assert!(load_credentials(&path).is_err(), "corrupt must fail closed");
-    save_credentials(&path, &credentials).expect("save again");
+    assert!(
+        load_credentials(&path, "https://example.test").is_err(),
+        "corrupt must fail closed"
+    );
+    save_credentials(&path, &credentials, "https://example.test").expect("save again");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
     assert!(
-        load_credentials(&path).is_err(),
+        load_credentials(&path, "https://example.test").is_err(),
         "permissive must fail closed"
     );
 }
@@ -176,11 +188,11 @@ fn tls_config_rejects_unusable_ca_bundles() {
 fn hub_ws_url_requires_http_or_https() {
     assert_eq!(
         hub_ws_url("http://127.0.0.1:4140").expect("ws url"),
-        "ws://127.0.0.1:4140/v1/workers/connect"
+        "ws://127.0.0.1:4140/v1/worker/connect"
     );
     assert_eq!(
         hub_ws_url("https://hub.example:4140/").expect("wss url"),
-        "wss://hub.example:4140/v1/workers/connect"
+        "wss://hub.example:4140/v1/worker/connect"
     );
     assert!(hub_ws_url("ftp://hub.example").is_err());
 }
@@ -218,7 +230,7 @@ async fn a_second_runtime_on_the_same_home_fails_closed_naming_the_holder() {
 }
 
 #[tokio::test]
-async fn reporter_sends_the_connection_token_and_dedupes_finish() {
+async fn reporter_fences_progress_and_finish_with_the_connection_token() {
     let mut hub = support::start().await;
     let http = build_http_client(None).expect("http client");
     let reporter = HubReporter::new(hub.url.clone(), CREDENTIAL, http.clone());
@@ -250,20 +262,7 @@ async fn reporter_sends_the_connection_token_and_dedupes_finish() {
         .await;
     assert!(matches!(denied, Err(ReportError::Unauthorized)));
 
-    let (first, second) = tokio::join!(
-        reporter.post_finish(CONNECTION_ID, &task_id),
-        reporter.post_finish(CONNECTION_ID, &task_id)
-    );
-    let results = [first, second];
-    let posted = results
-        .iter()
-        .filter(|result| matches!(result, Ok(Some(_))))
-        .count();
-    let deduped = results
-        .iter()
-        .filter(|result| matches!(result, Ok(None)))
-        .count();
-    assert_eq!((posted, deduped), (1, 1), "finish must post once");
+    reporter.post_finish(CONNECTION_ID, &task_id).await.unwrap();
     assert_eq!(
         hub.next_report().await,
         Report::Finish {

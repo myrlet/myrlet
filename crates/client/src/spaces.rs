@@ -39,7 +39,13 @@ impl Client {
         let path = format!("/v1/spaces/{id}");
         decode_direct(
             &self
-                .exchange("PATCH", &path, true, None, Some(encode_json(request)))
+                .exchange(
+                    reqwest::Method::PATCH,
+                    &path,
+                    true,
+                    None,
+                    Some(encode_json(request)),
+                )
                 .await?,
         )
     }
@@ -50,6 +56,10 @@ impl Client {
             return Err(invalid_id());
         }
         let path = format!("/v1/spaces/{id}");
-        decode_direct(&self.exchange("DELETE", &path, true, None, None).await?)
+        decode_direct(
+            &self
+                .exchange(reqwest::Method::DELETE, &path, true, None, None)
+                .await?,
+        )
     }
 }

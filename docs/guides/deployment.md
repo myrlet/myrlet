@@ -109,9 +109,9 @@ myrlet --json approve worker:<worker-id>
 
 Approval governs later decisions and never acts retroactively on a committed claim. Rotation keeps the approval decision; revoking a Worker and re-pairing the same ID starts a fresh approval. The same operations are in the Web UI Workers page; **Settings → Security & Trust** edits the policy. See [Hub and Worker management](hub-worker-management.md) for tiers, rotation, revocation, and capabilities.
 
-### Worker configuration reload
+### Apply Worker configuration
 
-The Worker watches `worker.yaml`. An invalid edit is rejected locally and the last valid runtime configuration stays active. A valid scheduling change reconnects the Worker, and the new `worker.hello` inventory applies immediately; in-flight work is unaffected. The full reload rule is owned by [Scheduling-change reload](../architecture/worker-protocol.md#scheduling-change-reload).
+After changing `worker.yaml`, run `myrlet check config`, drain existing work and restart the Worker. The Hub uses the inventory reported in `worker.hello` on the new connection.
 
 ### Worker TLS
 
@@ -215,10 +215,10 @@ docker run -d --name myrlet-worker --restart unless-stopped \
   -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge
 ```
 
-Approve the ID printed by `pair` and verify `myrlet --json list workers` shows it online. For a real Harness, make the executable and its credentials available inside the container as described in [Harness setup](harness-setup.md), and provision any repository checkout its Tasks need. To make the Harness's native Session root available for the optional location setting, mount that directory (read-only when the Harness writes it independently) and set the Executor's `sessionDir`; no Task resolves it yet. See [Point the Worker at native Session storage](harness-setup.md#point-the-worker-at-native-session-storage-optional).
+Approve the ID printed by `pair` and verify `myrlet --json list workers` shows it online. For a real Harness, make the executable and its credentials available inside the container as described in [Harness setup](harness-setup.md), and provision any repository checkout its Tasks need.
 
 ### Readiness and health
 
-`GET /health` (also `/v1/health`) is the unauthenticated liveness probe used by container health checks. Scheduling readiness is separate: a Worker appears in `GET /v1/workers` with `online: true` and `approval: "approved"`. A pending Worker is healthy but claims nothing. See [Operations](operations.md) for monitoring.
+`GET /v1/health` is the unauthenticated liveness probe used by container health checks. Scheduling readiness is separate: a Worker appears in `GET /v1/workers` with `online: true` and `approval: "approved"`. A pending Worker is healthy but claims nothing. See [Operations](operations.md) for monitoring.
 
 Images are published by [`.github/workflows/docker.yml`](../../.github/workflows/docker.yml) on `main` (tags `edge` and `sha-*`) and on `v*` tags (`latest` and semver); pull requests build without pushing to verify the Dockerfile. Keep Hub and Workers on the same tag or digest.

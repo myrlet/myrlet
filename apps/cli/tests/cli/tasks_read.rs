@@ -65,7 +65,7 @@ async fn list_import_workers_show_and_watch() {
     ] {
         let (code, _, err) = ok_err(&args, &url).await;
         assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
-        assert!(err.contains("unknown command"), "{args:?}: {err}");
+        assert!(err.contains("unrecognized subcommand"), "{args:?}: {err}");
     }
 
     let (policies, _) = ok(&["--json", "show", "policy"], &url).await;
@@ -104,64 +104,20 @@ async fn list_import_workers_show_and_watch() {
     let event: Value = serde_json::from_str(lines[1]).unwrap();
     assert_eq!(snapshot["type"], "snapshot");
     assert_eq!(event["type"], "event");
-    assert_eq!(event["event"]["seq"], 42);
+    assert_eq!(event["event"]["kind"], "task.updated");
 }
 
-/// A clean EOF must reopen the stream at the last delivered `seq`, not re-anchor.
 #[tokio::test]
-async fn watch_resumes_after_clean_eof_at_last_delivered_cursor() {
+async fn global_watch_refreshes_after_clean_eof() {
     let hub = Hub::default();
-    *hub.events_mode.lock().unwrap() = EventsMode::Resume;
     let url = start(hub.clone()).await;
-
     let (events, _) = ok(&["watch", "--limit", "3", "--json"], &url).await;
     let lines = json_lines(&events);
-    assert_eq!(lines.len(), 4, "{events}");
-    assert_eq!(lines[0]["type"], "snapshot");
-    assert_eq!(lines[1]["event"]["seq"], 42);
-    assert_eq!(lines[2]["event"]["seq"], 43);
-    assert_eq!(lines[3]["event"]["seq"], 44);
     assert_eq!(
-        lines
-            .iter()
-            .filter(|line| line["type"] == "snapshot")
-            .count(),
-        1,
-        "{events}"
+        lines.iter().map(|line| &line["type"]).collect::<Vec<_>>(),
+        ["snapshot", "event", "event", "snapshot", "event"]
     );
-
-    let requests = hub.all();
-    let event_requests: Vec<&Recorded> = requests
-        .iter()
-        .filter(|request| request.path == "/v1/events")
-        .collect();
-    assert_eq!(event_requests.len(), 2, "{requests:?}");
-    assert_eq!(event_requests[0].last_event_id.as_deref(), Some("41"));
-    assert_eq!(event_requests[1].last_event_id.as_deref(), Some("43"));
-}
-
-/// Only `410 CursorExpired` re-anchors; the reopen uses the fresh snapshot cursor.
-#[tokio::test]
-async fn watch_reloads_snapshot_only_when_the_cursor_expires() {
-    let hub = Hub::default();
-    *hub.events_mode.lock().unwrap() = EventsMode::ExpireFirst;
-    let url = start(hub.clone()).await;
-
-    let (events, _) = ok(&["watch", "--limit", "1", "--json"], &url).await;
-    let lines = json_lines(&events);
-    assert_eq!(lines.len(), 3, "{events}");
-    assert_eq!(lines[0]["type"], "snapshot");
-    assert_eq!(lines[1]["type"], "snapshot");
-    assert_eq!(lines[2]["event"]["seq"], 45);
-
-    let requests = hub.all();
-    let event_requests: Vec<&Recorded> = requests
-        .iter()
-        .filter(|request| request.path == "/v1/events")
-        .collect();
-    assert_eq!(event_requests.len(), 2, "{requests:?}");
-    assert_eq!(event_requests[0].last_event_id.as_deref(), Some("41"));
-    assert_eq!(event_requests[1].last_event_id.as_deref(), Some("41"));
+    assert!(hub.all().iter().all(|r| r.last_event_id.is_none()));
 }
 
 #[tokio::test]

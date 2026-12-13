@@ -1,15 +1,20 @@
-//! Committed event streams, cancellation reports, and cursor expiry.
+//! Committed event streams, cancellation reports, and idempotent replies.
 
 use crate::support::*;
 
 #[tokio::test]
-async fn a_mutation_returns_every_event_its_transaction_committed_in_sequence_order() {
+async fn a_mutation_returns_every_event_its_transaction_committed_after_commit() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
 
-    // Creation of a ready Task commits both `task.created` (seq 1) and `task.queued` (seq 2).
+    // Creation of a ready Task commits both `task.created` and `task.queued`.
     let (root, events, replay) = store
-        .create_task("multi".into(), definition("root"), None, T0)
+        .create_task(
+            "multi".into(),
+            definition("root"),
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     assert!(!replay);
@@ -17,13 +22,6 @@ async fn a_mutation_returns_every_event_its_transaction_committed_in_sequence_or
     assert_eq!(kinds, ["task.created", "task.queued"]);
     assert_eq!(events[0].payload["status"], "queued");
     assert_eq!(events[0].payload["taskId"], root.id.as_str());
-    let seqs: Vec<u64> = events.iter().map(|event| event.seq).collect();
-    assert_eq!(
-        seqs[1],
-        seqs[0] + 1,
-        "events arrive in durable sequence order, none overwritten"
-    );
-
     // A dependency completed by `/finish` promotes it and returns its `task.queued` event
     // after the `task.finished` one, so the live stream sees the promoted Task too.
     let prerequisite = submit(&store, "prereq", child("prereq", &root.id)).await;
@@ -31,16 +29,25 @@ async fn a_mutation_returns_every_event_its_transaction_committed_in_sequence_or
         .claim_task(worker(), claim(&prerequisite.id), T0)
         .await
         .unwrap()
-        .0
-        .task;
-    assert_eq!(dispatched.status, TaskStatus::Dispatched);
+        .0;
+    assert_eq!(
+        store
+            .get_task(dispatched.task_id.clone())
+            .await
+            .unwrap()
+            .state,
+        protocol::TaskState::Execution(TaskStatus::Dispatched)
+    );
     let mut dependent_definition = child("dependent", &root.id);
     dependent_definition.dependencies = vec![prerequisite.id.clone()];
     let dependent = submit(&store, "dependent", dependent_definition).await;
-    assert_eq!(dependent.status, TaskStatus::Held);
+    assert_eq!(
+        dependent.state,
+        protocol::TaskState::Execution(TaskStatus::Held)
+    );
 
     let (_, finish_events) = store
-        .record_finish(worker(), dispatched.id.clone(), finish(), T0)
+        .record_finish(worker(), dispatched.task_id.clone(), finish(), T0)
         .await
         .unwrap();
     let finish_kinds: Vec<&str> = finish_events
@@ -48,10 +55,6 @@ async fn a_mutation_returns_every_event_its_transaction_committed_in_sequence_or
         .map(|event| event.kind.as_str())
         .collect();
     assert_eq!(finish_kinds, ["task.finished", "task.queued"]);
-    assert!(
-        finish_events[1].seq > finish_events[0].seq,
-        "the promotion event follows the finish event in durable order"
-    );
     assert_eq!(
         finish_events[1].payload["taskId"].as_str(),
         Some(dependent.id.as_str()),
@@ -60,7 +63,12 @@ async fn a_mutation_returns_every_event_its_transaction_committed_in_sequence_or
 
     // An idempotent replay publishes nothing: the transaction wrote no new events.
     let (_, replay_events, replay) = store
-        .create_task("multi".into(), definition("root"), None, T0)
+        .create_task(
+            "multi".into(),
+            definition("root"),
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     assert!(replay);
@@ -77,7 +85,7 @@ async fn a_duplicate_cancellation_report_is_recorded_without_a_second_event() {
             "cancel-op".into(),
             record.id.clone(),
             cancel_request(),
-            None,
+            store::access::Coordinator::Admin,
             T0,
         )
         .await
@@ -149,7 +157,10 @@ async fn a_cancellation_report_for_a_non_cancelled_task_is_not_recorded() {
     );
     assert!(event.is_none(), "an ignored answer emits no event");
     let task = store.get_task(record.id).await.unwrap();
-    assert_eq!(task.status, TaskStatus::Dispatched);
+    assert_eq!(
+        task.state,
+        protocol::TaskState::Execution(TaskStatus::Dispatched)
+    );
     assert_eq!(
         task.cancel_state, None,
         "the stored cancellation answer is untouched"
@@ -157,37 +168,14 @@ async fn a_cancellation_report_for_a_non_cancelled_task_is_not_recorded() {
 }
 
 #[tokio::test]
-async fn event_backfill_and_cursor_expiry() {
-    let store = HubStore::open_in_memory().unwrap();
-    for index in 0..4 {
-        submit(&store, &format!("e{index}"), definition("e")).await;
-    }
-    let latest = store.latest_seq().await.unwrap();
-    // Each ready Task emits `task.created` plus `task.queued`.
-    assert_eq!(latest, 8);
-    assert!(matches!(
-        store.list_events_after(latest + 1, 100, 10_000).await,
-        Err(StoreError::InvalidInput(_))
-    ));
-    let backfill = store.list_events_after(0, 100, 10_000).await.unwrap();
-    assert!(backfill.len() >= 4);
-    assert!(store
-        .list_events_after(latest, 100, 10_000)
-        .await
-        .unwrap()
-        .is_empty());
-    assert!(matches!(
-        store.list_events_after(0, 100, 3).await,
-        Err(StoreError::CursorExpired)
-    ));
-}
-
-#[tokio::test]
 async fn cancelling_an_unclaimed_task_keeps_the_operator_reason() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let record = submit(&store, "unclaimed", definition("unclaimed")).await;
-    assert_eq!(record.status, TaskStatus::Queued);
+    assert_eq!(
+        record.state,
+        protocol::TaskState::Execution(TaskStatus::Queued)
+    );
     assert_eq!(record.claimed_worker_id, None);
 
     let reason = "operator stopped the queued Task";
@@ -198,7 +186,7 @@ async fn cancelling_an_unclaimed_task_keeps_the_operator_reason() {
             CancelTaskRequest {
                 reason: Some(reason.into()),
             },
-            None,
+            store::access::Coordinator::Admin,
             T0,
         )
         .await
@@ -209,8 +197,7 @@ async fn cancelling_an_unclaimed_task_keeps_the_operator_reason() {
         "the unclaimed Task has no Worker to notify"
     );
     assert_eq!(event.unwrap().kind, "task.cancelled");
-    assert_eq!(cancelled.status, TaskStatus::Cancelled);
-    assert_eq!(cancelled.cancel_reason.as_deref(), Some(reason));
+    assert_eq!(cancelled.status, Some(TaskStatus::Cancelled));
 
     let stored = store.get_task(record.id).await.unwrap();
     assert_eq!(
@@ -233,15 +220,15 @@ async fn an_oversized_cancel_reason_is_rejected_before_any_write() {
             "cancel-oversized".into(),
             record.id.clone(),
             oversized,
-            None,
+            store::access::Coordinator::Admin,
             T0,
         )
         .await;
     assert!(matches!(rejected, Err(StoreError::InvalidInput(_))));
     let unchanged = store.get_task(record.id.clone()).await.unwrap();
     assert_eq!(
-        unchanged.status,
-        TaskStatus::Queued,
+        unchanged.state,
+        protocol::TaskState::Execution(TaskStatus::Queued),
         "validation precedes every durable mutation"
     );
     assert_eq!(unchanged.cancel_reason, None);
@@ -255,11 +242,19 @@ async fn an_oversized_cancel_reason_is_rejected_before_any_write() {
             CancelTaskRequest {
                 reason: Some(at_bound.clone()),
             },
-            None,
+            store::access::Coordinator::Admin,
             T0 + 1,
         )
         .await
         .unwrap();
     assert!(!replay);
-    assert_eq!(cancelled.cancel_reason.as_deref(), Some(at_bound.as_str()));
+    assert_eq!(
+        store
+            .get_task(cancelled.id)
+            .await
+            .unwrap()
+            .cancel_reason
+            .as_deref(),
+        Some(at_bound.as_str())
+    );
 }

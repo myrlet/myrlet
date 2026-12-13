@@ -12,7 +12,7 @@ Harness Sessions and Harness-managed Workspaces are private to the Harness and a
 - No self-parenting and no parent cycles.
 - **Sibling dependencies only**: `dependencies` may reference only Tasks with the same `parentTaskId` (Roots may depend on other Roots). Cycles are rejected, both at submission and when dependencies are edited.
 - Dependency satisfaction is a deterministic readiness check, not a DAG workflow engine: a declared dependency is satisfied **only** when its status is `finished`.
-- **Parent vs. subtree**: Creating Subtasks does not finish a Parent. A claimed Parent ends via its Worker's `finished` report; a coordination-only Parent that was never claimed may be explicitly marked `finished` via `POST /v1/tasks/{id}/finish` (never fabricating a Worker report). Subtree counts are derived views and never change the Parent's status.
+- An execution parent ends through its own Worker report regardless of its children. [Coordination Tasks](#coordination-only-parents) derive their display from children.
 
 ## Ownership
 
@@ -29,11 +29,11 @@ There is **no separate dispatch step**: `submit` authorizes a Task for execution
 
 - A `finished` prerequisite releases its waiting siblings; a `cancelled` prerequisite **keeps them `held`**.
 - Only an explicit authorized action changes a dependency or cancels a dependent. Cancellation never edits the graph or cascades on its own.
-- `submit` and `import` are idempotent under `Idempotency-Key`, scoped to the effective caller (the Admin principal or one Worker). A retry by the same caller with the same key and request replays the originally committed Task(s); reusing that key for a different request body returns `409 IdempotencyConflict`; a different caller reusing that key never receives another caller's cached result and performs its own operation instead.
+- `submit` and `import` are idempotent under `Idempotency-Key`, scoped to the effective caller (the Admin principal or one Worker). A retry by the same caller with the same key and request returns the original receipt(s), even if the Tasks changed since; reusing that key for a different request body returns `409 IdempotencyConflict`; a different caller reusing that key never receives another caller's cached result and performs its own operation instead.
 
 ### Edits to an unclaimed Task
 
-While a Task is `draft`, `held`, or `queued` (unclaimed), any `TaskDefinition` field or `dependencies` may be edited (`POST /v1/tasks/{id}`) by a principal with authority on the Task, except `parentTaskId`, `sourceTaskId`, and `clientRef`, which are immutable. The Hub revalidates sibling rules, rejects cycles, recomputes `held` ⇄ `queued`, and reissues wakeups. A `draft` is the one exception to the executable-definition requirement: its `prompt` may stay blank, and no edit releases it from `draft`. There is no version fence: the single SQLite writer checks the Task is still unclaimed inside the transaction, and among authorized writers the last write wins. An edit that races a claim fails with `409 InvalidTransition`, so a claimed Task keeps the execution context it was claimed with.
+While a Task is `draft`, `held`, or `queued` (unclaimed), any `TaskDefinition` field or `dependencies` may be edited (`PATCH /v1/tasks/{id}`) by a principal with authority on the Task, except `kind`, `parentTaskId`, `sourceTaskId`, and `clientRef`, which are immutable. The Hub merges supplied fields inside the transaction, including individual `routing` and `execution` fields. Omission preserves the stored value. Null clears `input`, `expectedOutput`, optional preferences or `timeoutSeconds`. Arrays and opaque maps replace their entire field. Only a changed dependency set triggers sibling and cycle checks, edge replacement and readiness recomputation. A `draft` is the one exception to the executable-definition requirement: its `prompt` may stay blank, and no edit releases it from `draft`. There is no version fence: the single SQLite writer checks the Task is still unclaimed inside the transaction, and among authorized writers the last write wins. An edit that races a claim fails with `409 InvalidTransition`, so a claimed Task keeps the execution context it was claimed with.
 
 ## Draft Capture, Trigger, and Repeat
 
@@ -74,7 +74,7 @@ An edit to the successor affects only the successor and the drafts copied from i
 
 ## Lifecycle
 
-Every Task has one Hub-owned `status` from six values:
+Every Execution Task has one Hub-owned `status` from six values:
 
 | Status | Meaning |
 | --- | --- |
@@ -82,7 +82,7 @@ Every Task has one Hub-owned `status` from six values:
 | `held` | Submitted or triggered, but at least one dependency is not `finished`. Not claimable. |
 | `queued` | Authorized and readiness-satisfied, waiting for an eligible Worker to claim it. No claim yet. |
 | `dispatched` | A Worker claimed the Task; the Task records its `claimedWorkerId` and `slotId`. |
-| `finished` | The claiming Worker reported that handling ended (or an authorized principal finished a coordination-only Task). Not a success/failure verdict. |
+| `finished` | The claiming Worker reported that handling ended. Not a success/failure verdict. |
 | `cancelled` | Explicitly cancelled. Terminal. |
 
 ### Legal Transitions
@@ -90,7 +90,6 @@ Every Task has one Hub-owned `status` from six values:
 - `draft -> queued` or `draft -> held` (an authorized manual trigger) or `draft -> cancelled`.
 - `held -> queued` (a dependency `finished` or an edit made the Task ready), `queued -> held` (an edit added or reactivated an unfinished dependency), or `held -> cancelled`.
 - `queued -> dispatched` (a Worker's committed claim) or `queued -> cancelled`.
-- `held` or `queued` -> `finished` **only** via `POST /v1/tasks/{id}/finish` for a coordination-only Task that was never claimed.
 - `dispatched -> finished` (Worker HTTP finish report).
 - Any non-terminal state (`draft | held | queued | dispatched`) `-> cancelled`.
 - `finished` and `cancelled` are terminal. **`cancelled` is never overwritten by a later finish report.** A `draft` is never directly finished and is never claimed.
@@ -107,8 +106,9 @@ Archived is a lifecycle attribute, not a seventh status; the six `status` values
 
 ## Task Definition
 
-Client-supplied fields may be changed only by the pending edits above. `parentTaskId`, `sourceTaskId`, and `clientRef` are always immutable.
+Client-supplied fields may be changed only by the pending edits above. `kind`, `parentTaskId`, `sourceTaskId`, and `clientRef` are always immutable.
 
+- **Kind**: `kind` (`execution` by default, or `coordination`; see [Coordination-only Parents](#coordination-only-parents)).
 - **Relationships**: `parentTaskId`, `sourceTaskId`, `dependencies`.
 - **Classification**: `spaceId` (stable identifier of an existing [Space](spaces.md), default `"general"`, retrieval/filter and Prompt scope), `tags` (unchanged, independent free-form labels).
 - **Instruction**: `title`, `prompt`, optional `input`, `expectedOutput`, `externalReferences`, `metadata`.
@@ -120,7 +120,7 @@ Hub generates and owns: `id`, `rootTaskId`, `depth`, `status`, `ownerWorkerId`, 
 
 ### Concurrency
 
-Task mutations (draft creation, submit, edit, manual trigger, cancel, coordination-only finish) accept an `Idempotency-Key`. Safety comes from the single SQLite writer checking preconditions (status, claim state) inside each transaction plus the unique claim; among authorized writers the last write wins. There is no optimistic version field and no ownership fence beyond Task ownership itself.
+Task mutations (draft creation, submit, edit, manual trigger, cancel) accept an `Idempotency-Key`. Safety comes from the single SQLite writer checking preconditions (status, claim state) inside each transaction plus the unique claim; among authorized writers the last write wins. There is no optimistic version field and no ownership fence beyond Task ownership itself.
 
 ### Minimal Task Definition Example
 
@@ -137,7 +137,7 @@ Task mutations (draft creation, submit, edit, manual trigger, cancel, coordinati
 - The policy is a TaskDefinition execution field, accepted through the existing creation/import paths, editable only while unclaimed, and copied with the definition on retry/repeat. Unknown values are invalid input. No runtime policy switching or Web creation form.
 - Manual completion requires `claude`, `codex` or `pi`; Process-only Workers are ineligible. Filter configured Executor kinds for compatibility before applying the existing soft preference/order. A Task with no compatible online Worker remains queued; an incompatible explicit claim cannot commit. See [Wakeup and claim](worker-protocol.md#wakeup-and-claim).
 - `timeoutSeconds` remains a whole-execution wall-clock bound from execution start, including every turn, idle period and graceful drain. Append, settlement and Close never pause or reset it. On expiry reject new work and end handling through the existing timeout/ProcessRunner termination and safe cleanup path, even during drain. Without a configured timeout a usable manual execution may wait indefinitely until authorized Close or an existing termination condition; no idle TTL, inactivity detection, automatic close heuristic or new timer.
-- Graceful Close is distinct from coordination-only Finish and Cancel. Only the claiming Worker reports handling ended after existing process-group safety checks. See [Interactive execution](harness-integration.md#interactive-execution) and [Live Task control](hub-api.md#live-task-control).
+- Graceful Close is distinct from Cancel. Only the claiming Worker reports handling ended after existing process-group safety checks. See [Interactive execution](harness-integration.md#interactive-execution) and [Live Task control](hub-api.md#live-task-control).
 
 ## Task Bundle Import
 
@@ -149,4 +149,8 @@ A business retry creates a new `held`/`queued` Task linked via `sourceTaskId` an
 
 ## Coordination-only Parents
 
-A Parent used purely to group work is never claimed. It stays `held` while its own declared dependencies are unfinished and can be closed with `POST /v1/tasks/{id}/finish` once that work is done; parentage alone never finishes a parent. This is the whole coordination model: there is no Planner, DAG engine, OR-join, or approval step.
+Submit or import a Task with immutable `kind: "coordination"` and a title. `kind` defaults to `execution`. Either kind can be a root or child under the same ownership rules. The shell has no claim, Slot, Worker report, terminal stamp, draft, repeat, cancellation, routing, execution options or manual Finish. It may hold descriptive fields including an optional prompt. Its owner may edit those fields at any time.
+
+Read `kind` and `status` together. A nonempty group whose children are all terminal displays `finished`. A dispatched child or an active nested group makes it `active`. All other groups, including empty ones, display `pending`. A cancelled child counts as terminal and stays visible in subtree counts. Follow only coordination children recursively. An execution child contributes its own state even if it has children. New unfinished children change the projection immediately. No parent writes or scheduling occur.
+
+Status filters, fleet status totals and subtree counters count executions only. Unfiltered lists and snapshots include both kinds. Coordination groups have no terminal timestamp, so archival sweeps leave them in place even when all children have been archived. `archived=only` selects executions. Only execution siblings can depend on each other. Name the individual known prerequisite IDs explicitly. Adding more children never changes those edges. A cancelled execution still blocks dependents. Keep already claimed work as execution and use an explicit follow-up sibling when useful.

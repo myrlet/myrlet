@@ -30,10 +30,7 @@ pub async fn start_device_authorization(
 ) -> Result<DeviceAuthorizationResponse, ClientError> {
     let http = transport::client(ca_file)?;
     let url = format!("{}/v1/auth/device-requests", normalize_origin(base_url)?);
-    let (status, body) = transport::send(&http, "POST", &url, None, None, None).await?;
-    if !(200..300).contains(&status) {
-        return Err(ClientError::from_http_response(status, &body));
-    }
+    let body = transport::send(&http, reqwest::Method::POST, &url, None, None, None).await?;
     decode_direct(&body)
 }
 
@@ -46,12 +43,11 @@ pub async fn poll_device_token(
     let http = transport::client(ca_file)?;
     let url = format!("{}/v1/auth/device-token", normalize_origin(base_url)?);
     let authorization = format!("Device {device_code}");
-    let (status, body) =
-        transport::send_with_authorization(&http, "POST", &url, &authorization).await?;
-    // `202` and `200` are both meaningful bodies; the tagged enum distinguishes them.
-    if status != 200 && status != 202 {
-        return Err(ClientError::from_http_response(status, &body));
-    }
+    let request = http
+        .post(url)
+        .header(reqwest::header::AUTHORIZATION, authorization);
+    // Both 202 and 200 carry the tagged response. Reject other statuses.
+    let body = transport::execute(request, |status| matches!(status, 200 | 202)).await?;
     decode_direct(&body)
 }
 
@@ -104,7 +100,9 @@ impl HubAdmin {
     /// Revoke one Admin CLI credential.
     pub async fn revoke_credential(&self, credential_id: &str) -> Result<(), ClientError> {
         let path = format!("/v1/admin/credentials/{}", encode_segment(credential_id)?);
-        self.exchange("DELETE", &path, None).await.map(|_| ())
+        self.exchange(reqwest::Method::DELETE, &path, None)
+            .await
+            .map(|_| ())
     }
 
     /// Rotate the shared Web Admin Token; the new token is returned once.
@@ -112,27 +110,22 @@ impl HubAdmin {
         decode_direct(&self.post_empty("/v1/admin/web-token/rotate").await?)
     }
 
-    async fn get(&self, path: &str) -> Result<Vec<u8>, ClientError> {
-        self.exchange("GET", path, None).await
+    async fn get(&self, path: &str) -> Result<bytes::Bytes, ClientError> {
+        self.exchange(reqwest::Method::GET, path, None).await
     }
 
-    async fn post_empty(&self, path: &str) -> Result<Vec<u8>, ClientError> {
-        self.exchange("POST", path, None).await
+    async fn post_empty(&self, path: &str) -> Result<bytes::Bytes, ClientError> {
+        self.exchange(reqwest::Method::POST, path, None).await
     }
 
     async fn exchange(
         &self,
-        method: &str,
+        method: reqwest::Method,
         path: &str,
         body: Option<Vec<u8>>,
-    ) -> Result<Vec<u8>, ClientError> {
+    ) -> Result<bytes::Bytes, ClientError> {
         let url = format!("{}{path}", self.base_url);
-        let (status, body) =
-            transport::send(&self.http, method, &url, Some(&self.bearer), None, body).await?;
-        if (200..300).contains(&status) {
-            return Ok(body);
-        }
-        Err(ClientError::from_http_response(status, &body))
+        transport::send(&self.http, method, &url, Some(&self.bearer), None, body).await
     }
 }
 
@@ -153,10 +146,6 @@ fn encode_segment(raw: &str) -> Result<String, ClientError> {
 
 /// Require an absolute `http(s)` base URL with no query or fragment; drop any trailing slash.
 pub(crate) fn normalize_origin(raw: &str) -> Result<String, ClientError> {
-    let parsed =
-        url::Url::parse(raw.trim()).map_err(|_| ClientError::InvalidUrl(raw.to_string()))?;
-    if !matches!(parsed.scheme(), "http" | "https") || parsed.host().is_none() {
-        return Err(ClientError::InvalidUrl(raw.to_string()));
-    }
-    Ok(parsed.origin().ascii_serialization())
+    protocol::canonical_origin(raw)
+        .ok_or_else(|| ClientError::InvalidUrl("expected an HTTP(S) origin".into()))
 }

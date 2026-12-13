@@ -1,56 +1,43 @@
 {
   "schemaVersion": "myrlet.snapshot/v1",
-  "generatedAtMs": 1764001000000,
-  "eventCursor": 42,
+  "generatedAtMs": 1797120600000,
   "tasksTruncated": false,
-  "totalTasks": 1,
+  "totalTasks": 4,
   "workers": [
     {
-      "workerId": "A1B2C3D4E5F60000",
+      "workerId": "0123456789ABCDEF",
       "online": true,
       "revoked": false,
       "approval": "approved",
       "permissionTier": "owner",
-      "lastSeenAtMs": 1764000990000,
+      "lastSeenAtMs": 1797120590000,
       "activeTasks": 1,
       "inventory": {
         "slots": 2,
-        "capabilities": ["shell", "docker"],
+        "capabilities": ["shell"],
         "executors": [
-          {
-            "kind": "claude",
-            "models": ["claude-sonnet-5-5"]
-          },
-          {
-            "kind": "codex",
-            "models": []
-          }
+          { "kind": "claude", "models": ["claude-sonnet-5-5"] },
+          { "kind": "codex", "models": [] }
         ]
       },
-      "unknownCapabilities": ["gpu"],
+      "unknownCapabilities": [],
       "name": "builder",
       "roles": ["ci"],
       "metrics": {
         "latest": {
-          "sampleSeq": 42,
-          "sampledAtMs": 1764000990000,
+          "sampleSeq": 1797120590000,
+          "sampledAtMs": 1797120590000,
           "intervalMs": 10000,
           "scope": "container",
-          "cpu": {
-            "usageCores": 1.25,
-            "capacityCores": 2.0
-          },
-          "memory": {
-            "usedBytes": 1073741824,
-            "capacityBytes": 4294967296
-          },
+          "cpu": { "usageCores": 1.25, "capacityCores": 2.0 },
+          "memory": { "usedBytes": 1073741824, "capacityBytes": 4294967296 },
           "disk": {
             "totalBytes": 107374182400,
             "availableBytes": 53687091200,
             "readBytesPerSecond": 102400.0,
             "writeBytesPerSecond": 204800.0
           },
-          "acceptedAtMs": 1764000991000
+          "acceptedAtMs": 1797120591000
         },
         "freshness": "fresh"
       }
@@ -58,30 +45,59 @@
   ],
   "tasks": [
     {
-      "id": "ABCDEFGHJKMNPQRS",
-      "parentTaskId": null,
-      "rootTaskId": "ABCDEFGHJKMNPQRS",
-      "depth": 0,
+      "id": "ABCDEFGHJKMNPQ03",
+      "parentTaskId": "ABCDEFGHJKMNPQ00",
+      "rootTaskId": "ABCDEFGHJKMNPQ00",
+      "depth": 2,
       "sourceTaskId": null,
-      "dependencies": [],
-      "blockedBy": [],
+      "dependencies": ["ABCDEFGHJKMNPQ02"],
+      "blockedBy": [{ "taskId": "ABCDEFGHJKMNPQ02", "status": "dispatched" }],
       "spaceId": "general",
-      "title": "Cross-check the Web wire fixtures",
-      "status": "dispatched",
-      "createdAtMs": 1764000000000,
-      "updatedAtMs": 1764000300000,
+      "title": "Publish release notes",
+      "kind": "execution",
+      "status": "held",
+      "createdAtMs": 1797120000300,
+      "updatedAtMs": 1797120000300,
       "finishedAtMs": null,
       "archivedAtMs": null,
-      "claimedWorkerId": "A1B2C3D4E5F60000",
+      "claimedWorkerId": null,
+      "slotId": null,
+      "executorKind": null,
+      "cancelState": null,
+      "progressSummary": null,
+      "activityCount": 0,
+      "subtree": {
+        "total": 1,
+        "draft": 0,
+        "held": 1,
+        "queued": 0,
+        "dispatched": 0,
+        "finished": 0,
+        "cancelled": 0
+      }
+    },
+    {
+      "id": "ABCDEFGHJKMNPQ02",
+      "parentTaskId": "ABCDEFGHJKMNPQ00",
+      "rootTaskId": "ABCDEFGHJKMNPQ00",
+      "depth": 2,
+      "sourceTaskId": null,
+      "dependencies": ["ABCDEFGHJKMNPQ01"],
+      "blockedBy": [],
+      "spaceId": "general",
+      "title": "Verify release artifacts",
+      "kind": "execution",
+      "status": "dispatched",
+      "createdAtMs": 1797120000200,
+      "updatedAtMs": 1797120310000,
+      "finishedAtMs": null,
+      "archivedAtMs": null,
+      "claimedWorkerId": "0123456789ABCDEF",
       "slotId": "slot-1",
       "executorKind": "claude",
-      "cancelState": "uncertain",
-      "progressSummary": {
-        "resolvedSteps": 1,
-        "totalSteps": 3,
-        "percentage": 33
-      },
-      "activityCount": 12,
+      "cancelState": null,
+      "progressSummary": { "resolvedSteps": 1, "totalSteps": 3, "percentage": 33 },
+      "activityCount": 9,
       "subtree": {
         "total": 1,
         "draft": 0,
@@ -89,6 +105,70 @@
         "queued": 0,
         "dispatched": 1,
         "finished": 0,
+        "cancelled": 0
+      }
+    },
+    {
+      "id": "ABCDEFGHJKMNPQ01",
+      "parentTaskId": "ABCDEFGHJKMNPQ00",
+      "rootTaskId": "ABCDEFGHJKMNPQ00",
+      "depth": 2,
+      "sourceTaskId": null,
+      "dependencies": [],
+      "blockedBy": [],
+      "spaceId": "general",
+      "title": "Build release artifacts",
+      "kind": "execution",
+      "status": "finished",
+      "createdAtMs": 1797120000100,
+      "updatedAtMs": 1797120300000,
+      "finishedAtMs": 1797120300000,
+      "archivedAtMs": null,
+      "claimedWorkerId": "0123456789ABCDEF",
+      "slotId": "slot-1",
+      "executorKind": "claude",
+      "cancelState": null,
+      "progressSummary": { "resolvedSteps": 2, "totalSteps": 2, "percentage": 100 },
+      "activityCount": 12,
+      "subtree": {
+        "total": 1,
+        "draft": 0,
+        "held": 0,
+        "queued": 0,
+        "dispatched": 0,
+        "finished": 1,
+        "cancelled": 0
+      }
+    },
+    {
+      "id": "ABCDEFGHJKMNPQ00",
+      "parentTaskId": null,
+      "rootTaskId": "ABCDEFGHJKMNPQ00",
+      "depth": 1,
+      "sourceTaskId": null,
+      "dependencies": [],
+      "blockedBy": [],
+      "spaceId": "general",
+      "title": "Release 0.1.0",
+      "kind": "coordination",
+      "status": "active",
+      "createdAtMs": 1797120000000,
+      "updatedAtMs": 1797120000000,
+      "finishedAtMs": null,
+      "archivedAtMs": null,
+      "claimedWorkerId": null,
+      "slotId": null,
+      "executorKind": null,
+      "cancelState": null,
+      "progressSummary": null,
+      "activityCount": 0,
+      "subtree": {
+        "total": 3,
+        "draft": 0,
+        "held": 1,
+        "queued": 0,
+        "dispatched": 1,
+        "finished": 1,
         "cancelled": 0
       }
     }

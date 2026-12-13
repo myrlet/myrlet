@@ -25,7 +25,10 @@ function makeActivityState(items: readonly ActivityItem[]): TaskActivityState {
   };
 }
 
-/** One item per Activity kind, exercising every typed payload the UI must render. */
+/**
+ * One item per Activity kind, exercising every typed payload the UI must render. `seq` has gaps
+ * (3 and 8) exactly as the Hub may serve them.
+ */
 const allKinds: readonly ActivityItem[] = [
   {
     seq: 0,
@@ -34,22 +37,25 @@ const allKinds: readonly ActivityItem[] = [
   },
   {
     seq: 1,
-    kind: "command",
+    kind: "toolCall",
     data: {
       status: "completed",
-      command: "cargo test",
+      name: "Bash",
+      input: { command: "cargo test" },
       output: "test failed: exit 101",
-      exitCode: 101,
       isError: true,
+      durationMs: 5300,
     },
+    sourceId: "toolu_01",
+    parentSeq: 0,
   },
   {
     seq: 2,
     kind: "error",
-    data: { text: "Model rate limit exceeded\nRetry after 30s" },
+    data: { text: "Model rate limit exceeded\nRetry after 30s", code: "overloaded_error" },
   },
   {
-    seq: 3,
+    seq: 4,
     kind: "notification",
     data: {
       text: "Published code change",
@@ -59,46 +65,30 @@ const allKinds: readonly ActivityItem[] = [
     },
   },
   {
-    seq: 4,
+    seq: 5,
     kind: "reasoning",
     data: { status: "completed", durationMs: 1200 },
   },
   {
-    seq: 5,
-    kind: "fileRead",
-    data: { status: "completed", path: "src/main.rs", startLine: 10, lineLimit: 20 },
-  },
-  {
     seq: 6,
-    kind: "fileChange",
-    data: {
-      status: "completed",
-      files: [
-        { path: "src/config.rs", action: "modify", addedLines: 12, deletedLines: 3 },
-        { path: "src/main.rs", action: "modify", addedLines: null, deletedLines: null },
-      ],
-    },
-  },
-  {
-    seq: 7,
-    kind: "toolCall",
-    data: { status: "completed", name: "WebFetch", output: "ok" },
-  },
-  {
-    seq: 8,
     kind: "backgroundTask",
     data: { taskId: "task-1", status: "running", description: "Building" },
   },
   {
-    seq: 9,
+    seq: 7,
     kind: "lifecycle",
     data: { scope: "session", phase: "start" },
   },
   {
-    seq: 10,
+    seq: 9,
     kind: "unknown",
     sourceType: "new_event",
     data: { count: 2 },
+  },
+  {
+    seq: 10,
+    kind: "omitted",
+    data: { omittedBytes: 3000000 },
   },
 ];
 
@@ -143,18 +133,6 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       expect(row?.getAttribute("data-kind")).toBe(item.kind);
     }
 
-    // Collapsed Harness error row shows the first line of its text, not a generic missing-output note.
-    const harnessErrorRow = container.querySelector<HTMLElement>('li[data-seq="2"]');
-    expect(harnessErrorRow?.getAttribute("data-error")).toBe("true");
-    expect(harnessErrorRow?.textContent).toContain("Harness error");
-    expect(harnessErrorRow?.textContent).toContain("Model rate limit exceeded");
-    expect(harnessErrorRow?.textContent).not.toContain("Output not recorded");
-
-    // A non-zero exit stays on its command row.
-    const commandRow = container.querySelector<HTMLElement>('li[data-seq="1"]');
-    expect(commandRow?.getAttribute("data-error")).toBe("true");
-    expect(commandRow?.textContent).toContain("Tool reported error");
-
     const filters = within(screen.getByRole("group", { name: "Filter Activity" }));
     const shownSeqs = (): string[] =>
       Array.from(
@@ -162,17 +140,28 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
         (element) => element.getAttribute("data-seq") ?? "",
       );
 
-    // Errors keeps the failed command and the Harness error.
+    // Sparse seq stays in the served order; no row is invented for a gap.
+    expect(shownSeqs()).toEqual(["0", "1", "2", "4", "5", "6", "7", "9", "10"]);
+
+    // Collapsed Harness error row shows the first line of its text, not a generic missing-output note.
+    const harnessErrorRow = container.querySelector<HTMLElement>('li[data-seq="2"]');
+    expect(harnessErrorRow?.getAttribute("data-error")).toBe("true");
+    expect(harnessErrorRow?.textContent).toContain("Harness error");
+    expect(harnessErrorRow?.textContent).toContain("Model rate limit exceeded");
+    expect(harnessErrorRow?.textContent).not.toContain("Output not recorded");
+
+    // A reported tool error stays on its tool call row.
+    const toolRow = container.querySelector<HTMLElement>('li[data-seq="1"]');
+    expect(toolRow?.getAttribute("data-error")).toBe("true");
+    expect(toolRow?.textContent).toContain("Tool reported error");
+
+    // Errors keeps the failed tool call and the Harness error.
     fireEvent.click(filters.getByRole("button", { name: /^Errors/ }));
     expect(filters.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("false");
     expect(filters.getAllByRole("button", { pressed: true })).toEqual([
       filters.getByRole("button", { name: /^Errors/ }),
     ]);
     expect(shownSeqs()).toEqual(["1", "2"]);
-
-    // Files includes only file reads and changes.
-    fireEvent.click(filters.getByRole("button", { name: "Files" }));
-    expect(shownSeqs()).toEqual(["5", "6"]);
     // The count is the actual filtered rows over the full captured total.
     expect(container.querySelector(".activity-count")?.textContent).toBe(`2/${allKinds.length}`);
 
@@ -180,12 +169,44 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     fireEvent.click(filters.getByRole("button", { name: "Messages" }));
     expect(shownSeqs()).toEqual(["0"]);
 
-    // The compact toolbar exposes exactly All / Errors / Files / Messages.
+    // The compact toolbar exposes exactly All / Errors / Messages.
     const filterNames = within(screen.getByRole("group", { name: "Filter Activity" }))
       .getAllByRole("button")
       .map((button) => button.textContent?.replace(/\d+/g, "").trim());
-    expect(filterNames).toEqual(["All", "Errors", "Files", "Messages"]);
+    expect(filterNames).toEqual(["All", "Errors", "Messages"]);
     expect(filters.queryByRole("button", { name: "Notifications" })).toBeNull();
+  });
+
+  it("renders a tool call generically from its native name, input, output and duration", () => {
+    const task = makeTaskRecord("task-tool", { status: "finished", activityCount: allKinds.length });
+    const { container } = render(
+      <ActivityTabView task={task} activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />,
+    );
+    const row = container.querySelector<HTMLElement>('li[data-seq="1"]') as HTMLElement;
+    // Collapsed: the native name and a one-line input preview, plus the reported duration.
+    expect(row.querySelector(".log-summary")?.textContent).toBe('Bash · {"command":"cargo test"}');
+    expect(row.querySelector(".activity-duration-badge")?.textContent).toBe("5.3s");
+    expect(row.querySelector(".activity-exit-badge")).toBeNull();
+
+    fireEvent.click(within(row).getByRole("button", { name: /expand/ }));
+    const values = Array.from(row.querySelectorAll(".activity-io-value"), (element) => element.textContent);
+    expect(values).toEqual([JSON.stringify({ command: "cargo test" }, null, 2), "test failed: exit 101"]);
+    expect(row.textContent).toContain("Bash");
+  });
+
+  it("renders an oversized item as its own omitted kind and points to the archive", () => {
+    const task = makeTaskRecord("task-omitted", { status: "finished", activityCount: allKinds.length });
+    const { container } = render(
+      <ActivityTabView task={task} activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />,
+    );
+    const row = container.querySelector<HTMLElement>('li[data-seq="10"]') as HTMLElement;
+    expect(row.getAttribute("data-kind")).toBe("omitted");
+    expect(row.getAttribute("data-error")).toBeNull();
+    expect(row.querySelector(".log-summary")?.textContent).toBe("Content omitted: 3000000 bytes");
+
+    fireEvent.click(within(row).getByRole("button", { name: /expand/ }));
+    expect(row.textContent).toContain("did not upload its content (3000000 bytes)");
+    expect(row.textContent).toContain("archive");
   });
 
   it("opens the full-width search field from the compact search icon", () => {
@@ -216,7 +237,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     expect(screen.getByRole("button", { name: "More Activity actions" })).toBeTruthy();
   });
 
-  it("searches typed fields such as command text, file paths, and background task names", () => {
+  it("searches typed fields such as tool input, tool output, and background task descriptions", () => {
     const task = makeTaskRecord("task-search", {
       status: "finished",
       activityCount: allKinds.length,
@@ -236,49 +257,18 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     expect(shownSeqs()).toEqual(["1"]);
     expect(container.querySelector(".activity-count")?.textContent).toBe(`1/${allKinds.length}`);
 
-    fireEvent.change(search, { target: { value: "src/config.rs" } });
-    expect(shownSeqs()).toEqual(["6"]);
+    fireEvent.change(search, { target: { value: "exit 101" } });
+    expect(shownSeqs()).toEqual(["1"]);
 
     fireEvent.change(search, { target: { value: "Building" } });
-    expect(shownSeqs()).toEqual(["8"]);
-  });
-
-  it("shows evidence-based file counts and distinguishes zero from unknown", () => {
-    const items: ActivityItem[] = [
-      {
-        seq: 0,
-        kind: "fileChange",
-        data: {
-          status: "completed",
-          files: [
-            { path: "empty.txt", action: "create", addedLines: 0, deletedLines: 0 },
-            { path: "src/config.rs", action: "modify", addedLines: 12, deletedLines: 3 },
-            { path: "binary.bin", action: "modify", addedLines: null, deletedLines: null },
-          ],
-        },
-      },
-    ];
-    const task = makeTaskRecord("task-counts", {
-      status: "finished",
-      activityCount: 1,
-    });
-    const { container } = render(
-      <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />,
-    );
-    const row = container.querySelector<HTMLElement>('li[data-seq="0"]');
-    expect(row).not.toBeNull();
-    fireEvent.click(within(row as HTMLElement).getByRole("button"));
-    expect(row?.textContent).toContain("0");
-    expect(row?.textContent).toContain("+12");
-    expect(row?.textContent).toContain("-3");
-    expect(row?.textContent).toContain("—");
+    expect(shownSeqs()).toEqual(["6"]);
   });
 
   it("groups consecutive reasoning events into a collapsible row while keeping individual items accessible", () => {
     const items: ActivityItem[] = [
       { seq: 0, kind: "reasoning", data: { status: "completed" } },
       { seq: 1, kind: "reasoning", data: { status: "completed" } },
-      { seq: 2, kind: "command", data: { status: "completed", command: "ls" } },
+      { seq: 2, kind: "toolCall", data: { status: "completed", name: "Bash", input: { command: "ls" } } },
     ];
     const task = makeTaskRecord("task-reasoning", {
       status: "finished",
@@ -365,7 +355,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
         data: { status: "completed", durationMs: 1200, estimatedTokens: 40 },
       },
       { seq: 2, kind: "reasoning", data: { status: "completed" } },
-      { seq: 3, kind: "command", data: { status: "completed", command: "ls" } },
+      { seq: 3, kind: "toolCall", data: { status: "completed", name: "Bash", input: { command: "ls" } } },
     ];
     const task = makeTaskRecord("task-reasoning-forms", {
       status: "finished",
@@ -456,7 +446,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
         kind: "reasoning",
         data: { status: "completed", text: "   ", displaySummary: "   " },
       },
-      { seq: 1, kind: "command", data: { status: "completed", command: "ls" } },
+      { seq: 1, kind: "toolCall", data: { status: "completed", name: "Bash", input: { command: "ls" } } },
     ];
     const task = makeTaskRecord("task-reasoning-blank", {
       status: "finished",
@@ -475,7 +465,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
   it("renders no reasoning row when the Harness reported no reasoning block", () => {
     const items: ActivityItem[] = [
       { seq: 0, kind: "message", data: { role: "assistant", status: "completed", text: "Done" } },
-      { seq: 1, kind: "command", data: { status: "completed", command: "ls" } },
+      { seq: 1, kind: "toolCall", data: { status: "completed", name: "Bash", input: { command: "ls" } } },
     ];
     const task = makeTaskRecord("task-no-reasoning", {
       status: "finished",
@@ -491,13 +481,20 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
   it("downloads archives from the task menu and reports unavailability", async () => {
     const getTaskArchive = vi.fn().mockRejectedValue(new HubApiError(404, "NotFound", "Missing"));
     const client = { getTaskArchive } as unknown as HubClient;
-    render(
-      <TaskActions task={makeTaskRecord("task-archive")} clientRef={{ current: client }} onCopyText={vi.fn()} />,
+    const actions = (revision: number) => (
+      <TaskActions task={makeTaskRecord("task-archive")} archiveRevision={revision} clientRef={{ current: client }} onCopyText={vi.fn()} />
     );
+    const view = render(actions(0));
     fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Download archive" }));
     expect(getTaskArchive).toHaveBeenCalledWith("task-archive", expect.any(AbortSignal));
-    expect((await screen.findByRole("alert")).textContent).toContain("No raw log archive is available");
+    expect((await screen.findByRole("alert")).textContent).toContain("not available yet");
+    view.rerender(actions(1));
+    expect(screen.getByRole("status").textContent).toContain("archive changed");
+    expect(getTaskArchive).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Retry download" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(getTaskArchive).toHaveBeenCalledTimes(2);
   });
 
   it("formats raw archive filename with myrlet, workerId, taskId, harnessKind, and timestamp", () => {

@@ -40,6 +40,10 @@ export interface WorkersViewProps {
   readonly onUpdateWorker: (workerId: string, request: WorkerUpdateRequest) => Promise<WorkerUpdateResponse>;
   readonly onFetchWorkerDetail: (workerId: string) => Promise<WorkerDetail>;
   readonly onFetchWorkerMetricsHistory?: FetchWorkerMetricsHistory;
+  /** `WorkspaceHub.refreshRevision`: reloads the open Worker detail and metrics history. */
+  readonly refreshRevision?: number;
+  /** `WorkspaceHub.workerRevision`: reloads the open Worker detail. */
+  readonly workerRevision?: number;
   readonly onSelectTask: (taskId: string, order?: string[]) => void;
   /** Narrow the workspace to one Worker's Tasks and close the overlay. */
   readonly onFocusWorker?: (workerId: string) => void;
@@ -58,6 +62,8 @@ export function WorkersView(props: WorkersViewProps) {
     onUpdateWorker,
     onFetchWorkerDetail,
     onFetchWorkerMetricsHistory,
+    refreshRevision,
+    workerRevision,
     onFocusWorker,
     onSelectTask,
     onOpenPairing,
@@ -188,6 +194,8 @@ export function WorkersView(props: WorkersViewProps) {
             onUpdateWorker={onUpdateWorker}
             onFetchWorkerDetail={onFetchWorkerDetail}
             onFetchWorkerMetricsHistory={onFetchWorkerMetricsHistory}
+            refreshRevision={refreshRevision}
+            workerRevision={workerRevision}
             onSelectTask={(id) =>
               onSelectTask(id, assignments.some((t) => t.id === id) ? assignments.map((t) => t.id) : [id])
             }

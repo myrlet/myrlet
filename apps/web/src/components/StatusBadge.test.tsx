@@ -11,7 +11,7 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { TaskStatus } from "../api/types";
-import { TASK_STATUS_META } from "../format";
+import { COORDINATION_STATE_META, TASK_STATUS_META } from "../format";
 import { TaskStatusBadge } from "./StatusBadge";
 
 afterEach(cleanup);
@@ -30,7 +30,7 @@ const STATUSES = Object.keys(LABELS) as TaskStatus[];
 describe("TaskStatusBadge labeled variant", () => {
   it("pairs each 15px icon with its visible status label", () => {
     for (const status of STATUSES) {
-      const { container, unmount } = render(<TaskStatusBadge status={status} />);
+      const { container, unmount } = render(<TaskStatusBadge state={{ kind: "execution", status }} />);
       const badge = container.querySelector(".status-badge");
       const icon = container.querySelector(`svg.status-icon[data-status="${status}"]`);
 
@@ -43,7 +43,7 @@ describe("TaskStatusBadge labeled variant", () => {
   });
 
   it("keeps the status label visible in compact relation badges", () => {
-    const { container } = render(<TaskStatusBadge status="dispatched" compact />);
+    const { container } = render(<TaskStatusBadge state={{ kind: "execution", status: "dispatched" }} compact />);
     const badge = container.querySelector(".status-badge");
 
     expect(badge?.textContent).toBe("Dispatched");
@@ -57,7 +57,7 @@ describe("TaskStatusBadge icon variant", () => {
   it("exposes the status name and description without visible text", () => {
     for (const status of STATUSES) {
       const { container, unmount } = render(
-        <TaskStatusBadge status={status} variant="icon" />,
+        <TaskStatusBadge state={{ kind: "execution", status }} variant="icon" />,
       );
       const badge = container.querySelector(".status-badge");
       const meta = TASK_STATUS_META[status];
@@ -74,7 +74,7 @@ describe("TaskStatusBadge icon variant", () => {
   });
 
   it("renders finished with its circular check icon and terminal metadata", () => {
-    const { container } = render(<TaskStatusBadge status="finished" variant="icon" />);
+    const { container } = render(<TaskStatusBadge state={{ kind: "execution", status: "finished" }} variant="icon" />);
     const badge = container.querySelector(".status-badge");
     const icon = container.querySelector('svg.status-icon[data-status="finished"]');
 
@@ -87,5 +87,28 @@ describe("TaskStatusBadge icon variant", () => {
 
   it("keeps the protocol enum values unchanged", () => {
     expect(Object.keys(TASK_STATUS_META).sort()).toEqual(Object.keys(LABELS).sort());
+    expect(Object.keys(COORDINATION_STATE_META).sort()).toEqual(["active", "finished", "pending"]);
+  });
+});
+
+describe("TaskStatusBadge coordination states", () => {
+  it("names the group so a finished group never reads as a finished execution", () => {
+    const { container } = render(
+      <TaskStatusBadge state={{ kind: "coordination", status: "finished" }} variant="icon" />,
+    );
+    const badge = container.querySelector(".status-badge");
+
+    expect(badge?.getAttribute("aria-label")).toBe("Group finished");
+    expect(badge?.getAttribute("aria-label")).not.toBe(LABELS.finished);
+    expect(badge?.getAttribute("data-kind")).toBe("coordination");
+    expect(badge?.getAttribute("title")).toContain("Derived by the Hub from its children");
+  });
+
+  it("labels pending and active groups without execution wording", () => {
+    for (const [status, label] of [["pending", "Group pending"], ["active", "Group active"]] as const) {
+      const { container, unmount } = render(<TaskStatusBadge state={{ kind: "coordination", status }} />);
+      expect(container.querySelector(".status-label")?.textContent).toBe(label);
+      unmount();
+    }
   });
 });

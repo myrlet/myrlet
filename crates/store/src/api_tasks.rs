@@ -5,28 +5,25 @@ use std::collections::HashSet;
 #[cfg(any(test, feature = "test-support"))]
 use protocol::EligibilityDiagnostics;
 use protocol::{
-    ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, ArchiveChunkReceipt,
-    ArchiveChunkRequest, ArchiveFinalizeReceipt, ArchiveFinalizeRequest, ArtifactChunkRequest,
-    ArtifactRegistrationRequest, ArtifactUploadReceipt, CancelTaskRequest, CapabilityListResponse,
-    ClaimTaskRequest, ClaimTaskResponse, FinishTaskRequest, GlobalSnapshot, HubEventEnvelope,
-    LinkRegistrationReceipt, LinkRegistrationRequest, PendingTaskUpdate, StatsResponse,
-    TaskBundleImportRequest, TaskCursor, TaskDefinition, TaskEligibility, TaskId, TaskListQuery,
-    TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection, TaskTreeResponse,
-    TriggerTaskRequest, WorkerId,
+    ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, ArchiveReceipt,
+    ArtifactUploadReceipt, CancelTaskRequest, CapabilityListResponse, ClaimTaskRequest,
+    ClaimTaskResponse, GlobalSnapshot, HubEventEnvelope, LinkRegistrationReceipt,
+    LinkRegistrationRequest, PendingTaskUpdate, StatsResponse, TaskBundleImportRequest, TaskCursor,
+    TaskDefinition, TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse,
+    TaskRecord, TaskTreeDirection, TaskTreeResponse, TriggerTaskRequest, WorkerId,
 };
 
-use crate::access::CoordinationCredential;
+use crate::access::Coordinator;
 use crate::archive::ArchiveDownload;
 use crate::deliverable::ArtifactDownload;
 use crate::{
-    activity, archive, bundle, capability, claim, commands, deliverable, events, reads, scoped,
+    activity, archive, bundle, capability, claim, commands, deliverable, reads, scoped,
     BundleOutcome, CancellationOutcome, HubStore, StoreError, TaskMutation, TriggerOutcome,
 };
 
 /// Rows changed by one [`HubStore::prune_retained`] sweep.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RetentionSweep {
-    pub events: usize,
     pub pairing_codes: usize,
     pub idempotency_keys: usize,
     /// Terminal Tasks marked Archived by this sweep.
@@ -38,59 +35,46 @@ pub struct RetentionSweep {
 
 store_facade! {
     conn,
-    // Events.
-    latest_seq() -> u64 { events::latest_seq(conn) }
-    list_events_after(after_seq: u64, limit: usize, retention_window: usize)
-        -> Vec<HubEventEnvelope>
-    {
-        events::list_events_after(conn, after_seq, limit, retention_window)
-    }
-
     // Task coordination.
-    create_task(idempotency_key: String, task: TaskDefinition, owner: Option<CoordinationCredential>, now_ms: i64)
+    create_task(idempotency_key: String, task: TaskDefinition, owner: Coordinator, now_ms: i64)
         -> TaskMutation
     {
-        commands::create_task(conn, &idempotency_key, &task, owner.as_ref(), now_ms)
+        commands::create_task(conn, &idempotency_key, &task, &owner, now_ms)
     }
-    create_draft(idempotency_key: String, task: TaskDefinition, owner: Option<CoordinationCredential>, now_ms: i64)
+    create_draft(idempotency_key: String, task: TaskDefinition, owner: Coordinator, now_ms: i64)
         -> TaskMutation
     {
-        commands::create_draft(conn, &idempotency_key, &task, owner.as_ref(), now_ms)
+        commands::create_draft(conn, &idempotency_key, &task, &owner, now_ms)
     }
-    trigger_task(idempotency_key: String, task_id: TaskId, request: TriggerTaskRequest, caller: Option<CoordinationCredential>, now_ms: i64)
+    trigger_task(idempotency_key: String, task_id: TaskId, request: TriggerTaskRequest, caller: Coordinator, now_ms: i64)
         -> TriggerOutcome
     {
-        commands::trigger_task(conn, &idempotency_key, &task_id, &request, caller.as_ref(), now_ms)
+        commands::trigger_task(conn, &idempotency_key, &task_id, &request, &caller, now_ms)
     }
-    update_task(idempotency_key: String, task_id: TaskId, request: PendingTaskUpdate, caller: Option<CoordinationCredential>, now_ms: i64)
+    update_task(idempotency_key: String, task_id: TaskId, request: PendingTaskUpdate, caller: Coordinator, now_ms: i64)
         -> TaskMutation
     {
-        commands::update_task(conn, &idempotency_key, &task_id, &request, caller.as_ref(), now_ms)
+        commands::update_task(conn, &idempotency_key, &task_id, &request, &caller, now_ms)
     }
-    import_bundle(idempotency_key: String, request: TaskBundleImportRequest, owner: Option<CoordinationCredential>, now_ms: i64)
+    import_bundle(idempotency_key: String, request: TaskBundleImportRequest, owner: Coordinator, now_ms: i64)
         -> BundleOutcome
     {
-        bundle::import_bundle(conn, &idempotency_key, &request, owner.as_ref(), now_ms)
+        bundle::import_bundle(conn, &idempotency_key, &request, &owner, now_ms)
     }
-    cancel_task(idempotency_key: String, task_id: TaskId, request: CancelTaskRequest, caller: Option<CoordinationCredential>, now_ms: i64)
+    cancel_task(idempotency_key: String, task_id: TaskId, request: CancelTaskRequest, caller: Coordinator, now_ms: i64)
         -> CancellationOutcome
     {
-        commands::cancel_task(conn, &idempotency_key, &task_id, &request, caller.as_ref(), now_ms)
+        commands::cancel_task(conn, &idempotency_key, &task_id, &request, &caller, now_ms)
     }
-    finish_coordination_task(idempotency_key: String, task_id: TaskId, request: FinishTaskRequest, caller: Option<CoordinationCredential>, now_ms: i64)
-        -> TaskMutation
-    {
-        commands::finish_coordination_task(conn, &idempotency_key, &task_id, &request, caller.as_ref(), now_ms)
-    }
-    control_target(task_id: TaskId, caller: Option<CoordinationCredential>)
+    control_target(task_id: TaskId, caller: Coordinator)
         -> commands::ControlTarget
     {
-        commands::control_target(conn, &task_id, caller.as_ref())
+        commands::control_target(conn, &task_id, &caller)
     }
-    take_ownership(idempotency_key: String, task_id: TaskId, caller: Option<CoordinationCredential>, now_ms: i64)
+    take_ownership(idempotency_key: String, task_id: TaskId, caller: Coordinator, now_ms: i64)
         -> TaskMutation
     {
-        commands::take_ownership(conn, &idempotency_key, &task_id, caller.as_ref(), now_ms)
+        commands::take_ownership(conn, &idempotency_key, &task_id, &caller, now_ms)
     }
 
     // Reads.
@@ -152,58 +136,14 @@ store_facade! {
     }
 
     // Raw Harness stdout archive reporting and reads.
-    record_archive_chunk(
-        worker_id: WorkerId,
-        task_id: TaskId,
-        request: ArchiveChunkRequest,
-        now_ms: i64,
-    ) -> ArchiveChunkReceipt {
-        archive::record_archive_chunk(conn, &worker_id, &task_id, &request, now_ms)
+    require_upload(worker_id:WorkerId,task_id:TaskId) -> () {
+        crate::access::require_upload(conn,&worker_id,&task_id)
     }
-    finalize_archive(
-        worker_id: WorkerId,
-        task_id: TaskId,
-        request: ArchiveFinalizeRequest,
-        now_ms: i64,
-    ) -> (ArchiveFinalizeReceipt, Option<HubEventEnvelope>) {
-        archive::finalize_archive(conn, &worker_id, &task_id, &request, now_ms)
+    publish_archive(worker_id:WorkerId,task_id:TaskId,upload:archive::VerifiedArchive,now_ms:i64) -> (ArchiveReceipt,Option<HubEventEnvelope>) {
+        archive::publish(conn,&worker_id,&task_id,upload,now_ms)
     }
-
-    // Deliverable Artifacts and Links.
-    register_artifact(
-        root: std::path::PathBuf,
-        worker_id: WorkerId,
-        task_id: TaskId,
-        artifact_id: String,
-        request: ArtifactRegistrationRequest,
-        now_ms: i64,
-    ) -> (ArtifactUploadReceipt, Vec<HubEventEnvelope>) {
-        deliverable::register_artifact(
-            conn, &root, &worker_id, &task_id, &artifact_id, &request, now_ms,
-        )
-        .map(|(receipt, event)| (receipt, event.into_iter().collect()))
-    }
-    record_artifact_chunk(
-        root: std::path::PathBuf,
-        worker_id: WorkerId,
-        task_id: TaskId,
-        artifact_id: String,
-        request: ArtifactChunkRequest,
-        now_ms: i64,
-    ) -> ArtifactUploadReceipt {
-        deliverable::record_artifact_chunk(
-            conn, &root, &worker_id, &task_id, &artifact_id, &request, now_ms,
-        )
-    }
-    finalize_artifact(
-        root: std::path::PathBuf,
-        worker_id: WorkerId,
-        task_id: TaskId,
-        artifact_id: String,
-        now_ms: i64,
-    ) -> (ArtifactUploadReceipt, Vec<HubEventEnvelope>) {
-        deliverable::finalize_artifact(conn, &root, &worker_id, &task_id, &artifact_id, now_ms)
-            .map(|(receipt, event)| (receipt, event.into_iter().collect()))
+    publish_artifact(root:std::path::PathBuf,worker_id:WorkerId,task_id:TaskId,artifact_id:String,upload:deliverable::VerifiedArtifact,now_ms:i64) -> (ArtifactUploadReceipt,Option<HubEventEnvelope>) {
+        deliverable::publish(conn,&root,&worker_id,&task_id,&artifact_id,upload,now_ms)
     }
     delete_artifact(
         root: std::path::PathBuf,
@@ -302,13 +242,11 @@ impl HubStore {
         .map_err(|_| StoreError::internal("artifact read task failed"))?
     }
 
-    /// Run the periodic Hub sweep: trim the event log, expired bookkeeping rows, and mark
+    /// Run the periodic Hub sweep: trim expired bookkeeping rows, and mark
     /// terminal Tasks Archived. Never deletes Task-associated data; abandoned unconfirmed
     /// Artifact uploads are the one bounded exception.
-    #[allow(clippy::too_many_arguments)]
     pub async fn prune_retained(
         &self,
-        event_window: usize,
         pairing_retention_ms: i64,
         idempotency_retention_ms: i64,
         artifacts_root: std::path::PathBuf,
@@ -317,7 +255,6 @@ impl HubStore {
     ) -> Result<RetentionSweep, StoreError> {
         self.db
             .call(move |conn| {
-                let events = events::prune_events(conn, event_window)?;
                 let pairing_codes =
                     crate::enrollment::prune_enrollment_codes(conn, now_ms, pairing_retention_ms)?;
                 let idempotency_keys = crate::idempotency::prune_idempotency_keys(
@@ -340,7 +277,6 @@ impl HubStore {
                     protocol::DEVICE_TERMINAL_RETENTION_MS,
                 )?;
                 Ok(RetentionSweep {
-                    events,
                     pairing_codes,
                     idempotency_keys,
                     archived_tasks,
@@ -351,10 +287,7 @@ impl HubStore {
             .await
     }
 
-    /// Reconcile interrupted Artifact uploads and finalization against SQLite and files.
-    ///
-    /// Called once before the Hub serves, so a confirmed row never exposes a missing or
-    /// unverified file and an interrupted upload resumes from its acknowledged prefix.
+    /// Recover interrupted publications before serving.
     pub async fn reconcile_artifacts(
         &self,
         artifacts_root: std::path::PathBuf,

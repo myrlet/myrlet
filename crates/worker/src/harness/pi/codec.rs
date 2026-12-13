@@ -33,7 +33,6 @@ impl Codec {
             Command::FollowUp(message) => {
                 json!({"id": id, "type": "follow_up", "message": message})
             }
-            Command::ClearQueue => json!({"id": id, "type": "clear_queue"}),
         };
         self.pending.insert(id, op);
         line(&record)
@@ -56,7 +55,11 @@ impl Codec {
             Some("agent_start") => decoded.events.push(Native::TurnStarted),
             Some("agent_settled") => decoded.events.push(Native::Settled),
             Some("queue_update") => {
-                let count = queue_texts(record).len();
+                let count: usize = ["steering", "followUp"]
+                    .iter()
+                    .filter_map(|key| record.get(*key).and_then(Value::as_array))
+                    .map(Vec::len)
+                    .sum();
                 decoded.events.push(Native::QueueChanged(
                     u32::try_from(count).unwrap_or(u32::MAX),
                 ));
@@ -82,18 +85,7 @@ fn reply_data(data: Option<&Value>) -> NativeReply {
     };
     NativeReply {
         handled: text(data, "disposition") == Some("handled"),
-        cleared: queue_texts(data),
     }
-}
-
-/// Steering then follow-up texts of a `queue_update` or `clear_queue` payload.
-fn queue_texts(value: &Value) -> Vec<String> {
-    ["steering", "followUp"]
-        .iter()
-        .filter_map(|key| value.get(*key).and_then(Value::as_array))
-        .flatten()
-        .filter_map(|item| item.as_str().map(str::to_owned))
-        .collect()
 }
 
 #[cfg(test)]
@@ -123,21 +115,6 @@ mod tests {
     #[test]
     fn responses_settlement_and_queue_are_decoded() {
         let mut codec = Codec::default();
-        codec.encode(7, &Command::ClearQueue);
-        let decoded = decode(
-            &mut codec,
-            r#"{"id":"myrlet-7","type":"response","command":"clear_queue","success":true,"data":{"steering":["a"],"followUp":["b"]}}"#,
-        );
-        assert_eq!(
-            decoded.events,
-            vec![Native::Response {
-                op: 7,
-                result: Ok(NativeReply {
-                    handled: false,
-                    cleared: vec!["a".into(), "b".into()]
-                })
-            }]
-        );
         codec.encode(8, &Command::Prompt("p".into()));
         let rejected = decode(
             &mut codec,

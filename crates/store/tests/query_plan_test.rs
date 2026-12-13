@@ -35,9 +35,9 @@ fn seed_receiving_artifacts(conn: &Connection, count: usize) {
     for index in 0..count {
         conn.execute(
             "INSERT INTO task_artifacts \
-             (task_id, artifact_id, name, media_type, size_bytes, sha256, received_bytes, \
+             (task_id, artifact_id, name, media_type, size_bytes, sha256, \
               created_at_ms, confirmed_at_ms) \
-             VALUES ('task_000000', ?1, 'f', NULL, 1, 'x', 1, ?2, NULL)",
+             VALUES ('task_000000', ?1, 'f', NULL, 1, 'x', ?2, NULL)",
             params![format!("art_{index}"), T0 + index as i64],
         )
         .unwrap();

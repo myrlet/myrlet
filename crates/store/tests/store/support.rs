@@ -7,14 +7,13 @@ pub(crate) use std::collections::HashSet;
 pub(crate) use std::sync::Arc;
 
 pub(crate) use protocol::{
-    ActivityData, ActivityItem, ActivityKind, ActivityStatus, ActivityUploadRequest,
-    CancelTaskRequest, ClaimTaskRequest, FinishReportRequest, FinishTaskRequest, MessageData,
-    MessageRole, PairWorkerRequest, PendingTaskUpdate, PermissionTier, ProgressReportRequest,
-    ResultReportRequest, RunRecord, TaskBundleImportRequest, TaskCancelledPayload, TaskDefinition,
-    TaskId, TaskOwnerChangedPayload, TaskRecord, TaskStatus, TaskTreeDirection, ToolCallData,
-    Usage, WorkerId, WorkerInventory,
+    ActivityData, ActivityItem, ActivityStatus, ActivityUploadRequest, CancelTaskRequest,
+    ClaimTaskRequest, FinishReportRequest, MessageData, MessageRole, PairWorkerRequest,
+    PendingTaskUpdate, PermissionTier, ProgressReportRequest, ResultReportRequest, RunRecord,
+    TaskBundleImportRequest, TaskCancelledPayload, TaskDefinition, TaskId, TaskOwnerChangedPayload,
+    TaskRecord, TaskStatus, TaskTreeDirection, ToolCallData, Usage, WorkerId, WorkerInventory,
 };
-pub(crate) use store::access::CoordinationCredential;
+pub(crate) use store::access::Coordinator;
 pub(crate) use store::{HubStore, StoreError};
 
 /// A no-filter list query bounded to `limit` summaries.
@@ -36,8 +35,12 @@ pub(crate) fn cancel_request() -> CancelTaskRequest {
     serde_json::from_value(serde_json::json!({})).unwrap()
 }
 
-pub(crate) fn finish_request() -> FinishTaskRequest {
-    serde_json::from_value(serde_json::json!({})).unwrap()
+pub(crate) async fn execute(store: &HubStore, id: &TaskId) {
+    store.claim_task(worker(), claim(id), T0).await.unwrap();
+    store
+        .record_finish(worker(), id.clone(), finish(), T0 + 1)
+        .await
+        .unwrap();
 }
 
 pub(crate) fn update_request(dependencies: Vec<TaskId>) -> PendingTaskUpdate {
@@ -141,20 +144,20 @@ pub(crate) async fn promote(store: &HubStore, worker_id: WorkerId) {
 }
 
 pub(crate) async fn submit(store: &HubStore, key: &str, definition: TaskDefinition) -> TaskRecord {
-    submit_as(store, key, definition, None).await
+    submit_as(store, key, definition, Coordinator::Admin).await
 }
 
 pub(crate) async fn submit_as(
     store: &HubStore,
     key: &str,
     definition: TaskDefinition,
-    owner: Option<CoordinationCredential>,
+    owner: Coordinator,
 ) -> TaskRecord {
     let (record, _, _) = store
         .create_task(key.into(), definition, owner, T0)
         .await
         .unwrap();
-    record
+    store.get_task(record.id).await.unwrap()
 }
 
 pub(crate) fn claim(task_id: &TaskId) -> ClaimTaskRequest {
@@ -179,9 +182,8 @@ pub(crate) async fn claimed(store: &HubStore, definition: TaskDefinition, key: &
     store
         .claim_task(worker(), claim(&record.id), T0)
         .await
-        .unwrap()
-        .0
-        .task
+        .unwrap();
+    store.get_task(record.id).await.unwrap()
 }
 
 pub(crate) fn bundle_request() -> TaskBundleImportRequest {
@@ -215,7 +217,6 @@ pub(crate) fn activity(items: Vec<ActivityItem>) -> ActivityUploadRequest {
 pub(crate) fn prompt(seq: u64, text: &str) -> ActivityItem {
     ActivityItem::new(
         seq,
-        ActivityKind::Message,
         ActivityData::Message(MessageData {
             role: MessageRole::Assistant,
             status: ActivityStatus::Completed,
@@ -228,7 +229,6 @@ pub(crate) fn prompt(seq: u64, text: &str) -> ActivityItem {
 pub(crate) fn tool_call(seq: u64, status: ActivityStatus) -> ActivityItem {
     ActivityItem::new(
         seq,
-        ActivityKind::ToolCall,
         ActivityData::ToolCall(ToolCallData {
             status,
             duration_ms: None,

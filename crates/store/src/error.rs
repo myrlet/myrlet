@@ -31,9 +31,7 @@ pub enum StoreError {
     SpaceProtected,
     #[error("the context snapshot is {size} bytes, exceeding the {limit} byte limit")]
     ContextSnapshotTooLarge { size: usize, limit: usize },
-    #[error("archive chunk offset does not continue the accepted prefix")]
-    ArchiveOffsetGap,
-    #[error("archive chunk conflicts with already accepted bytes")]
+    #[error("archive conflicts with confirmed content")]
     ArchiveConflict,
     #[error("archive exceeds the fixed size bound")]
     ArchiveTooLarge,
@@ -41,8 +39,6 @@ pub enum StoreError {
     ArchiveVerificationFailed,
     #[error("the Artifact ID was reused with different metadata or bytes")]
     ArtifactConflict,
-    #[error("Artifact chunk offset does not continue the accepted prefix")]
-    ArtifactOffsetGap,
     #[error("Artifact verification failed: the length or checksum does not match")]
     ArtifactVerificationFailed,
     #[error("the Task already has the maximum number of Artifacts")]
@@ -57,8 +53,6 @@ pub enum StoreError {
     InvalidInput(String),
     #[error("internal store failure: {0}")]
     Internal(String),
-    #[error("event cursor is older than the retained window")]
-    CursorExpired,
     #[error("unauthorized")]
     Unauthorized,
     #[error("device authorization was denied")]

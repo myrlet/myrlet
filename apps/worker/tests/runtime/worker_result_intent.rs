@@ -8,13 +8,13 @@ use crate::support;
 
 use std::time::{Duration, Instant};
 
+use execution::WorkerConfig;
 use execution::{LocalTaskRecord, PendingResult, TaskStore};
 use protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 use protocol::{result_sha256, SlotId, TaskId};
 use support::{eventually, temp_home, write_config, Report};
 use tokio::sync::watch;
 use worker::runtime::WorkerRuntime;
-use worker::WorkerConfig;
 
 const STAMP: i64 = 5_000;
 
@@ -378,7 +378,7 @@ async fn result_sync_names_an_exhausted_observation_stamp() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn finish_is_acked_even_when_result_is_unreadable_and_result_retries_later() {
+async fn finish_is_acked_even_when_result_is_unreadable_and_explicit_sync_still_works() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     let task_id = "5NW1R63J4639X0YF";
@@ -413,10 +413,29 @@ async fn finish_is_acked_even_when_result_is_unreadable_and_result_retries_later
     );
     std::fs::remove_dir(&result_path).expect("remove unreadable Result");
     write_result_file(&home, task_id, "recovered");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(1200), next_result(&mut hub))
+            .await
+            .is_err(),
+        "settled directories leave automatic polling"
+    );
+    let socket = home.worker_control_socket();
+    let reply = tokio::task::spawn_blocking(move || {
+        protocol::send(
+            &socket,
+            &protocol::LocalCommand::ResultSync {
+                task_id: TaskId::new(task_id),
+            },
+        )
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(reply.hub_confirmed, Some(true));
 
     let report = tokio::time::timeout(Duration::from_secs(10), next_result(&mut hub))
         .await
-        .expect("fallback Result report");
+        .expect("explicit Result report");
     assert!(matches!(
         report,
         Report::Result { text: Some(text), .. } if text == "recovered"

@@ -5,11 +5,10 @@ pub(crate) mod codec;
 
 use crate::activity::Inner;
 
-use super::{Events, Handshake, Harness, HarnessKind, Launch, Layout, ModelArg};
+use super::{Events, Handshake, Harness, Launch, ModelArg};
 
 pub(super) fn harness() -> Harness {
     Harness {
-        kind: HarnessKind::Codex,
         launch: &LAUNCH,
         profile: super::state::Profile {
             steer: true,
@@ -21,13 +20,11 @@ pub(super) fn harness() -> Harness {
             codec: || super::codec::Codec::Codex(codec::Codec::default()),
             parser: |usage| Inner::Codex(activity::CodexParser::new(usage)),
         },
-        session_layout: Layout::Codex,
     }
 }
 
 static LAUNCH: Launch = Launch {
     args: &["app-server"],
     model: ModelArg::SessionOpen,
-    query_state: false,
     handshake: Handshake::AppServer,
 };

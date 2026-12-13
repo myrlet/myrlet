@@ -11,14 +11,14 @@ use protocol::{
     TaskBundleImportRequest, TaskBundleImportResponse, TaskId, TaskStatus, MAX_TREE_DEPTH,
 };
 
-use crate::access::{authenticated_coordinator, CoordinationCredential};
+use crate::access::Coordinator;
 use crate::capability::validate_required_capabilities;
 use crate::commands::{created_event, queue_event};
 use crate::error::StoreError;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
 use crate::tasks::{
-    allocate_task_id, build_record, insert_task, recompute_readiness, require_authority, NewTask,
+    allocate_task_id, insert_task, recompute_readiness, require_authority, NewTask,
 };
 use crate::BundleOutcome;
 
@@ -29,7 +29,7 @@ pub fn import_bundle(
     conn: &mut Connection,
     idempotency_key: &str,
     request: &TaskBundleImportRequest,
-    credential: Option<&CoordinationCredential>,
+    credential: &Coordinator,
     now_ms: i64,
 ) -> Result<BundleOutcome, StoreError> {
     request
@@ -37,7 +37,8 @@ pub fn import_bundle(
         .map_err(|source| StoreError::invalid(source.to_string()))?;
     let digest = digest_request(request)?;
     let tx = conn.transaction()?;
-    let owner_worker_id = authenticated_coordinator(&tx, credential)?;
+    credential.authenticate(&tx)?;
+    let owner_worker_id = credential.owner();
     if let Some(hit) = check_idempotency(
         &tx,
         IdempotencyScope::new(OP_BUNDLE, owner_worker_id, idempotency_key),
@@ -46,9 +47,6 @@ pub fn import_bundle(
         let response: TaskBundleImportResponse = serde_json::from_str(&hit.response_json)?;
         return Ok((response, Vec::new(), true));
     }
-    // Importing is a coordination write for its owner, including root Tasks that never hit
-    // `require_authority` through a parent.
-    crate::access::require_coordinator(&tx, owner_worker_id)?;
 
     // Hub owns every ID; bundle-local `clientRef` strings resolve to them. One `taken`
     // set spans the whole import so IDs allocated in this transaction cannot collide.
@@ -106,7 +104,7 @@ pub fn import_bundle(
                     }
                     None => {
                         // Importing under an existing Task requires authority on it.
-                        require_authority(&tx, parent_id, owner_worker_id)?;
+                        require_authority(&tx, parent_id, credential)?;
                         let parent = load_task(&tx, parent_id)?;
                         raw_depths[index] = Some(parent.depth + 1);
                         raw_roots[index] = Some(parent.root_task_id);
@@ -146,13 +144,18 @@ pub fn import_bundle(
     // External dependencies must exist and stay siblings of the resolved Task.
     for def in &resolved {
         for dependency in &def.dependencies {
-            if internal.contains_key(dependency) {
+            if let Some(&index) = internal.get(dependency) {
+                if resolved[index].kind == protocol::TaskKind::Coordination {
+                    return Err(StoreError::invalid(
+                        "dependencies must be execution siblings",
+                    ));
+                }
                 continue;
             }
             let dep = load_task(&tx, dependency)?;
-            if dep.parent_task_id != def.parent_task_id {
+            if dep.status.is_none() || dep.parent_task_id != def.parent_task_id {
                 return Err(StoreError::invalid(
-                    "dependencies must share the same parent task",
+                    "dependencies must be execution siblings",
                 ));
             }
         }
@@ -175,20 +178,17 @@ pub fn import_bundle(
 
     let mut events = Vec::with_capacity(ids.len());
     let mut eligible_task_ids = Vec::new();
-    for id in &ids {
-        let row = recompute_readiness(&tx, &load_task(&tx, id)?, now_ms)?;
-        if row.status == TaskStatus::Queued {
-            eligible_task_ids.push(id.clone());
-        }
-        events.push(created_event(&tx, &row, now_ms)?);
-        if row.status == TaskStatus::Queued {
-            events.push(queue_event(&tx, id, now_ms)?);
-        }
-    }
-
     let mut records = Vec::with_capacity(ids.len());
     for id in &ids {
-        records.push(build_record(&tx, &load_task(&tx, id)?)?);
+        let row = recompute_readiness(&tx, &load_task(&tx, id)?, now_ms)?;
+        if row.status == Some(TaskStatus::Queued) {
+            eligible_task_ids.push(id.clone());
+        }
+        events.push(created_event(&row, now_ms));
+        if row.status == Some(TaskStatus::Queued) {
+            events.push(queue_event(id, now_ms));
+        }
+        records.push(row.receipt());
     }
 
     let response = TaskBundleImportResponse {

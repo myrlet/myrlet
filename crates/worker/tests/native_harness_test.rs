@@ -69,7 +69,6 @@ fn request(task_dir: &Path, prompt: &str, policy: protocol::CompletionPolicy) ->
         task_id: TaskId::new("N4B7A84A56W85H5E"),
         task,
         task_dir: task_dir.to_path_buf(),
-        executor_kind: HarnessKind::Pi.executor_kind(),
         startup_prompt: prompt.to_owned(),
         hub_url: None,
         hub_ca_file: None,
@@ -284,7 +283,7 @@ async fn pi_steers_and_queues_follow_ups_over_rpc() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn claude_declines_steering_and_holds_follow_ups_for_the_next_turn() {
+async fn claude_declines_steering_and_declines_active_follow_ups() {
     let Some((mut fixture, submitted)) = launch(HarnessKind::Claude, "WAIT here").await else {
         return;
     };
@@ -301,8 +300,8 @@ async fn claude_declines_steering_and_holds_follow_ups_for_the_next_turn() {
             &append("f", "next time", AppendDelivery::FollowUp),
         )
         .await;
-    assert_eq!(follow.outcome, ControlOutcome::Accepted);
-    assert_eq!(follow.reason, Some(ControlReason::HeldByWorker));
+    assert_eq!(follow.outcome, ControlOutcome::Unsupported);
+    assert_eq!(follow.reason, Some(ControlReason::NotSupported));
     let repeat = adapter
         .control(
             &execution_ref,
@@ -337,7 +336,7 @@ async fn claude_declines_steering_and_holds_follow_ups_for_the_next_turn() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn codex_steers_the_active_turn_and_holds_follow_ups() {
+async fn codex_steers_the_active_turn_and_rejects_active_follow_ups() {
     let Some((mut fixture, submitted)) = launch(HarnessKind::Codex, "WAIT now").await else {
         return;
     };
@@ -372,8 +371,8 @@ async fn codex_steers_the_active_turn_and_holds_follow_ups() {
             &append("f", "next", AppendDelivery::FollowUp),
         )
         .await;
-    assert_eq!(follow.outcome, ControlOutcome::Accepted);
-    assert_eq!(follow.reason, Some(ControlReason::HeldByWorker));
+    assert_eq!(follow.outcome, ControlOutcome::Unsupported);
+    assert_eq!(follow.reason, Some(ControlReason::NotSupported));
     assert_eq!(adapter.cancel(&execution_ref).await, CancelState::Confirmed);
     ended(&mut fixture).await;
     let records = stdin_records(&fixture.task_dir);
@@ -397,7 +396,7 @@ async fn codex_steers_the_active_turn_and_holds_follow_ups() {
         .filter(|r| r["method"] == "turn/start")
         .map(|r| r["params"]["input"][0]["text"].as_str().unwrap())
         .collect();
-    assert_eq!(turns, ["WAIT now"], "the held follow-up waits for a turn");
+    assert_eq!(turns, ["WAIT now"], "no synthetic turn starts");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -489,6 +488,14 @@ async fn assert_idle_append_then_close(
         vec!["first turn".to_owned(), "second turn".to_owned()],
         "{kind:?}: the startup prompt runs once, then the idle Append runs the next turn"
     );
+    // Seeing the write is earlier than the driver observing native settlement.
+    wait_for("the second turn to settle", || {
+        adapter
+            .execution_states(&|_| false)
+            .iter()
+            .any(|(_, state)| *state == protocol::ExecutionState::Idle)
+    })
+    .await;
     // A second idle Append runs a third turn on the same execution.
     let again = adapter
         .control(

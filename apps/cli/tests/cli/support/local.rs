@@ -98,21 +98,25 @@ pub(crate) fn private_tempdir() -> tempfile::TempDir {
 /// Write a minimal paired Worker home under a short private temp path.
 ///
 /// The returned `TempDir` removes the home when the test ends.
-pub(crate) fn short_worker_home(credential: &str) -> tempfile::TempDir {
+pub(crate) fn short_worker_home(credential: &str, hub: &str) -> tempfile::TempDir {
     let home = private_tempdir();
     let worker_dir = home.path().join("worker");
     protocol::ensure_private_dir(home.path()).unwrap();
     protocol::ensure_private_dir(&worker_dir).unwrap();
-    save_credentials(&worker_dir.join("credentials.json"), credential);
+    save_credentials(&worker_dir.join("credentials.json"), credential, hub);
     home
 }
 
 /// Store a complete Worker credential through the protocol's private atomic writer.
-pub(crate) fn save_credentials(path: &Path, credential: &str) {
+pub(crate) fn save_credentials(path: &Path, credential: &str, hub: &str) {
     let credentials = WorkerCredentials {
         worker_id: WorkerId::new("0000000000000000"),
         credential: credential.into(),
     };
-    let bytes = serde_json::to_vec(&credentials).unwrap();
+    let bytes = serde_json::to_vec(&protocol::WorkerBinding {
+        hub_origin: protocol::canonical_origin(hub).unwrap(),
+        credentials,
+    })
+    .unwrap();
     protocol::write_private_file_atomic(path, &bytes).unwrap();
 }

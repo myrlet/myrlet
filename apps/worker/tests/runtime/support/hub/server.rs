@@ -15,12 +15,10 @@ use tokio::sync::Mutex;
 
 use protocol::{ActivityItem, ExecutorKind, ProgressFileDocument, RunRecord, TaskRecord};
 
-use super::archive::{archive_chunks, archive_finalize, ConfirmedArchive};
+use super::archive::{archive_put, ConfirmedArchive};
 use super::auth::initial_connection;
 use super::claim::{claim, ClaimFixture};
-use super::deliverable::{
-    artifact_chunk, artifact_delete, artifact_finalize, artifact_put, link_delete, link_put,
-};
+use super::deliverable::{artifact_delete, artifact_put, link_delete, link_put};
 use super::frames::{hub_frame, welcome_frame, welcome_frame_with};
 use super::handlers::{activity, finish, metrics, progress, read_result, result, task_read};
 use super::ws::ws_handler;
@@ -56,7 +54,7 @@ pub enum Report {
         /// The stub accepted (stored) the batch; a rejected oversized request is `false`.
         accepted: bool,
     },
-    /// One `/v1/workers/claim` attempt, whether it won or lost.
+    /// One `/v1/worker/claim` attempt, whether it won or lost.
     Claim {
         task_id: String,
         slot_id: String,
@@ -141,11 +139,9 @@ pub(super) struct HubState {
     pub(super) result_sha: Arc<std::sync::Mutex<Option<String>>>,
     /// Answer a Result write with `200` and a body that is not a Result receipt.
     pub(super) malformed_result_reply: bool,
-    /// Compressed archive chunks received per Task, assembled on finalization.
-    pub(super) archives: Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>>,
     /// An archive the Hub has already confirmed and therefore never accepts new bytes for.
     pub(super) initial_archive: Option<Arc<ConfirmedArchive>>,
-    /// Refuse every archive chunk/finalize request, modelling an interrupted transfer.
+    /// Refuse every archive PUT request, modelling an interrupted transfer.
     pub(super) archive_fails: Arc<AtomicBool>,
     /// Number of archive chunk requests observed, so a test can wait for an attempt.
     pub(super) archive_attempts: Arc<AtomicUsize>,
@@ -153,11 +149,6 @@ pub(super) struct HubState {
     pub(super) archived_at_ms: Arc<std::sync::Mutex<std::collections::HashMap<String, i64>>>,
     /// How Deliverable Artifact/Link writes are answered.
     pub(super) deliverable_mode: DeliverableMode,
-    /// Confirm an Artifact on registration without requiring any chunk.
-    pub(super) confirm_artifacts_on_put: bool,
-    /// Declared size and acknowledged prefix per stub Artifact.
-    pub(super) deliverable_artifacts:
-        Arc<std::sync::Mutex<std::collections::HashMap<String, (u64, u64)>>>,
     /// Tear the current Worker socket down without stopping the stub Hub.
     pub(super) disconnect: tokio::sync::broadcast::Sender<()>,
 }
@@ -298,7 +289,7 @@ impl StubHub {
         *self.current_connection.lock().unwrap() = next.to_owned();
     }
 
-    /// Fail or allow archive chunk/finalize requests.
+    /// Fail or allow archive PUT requests.
     pub fn set_archive_fails(&self, fails: bool) {
         self.archive_fails.store(fails, Ordering::SeqCst);
     }
@@ -386,15 +377,12 @@ pub(super) struct Options {
     pub(super) initial_result: Option<String>,
     /// Answer a Result write with `200` and a body that is not a Result receipt.
     pub(super) malformed_result_reply: bool,
-    /// Refuse archive chunk/finalize requests.
+    /// Refuse archive PUT requests.
     pub(super) archive_fails: bool,
     /// An archive the Hub has already confirmed, with the facts it was confirmed under.
     pub(super) initial_archive: Option<ConfirmedArchive>,
     /// How Deliverable Artifact/Link writes are answered.
     pub(super) deliverable_mode: DeliverableMode,
-    /// Confirm an Artifact on registration without requiring any chunk, as a Hub that already
-    /// holds the verified bytes would.
-    pub(super) confirm_artifacts_on_put: bool,
 }
 
 pub(super) async fn launch(options: Options) -> StubHub {
@@ -449,31 +437,21 @@ pub(super) async fn launch(options: Options) -> StubHub {
                 .map(protocol::result_sha256),
         )),
         malformed_result_reply: options.malformed_result_reply,
-        archives: Arc::default(),
         initial_archive: options.initial_archive.map(Arc::new),
         archive_fails: Arc::clone(&archive_fails),
         disconnect: disconnect_tx.clone(),
         archive_attempts: Arc::clone(&archive_attempts),
         archived_at_ms: Arc::clone(&archived_at_ms),
         deliverable_mode: options.deliverable_mode,
-        confirm_artifacts_on_put: options.confirm_artifacts_on_put,
-        deliverable_artifacts: Arc::default(),
     };
     let router = Router::new()
-        .route("/v1/workers/connect", get(ws_handler))
-        .route("/v1/workers/claim", post(claim))
+        .route("/v1/worker/connect", get(ws_handler))
+        .route("/v1/worker/claim", post(claim))
         .route("/v1/worker/metrics", post(metrics))
         .route("/v1/worker/tasks/:task_id/progress", post(progress))
         .route("/v1/worker/tasks/:task_id/finish", post(finish))
         .route("/v1/worker/tasks/:task_id/activity", post(activity))
-        .route(
-            "/v1/worker/tasks/:task_id/archive/chunks",
-            post(archive_chunks),
-        )
-        .route(
-            "/v1/worker/tasks/:task_id/archive/finalize",
-            post(archive_finalize),
-        )
+        .route("/v1/worker/tasks/:task_id/archive", put(archive_put))
         .route(
             "/v1/worker/tasks/:task_id/result",
             get(read_result).post(result),
@@ -481,14 +459,6 @@ pub(super) async fn launch(options: Options) -> StubHub {
         .route(
             "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id",
             put(artifact_put).delete(artifact_delete),
-        )
-        .route(
-            "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id/chunks",
-            post(artifact_chunk),
-        )
-        .route(
-            "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id/finalize",
-            post(artifact_finalize),
         )
         .route(
             "/v1/worker/tasks/:task_id/deliverable/links/:link_id",

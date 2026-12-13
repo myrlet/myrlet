@@ -66,9 +66,7 @@ pub enum AppendDelivery {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ControlOutcome {
-    /// The Worker or the native Harness took the operation. For an append it means the
-    /// message was handed to the Harness or held by the Worker for delivery (`reason`
-    /// `heldByWorker`); it never means the Harness consumed it.
+    /// The Harness accepted input or the Worker latched graceful Close.
     Accepted,
     /// Invalid for the current condition; nothing was sent natively.
     Rejected,
@@ -100,15 +98,10 @@ pub enum ControlReason {
     /// Final handling started; only cancellation is accepted.
     Closing,
     NoActiveTurn,
-    /// Accepted caveat: the message is held by the Worker (not yet handed to the Harness) and
-    /// is lost if the Worker process restarts.
-    HeldByWorker,
     /// The native write or its response could not be observed.
     NativeDeliveryUnknown,
     /// The Harness answered the native request with an error.
     NativeRejected,
-    /// The Worker's bounded queue of held messages is full.
-    QueueFull,
     /// The Worker did not answer within the Hub's bounded wait.
     ReplyTimeout,
     /// The Worker connection changed while the request was outstanding.
@@ -304,8 +297,8 @@ mod tests {
             "unavailable"
         );
         assert_eq!(
-            serde_json::to_value(ControlReason::HeldByWorker).unwrap(),
-            "heldByWorker"
+            serde_json::to_value(ControlReason::ControlBusy).unwrap(),
+            "controlBusy"
         );
         let value = serde_json::to_value(TaskControlRequest {
             delivery: Some(AppendDelivery::Steer),

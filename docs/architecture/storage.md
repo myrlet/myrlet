@@ -22,7 +22,6 @@ MYRLET_HOME/
     ├── credentials.json     # Hub-issued Worker credential binding (0600)
     ├── worker.lock          # exclusive single-instance lock (0600)
     ├── control.sock         # local CLI control channel (0600)
-    ├── metrics-spool.json   # persistent metric sequence and pending samples (0600)
     └── tasks/<taskId>/      # 0700, created by the Worker
         ├── task.json        # Worker-private record
         ├── progress.json    # Harness-written
@@ -32,7 +31,7 @@ MYRLET_HOME/
         └── artifacts/       # pending Artifact staging copies, keyed by artifactId
 ```
 
-Hub Artifact directories and Worker staging directories are created with mode `0700`; confirmed Hub files and staged Worker files use mode `0600`. The Hub stores only confirmed Artifact bytes at `hub/artifacts/<taskId>/<artifactId>`. Receiving bytes use a temporary file in the same Task directory and are atomically renamed to the final Artifact ID only after length and SHA-256 verification; temporary files are never exposed for download.
+Hub Artifact directories and Worker staging directories are created with mode `0700`; confirmed Hub files and staged Worker files use mode `0600`. The Hub stores only confirmed Artifact bytes at `hub/artifacts/<taskId>/<artifactId>`. Incoming bytes use private `.myrlet-upload-<24 random characters>` files under the Artifact root and are atomically renamed to the final Artifact ID only after length and SHA-256 verification; temporary files are never exposed for download. These names are reserved for Hub startup cleanup. The Worker stages directly under the exclusive `.staging-art_<32 hex digits>` namespace. A durable reference in `task.json` owns the copy until confirmation. Startup discards only abandoned files with reserved names.
 
 - Harness binaries, Harness configs, Provider Credentials, Sessions, and Workspaces live **outside** `MYRLET_HOME` and are owned by the Harness/operator. The Myrlet Worker identity remains in `worker/credentials.json`.
 - Default logs write to `stdout`/`stderr` for external supervisors (`systemd`, `launchd`, Docker).
@@ -59,12 +58,12 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 | --- | --- |
 | `spaces` | Logical Space catalog (`id`, `name`, `created_at_ms`, `updated_at_ms`). The `general` row always exists. Owned by [Spaces](spaces.md). |
 | `prompts` | At most one Markdown Prompt per scope (`id`, `text`, `created_at_ms`, `updated_at_ms`), where `id` is `hub`, `space:<spaceId>`, or `worker:<workerId>`. An absent row means the scope has no Prompt. Owned by [Scoped Prompts and Context](context.md). |
-| `tasks` | One Task row: stored `definition_json` (every client-supplied field, including the draft-only `repeat` and optional execution `completionPolicy`), `space_id`, status, owner, claim fields (including the immutable `claimed_context_json` first-claim snapshot), Deliverable Summary/Result columns, Activity count and run-record columns, lifecycle stamps, and timestamps. The Task row is the one-to-one Deliverable owner; no separate `task_deliverables` table or Deliverable ID exists. No `version`. Owned by [Task model](task-model.md), [Deliverables](deliverables.md), and [Harness integration](harness-integration.md). |
+| `tasks` | One Task row: stored `definition_json` (client-supplied fields except dependency edges, including the draft-only `repeat` and optional execution `completionPolicy`), `space_id`, nullable execution status (`NULL` identifies coordination and no display state is stored), owner, claim fields (including the immutable `claimed_context_json` first-claim snapshot), Deliverable Summary/Result columns, one typed `run_json` record including unsigned usage counters, lifecycle stamps, and timestamps. The Task row is the one-to-one Deliverable owner; no separate `task_deliverables` table or Deliverable ID exists. No `version`. Owned by [Task model](task-model.md), [Deliverables](deliverables.md), and [Harness integration](harness-integration.md). |
 | `task_deps` | Sibling dependency edges. |
 | `task_progress` | One latest Progress row per Task (Task ID, the normalized step document, Worker observation stamp, latest and first Hub receipt times). There is no whole-Task estimate, per-turn segment or Progress history. |
 | `task_activity` | One row per `(task_id, seq)` holding the [canonical Activity item](hub-api.md#activity-item). The single writer replaces the stored projection on upsert. |
-| `task_archives` | One compressed Harness stdout archive per Task, verified by uncompressed length and SHA-256. `data` is a capacity buffer written through SQLite incremental BLOB I/O, and the acknowledged contiguous prefix is stored separately. A row exists while chunks are received and after verification; the Hub never deletes it through Task retention. |
-| `task_artifacts` | Artifact metadata and upload checkpoint (`artifact_id`, display `name`, optional `media_type`, declared size, SHA-256, acknowledged prefix, registration time, nullable confirmation time). Unconfirmed rows are not exposed in Task detail; confirmed bytes live under `hub/artifacts/{taskId}/{artifactId}`. |
+| `task_archives` | One verified gzip BLOB per Task with raw length, SHA-256 and confirmation time. |
+| `task_artifacts` | Publication intent with display metadata, length and SHA-256. A nullable confirmation time controls visibility. Startup verifies only interrupted publications. Confirmed entries survive lost or corrupt files. Downloads verify bytes on access and return 404 if unavailable. |
 | `task_links` | Link metadata (`task_id`, `link_id`, optional `title`, absolute HTTP(S) `url`). |
 | `admin_credentials` | Independently revocable remote Admin CLI credentials (`credential_id`, SHA-256 `token_hash`, `created_at_ms`). Revocation deletes the credential row; no plaintext token is stored. Owned by [Admin credential lifecycle](authorization.md#admin-credential-lifecycle). |
 | `admin_device_requests` | Short-lived one-time Device Authorization requests: `request_id`, SHA-256 `device_code_hash`, non-secret display `user_code`, status (`pending`, `approved`, `denied`, or `consumed`), and expiry. Approval moves a `pending` request to `approved`; successful redemption creates the Admin CLI credential and marks the request `consumed` in one writer transaction. The user code is never a credential. |
@@ -74,46 +73,39 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 | `hub_settings` | Singleton row with `require_worker_approval` and the single shared Web login credential verifier (`web_admin_token_hash`); Local Root is an operating-system capability with no database credential row. |
 | `web_admin_sessions` | One row per successful Web login, storing only the SHA-256 verifier of that browser's opaque session credential. The plaintext session exists only in the browser cookie. Rotating or clearing the shared credential deletes every row in the same transaction; sessions have no application expiry. |
 | `enrollment_codes` | Short-lived one-time pairing codes. |
-| `hub_events` | Append-only `seq`, `kind`, `payload_json`, `created_at_ms` event log. |
 | `idempotency_keys` | Replayed submit/import/coordination requests, keyed by `(op, caller, key)` so one caller cannot replay another's committed result. |
 
 The `workers` table's tier, `name`, `roles`, approval, and inventory fields are written only through the paths owned by [Authorization](authorization.md). The `capabilities` table is owned by [Authorization — Capability list](authorization.md#capability-list), the `spaces` table and its `general` seed row by [Spaces](spaces.md), and the `prompts` table by [Scoped Prompts and Context](context.md).
 
+Binary PUTs share the large-transfer permits. Each attempt is bounded to ten minutes and a thirty-second idle read timeout. A concurrent DELETE of an uploading Artifact returns a retryable 503 until the publication finishes.
+
 ### Schema cutover
 
-Myrlet `0.1.0` is pre-release: a schema change is applied in place and there is no migration, compatibility column, dual-read path, or data rewrite. A Hub database created before the Space and scoped-Prompt cutover is neither rewritten nor deleted; the Hub fails closed when it finds one and the operator must start from a fresh `hub.sqlite`. Initialization applies the complete DDL and seed rows in one SQLite transaction, so an incompatible existing schema fails without leaving any partially created table, index, or seed row behind. That includes the immediately previous `tasks` schema, which lacks `terminal_at_ms` / `archived_at_ms`, and a `task_archives` table whose received prefix is implicit in the BLOB length rather than the `received_bytes` column; both are rejected during initialization instead of opening and failing on the first Task read.
-
-The cutover removed the named Prompt catalog, the Skill catalog, the ordered bindings, and the paged Context reads. A fresh database also requires re-enrolling Workers and re-creating Admin credentials; install any Skill natively in each Harness. See [Scoped Prompts and Context — Removed Catalog and Skills](context.md#removed-catalog-and-skills).
-
-A restored or hand-inserted terminal Task row that lacks `terminal_at_ms` is never archived and never authorizes local cleanup: the Hub never infers a terminal time from `updated_at_ms`.
-
-The shared Web login credential predates this cutover in the `web_admin_token_hash` column, so an existing random-token installation keeps working: initialization adds the empty `web_admin_sessions` table if absent and does not rewrite the stored verifier. Cookies issued before the upgrade carried the token itself and are rejected because they are not sessions; those browsers sign in again. `myrlet rotate password --local` may then replace the token with a passphrase in place.
+SQLite `user_version` is `0x4D595201` (MYR, format 1). Initialize only an empty, unversioned database. Set the marker, catalog and seeds in one transaction. Reject other formats before setting WAL or writing any data. There are no migrations. Export with the original tools and provision a fresh database, then re-enroll Workers and recreate Admin credentials.
 
 ### Retention
 
 The single writer periodically sweeps retained rows to bound their growth without new tables or counters, and the same sweep advances the Task archive lifecycle:
 
-- `hub_events` keeps the newest `EVENT_RETENTION_WINDOW` rows ([Fixed constants](#fixed-constants)). Trimming only ever removes rows a backfill cursor could no longer replay, so the `410 CursorExpired` boundary is unchanged, and the `AUTOINCREMENT` key never reuses a `seq`.
 - `enrollment_codes` rows that expired or were consumed are deleted after the pairing-code retention period; a live unredeemed code is never touched.
 - `admin_device_requests` rows, including denied and consumed requests, are retained through their original expiry plus the Device Authorization terminal retention period ([Fixed constants](#fixed-constants)), then swept. Expiry is derived from `expires_at_ms`; no additional expiry state or tombstone table is needed. Retained terminal rows cannot be approved or redeemed again. Admin CLI credentials remain until explicitly revoked; the shared Web login credential verifier remains in `hub_settings` and browser sessions remain in `web_admin_sessions` until the credential is rotated or cleared, or that browser logs out.
 - `idempotency_keys` rows older than the idempotency retention period are deleted; no caller replays a key that old, so the same key re-applies as a fresh command rather than conflicting.
 - Terminal Tasks whose `terminal_at_ms` is at least [the archive delay](#fixed-constants) old are marked with `archived_at_ms`. The stamp is written once and never moved by later sweeps, so archival is idempotent.
-- Abandoned unconfirmed Artifact uploads are deleted after the fixed Artifact upload retention. Deleting an unconfirmed upload never deletes or rewrites the Task, its Activity, or its Deliverable. Confirmed Artifact rows and files do not expire.
+- Abandoned intents without published content are removed after the fixed Artifact upload retention. Deleting an unconfirmed upload never deletes or rewrites the Task, its Activity, or its Deliverable. Confirmed Artifact rows and files do not expire.
 - `worker_metric_samples` rows are deleted once their Hub `accepted_at_ms` is older than the fixed 30-day raw-history retention. Every sample inside that window is retained at full resolution: there is no downsampling, rollup, or coalescing, and the latest projection remains available until its row is swept.
 
-The Task archive lifecycle never deletes a Task row or any Task-associated data: Task definition and history, dependencies, Progress, Activity and tool-call records, Result, the confirmed or partial Raw Harness Archive, and Deliverables / Artifacts are all retained. The global housekeeping above is independent of that lifecycle.
+The Task archive lifecycle never deletes a Task row or any Task-associated data: Task definition and history, dependencies, Progress, Activity and tool-call records, Result, the confirmed Raw Harness Archive, and Deliverables / Artifacts are all retained. The global housekeeping above is independent of that lifecycle.
 
 Retention deletes only rows that can no longer be observed or replayed; it never rewrites Task, Worker, or capability facts.
 
 ## Worker Per-Task Directory and `task.json`
 
-The Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` — atomic per-Task JSON, loaded into an in-memory index — for task correlation, the claimed `TaskDefinition` and the first-claim Context snapshot (`claimContextSnapshot`), pending Progress/Finish/cancel/Result intent, pending Deliverable Artifact and Link operations, the outstanding Progress/Result stamps and hashes, confirmed content hashes, the Activity `events.jsonl` read offset, the last uploaded Activity `seq`, and whether the Hub confirmed the Task's compressed stdout archive. Pending Artifact bytes are staged in the same Task directory under `artifacts/{artifactId}` so restart recovery does not depend on the original source path. The Hub owns the acknowledged upload prefix; the Worker can resend staged bytes from offset zero and release the staged copy only after confirmation. There is no separate state, progress, results, or inventory directory.
+The Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` — atomic per-Task JSON, loaded into an in-memory index — for task correlation, the claimed `TaskDefinition` and the first-claim Context snapshot (`claimContextSnapshot`), pending Progress/Finish/cancel/Result intent, pending Deliverable Artifact and Link operations, the outstanding Progress/Result stamps and hashes, confirmed content hashes, the Activity checkpoint (accepted `events.jsonl` byte offset, next free `seq`, open tool-call correlation IDs, and run facts), and whether the Hub confirmed the Task's compressed stdout archive. Pending Artifact bytes are staged in the same Task directory under `artifacts/{artifactId}` so restart recovery does not depend on the original source path. Every upload sends the whole staged object, a failed attempt retries the whole object, and the staged copy is released only after confirmation. There is no separate state, progress, results, or inventory directory.
 
 The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `task.json` and the private `artifacts/` staging directory. The Harness writes its own `progress.json` and `result.md`; its stdout is captured into `events.jsonl` and its stderr into `stderr.log`. The file-ownership and size rules are owned by [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files); Artifact staging and Hub storage are owned by [Deliverables](deliverables.md).
 
 `task.json` also records the `executionRef` that identifies one submitted Harness process (boot ID, process-group ID, and group-leader start time) so restart recovery can prove or disprove process identity. See [Worker protocol — Restart recovery](worker-protocol.md#restart-recovery). The `claimContextSnapshot` object holds the immutable first-claim snapshot (`spaceId`, `workerId`, and the three optional Prompt texts); the sibling `taskDefinition` field holds the claimed definition. The local `myrlet context` command reads these two fields rather than mutable Hub state, including after a restart and while the Hub is unreachable. It also records a local `submitError` observation when the Adapter could not start the Harness, a local `terminalAtMs` stamp once handling reached its terminal report, and the Hub's authoritative `archivedAtMs` once the Worker has read it.
 
-Resource-metric state is Worker-scoped, not Task-scoped: `worker/metrics-spool.json` (`0600`, atomic replacement) holds the persistent `nextSampleSeq`, the bounded pending sample list, and the `droppedSamples` / `rejectedSamples` counters. It is not part of any Task directory and is never pruned by the Task archive lifecycle. A corrupt spool disables metric collection instead of resetting the sequence; Task coordination is unaffected. Deleting the spool is an operator action that loses the persistent sequence: the Hub then rejects newly reused lower sequences as conflicts, so the file must be preserved across restarts.
 
 ### Worker Task-directory retention
 
@@ -127,14 +119,14 @@ Accepts only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs`. The keys and defa
 
 ## `worker.yaml`
 
-`$MYRLET_HOME/worker/worker.yaml` describes the Worker's Hub connection and its scheduling inventory at the Worker level; it is YAML only and is validated by `myrlet check config` before use. Unknown keys are rejected. It is the sole source of these settings; environment variables never override it.
+`$MYRLET_HOME/worker/worker.yaml` describes the Worker's Hub connection and its scheduling inventory at the Worker level; it is YAML only and is validated by `myrlet check config` before use. The Worker reads it once at [startup](worker-protocol.md#startup-configuration). Unknown keys are rejected. It is the sole source of these settings; environment variables never override it.
 
-- `hub` — the Hub base URL the Worker connects to.
+- `hub` — an HTTP(S) base URL with a host and no embedded credentials, query or fragment. A stored Worker credential is valid only for the paired origin.
 - `hubCaFile` — optional extra CA bundle for mandatory `wss://` TLS verification.
 - `shutdownTimeoutMs` — optional drain bound on `SIGTERM` / `SIGINT` (default 30 s).
 - `slots` — Slot count, `0..=256` (default `0`, so a Worker with no Slots never claims). The Worker derives the Slot IDs `slot-1` … `slot-N`; `slotId` stays on the wire and on the Task.
 - `capabilities` — a list of Worker-level capability names, chosen from the Hub's [Capability list](authorization.md#capability-list); at most 16 per Worker. Myrlet never installs or probes them.
-- `executors` — ordered adapters, each a `kind` (`claude`, `codex`, `pi`, or `process`) plus an optional local `path` (default: resolve the kind's binary from `PATH`). Only `process` takes `args`. An Executor may also declare an optional `models` list of native CLI model strings, bounded to 32 entries of 128 UTF-8 bytes each (see [Fixed constants](#fixed-constants)). Only Harness Executors launch with a model; the list is operator-maintained, advisory metadata for Task submitters, and Myrlet never probes, installs, or validates against it. A missing or empty list means the Harness default. A native Harness Executor may additionally declare an optional absolute `sessionDir`: the operator-supplied root of that Harness's native Session storage, accepted and validated for [read-only Session location](harness-integration.md#native-session-location); no Task runtime path resolves it yet. It stays local to the Worker and is never reported; it is rejected for `process` and for an empty, relative, or `..`-containing path; a missing or unreadable directory never affects execution. The first Executor is the default; each kind appears at most once. There is no Executor `id` or per-Executor execution timeout; the Task's `execution.timeoutSeconds` governs handling. At least one Executor is required when `slots > 0`. A configured `path` that is empty is rejected, and within one Executor's `models` list a blank or duplicate name is rejected. `myrlet check config` validates these rules locally and never resolves a binary, resolves a Session path, reads native files, or contacts the Hub.
+- `executors` — ordered adapters, each a `kind` (`claude`, `codex`, `pi`, or `process`) plus an optional local `path` (default: resolve the kind's binary from `PATH`). Only `process` takes `args`. An Executor may also declare an optional `models` list of native CLI model strings, bounded to 32 entries of 128 UTF-8 bytes each (see [Fixed constants](#fixed-constants)). Only Harness Executors launch with a model; the list is operator-maintained, advisory metadata for Task submitters, and Myrlet never probes, installs, or validates against it. A missing or empty list means the Harness default. The first Executor is the default; each kind appears at most once. There is no Executor `id` or per-Executor execution timeout; the Task's `execution.timeoutSeconds` governs handling. At least one Executor is required when `slots > 0`. A configured `path` that is empty is rejected, and within one Executor's `models` list a blank or duplicate name is rejected. `myrlet check config` validates these rules locally and never resolves a binary, reads native files, or contacts the Hub.
 
 The Worker identity `workerId` is not configured in YAML: it is Hub-assigned at pairing and stored in `worker/credentials.json` (see [Worker protocol](worker-protocol.md#worker-topology-enrollment-and-inventory)). The Worker display `name` and its `roles` are Hub-stored Worker attributes set by Admin, not `worker.yaml` fields (see [Authorization — Worker trust and approval](authorization.md#worker-trust-and-approval)). `hub`, `hubCaFile`, `shutdownTimeoutMs`, and Executor `path` / `args` stay local and are never reported; Executor kinds and their `models` lists are reported in the Worker inventory.
 
@@ -150,8 +142,6 @@ executors:
   - kind: claude
     path: /usr/local/bin/claude
     models: [claude-sonnet-5-5, claude-opus-5-5]
-    # Optional: read-only observation of this Task's native Session.
-    sessionDir: /var/lib/myrlet-claude/projects
   - kind: codex
     models: [gpt-5-codex]
   - kind: process
@@ -180,9 +170,9 @@ Hub and Worker configuration lives only in YAML; environment variables never ove
 | Variable | Used by | Meaning |
 | --- | --- | --- |
 | `MYRLET_HOME` | Hub, Worker, CLI | Absolute data root on a local filesystem, outside any Git checkout. |
-| `MYRLET_ADMIN_TOKEN` | CLI only | Optional non-interactive override containing an ordinary revocable Admin CLI credential. The Hub ignores it; it never grants Local Root authority. Do not set it on a Worker service. |
-| `MYRLET_HUB_URL` | CLI | Hub base URL; the CLI has no YAML (default `http://127.0.0.1:4140`). Set from the Worker's live `hub` for launched Harnesses. |
-| `MYRLET_HUB_CA_FILE` | CLI | Optional additional PEM trust roots; set from the Worker's live `hubCaFile` for launched Harnesses, unset when none is configured. TLS verification remains enabled. |
+| `MYRLET_ADMIN_TOKEN` | CLI only | Optional non-interactive override containing an ordinary revocable Admin CLI credential. The Hub ignores it; it never grants Local Root authority. Do not set it on a Worker service; the Worker removes it from every Harness environment. |
+| `MYRLET_HUB_URL` | CLI | Hub base URL; the CLI has no YAML (default `http://127.0.0.1:4140`). Set from the Worker's configured `hub` for launched Harnesses. |
+| `MYRLET_HUB_CA_FILE` | CLI | Optional additional PEM trust roots; set from the Worker's configured `hubCaFile` for launched Harnesses, unset when none is configured. TLS verification remains enabled. |
 | `MYRLET_WORKER_EXECUTION_BOUNDARY` | Worker | `shared` explicitly accepts a `MYRLET_HOME` that also holds Hub state; unset or empty fails closed on a detected footprint and any other value is a configuration error. This acknowledgement is not configuration and overrides no `worker.yaml` key; the rule is owned by [Authorization — Non-Invasive Harness Boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox). |
 
 ## Fixed Constants
@@ -205,7 +195,7 @@ These bounds are fixed and are not configurable.
 | Task tags | 64 tags, 64 chars each | Maximum tags and tag length. |
 | Task dependencies | 64 | Maximum sibling dependencies. |
 | Task external references | 32 | Maximum external references. |
-| Task required capabilities | 32 | Maximum required capabilities. |
+| Task required capabilities | 16 | Same bound and name syntax as Worker inventory. |
 | Task `clientRef` | 128 UTF-8 bytes | Maximum optional bundle-local Task reference. |
 | Task `preferredRole` | 64 chars | Maximum optional soft Worker-role preference. |
 | Task `preferredModel` | 128 UTF-8 bytes | Maximum optional pass-through Harness model string. |
@@ -217,13 +207,16 @@ These bounds are fixed and are not configurable.
 | Inventory payload | 256 KiB, `slots` ≤ 256 | Maximum `worker.hello` inventory; at most 256 Slots. |
 | Heartbeat interval | 5 s | Fixed liveness keepalive interval. |
 | Lease TTL | 15 s | Fixed connection lease. |
+| Last-seen persistence interval | 60 s | Minimum interval between stored `lastSeenAtMs` writes for one live connection; admission and session end also store it. Online state never depends on it. |
+| Heartbeat execution states | 256 entries | Maximum `executionStates` entries in one `worker.heartbeat`, matching the Slot bound; a larger array closes the session as a protocol error. |
 | Cancel replay bound | 10 s | Maximum time a `worker.hello` cancellation replay may hold session admission; a stalled socket or Store failure closes the session so the next `hello` retries. |
 | Request body | 2 MiB | Maximum command request body. |
 | Bundle request body | 1 MiB | Maximum Bundle import request body. |
 | Request timeout | 30 s | Maximum command request duration (health, SSE, WSS excluded). For archive and Artifact downloads it bounds response preparation (Store load, verification, decompression, file read), not the streamed body; a timed-out preparation keeps its download permit until the running blocking work exits. |
+| Task page | 2 MiB | Encoded Task array on a Snapshot, list or tree, with at least one item when available. Continue lists with the last returned key. |
+| Concurrent large JSON reads | 8 | Task projections, fleet, metrics history, statistics and Snapshot. A permit covers preparation (30 s timeout) through body delivery to HTTP. |
 | Concurrent requests | 128 | Maximum concurrent commands (over-limit returns `413` / `408` / `503`). |
-| Concurrent downloads | 4 | Maximum concurrent raw archive and Artifact downloads, which may each buffer the fixed 128 MiB bound; over-limit returns `503`. |
-| Event retention | 10,000 | Retained events for SSE backfill; older rows are swept periodically. |
+| Concurrent transfers | 4 | Shared between privately staged binary uploads and downloads. A download may buffer up to 128 MiB. Over-limit requests return `503`. |
 | Pairing-code retention | 24 h | Redeemed or expired `enrollment_codes` rows are swept after this age. |
 | Device Authorization lifetime | 10 min | From request creation to expiry; approval does not extend it. |
 | Device Authorization polling interval | 5 s | Minimum interval the CLI waits between poll requests. |
@@ -235,27 +228,24 @@ These bounds are fixed and are not configurable.
 | Control reply timeout | 15 s | How long the Hub waits for the claiming Worker's `task.control_result` before answering `uncertain`. |
 | Worker Task-directory retention | 72 h after `archived_at_ms` | A settled per-Task directory is pruned this long after the Hub's archive stamp, and only after required archive confirmation, no pending Deliverable writes, and no staged Artifact files. |
 | Task archive delay | 24 h after `terminal_at_ms` | A terminal (`finished` or `cancelled`) Task is marked Archived by the Hub this long after its first terminal observation. |
-| Task archive chunk | 512 KiB compressed | Maximum decoded compressed bytes in one archive chunk request; the fixed request-body bound still applies. |
-| Task archive compressed size | 32 MiB | Maximum total compressed Harness stdout archive; a chunk that would exceed it returns `413 ArchiveTooLarge`. |
+| Task archive compressed size | 32 MiB | Maximum total compressed Harness stdout archive; a stream that would exceed it returns `413 ArchiveTooLarge`. |
 | Task archive uncompressed size | 128 MiB | Maximum decompressed Harness stdout archive, enforced by the Hub independently of the Worker-declared `rawLength`; a larger declaration returns `413 ArchiveTooLarge`. |
 | Snapshot page | 500 Tasks | Maximum Task summaries in one Snapshot. |
 | Progress size | 64 KiB file / 16 KiB compact report | Worker bounds the raw `progress.json` and the compact UTF-8 encoding of its known fields (the ordered step array). The HTTP request body has its own bound above. |
 | Result text size | 64 KiB | Maximum `result.md` text. |
 | Reasoning text | 64 KiB | Maximum `reasoning.text` bytes per Activity item, including its explicit truncation marker; the Worker truncates at a UTF-8 boundary. The raw archive keeps the exact emitted bytes. |
-| Artifacts per Task | 32 | Maximum confirmed or receiving Artifact entries. |
+| Artifacts per Task | 32 | Maximum confirmed or publishing Artifact entries. |
 | Links per Task | 32 | Maximum Links in one Deliverable. |
 | Artifact file size | 128 MiB | Maximum size of one Artifact. |
-| Artifact bytes per Task | 512 MiB | Maximum aggregate size of confirmed and receiving Artifacts. |
-| Artifact upload chunk | 512 KiB | Maximum decoded bytes in one Artifact chunk; the fixed request-body bound still applies. |
+| Artifact bytes per Task | 512 MiB | Maximum aggregate size of confirmed and publishing Artifacts. |
 | Artifact filename | 255 UTF-8 bytes | Maximum stored display filename; never used as a filesystem path. |
 | Link title | 256 characters | Maximum optional display title. |
 | Link URL | 2048 UTF-8 bytes | Maximum absolute HTTP(S) URL. |
-| Artifact upload retention | 24 h | Abandoned unconfirmed uploads are swept after this age; confirmed Artifacts never expire. |
+| Artifact upload retention | 24 h | Abandoned intents without content are swept after this age; confirmed Artifacts never expire. |
 | Metric sample cadence | 10 s | Fixed Worker sampling interval; `intervalMs` records the actual elapsed measurement window. |
 | Metric freshness budget | 30 s | A latest sample accepted within this window is `fresh`, otherwise `stale`; no sample is `neverReported`. |
 | Metric raw retention | 30 d | Every accepted `worker_metric_samples` row is kept at full resolution for 30 days after `accepted_at_ms`, then swept. |
-| Metric spool bound | 360 samples | Maximum unacknowledged Worker samples kept durably; a full spool drops the newest sample and increments `droppedSamples`. |
-| Metric report batch | 240 samples | Maximum samples in one `POST /v1/worker/metrics` request; the Worker sends at most 60 per flush. |
+| Metric report batch | 240 samples | Maximum samples in one `POST /v1/worker/metrics` request; the Worker sends one current observation. |
 | Metric history page | 200 default, 1000 max | `limit` for `GET /v1/workers/{id}/metrics/history`. |
 | Metric history range | 30 d max | Maximum `fromMs`..`toMs` span; a reversed or wider range is `400 InvalidInput`. |
 | SSE revalidation tick | 60 s | Periodic fallback revalidation of a Worker stream. |

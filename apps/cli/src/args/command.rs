@@ -1,13 +1,13 @@
-//! The flat command model: one variant per one-word command and its validated options.
+//! The validated command model: one variant per operation the executor runs.
 
-use protocol::{LocalAdminCommand, LocalCommand, PermissionTier};
+use protocol::{LocalAdminCommand, LocalCommand, PermissionTier, TaskRoutingUpdate};
 
-use super::TaskRoutingUpdate;
+use super::locator::tokens;
 
-/// One flat CLI command with its validated options.
+/// One validated CLI operation.
 pub enum Command {
-    /// Help was requested; the payload names the command whose usage to print, if any.
-    Help(Option<&'static str>),
+    /// Help was requested; the payload is clap's rendered help text.
+    Help(String),
     /// Validate `$MYRLET_HOME/worker/worker.yaml` without credentials or network access.
     CheckConfig,
     /// Redeem an enrollment code from standard input and persist the Worker credential.
@@ -29,7 +29,6 @@ pub enum Command {
     Tasks(TasksCommand),
     Stats,
     Watch {
-        cursor: Option<u64>,
         limit: Option<usize>,
         /// Bare Task IDs to wait for; empty follows the global event stream.
         targets: Vec<String>,
@@ -90,21 +89,54 @@ impl Command {
 }
 
 /// `list <kind>`: a plural kind with its kind-specific filters.
+#[derive(clap::Subcommand)]
 pub enum ListCommand {
+    /// Global Task summaries, newest-first
+    ///
+    /// Filters combine with AND; --cursor continues from a prior page's nextCursor.
+    ///
+    /// Credential: Owner or Admin.
     Tasks {
+        #[arg(long, value_name = "N")]
         limit: Option<usize>,
+        #[arg(long, value_parser = tokens(
+            &["draft", "held", "queued", "dispatched", "finished", "cancelled"],
+            protocol::TaskStatus::parse,
+        ))]
         status: Option<protocol::TaskStatus>,
+        #[arg(long, value_name = "ID")]
         parent_task_id: Option<protocol::TaskId>,
+        #[arg(long = "space", value_name = "ID")]
         space_id: Option<protocol::SpaceId>,
+        #[arg(long, value_name = "WORKER_ID")]
         claimed_worker_id: Option<protocol::WorkerId>,
+        #[arg(long, value_name = "WORKER_ID")]
         owner_worker_id: Option<protocol::WorkerId>,
+        #[arg(long)]
         cursor: Option<String>,
     },
+    /// Enrolled Workers, tier, approval, and scheduling inventory
+    ///
+    /// Credential: Owner or Admin.
     Workers,
+    /// The Space catalog
+    ///
+    /// Credential: Owner or Admin.
     Spaces,
+    /// Configured scoped Prompts
+    ///
+    /// Credential: Owner or Admin.
     Prompts,
+    /// The Hub's Admin-managed capability list
+    ///
+    /// Credential: any authenticated tier.
     Capabilities,
+    /// Pending Device Authorization requests and issued Admin CLI credentials
+    ///
+    /// Credential: Admin, or Local Root with --local.
     Devices {
+        /// Run as Hub-local Root over hub/admin.sock
+        #[arg(long)]
         local: bool,
     },
 }
@@ -227,10 +259,6 @@ pub enum TasksCommand {
         id: String,
         idempotency_key: Option<String>,
         reason: Option<String>,
-    },
-    Finish {
-        id: String,
-        idempotency_key: Option<String>,
     },
     Take {
         id: String,

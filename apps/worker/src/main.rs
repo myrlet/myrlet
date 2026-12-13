@@ -3,10 +3,11 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
+use execution::credentials;
+use execution::WorkerConfig;
 use protocol::MyrletHome;
 use tokio::sync::watch;
-use worker::credentials;
-use worker::{wait_for_shutdown_signal, WorkerConfig, WorkerRuntime};
+use worker::{wait_for_shutdown_signal, WorkerRuntime};
 
 const USAGE: &str = "usage: worker";
 
@@ -54,9 +55,13 @@ fn run() -> Result<(), String> {
         worker::boundary::warn_shared();
     }
     let config = owned(WorkerConfig::load(&home.worker_config()))?;
-    let credentials = owned(credentials::load_credentials(&home.worker_credentials()))?;
+    let credentials = owned(credentials::load_credentials(
+        &home.worker_credentials(),
+        &config.hub,
+    ))?;
     let runtime = owned(WorkerRuntime::new(home, config, credentials))?;
-    new_runtime()?.block_on(async move {
+    let executor = new_runtime()?;
+    let result = executor.block_on(async move {
         let (sender, receiver) = watch::channel(false);
         let signal = async move {
             wait_for_shutdown_signal().await;
@@ -76,7 +81,9 @@ fn run() -> Result<(), String> {
                 }
             }
         }
-    })
+    });
+    executor.shutdown_background();
+    result
 }
 
 fn owned<T>(result: Result<T, impl std::fmt::Display>) -> Result<T, String> {

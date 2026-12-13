@@ -52,7 +52,6 @@ fn label(command: &Command) -> &'static str {
         Command::Tasks(TasksCommand::Trigger { .. }) => "trigger",
         Command::Tasks(TasksCommand::Retry { .. }) => "retry",
         Command::Tasks(TasksCommand::Cancel { .. }) => "cancel",
-        Command::Tasks(TasksCommand::Finish { .. }) => "finish",
         Command::Tasks(TasksCommand::Take { .. }) => "take",
         Command::Tasks(TasksCommand::Tree { .. }) => "tree",
         Command::Tasks(TasksCommand::Activity { .. }) => "activity",
@@ -192,7 +191,6 @@ fn every_command_parses_to_its_operation() {
             &["cancel", "R1DX502S605EFK24", "--reason", "stop"],
             "cancel",
         ),
-        (&["finish", "R1DX502S605EFK24"], "finish"),
         (&["take", "R1DX502S605EFK24"], "take"),
         (
             &["tree", "R1DX502S605EFK24", "--direction", "ancestors"],
@@ -306,8 +304,9 @@ fn shipped_hub_prompt_invocations_parse() {
     }
 }
 
+/// A pairing code on argv is refused without echoing it back.
 #[test]
-fn pair_rejects_removed_code_flag_before_consuming_a_value() {
+fn pair_rejects_a_code_argument_without_echoing_it() {
     for argv in [
         vec!["--code"],
         vec!["--code=fixture"],
@@ -323,7 +322,7 @@ fn pair_rejects_removed_code_flag_before_consuming_a_value() {
         let myrlet::CliError::Usage(message) = failure.error else {
             panic!("expected usage error")
         };
-        assert!(message.contains("stdin"), "{message}");
-        assert!(!message.contains("fixture"));
+        assert!(message.contains("--code"), "{message}");
+        assert!(!message.contains("fixture"), "{message}");
     }
 }

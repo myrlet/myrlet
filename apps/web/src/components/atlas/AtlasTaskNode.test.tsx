@@ -337,4 +337,36 @@ describe("Atlas Task card information allocation", () => {
     const { container } = renderCard(task);
     expect(container.textContent).toContain(`#${task.id.slice(-6)}`);
   });
+
+  it("names a finished group without claim, result, or a self-counted subtree", () => {
+    const task = makeSnapshot("task-group", {
+      kind: "coordination",
+      status: "finished",
+      title: "Release group",
+      subtree: { total: 2, draft: 0, held: 0, queued: 0, dispatched: 0, finished: 1, cancelled: 1 },
+    });
+    const { container } = renderCard(task);
+    const label = container.querySelector(".triage-open")?.getAttribute("aria-label") ?? "";
+
+    expect(statusName(container)).toBe("Group finished");
+    expect(container.querySelector(".atlas-node")?.getAttribute("data-kind")).toBe("coordination");
+    expect(container.querySelector(".triage-owner")?.textContent).toBe("");
+    expect(textOf(container, ".triage-body")).toContain("Every child Task ended");
+    expect(label).not.toContain("Unclaimed");
+    expect(label).toContain("2 descendants");
+    expect(container.textContent).toContain("1 of 2 subtasks finished");
+  });
+
+  it("states an empty pending group from the served counts", () => {
+    const task = makeSnapshot("task-empty", {
+      kind: "coordination",
+      status: "pending",
+      title: "Empty group",
+      subtree: { total: 0, draft: 0, held: 0, queued: 0, dispatched: 0, finished: 0, cancelled: 0 },
+    });
+    const { container } = renderCard(task);
+
+    expect(statusName(container)).toBe("Group pending");
+    expect(textOf(container, ".triage-body")).toContain("No executions in this group");
+  });
 });

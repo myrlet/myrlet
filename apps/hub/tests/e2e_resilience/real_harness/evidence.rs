@@ -1,5 +1,5 @@
 //! Post-run checks shared by the scenarios: the archive is the exact stdout, the Activity
-//! timeline has no duplicates and a contiguous `seq`, and run usage is the sum of the native
+//! timeline has strictly increasing `seq` values with gaps allowed, and run usage is the sum of the native
 //! per-turn values found in `events.jsonl`.
 
 use std::collections::HashSet;
@@ -102,8 +102,11 @@ pub(crate) async fn settled_task_evidence(env: &RealEnv, id: &str) -> Vec<Value>
         .iter()
         .filter_map(|item| item["seq"].as_u64())
         .collect();
-    let expected: Vec<u64> = (0..seqs.len() as u64).collect();
-    assert_eq!(seqs, expected, "Activity seq is contiguous from zero");
+    assert_eq!(seqs.len(), items.len(), "each item has a sequence");
+    assert!(
+        seqs.windows(2).all(|pair| pair[0] < pair[1]),
+        "Activity is ordered and unique"
+    );
     let mut identities = HashSet::new();
     for item in &items {
         if let Some(source) = item["sourceId"].as_str() {

@@ -13,7 +13,7 @@ You need an owner-tier Worker credential or an Admin token for Task coordination
 ```bash
 # Capture it
 myrlet --json create task --space myrlet --title 'Center the empty canvas'
-# returns a TaskRecord whose status is "draft"
+# returns a TaskReceipt whose status is "draft"
 
 # Fill in the executable definition
 myrlet --json update '<task-id>' \
@@ -71,7 +71,7 @@ Common submission options:
 
 `--preferred-model` is passed unchanged to the Harness that runs the Task. Worker inventory advertises the operator-maintained model lists per Executor, but the list is advisory: an explicit value that is not advertised is still accepted, and no fallback or validation against the advertised list occurs. Inspect a Worker with `myrlet show worker:<worker-id>` (add `--json` for the same inventory as structured data).
 
-Use a fresh idempotency key for a new request. Repeating the exact request with the same key replays the committed result; a different caller reusing that key performs its own operation.
+Use a fresh idempotency key for a new request. Repeating the exact request with the same key returns the original receipt; a different caller reusing that key performs its own operation. Task writes print a receipt (`id`, `status`, `ownerWorkerId`), not the Task; read the current state with `show`.
 
 ### Continue work from an earlier Task
 
@@ -121,7 +121,7 @@ myrlet --json activity '<task-id>' --limit 200
 
 - `show` returns the full Task when you may read it in full, including status, claim, `blockedBy`, latest Progress steps, the one `deliverable` object (Summary, Result Markdown, Artifact metadata, and Links), the run record, and `activityCount`. The run record's optional `endOutcome` reports how the Harness's final native turn ended (`completed`, `failed`, or `interrupted`); absent means no conclusive native ending and is not a success verdict.
 - `tree` returns a bounded hierarchy; `eligibility` explains whether a Task is claimable now and what is missing.
-- `activity` reads the ordered Activity timeline projected from the Harness's own stdout: assistant messages, reasoning, commands, file reads and changes, tool calls, and lifecycle or error records, starting at `seq 0`. Empty stdout yields no items; the Task prompt is not an Activity item.
+- `activity` reads the Activity timeline projected from the Harness's own stdout: assistant messages, reasoning, tool calls under the Harness's native names (including shell commands, file reads, and edits), and lifecycle or error records, starting at `seq 0`. It is best effort: items can be missing or late and `seq` can have gaps, so it is never evidence of completion. Empty stdout yields no items; the Task prompt is not an Activity item. The complete output is the raw archive below.
 
 A `held` Task is not claimable. Fix it by finishing a prerequisite (`finished` releases waiting siblings) or by editing its dependencies. A `cancelled` prerequisite keeps dependents `held`.
 
@@ -129,7 +129,7 @@ A `held` Task is not claimable. Fix it by finishing a prerequisite (`finished` r
 
 **Goal:** change a Task's definition or dependencies before a Worker claims it.
 
-While a Task is `held` or `queued`, you may change its definition or dependencies:
+While a Task is `draft`, `held`, or `queued`, you may change its definition or dependencies:
 
 ```bash
 myrlet --json update '<task-id>' --depends-on '<other-id>'
@@ -140,25 +140,22 @@ myrlet --json update '<task-id>' --preferred-role builder
 myrlet --json update '<task-id>' --clear-preferred-worker
 ```
 
-Omitted fields stay unchanged. `parentTaskId`, `sourceTaskId`, and `clientRef` are immutable. The Hub revalidates sibling rules, rejects cycles, recomputes `held` ⇄ `queued`, and reissues wakeups. If a claim wins the race, the edit fails with `409 InvalidTransition` and the claimed Task keeps its execution context. See [Edits to an unclaimed Task](../architecture/task-model.md#edits-to-an-unclaimed-task).
+Omitted fields stay unchanged; the CLI sends only the named fields and the Hub merges them. `kind`, `parentTaskId`, `sourceTaskId`, and `clientRef` are immutable. The Hub revalidates sibling rules and rejects cycles when the dependencies change, recomputes `held` ⇄ `queued`, and reissues wakeups. If a claim wins the race, the edit fails with `409 InvalidTransition` and the claimed Task keeps its execution context. See [Edits to an unclaimed Task](../architecture/task-model.md#edits-to-an-unclaimed-task).
 
 ## Cancel, finish, and retry
 
-**Goal:** stop work, close a coordination-only parent, or start a linked replacement.
+**Goal:** stop work, or start a linked replacement.
 
 ```bash
 # Cancel any non-terminal Task
 myrlet --json cancel '<task-id>' --reason 'superseded'
-
-# Close a coordination-only parent that was never claimed
-myrlet --json finish '<task-id>'
 
 # Create a new Task from an existing definition, linked by sourceTaskId
 myrlet --json retry '<task-id>'
 ```
 
 - `cancelled` is terminal. A later Worker finish report never overwrites it, and cancellation is not proof that a remote process stopped.
-- A claimed Parent ends through its Worker's finish report. Creating Subtasks never finishes a Parent; a coordination-only Parent is closed explicitly.
+- Submit `{"kind":"coordination","title":"Verify"}` with `myrlet --json submit --file group.json`. A group reflects its children. An execution parent ends through its own Worker report.
 - A retry creates a new Task and never cancels or replaces the source. See [Business retry](../architecture/task-model.md#business-retry).
 
 ## Message a running Task (or cancel and pivot)
@@ -177,7 +174,7 @@ myrlet --json append '<task-id>' --message 'Stop editing integration tests and f
 
 `append` prints an `outcome`, plus optional `delivery` and `reason`, and exits `1` unless the outcome is `accepted`:
 
-- `accepted` means the Harness or Worker took the message, not that the Harness has already consumed it. `heldByWorker` marks a follow-up held in Worker memory until the active turn ends; it is lost (never resubmitted) if the Worker restarts.
+- During an active turn only Pi supports native follow-up. For Claude and Codex, wait for a manual execution to become idle. Acceptance does not establish consumption.
 - `rejected`, `unsupported`, and `unavailable` mean nothing was sent to the Harness (for example `--steer` on a Harness that does not support active-turn steering, a Task that is already closing, or an offline Worker).
 - `uncertain` means delivery could not be confirmed before timeout or disconnect, and Myrlet never retries automatically. Repeat the command with the same `--request-id` so the Worker returns any recorded answer without applying the message twice.
 
@@ -214,7 +211,7 @@ Task lists and the Snapshot carry only `progressSummary` (`resolvedSteps`, `tota
 
 Every Task has exactly one Deliverable with four independently updated parts: the last Assistant **Summary**, the Harness-written **Result**, explicitly registered **Artifacts**, and external **Links**. Deliverable changes never alter Task status or Progress. The model is owned by [Deliverables](../architecture/deliverables.md).
 
-Outputs are registered from inside the execution by the Harness through the local control socket; a file becomes an Artifact only after `attach`, and a URL becomes a Link only after `link`. The full reporting workflow, outcomes, and verification rules are covered in [Worker Harness Execution — Register Artifacts and Links](worker-harness-execution.md#register-artifacts-and-links). Artifacts persist with the Task independently of raw-log archive expiry.
+Outputs are registered from inside the execution by the Harness through the local control socket; a file becomes an Artifact only after `attach`, and a URL becomes a Link only after `link`. The full reporting workflow, outcomes, and verification rules are covered in [Worker Harness Execution — Register Artifacts and Links](worker-harness-execution.md#register-artifacts-and-links). Artifacts persist with the Task independently of Worker-local log retention.
 
 Read the metadata through `show`; download a confirmed Artifact with `myrlet download <task-id> <artifact-id> --output <path>`, which verifies the confirmed byte count and SHA-256 before publishing and never overwrites an existing file. The underlying route is `GET /v1/tasks/{id}/deliverable/artifacts/{artifactId}` with the same full-Task read authorization as other private Task content. The Hub never fetches, proxies, or caches a Link.
 
@@ -228,4 +225,4 @@ The Worker keeps the exact uncompressed Harness stdout as a separate per-Task ar
 
 **Goal:** read the six statuses without treating them as success or failure.
 
-Use `myrlet show <task-id>` for the current status. The six values and their legal transitions are owned by [Task model — Lifecycle](../architecture/task-model.md#lifecycle); this guide does not restate them. In practice: `draft` is captured but not authorized to run, `held` and `queued` are not yet running, `dispatched` has a committed claim, `finished` means handling ended and is **not** a success or failure verdict, and `cancelled` is terminal and is not proof that a remote process stopped.
+Use `myrlet show <task-id>` for the current status. The six values and their legal transitions are owned by [Task model — Lifecycle](../architecture/task-model.md#lifecycle); this guide does not restate them. In practice: `draft` is captured but not authorized to run, `held` and `queued` are not yet running, `dispatched` has a committed claim, `finished` means handling ended and is **not** a success or failure verdict, and `cancelled` is terminal and is not proof that a remote process stopped. A coordination group (`kind: "coordination"`) instead shows `pending`, `active`, or `finished` derived from its children, so read `kind` before `status`.

@@ -38,9 +38,19 @@ impl WorkerCredentials {
     }
 }
 
+/// The local destination is chosen by the operator, never taken from a Hub response.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkerBinding {
+    pub hub_origin: String,
+    pub credentials: WorkerCredentials,
+}
+
 /// Failure to load the Worker credential document.
 #[derive(Debug, thiserror::Error)]
 pub enum CredentialsError {
+    #[error("Worker credential belongs to a different Hub origin. Pair or import for this Hub.")]
+    Origin,
     #[error("no Worker credential at {0:?}; run `myrlet pair` first")]
     Missing(PathBuf),
     #[error("Worker credential at {path:?} is unreadable: {source}")]
@@ -63,7 +73,10 @@ pub enum CredentialsError {
 
 /// Load the stored binding, verifying the private parent and the opened `0600` file handle
 /// first. Never generates one.
-pub fn load_worker_credentials(path: &Path) -> Result<WorkerCredentials, CredentialsError> {
+pub fn load_worker_credentials(
+    path: &Path,
+    hub: &str,
+) -> Result<WorkerCredentials, CredentialsError> {
     let mut file = match open_private_read(path) {
         Ok(file) => file,
         Err(PathError::Io { source, .. }) if source.kind() == ErrorKind::NotFound => {
@@ -77,11 +90,16 @@ pub fn load_worker_credentials(path: &Path) -> Result<WorkerCredentials, Credent
             path: path.to_path_buf(),
             source,
         })?;
-    let credentials: WorkerCredentials =
-        serde_json::from_slice(&bytes).map_err(|source| CredentialsError::Document {
-            path: path.to_path_buf(),
-            source,
-        })?;
+    let WorkerBinding {
+        hub_origin,
+        credentials,
+    } = serde_json::from_slice(&bytes).map_err(|source| CredentialsError::Document {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    if crate::canonical_origin(hub).as_ref() != Some(&hub_origin) {
+        return Err(CredentialsError::Origin);
+    }
     if !credentials.is_complete() {
         return Err(CredentialsError::Incomplete(path.to_path_buf()));
     }

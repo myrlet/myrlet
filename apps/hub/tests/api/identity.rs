@@ -81,8 +81,10 @@ async fn draft_creation_rejects_a_noncanonical_preferred_worker() {
         .await;
     assert_eq!(accepted.0, 201, "{}", accepted.1);
     assert_eq!(accepted.1["status"], "draft");
+    let task_id = accepted.1["id"].as_str().unwrap();
     assert_eq!(
-        accepted.1["task"]["routing"]["preferredWorkerId"],
+        hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["task"]["task"]["routing"]
+            ["preferredWorkerId"],
         UNREGISTERED
     );
 }
@@ -131,8 +133,10 @@ async fn pending_update_rejects_a_noncanonical_preferred_worker() {
     };
 
     let rejected = hub
-        .post_admin(
+        .request(
+            "PATCH",
             &format!("/v1/tasks/{task_id}"),
+            Some(ADMIN),
             Some("update-bad"),
             Some(&routing(LEGACY)),
         )
@@ -141,15 +145,18 @@ async fn pending_update_rejects_a_noncanonical_preferred_worker() {
     assert_eq!(rejected.1["error"], "InvalidInput");
 
     let accepted = hub
-        .post_admin(
+        .request(
+            "PATCH",
             &format!("/v1/tasks/{task_id}"),
+            Some(ADMIN),
             Some("update-ok"),
             Some(&routing(UNREGISTERED)),
         )
         .await;
     assert_eq!(accepted.0, 200, "{}", accepted.1);
     assert_eq!(
-        accepted.1["task"]["routing"]["preferredWorkerId"],
+        hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["task"]["task"]["routing"]
+            ["preferredWorkerId"],
         UNREGISTERED
     );
 }

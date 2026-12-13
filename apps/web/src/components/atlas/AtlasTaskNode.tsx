@@ -57,7 +57,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   } = props;
 
   const resolvedWidth = cardWidth ?? NODE_WIDTH;
-  const cardHeight = cardHeightProp ?? nodeHeightFor(task.status);
+  const cardHeight = cardHeightProp ?? nodeHeightFor(task);
   const presentation = useTaskPresentation(task, worker);
   const { observeCard } = useTaskCardFacts();
   // At low zoom the summary needs only Snapshot fields, except for unclaimed routing.
@@ -67,8 +67,13 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const workerOfflineDispatched =
     task.status === "dispatched" && task.claimedWorkerId !== null && presentation.worker.online === false;
 
-  const descendantCount = Math.max(0, task.subtree.total - 1);
-  const descendantFinished = Math.max(0, task.subtree.finished - (task.status === "finished" ? 1 : 0));
+  // Subtree counts cover executions only: an execution counts itself, a group does not.
+  const execution = task.kind === "execution";
+  const descendantCount = Math.max(0, task.subtree.total - (execution ? 1 : 0));
+  const descendantFinished = Math.max(
+    0,
+    task.subtree.finished - (execution && task.status === "finished" ? 1 : 0),
+  );
   const dependencyCount = task.dependencies.length;
   const accessibleParts = taskCardAriaParts(presentation, {
     descendants: descendantCount,
@@ -82,6 +87,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
     className: "atlas-node flex flex-col overflow-hidden rounded-card bg-card p-3.5 text-ink",
     "data-task-id": task.id,
     "data-status": task.status,
+    "data-kind": task.kind,
 
     "data-worker-offline": workerOfflineDispatched ? "true" : undefined,
     "data-archived": presentation.archived ? "true" : undefined,
@@ -120,7 +126,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
       />
       <TaskCard presentation={presentation} density={density === "compact" ? "compact" : "regular"} />
       {relatedToSelection ? <span className="visually-hidden">Related to the selected Task</span> : null}
-      {task.status === "cancelled" ? (
+      {task.kind === "execution" && task.status === "cancelled" ? (
         <span className="atlas-cancel-label visually-hidden">
           {task.cancelState === "uncertain" ? "Uncertain" : "Cancelled"}
         </span>

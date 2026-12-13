@@ -8,7 +8,7 @@ use crate::inventory::ExecutorKind;
 use crate::inventory::WorkerInventory;
 use crate::metrics::WorkerMetricsSummary;
 use crate::progress::ProgressSummary;
-use crate::task::{BlockingDependency, CancelState, SubtreeCounts, TaskStatus};
+use crate::task::{BlockingDependency, CancelState, SubtreeCounts};
 use crate::trust::{PermissionTier, WorkerApprovalStatus};
 
 /// One Worker as it appears in the Global Snapshot and the Worker list.
@@ -71,7 +71,8 @@ pub struct SnapshotTaskSummary {
     pub blocked_by: Vec<BlockingDependency>,
     pub space_id: SpaceId,
     pub title: String,
-    pub status: TaskStatus,
+    #[serde(flatten)]
+    pub state: crate::TaskState,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     pub finished_at_ms: Option<i64>,
@@ -98,18 +99,16 @@ pub struct SnapshotTaskSummary {
 pub struct GlobalSnapshot {
     pub schema_version: String,
     pub generated_at_ms: i64,
-    pub event_cursor: u64,
     pub tasks_truncated: bool,
     pub total_tasks: u64,
     pub workers: Vec<SnapshotWorker>,
     pub tasks: Vec<SnapshotTaskSummary>,
 }
 
-/// One invalidation hint replayed on the Hub SSE event stream.
+/// One invalidation hint on the Hub SSE event stream.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HubEventEnvelope {
-    pub seq: u64,
     pub kind: String,
     pub created_at_ms: i64,
     pub payload: Value,
@@ -145,7 +144,6 @@ mod tests {
         let snapshot = GlobalSnapshot {
             schema_version: crate::SNAPSHOT_SCHEMA_VERSION.to_string(),
             generated_at_ms: 1_764_070_000_500,
-            event_cursor: 41,
             tasks_truncated: false,
             total_tasks: 0,
             workers: vec![worker()],
@@ -177,7 +175,7 @@ mod tests {
             blocked_by: Vec::new(),
             space_id: SpaceId::new("general"),
             title: "t".into(),
-            status: TaskStatus::Dispatched,
+            state: crate::TaskState::Execution(crate::TaskStatus::Dispatched),
             created_at_ms: 1,
             updated_at_ms: 2,
             finished_at_ms: None,
@@ -202,13 +200,11 @@ mod tests {
     #[test]
     fn event_envelope_carries_kind_payload_and_camel_case_keys() {
         let event = HubEventEnvelope {
-            seq: 9,
             kind: "task.deliverable".into(),
             created_at_ms: 1_764_070_000_900,
             payload: serde_json::json!({ "taskId": "task_01" }),
         };
         let value = serde_json::to_value(&event).unwrap();
-        assert_eq!(value["seq"], 9);
         assert_eq!(value["createdAtMs"], 1_764_070_000_900_i64);
         assert_eq!(value["payload"]["taskId"], "task_01");
         assert_eq!(

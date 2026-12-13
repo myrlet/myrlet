@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 
+use execution::credentials::{save_credentials, WorkerCredentials};
+use execution::WorkerConfig;
 use protocol::{ExecutorKind, MyrletHome, WorkerId};
-use worker::credentials::{save_credentials, WorkerCredentials};
 use worker::runtime::WorkerRuntime;
-use worker::WorkerConfig;
 
 use crate::support::{temp_home, write_config, CREDENTIAL, WORKER_ID};
 
@@ -55,9 +55,9 @@ pub fn boot_in(
     adapter: Option<(ExecutorKind, Arc<dyn execution::ExecutorAdapter>)>,
 ) -> Running {
     write_config(&home, yaml);
-    save_credentials(&home.worker_credentials(), &credentials()).expect("credentials");
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home.clone(), config, credentials()).expect("runtime");
+    save_credentials(&home.worker_credentials(), &credentials(), &config.hub).expect("credentials");
+    let mut runtime = WorkerRuntime::new(home.clone(), config, credentials()).expect("runtime");
     if let Some((kind, adapter)) = adapter {
         runtime.install_adapter(kind, adapter);
     }

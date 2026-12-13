@@ -3,8 +3,6 @@
 use std::io::Write;
 use std::time::Duration;
 
-use client::ClientError;
-
 use super::{render_result, runtime};
 use crate::output;
 use crate::CliError;
@@ -44,7 +42,6 @@ impl Backoff {
 
 /// One parsed `watch`: either the global stream or a named-target wait.
 pub(super) struct Request {
-    pub cursor: Option<u64>,
     pub limit: Option<usize>,
     pub targets: Vec<String>,
     pub timeout_seconds: Option<u64>,
@@ -57,7 +54,7 @@ pub(super) async fn watch<W: Write>(
     stdout: &mut W,
 ) -> Result<(), CliError> {
     if request.targets.is_empty() {
-        return stream(client, request.cursor, request.limit, json, stdout).await;
+        return stream(client, request.limit, json, stdout).await;
     }
     targeted::watch(
         client,
@@ -69,44 +66,41 @@ pub(super) async fn watch<W: Write>(
     .await
 }
 
-/// Print a Snapshot line, then follow the resumable SSE stream, re-anchoring on expiry.
+/// Subscribe first and refresh authoritative state on every connection.
 async fn stream<W: Write>(
     client: &NativeClient,
-    cursor: Option<u64>,
     limit: Option<usize>,
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
-    let mut snapshot = client.snapshot().await.map_err(runtime)?;
-    render_result(output::snapshot_line(stdout, &snapshot, json))?;
     if limit == Some(0) {
-        return Ok(());
+        return render_result(output::snapshot_line(
+            stdout,
+            &client.snapshot().await.map_err(runtime)?,
+            json,
+        ));
     }
-    let mut cursor = cursor.unwrap_or(snapshot.event_cursor);
     let mut emitted = 0usize;
     let mut backoff = Backoff::new();
     loop {
-        let mut stream = match client.open_events(Some(cursor)).await {
+        let mut stream = match client.open_events().await {
             Ok(stream) => stream,
-            Err(ClientError::CursorExpired) => {
-                snapshot = client.snapshot().await.map_err(runtime)?;
-                cursor = snapshot.event_cursor;
-                render_result(output::snapshot_line(stdout, &snapshot, json))?;
-                backoff.reset();
-                continue;
-            }
             Err(error) if error.is_retryable() => {
                 tokio::time::sleep(backoff.take()).await;
                 continue;
             }
             Err(error) => return Err(runtime(error)),
         };
+        render_result(output::snapshot_line(
+            stdout,
+            &client.snapshot().await.map_err(runtime)?,
+            json,
+        ))?;
         let mut delivered = false;
         loop {
             match stream.next().await {
                 Some(Ok(event)) => {
                     render_result(output::event_line(stdout, &event, json))?;
-                    cursor = event.seq;
                     delivered = true;
                     emitted += 1;
                     if limit.is_some_and(|max| emitted >= max) {

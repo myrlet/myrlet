@@ -83,20 +83,14 @@ impl RuntimeCore {
         if entry.control_lost() {
             return unavailable(ControlReason::ControlChannelLost);
         }
-        let Some(adapter) = entry.adapter() else {
+        let Some(adapter) = self.adapters.get(&record.executor_kind) else {
             return unavailable(ControlReason::ControlChannelLost);
         };
         bounded_control(adapter.as_ref(), execution_ref, request).await
     }
 }
 
-/// The latest observation of each live manual execution, sampled from the adapters actually
-/// pinned to live Tasks.
-///
-/// A `worker.yaml` reload replaces the configured adapter map but not a live Task's pinned
-/// adapter, so sampling the pinned set keeps an idle yet controllable execution visible. This
-/// is in-memory only and never waits on native I/O, so it is safe to sample while the session
-/// keeps its lease. An execution whose control was lost reports nothing.
+/// Sample each configured adapter once without waiting on native I/O.
 pub(super) fn execution_states(core: &RuntimeCore) -> Vec<protocol::ExecutionStateSample> {
     let registry = &core.registry;
     let control_lost = |task_id: &protocol::TaskId| {
@@ -105,7 +99,7 @@ pub(super) fn execution_states(core: &RuntimeCore) -> Vec<protocol::ExecutionSta
             .is_some_and(|entry| entry.control_lost())
     };
     let mut samples = Vec::new();
-    for adapter in registry.pinned_adapters() {
+    for adapter in core.adapters.values() {
         for (task_id, state) in adapter.execution_states(&control_lost) {
             samples.push(protocol::ExecutionStateSample { task_id, state });
         }

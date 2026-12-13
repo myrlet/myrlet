@@ -12,12 +12,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use execution::LocalTaskRecord;
+use execution::WorkerConfig;
 use protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 use protocol::{LocalCommand, LocalReply, TaskId};
 use support::{temp_home, write_config, Report};
 use tokio::sync::watch;
 use worker::runtime::WorkerRuntime;
-use worker::WorkerConfig;
 
 /// Write the Harness-owned Progress file with a private mode, as a Harness would.
 fn write_progress(path: &Path, body: &str) {
@@ -609,9 +609,13 @@ async fn a_stopped_worker_recovers_the_latest_progress_file_after_restart() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
-    worker::credentials::save_credentials(&home.worker_credentials(), &support::credentials())
-        .expect("credentials");
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    execution::credentials::save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+        &config.hub,
+    )
+    .expect("credentials");
     let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
@@ -895,11 +899,7 @@ async fn an_invalid_file_is_logged_by_the_fallback_poll_without_its_content() {
     support::stop_worker(worker, shutdown).await;
 }
 
-/// A cancel that waits for the per-Task reconcile lock must keep the session lease alive.
-///
-/// A `progress sync` holds that lock while its HTTP acknowledgement is gated, so the cancel
-/// cannot take it immediately. Reusing the session heartbeat ticker while it waits is what
-/// keeps the lease from expiring mid-cancel.
+/// A slow Progress write must not hold cancellation or heartbeat processing.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cancel_keeps_heartbeating_while_a_progress_sync_holds_the_reconcile_lock() {
     let gate = Arc::new(tokio::sync::Notify::new());
@@ -943,11 +943,7 @@ async fn a_cancel_keeps_heartbeating_while_a_progress_sync_holds_the_reconcile_l
     let pending = tokio::task::spawn_blocking(move || sync(&sync_home, "CDD5NYYMD1MVK3KK"));
     assert!(matches!(hub.next_report().await, Report::Progress { .. }));
 
-    // Wait for the cancel frame to leave the Hub, then hold the lock beyond the lease while
-    // observing heartbeats. This does not prove the Worker entered the cancel handler; it
-    // proves that, after the cancel was in flight and no answer arrived, the Worker kept
-    // stamping fresh heartbeats across the whole lease. Frames stamped before delivery are
-    // ignored below, so queued pre-cancel frames cannot satisfy the assertion.
+    // The answer and heartbeat lease must both progress before releasing the HTTP gate.
     hub.send_frame(hub.cancel_frame("CDD5NYYMD1MVK3KK"));
     hub.await_cancel_sent("CDD5NYYMD1MVK3KK").await;
     // A heartbeat stamped after this instant was produced after the cancel frame left the Hub.
@@ -959,15 +955,18 @@ async fn a_cancel_keeps_heartbeating_while_a_progress_sync_holds_the_reconcile_l
     // queued by the outer loop; they do not prove the cancel path is alive. Requiring fresh
     // heartbeats to span the full lease proves the cancel path keeps the session alive, not
     // merely that one frame happened to arrive.
+    let mut answered = false;
     let mut fresh = 0usize;
     let mut fresh_span_ms = 0i64;
     while held_since.elapsed() < held {
         // Each heartbeat must arrive well within the lease; a stall fails the read.
         let frame = hub.next_frame_within(Duration::from_secs(1)).await;
-        assert_eq!(
-            frame["kind"], "worker.heartbeat",
-            "the cancel must not answer while the reconcile lock is held: {frame}"
-        );
+        if frame["kind"] == "task.cancelled" {
+            assert_eq!(frame["payload"]["taskId"], "CDD5NYYMD1MVK3KK");
+            answered = true;
+            continue;
+        }
+        assert_eq!(frame["kind"], "worker.heartbeat");
         if let Some(ms) = frame["sentAtMs"]
             .as_i64()
             .filter(|ms| *ms >= cancel_delivered_ms)
@@ -986,19 +985,11 @@ async fn a_cancel_keeps_heartbeating_while_a_progress_sync_holds_the_reconcile_l
          cancel was delivered; last fresh heartbeat was {fresh_span_ms} ms after delivery"
     );
 
-    // Release the acknowledgement; the sync completes and the cancel answers.
+    assert!(
+        answered,
+        "cancellation did not wait for a slow Progress write"
+    );
     gate.notify_one();
-    let _reply = pending.await.expect("join progress sync");
-    let answer = loop {
-        let frame = hub.next_frame_within(Duration::from_secs(10)).await;
-        match frame["kind"].as_str() {
-            Some("worker.heartbeat") => continue,
-            Some("task.cancelled") => break frame,
-            Some(_) => continue,
-            None => panic!("frame without a kind: {frame}"),
-        }
-    };
-    assert_eq!(answer["payload"]["taskId"], "CDD5NYYMD1MVK3KK");
-
+    pending.await.expect("join progress sync");
     support::stop_worker(worker, shutdown).await;
 }

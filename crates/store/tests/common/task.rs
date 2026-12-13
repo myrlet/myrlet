@@ -43,7 +43,12 @@ pub async fn submit_at(
     now_ms: i64,
 ) -> TaskId {
     store
-        .create_task(key.into(), definition, None, now_ms)
+        .create_task(
+            key.into(),
+            definition,
+            store::access::Coordinator::Admin,
+            now_ms,
+        )
         .await
         .unwrap()
         .0

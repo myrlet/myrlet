@@ -32,14 +32,19 @@ async fn an_in_flight_claim_survives_a_later_inventory_change() {
     approve(&store).await;
 
     let (first, _, _) = store
-        .create_task("committed".into(), definition("shell"), None, T0)
+        .create_task(
+            "committed".into(),
+            definition("shell"),
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     let (committed, _) = store
         .claim_task(worker(), claim(&first.id), T0)
         .await
         .unwrap();
-    assert_eq!(committed.task.slot_id.as_ref().unwrap().as_str(), "slot-1");
+    assert_eq!(committed.slot_id.as_str(), "slot-1");
 
     // The Worker reconnects with a new inventory; the committed claim is untouched.
     connect(&store, inventory(&["shell"])).await;
@@ -95,7 +100,12 @@ async fn executor_model_lists_round_trip_through_worker_reads() {
     assert!(inventory.executors[1].models.is_empty());
 
     let detail = store
-        .worker_detail(worker(), HashSet::new(), None, 10)
+        .worker_detail(
+            worker(),
+            HashSet::new(),
+            store::access::WorkerView::Admin,
+            10,
+        )
         .await
         .unwrap();
     let inventory = detail.worker.inventory.as_ref().unwrap();

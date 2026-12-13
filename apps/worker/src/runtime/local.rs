@@ -28,7 +28,10 @@ const MAX_CONTROL_REQUEST_BYTES: usize = 8 * 1024;
 /// A bind or permission failure is returned to the runtime, which stops the Worker instead
 /// of serving a control socket whose owner-only protection was never established.
 pub(super) async fn serve(core: Arc<RuntimeCore>, socket_path: &Path) -> Result<(), RuntimeError> {
-    let _ = std::fs::remove_file(socket_path);
+    protocol::remove_stale_socket(socket_path).map_err(|source| RuntimeError::ControlSocket {
+        path: socket_path.to_path_buf(),
+        source,
+    })?;
     let listener =
         UnixListener::bind(socket_path).map_err(|source| RuntimeError::ControlSocket {
             path: socket_path.to_path_buf(),
@@ -39,7 +42,7 @@ pub(super) async fn serve(core: Arc<RuntimeCore>, socket_path: &Path) -> Result<
     {
         // Remove the socket before failing: an owner-only socket is required, so the Worker
         // must never continue serving one that still has the default mode.
-        let _ = std::fs::remove_file(socket_path);
+        let _ = protocol::remove_stale_socket(socket_path);
         return Err(RuntimeError::ControlSocket {
             path: socket_path.to_path_buf(),
             source,
@@ -58,7 +61,7 @@ pub(super) async fn serve(core: Arc<RuntimeCore>, socket_path: &Path) -> Result<
 
 /// Serve one CLI request under the shared request bound and write one JSON reply line.
 async fn handle(core: Arc<RuntimeCore>, stream: UnixStream) {
-    match tokio::time::timeout(crate::tls::HTTP_TIMEOUT, handle_request(core, stream)).await {
+    match tokio::time::timeout(execution::tls::HTTP_TIMEOUT, handle_request(core, stream)).await {
         Ok(()) => {}
         Err(_) => tracing::debug!("control request exceeded the request timeout"),
     }

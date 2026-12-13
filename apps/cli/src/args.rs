@@ -1,99 +1,466 @@
-//! Hand-written argument parser (no external parser crate).
+//! Command-line grammar declared with clap derive.
 //!
-//! Every command is one English word. Shared scanning primitives and the flat command
-//! table live here; each command family parses its own flags next to the behavior it
-//! selects. A bare target is a Task ID; other resources use a typed locator such as
+//! clap owns tokenizing, flags, conflicts, help, and typo suggestions. This module keeps
+//! only what clap cannot express: typed locators ([`Target`]) and the cross-field domain
+//! rules that turn one parsed verb into a validated [`Command`]. Every command is one English
+//! word; a bare target is a Task ID and other resources use a typed locator such as
 //! `worker:<id>`, `space:<id>`, `prompt:<scope>`, `capability:<name>`, `device:<id>`,
-//! `credential:<id>`, `policy`, or `webtoken`.
+//! `credential:<id>`, `policy`, `webtoken`, or `password`.
 
-use protocol::{ExecutorKind, PermissionTier};
+use clap::{Args, CommandFactory, Parser, Subcommand};
+use protocol::TaskTreeDirection;
 
-use crate::help;
 use crate::CliError;
 
-mod auth;
 mod command;
-mod control;
-mod flags;
-mod flagsets;
-mod local;
 mod locator;
-mod resources;
-mod setup;
-mod tasks;
-
-use flags::suggest;
-pub(crate) use flags::RawArgs;
+mod resolve;
+mod resource;
+mod task;
 
 pub use command::{
     AuthCommand, Command, CreateCommand, DeleteCommand, DownloadCommand, ListCommand, ShowCommand,
     TasksCommand, UpdateCommand,
 };
-use locator::*;
-
-pub use tasks::TaskRoutingUpdate;
+use locator::{task_target, tokens, Target};
 
 /// Default Hub base URL when `MYRLET_HUB_URL` is unset.
 pub const DEFAULT_HUB_URL: &str = "http://127.0.0.1:4140";
 
-/// A command parser: everything from the command word to a validated [`Command`].
-type CommandParser = fn(&mut Scanner) -> Result<Command, CliError>;
+const AFTER_HELP: &str = "\
+Targets: a bare target is a Task ID; other resources use worker:<id>, space:<id>,
+prompt:hub | prompt:space:<id> | prompt:worker:<id>, capability:<name>, device:<request-id>,
+credential:<id>, policy, webtoken, or password. --local selects Hub-local Root and never uses
+HTTP. Results go to stdout; diagnostics go to stderr.
 
-/// The one-word commands, their parsers, and their complete usage text.
-///
-/// This is the single registry used for dispatch, typo suggestions, and per-command help,
-/// kept in the order used to break suggestion-distance ties.
-const COMMANDS: &[(&str, CommandParser, &str)] = &[
-    ("list", resources::parse_list, help::LIST),
-    ("show", resources::parse_show, help::SHOW),
-    ("download", resources::parse_download, help::DOWNLOAD),
-    ("create", resources::parse_create, help::CREATE),
-    ("update", resources::parse_update, help::UPDATE),
-    ("delete", resources::parse_delete, help::DELETE),
-    ("submit", tasks::parse_submit, help::SUBMIT),
-    ("import", tasks::parse_import, help::IMPORT),
-    ("check", setup::parse_check, help::CHECK),
-    ("pair", setup::parse_pair, help::PAIR),
-    ("trigger", tasks::parse_trigger, help::TRIGGER),
-    ("cancel", tasks::parse_cancel, help::CANCEL),
-    ("retry", tasks::parse_retry, help::RETRY),
-    ("finish", tasks::parse_finish, help::FINISH),
-    ("take", tasks::parse_take, help::TAKE),
-    ("tree", tasks::parse_tree, help::TREE),
-    ("activity", tasks::parse_activity, help::ACTIVITY),
-    ("eligibility", tasks::parse_eligibility, help::ELIGIBILITY),
-    ("append", control::parse, help::APPEND),
-    ("close", control::parse_close, help::CLOSE),
-    ("watch", resources::parse_watch, help::WATCH),
-    ("stats", resources::parse_stats, help::STATS),
-    ("context", local::parse_context, help::CONTEXT),
-    ("progress", local::parse_progress, help::PROGRESS),
-    ("result", local::parse_result, help::RESULT),
-    ("attach", local::parse_attach, help::ATTACH),
-    ("detach", local::parse_detach, help::DETACH),
-    ("link", local::parse_link, help::LINK),
-    ("unlink", local::parse_unlink, help::UNLINK),
-    ("done", local::parse_done, help::DONE),
-    ("login", auth::parse_login, help::LOGIN),
-    ("logout", auth::parse_logout, help::LOGOUT),
-    ("whoami", auth::parse_whoami, help::WHOAMI),
-    ("enroll", auth::parse_enroll, help::ENROLL),
-    ("approve", auth::parse_approve, help::APPROVE),
-    ("deny", auth::parse_deny, help::DENY),
-    ("rotate", auth::parse_rotate, help::ROTATE),
-    ("revoke", auth::parse_revoke, help::REVOKE),
-];
+Examples:
+  myrlet list tasks --status dispatched
+  myrlet show prompt:hub
+  myrlet update prompt:space:myrlet --file prompts/spaces/myrlet.md
+  myrlet context <task-id>
+  myrlet attach <task-id> report.pdf
+  printf '%s\\n' \"$code\" | myrlet pair --hub-url https://myrlet.example.com
+  myrlet done <task-id>
 
-/// Complete usage for one command, if it is known.
-pub(crate) fn help_for(name: &str) -> Option<&'static str> {
-    let spec = COMMANDS.iter().find(|(command, _, _)| *command == name)?;
-    Some(spec.2)
+Environment:
+  MYRLET_HUB_URL       Hub base URL (default http://127.0.0.1:4140)
+  MYRLET_ADMIN_TOKEN   optional Admin override; never grants Local Root
+  MYRLET_HUB_CA_FILE   optional additional PEM CA bundle
+  MYRLET_HOME          credentials and local control sockets
+
+Exit codes: 0 success, 1 runtime error, 2 usage error, 8 targeted watch timeout.";
+
+/// Myrlet Hub CLI for humans and Owner Agents
+#[derive(Parser)]
+#[command(
+    name = "myrlet",
+    after_help = AFTER_HELP,
+    disable_help_subcommand = true,
+    arg_required_else_help = false
+)]
+struct Cli {
+    /// Write one JSON result to stdout and JSON errors to stderr
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    verb: Verb,
 }
 
-/// A parse failure plus the `--json` choice observed so far.
-///
-/// Parsing can fail before the global flag is reached, so the error path reports the
-/// flag it can see and falls back to the raw invocation.
+/// A bare Task ID and an optional idempotency key.
+#[derive(Args)]
+struct TaskKey {
+    #[arg(value_parser = task_target)]
+    task_id: String,
+    /// Key that makes a retried request safe; generated when omitted
+    #[arg(long)]
+    idempotency_key: Option<String>,
+}
+
+/// A bare Task ID handled by the Worker control socket.
+#[derive(Args)]
+struct LocalTask {
+    #[arg(value_parser = task_target)]
+    task_id: String,
+}
+
+#[derive(Subcommand)]
+enum Verb {
+    /// List tasks, workers, spaces, prompts, capabilities, or devices
+    #[command(subcommand, arg_required_else_help = false)]
+    List(ListCommand),
+    /// Show one Task, worker:<id>, space:<id>, prompt:<scope>, or policy
+    ///
+    /// A prompt prints its Markdown, or the full record including isDefault with --json.
+    ///
+    /// Credential: Worker, Owner, or Admin for a Task; Owner or Admin otherwise.
+    Show {
+        /// <task-id>, worker:<id>, space:<id>, prompt:<scope>, or policy
+        #[arg(value_parser = Target::parse)]
+        target: Target,
+    },
+    /// Download one confirmed Artifact to --output <path>
+    ///
+    /// The bytes stream to a temporary file beside --output, are verified against the
+    /// confirmed byte count and SHA-256, and are published without overwriting an existing
+    /// destination. --json prints a compact receipt; Artifact bytes never reach stdout.
+    ///
+    /// Credential: Worker, Owner, or Admin; the Task must be fully readable.
+    Download {
+        #[arg(value_parser = task_target)]
+        task_id: String,
+        artifact_id: String,
+        /// Destination path; an existing file is never overwritten
+        #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        output: String,
+    },
+    /// Create a draft Task, space:<id>, capability:<name>, webtoken, or password
+    ///
+    /// create task --title <t> saves a draft that is never authorized for execution; release
+    /// it with `myrlet trigger <task-id>`. create space:<id> --name <name>; create
+    /// capability:<name> --description <text>; create webtoken --local; create password
+    /// --local. A passphrase is read twice from the controlling terminal with echo disabled,
+    /// never from an argument. A scope's Prompt is written with `update prompt:<scope>`.
+    ///
+    /// Credential: Owner or Admin for task; Admin for space or capability; Local Root with
+    /// --local for webtoken or password.
+    Create(Box<resource::CreateArgs>),
+    /// Edit a Task, worker:<id>, space:<id>, prompt:<scope>, or the approval policy
+    ///
+    /// update <task-id> edits an unclaimed Task; omitted fields stay unchanged and at least
+    /// one edit is required. update worker:<id> sets --permission-tier, --name, or --role;
+    /// update space:<id> --name; update prompt:<scope> --file <path> creates or replaces the
+    /// scope's Prompt; update policy --auto-approve <bool>.
+    ///
+    /// Credential: Owner or Admin for a Task; Admin otherwise.
+    Update(Box<resource::UpdateArgs>),
+    /// Delete space:<id>, prompt:<scope>, or capability:<name>
+    ///
+    /// Credential: Admin.
+    Delete {
+        /// space:<id>, prompt:<scope>, or capability:<name>
+        #[arg(value_parser = Target::parse)]
+        target: Target,
+    },
+    /// Submit a Task inline (--title/--prompt) or from a TaskDefinition (--file)
+    ///
+    /// Every claimed Harness-backed Task starts a fresh native Session.
+    ///
+    /// Credential: Owner or Admin.
+    Submit(Box<task::SubmitArgs>),
+    /// Submit up to 100 Tasks from a --file Bundle, or store a Worker credential
+    ///
+    /// Credential: Owner or Admin for a Bundle; none for import worker.
+    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
+    Import {
+        /// Task Bundle JSON file
+        #[arg(long, required = true)]
+        file: Option<String>,
+        /// Key that makes a retried import safe; generated when omitted
+        #[arg(long)]
+        idempotency_key: Option<String>,
+        #[command(subcommand)]
+        worker: Option<ImportWorker>,
+    },
+    /// Validate worker.yaml offline: check config
+    #[command(subcommand, arg_required_else_help = false)]
+    Check(CheckTarget),
+    /// Redeem an enrollment code from stdin and store the Worker credential
+    ///
+    /// An existing worker.yaml supplies the default Hub URL and private CA; --hub-url
+    /// supplies the Hub before it exists. The Worker Instance Lock refuses the write while the
+    /// daemon runs.
+    ///
+    /// Credential: none; the enrollment code is never an argument and never printed.
+    Pair {
+        #[arg(long, value_name = "URL")]
+        hub_url: Option<String>,
+        #[arg(long, value_name = "WORKER_ID")]
+        worker_id: Option<String>,
+    },
+    /// Manually release an existing draft Task under the same Task ID
+    ///
+    /// The Task becomes queued when every dependency is finished, otherwise held. A repeat
+    /// draft also creates one successor draft, reported as nextDraftId.
+    ///
+    /// Credential: Owner or Admin.
+    Trigger(TaskKey),
+    /// Cancel a non-terminal Task
+    ///
+    /// Credential: Owner or Admin.
+    Cancel {
+        #[command(flatten)]
+        key: TaskKey,
+        #[arg(long, allow_hyphen_values = true)]
+        reason: Option<String>,
+    },
+    /// Submit a new Task with the same definition and sourceTaskId
+    ///
+    /// Never cancels or replaces the source.
+    ///
+    /// Credential: Owner or Admin.
+    Retry(TaskKey),
+    /// Take ownership of a Task
+    ///
+    /// Credential: Owner or Admin.
+    Take(TaskKey),
+    /// Bounded ancestors or descendants of a Task
+    ///
+    /// Credential: Worker, Owner, or Admin.
+    Tree {
+        #[arg(value_parser = task_target)]
+        task_id: String,
+        #[arg(long, default_value = "descendants", value_parser = tokens(&["ancestors", "descendants"], direction))]
+        direction: TaskTreeDirection,
+        #[arg(long, value_name = "N")]
+        max_depth: Option<u8>,
+        #[arg(long, value_name = "N")]
+        limit: Option<usize>,
+    },
+    /// The Task's ordered Activity timeline
+    ///
+    /// Credential: Worker, Owner, or Admin.
+    Activity {
+        #[arg(value_parser = task_target)]
+        task_id: String,
+        #[arg(long, value_name = "SEQ")]
+        after: Option<u64>,
+        #[arg(long, value_name = "N")]
+        limit: Option<usize>,
+    },
+    /// Whether a Task is claimable now and which prerequisites block it
+    ///
+    /// Credential: Worker, Owner, or Admin.
+    Eligibility {
+        #[arg(value_parser = task_target)]
+        task_id: String,
+    },
+    /// Hand a follow-up (or --steer) message to the live execution
+    ///
+    /// Accepted never means consumed; a settled manual Task accepts a follow-up as the next
+    /// turn in the same native Session. Exits 1 unless accepted; repeat an uncertain request
+    /// with the same --request-id.
+    ///
+    /// Credential: Owner or Admin.
+    Append {
+        #[arg(value_parser = task_target)]
+        task_id: String,
+        #[arg(long, allow_hyphen_values = true)]
+        message: String,
+        /// Steer the active turn instead of queueing a follow-up
+        #[arg(long)]
+        steer: bool,
+        /// Correlation ID (default: fresh)
+        #[arg(long, value_name = "ID", value_parser = task::request_id)]
+        request_id: Option<String>,
+    },
+    /// Gracefully close a live execution, draining accepted work first
+    ///
+    /// Accepted means the drain request was latched, not Finish. Exits 1 unless accepted;
+    /// repeat an uncertain request with the same --request-id.
+    ///
+    /// Credential: Owner or Admin.
+    Close {
+        #[arg(value_parser = task_target)]
+        task_id: String,
+        /// Correlation ID (default: fresh)
+        #[arg(long, value_name = "ID", value_parser = task::request_id)]
+        request_id: Option<String>,
+    },
+    /// Follow the Hub event stream, or wait for named Tasks to finish
+    ///
+    /// Without targets, follow the Snapshot and event stream until --limit events. With bare
+    /// Task IDs, wait until any named Task is finished or cancelled; --timeout bounds the
+    /// whole wait and reaching it exits 8.
+    ///
+    /// Credential: Owner or Admin.
+    Watch {
+        #[arg(value_parser = task_target)]
+        task_ids: Vec<String>,
+        /// Events to print before exiting (no-target stream only)
+        #[arg(long, value_name = "N", conflicts_with = "task_ids")]
+        limit: Option<usize>,
+        /// Whole-wait bound in seconds (targeted wait only)
+        #[arg(long, value_name = "SECONDS", requires = "task_ids",
+              value_parser = clap::value_parser!(u64).range(1..=86_400))]
+        timeout: Option<u64>,
+    },
+    /// Read-only Hub operations overview
+    ///
+    /// Credential: Owner or Admin.
+    Stats,
+    /// Print the complete claim-captured Context as Markdown
+    ///
+    /// --json prints the structured context object.
+    ///
+    /// Credential: none; uses the Worker control socket.
+    Context(LocalTask),
+    /// Ask the Worker to reconcile progress.json
+    ///
+    /// Credential: none; uses the Worker control socket.
+    Progress(LocalTask),
+    /// Reconcile the Result copy; --check for advice, --status to compare
+    ///
+    /// Credential: none; uses the Worker control socket.
+    Result {
+        #[arg(value_parser = task_target)]
+        task_id: String,
+        /// Advisory feedback on result.md; never blocks
+        #[arg(long, conflicts_with = "status")]
+        check: bool,
+        /// Compare local and Hub copies without writing
+        #[arg(long)]
+        status: bool,
+    },
+    /// Stage a local file as an Artifact; a relative path resolves against the cwd
+    ///
+    /// Credential: none; uses the Worker control socket.
+    Attach {
+        #[arg(value_parser = task_target)]
+        task_id: String,
+        path: String,
+    },
+    /// Remove one pending or confirmed Artifact
+    ///
+    /// Credential: none; uses the Worker control socket.
+    Detach {
+        #[arg(value_parser = task_target)]
+        task_id: String,
+        artifact_id: String,
+    },
+    /// Register one external HTTP(S) Link
+    ///
+    /// Myrlet never fetches it.
+    ///
+    /// Credential: none; uses the Worker control socket.
+    Link {
+        #[arg(value_parser = task_target)]
+        task_id: String,
+        url: String,
+        #[arg(long)]
+        title: Option<String>,
+    },
+    /// Remove one Link
+    ///
+    /// Credential: none; uses the Worker control socket.
+    Unlink {
+        #[arg(value_parser = task_target)]
+        task_id: String,
+        link_id: String,
+    },
+    /// Harness finished; request Result reconciliation (not Finish)
+    ///
+    /// Finish is reported only when the Worker observes execution end.
+    ///
+    /// Credential: none; uses the Worker control socket.
+    Done(LocalTask),
+    /// Device Authorization; store the Admin credential
+    ///
+    /// Credential: none.
+    Login,
+    /// Clear the local Admin credential (no server-side revoke)
+    ///
+    /// Credential: none.
+    Logout,
+    /// Show the stored credential's Hub origin and ID without sending it
+    ///
+    /// Credential: none.
+    Whoami,
+    /// Issue a one-time Worker pairing code
+    ///
+    /// --suggested-worker-id supplies a default Worker ID when pairing omits one.
+    ///
+    /// Credential: Admin.
+    Enroll {
+        #[arg(long, value_name = "N")]
+        ttl_seconds: Option<u64>,
+        #[arg(long, value_name = "WORKER_ID")]
+        suggested_worker_id: Option<String>,
+    },
+    /// Admit a pending worker:<id>, or approve a device:<request-id> [--local]
+    ///
+    /// Credential: Admin; Local Root with --local for a device request.
+    Approve(LocalTarget),
+    /// Deny a pending device:<request-id> [--local]
+    ///
+    /// Credential: Admin; Local Root with --local.
+    Deny(LocalTarget),
+    /// Rotate a worker:<id> credential, webtoken [--local], or password --local
+    ///
+    /// webtoken prints the new token once. password reads the passphrase twice from the
+    /// controlling terminal with echo disabled. Both sign out every browser session.
+    ///
+    /// Credential: Admin; Local Root with --local for webtoken or password.
+    Rotate(LocalTarget),
+    /// Revoke worker:<id>, credential:<id> [--local], or --all --local
+    ///
+    /// --all revokes every remote Admin credential and clears the Web login credential.
+    ///
+    /// Credential: Admin; Local Root with --local for credential or --all.
+    Revoke {
+        #[arg(value_parser = Target::parse, required_unless_present = "all", conflicts_with = "all")]
+        target: Option<Target>,
+        /// Revoke every remote Admin credential (requires --local)
+        #[arg(long)]
+        all: bool,
+        /// Run as Hub-local Root over hub/admin.sock
+        #[arg(long)]
+        local: bool,
+    },
+}
+
+/// A typed target plus the Hub-local Root switch.
+#[derive(Args)]
+struct LocalTarget {
+    #[arg(value_parser = Target::parse)]
+    target: Target,
+    /// Run as Hub-local Root over hub/admin.sock
+    #[arg(long)]
+    local: bool,
+}
+
+#[derive(Subcommand)]
+enum ImportWorker {
+    /// Store a complete Worker credential document
+    ///
+    /// Takes exactly one source, validates the document, takes the Worker Instance Lock, and
+    /// writes worker/credentials.json atomically with owner-only permissions.
+    ///
+    /// Credential: none.
+    Worker {
+        /// Credential document file
+        #[arg(
+            long,
+            value_name = "PATH",
+            required_unless_present = "stdin",
+            conflicts_with = "stdin"
+        )]
+        file: Option<String>,
+        /// Read the credential document from standard input
+        #[arg(long)]
+        stdin: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum CheckTarget {
+    /// Validate $MYRLET_HOME/worker/worker.yaml offline
+    ///
+    /// Uses the Worker startup schema and rules without reading credentials, taking the
+    /// Worker lock, resolving executor binaries, or contacting the Hub.
+    ///
+    /// Credential: none.
+    Config,
+}
+
+fn direction(raw: &str) -> Option<TaskTreeDirection> {
+    match raw {
+        "ancestors" => Some(TaskTreeDirection::Ancestors),
+        "descendants" => Some(TaskTreeDirection::Descendants),
+        _ => None,
+    }
+}
+
+/// A parse failure plus whether `--json` was requested, which selects the error format.
 pub struct ParseFailure {
     pub error: CliError,
     pub json: bool,
@@ -109,167 +476,50 @@ fn usage(message: impl Into<String>) -> CliError {
     CliError::Usage(message.into())
 }
 
-/// Report an unknown top-level command, suggesting the closest known name.
-fn unknown_top_level(raw: &str) -> CliError {
-    let candidates = COMMANDS.iter().map(|(command, _, _)| *command);
-    CliError::Usage(with_suggestion(
-        format!("unknown command {raw:?}"),
-        raw,
-        candidates,
-    ))
-}
-
-/// Report an unknown choice within a command (a `list` kind, a `--flag` value, …).
-pub(super) fn unknown_choice(context: &str, raw: &str, candidates: &[&str]) -> CliError {
-    CliError::Usage(with_suggestion(
-        format!("unknown {context} {raw:?}"),
-        raw,
-        candidates.iter().copied(),
-    ))
-}
-
-fn with_suggestion<'a>(
-    mut message: String,
-    raw: &str,
-    candidates: impl IntoIterator<Item = &'a str>,
-) -> String {
-    if let Some(hint) = suggest(raw, candidates) {
-        message.push_str(&format!("\nhint: did you mean {hint:?}?"));
-    }
-    message
-}
-
 /// Parse the arguments after the executable name.
+///
+/// `--help`/`-h` yields [`Command::Help`]. A clap failure becomes a usage error; its format
+/// follows a `--json` flag clap recognized before the failure.
 pub fn parse_args(args: &[String]) -> Result<ParsedCli, ParseFailure> {
-    let mut scanner = Scanner::new(args);
-    let command = match parse_command(&mut scanner) {
-        Ok(command) => command,
-        // `--help`/`-h` anywhere after a known command prints that command's usage; an
-        // unknown command with `--help` still prints the grouped summary (`command` is
-        // `None`). A flag value is consumed by `take_token`, so it never triggers this.
-        Err(_) if scanner.help || scanner.remaining_help() => Command::Help(scanner.command),
-        // `scanner.json` is set only where a flag name is expected, so a value flag whose
-        // value happens to be `--json` never switches the error format.
-        Err(error) => {
-            return Err(ParseFailure {
+    let argv = || std::iter::once("myrlet").chain(args.iter().map(String::as_str));
+    match Cli::try_parse_from(argv()) {
+        Ok(cli) => match cli.verb.resolve() {
+            Ok(command) => Ok(ParsedCli {
+                json: cli.json,
+                command,
+            }),
+            Err(error) => Err(ParseFailure {
                 error,
-                json: scanner.json,
+                json: cli.json,
+            }),
+        },
+        Err(error) if !error.use_stderr() => Ok(ParsedCli {
+            json: false,
+            command: Command::Help(error.render().to_string()),
+        }),
+        Err(error) => {
+            let json = Cli::command()
+                .ignore_errors(true)
+                .try_get_matches_from(argv())
+                .ok()
+                .and_then(|matches| matches.get_one::<bool>("json").copied())
+                .unwrap_or(false);
+            let rendered = error.render().to_string();
+            let message = rendered.strip_prefix("error: ").unwrap_or(&rendered);
+            Err(ParseFailure {
+                error: usage(message.trim_end()),
+                json,
             })
         }
-    };
-    Ok(ParsedCli {
-        json: scanner.json,
-        command: if scanner.help {
-            Command::Help(scanner.command)
-        } else {
-            command
-        },
-    })
-}
-
-pub(crate) struct Scanner {
-    tokens: Vec<String>,
-    position: usize,
-    /// The global `--json` output flag, set wherever a flag name is expected.
-    json: bool,
-    /// The global `--help`/`-h` flag, set wherever a flag name is expected.
-    help: bool,
-    /// The known one-word command being parsed, for per-command help.
-    command: Option<&'static str>,
-}
-
-impl Scanner {
-    fn new(args: &[String]) -> Self {
-        Self {
-            tokens: args.to_vec(),
-            position: 0,
-            json: false,
-            help: false,
-            command: None,
-        }
-    }
-
-    fn take_token(&mut self) -> Option<String> {
-        let token = self.tokens.get(self.position).cloned()?;
-        self.position += 1;
-        Some(token)
-    }
-
-    /// Whether an unconsumed token asks for help.
-    ///
-    /// Used when a parser returns early, before its flag scan would reach a trailing
-    /// `--help`; a value flag already consumed by `take_token` never remains here.
-    fn remaining_help(&self) -> bool {
-        self.tokens[self.position..]
-            .iter()
-            .any(|token| token == "--help" || token == "-h")
-    }
-
-    /// Consume the global flags where the grammar expects a flag or command name.
-    ///
-    /// Values are always taken by `take_token`, so a token that merely looks global --
-    /// the `--help` value of `--reason`, for example -- is never consumed here. Reports
-    /// whether help was requested.
-    fn leading_globals(&mut self) -> bool {
-        while let Some(token) = self.tokens.get(self.position) {
-            match token.as_str() {
-                "--json" => self.json = true,
-                "--help" | "-h" => self.help = true,
-                _ => break,
-            }
-            self.position += 1;
-        }
-        self.help
-    }
-
-    fn value(&mut self, flag: &str) -> Result<String, CliError> {
-        self.take_token()
-            .ok_or_else(|| CliError::Usage(format!("{flag} requires a value")))
     }
 }
 
-fn parse_command(scanner: &mut Scanner) -> Result<Command, CliError> {
-    // Global flags are only recognized where a flag name is expected, never in a
-    // position occupied by a value.
-    if scanner.leading_globals() {
-        return Ok(Command::Help(None));
+#[cfg(test)]
+mod tests {
+    /// clap validates every command, argument, group, and conflict reference.
+    #[test]
+    fn grammar_definition_is_consistent() {
+        use clap::CommandFactory;
+        super::Cli::command().debug_assert();
     }
-    let Some(word) = scanner.take_token() else {
-        return Err(usage("missing command"));
-    };
-    let Some(&(name, parse, _)) = COMMANDS
-        .iter()
-        .find(|(command, _, _)| *command == word.as_str())
-    else {
-        return Err(unknown_top_level(&word));
-    };
-    scanner.command = Some(name);
-    parse(scanner)
-}
-
-/// Parse an Executor kind for `--preferred-executor-kind`.
-pub fn parse_executor_kind(raw: &str) -> Result<ExecutorKind, CliError> {
-    ExecutorKind::parse(raw).ok_or_else(|| {
-        CliError::Usage(format!(
-            "--preferred-executor-kind must be claude, codex, pi, or process, got {raw:?}"
-        ))
-    })
-}
-
-/// Parse an execution completion policy for `--completion-policy`.
-pub fn parse_completion_policy(raw: &str) -> Result<protocol::CompletionPolicy, CliError> {
-    protocol::CompletionPolicy::parse(raw).ok_or_else(|| {
-        CliError::Usage(format!(
-            "--completion-policy must be auto or manual, got {raw:?}"
-        ))
-    })
-}
-
-/// Parse a permission tier for `--permission-tier`.
-pub fn parse_permission_tier(raw: &str) -> Result<PermissionTier, CliError> {
-    PermissionTier::parse(raw).ok_or_else(|| {
-        CliError::Usage(format!(
-            "--permission-tier must be worker or owner, got {raw:?}"
-        ))
-    })
 }

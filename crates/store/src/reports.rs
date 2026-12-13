@@ -7,7 +7,7 @@ use rusqlite::{params, Connection};
 use protocol::{HubEventEnvelope, TaskCancelledPayload, TaskStatus, WorkerId};
 
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::task_row::load_task;
 
 pub const EVENT_CANCEL_REPORTED: &str = "task.cancel_reported";
@@ -44,28 +44,27 @@ pub fn record_cancellation_report(
     // An answer is only meaningful for a Task the Hub already holds as `cancelled`. Accepting
     // one for any other status would pollute `cancel_state`, and a later real cancel would then
     // replay the stale answer instead of signalling the Harness.
-    if task.status != TaskStatus::Cancelled {
+    if task.status != Some(TaskStatus::Cancelled) {
         return Ok((false, None));
     }
     // The requested state is already durably present: acknowledge it without a new event.
-    if task.cancel_state == Some(payload.state) {
-        return Ok((true, None));
+    if let Some(original) = task.cancel_state {
+        return Ok((original == payload.state, None));
     }
     tx.execute(
         "UPDATE tasks SET cancel_state = ?1, cancel_reason = COALESCE(?2, cancel_reason) \
          WHERE id = ?3",
         params![payload.state.as_str(), payload.reason, task.id.as_str()],
     )?;
-    let event = insert_event(
-        &tx,
+    let event = invalidation(
         EVENT_CANCEL_REPORTED,
-        &serde_json::json!({
+        serde_json::json!({
             "taskId": task.id.as_str(),
             "state": payload.state.as_str(),
             "reason": payload.reason,
         }),
         now_ms,
-    )?;
+    );
     tx.commit()?;
     Ok((true, Some(event)))
 }

@@ -37,6 +37,14 @@ async fn result_reconciles_latest_content_and_clears_on_explicit_absence() {
         .0;
     assert!(replay.duplicate, "equal content is a no-op");
 
+    for text in [None, Some("conflict")] {
+        assert!(matches!(
+            store
+                .record_result(worker(), record.id.clone(), result(2, text), T0 + 2)
+                .await,
+            Err(StoreError::StaleWrite)
+        ));
+    }
     // Different content replaces the value; there is no write-once rule.
     let changed = store
         .record_result(
@@ -67,8 +75,8 @@ async fn result_reconciles_latest_content_and_clears_on_explicit_absence() {
         Some(64)
     );
     assert_eq!(
-        detail.status,
-        TaskStatus::Dispatched,
+        detail.state,
+        protocol::TaskState::Execution(TaskStatus::Dispatched),
         "result is not a verdict"
     );
 

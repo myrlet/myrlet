@@ -167,7 +167,8 @@ fn worker_credential_import_supports_file_and_stdin_without_leaking_secrets() {
     assert!(stdout.contains(imported.worker_id.as_str()), "{stdout}");
     assert!(!stdout.contains(IMPORTED) && !stderr.contains(IMPORTED));
     assert_eq!(
-        load_worker_credentials(&home.worker_credentials()).expect("stored import"),
+        load_worker_credentials(&home.worker_credentials(), "http://127.0.0.1:4140")
+            .expect("stored import"),
         imported
     );
     #[cfg(unix)]
@@ -196,7 +197,8 @@ fn worker_credential_import_supports_file_and_stdin_without_leaking_secrets() {
     );
     assert!(!stdout.contains("stdin-bearer-secret") && !stderr.contains("stdin-bearer-secret"));
     assert_eq!(
-        load_worker_credentials(&home.worker_credentials()).expect("stored stdin import"),
+        load_worker_credentials(&home.worker_credentials(), "http://127.0.0.1:4140")
+            .expect("stored stdin import"),
         stdin_credentials
     );
 
@@ -235,7 +237,7 @@ async fn start_pair_hub() -> (
     let (sender, receiver) = oneshot::channel();
     let state = Arc::new(Mutex::new(Some(sender)));
     let app = Router::new()
-        .route("/v1/pair", post(pair_handler))
+        .route("/v1/worker/pair", post(pair_handler))
         .with_state(state);
     let handle = tokio::spawn(async move {
         axum::serve(listener, app).await.expect("serve pair Hub");
@@ -279,7 +281,8 @@ async fn pair_without_config_uses_hub_url_and_stdin_only() {
         .expect("pair body");
     assert_eq!(request["enrollmentCode"], "one-time-code");
     assert_eq!(request["workerId"], "0000000000000000");
-    let stored = load_worker_credentials(&home.worker_credentials()).expect("paired credential");
+    let stored =
+        load_worker_credentials(&home.worker_credentials(), &url).expect("paired credential");
     assert_eq!(stored.credential, CREDENTIAL);
     server.abort();
 }

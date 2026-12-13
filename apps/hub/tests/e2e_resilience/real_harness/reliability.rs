@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::env::{group_alive, group_of, line_count, RealEnv};
 use super::evidence::{settled_task_evidence, turn_starts, user_message_items};
-use super::interaction::{outcome, pgrep, LONG, TICKS, TIMEOUT};
+use super::interaction::{active_follow_up, outcome, pgrep, LONG, TICKS, TIMEOUT};
 use super::per_harness;
 
 /// The Task's process group, once the Worker recorded it.
@@ -110,9 +110,9 @@ async fn hub_restart_reconnect(kind: &'static str) {
     });
     let back = env.wait("append answers again", Duration::from_secs(30), || {
         let reply = env.control(&["append", &id, "--message", "continue"]);
-        (reply["outcome"] == "accepted").then_some(reply)
+        active_follow_up(kind, &reply).then_some(reply)
     });
-    assert_eq!(outcome(&back).0, "accepted");
+    assert!(active_follow_up(kind, &back), "{back}");
     env.control(&["cancel", &id]);
     env.wait("Task terminal", LONG, || {
         matches!(env.status(&id).as_str(), "cancelled" | "finished").then_some(())
@@ -319,16 +319,16 @@ async fn superseded_connection(kind: &'static str) {
         Duration::from_secs(60),
         || {
             let reply = env.control(&["append", &id, "--message", "continue"]);
-            (reply["outcome"] == "accepted").then_some(reply)
+            active_follow_up(kind, &reply).then_some(reply)
         },
     );
-    assert_eq!(outcome(&back).0, "accepted");
+    assert!(active_follow_up(kind, &back), "{back}");
     let cancelled = env.control(&["cancel", &id]);
     env.wait("Task terminal", LONG, || {
         matches!(env.status(&id).as_str(), "cancelled" | "finished").then_some(())
     });
     eprintln!(
-        "[evidence] {kind}: after the clone stopped: append accepted; cancel -> {}",
+        "[evidence] {kind}: after the clone stopped: append {back}; cancel -> {}",
         cancelled.get("status").unwrap_or(&cancelled)
     );
     assert!(

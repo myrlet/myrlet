@@ -13,7 +13,7 @@ use protocol::{
 
 use crate::deliverable::EVENT_DELIVERABLE;
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::task_row::{load_task, TaskRow};
 
 /// Reconcile the Hub copy with the Worker's current content.
@@ -33,13 +33,12 @@ pub fn record_result(
     let tx = conn.transaction()?;
     let task = load_task(&tx, task_id)?;
     crate::access::require_claimant(&tx, &task, worker_id)?;
-    if let Some(observed) = task.deliverable_result_observed_at_ms {
-        if request.observed_at_ms < observed {
-            return Err(StoreError::StaleWrite);
-        }
-    }
     let wanted = request.digest();
-    if wanted.as_deref() == task.deliverable_result_sha256.as_deref() {
+    let identical = wanted == task.deliverable_result_sha256;
+    if let Some(observed) = task.deliverable_result_observed_at_ms {
+        crate::progress::check_stamp(request.observed_at_ms, observed, identical)?;
+    }
+    if identical {
         // The value is unchanged, but a newer stamp still advances the observation
         // watermark: persisting it fences out a later delayed report carrying an older
         // stamp, which must not overwrite this newer observed state. No content event is
@@ -80,12 +79,11 @@ pub fn record_result(
     )?;
     // The invalidation payload is source-independent: every Deliverable write, including a
     // Result clear, emits exactly `{ taskId }`.
-    let event = insert_event(
-        &tx,
+    let event = invalidation(
         EVENT_DELIVERABLE,
-        &serde_json::json!({ "taskId": task_id.as_str() }),
+        serde_json::json!({ "taskId": task_id.as_str() }),
         now_ms,
-    )?;
+    );
     tx.commit()?;
     Ok((
         ResultReceipt {

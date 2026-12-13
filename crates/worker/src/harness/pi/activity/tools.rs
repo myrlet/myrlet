@@ -4,11 +4,9 @@ use protocol as p;
 
 use super::{PiParser, ToolState};
 use crate::activity::{
-    bounded, command_event, file_change_event, file_read_event, first_string, first_u64,
-    input_value, string_field, text_content, tool_call_event, ActivityEvent, ActivityStatus,
-    Projected,
+    bounded, first_string, first_u64, input_value, string_field, text_content, tool_call_event,
+    ActivityEvent, ActivityStatus, Projected,
 };
-use crate::harness::file_stats;
 
 impl PiParser {
     /// A native `toolResult` message carries the same completion as `tool_execution_end`;
@@ -65,7 +63,7 @@ impl PiParser {
             .map(|text| bounded(text, 1024))
             .unwrap_or_else(|| "progress reported".to_owned());
         if let Some(state) = self.tools.get_mut(id) {
-            set_progress(state, progress);
+            state.progress = Some(progress);
         }
         if let Some(event) = self.tool_event(id, ActivityStatus::Running, None, None, None) {
             out.push(Projected::Item(event));
@@ -134,64 +132,7 @@ impl PiParser {
         let source = Some(id.to_owned());
         let state = self.tools.get(id);
         let mut event = match state {
-            Some(ToolState::Command {
-                command, progress, ..
-            }) => {
-                let mut event = command_event(
-                    key,
-                    command.clone(),
-                    status,
-                    output,
-                    is_error,
-                    None,
-                    duration,
-                );
-                if let p::ActivityData::Command(data) = &mut event.data {
-                    data.progress = progress.clone();
-                }
-                event
-            }
-            Some(ToolState::FileRead {
-                path,
-                start_line,
-                line_limit,
-                progress,
-            }) => file_read_event(
-                key,
-                p::FileReadData {
-                    status,
-                    duration_ms: duration,
-                    is_error,
-                    progress: progress.clone(),
-                    path: path.clone(),
-                    start_line: *start_line,
-                    line_limit: *line_limit,
-                },
-            ),
-            Some(ToolState::FileChange {
-                path,
-                action,
-                edits,
-                content,
-                progress,
-            }) => {
-                let counts = if is_error == Some(true) || status != ActivityStatus::Completed {
-                    None
-                } else {
-                    file_stats::change_counts(*action, edits, content.as_deref())
-                };
-                file_change_event(
-                    key,
-                    p::FileChangeData {
-                        status,
-                        duration_ms: duration,
-                        is_error,
-                        progress: progress.clone(),
-                        files: vec![file_stats::file_change(path.clone(), *action, None, counts)],
-                    },
-                )
-            }
-            Some(ToolState::Generic {
+            Some(ToolState {
                 name,
                 input,
                 progress,
@@ -284,94 +225,9 @@ impl PiParser {
 }
 
 fn tool_state(name: &str, args: &Value) -> ToolState {
-    match name.to_ascii_lowercase().as_str() {
-        "bash" | "shell" => ToolState::Command {
-            command: args
-                .get("command")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            progress: None,
-        },
-        "read" => ToolState::FileRead {
-            path: args
-                .get("path")
-                .or_else(|| args.get("file_path"))
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            start_line: args
-                .get("offset")
-                .or_else(|| args.get("startLine"))
-                .and_then(Value::as_u64),
-            line_limit: args
-                .get("limit")
-                .or_else(|| args.get("lineLimit"))
-                .and_then(Value::as_u64),
-            progress: None,
-        },
-        "edit" | "multiedit" | "write" => {
-            let path = args
-                .get("path")
-                .or_else(|| args.get("file_path"))
-                .and_then(Value::as_str)
-                .unwrap_or("unknown")
-                .to_owned();
-            let (action, edits, content) = classify_edit(name, args);
-            ToolState::FileChange {
-                path,
-                action,
-                edits,
-                content,
-                progress: None,
-            }
-        }
-        _ => ToolState::Generic {
-            name: name.to_owned(),
-            input: input_value(Some(args)),
-            progress: None,
-        },
-    }
-}
-
-fn classify_edit(
-    name: &str,
-    args: &Value,
-) -> (p::FileAction, Vec<(String, String)>, Option<String>) {
-    if name.eq_ignore_ascii_case("write") {
-        return (
-            p::FileAction::Create,
-            Vec::new(),
-            args.get("content")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-        );
-    }
-    let mut edits = Vec::new();
-    if let Some(array) = args.get("edits").and_then(Value::as_array) {
-        for edit in array {
-            let Some(edit) = edit.as_object() else {
-                continue;
-            };
-            let old = first_string(edit, &["oldText", "old_string"]).unwrap_or_default();
-            let new = first_string(edit, &["newText", "new_string"]).unwrap_or_default();
-            edits.push((old, new));
-        }
-    } else if let Some(args) = args.as_object() {
-        if let (Some(old), Some(new)) = (
-            first_string(args, &["oldText", "old_string"]),
-            first_string(args, &["newText", "new_string"]),
-        ) {
-            edits.push((old, new));
-        }
-    }
-    (p::FileAction::Modify, edits, None)
-}
-
-fn set_progress(state: &mut ToolState, progress: String) {
-    match state {
-        ToolState::Command { progress: p, .. }
-        | ToolState::FileRead { progress: p, .. }
-        | ToolState::FileChange { progress: p, .. }
-        | ToolState::Generic { progress: p, .. } => *p = Some(progress),
+    ToolState {
+        name: name.into(),
+        input: input_value(Some(args)),
+        progress: None,
     }
 }

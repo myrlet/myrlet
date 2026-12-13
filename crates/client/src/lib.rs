@@ -1,4 +1,4 @@
-//! Shared authenticated HTTP and resumable SSE client for Myrlet Hub.
+//! Shared authenticated HTTP and live SSE client for Myrlet Hub.
 //!
 //! One [`Client`] serves the CLI and other native callers over `reqwest`, using
 //! canonical `protocol` wire DTOs only. There is no browser transport and
@@ -19,5 +19,5 @@ mod workers;
 
 pub use admin::{poll_device_token, start_device_authorization, HubAdmin};
 pub use error::{ClientError, HttpDetail, UnauthorizedDetail};
-pub use ops::{decode_direct, Client};
+pub use ops::Client;
 pub use stream::EventStream;

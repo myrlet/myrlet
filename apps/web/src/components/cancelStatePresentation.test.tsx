@@ -14,15 +14,16 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { SnapshotTaskSummary } from "../api/types";
+import type { SnapshotTaskSummary, SnapshotTaskSummaryFields, TaskStatus } from "../api/types";
 import { AtlasTaskNode } from "./atlas/AtlasTaskNode";
 
 const CREATED_MS = 1_700_000_000_000;
 
 function summary(
-  overrides: Partial<SnapshotTaskSummary> & Pick<SnapshotTaskSummary, "id" | "title">,
+  overrides: Partial<SnapshotTaskSummaryFields> &
+    Pick<SnapshotTaskSummaryFields, "id" | "title"> & { status?: TaskStatus },
 ): SnapshotTaskSummary {
-  const { id, title, ...rest } = overrides;
+  const { id, title, status = "cancelled", ...rest } = overrides;
   return {
     id,
     parentTaskId: null,
@@ -33,7 +34,8 @@ function summary(
     blockedBy: [],
     spaceId: "general",
     title,
-    status: "cancelled",
+    kind: "execution",
+    status,
     createdAtMs: CREATED_MS,
     updatedAtMs: CREATED_MS,
     finishedAtMs: null,

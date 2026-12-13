@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use protocol::{
-    ActivityItem, ActivityKind, ActivityStatus, ActivityUploadRequest, ProgressReportRequest,
+    ActivityItem, ActivityStatus, ActivityUploadRequest, ProgressReportRequest,
     ResultReportRequest, TaskDefinition, TaskId, TaskListQuery, TaskStatus, TaskTreeDirection,
 };
 use store::{HubStore, StoreError};
@@ -46,7 +46,6 @@ fn activity(items: Vec<ActivityItem>) -> ActivityUploadRequest {
 fn prompt(seq: u64, text: &str) -> ActivityItem {
     ActivityItem::new(
         seq,
-        ActivityKind::Message,
         protocol::ActivityData::Message(protocol::MessageData {
             role: protocol::MessageRole::Assistant,
             status: ActivityStatus::Completed,
@@ -390,5 +389,8 @@ async fn identical_result_content_with_a_newer_stamp_advances_the_watermark() {
             .map(|r| r.markdown.as_str()),
         Some("# Answer")
     );
-    assert_eq!(detail.status, TaskStatus::Dispatched);
+    assert_eq!(
+        detail.state,
+        protocol::TaskState::Execution(TaskStatus::Dispatched)
+    );
 }

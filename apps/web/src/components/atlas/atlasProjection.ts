@@ -11,7 +11,8 @@
  * dimensions — so crossing LOD boundaries never causes layout snaps.
  */
 
-import type { SnapshotTaskSummary, TaskStatus } from "../../api/types";
+import type { SnapshotTaskSummary, TaskState } from "../../api/types";
+import { isTaskTerminal } from "../../model/taskState";
 import type { SpatialGroup, StandaloneZone } from "../spatialLayout";
 import { GROUP_HEADER_HEIGHT, GROUP_PADDING, STANDALONE_HEADER_HEIGHT } from "../spatialLayout";
 import {
@@ -108,10 +109,10 @@ export function atlasCardMetricsFor(scale: number): AtlasCardMetrics {
 }
 
 export function projectedCardHeight(
-  status: TaskStatus,
+  state: TaskState,
   metrics: AtlasCardMetrics,
 ): number {
-  return status === "finished" || status === "cancelled"
+  return isTaskTerminal(state)
     ? metrics.compactHeight
     : metrics.standardHeight;
 }
@@ -193,7 +194,7 @@ export function projectSpatialFrames(
     for (const task of group.tasks) {
       const pos = projectedPositions.get(task.id);
       if (!pos) continue;
-      const h = projectedCardHeight(task.status, metrics);
+      const h = projectedCardHeight(task, metrics);
       minX = Math.min(minX, pos.x);
       minY = Math.min(minY, pos.y);
       right = Math.max(right, pos.x + metrics.width);
@@ -231,7 +232,7 @@ export function projectSpatialFrames(
     for (const task of standalone) {
       const pos = projectedPositions.get(task.id);
       if (!pos) continue;
-      const h = projectedCardHeight(task.status, metrics);
+      const h = projectedCardHeight(task, metrics);
       minX = Math.min(minX, pos.x);
       minY = Math.min(minY, pos.y);
       right = Math.max(right, pos.x + metrics.width);

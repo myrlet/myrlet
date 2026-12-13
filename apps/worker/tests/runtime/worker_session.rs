@@ -7,12 +7,12 @@ use crate::support;
 
 use std::time::Duration;
 
+use execution::credentials::save_credentials;
+use execution::WorkerConfig;
 use protocol::{LocalCommand, TaskId};
 use support::{eventually, temp_home, write_config, Report};
 use tokio::sync::watch;
-use worker::credentials::save_credentials;
 use worker::runtime::WorkerRuntime;
-use worker::WorkerConfig;
 
 /// Poll `probe` until it is true or `limit` elapses; returns the final value.
 #[tokio::test(flavor = "multi_thread")]
@@ -35,9 +35,13 @@ async fn runtime_session_claims_wakes_and_reports_progress_finish_activity_and_r
         &home,
         &support::process_yaml(&hub.url, 1, &[script.as_str()]),
     );
-    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
-
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+        &config.hub,
+    )
+    .expect("credentials");
     let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
@@ -100,9 +104,13 @@ async fn a_long_cancel_keeps_heartbeating_until_the_group_is_gone() {
         &home,
         &support::process_yaml(&hub.url, 1, &["trap '' TERM; while :; do sleep 0.05; done"]),
     );
-    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
-
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+        &config.hub,
+    )
+    .expect("credentials");
     let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
@@ -198,9 +206,13 @@ async fn a_worker_with_zero_slots_never_claims() {
             hub.url
         ),
     );
-    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
-
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+        &config.hub,
+    )
+    .expect("credentials");
     let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
@@ -219,9 +231,13 @@ async fn a_wakeup_with_no_free_slot_claims_nothing() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 3"]));
-    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
-
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+        &config.hub,
+    )
+    .expect("credentials");
     let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
@@ -246,9 +262,13 @@ async fn two_slots_claim_two_tasks_on_distinct_slots() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 2, &["sleep 3"]));
-    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
-
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+        &config.hub,
+    )
+    .expect("credentials");
     let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
@@ -289,8 +309,13 @@ async fn activity_items_start_at_seq_zero_and_arrive_before_finish() {
         &home,
         &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
     );
-    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+        &config.hub,
+    )
+    .expect("credentials");
     let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
@@ -318,14 +343,10 @@ async fn activity_items_start_at_seq_zero_and_arrive_before_finish() {
         })
         .collect();
     let first = items.iter().find(|item| item.seq == 0).expect("seq 0");
-    assert_eq!(
-        first.kind,
-        protocol::ActivityKind::Lifecycle,
-        "the session boundary is the first observed item; there is no synthetic prompt row"
-    );
+    assert!(matches!(first.data, protocol::ActivityData::Lifecycle(_)));
     let messages: Vec<_> = items
         .iter()
-        .filter(|item| item.kind == protocol::ActivityKind::Message)
+        .filter(|item| matches!(item.data, protocol::ActivityData::Message(_)))
         .collect();
     assert!(
         messages.iter().any(|item| matches!(
@@ -336,11 +357,11 @@ async fn activity_items_start_at_seq_zero_and_arrive_before_finish() {
     );
     let tool: Vec<_> = items
         .iter()
-        .filter(|item| item.kind == protocol::ActivityKind::FileRead)
+        .filter(|item| matches!(&item.data,protocol::ActivityData::ToolCall(d) if d.name=="Read"))
         .collect();
     assert!(tool.iter().any(|item| matches!(
         &item.data,
-        protocol::ActivityData::FileRead(data)
+        protocol::ActivityData::ToolCall(data)
             if data.status == protocol::ActivityStatus::Completed
     )));
     assert!(
@@ -370,8 +391,13 @@ async fn the_process_executor_uploads_no_activity() {
         &home,
         &support::process_yaml(&hub.url, 1, &["echo '{not json}' ; sleep 0.2"]),
     );
-    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+        &config.hub,
+    )
+    .expect("credentials");
     let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
@@ -400,7 +426,14 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
         .join("CDD5NYYMD1MVK3KK")
         .join("result.md");
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
-    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
+    save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+        &execution::WorkerConfig::load(&home.worker_config())
+            .unwrap()
+            .hub,
+    )
+    .expect("credentials");
     let socket_path = home.worker_control_socket();
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
@@ -543,7 +576,14 @@ async fn a_reconnect_flush_keeps_heartbeating_during_a_slow_upload() {
     let mut hub = support::start_with_result_gate(std::sync::Arc::clone(&gate)).await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 30"]));
-    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
+    save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+        &execution::WorkerConfig::load(&home.worker_config())
+            .unwrap()
+            .hub,
+    )
+    .expect("credentials");
 
     // Seed one durable Task whose Result is already owed, so the session prelude must upload
     // it before entering the normal frame loop.
@@ -606,9 +646,13 @@ async fn a_mismatched_claim_reply_is_retried_instead_of_stranding_the_claim() {
     let mut hub = support::start_with_mismatched_first_claim().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
-    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
-
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+        &config.hub,
+    )
+    .expect("credentials");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
@@ -652,7 +696,14 @@ async fn a_control_socket_bind_failure_stops_the_worker() {
     let hub = support::start().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
-    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
+    save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+        &execution::WorkerConfig::load(&home.worker_config())
+            .unwrap()
+            .hub,
+    )
+    .expect("credentials");
 
     // A directory at the socket path makes `bind` fail.
     let socket = home.worker_control_socket();
@@ -680,7 +731,14 @@ async fn an_oversized_control_request_is_bounded_and_rejected() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
-    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
+    save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+        &execution::WorkerConfig::load(&home.worker_config())
+            .unwrap()
+            .hub,
+    )
+    .expect("credentials");
     let socket = home.worker_control_socket();
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");

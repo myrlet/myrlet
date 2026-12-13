@@ -70,7 +70,7 @@ async fn snapshot_and_task_list_stay_bounded_and_camel_case() {
             .create_task(
                 format!("cap-{index}"),
                 task_definition.clone(),
-                None,
+                store::access::Coordinator::Admin,
                 1_764_070_000_000,
             )
             .await
@@ -150,13 +150,7 @@ async fn task_list_filters_paginates_and_validates_input() {
     assert_eq!(hub.get_admin("/v1/tasks?status=bogus").await.0, 400);
     assert_eq!(hub.get_admin("/v1/tasks?cursor=nope").await.0, 400);
     assert_eq!(hub.get_admin("/v1/tasks?statu=queued").await.0, 400);
-    let future = hub.store().latest_seq().await.unwrap() + 1;
-    let ahead = hub.get_admin(&format!("/v1/events?cursor={future}")).await;
-    assert_eq!(ahead.0, 400);
-    assert_eq!(
-        ahead.1["error"], "InvalidInput",
-        "an ahead cursor is query-parameter validation, not BadRequest"
-    );
+    assert_eq!(hub.get_admin("/v1/events?cursor=1").await.0, 400);
 }
 
 #[tokio::test]
@@ -215,7 +209,6 @@ async fn task_list_archive_filter_selects_rows_and_agrees_with_total_tasks() {
     let sweep = hub
         .store()
         .prune_retained(
-            1_000,
             0,
             0,
             std::path::PathBuf::from("/nonexistent-myrlet-artifacts"),
@@ -333,7 +326,7 @@ async fn a_worker_reads_only_the_task_it_claimed_and_one_hop_relatives() {
     let _ = read_frame(&mut socket).await; // the wakeup hint for a queued Task
     let claim = hub
         .post_worker(
-            "/v1/workers/claim",
+            "/v1/worker/claim",
             &credential,
             &connection,
             &claim_body(&dependency),

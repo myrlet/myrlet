@@ -21,7 +21,6 @@ pub(crate) const MAX_CONCURRENT_REQUESTS: usize = 128;
 /// derivation, so this bounds the CPU a burst of login attempts can occupy.
 pub(crate) const MAX_CONCURRENT_WEB_LOGINS: usize = 4;
 const SHUTDOWN_TIMEOUT_MS: u64 = 30_000;
-pub(crate) const EVENT_RETENTION_WINDOW: usize = 10_000;
 /// Redeemed or expired pairing codes are kept this long for debugging, then pruned.
 pub(crate) const PAIRING_CODE_RETENTION_MS: i64 = 24 * 60 * 60 * 1_000;
 /// `Idempotency-Key` rows are kept this long; no caller replays one this old.

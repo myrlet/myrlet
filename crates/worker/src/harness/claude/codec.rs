@@ -14,12 +14,12 @@ impl Codec {
     /// Claude has no native steering or queue withdrawal; the machine never asks for them.
     pub fn encode(&mut self, _op: Op, command: &Command) -> Option<Vec<u8>> {
         match command {
-            Command::Prompt(message) | Command::FollowUp(message) => Some(line(&json!({
+            Command::Prompt(message) => Some(line(&json!({
                 "type": "user",
                 "message": {"role": "user", "content": message},
                 "parent_tool_use_id": null,
             }))),
-            Command::Steer(_) | Command::ClearQueue => None,
+            Command::Steer(_) | Command::FollowUp(_) => None,
         }
     }
 
@@ -64,7 +64,7 @@ mod tests {
         assert_eq!(user["type"], "user");
         assert_eq!(user["message"], json!({"role":"user","content":"go"}));
         assert!(codec.encode(3, &Command::Steer("x".into())).is_none());
-        assert!(codec.encode(3, &Command::ClearQueue).is_none());
+        assert!(codec.encode(3, &Command::FollowUp("x".into())).is_none());
     }
 
     #[test]

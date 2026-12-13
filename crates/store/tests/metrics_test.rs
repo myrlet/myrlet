@@ -296,7 +296,12 @@ async fn freshness_is_fresh_stale_or_never_reported_by_acceptance_time() {
         .unwrap();
     assert_eq!(stale.metrics.freshness, MetricsFreshness::Stale);
     let detail = store
-        .worker_detail(worker.clone(), HashSet::new(), None, 0)
+        .worker_detail(
+            worker.clone(),
+            HashSet::new(),
+            store::access::WorkerView::Admin,
+            0,
+        )
         .await
         .unwrap();
     assert!(detail.worker.metrics.latest.is_some());
@@ -342,7 +347,6 @@ async fn retention_removes_only_samples_older_than_thirty_days() {
     // One millisecond before thirty days, both original samples remain.
     let sweep = store
         .prune_retained(
-            10_000,
             0,
             0,
             std::path::PathBuf::from("/tmp"),
@@ -361,7 +365,6 @@ async fn retention_removes_only_samples_older_than_thirty_days() {
     // Past thirty days the two old samples are swept; the recent one remains.
     let sweep = store
         .prune_retained(
-            10_000,
             0,
             0,
             std::path::PathBuf::from("/tmp"),

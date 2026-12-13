@@ -59,7 +59,7 @@ async fn authentication_precedes_body_parsing_and_separates_principals() {
         401,
         "the Admin cannot report Progress"
     );
-    assert_eq!(hub.get_admin("/v1/workers/connect").await.0, 401);
+    assert_eq!(hub.get_admin("/v1/worker/connect").await.0, 401);
 }
 
 #[tokio::test]
@@ -212,7 +212,7 @@ async fn admin_cannot_impersonate_worker_execution_operations() {
     assert_eq!(
         hub.request(
             "POST",
-            "/v1/workers/claim",
+            "/v1/worker/claim",
             Some(common::ADMIN),
             None,
             Some(&claim_body(&task_id)),
@@ -222,7 +222,7 @@ async fn admin_cannot_impersonate_worker_execution_operations() {
         401
     );
     assert_eq!(
-        hub.get_admin("/v1/workers/connect?workerId=0000000000000000")
+        hub.get_admin("/v1/worker/connect?workerId=0000000000000000")
             .await
             .0,
         401
@@ -238,7 +238,7 @@ async fn admin_cannot_impersonate_worker_execution_operations() {
     // The Worker itself still owns these operations.
     let claimed = hub
         .post_worker(
-            "/v1/workers/claim",
+            "/v1/worker/claim",
             &credential,
             &connection,
             &claim_body(&task_id),
@@ -285,7 +285,7 @@ async fn a_colliding_admin_token_never_authenticates_as_a_worker() {
         .pair_with_credential(
             WorkerId::new("0000000000000000"),
             COLLIDING_TOKEN.to_string(),
-            hub::state::now_ms(),
+            protocol::now_ms(),
         )
         .await
         .unwrap();
@@ -310,7 +310,7 @@ async fn a_colliding_admin_token_never_authenticates_as_a_worker() {
     assert_eq!(
         hub.request(
             "POST",
-            "/v1/workers/claim",
+            "/v1/worker/claim",
             Some(COLLIDING_TOKEN),
             None,
             Some(&claim_body(&task_id)),
@@ -351,7 +351,7 @@ async fn a_colliding_admin_token_never_authenticates_as_a_worker() {
     let _ = read_frame(&mut socket).await;
     let claimed = hub
         .post_worker(
-            "/v1/workers/claim",
+            "/v1/worker/claim",
             &credential,
             &connection,
             &claim_body(&task_id),

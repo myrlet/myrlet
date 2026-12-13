@@ -1,10 +1,10 @@
-//! Hub SQLite persistence: one blocking writer, an append-only event log, typed store calls.
+//! Hub SQLite persistence: one blocking writer, typed store calls.
 
 use std::path::Path;
 
 use rusqlite::Connection;
 
-use protocol::{ensure_private_dir, verify_sqlite_sidecars, PathError, TaskRecord};
+use protocol::{ensure_private_dir, verify_sqlite_sidecars, PathError, TaskReceipt};
 
 /// Generate the pure-forwarding half of the [`HubStore`] async facade.
 ///
@@ -53,7 +53,6 @@ pub mod eligibility;
 pub mod enrollment;
 pub mod error;
 pub mod events;
-pub mod execution_state;
 pub mod fleet;
 pub mod idempotency;
 pub mod inventory;
@@ -85,13 +84,8 @@ pub use error::StoreError;
 
 use blocking::BlockingSqlite;
 
-/// Task record, every event the committed transaction wrote in durable sequence order
-/// (zero, one, or several — e.g. `task.created` followed by `task.queued`, or a `task.queued`
-/// promotion for each dependent), and whether this was an idempotent replay.
-///
-/// The Hub publishes exactly this list after the transaction commits, so a live SSE
-/// subscriber observes the same committed event set as replay from the same cursor.
-pub type TaskMutation = (TaskRecord, Vec<protocol::HubEventEnvelope>, bool);
+/// Original receipt, notifications to publish after commit, and replay flag.
+pub type TaskMutation = (TaskReceipt, Vec<protocol::HubEventEnvelope>, bool);
 
 /// Bundle response, its per-Task events, and the idempotent-replay flag.
 pub type BundleOutcome = (
@@ -102,13 +96,13 @@ pub type BundleOutcome = (
 
 /// Cancelled Task, the Worker that must receive `task.cancel`, the event, and the replay flag.
 pub type CancellationOutcome = (
-    TaskRecord,
+    TaskReceipt,
     Option<protocol::WorkerId>,
     Option<protocol::HubEventEnvelope>,
     bool,
 );
 
-/// Manual-trigger response, the events the transaction wrote in durable order, and whether
+/// Manual-trigger response, the events the transaction wrote, and whether
 /// this was an idempotent replay.
 pub type TriggerOutcome = (
     protocol::TriggerTaskResponse,

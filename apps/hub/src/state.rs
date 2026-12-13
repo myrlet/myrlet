@@ -15,7 +15,7 @@ use protocol::HubEventEnvelope;
 
 use crate::config::{HubConfig, MAX_CONCURRENT_REQUESTS, MAX_CONCURRENT_WEB_LOGINS};
 use crate::control_relay::{ControlGuard, ControlRelay, ControlWaiter};
-use crate::wakeup::{OversizedContexts, WakeupRotation, WakeupScanCursor};
+use crate::wakeup::WakeupSignals;
 
 /// Outbound frame queue depth of one live Worker session.
 pub const CONNECTION_QUEUE: usize = 256;
@@ -72,13 +72,17 @@ pub struct HubState {
     /// The concrete origin this Hub is reached at, used to build Device Authorization
     /// verification URLs. Never secret.
     pub public_origin: String,
-    /// A commit wakes subscribers to re-read the ordered event log.
-    pub events_tx: watch::Sender<u64>,
+    /// Slow subscribers reconnect and refresh after overflowing this bounded ring.
+    pub events_tx: tokio::sync::broadcast::Sender<HubEventEnvelope>,
     connections: Arc<RwLock<HashMap<WorkerId, LiveWorker>>>,
     /// One fence per Worker, created on first use and retained for the process lifetime so
     /// a frame and a concurrent `register_connection` always contend on the same lock.
     fences: Arc<Mutex<HashMap<WorkerId, Fence>>>,
+    /// Only currently transferring Artifact IDs. DELETE defers while an earlier
+    /// publication is unresolved, even when the caller abandoned its response.
+    pub(crate) uploads: Arc<Mutex<HashSet<(TaskId, String)>>>,
     pub command_permits: Arc<Semaphore>,
+    pub(crate) read_permits: Arc<Semaphore>,
     /// Bounds how many large download responses can be buffered at once.
     pub download_permits: Arc<Semaphore>,
     /// Bounds concurrent costed passphrase verifications during Web login.
@@ -86,18 +90,15 @@ pub struct HubState {
     /// `false` while serving, `true` once a shutdown drain has begun.
     shutdown: watch::Sender<bool>,
     pub config: HubConfig,
-    /// In-memory rotation cursor for wakeup hints; never persisted.
-    pub(crate) wakeup_rotation: Arc<WakeupRotation>,
-    /// In-memory page cursor of the bounded wakeup scan; never persisted.
-    pub(crate) wakeup_cursor: Arc<AsyncMutex<WakeupScanCursor>>,
-    /// Claims refused as oversized, so wakeups stop until the Context fits; never persisted.
-    pub(crate) oversized_contexts: Arc<OversizedContexts>,
+    /// Signals for the wakeup loop, which owns all scheduling state; never persisted.
+    pub(crate) wakeup_signals: Arc<Mutex<WakeupSignals>>,
     /// Coalesced wakeup signal; a burst of commands leaves at most one pending scan.
     pub(crate) wakeup_notify: Arc<Notify>,
     /// Outstanding live control requests; in memory only, never persisted.
     pub control: Arc<ControlRelay>,
-    /// Latest connection-local execution observation per Worker; operation-scoped (never
-    /// persisted) and cleared when the connection is replaced or lost.
+    /// Latest connection-local execution observation per Worker, bounded and kept as
+    /// reported; never persisted, cleared when the connection is replaced or lost, and
+    /// attributed to a Task only by the full Task read.
     execution_states: Arc<RwLock<HashMap<WorkerId, ConnectionExecutionStates>>>,
 }
 
@@ -111,21 +112,21 @@ pub struct ConnectionExecutionStates {
 impl HubState {
     /// Build the shared state. Admin credentials live in the store, never in this struct.
     pub fn new(config: HubConfig, store: Arc<HubStore>) -> Self {
-        let (events_tx, _) = watch::channel(0u64);
+        let (events_tx, _) = tokio::sync::broadcast::channel(128);
         Self {
             store,
             public_origin: format!("http://{}", config.bind_addr),
             events_tx,
             connections: Arc::default(),
             fences: Arc::default(),
+            uploads: Arc::default(),
             command_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
+            read_permits: Arc::new(Semaphore::new(8)),
             download_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOADS)),
             web_login_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_WEB_LOGINS)),
             shutdown: watch::Sender::new(false),
             config,
-            wakeup_rotation: Arc::new(WakeupRotation::default()),
-            wakeup_cursor: Arc::new(AsyncMutex::new(WakeupScanCursor::default())),
-            oversized_contexts: Arc::new(OversizedContexts::default()),
+            wakeup_signals: Arc::default(),
             wakeup_notify: Arc::new(Notify::new()),
             control: Arc::new(ControlRelay::new(std::time::Duration::from_millis(
                 CONTROL_REPLY_TIMEOUT_MS,
@@ -134,23 +135,12 @@ impl HubState {
         }
     }
 
-    /// Signal live subscribers that the event log advanced to `event.seq`.
-    ///
-    /// The notification carries no order: subscribers re-read committed rows from their own
-    /// cursor, so concurrent handlers publishing out of commit order cannot hide a row.
     pub fn publish_event(&self, event: Option<HubEventEnvelope>) {
-        if let Some(event) = event {
-            self.events_tx.send_replace(event.seq);
-        }
+        self.publish_events(event);
     }
-
-    /// Signal live subscribers once for a transaction's committed events.
-    ///
-    /// Only the newest sequence is announced; the durable log is the source of truth, so a
-    /// coalesced or reordered wakeup still reveals every committed row after the cursor.
     pub fn publish_events(&self, events: impl IntoIterator<Item = HubEventEnvelope>) {
-        if let Some(seq) = events.into_iter().map(|event| event.seq).max() {
-            self.events_tx.send_replace(seq);
+        for event in events {
+            let _ = self.events_tx.send(event);
         }
     }
 

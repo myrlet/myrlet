@@ -1,14 +1,15 @@
 //! Adapter startup contract: the exact bootstrap prompt and the live Hub connection settings
 //! a launched Harness inherits.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use execution::ExecutorAdapter as _;
 use execution::{build_startup_prompt, ProcessAdapter};
+use protocol::TaskId;
 use tokio::sync::mpsc;
 
-use super::common::{submit_request, submit_request_with};
+use super::common::submit_request;
 
 /// The exact bootstrap `harness-integration.md#startup-prompt` requires.
 fn expected_bootstrap(task_id: &str) -> String {
@@ -17,7 +18,7 @@ fn expected_bootstrap(task_id: &str) -> String {
 
 #[test]
 fn startup_prompt_is_the_exact_minimal_bootstrap() {
-    let prompt = build_startup_prompt(&submit_request(Path::new("/tmp/task")));
+    let prompt = build_startup_prompt(&TaskId::new("R1DX502S605EFK24"));
     assert_eq!(prompt, expected_bootstrap("R1DX502S605EFK24"));
     assert_eq!(prompt.lines().count(), 1);
     assert!(
@@ -53,7 +54,7 @@ fn startup_prompt_is_the_exact_minimal_bootstrap() {
 
 #[test]
 fn startup_prompt_substitutes_the_task_id_byte_for_byte() {
-    let prompt = build_startup_prompt(&submit_request_with(Path::new("/tmp/task"), "task_other"));
+    let prompt = build_startup_prompt(&TaskId::new("task_other"));
     assert_eq!(prompt, expected_bootstrap("task_other"));
     assert_eq!(prompt.matches("task_other").count(), 1);
 }

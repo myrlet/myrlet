@@ -95,8 +95,8 @@ interface IoBlockProps {
   readonly copyName: string;
   readonly onCopy: () => void;
   readonly onOpenWide?: () => void;
-  /** `command` is the invocation; `output` is what it printed. */
-  readonly tone?: "command" | "output" | "input";
+  /** `input` is the call's structured input; `output` is what it returned. */
+  readonly tone?: "output" | "input";
 }
 
 /** One complete stored value, wrapped for narrow panes and scrollable when tall. */
@@ -128,7 +128,7 @@ export function IoBlock({ label, text, copyName, onCopy, onOpenWide, tone = "out
   );
 }
 
-/** A compact metadata line such as `exit 0 · 1.2s`. */
+/** A compact metadata line such as `running · 1.2s`. */
 export function MetaLine({ parts }: { readonly parts: (string | null | undefined)[] }) {
   const shown = parts.filter((part): part is string => part != null && part !== "");
   if (shown.length === 0) return null;

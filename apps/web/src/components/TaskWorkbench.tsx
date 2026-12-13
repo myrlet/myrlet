@@ -25,11 +25,13 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   const { reading, index, step, clearSelection } = nav;
   const id = reading?.id;
   const task = hub.selectedTask?.id === id ? hub.selectedTask : null;
+  // A coordination Task has no Activity and no Deliverable content to read.
+  const coordination = task?.kind === "coordination";
   const [choice, setChoice] = useState<{ id: string; mode: Mode } | null>(null);
   const tabs = useRef<HTMLDivElement>(null);
   // Decide once on first detail, so a late Result cannot interrupt Activity reading.
   useLayoutEffect(() => {
-    if (!task) {
+    if (!task || task.kind === "coordination") {
       setChoice(null);
       return;
     }
@@ -57,7 +59,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
       onClose={clearSelection}
       onStep={step}
       fallbackRef={fallbackRef}
-      actions={task && <TaskActions key={task.id} task={task} clientRef={clientRef} onCopyText={onCopyText} />}
+      actions={task && <TaskActions key={task.id} archiveRevision={hub.archiveRevision} task={task} clientRef={clientRef} onCopyText={onCopyText} />}
       header={
         <>
           <div className="bench-nav">
@@ -97,7 +99,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
               </span>
             </div>
           </div>
-          <div
+          {!coordination && <div
             className="bench-modes"
             role="tablist"
             aria-label="Workbench views"
@@ -126,7 +128,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                 {item === "Activity" && task && <span className="tabular text-muted">{task.activityCount}</span>}
               </button>
             ))}
-          </div>
+          </div>}
         </>
       }
     >
@@ -138,7 +140,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
           onDismiss={task ? hub.clearDetailError : clearSelection}
         />
       )}
-      {task && mode ? (
+      {task && (mode || coordination) ? (
         <div className="bench-split min-h-0 flex-1" key={task.id}>
           <TaskContext
             task={task}
@@ -147,7 +149,18 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
             onSelect={nav.related}
             onInspectWorkers={onInspectWorkers}
           />
-          <section className="bench-reader detail-body" role="tabpanel" aria-label={mode} key={mode}>
+          {coordination ? (
+            <section className="bench-reader detail-body" aria-label="Coordination group">
+              <div className="bench-column mx-auto flex min-h-full w-full flex-col px-4 py-6 md:px-8">
+                <p className="reading-empty" role="status">
+                  {task.subtree.total === 0
+                    ? "No execution tasks in this group."
+                    : `${task.subtree.total} execution ${task.subtree.total === 1 ? "task" : "tasks"} · ${task.subtree.finished} finished · ${task.subtree.cancelled} cancelled`}
+                </p>
+              </div>
+            </section>
+          ) : (
+          <section className="bench-reader detail-body" role="tabpanel" aria-label={mode ?? undefined} key={mode}>
             <div className="bench-column mx-auto flex min-h-full w-full flex-col px-4 py-6 md:px-8">
               {mode === "Activity" && (
                 <InlineExecutionDetails
@@ -162,6 +175,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
               )}
             </div>
           </section>
+          )}
         </div>
       ) : (
         !detailError && (

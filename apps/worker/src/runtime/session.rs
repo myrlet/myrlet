@@ -22,7 +22,6 @@ use protocol::TaskControlPayload;
 use protocol::WorkerByePayload;
 use protocol::WorkerHeartbeatPayload;
 use protocol::WorkerHelloPayload;
-use protocol::WorkerInventory;
 use protocol::WorkerWireEnvelope;
 use protocol::WorkerWireKind;
 use protocol::WORKER_PROTOCOL_VERSION;
@@ -52,6 +51,7 @@ enum Step {
     Signal(bool),
     Heartbeat,
     LeaseExpired,
+    RetryCancel,
     Reconnect,
     Frame(Box<Result<Option<WorkerWireEnvelope<Value>>, WssError>>),
     ControlReply(Box<ControlReplyOut>),
@@ -84,13 +84,11 @@ impl RuntimeCore {
         let handshake = async {
             let socket = wss::connect(&hub_url, &self.creds.credential, &self.tls).await?;
             let (mut sink, mut source) = socket.split();
-            // Record the inventory this `worker.hello` reports, so a scheduling change that
-            // lands before `hub.welcome` is not mistaken for an already-current session.
-            let sent_inventory = self.send_hello(&mut sink).await?;
+            self.send_hello(&mut sink).await?;
             let welcome = await_welcome(&mut source).await?;
-            Ok::<_, RuntimeError>((sink, source, welcome, sent_inventory))
+            Ok::<_, RuntimeError>((sink, source, welcome))
         };
-        let (mut sink, mut source, welcome, sent_inventory) = tokio::select! {
+        let (mut sink, mut source, welcome) = tokio::select! {
             _ = shutdown.wait_for(|requested| *requested) => {
                 self.shutting_down.store(true, std::sync::atomic::Ordering::SeqCst);
                 return Ok(Outcome::Shutdown);
@@ -119,27 +117,19 @@ impl RuntimeCore {
         // since then is only visible here; re-apply the rule before this session is used, so
         // no connection token is published for an unacknowledged shared data root.
         self.recheck_boundary()?;
-        {
-            // The config writer invalidates the token under this same inventory lock.
-            let state = self.state();
-            if state.inventory != sent_inventory {
-                return Ok(self.lost());
-            }
-            self.session.set_connection(welcome.connection_id.clone());
-        }
+        self.session.set_connection(welcome.connection_id.clone());
         tracing::info!("worker session established");
-        // The lease starts before the replay prelude. The ticker and the heartbeat helper are
-        // created first, so a large claim replay or report backlog still sends heartbeats and
-        // cannot let the Hub lease expire while the prelude runs serially.
         let lease_ttl = Duration::from_millis(welcome.lease_ttl_ms.max(1));
         let heartbeat = Duration::from_millis(welcome.heartbeat_interval_ms.max(100));
         let mut ticker = tokio::time::interval(heartbeat);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        // Replay the outstanding claim and flush any unacknowledged reports under the new
-        // token before admitting anything else.
+        // Resolve the single ambiguous admission before admitting new work. The
+        // independent report loop handles all prior HTTP writes.
         self.heartbeat_while(&mut ticker, &mut sink, self.retry_pending_claim())
             .await??;
-        self.flush_pending(&mut sink, &mut ticker).await?;
+        let mut retries = tokio::time::interval(Duration::from_secs(2));
+        retries.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let mut after = None;
 
         let mut deadline = Instant::now() + lease_ttl;
         let (control_tx, mut control_rx) = mpsc::channel(CONTROL_REPLY_QUEUE);
@@ -155,6 +145,7 @@ impl RuntimeCore {
                         Step::Heartbeat
                     }
                 }
+                _ = retries.tick() => Step::RetryCancel,
                 frame = wss::next(&mut source) => Step::Frame(Box::new(frame)),
                 Some(reply) = control_rx.recv() => Step::ControlReply(Box::new(reply)),
             };
@@ -173,6 +164,13 @@ impl RuntimeCore {
                     self.send_bye(&mut sink).await;
                     let _ = sink.close().await;
                     return Ok(Outcome::Shutdown);
+                }
+                Step::RetryCancel => {
+                    if let Some((id, cancel)) = self.store.pending_cancel(after.as_ref()) {
+                        self.send_cancelled(&mut sink, &id, cancel.state, cancel.reason)
+                            .await?;
+                        after = Some(id);
+                    }
                 }
                 Step::Reconnect => {
                     // A queued notification may belong to the previous session.
@@ -231,10 +229,7 @@ impl RuntimeCore {
 
     /// Dispatch one inbound frame on the session loop.
     ///
-    /// `hub.wakeup` can perform an HTTP claim round-trip that outlives the lease, and a
-    /// `task.cancelled` ack can wait on a per-Task reconcile lock held by an HTTP reconcile,
-    /// so both are driven with [`heartbeat_while`](Self::heartbeat_while) on the session's
-    /// own ticker, exactly like the reconnect replay. No other serial work here adds a task.
+    /// The session keeps sending heartbeats while it drives a claim or saves a cancel ACK.
     async fn handle_frame(
         self: &Arc<Self>,
         sink: &mut HubSink,
@@ -305,7 +300,7 @@ impl RuntimeCore {
     /// Drive one future to completion while keeping the Hub lease alive.
     ///
     /// This is the shared heartbeat policy for serial work that would otherwise run without
-    /// the session loop: claim replay, reconnect report flushes, and adapter cancellation.
+    /// the session loop: claim replay and adapter cancellation.
     /// The future is pinned and polled repeatedly, so cancelling a heartbeat tick never drops
     /// the work in progress.
     pub(super) async fn heartbeat_while<T>(
@@ -323,15 +318,15 @@ impl RuntimeCore {
         }
     }
 
-    /// Send `worker.hello` and return the inventory it reported.
-    async fn send_hello(&self, sink: &mut HubSink) -> Result<WorkerInventory, RuntimeError> {
+    /// Send `worker.hello`.
+    async fn send_hello(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
         let payload = WorkerHelloPayload {
-            inventory: self.inventory(),
+            inventory: self.config.inventory(),
             retained_task_ids: self.store.retained_task_ids(),
         };
         let envelope = self.envelope(WorkerWireKind::WorkerHello, None, payload);
         wss::send(sink, &envelope).await?;
-        Ok(envelope.payload.inventory)
+        Ok(())
     }
 
     pub(super) async fn send_heartbeat(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {

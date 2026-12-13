@@ -10,6 +10,7 @@ use crate::support;
 use std::io::Read;
 use std::time::Duration;
 
+use execution::WorkerConfig;
 use execution::{LocalTaskRecord, TaskStore};
 use flate2::read::GzDecoder;
 use protocol::ensure_private_dir;
@@ -17,7 +18,6 @@ use protocol::MyrletHome;
 use protocol::{SlotId, TaskId};
 use tokio::sync::watch;
 use worker::runtime::WorkerRuntime;
-use worker::WorkerConfig;
 
 const RAW: &[u8] = concat!(
     "{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"m1\",\"session_id\":\"s1\"}\n",
@@ -156,9 +156,11 @@ async fn a_confirmed_hub_archive_cannot_confirm_different_local_stdout() {
 
     // The Hub rejects the mismatch. The Worker retries but must never persist confirmation
     // or delete the local stdout that still differs from the confirmed archive.
-    assert!(
-        support::eventually(|| hub.archive_attempts() > 1, Duration::from_secs(10)).await,
-        "the Worker retried the unconfirmed archive"
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(
+        hub.archive_attempts(),
+        1,
+        "a permanent conflict is not recompressed"
     );
     assert!(
         !support::stored_record(&home, task_id.as_str())

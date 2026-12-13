@@ -13,15 +13,17 @@ import { MarkdownText } from "./MarkdownText";
 
 export function TaskActions({
   task,
+  archiveRevision,
   clientRef,
   onCopyText,
 }: {
   task: TaskRecord;
+  archiveRevision: number;
   clientRef: RefObject<HubClient | null>;
   onCopyText: (label: string, value: string) => void;
 }) {
   const [sheet, setSheet] = useState<"json" | "summary" | "error" | null>(null);
-  const [error, setError] = useState("");
+  const [failure, setFailure] = useState<{ revision: number; missing: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -40,15 +42,12 @@ export function TaskActions({
       anchor.download = archiveDownloadFilename(task);
       document.body.appendChild(anchor);
       anchor.click();
+      close();
       anchor.remove();
       URL.revokeObjectURL(anchor.href);
     } catch (cause) {
       if (controller.signal.aborted || client !== clientRef.current) return;
-      setError(
-        cause instanceof HubApiError && cause.status === 404
-          ? "No raw log archive is available (not uploaded yet or expired)."
-          : "Could not download the archive.",
-      );
+      setFailure({ revision: archiveRevision, missing: cause instanceof HubApiError && cause.status === 404 });
       setSheet("error");
     } finally {
       if (!controller.signal.aborted) setBusy(false);
@@ -78,10 +77,12 @@ export function TaskActions({
             Harness summary
           </MenuItem>
         )}
-        <MenuItem className="activity-overflow-item" disabled={busy || !clientRef.current} onClick={download}>
-          <Download size={14} />
-          {busy ? "Downloading…" : "Download archive"}
-        </MenuItem>
+        {task.kind === "execution" && (
+          <MenuItem className="activity-overflow-item" disabled={busy || !clientRef.current} onClick={download}>
+            <Download size={14} />
+            {busy ? "Downloading…" : "Download archive"}
+          </MenuItem>
+        )}
       </DetailActionMenu>
       {sheet === "json" && (
         <TaskSheet title="Raw JSON" close={close}>
@@ -107,7 +108,12 @@ export function TaskActions({
       )}
       {sheet === "error" && (
         <TaskSheet title="Download archive" close={close}>
-          <p role="alert">{error}</p>
+          {failure?.missing && failure.revision !== archiveRevision ? (
+            <p role="status">The archive changed. Try the download again.</p>
+          ) : (
+            <p role="alert">{failure?.missing ? "The raw log archive is not available yet." : "Could not download the archive."}</p>
+          )}
+          <button className="bench-copy" disabled={busy} onClick={download}>Retry download</button>
         </TaskSheet>
       )}
     </>

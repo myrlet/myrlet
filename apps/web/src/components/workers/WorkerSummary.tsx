@@ -45,6 +45,10 @@ export interface WorkerDetailCanvasProps {
   readonly onUpdateWorker: (workerId: string, request: WorkerUpdateRequest) => Promise<WorkerUpdateResponse>;
   readonly onFetchWorkerDetail: (workerId: string) => Promise<WorkerDetail>;
   readonly onFetchWorkerMetricsHistory?: FetchWorkerMetricsHistory;
+  /** Changes when the live stream (re)opens, on manual refresh and on visibility recovery. */
+  readonly refreshRevision?: number;
+  /** Changes when a Worker change hint arrives. */
+  readonly workerRevision?: number;
   readonly onSelectTask: (taskId: string) => void;
   readonly onFocusWorker?: (workerId: string) => void;
   readonly onOpenPairing: () => void;
@@ -62,6 +66,8 @@ export function WorkerDetailCanvas({
   onUpdateWorker,
   onFetchWorkerDetail,
   onFetchWorkerMetricsHistory,
+  refreshRevision = 0,
+  workerRevision = 0,
   onSelectTask,
   onFocusWorker,
   onOpenPairing,
@@ -75,7 +81,7 @@ export function WorkerDetailCanvas({
       onRevokeWorker,
       onUpdateWorker,
     });
-  const detail = useWorkerDetail(worker.workerId, onFetchWorkerDetail);
+  const detail = useWorkerDetail(worker.workerId, onFetchWorkerDetail, `${refreshRevision}/${workerRevision}`);
   const [json, setJson] = useState(false);
   const [copied, setCopied] = useState(false);
   const copyTimer = useRef<number>(undefined);
@@ -152,7 +158,7 @@ export function WorkerDetailCanvas({
               {worker.workerId}
               {copied ? <Check size={12} /> : <Copy size={12} />}
             </button>
-            {(!online || worker.lastSeenAtMs == null || Date.now() - worker.lastSeenAtMs > 30_000) && <span title={worker.lastSeenAtMs == null ? undefined : formatTimestamp(worker.lastSeenAtMs)}>
+            {!online && <span title={worker.lastSeenAtMs == null ? undefined : formatTimestamp(worker.lastSeenAtMs)}>
               Last contact {worker.lastSeenAtMs == null ? "unknown" : formatRelativeTime(worker.lastSeenAtMs)}
             </span>}
           </div>
@@ -319,7 +325,12 @@ export function WorkerDetailCanvas({
             : `${capacity} slots last reported`}
         <SlotBar worker={worker} assignments={assignments} onSelectTask={onSelectTask} />
       </section>
-      <WorkerMetricsSection worker={worker} online={online} onFetchMetricsHistory={onFetchWorkerMetricsHistory} />
+      <WorkerMetricsSection
+        worker={worker}
+        online={online}
+        onFetchMetricsHistory={onFetchWorkerMetricsHistory}
+        refreshRevision={refreshRevision}
+      />
 
       <div className="fleet-lower grid gap-5">
         <section className="fleet-executions" aria-label="Active executions">

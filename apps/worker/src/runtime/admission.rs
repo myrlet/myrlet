@@ -73,59 +73,32 @@ impl RuntimeCore {
             events_path,
         } = launch;
         let entry = self.registry.entry(&task_id);
-        let (hub_url, hub_ca_file) = {
-            let state = self.state();
-            (state.config.hub.clone(), state.config.hub_ca_file.clone())
-        };
-        // Persist the claimed definition so a restart recovery and the execution-local CLI
-        // can read the immutable completion policy without the Hub. This never changes the
-        // definition; a failure is logged and leaves the claim and its execution untouched.
-        let recorded_task = task.clone();
-        if let Err(error) =
-            blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
-                record.task_definition = Some(recorded_task.clone())
-            })
-            .await
-        {
-            tracing::warn!(task = %task_id, %error, "claimed definition was not saved locally");
-        }
         let request = SubmitRequest {
             task_id: task_id.clone(),
             task,
             task_dir,
-            executor_kind: kind,
-            startup_prompt: String::new(),
-            hub_url: Some(hub_url),
-            hub_ca_file,
+            // Compose the one byte-stable bootstrap exactly once, so every Harness receives
+            // the same minimal prompt with this Task's registered ID.
+            startup_prompt: build_startup_prompt(&task_id),
+            hub_url: Some(self.config.hub.clone()),
+            hub_ca_file: self.config.hub_ca_file.clone(),
         };
-        // Compose the one byte-stable bootstrap exactly once, so every Harness receives the
-        // same minimal prompt with this Task's registered ID.
-        let startup_prompt = build_startup_prompt(&request);
-        let request = SubmitRequest {
-            startup_prompt,
-            ..request
-        };
-        let started_at_ms = crate::now_ms();
-        if let Err(error) = blocking::update_record(Arc::clone(&self.store), task_id.clone(), {
-            move |record| record.started_at_ms = Some(started_at_ms)
-        })
-        .await
-        {
-            tracing::warn!(task = %task_id, %error, "observed start time was not saved");
-        }
-        if let Some(harness) = HarnessKind::for_kind(kind) {
-            entry.seed_activity(ActivityTracker::new(
-                ActivityTailer::new(harness, ActivityCheckpoint::fresh()),
-                events_path,
-            ));
-        }
-        entry.set_started_at(started_at_ms);
         match adapter.submit(request, self.on_exit.clone()).await {
             Ok(execution_ref) => {
+                let started_at_ms = crate::now_ms();
+                if let Some(harness) = HarnessKind::for_kind(kind) {
+                    entry.seed_activity(ActivityTracker::new(
+                        ActivityTailer::new(harness, ActivityCheckpoint::fresh()),
+                        events_path,
+                    ));
+                }
                 if let Err(error) = blocking::update_record(
                     Arc::clone(&self.store),
                     task_id.clone(),
-                    move |record| record.execution_ref = Some(execution_ref),
+                    move |record| {
+                        record.execution_ref = Some(execution_ref);
+                        record.started_at_ms = Some(started_at_ms);
+                    },
                 )
                 .await
                 {

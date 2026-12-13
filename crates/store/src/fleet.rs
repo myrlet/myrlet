@@ -5,7 +5,7 @@ use rusqlite::{params, Connection};
 use protocol::{sha256_hex, HubEventEnvelope, WorkerApprovalStatus, WorkerCredentials, WorkerId};
 
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::workers::{
     load_worker, random_hex, CREDENTIAL_BYTES, EVENT_WORKER_APPROVED, EVENT_WORKER_REVOKED,
     EVENT_WORKER_ROTATED,
@@ -33,12 +33,11 @@ pub fn rotate_worker_credential(
             worker_id.as_str()
         ],
     )?;
-    let event = insert_event(
-        &tx,
+    let event = invalidation(
         EVENT_WORKER_ROTATED,
-        &serde_json::json!({ "workerId": worker_id.as_str() }),
+        serde_json::json!({ "workerId": worker_id.as_str() }),
         now_ms,
-    )?;
+    );
     tx.commit()?;
     Ok((
         WorkerCredentials {
@@ -63,12 +62,11 @@ pub fn revoke_worker(
     if changed == 0 {
         return Err(StoreError::NotFound);
     }
-    let event = insert_event(
-        &tx,
+    let event = invalidation(
         EVENT_WORKER_REVOKED,
-        &serde_json::json!({ "workerId": worker_id.as_str() }),
+        serde_json::json!({ "workerId": worker_id.as_str() }),
         now_ms,
-    )?;
+    );
     tx.commit()?;
     Ok(event)
 }
@@ -90,16 +88,15 @@ pub fn approve_worker(
         "UPDATE workers SET approval = 'approved' WHERE worker_id = ?1",
         params![worker_id.as_str()],
     )?;
-    let event = insert_event(
-        &tx,
+    let event = invalidation(
         EVENT_WORKER_APPROVED,
-        &serde_json::json!({
+        serde_json::json!({
             "workerId": worker_id.as_str(),
             "approval": "approved",
             "changed": worker.approval != WorkerApprovalStatus::Approved,
         }),
         now_ms,
-    )?;
+    );
     tx.commit()?;
     Ok(event)
 }

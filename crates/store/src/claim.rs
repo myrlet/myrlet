@@ -13,7 +13,7 @@ use protocol::{
 
 use crate::context::{load_claimed_context, resolve_context_snapshot};
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::task_row::load_task;
 use crate::tasks::{are_dependencies_satisfied, EVENT_TASK_DISPATCHED};
 use crate::workers::load_worker;
@@ -69,24 +69,37 @@ pub fn claim_task(
     if let Some(claimed_worker_id) = &row.claimed_worker_id {
         // A lost claim acknowledgement is recovered by replaying the same claim: the
         // owning Worker gets its committed Task and byte-identical context back.
-        let replay = row.status == TaskStatus::Dispatched
+        let replay = row.status == Some(TaskStatus::Dispatched)
             && claimed_worker_id == worker_id
             && row.slot_id.as_ref() == Some(&request.slot_id);
         if replay {
-            let task = crate::tasks::build_record(&tx, &row)?;
+            let task = row.claim_definition(&tx)?;
+            let executor_kind = row
+                .executor_kind
+                .ok_or_else(|| StoreError::corrupt("claim without executor"))?;
             let context = load_claimed_context(&tx, &request.task_id)?;
-            return Ok((ClaimTaskResponse { task, context }, None));
+            return Ok((
+                ClaimTaskResponse {
+                    task_id: row.id,
+                    slot_id: request.slot_id.clone(),
+                    executor_kind,
+                    task,
+                    context,
+                },
+                None,
+            ));
         }
         return Err(StoreError::AlreadyClaimed);
     }
     if !worker.may_claim() {
         return Err(StoreError::InvalidTransition);
     }
-    if row.status != TaskStatus::Queued || !are_dependencies_satisfied(&tx, &request.task_id)? {
+    if row.status != Some(TaskStatus::Queued) || !are_dependencies_satisfied(&tx, &request.task_id)?
+    {
         return Err(StoreError::InvalidTransition);
     }
     let inventory = worker.inventory()?.ok_or(StoreError::InvalidTransition)?;
-    let definition = row.definition()?;
+    let definition = row.claim_definition(&tx)?;
     let executor_kind = resolve_executor_kind(request, &definition, &inventory)
         .ok_or(StoreError::InvalidTransition)?;
     // Slot range, capability fit, and Executor kind are conflicts with the Task's current
@@ -117,10 +130,9 @@ pub fn claim_task(
     )?;
     // A replayed claim recomputes this same context from the committed rows, so it
     // never depends on when the snapshot was first taken.
-    let event = insert_event(
-        &tx,
+    let event = invalidation(
         EVENT_TASK_DISPATCHED,
-        &serde_json::json!({
+        serde_json::json!({
             "taskId": request.task_id.as_str(),
             "workerId": worker_id.as_str(),
             "slotId": request.slot_id.as_str(),
@@ -128,8 +140,17 @@ pub fn claim_task(
             "status": TaskStatus::Dispatched.as_str(),
         }),
         now_ms,
-    )?;
-    let task = crate::tasks::build_record(&tx, &load_task(&tx, &request.task_id)?)?;
+    );
+    let task = definition;
     tx.commit()?;
-    Ok((ClaimTaskResponse { task, context }, Some(event)))
+    Ok((
+        ClaimTaskResponse {
+            task_id: row.id,
+            slot_id: request.slot_id.clone(),
+            executor_kind,
+            task,
+            context,
+        },
+        Some(event),
+    ))
 }

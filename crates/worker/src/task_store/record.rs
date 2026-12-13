@@ -141,10 +141,7 @@ pub struct PendingLink {
 /// One locally retained Task: durable correlation, pending report intent, and the last
 /// content hashes and Activity offset reconciled with the Hub.
 ///
-/// The Worker is the Task's single Progress, Result, and Activity writer, so the record
-/// keeps only "what the Hub last confirmed", never a revision or a history. Archive upload
-/// progress is not persisted: the Hub owns the acknowledged compressed prefix, and the
-/// Worker just remembers whether the Hub confirmed the archive.
+/// An archive attempt always transfers the whole object. Only confirmation is durable.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LocalTaskRecord {

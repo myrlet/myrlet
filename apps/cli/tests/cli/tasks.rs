@@ -194,7 +194,7 @@ async fn submit_show_and_update() {
     )
     .await;
     let update = hub.all().pop().unwrap();
-    assert_eq!(update.method, "POST");
+    assert_eq!(update.method, "PATCH");
     assert_eq!(update.path, "/v1/tasks/R1DX502S605EFK24");
     assert_eq!(update.body["dependencies"], json!(["VDEF9MW1430B91M0"]));
 
@@ -275,7 +275,7 @@ async fn undecodable_successful_submit_reports_the_exact_idempotency_key() {
 }
 
 #[tokio::test]
-async fn cancel_finish_and_take_write_without_a_version_fetch() {
+async fn cancel_and_take_write_without_a_version_fetch() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     let _ = ok(
@@ -295,17 +295,6 @@ async fn cancel_finish_and_take_write_without_a_version_fetch() {
         "a generated key is sent"
     );
 
-    let _ = ok(
-        &["finish", "R1DX502S605EFK24", "--idempotency-key", "f1"],
-        &url,
-    )
-    .await;
-    let requests = hub.all();
-    assert_eq!(requests.len(), 2);
-    assert_eq!(requests[1].path, "/v1/tasks/R1DX502S605EFK24/finish");
-    assert_eq!(requests[1].body, json!({}));
-    assert_eq!(requests[1].key.as_deref(), Some("f1"));
-
     let (human, _) = ok(
         &["take", "R1DX502S605EFK24", "--idempotency-key", "t1"],
         &url,
@@ -313,10 +302,10 @@ async fn cancel_finish_and_take_write_without_a_version_fetch() {
     .await;
     assert!(human.contains("Owner: 0000000000000000"), "{human}");
     let requests = hub.all();
-    assert_eq!(requests.len(), 3);
-    assert_eq!(requests[2].method, "POST");
-    assert_eq!(requests[2].path, "/v1/tasks/R1DX502S605EFK24/owner");
-    assert_eq!(requests[2].key.as_deref(), Some("t1"));
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].method, "POST");
+    assert_eq!(requests[1].path, "/v1/tasks/R1DX502S605EFK24/owner");
+    assert_eq!(requests[1].key.as_deref(), Some("t1"));
 }
 
 #[tokio::test]

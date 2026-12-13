@@ -62,23 +62,7 @@ impl Termination {
 
 /// Start each child in a fresh process group without changing the operator's umask.
 pub fn configure_process_group(command: &mut Command) {
-    // SAFETY: `pre_exec` runs this closure in the forked child between `fork` and
-    // `exec`. The closure only calls the async-signal-safe `setpgid` syscall,
-    // allocates nothing, and touches no shared state, so it cannot deadlock or
-    // corrupt the child.
-    unsafe {
-        command.pre_exec(isolate_child);
-    }
-}
-
-/// `setpgid(0, 0)` in the forked child: lead a new process group.
-#[cfg(unix)]
-fn isolate_child() -> std::io::Result<()> {
-    // SAFETY: `setpgid` takes two integers and has no memory-safety preconditions.
-    if unsafe { libc::setpgid(0, 0) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
+    command.process_group(0);
 }
 
 /// Terminate one execution's process group and report exactly what was observed.

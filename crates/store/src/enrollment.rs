@@ -10,7 +10,7 @@ use protocol::{
 };
 
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::settings::load_settings;
 use crate::workers::{
     approval_str, parse_permission_tier, random_hex, CREDENTIAL_BYTES, DEFAULT_TTL_SECS,
@@ -195,15 +195,14 @@ pub fn redeem_pairing_code(
         "UPDATE enrollment_codes SET consumed_at_ms = ?1 WHERE code_sha256 = ?2",
         params![now_ms, matched_hash],
     )?;
-    let event = insert_event(
-        &tx,
+    let event = invalidation(
         EVENT_WORKER_PAIRED,
-        &serde_json::json!({
+        serde_json::json!({
             "workerId": worker_id.as_str(),
             "approval": approval_str(approval),
         }),
         now_ms,
-    )?;
+    );
     tx.commit()?;
     Ok((
         WorkerCredentials {

@@ -3,24 +3,17 @@
 use crate::common::{self, *};
 
 #[tokio::test]
-async fn event_stream_backfills_and_streams_live() {
+async fn stream_only_invalidates_live_writes_and_snapshot_recovers_prior_state() {
     let hub = start().await;
-    let definition = json!({ "title": "t", "prompt": "p" }).to_string();
-    let created = hub
-        .post_admin("/v1/tasks", Some("sse-1"), Some(&definition))
-        .await;
-    assert_eq!(created.0, 201, "{}", created.1);
-
-    let mut stream = common::open_events(&hub, ADMIN, None).await;
-    let backfilled = stream.next(Duration::from_secs(5)).await.unwrap();
-    let backfilled = backfilled.expect("a backfilled frame");
-    assert_eq!(backfilled["kind"], "task.created");
-
-    let live = hub.post_admin("/v1/tasks", Some("sse-2"), Some(&definition));
-    assert_eq!(live.await.0, 201);
-    let live = stream.next(Duration::from_secs(5)).await.unwrap();
-    let live = live.expect("a live frame");
-    assert!(live["seq"].as_u64().unwrap() > backfilled["seq"].as_u64().unwrap());
+    let prior = publish_task(&hub, "before-subscribe").await;
+    let mut stream = open_events(&hub, ADMIN).await;
+    let snapshot = hub.get_admin("/v1/snapshot").await.1;
+    assert!(snapshot.get("eventCursor").is_none());
+    assert_eq!(snapshot["tasks"][0]["id"], prior);
+    let live = publish_task(&hub, "after-subscribe").await;
+    let first = stream.next(DELIVERY_BOUND).await.unwrap().unwrap();
+    assert_eq!(first["payload"]["taskId"], live);
+    assert!(first.get("seq").is_none());
 }
 
 #[tokio::test]
@@ -75,8 +68,7 @@ async fn an_owner_opened_after_an_earlier_demotion_runs_until_it_is_demoted() {
 
     // Re-promoted, it opens a stream that the next demotion still ends.
     hub.set_tier(&worker_id, "owner").await;
-    let cursor = hub.store().latest_seq().await.unwrap();
-    let mut stream = open_events(&hub, &credential, Some(cursor)).await;
+    let mut stream = open_events(&hub, &credential).await;
     hub.set_tier(&worker_id, "worker").await;
     let marker = publish_task(&hub, "after-second-demotion").await;
     assert_revoked_before(&mut stream, &marker).await;
@@ -85,7 +77,7 @@ async fn an_owner_opened_after_an_earlier_demotion_runs_until_it_is_demoted() {
 #[tokio::test]
 async fn an_admin_stream_keeps_receiving_events() {
     let hub = start().await;
-    let mut stream = open_events(&hub, common::ADMIN, None).await;
+    let mut stream = open_events(&hub, common::ADMIN).await;
 
     for key in ["admin-1", "admin-2"] {
         let task_id = publish_task(&hub, key).await;
@@ -99,8 +91,7 @@ async fn another_workers_owner_stream_is_unaffected() {
     // A separate Worker that will be demoted, so neither Owner's own identity changes.
     let (demoted, demoted_credential) = hub.pair().await;
     hub.set_tier(&demoted, "owner").await;
-    let cursor = hub.store().latest_seq().await.unwrap();
-    let mut demoted_stream = open_events(&hub, &demoted_credential, Some(cursor)).await;
+    let mut demoted_stream = open_events(&hub, &demoted_credential).await;
     let (_owner, _owner_credential, mut owner_stream) = owner_stream(&hub).await;
 
     // Demote the third Worker; the independent owner's stream must keep delivering.
@@ -268,13 +259,10 @@ async fn publish_task(hub: &common::Hub, key: &str) -> String {
 
 /// An owner-tier Worker with a live global stream proven by one delivered event.
 ///
-/// The stream resumes at the newest committed event so a later authorization change cannot
-/// make it replay history; only events created after this point can be guarded.
 async fn owner_stream(hub: &common::Hub) -> (String, String, SseStream) {
     let (worker_id, credential) = hub.pair().await;
     hub.set_tier(&worker_id, "owner").await;
-    let cursor = hub.store().latest_seq().await.unwrap();
-    let mut stream = open_events(hub, &credential, Some(cursor)).await;
+    let mut stream = open_events(hub, &credential).await;
     let task_id = publish_task(hub, "stream-open").await;
     wait_for_task(&mut stream, &task_id, DELIVERY_BOUND).await;
     (worker_id, credential, stream)
@@ -310,27 +298,6 @@ async fn write_chunk(socket: &mut tokio::net::TcpStream, body: &[u8]) {
 }
 
 #[tokio::test]
-async fn a_row_committed_during_partial_replay_reaches_a_live_stream() {
-    let hub = start().await;
-    // A batch already waiting to be replayed.
-    for index in 0..5 {
-        publish_task(&hub, &format!("seed-{index}")).await;
-    }
-    let cursor = 0;
-    let mut stream = open_events(&hub, common::ADMIN, Some(cursor)).await;
-    // Read one backfilled frame, leaving the batch partially delivered.
-    let first = stream.next(Duration::from_secs(5)).await;
-    assert!(
-        matches!(first, Ok(Some(_))),
-        "the first backfill frame: {first:?}"
-    );
-
-    // Commit a new row; the stream must deliver it from its next wakeup, not stall.
-    let late = publish_task(&hub, "late").await;
-    wait_for_task(&mut stream, &late, DELIVERY_BOUND).await;
-}
-
-#[tokio::test]
 async fn an_unaffected_stream_keeps_receiving_while_another_is_revoked() {
     let hub = start().await;
     let (revoked_id, revoked_token) = {
@@ -342,7 +309,7 @@ async fn an_unaffected_stream_keeps_receiving_while_another_is_revoked() {
         hub.store()
             .run_local_admin(
                 protocol::LocalAdminCommand::DeviceRequestApprove { request_id },
-                hub::state::now_ms(),
+                protocol::now_ms(),
             )
             .await
             .unwrap();
@@ -361,9 +328,8 @@ async fn an_unaffected_stream_keeps_receiving_while_another_is_revoked() {
             body["credential"].as_str().unwrap().to_string(),
         )
     };
-    let cursor = hub.store().latest_seq().await.unwrap();
-    let mut revoked_stream = open_events(&hub, &revoked_token, Some(cursor)).await;
-    let mut other_stream = open_events(&hub, common::ADMIN, Some(cursor)).await;
+    let mut revoked_stream = open_events(&hub, &revoked_token).await;
+    let mut other_stream = open_events(&hub, common::ADMIN).await;
 
     let revoked = hub
         .delete_admin(&format!("/v1/admin/credentials/{revoked_id}"))

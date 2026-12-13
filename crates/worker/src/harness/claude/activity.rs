@@ -2,8 +2,7 @@
 //!
 //! `system/init` supplies the session and model once per turn; the first one opens the session.
 //! Assistant text, thinking and tool-use blocks each seed their own item. `tool_use`,
-//! `tool_result` and `tool_progress` pair by tool ID. Native `Bash`, `Read` and file edits select
-//! their specialized kinds. Background task starts and completions pair by task ID, and
+//! `tool_result` and `tool_progress` pair by tool ID. Tool names are native. Background task starts and completions pair by task ID, and
 //! `system/code_change_published` is a standalone notification. Each `result` closes one turn
 //! (so a multi-turn process has several), contributes the turn's Summary, and adds that turn's
 //! usage to the Task total. An error `result` emits an error instead of a Summary.
@@ -53,31 +52,9 @@ const IGNORED_SYSTEM: &[&str] = &[
 /// bounded; the exact stdout remains in the raw archive.
 const THINKING_TEXT_LIMIT: usize = 64 * 1024;
 
-/// One started tool, retained so a completion or progress heartbeat renders the same kind.
-enum PendingTool {
-    Command {
-        command: String,
-    },
-    FileRead {
-        path: Option<String>,
-        start_line: Option<u64>,
-        line_limit: Option<u64>,
-    },
-    FileChange {
-        path: String,
-        action: p::FileAction,
-        edits: Vec<(String, String)>,
-        content: Option<String>,
-    },
-    Generic {
-        name: String,
-        input: Option<Value>,
-    },
-}
-
 #[derive(Default)]
 pub struct ClaudeParser {
-    tools: Pending<PendingTool>,
+    tools: Pending<p::ToolCallData>,
     unknown: HashMap<String, u64>,
     /// Replayed user inputs seen: the first is the echoed startup prompt, which is excluded.
     replayed_user_messages: u64,
@@ -314,9 +291,12 @@ impl ClaudeParser {
                     else {
                         continue;
                     };
-                    if let Some(event) = self.start_tool(id, name, block.get("input"), parent) {
-                        out.push(Projected::Item(event));
-                    }
+                    out.push(Projected::Item(self.start_tool(
+                        id,
+                        name,
+                        block.get("input"),
+                        parent,
+                    )));
                 }
                 other => {
                     self.unknown_event("assistant", Some(other), parent, out);
@@ -456,10 +436,8 @@ impl ClaudeParser {
         let key = format!("unknown:{scope}:{source_type}:{}", subtype.unwrap_or("-"));
         let count = self.unknown.entry(key.clone()).or_insert(0);
         *count += 1;
-        let mut event = ActivityEvent::new(
-            p::ActivityKind::Unknown,
-            p::ActivityData::Unknown(p::UnknownData { count: *count }),
-        );
+        let mut event =
+            ActivityEvent::new(p::ActivityData::Unknown(p::UnknownData { count: *count }));
         event.key = Some(key);
         event.source_type = Some(source_type.to_owned());
         event.source_subtype = subtype.map(str::to_owned);
