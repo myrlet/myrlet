@@ -136,7 +136,7 @@ export function TaskContext({
       <Relations
         task={task}
         tree={hub.selectedTree}
-        snapshotTasks={hub.tasks}
+        snapshotTasks={hub.selectedTree?.childSummaries ? [...hub.tasks, ...hub.selectedTree.childSummaries] : hub.tasks}
         snapshotTruncated={hub.snapshot?.tasksTruncated}
         onSelectTask={onSelect}
       />

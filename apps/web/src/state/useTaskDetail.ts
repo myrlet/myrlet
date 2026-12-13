@@ -3,8 +3,8 @@
  *
  * There is one canonical read path: the authoritative Task record
  * (`GET /v1/tasks/{id}`) and then its root's bounded descendants
- * (`descendants`, depth 5, limit 200), so the Context Mini-Tree always contains
- * the parent, siblings, the Task, and its children in one read.
+ * (`descendants`, depth 5, limit 200). A truncated walk is supplemented
+ * with direct child summaries, without fetching each detail individually.
  *
  * Every read carries the selection token and the session client it ran on, so a
  * response for an abandoned selection or a replaced Hub session can never
@@ -18,7 +18,7 @@ import type { RefObject } from "react";
 
 import { HubApiError, isAbortError } from "../api/http";
 import type { HubClient } from "../api/client";
-import type { TaskRecord, TaskTreeResponse } from "../api/types";
+import type { SnapshotTaskSummary, TaskRecord, TaskTreeResponse } from "../api/types";
 
 interface UseTaskDetailOptions {
   /** The current session client; `null` while no Hub session exists. */
@@ -33,7 +33,9 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
   const { clientRef, hubConnected = true, onAuthFailure } = options;
 
   const [selectedTask, setSelectedTask] = useState<TaskRecord | null>(null);
-  const [selectedTree, setSelectedTree] = useState<TaskTreeResponse | null>(null);
+  const [selectedTree, setSelectedTree] = useState<
+    (TaskTreeResponse & { childSummaries?: SnapshotTaskSummary[] }) | null
+  >(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
 
@@ -160,7 +162,15 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
           return;
         }
         committedSeqRef.current = readSeq;
-        setSelectedTree(tree);
+        if (tree.truncated) {
+          // Preserve the tree's truncation notice. A direct child page can fill
+          // the visible relations even if the root walk stopped before this branch.
+          const children = await client.readTaskSummaries(task.id, controller.signal);
+          if (!canCommit()) return;
+          setSelectedTree({ ...tree, childSummaries: children.tasks });
+        } else {
+          setSelectedTree(tree);
+        }
         treeLoadedForRef.current = taskId;
         setDetailError(null);
       } catch (loadError) {

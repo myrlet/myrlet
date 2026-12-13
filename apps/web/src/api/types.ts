@@ -405,6 +405,14 @@ export interface SnapshotTaskSummary {
   subtree: SubtreeCounts;
 }
 
+/** GET /v1/tasks uses an opaque keyset cursor. A byte-limited page can be short. */
+export interface TaskListResponse {
+  tasks: SnapshotTaskSummary[];
+  totalTasks: number;
+  truncated: boolean;
+  nextCursor: string | null;
+}
+
 /** Direction of a bounded Task tree read. */
 export type TaskTreeDirection = "ancestors" | "descendants";
 

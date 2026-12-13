@@ -24,6 +24,7 @@ import type {
   SecurityTrustSettings,
   SpaceListResponse,
   TaskActivityResponse,
+  TaskListResponse,
   TaskReadResponse,
   TaskTreeDirection,
   TaskTreeResponse,
@@ -74,7 +75,31 @@ export class HubClient {
 
   /** Primary read view: workers and bounded Task summaries. */
   async getSnapshot(signal?: AbortSignal): Promise<GlobalSnapshot> {
-    return this.request<GlobalSnapshot>("GET", "/v1/snapshot", { signal });
+    const snapshot = await this.request<GlobalSnapshot>("GET", "/v1/snapshot", { signal });
+    if (!snapshot.tasksTruncated) return snapshot;
+    // A Snapshot carries no list cursor. Start at the head of the list and replace
+    // its entire Task slice, retaining the fleet from the same refresh.
+    const page = await this.readTaskSummaries(undefined, signal);
+    return { ...snapshot, tasks: page.tasks, tasksTruncated: page.truncated, totalTasks: page.totalTasks };
+  }
+
+  /** Keep the workspace within one list limit and a selected branch within one tree
+   * limit. Follow the Hub cursor even when the byte budget stops a page early. */
+  async readTaskSummaries(parentTaskId?: string, signal?: AbortSignal): Promise<TaskListResponse> {
+    const limit = parentTaskId === undefined ? 2000 : 500;
+    const tasks: TaskListResponse["tasks"] = [];
+    let cursor: string | null = null;
+    while (true) {
+      const page: TaskListResponse = await this.request("GET", "/v1/tasks", {
+        query: { parentTaskId, cursor, limit: limit - tasks.length }, signal,
+      });
+      tasks.push(...page.tasks);
+      if (!page.truncated || tasks.length >= limit) return { ...page, tasks };
+      if (!page.nextCursor || page.nextCursor === cursor || page.tasks.length === 0) {
+        throw new HubApiError(0, "InvalidResponse", "The Task list did not advance.");
+      }
+      cursor = page.nextCursor;
+    }
   }
 
   /** Authoritative Task record, its claim, latest Progress, and run record. */

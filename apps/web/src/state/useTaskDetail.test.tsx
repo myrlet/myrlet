@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HubClient } from "../api/client";
 import { HubApiError } from "../api/http";
 import type { TaskReadResponse, TaskRecord, TaskTreeResponse } from "../api/types";
-import { makeTaskRecord } from "../test/fixtures";
+import { makeTaskRecord, makeSnapshot } from "../test/fixtures";
 import { useTaskDetail } from "./useTaskDetail";
 
 afterEach(cleanup);
@@ -101,6 +101,21 @@ describe("useTaskDetail background refresh ordering", () => {
 });
 
 describe("useTaskDetail read path", () => {
+  it("supplements a clipped root walk with the selected branch's direct children", async () => {
+    const selected = makeTaskRecord("branch", { rootTaskId: "root" });
+    const child = makeSnapshot("late", { parentTaskId: "branch" });
+    const readTaskSummaries = vi.fn().mockResolvedValue({ tasks: [child], truncated: false });
+    const client = {
+      getTask: vi.fn(async () => readOf(selected)),
+      getTaskTree: vi.fn(async () => ({ ...treeOf(selected), tasks: [], truncated: true })),
+      readTaskSummaries,
+    } as unknown as HubClient;
+    const { result } = renderHook(() => useTaskDetail({ clientRef: { current: client }, onAuthFailure: vi.fn() }));
+    await act(async () => result.current.selectTask("branch"));
+    expect(readTaskSummaries).toHaveBeenCalledWith("branch", expect.any(AbortSignal));
+    expect(result.current.selectedTree).toMatchObject({ truncated: true, childSummaries: [child] });
+  });
+
   it("reads the selected task and then its root tree at depth 5 with a 200-task limit", async () => {
     const child = makeTaskRecord("child", {
       rootTaskId: "root",
