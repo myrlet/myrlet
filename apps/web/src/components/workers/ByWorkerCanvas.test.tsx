@@ -105,7 +105,7 @@ describe("ByWorkerCanvas", () => {
     expect(onSelectTask).toHaveBeenCalledWith("t_disp", ["t_held", "t_queue", "t_disp"]);
 
     fireEvent.click(screen.getByRole("button", { name: /Inspect Worker mac-studio/i }));
-    expect(useWorkspaceStore.getState()).toMatchObject({ selectedWorkerId: "w_mac", workersWorkbenchOpen: true });
+    expect(useWorkspaceStore.getState().surface).toEqual({ kind: "workers", workerId: "w_mac" });
   });
 
   it("keeps an empty staging column and states zero running as one quiet line", () => {

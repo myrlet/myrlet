@@ -1,5 +1,5 @@
 /**
- * Task JSON body: the authoritative Task record as a collapsible,
+ * JSON viewer: a supplied record as a collapsible,
  * syntax-highlighted tree, with per-branch folding and the copy action.
  *
  * Every row states a fact from the record; collapsing only hides a subtree, it
@@ -10,7 +10,7 @@
 import { useMemo, useState } from "react";
 import { ChevronRight, Copy } from "lucide-react";
 
-import { toggleIn } from "../../model/taskFilters";
+import { toggleIn } from "../toggleIn";
 import type { JsonToken } from "./jsonTokens";
 import { tokenizeJson } from "./jsonTokens";
 
@@ -194,12 +194,12 @@ function JsonRow({ node, folded, onToggle }: JsonRowProps) {
 }
 
 export interface JsonViewerProps {
-  readonly label?: string;
+  readonly label: string;
   readonly value: unknown;
   readonly onCopyText: (label: string, text: string) => void;
 }
 
-export function JsonViewer({ value, onCopyText, label = "Task JSON" }: JsonViewerProps) {
+export function JsonViewer({ value, onCopyText, label }: JsonViewerProps) {
   const root = useMemo(() => buildNode(null, value, 0, "root"), [value]);
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
 

@@ -18,18 +18,17 @@ import {
   EMPTY_STATUSES,
   filterTasks,
   isTaskArchived,
-  nextSort,
   toggleStatus,
   type TaskFilterSelection,
   type TaskPerspective,
   type TaskSort,
-  type TaskSortKey,
 } from "../model/taskFilters";
+
+const LIST_SORT: TaskSort = { key: "status", direction: "asc" };
 
 export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
   const [perspective, setPerspectiveState] = useState<TaskPerspective>("all");
   const [statuses, setStatusesState] = useState<ReadonlySet<TaskStatus>>(EMPTY_STATUSES);
-  const [sort, setSort] = useState<TaskSort>({ key: "status", direction: "asc" });
 
   const selection = useMemo<TaskFilterSelection>(
     () => ({ perspective, statuses }),
@@ -78,20 +77,14 @@ export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
     [tasks],
   );
 
-  const sortByColumn = useCallback((key: TaskSortKey) => {
-    setSort((current) => nextSort(current, key));
-  }, []);
-
   return {
     perspective,
     setPerspective,
     statuses,
-    setStatuses: setStatusesState,
     toggleStatus: toggle,
     clearStatuses,
     archivedCount,
-    sort,
-    sortByColumn,
+    sort: LIST_SORT,
     selection,
     visibleTasks,
     perspectiveTasks,

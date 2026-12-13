@@ -16,8 +16,8 @@ import { taskCardAriaParts } from "../TaskCard";
 import {
   buildTaskRelationIndex,
   relatedTaskIds,
-  selectTaskPresentation,
-} from "../../model/taskPresentation";
+} from "../../model/taskRelations";
+import { selectTaskPresentation } from "../../model/taskPresentation";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { TaskStatusBadge } from "../StatusBadge";
 
@@ -56,6 +56,7 @@ function CompactRow({
 
   return (
     <li
+      ref={task.claimedWorkerId ? undefined : context.observeCard}
       className="atlas-compact-row"
       data-task-id={task.id}
       data-status={task.status}

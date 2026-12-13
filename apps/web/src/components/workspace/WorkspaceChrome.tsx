@@ -99,15 +99,15 @@ export function WorkspaceChrome({
   spacesError,
   onSelectProjection,
 }: WorkspaceChromeProps) {
-  const mode = useWorkspaceStore((s) => s.mode);
-  const onSelectMode = useWorkspaceStore((s) => s.setMode);
+  const listOpen = useWorkspaceStore((s) => s.surface?.kind === "list");
+  const closeSurface = useWorkspaceStore((s) => s.closeSurface);
   const projection = useWorkspaceStore((s) => s.layoutMode);
-  const promptsOpen = useWorkspaceStore((s) => s.promptsOpen);
-  const setOverlay = useWorkspaceStore((s) => s.setOverlay);
+  const promptsOpen = useWorkspaceStore((s) => s.surface?.kind === "prompts");
+  const openOverlay = useWorkspaceStore((s) => s.openOverlay);
   const isolated = useWorkspaceStore((s) => s.isolated);
   const openWorkers = useWorkspaceStore((s) => s.openWorkersWorkbench);
   const onToggleWorkers = () => openWorkers();
-  const onTogglePrompts = () => setOverlay("promptsOpen", !promptsOpen);
+  const onTogglePrompts = () => promptsOpen ? closeSurface() : openOverlay("prompts");
   const workerSlotsActive = projection === "workers";
   const online = workers.filter(isWorkerOnline);
   const onlineWorkerCount = online.length;
@@ -287,10 +287,10 @@ export function WorkspaceChrome({
               type="button"
               className="mode-switch-btn mode-switch-list"
               aria-label="List"
-              data-active={mode === "list"}
-              aria-pressed={mode === "list"}
-              title={mode === "list" ? "Hide Task list panel (⌘K)" : "Show Task list panel (⌘K)"}
-              onClick={() => onSelectMode(mode === "list" ? "board" : "list")}
+              data-active={listOpen}
+              aria-pressed={listOpen}
+              title={listOpen ? "Hide Task list panel (⌘K)" : "Show Task list panel (⌘K)"}
+              onClick={() => listOpen ? closeSurface() : openOverlay("list")}
             >
               <ListTree size={14} strokeWidth={1.9} aria-hidden="true" />
               <span>List</span>
@@ -303,10 +303,10 @@ export function WorkspaceChrome({
             onChangeTheme={onChangeTheme}
             onDisconnect={onDisconnect}
             disconnectPending={disconnectPending}
-            onOpenShortcuts={() => setOverlay("shortcutsOpen", true)}
+            onOpenShortcuts={() => openOverlay("shortcuts")}
             onOpenWorkers={onToggleWorkers}
-            onOpenCapabilities={() => setOverlay("capabilitiesOpen", true)}
-            onOpenAdminAccess={() => setOverlay("adminAccessOpen", true)}
+            onOpenCapabilities={() => openOverlay("capabilities")}
+            onOpenAdminAccess={() => openOverlay("adminAccess")}
             settings={settings}
             settingsBusy={settingsBusy}
             settingsError={settingsError}

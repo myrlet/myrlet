@@ -24,11 +24,11 @@ import { isAbortError } from "../api/http";
 import type { ActivityItem } from "../api/types";
 import {
   PAGE_SIZE,
-  activityCache,
   cacheActivity,
   mergeItems,
   readLoadedRange,
 } from "./activityRange";
+import { useActivityRanges } from "./ActivityUiCacheContext";
 import type { LoadedActivity } from "./activityRange";
 
 export interface TaskActivityState {
@@ -74,6 +74,7 @@ export function useTaskActivity({
   taskId,
   clientRef,
 }: UseTaskActivityOptions): TaskActivityState {
+  const ranges = useActivityRanges();
   const [loaded, setLoaded] = useState<LoadedActivity | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -105,20 +106,18 @@ export function useTaskActivity({
 
   const commit = useCallback((next: LoadedActivity | null) => {
     loadedRef.current = next;
-    if (next !== null) {
-      cacheActivity(next);
-    }
+    if (next !== null && ranges) cacheActivity(ranges, next);
     setLoaded(next);
-  }, []);
+  }, [ranges]);
 
   /** A cached range, but only when the live session client produced it. */
   const cachedFor = useCallback(
     (id: string | null): LoadedActivity | null => {
       if (id === null) return null;
-      const entry = activityCache.get(id) ?? null;
+      const entry = ranges?.get(id) ?? null;
       return entry !== null && entry.client === clientRef.current ? entry : null;
     },
-    [clientRef],
+    [clientRef, ranges],
   );
 
   const load = useCallback(

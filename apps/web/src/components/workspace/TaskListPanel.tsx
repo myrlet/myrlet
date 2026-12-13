@@ -249,6 +249,7 @@ export function TaskListPanel({
                   )}
                   <li role="none">
                     <div
+                      ref={row.task.claimedWorkerId || isArchived ? undefined : facts.observeCard}
                       id={`${treeId}-row-${row.id}`}
                       role="treeitem"
                       aria-selected={selected}

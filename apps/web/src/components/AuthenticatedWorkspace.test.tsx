@@ -70,7 +70,6 @@ function Harness({
     tasks,
     workers: [WORKER] as readonly WorkerRecord[],
     spaces: [{ id: "general", name: "General", createdAtMs: 1, updatedAtMs: 1 }],
-    selectedTaskId,
     selectedTask: selectedTaskId ? makeTaskRecord(selectedTaskId, {
       status: tasks.find(t => t.id === selectedTaskId)?.status,
       archivedAtMs: tasks.find(t => t.id === selectedTaskId)?.archivedAtMs,

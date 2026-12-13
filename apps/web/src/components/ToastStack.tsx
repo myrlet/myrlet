@@ -5,12 +5,7 @@
  * workspace just did and lets the operator dismiss it early.
  */
 
-export interface ToastItem {
-  readonly id: string;
-  readonly message: string;
-  readonly tone?: "neutral" | "error";
-  readonly leaving?: boolean;
-}
+import type { ToastItem } from "../state/useToasts";
 
 export interface ToastStackProps {
   readonly toasts: readonly ToastItem[];

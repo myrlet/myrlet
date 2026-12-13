@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TaskRecord } from "../api/types";
 import type { WorkspaceHub } from "../state/workspaceHub";
+import { useWorkspaceStore } from "../state/useWorkspaceStore";
 import { useWorkspaceNavigation } from "../state/useWorkspaceNavigation";
 import { makeDeliverable, makeSnapshot, makeTaskRecord, makeWorker } from "../test/fixtures";
 import { TaskWorkbench } from "./TaskWorkbench";
@@ -12,10 +13,9 @@ const copy = vi.fn();
 const inspect = vi.fn();
 function Harness({ tasks }: { tasks: TaskRecord[] }) {
   const [id, setId] = useState<string | null>(null);
-  const nav = useWorkspaceNavigation(id, async (next) => setId(next));
+  const nav = useWorkspaceNavigation(async (next) => setId(next));
   const hub = {
     connection: "connected",
-    selectedTaskId: id,
     selectedTask: tasks.find((t) => t.id === id),
     tasks: tasks.map((t) =>
       makeSnapshot(t.id, { title: t.task.title, status: t.status, dependencies: t.task.dependencies }),
@@ -54,6 +54,7 @@ function open(...tasks: TaskRecord[]) {
 }
 afterEach(() => {
   cleanup();
+  useWorkspaceStore.getState().resetWorkspaceUi();
   vi.clearAllMocks();
 });
 

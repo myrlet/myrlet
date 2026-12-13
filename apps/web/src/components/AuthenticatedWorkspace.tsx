@@ -35,17 +35,12 @@ interface AuthenticatedWorkspaceProps {
 export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, notify }: AuthenticatedWorkspaceProps) {
   const { tasks, workers } = hub;
 
-  const setMode = useWorkspaceStore((s) => s.setMode);
   const projection = useWorkspaceStore((s) => s.layoutMode);
   const setProjection = useWorkspaceStore((s) => s.setLayoutMode);
-  const workersOpen = useWorkspaceStore((s) => s.workersWorkbenchOpen);
-  const taskOpen = useWorkspaceStore((s) => s.taskWorkbenchOpen);
-  const promptsOpen = useWorkspaceStore((s) => s.promptsOpen);
-  const capabilitiesOpen = useWorkspaceStore((s) => s.capabilitiesOpen);
-  const adminAccessOpen = useWorkspaceStore((s) => s.adminAccessOpen);
-  const shortcutsOpen = useWorkspaceStore((s) => s.shortcutsOpen);
-  const setOverlay = useWorkspaceStore((s) => s.setOverlay);
-  const closeWorkers = useWorkspaceStore((s) => s.closeWorkersWorkbench);
+  const surface = useWorkspaceStore((s) => s.surface?.kind);
+  const workersOpen = surface === "workers";
+  const openOverlay = useWorkspaceStore((s) => s.openOverlay);
+  const closeSurface = useWorkspaceStore((s) => s.closeSurface);
   const reset = useWorkspaceStore((s) => s.resetWorkspaceUi);
   useEffect(() => reset, [reset]);
   const promptsTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -77,7 +72,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     spaces,
     currentSpace,
     setSpace,
-    scopedTasks,
     allTasksCount,
     perspective,
     setPerspective,
@@ -97,15 +91,14 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
 
   /* ------------------------------ Selection ---------------------------- */
 
-  const navigation = useWorkspaceNavigation(hub.selectedTaskId, hub.selectTask);
+  const navigation = useWorkspaceNavigation(hub.selectTask);
   const { reading, clearSelection } = navigation;
   const focusWorkerTasks = (id: string) => {
     clearStatuses();
     setPerspective("all");
     setSpace(ALL_TASKS);
-    setMode("list");
+    openOverlay("list");
     setFocusWorkerId(id);
-    closeWorkers();
   };
 
   /* ------------------------------ Notices ------------------------------ */
@@ -148,7 +141,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       tasks={tasks}
       issued={hub.enrollmentCode}
       busy={hub.issuingCode}
-      onClose={closeWorkers}
+      onClose={closeSurface}
       onCreateEnrollmentCode={hub.createEnrollmentCode}
       onApproveWorker={approveWorker}
       onRotateWorker={rotateWorker}
@@ -157,12 +150,9 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       onFetchWorkerDetail={hub.fetchWorkerDetail}
       onFetchWorkerMetricsHistory={hub.fetchWorkerMetricsHistory}
       onSelectTask={(id, order) => {
-        closeWorkers();
         navigation.open(id, projection === "workers" ? "By Worker" : "Topology", order);
       }}
-      onFocusWorker={(workerId) => {
-        focusWorkerTasks(workerId);
-      }}
+      onFocusWorker={focusWorkerTasks}
       onCopyText={copyText}
     />
   ) : null;
@@ -175,8 +165,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   return (
     <TaskCardFactsProvider
       workers={workers}
-      tasks={scopedTasks}
-      graphTasks={tasks}
+      tasks={tasks}
+      graph={model.graph}
+      readingId={reading?.id}
+      tree={hub.selectedTree?.tasks}
       selected={hub.selectedTask}
       client={hub.clientRef.current}
     >
@@ -242,7 +234,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             listTriggerRef={listTriggerRef}
             relationTasks={tasks}
           />
-          {taskOpen && reading && (hub.selectedTaskId || hub.detailError) && (
+          {reading && (
             <TaskWorkbench
               hub={hub}
               nav={navigation}
@@ -255,35 +247,35 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             />
           )}
           {workersPanel}
-          {promptsOpen ? (
+          {surface === "prompts" ? (
             <PromptsModal
               clientRef={hub.clientRef}
               spaces={spaces}
               workers={workers}
               returnFocusRef={promptsTriggerRef}
-              onClose={() => setOverlay("promptsOpen", false)}
+              onClose={closeSurface}
               onCopyText={copyText}
             />
           ) : null}
 
           <CapabilitiesPanel
-            open={capabilitiesOpen}
-            onClose={() => setOverlay("capabilitiesOpen", false)}
+            open={surface === "capabilities"}
+            onClose={closeSurface}
             capabilities={hub.capabilities}
             canManage={hub.adminAuthorization === "confirmed"}
             returnFocusRef={settingsTriggerRef}
           />
 
           <AdminAccessPanel
-            open={adminAccessOpen}
-            onClose={() => setOverlay("adminAccessOpen", false)}
+            open={surface === "adminAccess"}
+            onClose={closeSurface}
             client={hub.clientRef.current}
             returnFocusRef={settingsTriggerRef}
           />
 
           <ShortcutsModal
-            open={shortcutsOpen}
-            onClose={() => setOverlay("shortcutsOpen", false)}
+            open={surface === "shortcuts"}
+            onClose={closeSurface}
             returnFocusRef={settingsTriggerRef}
           />
         </div>

@@ -65,8 +65,10 @@ export function WorkersView(props: WorkersViewProps) {
   } = props;
 
   const [filter, setFilter] = useState<WorkerFilter>("all");
-  const selectedId = useWorkspaceStore((s) => s.selectedWorkerId);
-  const setSelectedId = useWorkspaceStore((s) => s.selectWorker);
+  const [selectedId, setSelectedId] = useState(() => {
+    const { surface } = useWorkspaceStore.getState();
+    return surface?.kind === "workers" ? surface.workerId : null;
+  });
   const listRef = useRef<HTMLDivElement>(null);
 
   const visible = useMemo(

@@ -1,0 +1,81 @@
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { HubClient } from "../api/client";
+import type { SnapshotTaskSummary, TaskRecord } from "../api/types";
+import { createCardFactReads, type CardFactsMap } from "./cardFactReads";
+
+const EMPTY: CardFactsMap = new Map();
+
+/** A single observer covers the transformed canvas, worker lanes and compact rows. */
+function useVisibleCards() {
+  const elements = useRef(new Map<HTMLElement, boolean>());
+  const observer = useRef<IntersectionObserver | null>(null);
+  const [ids, setIds] = useState<ReadonlySet<string>>(() => new Set());
+  const frame = useRef<number | undefined>(undefined);
+  const refresh = useCallback(() => {
+    if (frame.current !== undefined) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = undefined;
+      const next = new Set<string>();
+      for (const [element, visible] of elements.current) {
+        if (visible && element.dataset.taskId) next.add(element.dataset.taskId);
+      }
+      setIds(next);
+    });
+  }, []);
+  const observeCard = useCallback(
+    (node: HTMLElement | null) => {
+      if (!node) return;
+      const fallback = typeof IntersectionObserver === "undefined";
+      elements.current.set(node, fallback);
+      if (fallback) refresh();
+      else {
+        observer.current ??= new IntersectionObserver((entries) => {
+          for (const entry of entries) {
+            const element = entry.target as HTMLElement;
+            if (elements.current.has(element)) elements.current.set(element, entry.isIntersecting);
+          }
+          refresh();
+        });
+        observer.current.observe(node);
+      }
+      return () => {
+        observer.current?.unobserve(node);
+        const wasVisible = elements.current.get(node);
+        elements.current.delete(node);
+        if (wasVisible) refresh();
+      };
+    },
+    [refresh],
+  );
+  useLayoutEffect(
+    () => () => {
+      observer.current?.disconnect();
+      observer.current = null;
+      if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+      frame.current = undefined;
+      elements.current.clear();
+    },
+    [],
+  );
+  return { ids, observeCard };
+}
+
+export function useCardFactReads(
+  client: HubClient | null,
+  tasks: readonly SnapshotTaskSummary[],
+  readingId: string | undefined,
+  selected: TaskRecord | null,
+  tree: readonly TaskRecord[],
+) {
+  const { ids, observeCard } = useVisibleCards();
+  const [loaded, setLoaded] = useState<{ client: HubClient; facts: CardFactsMap }>();
+  const reads = useMemo(
+    () => client && createCardFactReads(client, (facts) => setLoaded({ client, facts })),
+    [client],
+  );
+  useLayoutEffect(() => () => reads?.dispose(), [reads]);
+  useLayoutEffect(() => {
+    reads?.update(tasks, ids, readingId, selected, tree);
+  }, [reads, tasks, ids, readingId, selected, tree]);
+  return { observeCard, factsById: loaded?.client === client ? loaded.facts : EMPTY };
+}

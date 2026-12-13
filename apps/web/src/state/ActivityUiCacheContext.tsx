@@ -1,46 +1,25 @@
-/**
- * React binding for the Workspace-scoped Activity UI cache.
- *
- * Mounted by the authenticated Workspace, so the cache instance lives exactly
- * as long as that session's UI does. A new session gets a new provider and a
- * new cache. The only fallback is for isolated component renders outside a
- * Workspace (tests); it is not used by the application.
- */
-
-import { createContext, useContext, useRef } from "react";
-import type { ReactNode } from "react";
-
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { createActivityUiCache } from "./activityUiCache";
-import type { ActivityUiCache } from "./activityUiCache";
+import type { LoadedActivity } from "./activityRange";
 
-const ActivityUiCacheContext = createContext<ActivityUiCache | null>(null);
-
-/**
- * Fallback for isolated component renders (tests, Storybook). The real
- * Workspace always mounts the provider, so production state is Workspace-scoped
- * and released on unmount.
- */
-let isolatedRenderCache: ActivityUiCache | null = null;
+// Both caches survive tab switches and are released with the authenticated workspace.
+// Only useTaskActivity reads or writes the session-fenced server ranges.
+function createCaches() {
+  return { ui: createActivityUiCache(), ranges: new Map<string, LoadedActivity>() };
+}
+const ActivityContext = createContext<ReturnType<typeof createCaches> | null>(null);
 
 export function ActivityUiCacheProvider({ children }: { readonly children: ReactNode }) {
-  const cacheRef = useRef<ActivityUiCache | null>(null);
-  if (cacheRef.current === null) {
-    cacheRef.current = createActivityUiCache();
-  }
-  return (
-    <ActivityUiCacheContext.Provider value={cacheRef.current}>
-      {children}
-    </ActivityUiCacheContext.Provider>
-  );
+  const [caches] = useState(createCaches);
+  return <ActivityContext.Provider value={caches}>{children}</ActivityContext.Provider>;
 }
 
-export function useActivityUiCache(): ActivityUiCache {
-  const cache = useContext(ActivityUiCacheContext);
-  if (cache !== null) {
-    return cache;
-  }
-  if (isolatedRenderCache === null) {
-    isolatedRenderCache = createActivityUiCache();
-  }
-  return isolatedRenderCache;
+export function useActivityUiCache() {
+  const caches = useContext(ActivityContext);
+  const [local] = useState(() => caches?.ui ?? createActivityUiCache());
+  return caches?.ui ?? local;
+}
+
+export function useActivityRanges() {
+  return useContext(ActivityContext)?.ranges;
 }

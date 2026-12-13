@@ -13,6 +13,7 @@
  *   live work and topology structure.
  */
 
+import { visitTaskSources } from "./topologyGraph";
 import { isTaskArchived } from "./taskFilters";
 import type { SnapshotTaskSummary } from "../api/types";
 
@@ -47,20 +48,12 @@ export function partitionTopologyTasks(
   const connectedIds = new Set<string>();
 
   for (const task of eligible) {
-    if (task.parentTaskId !== null && byId.has(task.parentTaskId)) {
-      connectedIds.add(task.id);
-      connectedIds.add(task.parentTaskId);
-    }
-    if (task.sourceTaskId !== null && byId.has(task.sourceTaskId)) {
-      connectedIds.add(task.id);
-      connectedIds.add(task.sourceTaskId);
-    }
-    for (const depId of task.dependencies) {
-      if (byId.has(depId)) {
-        connectedIds.add(task.id);
-        connectedIds.add(depId);
+    visitTaskSources(task, (from, to) => {
+      if (byId.has(from)) {
+        connectedIds.add(from);
+        connectedIds.add(to);
       }
-    }
+    });
   }
 
   const canvasTasks: SnapshotTaskSummary[] = [];

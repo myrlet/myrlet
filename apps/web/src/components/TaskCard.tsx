@@ -1,10 +1,12 @@
 import { Tooltip } from "../shared/ui/Tooltip";
-import { ArrowUpRight, Check, Copy, GitPullRequest, CircleDot, Link, Lock, Paperclip, X } from "lucide-react";
+import { ArrowUpRight, Check, Copy, Lock, Paperclip, X } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
+import { OutputLink } from "./taskDetail/OutputLink";
 import { TaskCardStatus } from "./StatusBadge";
 import { HarnessGlyph, harnessName } from "./workers/WorkerInventory";
 import { formatCount } from "../format";
-import type { TaskPresentation, TaskProgressPresentation } from "../model/taskPresentation";
+import type { TaskPresentation } from "../model/taskPresentation";
+import type { TaskProgressPresentation } from "../model/taskProgress";
 
 export interface TaskCardProps {
   readonly presentation: TaskPresentation;
@@ -96,30 +98,6 @@ function CapabilityDiff({ model }: { model: TaskPresentation }) {
         );
       })}
     </span>
-  );
-}
-
-export function OutputLink({ link, compact = false }: { link: TaskPresentation["links"][number]; compact?: boolean }) {
-  const pr = link.kind === "github_pr";
-  const Icon = pr ? GitPullRequest : link.kind === "github_issue" ? CircleDot : Link;
-  return (
-    <a
-      href={link.url}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="triage-chip output-link"
-      data-pr={pr || undefined}
-      title={link.url}
-      onPointerDown={(e) => e.stopPropagation()}
-      onClick={(e) => e.stopPropagation()}
-    >
-      <Icon size={13} />
-      <span className="truncate">
-        {compact ? link.shortLabel : link.fullLabel}
-        {!compact && pr && link.title && ` · ${link.title}`}
-      </span>
-      <ArrowUpRight size={12} />
-    </a>
   );
 }
 

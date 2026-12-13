@@ -7,7 +7,7 @@ import { Tooltip } from "../shared/ui/Tooltip";
 import { Kbd } from "./Kbd";
 import { DetailErrorNotice } from "./taskDetail/DetailErrorNotice";
 import { InlineExecutionDetails } from "./taskDetail/InlineExecutionDetails";
-import { JsonViewer } from "./taskDetail/JsonViewer";
+import { JsonViewer } from "../shared/ui/JsonViewer";
 import { ResultAndArtifacts } from "./taskDetail/ResultAndArtifacts";
 import { TaskContext } from "./taskDetail/TaskContext";
 
@@ -22,8 +22,10 @@ interface Props {
 }
 
 export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWorkers }: Props) {
-  const { selectedTask: task, selectedTaskId: id, detailError, detailLoading, clientRef } = hub;
+  const { detailError, detailLoading, clientRef } = hub;
   const { reading, index, step, clearSelection } = nav;
+  const id = reading?.id;
+  const task = hub.selectedTask?.id === id ? hub.selectedTask : null;
   const [choice, setChoice] = useState<{ id: string; mode: Mode } | null>(null);
   const tabs = useRef<HTMLDivElement>(null);
   // Decide once on first detail, so a late Result cannot interrupt Activity reading.
@@ -147,7 +149,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
               {mode === "Result & Artifacts" && (
                 <ResultAndArtifacts task={task} clientRef={clientRef} onCopyText={onCopyText} />
               )}
-              {mode === "JSON" && <JsonViewer value={task} onCopyText={onCopyText} />}
+              {mode === "JSON" && <JsonViewer label="Task JSON" value={task} onCopyText={onCopyText} />}
             </div>
           </section>
         </div>

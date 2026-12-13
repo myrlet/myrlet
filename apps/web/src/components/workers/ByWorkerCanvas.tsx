@@ -1,9 +1,9 @@
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
 import { useMemo } from "react";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
-import { compareSlotOrder } from "../../model/taskPresentation";
+import { compareSlotOrder } from "../../model/taskRouting";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
-import { useTaskPresentation } from "../../state/TaskCardFacts";
+import { useTaskCardFacts, useTaskPresentation } from "../../state/TaskCardFacts";
 import { TaskCard, taskCardAriaParts, slotLabel } from "../TaskCard";
 import { harnessName } from "./WorkerInventory";
 import { ClusterSlotSummary } from "./WorkerClusterSlots";
@@ -20,9 +20,11 @@ interface Props {
 
 function LaneTask({ task, selected, onOpen }: { task: SnapshotTaskSummary; selected: boolean; onOpen: () => void }) {
   const presentation = useTaskPresentation(task);
+  const { observeCard } = useTaskCardFacts();
   const slot = slotLabel(task.slotId);
   return (
     <div
+      ref={observeCard}
       className="slot-task-card relative flex h-[208px] cursor-pointer overflow-hidden rounded-card bg-card"
       data-task-id={task.id}
       data-status={task.status}

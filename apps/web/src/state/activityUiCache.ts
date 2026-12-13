@@ -1,7 +1,7 @@
 /**
- * Workspace-scoped Activity view state (filter, search, expansion).
+ * Workspace-scoped Activity view state (filter, search, expansion, scroll position).
  *
- * The cache is an instance owned by the mounted Workspace: it survives Inspector
+ * The cache is an instance owned by the mounted Workspace: it survives workbench
  * subtree remounts within one Hub session, and it is released with the
  * Workspace when the session ends. There is deliberately no capacity policy
  * here — the Workspace lifecycle, not an LRU, bounds it.

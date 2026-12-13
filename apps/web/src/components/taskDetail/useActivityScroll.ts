@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { TaskActivityState } from "../../state/useTaskActivity";
-import { useActivityUiCache } from "../../state/ActivityUiCacheContext";
+import type { ActivityUiCache } from "../../state/activityUiCache";
 
 // On narrow screens the context and reader share a single vertical scrollport.
 function scrollport(controls: HTMLElement | null) {
@@ -12,8 +12,9 @@ function scrollport(controls: HTMLElement | null) {
 }
 
 /** Keep page fetching independent from the operator's decision to follow the tail. */
-export function useActivityScroll(taskId: string, activity: TaskActivityState, focusSeq: number | null) {
-  const cache = useActivityUiCache();
+export function useActivityScroll(
+  taskId: string, activity: TaskActivityState, focusSeq: number | null, cache: ActivityUiCache,
+) {
   const controlsRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);

@@ -1,54 +1,42 @@
-import { useWorkspaceStore } from "./useWorkspaceStore";
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
+import { useWorkspaceStore, type ReadingSession } from "./useWorkspaceStore";
 
-export type Origin = "Topology" | "History" | "By Worker" | "List";
-interface ReadingSession {
-  origin: Origin;
-  order: readonly string[];
-  stack: readonly string[];
-}
-
-/** Freeze the visible order on entry. Live updates refresh facts, never the operator's place. */
-export function useWorkspaceNavigation(selectedId: string | null, select: (id: string | null) => Promise<void>) {
-  const show = useWorkspaceStore((state) => state.openTaskWorkbench);
-  const close = useWorkspaceStore((state) => state.closeTaskWorkbench);
+/** Open and request together. Locating a canvas card never starts a detail read. */
+export function useWorkspaceNavigation(select: (id: string | null) => Promise<void>) {
+  const reading = useWorkspaceStore((s) => (s.surface?.kind === "task" ? s.surface.reading : null));
+  const show = useWorkspaceStore((s) => s.openTaskWorkbench);
+  const clear = useWorkspaceStore((s) => s.clearSelection);
   const read = useCallback(
-    (id: string) => {
-      show(id);
-      void select(id);
+    (next: ReadingSession) => {
+      show(next);
+      void select(next.id);
     },
     [show, select],
   );
-  const [reading, setReading] = useState<ReadingSession | null>(null);
-  const [flyToTaskId, setFlyToTaskId] = useState<string | null>(null);
   const open = useCallback(
-    (id: string, origin: Origin, order: readonly string[] = [id]) => {
-      setReading({ origin, order, stack: [] });
-      read(id);
+    (id: string, origin: ReadingSession["origin"], order: readonly string[] = [id]) => {
+      read({ id, origin, order, stack: [] });
     },
     [read],
   );
   const clearSelection = useCallback(() => {
-    close();
-    setReading(null);
+    clear();
     void select(null);
-  }, [close, select]);
+  }, [clear, select]);
+
+  // Preserve entry order across Snapshot refreshes and relation jumps.
+  const index = reading ? reading.order.indexOf(reading.id) : -1;
   function related(id: string) {
-    if (!reading || !selectedId || id === selectedId) return;
-    setReading({ ...reading, stack: [...reading.stack, selectedId] });
-    read(id);
+    if (reading && id !== reading.id) read({ ...reading, id, stack: [...reading.stack, reading.id] });
   }
   function back() {
-    const previous = reading?.stack.at(-1);
-    if (!reading || !previous) return;
-    setReading({ ...reading, stack: reading.stack.slice(0, -1) });
-    read(previous);
+    const id = reading?.stack.at(-1);
+    if (reading && id) read({ ...reading, id, stack: reading.stack.slice(0, -1) });
   }
-  const index = reading?.order.indexOf(selectedId ?? "") ?? -1;
   function step(delta: number) {
     if (!reading || index < 0) return;
     const id = reading.order[index + delta];
-    if (id) read(id);
+    if (id) read({ ...reading, id });
   }
-  return { reading, index, open, back, step, related, clearSelection, flyToTaskId, setFlyToTaskId };
+  return { reading, index, open, back, step, related, clearSelection };
 }

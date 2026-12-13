@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MarkdownText } from "./MarkdownText";
 import { formatDuration } from "../../format";
 import { Copy } from "lucide-react";
@@ -10,8 +10,8 @@ import { TaskStatusBadge } from "../StatusBadge";
 import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
 import { DetailSection } from "./DetailSection";
 import { PlanSection } from "./ExecutionPlan";
-import { TaskRelatedResources } from "./ResultAndArtifacts";
-import { useTaskDeliverables } from "./useTaskDeliverables";
+import { TaskRelatedResources } from "./TaskRelatedResources";
+import { isRelated, taskDeliverables } from "../../model/taskDeliverables";
 import { Relations } from "./OverviewRelations";
 import { BlockerDiagnostic, CapabilityDiagnostic } from "./TaskDiagnostics";
 
@@ -28,7 +28,7 @@ export function TaskContext({
   onSelect: (id: string) => void;
   onInspectWorkers: () => void;
 }) {
-  const { related } = useTaskDeliverables(task);
+  const related = useMemo(() => taskDeliverables(task).filter(isRelated), [task]);
   const m = useTaskPresentation(task);
   const connected = hub.connection === "connected";
   const executor = m.executorKind && harnessName(m.executorKind);

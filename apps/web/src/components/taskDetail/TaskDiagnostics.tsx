@@ -3,7 +3,8 @@ import { ArrowRight, Check, ChevronRight, GitBranch, TriangleAlert, X } from "lu
 import type { SnapshotTaskSummary, TaskRecord, TaskTreeResponse, WorkerRecord } from "../../api/types";
 import { formatDuration, formatProgressCounts, formatRelativeTime } from "../../format";
 import { shortId } from "../../model/shortId";
-import { matchCapabilities, progressSummaryOf } from "../../model/taskPresentation";
+import { matchCapabilities } from "../../model/taskRouting";
+import { progressSummaryOf } from "../../model/taskProgress";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { TaskStatusBadge } from "../StatusBadge";
 

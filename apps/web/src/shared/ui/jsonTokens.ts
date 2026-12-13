@@ -1,5 +1,5 @@
 /**
- * Pure-TS JSON tokenizer behind the Task JSON tab.
+ * Tokenizer for syntax highlighting in the JSON viewer.
  *
  * It never parses or rewrites the value: it only classifies spans of the
  * already-serialized text so the viewer can color them. Anything the pattern

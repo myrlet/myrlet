@@ -1,4 +1,4 @@
-import type { ProgressSummary, SnapshotTaskSummary, TaskRecord } from "../api/types";
+import type { ProgressSummary, SnapshotTaskSummary, TaskRecord, TaskStatus } from "../api/types";
 
 export type TaskTreeSource = SnapshotTaskSummary | TaskRecord;
 
@@ -41,3 +41,20 @@ export function indexTasks<T extends TaskTreeSource>(tasks: readonly T[], compar
   for (const children of childrenByParent.values()) children.sort(compare);
   return { byId, childrenByParent, roots };
 }
+
+export const countStatuses = (
+  tasks: readonly SnapshotTaskSummary[],
+): Record<TaskStatus, number> => {
+  const counts: Record<TaskStatus, number> = {
+    draft: 0,
+    held: 0,
+    queued: 0,
+    dispatched: 0,
+    finished: 0,
+    cancelled: 0,
+  };
+  for (const task of tasks) {
+    counts[task.status] += 1;
+  }
+  return counts;
+};

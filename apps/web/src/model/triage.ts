@@ -22,6 +22,8 @@ export function classifyLink(link: LinkMetadata) {
   }
 }
 
+export type ClassifiedLink = NonNullable<ReturnType<typeof classifyLink>>;
+
 export function outputsOf(deliverable?: Deliverable) {
   const artifacts = deliverable?.artifacts ?? [];
   const isImage = (file: (typeof artifacts)[number]) => file.mediaType?.toLowerCase().startsWith("image/");
@@ -64,6 +66,7 @@ export function timeoutText(seconds?: number | null) {
 
 /** Keep summaries, not the full input, Markdown and execution metadata, in the canvas cache. */
 export function cardFacts(record: TaskRecord) {
+  const { links, resultExcerpt, imageCount, totalArtifacts } = outputsOf(record.deliverable);
   return {
     updatedAtMs: record.updatedAtMs,
     routing: record.task.routing,
@@ -74,6 +77,6 @@ export function cardFacts(record: TaskRecord) {
     tokens: tokenCount(record.run?.usage),
     startedAtMs: record.run?.startedAtMs,
     endedAtMs: record.run?.endedAtMs,
-    ...outputsOf(record.deliverable),
+    links, resultExcerpt, imageCount, totalArtifacts,
   };
 }

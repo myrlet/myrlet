@@ -1,5 +1,4 @@
 import { useEffect } from "react";
-import type { TaskGraphControls } from "../components/TaskGraphView";
 import { useWorkspaceStore } from "./useWorkspaceStore";
 
 /** Base UI owns keys in overlays. The finder shortcut also toggles the open finder. */
@@ -9,7 +8,7 @@ export function useWorkspaceShortcuts({
   clearFilter,
   clearWorkspace,
 }: {
-  atlasRef: React.RefObject<TaskGraphControls | null>;
+  atlasRef: React.RefObject<{ resetZoom(): void; fit(): void; focusSelected(): void } | null>;
   filterApplied: boolean;
   clearFilter: () => void;
   clearWorkspace: () => void;
@@ -20,20 +19,20 @@ export function useWorkspaceShortcuts({
       const state = useWorkspaceStore.getState();
       const finder =
         (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k";
-      if (finder && state.mode === "list") {
+      if (finder && state.surface?.kind === "list") {
         event.preventDefault();
-        state.setMode("board");
+        state.closeSurface();
         return;
       }
-      if (document.querySelector('[role="dialog"], [role="menu"]')) return;
+      if (state.surface || document.querySelector('[role="dialog"], [role="menu"]')) return;
       if (finder) {
         event.preventDefault();
-        state.setMode("list");
+        state.openOverlay("list");
         return;
       }
       if (event.key === "Escape") {
         if (filterApplied) clearFilter();
-        else if (state.selectedTaskId) clearWorkspace();
+        else if (state.locatedTaskId) clearWorkspace();
         return;
       }
       if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -44,7 +43,7 @@ export function useWorkspaceShortcuts({
         return;
       switch (event.key) {
         case "?":
-          state.setOverlay("shortcutsOpen", true);
+          state.openOverlay("shortcuts");
           break;
         case "0":
           atlasRef.current?.resetZoom();
@@ -53,7 +52,7 @@ export function useWorkspaceShortcuts({
           atlasRef.current?.fit();
           break;
         case "F":
-          if (state.selectedTaskId) atlasRef.current?.focusSelected();
+          if (state.locatedTaskId) atlasRef.current?.focusSelected();
           break;
         default:
           return;

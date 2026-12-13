@@ -86,6 +86,7 @@ export function AtlasCanvas({
 }: AtlasCanvasProps) {
   const { view, panning, animating = false, lod = "standard" } = frame;
   const compact = compactContent !== undefined;
+  const summaryOnly = view.scale < 0.75;
   const { layout, positions, edges, workerById, density, cardMetrics, filteredOutIds, relationTaskIds, selectedTaskId } = model;
   return (
     <section
@@ -94,7 +95,7 @@ export function AtlasCanvas({
       aria-label={compact ? "Task relationships" : "Dependency graph canvas"}
       data-panning={compact ? undefined : panning}
       data-lod={lod}
-      data-low-zoom={view.scale < 0.75 || undefined}
+      data-low-zoom={summaryOnly || undefined}
       onPointerDown={compact ? undefined : interaction.onPointerDown}
       onPointerMove={compact ? undefined : interaction.onPointerMove}
       onPointerUp={compact ? undefined : (event) => interaction.onPointerUp(event, true)}
@@ -128,6 +129,7 @@ export function AtlasCanvas({
           {overlays}
           <AtlasEdgeLayer width={layout.width} height={layout.height} edges={edges} subgraph={focus.subgraph} />
           <AtlasCardLayer
+            summaryOnly={summaryOnly}
             nodes={layout.nodes}
             positions={positions}
             selectedTaskId={focus.selectedTaskId}

@@ -1,7 +1,7 @@
 import { MoreHorizontal } from "lucide-react";
 
 import type { ReactNode, RefObject } from "react";
-import { DropdownMenu } from "../../shared/ui/DropdownMenu";
+import { DropdownMenu } from "./DropdownMenu";
 
 export function DetailActionMenu({
   label,

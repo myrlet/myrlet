@@ -1,11 +1,11 @@
 /** The Topology Canvas, By Worker Swimlanes, Standalone History Ledger, List, and report layers. */
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { RefObject } from "react";
 
 import type { useWorkspaceModel } from "../../state/useWorkspaceModel";
 import type { useWorkspaceNavigation } from "../../state/useWorkspaceNavigation";
-import { useWorkspaceStore } from "../../state/useWorkspaceStore";
+import { canvasSelection, useWorkspaceStore } from "../../state/useWorkspaceStore";
 import type { TaskStatus } from "../../api/types";
 import type { SnapshotTaskSummary } from "../../api/types";
 import { TASK_STATUS_META } from "../../format";
@@ -33,13 +33,11 @@ export function WorkspaceViewStack({
   /** Every loaded Task, so selection focus can follow global relations. */
   readonly relationTasks?: readonly SnapshotTaskSummary[];
 }) {
-  const selectedTaskId = useWorkspaceStore((s) => s.selectedTaskId);
+  const selectedTaskId = useWorkspaceStore(canvasSelection);
   const projection = useWorkspaceStore((s) => s.layoutMode);
-  const boardMode = useWorkspaceStore((s) => s.mode === "board");
-  const onSelectProjection = useWorkspaceStore((s) => s.setLayoutMode);
+  const boardMode = useWorkspaceStore((s) => s.surface?.kind !== "list");
   const locateTask = useWorkspaceStore((s) => s.locateTask);
-  const setMode = useWorkspaceStore((s) => s.setMode);
-  const onCloseListPanel = () => setMode("board");
+  const onCloseListPanel = useWorkspaceStore((s) => s.closeSurface);
   const {
     focusWorker,
     setFocusWorkerId,
@@ -74,27 +72,26 @@ export function WorkspaceViewStack({
   const canvasTaskIds = useMemo(() => new Set(matchingCards.map((task) => task.id)), [matchingCards]);
   const standaloneHistoryCount = history.standaloneFinished.length + history.standaloneCancelled.length;
 
-  const [finderTarget, setFinderTarget] = useState<string | null>(null);
-  const focusTaskOnCanvas = (taskId: string): void => {
-    onCloseListPanel();
-    onSelectProjection("topology");
-    locateTask(taskId);
-    setFinderTarget(taskId);
+  const [flyToTaskId, setFlyToTaskId] = useState<string | null>(null);
+  const focusTaskOnCanvas = (id: string) => {
+    locateTask(id);
+    setFlyToTaskId(id);
   };
-
-  useEffect(() => {
-    if (!finderTarget || !boardMode || !canvasTaskIds.has(finderTarget)) return;
-    nav.setFlyToTaskId(finderTarget);
-    const frame = requestAnimationFrame(() => {
+  // Focus only after the atlas has revealed a potentially collapsed group.
+  const finishFlight = () => {
+    if (!flyToTaskId) return;
+    setFlyToTaskId(null);
+    requestAnimationFrame(() => {
+      const { surface, locatedTaskId } = useWorkspaceStore.getState();
+      if (surface || locatedTaskId !== flyToTaskId) return;
+      const id = CSS.escape(flyToTaskId);
       const card = workspaceRef.current?.querySelector<HTMLElement>(
-        `.atlas-node[data-task-id="${CSS.escape(finderTarget)}"] .triage-open, .atlas-compact-row[data-task-id="${CSS.escape(finderTarget)}"] .atlas-compact-select`,
+        `.atlas-node[data-task-id="${id}"] .triage-open, .atlas-compact-row[data-task-id="${id}"] .atlas-compact-select`,
       );
       card?.focus({ preventScroll: true });
       if (card?.classList.contains("atlas-compact-select")) card.scrollIntoView?.({ block: "nearest" });
-      setFinderTarget(null);
     });
-    return () => cancelAnimationFrame(frame);
-  }, [boardMode, canvasTaskIds, finderTarget, nav.setFlyToTaskId, workspaceRef]);
+  };
 
   return (
     <div className="workspace-split" data-view="board" data-projection={projection}>
@@ -107,7 +104,7 @@ export function WorkspaceViewStack({
                   <TaskGraphView
                     tasks={matchingCards}
                     allTasks={topology.canvasTasks}
-                    relationTasks={relationTasks}
+                    relationIndex={model.graph}
                     filterActive={statuses.size > 0 || perspective === "active"}
                     workers={workers}
                     activeStatusLabel={activeStatusLabel}
@@ -115,14 +112,13 @@ export function WorkspaceViewStack({
                       activeStatusLabel ?? "all"
                     }::${model.focusWorkerId ?? "any"}`}
                     onSelectTask={(taskId, order) => {
-                      if (!boardMode) onCloseListPanel();
                       nav.open(taskId, "Topology", order);
                     }}
                     onClearSelection={nav.clearSelection}
                     onClearFilter={model.clearFilter}
                     onShowAll={perspective !== "all" ? () => model.setPerspective("all") : undefined}
-                    flyToTaskId={nav.flyToTaskId}
-                    onFlightHandled={() => nav.setFlyToTaskId(null)}
+                    flyToTaskId={flyToTaskId}
+                    onFlightHandled={finishFlight}
                     controlsRef={atlasRef}
                     standaloneHistoryCount={standaloneHistoryCount}
                     onOpenHistory={historyOpen ? undefined : () => setHistoryOpen(true)}
@@ -168,7 +164,6 @@ export function WorkspaceViewStack({
               onClearWorkerFilter={focusWorker ? () => setFocusWorkerId(null) : undefined}
               onSelectTask={focusTaskOnCanvas}
               onOpenDetail={(id, order) => {
-                onCloseListPanel();
                 nav.open(id, "List", order);
               }}
               onToggleExpand={toggleExpand}

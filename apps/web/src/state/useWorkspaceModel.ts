@@ -9,6 +9,8 @@ import { useCallback, useMemo, useState } from "react";
 
 import type { SnapshotTaskSummary, Space, WorkerRecord } from "../api/types";
 import { partitionTopologyTasks } from "../model/topologyPartition";
+import { buildTaskRelationIndex } from "../model/taskRelations";
+import { countStatuses } from "../model/taskIndex";
 import { isTaskArchived } from "../model/taskFilters";
 import { useTaskFilters } from "./useTaskFilters";
 import { useTaskSpaces } from "./useTaskSpaces";
@@ -23,24 +25,18 @@ export function useWorkspaceModel({
   readonly workers: readonly WorkerRecord[];
   readonly catalog: readonly Space[] | null;
 }) {
-  const {
-    spaces,
-    currentSpace,
-    setSpace,
-    scopedTasks,
-  } = useTaskSpaces(tasks, catalog);
+  const { spaces, currentSpace, setSpace, scopedTasks } = useTaskSpaces(tasks, catalog);
 
+  const graph = useMemo(() => buildTaskRelationIndex(tasks), [tasks]);
   const filters = useTaskFilters(scopedTasks);
   const {
     perspective,
     setPerspective,
     statuses,
-    setStatuses,
     toggleStatus,
     clearStatuses,
     archivedCount,
     sort,
-    sortByColumn,
     selection,
     visibleTasks,
     perspectiveTasks,
@@ -64,30 +60,36 @@ export function useWorkspaceModel({
    */
   const focusOutlineTasks = useMemo(
     () =>
-      focusWorkerId === null
-        ? scopedTasks
-        : scopedTasks.filter((task) => task.claimedWorkerId === focusWorkerId),
+      focusWorkerId === null ? scopedTasks : scopedTasks.filter((task) => task.claimedWorkerId === focusWorkerId),
     [focusWorkerId, scopedTasks],
   );
   // Partition before narrowing by status. A filter must not sever an edge and
   // silently move the matching terminal endpoint into History.
-  const topology = useMemo(() => partitionTopologyTasks(
-    focusWorkerId === null ? perspectiveTasks : perspectiveTasks.filter((task) => task.claimedWorkerId === focusWorkerId),
-  ), [perspectiveTasks, focusWorkerId]);
-  const canvasCounts = useMemo(() => {
-    const counts = { draft: 0, held: 0, queued: 0, dispatched: 0, finished: 0, cancelled: 0 };
-    for (const task of topology.canvasTasks) counts[task.status]++;
-    return counts;
-  }, [topology]);
+  const topology = useMemo(
+    () =>
+      partitionTopologyTasks(
+        focusWorkerId === null
+          ? perspectiveTasks
+          : perspectiveTasks.filter((task) => task.claimedWorkerId === focusWorkerId),
+      ),
+    [perspectiveTasks, focusWorkerId],
+  );
+  const canvasCounts = useMemo(() => countStatuses(topology.canvasTasks), [topology]);
   // A space containing only archived tasks should still be readable on first entry.
   const archiveOnly = archivedCount > 0 && archivedCount === scopedTasks.length;
   const [listChoice, setListChoice] = useState<boolean | null>(null);
   const includeListArchived = listChoice ?? archiveOnly;
   const listArchivedCount = focusFilteredTasks.filter(isTaskArchived).length;
-  const outlineTasks = useMemo(() => includeListArchived ? focusOutlineTasks : focusOutlineTasks.filter((task) => !isTaskArchived(task)),
-    [focusOutlineTasks, includeListArchived]);
-  const { rows, allExpanded, hasTreeRows, toggleExpand, toggleExpandAll } =
-    useWorkspaceOutline(outlineTasks, currentSpace, selection, sort);
+  const outlineTasks = useMemo(
+    () => (includeListArchived ? focusOutlineTasks : focusOutlineTasks.filter((task) => !isTaskArchived(task))),
+    [focusOutlineTasks, includeListArchived],
+  );
+  const { rows, allExpanded, hasTreeRows, toggleExpand, toggleExpandAll } = useWorkspaceOutline(
+    outlineTasks,
+    currentSpace,
+    selection,
+    sort,
+  );
 
   /* Switching scope clears the status narrowing: the new set is a fresh view,
      not the old Space's filter applied to unfamiliar Tasks. */
@@ -99,23 +101,16 @@ export function useWorkspaceModel({
     },
     [clearStatuses, setSpace],
   );
-  const clearFilter = useCallback(() => {
-    clearStatuses();
-  }, [clearStatuses]);
 
   /* A Worker's tasks are one quick filter away from the Workers workbench. */
   const focusWorker = useMemo(
-    () =>
-      focusWorkerId === null
-        ? null
-        : workers.find((worker) => worker.workerId === focusWorkerId) ?? null,
+    () => (focusWorkerId === null ? null : (workers.find((worker) => worker.workerId === focusWorkerId) ?? null)),
     [focusWorkerId, workers],
   );
-  const focusWorkerTaskCount =
-    focusWorkerId === null ? 0 : focusFilteredTasks.length;
+  const focusWorkerTaskCount = focusWorkerId === null ? 0 : focusFilteredTasks.length;
 
   return {
-    tasks,
+    graph,
     workers,
     spaces,
     currentSpace,
@@ -125,15 +120,10 @@ export function useWorkspaceModel({
     perspective,
     setPerspective,
     statuses,
-    setStatuses,
     toggleStatus,
     clearStatuses,
     archivedCount,
-    sort,
-    sortByColumn,
-    selection,
     visibleTasks,
-    perspectiveTasks,
     topology,
     canvasCounts,
     listArchivedCount,
@@ -151,7 +141,7 @@ export function useWorkspaceModel({
     toggleExpand,
     toggleExpandAll,
     changeSpace,
-    clearFilter,
+    clearFilter: clearStatuses,
     focusWorker,
     focusWorkerTaskCount,
   };

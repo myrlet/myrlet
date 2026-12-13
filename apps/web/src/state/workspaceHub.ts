@@ -10,7 +10,6 @@ export type WorkspaceHub = Pick<
   | "snapshot"
   | "tasks"
   | "workers"
-  | "selectedTaskId"
   | "selectedTask"
   | "selectedTree"
   | "detailLoading"

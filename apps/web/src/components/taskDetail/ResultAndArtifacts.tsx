@@ -1,39 +1,22 @@
 import { useState } from "react";
 import type { RefObject } from "react";
-import {
-  ArrowUpRight,
-  ChevronRight,
-  CircleDot,
-  Copy,
-  Download,
-  File,
-  FileArchive,
-  FileCode2,
-  FileImage,
-  FileSpreadsheet,
-  FileText,
-  GitCommitHorizontal,
-  GitPullRequest,
-  Link2,
-} from "lucide-react";
-
+import { Copy, Download, File, FileCode2, FileImage, FileText } from "lucide-react";
 import type { HubClient } from "../../api/client";
 import { HubApiError } from "../../api/http";
 import type { ArtifactMetadata, TaskRecord } from "../../api/types";
 import { formatRelativeTime } from "../../format";
-import type { TaskDeliverable } from "../../model/taskDeliverables";
 
 import { DetailSection } from "./DetailSection";
 import { projectArtifact } from "./artifacts";
 import type { ArtifactKind, TaskArtifact } from "./artifacts";
 
-import { OutputLink } from "../TaskCard";
+import { OutputLink } from "./OutputLink";
 import { hasResult } from "../../model/taskResult";
 import { classifyLink, outputsOf } from "../../model/triage";
 
 import { MarkdownText } from "./MarkdownText";
 
-export const ARTIFACT_KIND_LABELS: Readonly<Record<ArtifactKind, string>> = {
+const ARTIFACT_KIND_LABELS: Readonly<Record<ArtifactKind, string>> = {
   markdown: "Markdown",
   code: "Code",
   diff: "Diff",
@@ -51,90 +34,13 @@ const ARTIFACT_ICONS: Readonly<Record<ArtifactKind, typeof File>> = {
   file: File,
 };
 
-const presentation = {
-  pullRequest: [GitPullRequest, "Pull Request"],
-  issue: [CircleDot, "Issue"],
-  commit: [GitCommitHorizontal, "Commit"],
-  file: [File, "File"],
-  document: [FileText, "Document"],
-  link: [Link2, "Link"],
-} as const;
-
-const SHEET_EXTS = new Set(["csv", "tsv", "xlsx", "xls", "parquet"]);
-
-function fileIconFor(name: string, mediaType?: string | null) {
-  const clean = name.split(/[?#]/)[0] ?? name;
-  const dot = clean.lastIndexOf(".");
-  const ext = dot >= 0 ? clean.slice(dot + 1).toLowerCase() : "";
-  if (SHEET_EXTS.has(ext) || mediaType?.includes("csv")) return FileSpreadsheet;
-  if (mediaType?.startsWith("image/")) return FileImage;
-  if (ext === "zip" || ext === "tar" || ext === "gz") return FileArchive;
-  return File;
-}
-
-export function formatBytes(bytes: number): string {
+function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "—";
   if (bytes < 1024) return `${bytes} B`;
   const kib = bytes / 1024;
   if (kib < 1024) return `${kib.toFixed(1)} KiB`;
   const mib = kib / 1024;
   return `${mib.toFixed(1)} MiB`;
-}
-
-function verifyLocalHref(href: string): URL | null {
-  try {
-    const url = new URL(href);
-    return ["http:", "https:"].includes(url.protocol) ? url : null;
-  } catch {
-    return null;
-  }
-}
-
-function ResourceList({
-  resources,
-  ariaLabel,
-  related = false,
-}: {
-  readonly resources: readonly TaskDeliverable[];
-  readonly ariaLabel: string;
-  readonly related?: boolean;
-}) {
-  return (
-    <div className="resource-group" data-related={related || undefined}>
-      <ul className="task-deliverable-list" aria-label={ariaLabel}>
-        {resources.map((item) => {
-          const [defaultIcon, kind] = presentation[item.kind];
-          const url = verifyLocalHref(item.href);
-          if (url === null) return null;
-          const Icon = item.kind === "file" ? fileIconFor(item.title || url.pathname) : defaultIcon;
-          const isRepo = /^(?:github\.com|gitlab\.com)$/i.test(url.hostname);
-          const repo = isRepo ? url.pathname.split("/").slice(1, 3).join("/") : url.hostname;
-          const label =
-            item.kind === "pullRequest" && url.pathname.includes("/merge_requests/") ? "Merge Request" : kind;
-          return (
-            <li key={item.href}>
-              <a
-                className="task-deliverable"
-                href={item.href}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={item.href}
-              >
-                <Icon className="task-deliverable-icon" size={15} strokeWidth={1.75} aria-hidden="true" />
-                <span className="task-deliverable-copy">
-                  <strong>{item.title}</strong>
-                  <span>
-                    {label} · {repo}
-                  </span>
-                </span>
-                <ArrowUpRight size={14} aria-hidden="true" />
-              </a>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
-  );
 }
 
 function useArtifactDownload(taskId: string, clientRef: RefObject<HubClient | null> | undefined) {
@@ -175,25 +81,6 @@ function useArtifactDownload(taskId: string, clientRef: RefObject<HubClient | nu
   };
 
   return { download, downloadingId, error, dismissError: () => setError(null) };
-}
-
-export function TaskRelatedResources({ related }: { readonly related: readonly TaskDeliverable[] }) {
-  if (related.length === 0) return null;
-
-  return (
-    <details className="inline-related-resources" open={related.length <= 2}>
-      <summary className="inline-task-desc-summary">
-        <ChevronRight size={13} className="inline-task-desc-chevron" aria-hidden="true" />
-        <span className="inline-task-desc-title">Related resources</span>
-        <span className="inline-task-desc-preview tabular">
-          {related.length} {related.length === 1 ? "item" : "items"}
-        </span>
-      </summary>
-      <div className="inline-related-resources-body">
-        <ResourceList resources={related} ariaLabel="Related resources list" related />
-      </div>
-    </details>
-  );
 }
 
 export function ResultAndArtifacts({

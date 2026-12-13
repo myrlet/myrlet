@@ -2,7 +2,8 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import {afterEach, expect, it} from 'vitest';
 import {makeTaskRecord} from '../../test/fixtures';
 import {PlanSection} from './ExecutionPlan';
-import {ResultAndArtifacts, TaskRelatedResources} from './ResultAndArtifacts';
+import {ResultAndArtifacts} from './ResultAndArtifacts';
+import {TaskRelatedResources} from './TaskRelatedResources';
 import {isRelated, taskDeliverables} from '../../model/taskDeliverables';
 import type {ProgressStep} from '../../api/types';
 

@@ -41,7 +41,7 @@ function renderGraphElement(
   controlsRef: MutableRefObject<TaskGraphControls | null>,
   { selectedTaskId = "task-a" }: { selectedTaskId?: string | null } = {},
 ) {
-  act(() => useWorkspaceStore.setState({ selectedTaskId }));
+  act(() => useWorkspaceStore.setState({ locatedTaskId: selectedTaskId }));
   return (
     <TaskGraphView
       tasks={tasks}

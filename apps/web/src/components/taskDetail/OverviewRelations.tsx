@@ -22,8 +22,8 @@ import type {
 import { TASK_STATUS_META } from "../../format";
 import { shortId } from "../../model/shortId";
 import { taskDisplayTitle } from "../../model/taskDisplay";
-import { buildTaskRelationIndex } from "../../model/taskPresentation";
-import type { TaskRelationIndex } from "../../model/taskPresentation";
+import { buildTaskRelationIndex } from "../../model/taskRelations";
+import type { TaskRelationIndex } from "../../model/taskRelations";
 import { TaskStatusBadge } from "../StatusBadge";
 import { DetailSection } from "./DetailSection";
 

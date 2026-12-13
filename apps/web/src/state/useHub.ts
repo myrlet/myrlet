@@ -28,7 +28,6 @@ import type {
   WorkerRecord,
 } from "../api/types";
 import { eventTaskId } from "./activityEvents";
-import { clearActivityCache } from "./activityRange";
 import { useCapabilities } from "./useCapabilities";
 import { useSpaces } from "./useSpaces";
 import { useActivityHints } from "./useActivityHints";
@@ -142,8 +141,6 @@ export function useHub() {
     setCapabilityRevision(0);
     setSpaceRevision(0);
     resetActivityHintsRef.current();
-    // Bearer-bearing Activity state never outlives the session.
-    clearActivityCache();
     // Worker commands watch this to drop a stale enrollment code and its owner.
     setViewGeneration((generation) => generation + 1);
   }, []);
@@ -581,8 +578,9 @@ export function useHub() {
     [refreshAll],
   );
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
       unmountedRef.current = true;
       restoreRef.current?.abort();
       clientRef.current = null;
@@ -592,9 +590,8 @@ export function useHub() {
         window.clearTimeout(refreshTimerRef.current);
         refreshTimerRef.current = null;
       }
-    },
-    [],
-  );
+    };
+  }, []);
 
   return {
     connection,

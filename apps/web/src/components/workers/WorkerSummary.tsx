@@ -15,9 +15,9 @@ import { formatProgressCounts, formatRelativeTime, formatTimestamp } from "../..
 import { shortId } from "../../model/shortId";
 import { workerSlots } from "../../model/workerInventory";
 import { workerLabel, isWorkerOnline } from "../../model/workerPresence";
-import { SlotBar } from "./WorkerCard";
-import { JsonViewer } from "../taskDetail/JsonViewer";
-import { DetailActionMenu } from "../taskDetail/DetailActionMenu";
+import { SlotBar } from "./SlotBar";
+import { JsonViewer } from "../../shared/ui/JsonViewer";
+import { DetailActionMenu } from "../../shared/ui/DetailActionMenu";
 import { WorkerDialog } from "./WorkerDialog";
 import { WorkerStatusBadge } from "../StatusBadge";
 import { HarnessGlyph, harnessName } from "./WorkerInventory";

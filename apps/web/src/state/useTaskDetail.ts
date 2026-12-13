@@ -32,7 +32,6 @@ interface UseTaskDetailOptions {
 export function useTaskDetail(options: UseTaskDetailOptions) {
   const { clientRef, hubConnected = true, onAuthFailure } = options;
 
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [selectedTask, setSelectedTask] = useState<TaskRecord | null>(null);
   const [selectedTree, setSelectedTree] = useState<TaskTreeResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -70,7 +69,6 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
     selectedIdRef.current = null;
     transportErrorRef.current = false;
     selectTokenRef.current += 1;
-    setSelectedTaskId(null);
     setSelectedTask(null);
     setSelectedTree(null);
     setDetailLoading(false);
@@ -232,7 +230,6 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
       selectedIdRef.current = taskId;
       treeLoadedForRef.current = null;
       pendingDetailRef.current = false;
-      setSelectedTaskId(taskId);
       setSelectedTask((current) => (current !== null && current.id === taskId ? current : null));
       setSelectedTree(null);
       setDetailError(null);
@@ -289,8 +286,7 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
   );
 
   return {
-    selectedTaskId,
-    /** The render-current selection, readable by frame handlers without a re-render. */
+    /** Request target for invalidation and retry. Canvas navigation lives in the workspace. */
     selectedIdRef,
     selectedTask,
     selectedTree,

@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { makeDeliverable, makeSnapshot, makeTaskRecord, makeWorker } from "../test/fixtures";
-import { buildTaskRelationIndex, selectTaskPresentation } from "./taskPresentation";
+import { buildTaskRelationIndex } from "./taskRelations";
+import { selectTaskPresentation } from "./taskPresentation";
 import { cardFacts, classifyLink, outputsOf, tokenCount } from "./triage";
 
 it("derives real upstream progress, active pace, and downstream titles from one index", () => {

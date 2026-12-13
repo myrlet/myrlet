@@ -5,12 +5,13 @@ import { memo } from "react";
 import { TaskCard, slotLabel, taskCardAriaParts } from "../TaskCard";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { formatCount } from "../../format";
-import { useTaskPresentation } from "../../state/TaskCardFacts";
+import { useTaskCardFacts, useTaskPresentation } from "../../state/TaskCardFacts";
 
 import { NODE_WIDTH, nodeHeightFor } from "../workAtlasLayout";
 import type { AtlasDensity } from "./atlasViewport";
 
 interface AtlasTaskNodeProps {
+  readonly summaryOnly?: boolean;
   readonly task: SnapshotTaskSummary;
   readonly x: number;
   readonly y: number;
@@ -58,6 +59,9 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const resolvedWidth = cardWidth ?? NODE_WIDTH;
   const cardHeight = cardHeightProp ?? nodeHeightFor(task.status);
   const presentation = useTaskPresentation(task, worker);
+  const { observeCard } = useTaskCardFacts();
+  // At low zoom the summary needs only Snapshot fields, except for unclaimed routing.
+  const needsDetail = !props.summaryOnly || task.claimedWorkerId === null;
   const slot = slotLabel(task.slotId);
   const workerOfflineDispatched =
     task.status === "dispatched" && task.claimedWorkerId !== null && presentation.worker.online === false;
@@ -105,7 +109,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   };
 
   return (
-    <div {...commonProps} inert={filteredOut || undefined}>
+    <div {...commonProps} ref={needsDetail ? observeCard : undefined} inert={filteredOut || undefined}>
       <button
         type="button"
         className="triage-open"

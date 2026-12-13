@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { useWorkspaceStore } from "./useWorkspaceStore";
+import { canvasSelection, useWorkspaceStore } from "./useWorkspaceStore";
 
 const state = useWorkspaceStore.getState;
 afterEach(() => state().resetWorkspaceUi());
@@ -7,28 +7,18 @@ afterEach(() => state().resetWorkspaceUi());
 it("owns only one workbench and clears per-session navigation", () => {
   state().setLayoutMode("workers");
   state().openWorkersWorkbench("worker-a");
-  expect(state()).toMatchObject({ workersWorkbenchOpen: true, selectedWorkerId: "worker-a" });
-  state().openTaskWorkbench("task-1");
-  expect(state()).toMatchObject({
-    workersWorkbenchOpen: false,
-    selectedWorkerId: null,
-    selectedTaskId: "task-1",
-    taskWorkbenchOpen: true,
-  });
-  state().closeTaskWorkbench();
-  state().setOverlay("adminAccessOpen", true);
+  expect(state().surface).toEqual({ kind: "workers", workerId: "worker-a" });
+  state().openTaskWorkbench({ id: "task-1", origin: "By Worker", order: ["task-1"], stack: [] });
+  expect(state().surface?.kind).toBe("task");
+  expect(canvasSelection(state())).toBe("task-1");
+  state().clearSelection();
+  state().openOverlay("adminAccess");
   state().resetWorkspaceUi();
-  expect(state()).toMatchObject({
-    layoutMode: "topology",
-    mode: "board",
-    taskWorkbenchOpen: false,
-    selectedTaskId: null,
-    adminAccessOpen: false,
-  });
+  expect(state()).toMatchObject({ layoutMode: "topology", surface: null, locatedTaskId: null });
 });
 
 it("locating a task keeps the canvas interactive", () => {
-  state().setMode("list");
+  state().openOverlay("list");
   state().locateTask("target");
-  expect(state()).toMatchObject({ mode: "board", selectedTaskId: "target", taskWorkbenchOpen: false });
+  expect(state()).toMatchObject({ surface: null, locatedTaskId: "target" });
 });

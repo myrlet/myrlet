@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "node check-imports.mjs && tsc -b && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

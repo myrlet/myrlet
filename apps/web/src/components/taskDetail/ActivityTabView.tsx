@@ -31,9 +31,9 @@ import {
 import type { ActivityItem, TaskRecord } from "../../api/types";
 import { isOmitted } from "../../api/types";
 import type { ActivityFilter } from "../../model/activityFilters";
-import { toggleIn } from "../../model/taskFilters";
+import { toggleIn } from "../../shared/toggleIn";
 import { useActivityUiCache } from "../../state/ActivityUiCacheContext";
-import { DetailActionMenu } from "./DetailActionMenu";
+import { DetailActionMenu } from "../../shared/ui/DetailActionMenu";
 import type { TaskActivityState } from "../../state/useTaskActivity";
 import { useActivityScroll } from "./useActivityScroll";
 import { ActivityTime } from "./activity/rowParts";
@@ -173,7 +173,7 @@ function ActivityTimeline({
     offscreenNewCount,
     goToBottom,
     goToTop,
-  } = useActivityScroll(task.id, activity, focusSeq);
+  } = useActivityScroll(task.id, activity, focusSeq, uiCache);
   const appliedFocusRef = useRef<number | null>(null);
 
   // Opening the search field moves focus into it without stealing focus on mount.

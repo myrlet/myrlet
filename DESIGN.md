@@ -198,10 +198,11 @@ Messages use role-aware text presentation. Adjacent reasoning blocks start colla
 
 ### 5. Frontend ownership
 
-- `App` composes the authentication gate and authenticated workspace. Its hooks own the Hub session and notifications across workspace mounts. `useHub` owns Snapshot, SSE, and enrollment. `useTaskDetail` owns selection and its reads.
-- `useWorkspaceStore` owns session-local UI and navigation state. The workspace resets it on unmount. `shared/ui` owns the Base UI adapters. Keep Hub data and authorization outside the UI store.
-- The Atlas owns its viewport, pointer gestures and saved positions. Task cards and the workbench share the presentation of Worker claims, preferences, wait reasons, reported progress and dependency relationships.
-- `styles/app.css` layers legacy styles below Tailwind utilities. `styles/tailwind.css` maps semantic utilities to theme tokens. `styles/tokens.css` defines the shared tokens. Tests are colocated with the feature they cover (`*.test.ts` / `*.test.tsx`), with workspace flows covering the integration; see [Frontend test boundary](apps/web/TESTS.md).
+- Keep Base UI imports in `src/shared/ui/`. Its thin adapters own focus, dismissal and positioning. Shared controls accept values and callbacks and stay independent of Myrlet models, state and clients. Keep task links and worker capacity displays in their domains. Extract common UI when multiple consumers share a real interaction.
+- `App` composes authentication and the workspace. `useHub` and its hooks own transport, Snapshot, SSE, permissions and request lifetimes. `useTaskDetail` owns the active request target and response fencing. `useWorkspaceStore` owns shared navigation, the canvas highlight and one top-level surface. `useWorkspaceNavigation` pairs reading actions with detail requests. Keep local interactions in React and release workspace caches and navigation on unmount.
+- Prefer Snapshot fields. Supplement visible cards only for missing facts, reuse selected records and tree reads, and reconcile in-flight requests by task ID and version. Keep cancellation and concurrency limits in the data hooks. Context distributes the resulting projections.
+- Views consume hooks and pure `src/model/` projections. Models can use protocol types and pure utilities. Keep React, network requests and component imports out of models. The Atlas owns viewport, gestures and saved positions. Split graph calculations, layout and rendering by responsibility. Prefer existing mechanisms over speculative wrappers or new frameworks. The Web build checks import direction with `check-imports.mjs`.
+- `styles/tokens.css` owns shared tokens. `styles/tailwind.css` maps semantic utilities to those tokens and `styles/app.css` layers legacy styles below utilities. Keep tests beside their feature. See [Frontend test boundary](apps/web/TESTS.md).
 
 ### 6. Verification
 

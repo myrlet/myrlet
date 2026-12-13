@@ -229,7 +229,7 @@ describe("useTaskDetail read path", () => {
       pending.get("t1")?.(readOf(makeTaskRecord("t1", { task: { title: "t1" } })));
       await first;
     });
-    expect(result.current.selectedTaskId).toBe("t2");
+    expect(result.current.selectedIdRef.current).toBe("t2");
     expect(result.current.selectedTask?.id).toBe("t2");
   });
 
