@@ -83,19 +83,20 @@ async fn stream<W: Write>(
     let mut emitted = 0usize;
     let mut backoff = Backoff::new();
     loop {
-        let mut stream = match client.open_events().await {
-            Ok(stream) => stream,
+        // Subscribe first. If the snapshot fails, discard the stream before backing off.
+        let connect = async {
+            let stream = client.open_events().await?;
+            client.snapshot().await.map(|snapshot| (stream, snapshot))
+        };
+        let (mut stream, snapshot) = match connect.await {
+            Ok(connection) => connection,
             Err(error) if error.is_retryable() => {
                 tokio::time::sleep(backoff.take()).await;
                 continue;
             }
             Err(error) => return Err(runtime(error)),
         };
-        render_result(output::snapshot_line(
-            stdout,
-            &client.snapshot().await.map_err(runtime)?,
-            json,
-        ))?;
+        render_result(output::snapshot_line(stdout, &snapshot, json))?;
         let mut delivered = false;
         loop {
             match stream.next().await {

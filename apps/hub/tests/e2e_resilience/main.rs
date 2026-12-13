@@ -18,6 +18,7 @@ mod idempotency;
 mod lock;
 mod long_task;
 mod metrics;
+mod owner_loop;
 mod progress;
 mod real_harness;
 mod result_boundary;
