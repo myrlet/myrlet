@@ -24,7 +24,7 @@ function LaneTask({ task, selected, onOpen }: { task: SnapshotTaskSummary; selec
   const slot = slotLabel(task.slotId);
   return (
     <div
-      ref={observeCard}
+      ref={task.status === "dispatched" && !task.progressSummary?.totalSteps && task.executorKind ? undefined : observeCard}
       className="slot-task-card relative flex h-[208px] cursor-pointer overflow-hidden rounded-card bg-card"
       data-task-id={task.id}
       data-status={task.status}
@@ -36,7 +36,7 @@ function LaneTask({ task, selected, onOpen }: { task: SnapshotTaskSummary; selec
         aria-pressed={selected}
         aria-label={taskCardAriaParts(presentation, { slotLabel: slot }).join(" — ")}
       />
-      <TaskCard presentation={presentation} slot={slot} inWorkerLane={!!slot} />
+      <TaskCard presentation={presentation} slot={slot} />
     </div>
   );
 }

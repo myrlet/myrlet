@@ -48,13 +48,6 @@
   cursor: not-allowed;
 }
 
-.space-picker-kicker {
-  flex: none;
-  color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 650;
-  letter-spacing: 0.07em;
-}
 
 .space-picker-value {
   min-width: 0;
@@ -171,9 +164,6 @@
     max-width: min(260px, calc(100vw - 92px));
   }
 
-  .space-picker-kicker {
-    font-size: var(--text-2xs);
-  }
 
   .space-picker-value {
     max-width: 92px;

@@ -67,7 +67,6 @@ export function SpacePicker({
             title={current === null ? "No Spaces" : `Space: ${current.name} · ${countHint}`}
             disabled={options.length === 0}
           >
-            <span className="space-picker-kicker">Space</span>
             <span className="space-picker-value truncate">{current?.name ?? "None"}</span>
             {current === null ? null : <span className="space-picker-count tabular">{visibleCount}</span>}
             <ChevronDown size={12} aria-hidden="true" className="space-picker-chevron" />

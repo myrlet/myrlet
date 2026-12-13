@@ -13,7 +13,7 @@ it('combines explicit links and rendered GitHub references without mixing in Tas
   const all=taskDeliverables(task);
   render(<><ResultAndArtifacts task={task}/><TaskRelatedResources related={all.filter(isRelated)}/></>);
   const outputs=screen.getByRole('list',{name:'Deliverable links'});
-  expect(within(outputs).getByRole('link',{name:/Patch/})).toBeTruthy();
+  expect(within(outputs).getByRole('link',{name:/acme\/demo #42 · Open PR/})).toBeTruthy();
   expect(within(outputs).getByRole('link',{name:'Guide'}).getAttribute('href')).toBe('https://example.com/guide.pdf');
   expect(await within(outputs).findByRole('link',{name:/acme\/demo #99/})).toBeTruthy();
   const related=screen.getByRole('list',{name:'Related resources list'});
@@ -30,7 +30,7 @@ it('automatically reveals active detail and preserves a manual collapse on refre
   expect(row.open).toBe(false);
   view.rerender(<PlanSection steps={active} status="finished" live={false}/>);
   expect(view.container.querySelector('[aria-current="step"]')).toBeNull();
-  expect(view.container.querySelector<HTMLDetailsElement>('.overview-plan-disclosure')?.open).toBe(true);
+  expect(view.container.querySelector<HTMLDetailsElement>('.overview-plan-disclosure')?.open).toBe(false);
 });
 
 it('keeps state, estimated width and resolution count independent for every ordered pair', () => {

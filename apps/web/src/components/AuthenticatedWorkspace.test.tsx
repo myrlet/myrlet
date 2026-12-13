@@ -317,8 +317,8 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
       screen.getByText(/All quiet — no active tasks or dependency graphs/i),
     ).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: /Open History \(1\)/i }),
-    ).toBeTruthy();
+      screen.getByRole("button", { name: /^History 1 finished/i }).getAttribute("aria-expanded"),
+    ).toBe("true");
   });
 
   it("has no global search or palette entry and ignores the palette hotkey", () => {

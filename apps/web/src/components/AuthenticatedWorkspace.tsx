@@ -43,7 +43,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const closeSurface = useWorkspaceStore((s) => s.closeSurface);
   const reset = useWorkspaceStore((s) => s.resetWorkspaceUi);
   useEffect(() => reset, [reset]);
-  const promptsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const selectProjection = useCallback(
     (next: WorkspaceProjection) => {
@@ -177,7 +176,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           <WorkspaceChrome
             connection={hub.connection}
             workers={workers}
-            promptsTriggerRef={promptsTriggerRef}
             theme={theme}
             onChangeTheme={onChangeTheme}
             onDisconnect={() => void hub.logout()}
@@ -252,7 +250,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               clientRef={hub.clientRef}
               spaces={spaces}
               workers={workers}
-              returnFocusRef={promptsTriggerRef}
+              returnFocusRef={settingsTriggerRef}
               onClose={closeSurface}
               onCopyText={copyText}
             />

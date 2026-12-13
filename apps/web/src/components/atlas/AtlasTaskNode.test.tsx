@@ -82,9 +82,7 @@ describe("Atlas Task card information allocation", () => {
     expect(container.querySelector('.task-card-status[data-status="draft"]')).not.toBeNull();
     expect(container.querySelector('.task-card-status[data-status="held"]')).toBeNull();
     expect(statusName(container)).toBe("Draft");
-    expect(textOf(container, ".triage-body")).toBe(
-      "Not released for execution",
-    );
+    expect(textOf(container, ".triage-body")).not.toContain("Not released for execution");
     expect(container.querySelector(".triage-owner")?.textContent).toBe("…");
     expect(container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain(
       "Draft, not released for execution",
@@ -194,7 +192,7 @@ describe("Atlas Task card information allocation", () => {
     expect(textOf(container, ".triage-owner")).toBe("local · offline");
     const worker = container.querySelector(".triage-owner");
     expect(worker?.getAttribute("data-kind")).toBe("assigned");
-    expect(textOf(container, ".triage-footer")).toContain("113 events");
+    expect(textOf(container, ".triage-footer")).not.toContain("113 events");
 
     expect(container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("Slot 2");
 

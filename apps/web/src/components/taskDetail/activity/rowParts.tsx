@@ -1,15 +1,24 @@
 /** Shared chrome for one Activity timeline row: head, toggle, status/error badges, IO blocks. */
 
 import type { ReactNode } from "react";
-import { ChevronRight, Copy } from "lucide-react";
+import { Copy } from "lucide-react";
 
-const clock = new Intl.DateTimeFormat(undefined, { hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const clock = new Intl.DateTimeFormat(undefined, {
+  hourCycle: "h23",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
 
 export function ActivityTime({ ms }: { ms?: number | null }) {
   if (ms == null) return null;
   const date = new Date(ms);
   if (!Number.isFinite(date.getTime())) return null;
-  return <time className="activity-clock tabular" dateTime={date.toISOString()} title={date.toLocaleString()}>{clock.format(date)}</time>;
+  return (
+    <time className="activity-clock tabular" dateTime={date.toISOString()} title={date.toLocaleString()}>
+      {clock.format(date)}
+    </time>
+  );
 }
 
 interface RowHeaderProps {
@@ -23,7 +32,7 @@ interface RowHeaderProps {
   readonly expandable: boolean;
   readonly expanded: boolean;
   readonly bodyId: string;
-  readonly icon: ReactNode;
+  readonly kind: string;
   readonly trailing?: ReactNode;
   readonly onToggle: () => void;
 }
@@ -39,79 +48,44 @@ export function RowHeader({
   expandable,
   expanded,
   bodyId,
-  icon,
+  kind,
   trailing,
   onToggle,
 }: RowHeaderProps) {
-  const showStatus =
-    statusLabel !== null && (status === "running" || status === "incomplete");
-  const handleHeadClick = (event: React.MouseEvent<HTMLDivElement>): void => {
-    if (!expandable) return;
-    const target = event.target;
-    if (target instanceof Element && target.closest("button, a")) {
-      return;
-    }
-    onToggle();
-  };
-
-  return (
-    <div
-      className="activity-row-head"
-      data-expandable={expandable ? "true" : undefined}
-      onClick={handleHeadClick}
-    >
-      {icon}
-      <span className="activity-seq mono tabular" title={`Sequence ${seq}`}>
-        #{String(seq).padStart(3, "0")}
+  const sequence = `#${String(seq).padStart(3, "0")}`;
+  const content = (
+    <>
+      <span className="log-time" title={sequence}>
+        {timestampMs == null ? sequence : <ActivityTime ms={timestampMs} />}
       </span>
-      {expandable ? (
-        <button
-          type="button"
-          className="activity-toggle"
-          aria-expanded={expanded}
-          aria-controls={bodyId}
-          onClick={onToggle}
-          title={expanded ? "Collapse this item" : "Expand this item"}
-        >
-          <ChevronRight size={12} aria-hidden="true" className="activity-chevron" />
-          <span className="activity-kind">{label}</span>
-          {!expanded && preview !== null ? (
-            <span className="activity-row-preview" title={preview}>
-              {preview}
-            </span>
-          ) : null}
-          <span className="visually-hidden">
-            {expanded ? " — collapse" : " — expand"}
-          </span>
-        </button>
-      ) : (
-        <span className="activity-toggle-static">
-          <span className="activity-chevron-spacer" aria-hidden="true" />
-          <span className="activity-kind">{label}</span>
-          {preview !== null ? (
-            <span className="activity-row-preview" title={preview}>
-              {preview}
-            </span>
-          ) : null}
-        </span>
-      )}
-      {trailing ?? null}
-      {showStatus ? (
-        <span className="activity-status" data-status={status ?? undefined}>
-          {statusLabel}
-        </span>
-      ) : null}
-      {errorKind !== null ? (
-        <span
-          className="activity-status"
-          data-status={errorKind === "harness" ? "error" : "tool-error"}
-          title="Reported by the Harness; Activity is not a Task verdict."
-        >
+      <span className="log-kind" title={label}>
+        {kind}
+      </span>
+      <span className="log-summary" title={preview ?? label}>
+        {preview || label}
+      </span>
+      {trailing}
+      {(status === "running" || status === "incomplete") && <span className="log-status">{statusLabel}</span>}
+      {errorKind && (
+        <span className="visually-hidden">
           {errorKind === "harness" ? "Harness error" : "Tool reported error"}
         </span>
-      ) : null}
-      <ActivityTime ms={timestampMs} />
-    </div>
+      )}
+    </>
+  );
+  return expandable ? (
+    <button
+      type="button"
+      className="activity-toggle log-line"
+      aria-expanded={expanded}
+      aria-controls={bodyId}
+      aria-label={`${sequence} ${label} · ${preview ?? ""} — ${expanded ? "collapse" : "expand"}`}
+      onClick={onToggle}
+    >
+      {content}
+    </button>
+  ) : (
+    <div className="log-line">{content}</div>
   );
 }
 
@@ -142,11 +116,7 @@ export function IoBlock({ label, text, copyName, onCopy, onOpenWide, tone = "out
           <span>Copy</span>
         </button>
         {onOpenWide === undefined ? null : (
-          <button
-            type="button"
-            className="button button-sm button-ghost activity-io-wide"
-            onClick={onOpenWide}
-          >
+          <button type="button" className="button button-sm button-ghost activity-io-wide" onClick={onOpenWide}>
             Wide view
           </button>
         )}

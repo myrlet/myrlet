@@ -343,7 +343,6 @@ body:has(.bench) .workspace-view-layer * {
   color: var(--text-primary);
   border-color: var(--border-strong);
 }
-.workspace-filter-slot { opacity: .5; pointer-events: none; }
 
 .workspace-bar .workspace-settings-trigger {
   width: 30px;
@@ -544,9 +543,6 @@ body:has(.bench) .workspace-view-layer * {
     display: none;
   }
 
-  .workspace-chrome .space-picker-kicker {
-    display: none;
-  }
 
   .workspace-chrome .space-picker-trigger {
     max-width: 150px;

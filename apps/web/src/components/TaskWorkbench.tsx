@@ -4,14 +4,13 @@ import type { WorkspaceHub } from "../state/workspaceHub";
 import type { useWorkspaceNavigation } from "../state/useWorkspaceNavigation";
 import { WorkbenchShell } from "./WorkbenchShell";
 import { Tooltip } from "../shared/ui/Tooltip";
-import { Kbd } from "./Kbd";
+import { TaskActions } from "./taskDetail/TaskActions";
 import { DetailErrorNotice } from "./taskDetail/DetailErrorNotice";
 import { InlineExecutionDetails } from "./taskDetail/InlineExecutionDetails";
-import { JsonViewer } from "../shared/ui/JsonViewer";
 import { ResultAndArtifacts } from "./taskDetail/ResultAndArtifacts";
 import { TaskContext } from "./taskDetail/TaskContext";
 
-const modes = ["Activity", "Result & Artifacts", "JSON"] as const;
+const modes = ["Deliverables", "Activity"] as const;
 type Mode = (typeof modes)[number];
 interface Props {
   hub: WorkspaceHub;
@@ -42,7 +41,9 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
       d.links.length ||
       d.artifacts.length;
     setChoice((previous) =>
-      previous?.id === task.id ? previous : { id: task.id, mode: result ? modes[1] : modes[0] },
+      previous?.id === task.id
+        ? previous
+        : { id: task.id, mode: result && task.status !== "dispatched" ? modes[0] : modes[1] },
     );
   }, [task]);
   const mode = choice?.id === id ? choice?.mode : null;
@@ -56,6 +57,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
       onClose={clearSelection}
       onStep={step}
       fallbackRef={fallbackRef}
+      actions={task && <TaskActions key={task.id} task={task} clientRef={clientRef} onCopyText={onCopyText} />}
       header={
         <>
           <div className="bench-nav">
@@ -64,7 +66,12 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
               {reading?.origin}
             </button>
             {!!reading?.stack.length && (
-              <button type="button" onClick={nav.back} title="Back to previous task" aria-label="Back to previous task">
+              <button
+                type="button"
+                onClick={nav.back}
+                title="Back to previous task"
+                aria-label="Back to previous task"
+              >
                 <Undo2 size={14} />
                 <span>Back to previous task</span>
               </button>
@@ -76,15 +83,18 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                 </button>
               </Tooltip>
               <Tooltip label="Next task (J)">
-                <button type="button" aria-label="Next task" disabled={index < 0 || index >= total - 1} onClick={() => step(1)}>
+                <button
+                  type="button"
+                  aria-label="Next task"
+                  disabled={index < 0 || index >= total - 1}
+                  onClick={() => step(1)}
+                >
                   <ArrowDown size={14} />
                 </button>
               </Tooltip>
               <span className="tabular">
                 {index < 0 ? "—" : index + 1} / {total}
               </span>
-              <Kbd>J</Kbd>
-              <Kbd>K</Kbd>
             </div>
           </div>
           <div
@@ -95,7 +105,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
             onKeyDown={(event) => {
               if (!mode) return;
               const i = modes.indexOf(mode);
-              const next = { Home: 0, End: 2, ArrowLeft: (i + 2) % 3, ArrowRight: (i + 1) % 3 }[event.key];
+              const next = { Home: 0, End: 1, ArrowLeft: 1 - i, ArrowRight: 1 - i }[event.key];
               if (next === undefined) return;
               event.preventDefault();
               changeMode(modes[next]);
@@ -113,6 +123,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                 onClick={() => changeMode(item)}
               >
                 {item}
+                {item === "Activity" && task && <span className="tabular text-muted">{task.activityCount}</span>}
               </button>
             ))}
           </div>
@@ -128,7 +139,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
         />
       )}
       {task && mode ? (
-        <div className="bench-split min-h-0 flex-1 lg:grid-cols-[380px_minmax(0,1fr)]" key={task.id}>
+        <div className="bench-split min-h-0 flex-1" key={task.id}>
           <TaskContext
             task={task}
             hub={hub}
@@ -137,7 +148,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
             onInspectWorkers={onInspectWorkers}
           />
           <section className="bench-reader detail-body" role="tabpanel" aria-label={mode} key={mode}>
-            <div className="bench-column mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 py-6 md:px-8">
+            <div className="bench-column mx-auto flex min-h-full w-full flex-col px-4 py-6 md:px-8">
               {mode === "Activity" && (
                 <InlineExecutionDetails
                   task={task}
@@ -146,10 +157,9 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                   onCopyText={onCopyText}
                 />
               )}
-              {mode === "Result & Artifacts" && (
+              {mode === "Deliverables" && (
                 <ResultAndArtifacts task={task} clientRef={clientRef} onCopyText={onCopyText} />
               )}
-              {mode === "JSON" && <JsonViewer label="Task JSON" value={task} onCopyText={onCopyText} />}
             </div>
           </section>
         </div>

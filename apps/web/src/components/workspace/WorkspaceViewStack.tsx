@@ -59,7 +59,6 @@ export function WorkspaceViewStack({
     tasksStatuses.length === 0 ? null : tasksStatuses.map((status) => TASK_STATUS_META[status].label).join(", ");
 
   const [historyChoice, setHistoryChoice] = useState<{ space: string | null; open: boolean }>();
-  const historyOpen = historyChoice?.space === currentSpace ? historyChoice.open : model.archiveOnly;
   const setHistoryOpen = (open: boolean) => setHistoryChoice({ space: currentSpace, open });
   const history = useMemo(
     () => (projection === "workers" ? partitionTopologyTasks(scopedTasks, "workers") : topology),
@@ -71,6 +70,9 @@ export function WorkspaceViewStack({
   );
   const canvasTaskIds = useMemo(() => new Set(matchingCards.map((task) => task.id)), [matchingCards]);
   const standaloneHistoryCount = history.standaloneFinished.length + history.standaloneCancelled.length;
+
+  const historyOnly = history.canvasTasks.length === 0 && standaloneHistoryCount > 0;
+  const historyOpen = historyChoice?.space === currentSpace ? historyChoice.open : historyOnly;
 
   const [flyToTaskId, setFlyToTaskId] = useState<string | null>(null);
   const focusTaskOnCanvas = (id: string) => {
@@ -98,7 +100,7 @@ export function WorkspaceViewStack({
       <div className="workspace-task-surface">
         <div className="view-body" data-view="board" ref={workspaceRef}>
           <div className="workspace-view-layer" inert={!boardMode ? true : undefined}>
-            <div className="topology-column">
+            <div className="topology-column" data-history-only={historyOnly || undefined}>
               <div className="topology-canvas-pane">
                 {projection === "topology" ? (
                   <TaskGraphView

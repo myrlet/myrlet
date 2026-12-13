@@ -1,11 +1,12 @@
 import { type ReactNode, type RefObject } from "react";
 import { X } from "lucide-react";
 import { Dialog } from "../shared/ui/Dialog";
-import { Kbd } from "./Kbd";
+import { Tooltip } from "../shared/ui/Tooltip";
 
 interface Props {
   label: string;
   header: ReactNode;
+  actions?: ReactNode;
   children: ReactNode;
   onClose: () => void;
   onStep?: (delta: number) => void;
@@ -13,12 +14,12 @@ interface Props {
 }
 
 /** A fixed frame with an inert canvas and independently scrolling panes. */
-export function WorkbenchShell({ label, header, children, onClose, onStep, fallbackRef }: Props) {
+export function WorkbenchShell({ label, header, actions, children, onClose, onStep, fallbackRef }: Props) {
   return (
     <Dialog
       label={label}
       workbench
-      className="bench flex flex-col overflow-hidden bg-surface text-ink"
+      className="bench flex flex-col overflow-clip bg-surface text-ink"
       onClose={onClose}
       returnFocus={fallbackRef}
       onKeyDown={(event) => {
@@ -44,10 +45,14 @@ export function WorkbenchShell({ label, header, children, onClose, onStep, fallb
     >
       <header className="bench-bar">
         {header}
-        <button type="button" className="bench-close" onClick={onClose} aria-label="Close workbench">
-          <X size={16} />
-          <Kbd>Esc</Kbd>
-        </button>
+        <div className="bench-actions flex items-center gap-1 justify-self-end">
+          {actions}
+          <Tooltip label="Close (Esc)">
+            <button type="button" className="bench-close" onClick={onClose} aria-label="Close workbench">
+              <X size={16} />
+            </button>
+          </Tooltip>
+        </div>
       </header>
       {children}
     </Dialog>

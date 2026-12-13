@@ -184,9 +184,7 @@ export interface TaskPresentation {
   readonly totalArtifacts: number;
   readonly promptExcerpt: string;
   readonly timeout: string | null;
-  readonly tokens: number | null;
   readonly duration: string | null;
-  readonly activityCount: number;
   readonly requiredCapabilities: readonly string[];
   readonly missingCapabilities: readonly string[];
   readonly satisfiedCapabilities: readonly string[];
@@ -258,12 +256,10 @@ export function selectTaskPresentation(
     imageCount: facts?.imageCount ?? 0,
     promptExcerpt: facts?.promptExcerpt ?? "",
     timeout: facts?.timeout ?? null,
-    tokens: facts?.tokens ?? null,
     duration:
       facts?.startedAtMs != null && facts.endedAtMs != null
         ? formatDuration(facts.startedAtMs, facts.endedAtMs)
         : recordedElapsed(task),
-    activityCount: task.activityCount,
     requiredCapabilities,
     missingCapabilities,
     satisfiedCapabilities: requiredCapabilities.filter((name) => !missingCapabilities.includes(name)),

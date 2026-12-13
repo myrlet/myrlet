@@ -5,6 +5,9 @@ import type { ActivityItem } from "../../api/types";
 import type { TaskActivityState } from "../../state/useTaskActivity";
 import { makeTaskRecord } from "../../test/fixtures";
 import { archiveDownloadFilename } from "./activityFacts";
+import { TaskActions } from "./TaskActions";
+import { HubApiError } from "../../api/http";
+import type { HubClient } from "../../api/client";
 import { ActivityTabView } from "./ActivityTabView";
 
 afterEach(cleanup);
@@ -103,7 +106,9 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
   it("shows a single loading, empty or error message before a Task has a run", () => {
     const task = makeTaskRecord("draft-empty", { status: "draft", activityCount: 0 });
     const state = makeActivityState([]);
-    const timeline = (activity: typeof state) => <ActivityTabView task={task} activity={activity} onCopyText={vi.fn()} hideTelemetry />;
+    const timeline = (activity: typeof state) => (
+      <ActivityTabView task={task} activity={activity} onCopyText={vi.fn()} />
+    );
     const view = render(timeline({ ...state, awaitingFirstPage: true }));
     expect(screen.getByRole("status").textContent).toBe("Loading Activity…");
     expect(screen.queryByText(/No Activity captured|No claim or run/)).toBeNull();
@@ -120,19 +125,16 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       activityCount: allKinds.length,
     });
     const { container } = render(
-      <ActivityTabView
-        task={task}
-        activity={makeActivityState(allKinds)}
-        onCopyText={vi.fn()}
-        hideTelemetry
-      />,
+      <ActivityTabView task={task} activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />,
     );
 
     // Loaded count stays passive without an error alarm; Errors filter carries the count (2).
-    expect(container.querySelector(".activity-count")?.textContent).toContain(`${allKinds.length}/${allKinds.length}`);
+    expect(container.querySelector(".activity-count")?.textContent).toContain(
+      `${allKinds.length}/${allKinds.length}`,
+    );
     expect(
-      within(screen.getByRole("group", { name: "Filter Activity" }))
-        .getByRole("button", { name: /^Errors/ }).textContent,
+      within(screen.getByRole("group", { name: "Filter Activity" })).getByRole("button", { name: /^Errors/ })
+        .textContent,
     ).toContain("2");
 
     for (const item of allKinds) {
@@ -163,26 +165,26 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     // Errors keeps the failed command and the Harness error.
     fireEvent.click(filters.getByRole("button", { name: /^Errors/ }));
     expect(filters.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("false");
-    expect(filters.getAllByRole("button", { pressed: true })).toEqual([filters.getByRole("button", { name: /^Errors/ })]);
+    expect(filters.getAllByRole("button", { pressed: true })).toEqual([
+      filters.getByRole("button", { name: /^Errors/ }),
+    ]);
     expect(shownSeqs()).toEqual(["1", "2"]);
 
-    // Tools is the shared command/fileRead/fileChange/toolCall bucket.
-    fireEvent.click(filters.getByRole("button", { name: "Tools" }));
-    expect(shownSeqs()).toEqual(["1", "5", "6", "7"]);
+    // Files includes only file reads and changes.
+    fireEvent.click(filters.getByRole("button", { name: "Files" }));
+    expect(shownSeqs()).toEqual(["5", "6"]);
     // The count is the actual filtered rows over the full captured total.
-    expect(container.querySelector(".activity-count")?.textContent).toBe(
-      `4/${allKinds.length}`,
-    );
+    expect(container.querySelector(".activity-count")?.textContent).toBe(`2/${allKinds.length}`);
 
-    // Msgs keeps only actual message content.
-    fireEvent.click(filters.getByRole("button", { name: "Msgs" }));
+    // Messages keeps only actual message content.
+    fireEvent.click(filters.getByRole("button", { name: "Messages" }));
     expect(shownSeqs()).toEqual(["0"]);
 
-    // The compact toolbar exposes exactly All / Errors / Tools / Msgs.
+    // The compact toolbar exposes exactly All / Errors / Files / Messages.
     const filterNames = within(screen.getByRole("group", { name: "Filter Activity" }))
       .getAllByRole("button")
       .map((button) => button.textContent?.replace(/\d+/g, "").trim());
-    expect(filterNames).toEqual(["All", "Errors", "Tools", "Msgs"]);
+    expect(filterNames).toEqual(["All", "Errors", "Files", "Messages"]);
     expect(filters.queryByRole("button", { name: "Notifications" })).toBeNull();
   });
 
@@ -192,18 +194,11 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       activityCount: allKinds.length,
     });
     const { container } = render(
-      <ActivityTabView
-        task={task}
-        activity={makeActivityState(allKinds)}
-        onCopyText={vi.fn()}
-        hideTelemetry
-      />,
+      <ActivityTabView task={task} activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />,
     );
 
     expect(screen.queryByRole("searchbox", { name: "Search Activity" })).toBeNull();
-    const trigger = screen.getByRole("button", { name: "More Activity actions" });
-    fireEvent.click(trigger);
-    fireEvent.click(screen.getByRole("menuitem", { name: "Search Activity" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
     const search = screen.getByRole("searchbox", { name: "Search Activity" });
     expect(document.activeElement).toBe(search);
     expect(search.closest(".activity-search-full")).not.toBeNull();
@@ -227,15 +222,9 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       activityCount: allKinds.length,
     });
     const { container } = render(
-      <ActivityTabView
-        task={task}
-        activity={makeActivityState(allKinds)}
-        onCopyText={vi.fn()}
-        hideTelemetry
-      />,
+      <ActivityTabView task={task} activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "More Activity actions" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Search Activity" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
     const search = screen.getByRole("searchbox", { name: "Search Activity" });
     const shownSeqs = (): string[] =>
       Array.from(
@@ -245,9 +234,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
 
     fireEvent.change(search, { target: { value: "cargo" } });
     expect(shownSeqs()).toEqual(["1"]);
-    expect(container.querySelector(".activity-count")?.textContent).toBe(
-      `1/${allKinds.length}`,
-    );
+    expect(container.querySelector(".activity-count")?.textContent).toBe(`1/${allKinds.length}`);
 
     fireEvent.change(search, { target: { value: "src/config.rs" } });
     expect(shownSeqs()).toEqual(["6"]);
@@ -276,12 +263,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       activityCount: 1,
     });
     const { container } = render(
-      <ActivityTabView
-        task={task}
-        activity={makeActivityState(items)}
-        onCopyText={vi.fn()}
-        hideTelemetry
-      />,
+      <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />,
     );
     const row = container.querySelector<HTMLElement>('li[data-seq="0"]');
     expect(row).not.toBeNull();
@@ -303,18 +285,11 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       activityCount: 3,
     });
     const { container } = render(
-      <ActivityTabView
-        task={task}
-        activity={makeActivityState(items)}
-        onCopyText={vi.fn()}
-        hideTelemetry
-      />,
+      <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />,
     );
     const topLevel = container.querySelectorAll(".activity-list > li");
     expect(topLevel).toHaveLength(2);
-    expect(container.querySelector(".activity-reasoning-group")?.textContent).toContain(
-      "2 empty reasoning steps",
-    );
+    expect(container.querySelector(".activity-reasoning-group")?.textContent).toContain("2 empty reasoning steps");
     expect(
       Array.from(container.querySelectorAll<HTMLElement>("li[data-seq]"), (element) =>
         element.getAttribute("data-seq"),
@@ -326,9 +301,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     const toggle = row?.querySelector<HTMLElement>(".activity-toggle");
     expect(toggle).not.toBeNull();
     fireEvent.click(toggle as HTMLElement);
-    expect(row?.textContent).toContain(
-      "No reasoning text or provider display summary was supplied",
-    );
+    expect(row?.textContent).toContain("No reasoning text or provider display summary was supplied");
   });
 
   it("preserves nonempty reasoning rows and full chronology between empty groups", () => {
@@ -346,12 +319,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       activityCount: items.length,
     });
     const { container } = render(
-      <ActivityTabView
-        task={task}
-        activity={makeActivityState(items)}
-        onCopyText={vi.fn()}
-        hideTelemetry
-      />,
+      <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />,
     );
 
     // Two empty groups (0–1, 5–6); the nonempty and single-empty rows stay flat.
@@ -368,42 +336,20 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     ).toEqual(["0", "1", "2", "3", "4", "5", "6"]);
   });
 
-  it("surfaces jumps and offers bulk expansion and raw archive actions in the menu", () => {
-    const task = makeTaskRecord("task-icon-actions", {
-      status: "finished",
-      activityCount: allKinds.length,
-    });
-    const onOpenLastMessage = vi.fn();
-    const onDownloadArchive = vi.fn();
+  it("keeps jumps in the sticky bar and bulk expansion in the menu", () => {
+    const task = makeTaskRecord("task-icon-actions", { status: "finished", activityCount: allKinds.length });
     const { container } = render(
-      <ActivityTabView
-        task={task}
-        activity={makeActivityState(allKinds)}
-        onCopyText={vi.fn()}
-        onOpenLastMessage={onOpenLastMessage}
-        onDownloadArchive={onDownloadArchive}
-        hideTelemetry
-      />,
+      <ActivityTabView task={task} activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />,
     );
-
-    for (const name of ["More Activity actions"]) {
-      const button = screen.getByRole("button", { name });
-      expect(button.classList.contains("activity-util-icon")).toBe(true);
-      expect(button.querySelector("svg")).not.toBeNull();
-    }
-    expect(container.querySelector(".activity-toolbar-utilities")).not.toBeNull();
     expect(screen.getByRole("button", { name: "Top" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Bottom" })).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "More Activity actions" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Last message" }));
-    expect(onOpenLastMessage).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(screen.getByRole("button", { name: "More Activity actions" }));
-    expect(screen.getByRole("menuitem", { name: /Expand all/ })).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: /Collapse all/ })).toBeTruthy();
-    fireEvent.click(screen.getByRole("menuitem", { name: /Download raw logs/ }));
-    expect(onDownloadArchive).toHaveBeenCalledTimes(1);
+    for (const action of ["Expand all", "Collapse all"]) {
+      fireEvent.click(screen.getByRole("button", { name: "More Activity actions" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: action }));
+      expect(container.querySelectorAll(".activity-toggle[aria-expanded=true]").length > 0).toBe(
+        action === "Expand all",
+      );
+    }
   });
 
   it("distinguishes supplied, metadata-only, and raw-only reasoning summaries", () => {
@@ -426,19 +372,12 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       activityCount: 4,
     });
     const { container } = render(
-      <ActivityTabView
-        task={task}
-        activity={makeActivityState(items)}
-        onCopyText={vi.fn()}
-        hideTelemetry
-      />,
+      <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />,
     );
 
     // Only the two consecutive empty blocks collapse; the supplied summary
     // keeps its own row and all three observations remain in order.
-    expect(container.querySelector(".activity-reasoning-group")?.textContent).toContain(
-      "2 empty reasoning steps",
-    );
+    expect(container.querySelector(".activity-reasoning-group")?.textContent).toContain("2 empty reasoning steps");
     expect(container.querySelectorAll(".activity-reasoning-group")).toHaveLength(1);
 
     const supplied = container.querySelector<HTMLElement>('li[data-seq="0"]');
@@ -462,14 +401,10 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     fireEvent.click(metadataOnly?.querySelector(".activity-toggle") as Element);
     expect(metadataOnly?.textContent).toContain("1.2s");
     expect(metadataOnly?.textContent).toContain("~40 tokens");
-    expect(metadataOnly?.textContent).toContain(
-      "No reasoning text or provider display summary was supplied",
-    );
+    expect(metadataOnly?.textContent).toContain("No reasoning text or provider display summary was supplied");
 
     fireEvent.click(rawOnly?.querySelector(".activity-toggle") as Element);
-    expect(rawOnly?.textContent).toContain(
-      "No reasoning text or provider display summary was supplied",
-    );
+    expect(rawOnly?.textContent).toContain("No reasoning text or provider display summary was supplied");
   });
 
   it("renders emitted non-redacted thinking text separately from a provider summary", () => {
@@ -494,12 +429,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       activityCount: 2,
     });
     const { container } = render(
-      <ActivityTabView
-        task={task}
-        activity={makeActivityState(items)}
-        onCopyText={vi.fn()}
-        hideTelemetry
-      />,
+      <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />,
     );
 
     // Nonempty reasoning is never collapsed: both blocks render as their own rows.
@@ -509,20 +439,14 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     fireEvent.click(withBoth?.querySelector(".activity-toggle") as Element);
     expect(withBoth?.textContent).toContain("Provider display summary");
     expect(withBoth?.textContent).toContain("Emitted thinking");
-    expect(withBoth?.querySelector(".activity-reasoning-summary")?.textContent).toBe(
-      "Synthetic provider summary",
-    );
-    expect(withBoth?.querySelector(".activity-reasoning-text")?.textContent).toBe(
-      "SENTINEL-THINKING-BODY",
-    );
+    expect(withBoth?.querySelector(".activity-reasoning-summary")?.textContent).toBe("Synthetic provider summary");
+    expect(withBoth?.querySelector(".activity-reasoning-text")?.textContent).toBe("SENTINEL-THINKING-BODY");
 
     const textOnly = container.querySelector<HTMLElement>('li[data-seq="1"]');
     expect(textOnly?.textContent).toContain("TEXT-ONLY-SENTINEL");
     fireEvent.click(textOnly?.querySelector(".activity-toggle") as Element);
     expect(textOnly?.querySelector(".activity-reasoning-summary")).toBeNull();
-    expect(textOnly?.querySelector(".activity-reasoning-text")?.textContent).toBe(
-      "TEXT-ONLY-SENTINEL",
-    );
+    expect(textOnly?.querySelector(".activity-reasoning-text")?.textContent).toBe("TEXT-ONLY-SENTINEL");
   });
 
   it("treats a blank reasoning summary as absent and never invents reasoning content", () => {
@@ -539,20 +463,13 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       activityCount: 2,
     });
     const { container } = render(
-      <ActivityTabView
-        task={task}
-        activity={makeActivityState(items)}
-        onCopyText={vi.fn()}
-        hideTelemetry
-      />,
+      <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />,
     );
     const row = container.querySelector<HTMLElement>('li[data-seq="0"]');
     expect(row?.textContent).toContain("No summary supplied");
     fireEvent.click(row?.querySelector(".activity-toggle") as Element);
     expect(row?.querySelector(".activity-reasoning-summary")).toBeNull();
-    expect(row?.textContent).toContain(
-      "No reasoning text or provider display summary was supplied",
-    );
+    expect(row?.textContent).toContain("No reasoning text or provider display summary was supplied");
   });
 
   it("renders no reasoning row when the Harness reported no reasoning block", () => {
@@ -565,39 +482,22 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       activityCount: 2,
     });
     const { container } = render(
-      <ActivityTabView
-        task={task}
-        activity={makeActivityState(items)}
-        onCopyText={vi.fn()}
-        hideTelemetry
-      />,
+      <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />,
     );
     expect(container.querySelector('[data-kind="reasoning"]')).toBeNull();
     expect(container.textContent).not.toContain("No summary supplied");
   });
 
-  it("triggers raw archive download and displays archive status notice", () => {
-    const task = makeTaskRecord("task-archive", {
-      status: "finished",
-      activityCount: 1,
-    });
-    const onDownloadArchive = vi.fn();
+  it("downloads archives from the task menu and reports unavailability", async () => {
+    const getTaskArchive = vi.fn().mockRejectedValue(new HubApiError(404, "NotFound", "Missing"));
+    const client = { getTaskArchive } as unknown as HubClient;
     render(
-      <ActivityTabView
-        task={task}
-        activity={makeActivityState([allKinds[0]])}
-        onCopyText={vi.fn()}
-        onDownloadArchive={onDownloadArchive}
-        archiveNotice="No raw log archive is available (not uploaded yet or expired)."
-        hideTelemetry
-      />,
+      <TaskActions task={makeTaskRecord("task-archive")} clientRef={{ current: client }} onCopyText={vi.fn()} />,
     );
-
-    const trigger = screen.getByRole("button", { name: "More Activity actions" });
-    fireEvent.click(trigger);
-    fireEvent.click(screen.getByRole("menuitem", { name: /Download raw logs/ }));
-    expect(onDownloadArchive).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("status").textContent).toContain("No raw log archive is available");
+    fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Download archive" }));
+    expect(getTaskArchive).toHaveBeenCalledWith("task-archive", expect.any(AbortSignal));
+    expect((await screen.findByRole("alert")).textContent).toContain("No raw log archive is available");
   });
 
   it("formats raw archive filename with myrlet, workerId, taskId, harnessKind, and timestamp", () => {
@@ -633,11 +533,7 @@ describe("ActivityTabView focus idempotency", () => {
   ];
 
   function expandState(container: HTMLElement): string | null {
-    return (
-      container.querySelector('[data-seq="1"] button[aria-expanded]')?.getAttribute(
-        "aria-expanded",
-      ) ?? null
-    );
+    return container.querySelector('[data-seq="1"] button[aria-expanded]')?.getAttribute("aria-expanded") ?? null;
   }
 
   it("keeps a focused row open and does not re-scroll when the timeline is re-read", async () => {
@@ -646,13 +542,7 @@ describe("ActivityTabView focus idempotency", () => {
     const task = makeTaskRecord("task-focus", { activityCount: 2 });
 
     const view = render(
-      <ActivityTabView
-        task={task}
-        activity={makeActivityState(items)}
-        onCopyText={vi.fn()}
-        focusSeq={1}
-        hideTelemetry
-      />,
+      <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} focusSeq={1} />,
     );
 
     await act(async () => {
@@ -665,13 +555,7 @@ describe("ActivityTabView focus idempotency", () => {
     // A hint-driven refresh replaces the items array; the same focus target
     // must stay open and must not scroll the reader again.
     view.rerender(
-      <ActivityTabView
-        task={task}
-        activity={makeActivityState([...items])}
-        onCopyText={vi.fn()}
-        focusSeq={1}
-        hideTelemetry
-      />,
+      <ActivityTabView task={task} activity={makeActivityState([...items])} onCopyText={vi.fn()} focusSeq={1} />,
     );
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 60));
@@ -683,11 +567,14 @@ describe("ActivityTabView focus idempotency", () => {
 });
 
 it("keeps the reading anchor across incremental batches and counts only subsequent rows", async () => {
-  const task = makeTaskRecord("paged-reader", { activityCount: 6 });
+  const task = makeTaskRecord("paged-reader", { status: "dispatched", activityCount: 6 });
   const pane = (count: number) => (
     <div className="detail-body">
-      <ActivityTabView task={task} hideTelemetry onCopyText={vi.fn()}
-        activity={{ ...makeActivityState(allKinds.slice(0, count)), hasMore: count < 6 }} />
+      <ActivityTabView
+        task={task}
+        onCopyText={vi.fn()}
+        activity={{ ...makeActivityState(allKinds.slice(0, count)), hasMore: count < 6 }}
+      />
     </div>
   );
   const view = render(pane(2));
@@ -698,25 +585,70 @@ it("keeps the reading anchor across incremental batches and counts only subseque
   fireEvent.scroll(body);
   view.rerender(pane(4));
   view.rerender(pane(6));
-  await act(async () => { await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
+  await act(async () => {
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
   expect(body.scrollTo).not.toHaveBeenCalled();
   expect(body.scrollTop).toBe(120);
-  fireEvent.click(screen.getByText("4 new events ↓"));
+  fireEvent.click(screen.getByText(/Jump to live · 4/));
   expect(body.scrollTo).toHaveBeenCalledWith({ top: 1200, behavior: "auto" });
 });
 
 it("renders Assistant Markdown, copy icon and a stable event clock on expansion", async () => {
-  const item: ActivityItem = { seq: 1, timestampMs: 1234, kind: "message", data: {
-    role: "assistant", status: "completed", text: "## Delivered\n\n**Done** https://example.com",
-  } };
-  const { container } = render(<ActivityTabView task={makeTaskRecord("timestamp")} hideTelemetry
-    activity={makeActivityState([item])} onCopyText={vi.fn()} />);
+  const item: ActivityItem = {
+    seq: 1,
+    timestampMs: 1234,
+    kind: "message",
+    data: {
+      role: "assistant",
+      status: "completed",
+      text: "## Delivered\n\n**Done** https://example.com",
+    },
+  };
+  const { container } = render(
+    <ActivityTabView
+      task={makeTaskRecord("timestamp")}
+      activity={makeActivityState([item])}
+      onCopyText={vi.fn()}
+    />,
+  );
   const clock = container.querySelector("time");
   expect(clock?.dateTime).toBe(new Date(1234).toISOString());
+  expect(clock?.textContent).toMatch(/^\d{2}:\d{2}:\d{2}$/);
   expect(container.querySelector(".activity-controls .activity-spark")).toBeTruthy();
   fireEvent.click(container.querySelector(".activity-toggle")!);
   expect(await screen.findByRole("heading", { name: "Delivered" })).toBeTruthy();
   expect(screen.getByRole("link").getAttribute("href")).toContain("example.com");
   expect(screen.getByTitle("Copy message").querySelector("svg")).toBeTruthy();
   expect(container.querySelector("time")).toBe(clock);
+});
+
+it("keeps Details available during initial loading and after filtering to zero events", () => {
+  const task = makeTaskRecord("busy", {
+    activityCount: 493,
+    status: "finished",
+    run: { executorKind: "codex", sessionId: null, model: null, startedAtMs: 1, endedAtMs: 2, usage: null },
+  });
+  const view = render(
+    <ActivityTabView task={task} activity={{ ...makeActivityState([]), loading: true }} onCopyText={vi.fn()} />,
+  );
+  const trigger = screen.getByRole("button", { name: "Details" });
+  view.rerender(<ActivityTabView task={task} activity={makeActivityState([allKinds[0]])} onCopyText={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: /^Errors/ }));
+  expect(screen.getByRole("button", { name: "Details" })).toBe(trigger);
+  fireEvent.click(trigger);
+  expect(screen.getByRole("dialog", { name: "Run details" })).toBeTruthy();
+});
+
+it("lets keyboard users scrub in event order without inventing missing timestamps", () => {
+  const view = render(
+    <ActivityTabView task={makeTaskRecord("scrub")} activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />,
+  );
+  const slider = screen.getByRole("slider", { name: "Activity by sequence" });
+  const target = view.container.querySelector<HTMLElement>('[data-seq="1"]')!;
+  target.scrollIntoView = vi.fn();
+  fireEvent.keyDown(slider, { key: "ArrowRight" });
+  expect(target.scrollIntoView).toHaveBeenCalledOnce();
+  expect(target.querySelector("time")).toBeNull();
+  expect(target.querySelector(".log-time")?.textContent).toBe("#001");
 });

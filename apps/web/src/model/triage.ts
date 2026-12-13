@@ -74,7 +74,6 @@ export function cardFacts(record: TaskRecord) {
     progress: record.progress,
     promptExcerpt: record.task.prompt.trim().replace(/\s+/g, " ").slice(0, 320),
     timeout: timeoutText(record.task.execution?.timeoutSeconds),
-    tokens: tokenCount(record.run?.usage),
     startedAtMs: record.run?.startedAtMs,
     endedAtMs: record.run?.endedAtMs,
     links, resultExcerpt, imageCount, totalArtifacts,

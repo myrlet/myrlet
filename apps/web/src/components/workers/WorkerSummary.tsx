@@ -22,7 +22,7 @@ import { WorkerDialog } from "./WorkerDialog";
 import { WorkerStatusBadge } from "../StatusBadge";
 import { HarnessGlyph, harnessName } from "./WorkerInventory";
 import { WorkerEditForm } from "./WorkerEditForm";
-import { WorkerFacts } from "./WorkerFacts";
+import { Enrollment, WorkerFacts } from "./WorkerFacts";
 import { WorkerMetricsSection } from "./WorkerMetricsSection";
 import type { FetchWorkerMetricsHistory } from "./useWorkerMetricsHistory";
 import { useWorkerActions } from "./useWorkerActions";
@@ -152,10 +152,19 @@ export function WorkerDetailCanvas({
               {worker.workerId}
               {copied ? <Check size={12} /> : <Copy size={12} />}
             </button>
-            <span title={worker.lastSeenAtMs == null ? undefined : formatTimestamp(worker.lastSeenAtMs)}>
+            {(!online || worker.lastSeenAtMs == null || Date.now() - worker.lastSeenAtMs > 30_000) && <span title={worker.lastSeenAtMs == null ? undefined : formatTimestamp(worker.lastSeenAtMs)}>
               Last contact {worker.lastSeenAtMs == null ? "unknown" : formatRelativeTime(worker.lastSeenAtMs)}
-            </span>
+            </span>}
           </div>
+          <Enrollment
+            worker={worker}
+            detail={detail.detail}
+            detailStatus={detail.status}
+            detailError={detail.error}
+            onRetryDetail={() => {
+              void detail.retry();
+            }}
+          />
         </div>
         <div className="worker-detail-actions">
           {canApprove ? (
@@ -308,7 +317,7 @@ export function WorkerDetailCanvas({
           : online
             ? `${busyCount} / ${capacity} running · ${freeCount} free`
             : `${capacity} slots last reported`}
-        <SlotBar worker={worker} />
+        <SlotBar worker={worker} assignments={assignments} onSelectTask={onSelectTask} />
       </section>
       <WorkerMetricsSection worker={worker} online={online} onFetchMetricsHistory={onFetchWorkerMetricsHistory} />
 
@@ -410,15 +419,7 @@ export function WorkerDetailCanvas({
 
         <section className="fleet-runtime">
           <h3>Runtime &amp; access</h3>
-          <WorkerFacts
-            worker={worker}
-            detail={detail.detail}
-            detailStatus={detail.status}
-            detailError={detail.error}
-            onRetryDetail={() => {
-              void detail.retry();
-            }}
-          />
+          <WorkerFacts worker={worker}/>
         </section>
       </div>
     </article>

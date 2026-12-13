@@ -6,20 +6,6 @@
  * report stays on its call, and nothing is inferred from the Task's final status.
  */
 
-import type { LucideIcon } from "lucide-react";
-import {
-  AlertCircle,
-  Bell,
-  Brain,
-  FileDiff,
-  FileText,
-  Info,
-  MessagesSquare,
-  SquareTerminal,
-  Timer,
-  Wrench,
-} from "lucide-react";
-
 import type {
   ActivityItem,
   ActivityKind,
@@ -35,18 +21,17 @@ import { ACTIVITY_STATUS_LABELS } from "../../format";
 export const ACTIVITY_FILTERS: readonly { id: ActivityFilter; label: string }[] = [
   { id: "all", label: "All" },
   { id: "errors", label: "Errors" },
-  { id: "toolCalls", label: "Tools" },
-  { id: "messages", label: "Msgs" },
+  { id: "files", label: "Files" },
+  { id: "messages", label: "Messages" },
 ];
 
-/** The four tool-shaped kinds share the `tools` filter bucket. */
-export function isToolKind(kind: ActivityKind): boolean {
-  return (
-    kind === "command" ||
-    kind === "fileRead" ||
-    kind === "fileChange" ||
-    kind === "toolCall"
-  );
+const LOG_KINDS: Record<ActivityKind, string> = {
+  lifecycle: "sys", fileRead: "read", fileChange: "edit", command: "cmd", message: "msg",
+  error: "err", notification: "note", backgroundTask: "job", reasoning: "think", toolCall: "tool", unknown: "other",
+};
+
+export function logKind(item: ActivityItem) {
+  return reportedError(item) ? "err" : LOG_KINDS[item.kind];
 }
 
 /** The lifecycle status of an item, if its kind carries one. */
@@ -91,8 +76,8 @@ export function matchesFilter(item: ActivityItem, filter: ActivityFilter): boole
       return true;
     case "errors":
       return reportedError(item);
-    case "toolCalls":
-      return isToolKind(item.kind);
+    case "files":
+      return item.kind === "fileRead" || item.kind === "fileChange";
     case "messages":
       return item.kind === "message";
   }
@@ -293,7 +278,7 @@ export function activityStatusLabel(item: ActivityItem): string | null {
   return status === null ? null : ACTIVITY_STATUS_LABELS[status];
 }
 
-/** One-line, kind-aware preview used by the collapsed row and the Recent Activity feed. */
+/** One-line preview shared by log rows and the density scrubber. */
 export function activityPreview(item: ActivityItem): string | null {
   if (isOmitted(item.data)) {
     return `Content omitted: ${item.data.omittedBytes} bytes`;
@@ -344,34 +329,6 @@ export function activityPreview(item: ActivityItem): string | null {
       return firstLine(item.data.text);
     case "unknown":
       return firstLine(item.sourceType ?? null);
-  }
-}
-
-/** A stable icon per kind; tool-shaped rows keep one neutral glyph. */
-export function activityIcon(item: ActivityItem): LucideIcon {
-  switch (item.kind) {
-    case "message":
-      return MessagesSquare;
-    case "reasoning":
-      return Brain;
-    case "command":
-      return SquareTerminal;
-    case "fileRead":
-      return FileText;
-    case "fileChange":
-      return FileDiff;
-    case "toolCall":
-      return Wrench;
-    case "backgroundTask":
-      return Timer;
-    case "notification":
-      return Bell;
-    case "error":
-      return AlertCircle;
-    case "unknown":
-      return Info;
-    default:
-      return Info;
   }
 }
 

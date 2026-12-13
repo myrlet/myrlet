@@ -62,33 +62,6 @@
   word-break: normal;
 }
 
-.activity-row-head[data-expandable="true"] {
-  cursor: pointer;
-}
-
-.activity-new-events-chip {
-  color: var(--accent) !important;
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--border-default)) !important;
-  background: var(--accent-soft) !important;
-  font-weight: 600;
-}
-
-.activity-archive-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.activity-archive-notice {
-  margin: 0 0 var(--space-2);
-  padding: 6px 9px;
-  border-radius: var(--radius-xs);
-  background: var(--bg-well);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-  font-size: var(--type-meta);
-}
-
 .task-activity-tab-pane {
   display: flex;
   flex-direction: column;
@@ -170,53 +143,6 @@
   margin-top: 6px;
 }
 
-/* Grouped consecutive empty Reasoning events inside Activity */
-.activity-reasoning-group {
-  gap: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-.activity-reasoning-group .activity-reasoning-disclosure > summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 24px;
-  padding: 1px 6px 1px 4px;
-  border-radius: var(--radius-xs);
-  list-style: none;
-}
-
-.activity-reasoning-group .activity-reasoning-disclosure > summary:hover {
-  background: var(--bg-hover);
-}
-
-.activity-reasoning-group .activity-reasoning-disclosure > summary::-webkit-details-marker {
-  display: none;
-}
-
-.activity-reasoning-group .activity-reasoning-disclosure[open] > summary .activity-chevron {
-  transform: rotate(90deg);
-}
-
-.activity-reasoning-group .activity-row-head {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
-}
-
-.activity-reasoning-group .activity-summary-line {
-  min-width: 0;
-  color: var(--text-muted);
-  font-size: var(--text-2xs);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .activity-reasoning-children {
   list-style: none;
   margin: 0;
@@ -238,27 +164,12 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.activity-controls-unified .activity-filter-btn {
-  height: 22px;
-  padding: 0 7px;
-}
-
-.activity-controls-unified .activity-search {
-  flex: 1 1 130px;
-  min-width: 110px;
-  max-width: 220px;
-}
-
 .activity-controls-unified .activity-search-full {
   order: 10;
   flex: 1 1 100%;
   min-width: 0;
   max-width: none;
   margin-top: 1px;
-}
-
-.activity-search-trigger {
-  flex: none;
 }
 
 .activity-search-close {
@@ -293,28 +204,6 @@
   font-size: var(--text-2xs);
   color: var(--text-muted);
   padding-right: 2px;
-}
-
-/* One non-wrapping telemetry line at workbench widths: identity and counters
-   always fit; Duration and the long identifiers stay behind Details. */
-.run-telemetry-bar {
-  flex-wrap: nowrap;
-  overflow: hidden;
-}
-
-.run-telemetry-bar .run-telemetry-fact {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-
-.run-telemetry-bar .run-telemetry-value {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.run-telemetry-bar .header-spacer {
-  margin-left: auto;
 }
 
 .activity-overflow-item {

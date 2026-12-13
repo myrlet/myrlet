@@ -42,16 +42,17 @@ function MeterBar({ percent, stale }: { readonly percent: number | null; readonl
 
 export function WorkerMetricsSection({ worker, online, onFetchMetricsHistory }: WorkerMetricsSectionProps) {
   const { latest, freshness } = worker.metrics;
-  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  const [hoverSeq, setHoverSeq] = useState<number | null>(null);
 
   const history = useWorkerMetricsHistory(worker.workerId, latest?.sampleSeq ?? null, onFetchMetricsHistory);
 
-  const activeSample =
-    hoverIndex !== null && hoverIndex >= 0 && hoverIndex < history.samples.length
-      ? history.samples[hoverIndex]!
-      : latest;
-
-  const isHovering = hoverIndex !== null && hoverIndex >= 0 && hoverIndex < history.samples.length;
+  // Share the sample identity across all three charts, even as the time window slides.
+  const index = hoverSeq == null ? -1 : history.samples.findIndex((sample) => sample.sampleSeq === hoverSeq);
+  const hoverIndex = index < 0 ? null : index;
+  const isHovering = hoverIndex !== null;
+  const activeSample = isHovering ? history.samples[hoverIndex] : latest;
+  const setHoverIndex = (i: number | null) =>
+    setHoverSeq(i == null ? null : (history.samples[i]?.sampleSeq ?? null));
   const isStale = freshness === "stale" || !online;
 
   const timestamps = useMemo(() => history.samples.map((sample) => sample.sampledAtMs), [history.samples]);
@@ -160,7 +161,7 @@ export function WorkerMetricsSection({ worker, online, onFetchMetricsHistory }: 
       </header>
       {!online && latest && <p className="muted">Worker offline · showing retained history from Hub storage.</p>}
       <div className="fleet-charts grid gap-3" aria-busy={history.loading}>
-        <section className="flex min-w-0 flex-col rounded-card border border-line bg-card p-4">
+        <section className="flex min-w-0 flex-col">
           <h4>
             <Cpu size={14} />
             CPU
@@ -173,7 +174,7 @@ export function WorkerMetricsSection({ worker, online, onFetchMetricsHistory }: 
           <MeterBar percent={cpuPct} stale={isStale} />
           {chart("CPU usage trend", cpuSeries, formatCores, latest?.cpu.capacityCores)}
         </section>
-        <section className="flex min-w-0 flex-col rounded-card border border-line bg-card p-4">
+        <section className="flex min-w-0 flex-col">
           <h4>
             <MemoryStick size={14} />
             Memory
@@ -191,7 +192,7 @@ export function WorkerMetricsSection({ worker, online, onFetchMetricsHistory }: 
           )}
           {chart("Memory usage trend", memSeries, formatBytes, latest?.memory.capacityBytes)}
         </section>
-        <section className="flex min-w-0 flex-col rounded-card border border-line bg-card p-4">
+        <section className="flex min-w-0 flex-col">
           <h4>
             <HardDrive size={14} />
             Disk &amp; I/O

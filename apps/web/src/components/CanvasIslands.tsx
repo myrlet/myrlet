@@ -9,10 +9,10 @@
  * Every value is a Hub fact; nothing here infers health, progress, or a verdict.
  */
 
-import { Kbd } from "./Kbd";
 import { DropdownMenu, MenuCheckbox, MenuItem, MenuRadio, MenuRadioGroup } from "../shared/ui/DropdownMenu";
 import type { RefObject } from "react";
 import {
+  BookText,
   Cpu,
   ChevronRight,
   Layers,
@@ -203,6 +203,7 @@ export interface RightIslandProps {
   readonly disconnectPending?: boolean;
   readonly onOpenShortcuts: () => void;
   readonly onOpenWorkers: () => void;
+  readonly onOpenPrompts: () => void;
   readonly onOpenCapabilities: () => void;
   readonly onOpenAdminAccess: () => void;
   readonly settings: SecurityTrustSettings | null;
@@ -220,6 +221,7 @@ export function RightIsland(props: RightIslandProps) {
     disconnectPending,
     onOpenShortcuts,
     onOpenWorkers,
+    onOpenPrompts,
     onOpenCapabilities,
     onOpenAdminAccess,
     settings,
@@ -303,6 +305,12 @@ export function RightIsland(props: RightIslandProps) {
           <ChevronRight size={13} aria-hidden="true" />
         </MenuItem>
 
+        <MenuItem className="settings-menu-item" onClick={onOpenPrompts}>
+          <BookText size={14} aria-hidden />
+          <span className="settings-menu-item-label">Prompts</span>
+          <ChevronRight size={13} aria-hidden />
+        </MenuItem>
+
         <MenuItem
           className="settings-menu-item"
 
@@ -338,7 +346,6 @@ export function RightIsland(props: RightIslandProps) {
         >
           <Keyboard size={14} strokeWidth={1.75} aria-hidden="true" />
           <span className="settings-menu-item-label">Keyboard shortcuts</span>
-          <Kbd>?</Kbd>
         </MenuItem>
         <MenuItem
           className="settings-menu-item settings-menu-item-danger"

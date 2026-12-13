@@ -1,10 +1,4 @@
-/**
- * Compact canvas pill: zoom readout, Fit, 1:1, Map, and the contextual
- * relationship/restore actions. The dependency-graph map opens above the pill;
- * the less-frequent layout tools live in one small overflow menu so the pill
- * stays a single quiet row.
- */
-
+/** Fit and the current zoom stay visible. Other canvas tools share the zoom menu. */
 import { useEffect, useState } from "react";
 import {
   GitFork,
@@ -12,12 +6,15 @@ import {
   Map as MapIcon,
   Maximize2,
   Minimize2,
-  MoreHorizontal,
+  ChevronDown,
+  Minus,
+  Plus,
+  Check,
   RotateCcw,
   Scan,
 } from "lucide-react";
 
-import { DropdownMenu, MenuItem } from "../../shared/ui/DropdownMenu";
+import { DropdownMenu, MenuCheckbox, MenuItem } from "../../shared/ui/DropdownMenu";
 import { AtlasMinimap } from "./AtlasMinimap";
 import type { AtlasLayout } from "../workAtlasLayout";
 import type { AtlasFramingBounds, AtlasPosition } from "../workAtlasLayout";
@@ -95,30 +92,6 @@ export function AtlasToolbar({
       ) : null}
 
       <div className="atlas-cluster-row atlas-pill">
-        <div className="atlas-zoom" aria-label="Zoom">
-          <button
-            type="button"
-            className="atlas-zoom-btn"
-            aria-label="Zoom out"
-            title="Zoom out"
-            onClick={zoomOut}
-          >
-            −
-          </button>
-          <span className="atlas-zoom-value tabular" title="Current zoom">
-            {zoomPercent}%
-          </span>
-          <button
-            type="button"
-            className="atlas-zoom-btn"
-            aria-label="Zoom in"
-            title="Zoom in"
-            onClick={zoomIn}
-          >
-            +
-          </button>
-        </div>
-        <span className="atlas-floating-divider" aria-hidden="true" />
         <button
           type="button"
           className="atlas-pill-btn"
@@ -127,83 +100,75 @@ export function AtlasToolbar({
           title="Fit view (F)"
           onClick={onFit}
         >
-          <Scan size={14} strokeWidth={1.75} aria-hidden="true" />
-          <span>Fit</span>
+          <Scan size={14} strokeWidth={1.75} aria-hidden />
+          Fit
         </button>
-        <button
-          type="button"
-          className="atlas-pill-btn"
-          aria-label="Reset zoom to 100%"
-          aria-keyshortcuts="0"
-          title="Reset zoom (0)"
-          onClick={resetZoom}
+        <span className="atlas-floating-divider" aria-hidden />
+        <DropdownMenu
+          label="Canvas tools"
+          align="start"
+          className="min-w-[176px]"
+          trigger={
+            <button type="button" className="atlas-pill-btn tabular" aria-label={`Zoom ${zoomPercent}%`}>
+              {zoomPercent}% <ChevronDown size={12} aria-hidden />
+            </button>
+          }
         >
-          <span>1:1</span>
-        </button>
-        <button
-          type="button"
-          className="atlas-pill-btn"
-          data-active={mapOpen ? "true" : undefined}
-          aria-pressed={mapOpen}
-          aria-label={mapOpen ? "Hide dependency graph map" : "Show dependency graph map"}
-          title="Toggle minimap"
-          onClick={() => setMapOpen((current) => !current)}
-        >
-          <MapIcon size={14} strokeWidth={1.75} aria-hidden="true" />
-          <span>Map</span>
-        </button>
-        {restoreSnapshot ? (
-          <button
-            type="button"
-            className="atlas-pill-btn"
-            aria-label="Restore previous manual layout"
-            title="Restore previous manual layout"
-            onClick={onRestore}
+          <MenuItem className="atlas-more-item" closeOnClick={false} onClick={zoomIn}>
+            <Plus size={14} />
+            Zoom in
+          </MenuItem>
+          <MenuItem className="atlas-more-item" closeOnClick={false} onClick={zoomOut}>
+            <Minus size={14} />
+            Zoom out
+          </MenuItem>
+          <MenuItem className="atlas-more-item" onClick={resetZoom}>
+            <Scan size={14} />
+            1:1
+          </MenuItem>
+          <MenuCheckbox className="atlas-more-item" checked={mapOpen} onCheckedChange={setMapOpen} closeOnClick>
+            <MapIcon size={14} />
+            Minimap {mapOpen && <Check size={13} className="ml-auto" />}
+          </MenuCheckbox>
+          {restoreSnapshot && (
+            <MenuItem className="atlas-more-item" onClick={onRestore}>
+              <RotateCcw size={14} />
+              Restore
+            </MenuItem>
+          )}
+          {selectedTaskId !== null || isolated ? (
+            <MenuItem
+              className="atlas-more-item"
+              data-active={isolated ? "true" : undefined}
+              aria-pressed={isolated}
+              aria-label="Related nodes"
+              title="Show only the current Task and its directly related nodes"
+              onClick={onIsolateSelected}
+            >
+              <GitFork size={14} strokeWidth={1.75} aria-hidden="true" />
+              <span>Related nodes</span>
+            </MenuItem>
+          ) : null}
+          <MenuItem
+            className="atlas-more-item"
+            title="Reset manual card positions to auto layout"
+            onClick={onArrange}
           >
-            <RotateCcw size={13} strokeWidth={1.75} aria-hidden="true" />
-            <span>Restore</span>
-          </button>
-        ) : null}
-        <DropdownMenu label="More canvas tools" align="start" className="min-w-[180px]" trigger={
-          <button type="button" className="atlas-floating-btn atlas-more-trigger" aria-label="More canvas tools">
-            <MoreHorizontal size={14} aria-hidden="true"/>
-          </button>}>
-            {selectedTaskId !== null || isolated ? (
-              <MenuItem
-
-                className="atlas-more-item"
-                data-active={isolated ? "true" : undefined}
-                aria-pressed={isolated}
-                aria-label="Related nodes"
-                title="Show only the current Task and its directly related nodes"
-                onClick={onIsolateSelected}
-              >
-                <GitFork size={14} strokeWidth={1.75} aria-hidden="true" />
-                <span>Related nodes</span>
-              </MenuItem>
-            ) : null}
-            <MenuItem
-
-              className="atlas-more-item"
-              title="Reset manual card positions to auto layout"
-              onClick={onArrange}
-            >
-              <LayoutGrid size={13} strokeWidth={1.75} aria-hidden="true" />
-              <span>Rearrange</span>
-            </MenuItem>
-            <MenuItem
-
-              className="atlas-more-item"
-              title={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-              onClick={toggleFullscreen}
-            >
-              {fullscreen ? (
-                <Minimize2 size={13} strokeWidth={1.75} aria-hidden="true" />
-              ) : (
-                <Maximize2 size={13} strokeWidth={1.75} aria-hidden="true" />
-              )}
-              <span>{fullscreen ? "Exit fullscreen" : "Fullscreen"}</span>
-            </MenuItem>
+            <LayoutGrid size={13} strokeWidth={1.75} aria-hidden="true" />
+            <span>Rearrange</span>
+          </MenuItem>
+          <MenuItem
+            className="atlas-more-item"
+            title={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+            onClick={toggleFullscreen}
+          >
+            {fullscreen ? (
+              <Minimize2 size={13} strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Maximize2 size={13} strokeWidth={1.75} aria-hidden="true" />
+            )}
+            <span>{fullscreen ? "Exit fullscreen" : "Fullscreen"}</span>
+          </MenuItem>
         </DropdownMenu>
       </div>
     </div>

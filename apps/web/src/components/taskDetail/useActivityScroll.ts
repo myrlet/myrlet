@@ -22,8 +22,8 @@ export function useActivityScroll(
   const isAtBottom = useRef(focusSeq === null && initialScroll.current == null);
   const [jumpToLatest, setJumpToLatest] = useState(isAtBottom.current);
   const [followLive, setFollowLive] = useState(false);
+  const [away, setAway] = useState(false);
   const [offscreenNewCount, setOffscreenNewCount] = useState(0);
-  const [freshSeqs, setFreshSeqs] = useState<ReadonlySet<number>>(() => new Set());
   const seenMax = useRef<number | null>(null);
   const hasItems = activity.items.length > 0;
   const lastSeq = activity.items.at(-1)?.seq;
@@ -48,6 +48,7 @@ export function useActivityScroll(
       const state = cache.read(taskId);
       if (state) cache.write(taskId, { ...state, scrollTop: container.scrollTop });
       isAtBottom.current = container.scrollHeight - container.scrollTop - container.clientHeight <= 80;
+      setAway(!isAtBottom.current);
       if (isAtBottom.current) setOffscreenNewCount(0);
       else setFollowLive(false);
     };
@@ -65,23 +66,17 @@ export function useActivityScroll(
     if (previous !== null && lastSeq <= previous) return;
     seenMax.current = lastSeq;
     if (previous === null) return;
-    const incoming = activity.items.filter((item) => item.seq > previous).map((item) => item.seq);
-    setFreshSeqs(new Set(incoming));
+    const incoming = activity.items.filter((item) => item.seq > previous);
     if (!isAtBottom.current || (!jumpToLatest && !followLive)) {
       setOffscreenNewCount((count) => count + incoming.length);
     }
   }, [activity.items, followLive, jumpToLatest, lastSeq]);
 
-  useEffect(() => {
-    if (!freshSeqs.size) return;
-    const timer = window.setTimeout(() => setFreshSeqs(new Set()), 1400);
-    return () => window.clearTimeout(timer);
-  }, [freshSeqs]);
-
   const scrollToBottom = useCallback(() => {
     const port = scrollport(controlsRef.current);
     port?.scrollTo?.({ top: port.scrollHeight, behavior: "auto" });
     setOffscreenNewCount(0);
+    setAway(false);
   }, []);
 
   const { hasMore, loading, loadingMore, awaitingFirstPage, error, loadMore } = activity;
@@ -154,21 +149,20 @@ export function useActivityScroll(
     scrollToBottom();
     if (hasMore) setJumpToLatest(true);
   }
-  function toggleFollow() {
-    if (!followLive) goToBottom();
-    setFollowLive(!followLive);
+  function jumpToLive() {
+    goToBottom();
+    setFollowLive(true);
   }
   return {
     listRef,
     controlsRef,
     sentinelRef,
     jumpToLatest,
-    followLive,
-    freshSeqs,
+    away,
     offscreenNewCount,
     goToTop,
     goToBottom,
-    toggleFollow,
+    jumpToLive,
     pauseFollow,
   };
 }

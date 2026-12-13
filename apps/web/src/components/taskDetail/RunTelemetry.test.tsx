@@ -61,8 +61,8 @@ it("scales the active bar independently from millions of cached tokens and hides
     },
   });
   render(<RunTelemetry task={task} />);
-  expect(screen.getByText("1,050 tok")).toBeTruthy();
   fireEvent.click(screen.getByText("Details"));
+  expect(screen.getByText("1,050 tok")).toBeTruthy();
   const bar = screen.getByLabelText("Token composition").querySelector(".usage-bar")!;
   expect(Array.from(bar.children, (el) => (el as HTMLElement).style.flexGrow)).toEqual(["600", "300", "150"]);
   expect(screen.getByText("37.4M").title).toBe("37,400,000");
