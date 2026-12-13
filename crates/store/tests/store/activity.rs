@@ -181,7 +181,7 @@ async fn activity_pages_are_ordered_and_truncated() {
 }
 
 #[tokio::test]
-async fn activity_rejects_out_of_range_sequence_and_usage_without_partial_writes() {
+async fn activity_rejects_out_of_range_sequence_without_partial_writes() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let record = claimed(&store, definition("bounded"), "bounded").await;
@@ -216,7 +216,7 @@ async fn activity_rejects_out_of_range_sequence_and_usage_without_partial_writes
         "a rejected upload emits no event"
     );
 
-    // The same holds when the item is valid but a usage counter in the run record is not.
+    // JSON preserves unsigned counters without SQLite signed integer narrowing.
     let run = RunRecord {
         executor_kind: protocol::ExecutorKind::Claude,
         model: None,
@@ -232,7 +232,7 @@ async fn activity_rejects_out_of_range_sequence_and_usage_without_partial_writes
             reasoning_tokens: None,
         }),
     };
-    let out_of_range_usage = store
+    store
         .record_activity(
             worker(),
             record.id.clone(),
@@ -243,22 +243,20 @@ async fn activity_rejects_out_of_range_sequence_and_usage_without_partial_writes
             },
             T0 + 1,
         )
-        .await;
-    assert!(matches!(
-        out_of_range_usage,
-        Err(StoreError::InvalidInput(_))
-    ));
-    let page = store
-        .task_activity(record.id.clone(), None, 100)
         .await
         .unwrap();
-    assert!(
-        page.items.is_empty(),
-        "the earlier item rolled back with the usage"
+    assert_eq!(
+        store
+            .get_task(record.id)
+            .await
+            .unwrap()
+            .run
+            .unwrap()
+            .usage
+            .unwrap()
+            .input_tokens,
+        Some(u64::MAX)
     );
-    assert_eq!(store.get_task(record.id).await.unwrap().activity_count, 0);
-    let events = store.list_events_after(0, 100, 10_000).await.unwrap();
-    assert!(events.iter().all(|event| event.kind != "task.activity"));
 }
 
 #[tokio::test]

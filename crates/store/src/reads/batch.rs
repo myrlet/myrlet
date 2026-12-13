@@ -135,7 +135,7 @@ impl Derived {
             },
             progress: self.documents.remove(id).map(|document| document.progress),
             activity_count: self.activity_counts.remove(id).unwrap_or(0),
-            run: row.run.run_record(),
+            run: row.run.clone(),
             subtree: self.subtrees.remove(id).unwrap_or_default(),
         })
     }

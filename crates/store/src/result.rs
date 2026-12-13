@@ -33,13 +33,12 @@ pub fn record_result(
     let tx = conn.transaction()?;
     let task = load_task(&tx, task_id)?;
     crate::access::require_claimant(&tx, &task, worker_id)?;
-    if let Some(observed) = task.deliverable_result_observed_at_ms {
-        if request.observed_at_ms < observed {
-            return Err(StoreError::StaleWrite);
-        }
-    }
     let wanted = request.digest();
-    if wanted.as_deref() == task.deliverable_result_sha256.as_deref() {
+    let identical = wanted == task.deliverable_result_sha256;
+    if let Some(observed) = task.deliverable_result_observed_at_ms {
+        crate::progress::check_stamp(request.observed_at_ms, observed, identical)?;
+    }
+    if identical {
         // The value is unchanged, but a newer stamp still advances the observation
         // watermark: persisting it fences out a later delayed report carrying an older
         // stamp, which must not overwrite this newer observed state. No content event is

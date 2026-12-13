@@ -3,7 +3,9 @@
 //! `storage.md#tables` is the contract: there is no Delivery table, the claim, Result,
 //! owner, activity summary, and run record live on the Task row itself.
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
+
+const FORMAT: i64 = 1;
 
 use protocol::DEFAULT_HUB_PROMPT;
 
@@ -14,6 +16,19 @@ use protocol::DEFAULT_HUB_PROMPT;
 /// installation seeds the editable Hub Prompt in that same transaction; an existing file
 /// never seeds or replaces it.
 pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqlite::Error> {
+    // Reject foreign files before even the persistent journal-mode pragma.
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    let empty: bool = conn.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)",
+        [],
+        |row| row.get(0),
+    )?;
+    if !(version == FORMAT && !empty || version == 0 && empty) {
+        return Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+            Some(format!("unsupported Hub format {version}, export with the previous CLI and start from a fresh hub.sqlite")),
+        ));
+    }
     for pragma in [
         "PRAGMA journal_mode = WAL",
         "PRAGMA synchronous = FULL",
@@ -22,8 +37,11 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
     ] {
         apply(conn, pragma)?;
     }
+    if !empty {
+        return Ok(());
+    }
     let tx = conn.unchecked_transaction()?;
-    reject_previous_schema(&tx)?;
+    tx.pragma_update(None, "user_version", FORMAT)?;
     tx.execute_batch(SCHEMA)?;
     if seed_hub_prompt {
         // A real initialization stamp: the UI renders `updatedAtMs` relative to now, and a
@@ -46,86 +64,6 @@ fn initialization_timestamp_ms() -> i64 {
         .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
         .unwrap_or(0)
         .max(1)
-}
-
-/// Fail closed when an existing database predates the current schema.
-///
-/// `CREATE TABLE IF NOT EXISTS` never alters an existing table, so a database from an
-/// earlier cutover would otherwise open and fail later on the first read. The documented
-/// no-migration policy stays in force: the check runs before the DDL, changes nothing, and
-/// rolls the whole initialization back. The operator must export content with the previous
-/// CLI and start the Hub from a fresh `hub.sqlite`.
-fn reject_previous_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
-    for legacy in ["workspaces", "skills", "skill_files", "context_bindings"] {
-        if table_exists(conn, legacy)? {
-            return Err(previous_schema(format!(
-                "existing {legacy} table predates the scoped Prompt schema"
-            )));
-        }
-    }
-    if table_exists(conn, "tasks")? {
-        let columns = columns(conn, "tasks")?;
-        for required in [
-            "space_id",
-            "terminal_at_ms",
-            "archived_at_ms",
-            "run_end_outcome",
-        ] {
-            if !columns.iter().any(|column| column == required) {
-                return Err(previous_schema(format!(
-                    "existing tasks table lacks {required}"
-                )));
-            }
-        }
-    }
-    if table_exists(conn, "prompts")? {
-        let columns = columns(conn, "prompts")?;
-        if !columns.iter().any(|column| column == "id") {
-            return Err(previous_schema(
-                "existing prompts table lacks the id column".to_string(),
-            ));
-        }
-    }
-    if table_exists(conn, "task_archives")? {
-        let columns = columns(conn, "task_archives")?;
-        // The received prefix moved out of the BLOB length into its own column; a database
-        // created before that would otherwise open with an archive format the writer misreads.
-        if !columns.iter().any(|column| column == "received_bytes") {
-            return Err(previous_schema(
-                "existing task_archives table lacks received_bytes".to_string(),
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn previous_schema(detail: String) -> rusqlite::Error {
-    rusqlite::Error::SqliteFailure(
-        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
-        Some(format!(
-            "{detail}; export content with the previous CLI and start the Hub from a fresh hub.sqlite"
-        )),
-    )
-}
-
-fn table_exists(conn: &Connection, table: &str) -> Result<bool, rusqlite::Error> {
-    let exists: Option<i64> = conn
-        .query_row(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
-            [table],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok(exists.is_some())
-}
-
-fn columns(conn: &Connection, table: &str) -> Result<Vec<String>, rusqlite::Error> {
-    let sql = format!("PRAGMA table_info({table})");
-    let mut stmt = conn.prepare(&sql)?;
-    let columns = stmt
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<Result<_, _>>()?;
-    Ok(columns)
 }
 
 /// Execute one statement and drain any result rows, since pragmas differ in what they report.
@@ -177,17 +115,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     deliverable_result_sha256 TEXT,
     deliverable_result_observed_at_ms INTEGER,
     deliverable_result_recorded_at_ms INTEGER,
-    run_executor_kind      TEXT,
-    run_model              TEXT,
-    run_session_id         TEXT,
-    run_started_at_ms      INTEGER,
-    run_ended_at_ms        INTEGER,
-    run_end_outcome        TEXT,
-    usage_input_tokens     INTEGER,
-    usage_output_tokens    INTEGER,
-    usage_cache_read_tokens INTEGER,
-    usage_cache_write_tokens INTEGER,
-    usage_reasoning_tokens INTEGER,
+    run_json               TEXT,
     created_at_ms          INTEGER NOT NULL,
     updated_at_ms          INTEGER NOT NULL,
     finished_at_ms         INTEGER,
@@ -290,10 +218,6 @@ CREATE TABLE IF NOT EXISTS worker_metric_samples (
     PRIMARY KEY (worker_id, sample_seq)
 );
 
--- The latest projection seeks the (worker_id, sample_seq) primary key in reverse order, so
--- no separate latest index is needed. Drop the retired index so an existing database
--- converges; this is metadata-only and never rewrites rows.
-DROP INDEX IF EXISTS idx_worker_metric_samples_latest;
 -- The time-range history read filters one Worker by its observation window.
 CREATE INDEX IF NOT EXISTS idx_worker_metric_samples_time
     ON worker_metric_samples(worker_id, sampled_at_ms);
@@ -416,183 +340,31 @@ mod tests {
     }
 
     #[test]
-    fn a_legacy_schema_fails_without_partially_rewriting_the_database() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE tasks (
-                 id TEXT PRIMARY KEY,
-                 parent_task_id TEXT,
-                 root_task_id TEXT,
-                 status TEXT,
-                 created_at_ms INTEGER,
-                 category TEXT
-             );",
-        )
-        .unwrap();
-
-        let error = initialize(&conn, false).expect_err("the legacy tasks table has no space_id");
-        assert!(error.to_string().contains("space_id"), "{error}");
-
-        // The failed DDL batch left no new table or seed row behind.
-        assert!(!table_names(&conn).contains(&"spaces".to_string()));
-        let spaces: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'spaces'",
-                [],
-                |row| row.get(0),
+    fn unknown_formats_do_not_touch_operator_data() {
+        for version in [0, FORMAT + 1] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("hub.sqlite");
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE evidence(value TEXT); INSERT INTO evidence VALUES ('keep')",
             )
             .unwrap();
-        assert_eq!(spaces, 0);
-
-        // The operator's legacy data is untouched: no destructive rewrite or drop.
-        let mut stmt = conn.prepare("PRAGMA table_info(tasks)").unwrap();
-        let columns: Vec<String> = stmt
-            .query_map([], |row| row.get::<_, String>(1))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
-        assert!(columns.contains(&"category".to_string()));
-        assert!(!columns.contains(&"space_id".to_string()));
-    }
-
-    #[test]
-    fn the_immediately_previous_schema_is_rejected_at_startup() {
-        let conn = Connection::open_in_memory().unwrap();
-        // The previous V1 `tasks` table has every column the DDL indexes reference, but not
-        // the new lifecycle stamps, so `CREATE TABLE IF NOT EXISTS` would silently keep it.
-        conn.execute_batch(
-            "CREATE TABLE tasks (
-                 id TEXT PRIMARY KEY,
-                 parent_task_id TEXT,
-                 root_task_id TEXT,
-                 space_id TEXT,
-                 claimed_worker_id TEXT,
-                 status TEXT,
-                 created_at_ms INTEGER,
-                 updated_at_ms INTEGER,
-                 finished_at_ms INTEGER
-             );",
-        )
-        .unwrap();
-
-        let error = initialize(&conn, false).expect_err("the previous schema must fail closed");
-        assert!(error.to_string().contains("terminal_at_ms"), "{error}");
-        // The whole initialization rolled back: no partial catalog or seed rows.
-        assert!(!table_names(&conn).contains(&"spaces".to_string()));
-    }
-
-    /// A database created before the Run Record's `runEndOutcome` column would silently keep
-    /// its old table under `CREATE TABLE IF NOT EXISTS` and fail later on the first read, so it
-    /// must fail closed at startup with the established fresh-Hub instruction.
-    #[test]
-    fn a_tasks_table_without_the_run_end_outcome_column_is_rejected() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE tasks (
-                 id TEXT PRIMARY KEY,
-                 parent_task_id TEXT,
-                 root_task_id TEXT,
-                 space_id TEXT,
-                 status TEXT,
-                 created_at_ms INTEGER,
-                 updated_at_ms INTEGER,
-                 terminal_at_ms INTEGER,
-                 archived_at_ms INTEGER
-             );",
-        )
-        .unwrap();
-
-        let error = initialize(&conn, false).expect_err("the previous schema must fail closed");
-        assert!(error.to_string().contains("run_end_outcome"), "{error}");
-    }
-
-    #[test]
-    fn a_legacy_table_fails_closed_with_a_migration_instruction() {
-        for legacy in ["workspaces", "skills", "skill_files", "context_bindings"] {
-            let conn = Connection::open_in_memory().unwrap();
-            conn.execute_batch(&format!(
-                "CREATE TABLE {legacy} (id TEXT PRIMARY KEY NOT NULL);"
-            ))
-            .unwrap();
-
-            let error = initialize(&conn, false).expect_err("a legacy table must fail closed");
-            assert!(error.to_string().contains(legacy), "{legacy}: {error}");
-            assert!(
-                error.to_string().contains("fresh hub.sqlite"),
-                "{legacy}: {error}"
-            );
-            // The whole initialization rolled back: no partial catalog or seed rows.
-            assert!(
-                !table_names(&conn).contains(&"spaces".to_string()),
-                "{legacy}"
-            );
-            let prompts: i64 = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'prompts'",
-                    [],
-                    |row| row.get(0),
-                )
-                .unwrap();
-            assert_eq!(prompts, 0, "{legacy}");
+            conn.pragma_update(None, "user_version", version).unwrap();
+            let before = std::fs::read(&path).unwrap();
+            assert!(initialize(&conn, true)
+                .unwrap_err()
+                .to_string()
+                .contains("unsupported Hub format"));
+            drop(conn);
+            assert_eq!(std::fs::read(&path).unwrap(), before);
         }
-    }
-
-    #[test]
-    fn an_old_prompts_table_without_an_id_column_is_rejected() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE prompts (
-                 name TEXT PRIMARY KEY NOT NULL,
-                 text TEXT NOT NULL,
-                 created_at_ms INTEGER NOT NULL,
-                 updated_at_ms INTEGER NOT NULL
-             );",
-        )
-        .unwrap();
-
-        let error =
-            initialize(&conn, false).expect_err("the named prompt catalog must fail closed");
-        assert!(error.to_string().contains("prompts"), "{error}");
-        assert!(error.to_string().contains("fresh hub.sqlite"), "{error}");
-        // No rewrite: the operator's prompts table keeps its original shape.
-        let mut stmt = conn.prepare("PRAGMA table_info(prompts)").unwrap();
-        let columns: Vec<String> = stmt
-            .query_map([], |row| row.get::<_, String>(1))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
-        assert_eq!(columns, ["name", "text", "created_at_ms", "updated_at_ms"]);
-    }
-
-    #[test]
-    fn a_task_archives_table_without_the_received_prefix_is_rejected() {
-        let conn = Connection::open_in_memory().unwrap();
-        // The previous archive format kept the received length implicitly as the BLOB length;
-        // opening it under the incremental-BLOB writer would misread the capacity tail.
-        conn.execute_batch(
-            "CREATE TABLE task_archives (
-                 task_id TEXT PRIMARY KEY NOT NULL,
-                 compression TEXT NOT NULL,
-                 data BLOB NOT NULL,
-                 raw_length INTEGER,
-                 raw_sha256 TEXT,
-                 created_at_ms INTEGER NOT NULL,
-                 updated_at_ms INTEGER NOT NULL,
-                 confirmed_at_ms INTEGER
-             );",
-        )
-        .unwrap();
-
-        let error = initialize(&conn, false).expect_err("the old archive table must fail closed");
-        assert!(error.to_string().contains("received_bytes"), "{error}");
-        assert!(error.to_string().contains("fresh hub.sqlite"), "{error}");
-        assert!(!table_names(&conn).contains(&"spaces".to_string()));
     }
 
     #[test]
     fn a_fresh_database_gets_the_catalog_and_seed_in_one_commit() {
         let conn = Connection::open_in_memory().unwrap();
         initialize(&conn, false).unwrap();
+        initialize(&conn, true).unwrap();
         assert!(table_names(&conn).contains(&"spaces".to_string()));
         let general: i64 = conn
             .query_row(

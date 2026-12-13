@@ -53,13 +53,15 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 - Hub uses **one local SQLite database** in WAL mode (`PRAGMA foreign_keys = ON`, bounded `busy_timeout`).
 - Synchronous `rusqlite` work MUST NOT block Tokio async scheduler threads: wrap the single writer connection behind a one-permit semaphore + `tokio::task::block_in_place` on the multi-thread Tokio runtime (running inline only on current-thread test runtimes). Do not introduce separate actor threads, connection pools, or external message brokers.
 
+SQLite `user_version` identifies format 1. Initialize only an empty, unversioned database. Reject unsupported formats before setting WAL or writing schema or seeds. Operators must export data with its original tools and provision a fresh database.
+
 ### Tables
 
 | Table | Holds |
 | --- | --- |
 | `spaces` | Logical Space catalog (`id`, `name`, `created_at_ms`, `updated_at_ms`). The `general` row always exists. Owned by [Spaces](spaces.md). |
 | `prompts` | At most one Markdown Prompt per scope (`id`, `text`, `created_at_ms`, `updated_at_ms`), where `id` is `hub`, `space:<spaceId>`, or `worker:<workerId>`. An absent row means the scope has no Prompt. Owned by [Scoped Prompts and Context](context.md). |
-| `tasks` | One Task row: stored `definition_json` (every client-supplied field, including the draft-only `repeat` and optional execution `completionPolicy`), `space_id`, status, owner, claim fields (including the immutable `claimed_context_json` first-claim snapshot), Deliverable Summary/Result columns, Activity count and run-record columns, lifecycle stamps, and timestamps. The Task row is the one-to-one Deliverable owner; no separate `task_deliverables` table or Deliverable ID exists. No `version`. Owned by [Task model](task-model.md), [Deliverables](deliverables.md), and [Harness integration](harness-integration.md). |
+| `tasks` | One Task row: stored `definition_json` (every client-supplied field, including the draft-only `repeat` and optional execution `completionPolicy`), `space_id`, status, owner, claim fields (including the immutable `claimed_context_json` first-claim snapshot), Deliverable Summary/Result columns, one typed `run_json` record including unsigned usage counters, lifecycle stamps, and timestamps. The Task row is the one-to-one Deliverable owner; no separate `task_deliverables` table or Deliverable ID exists. No `version`. Owned by [Task model](task-model.md), [Deliverables](deliverables.md), and [Harness integration](harness-integration.md). |
 | `task_deps` | Sibling dependency edges. |
 | `task_progress` | One latest Progress row per Task (Task ID, the normalized step document, Worker observation stamp, latest and first Hub receipt times). There is no whole-Task estimate, per-turn segment or Progress history. |
 | `task_activity` | One row per `(task_id, seq)` holding the [canonical Activity item](hub-api.md#activity-item). The single writer replaces the stored projection on upsert. |
@@ -205,7 +207,7 @@ These bounds are fixed and are not configurable.
 | Task tags | 64 tags, 64 chars each | Maximum tags and tag length. |
 | Task dependencies | 64 | Maximum sibling dependencies. |
 | Task external references | 32 | Maximum external references. |
-| Task required capabilities | 32 | Maximum required capabilities. |
+| Task required capabilities | 16 | Same bound and name syntax as Worker inventory. |
 | Task `clientRef` | 128 UTF-8 bytes | Maximum optional bundle-local Task reference. |
 | Task `preferredRole` | 64 chars | Maximum optional soft Worker-role preference. |
 | Task `preferredModel` | 128 UTF-8 bytes | Maximum optional pass-through Harness model string. |

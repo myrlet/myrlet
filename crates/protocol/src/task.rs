@@ -23,7 +23,6 @@ pub const MAX_TAGS: usize = 64;
 pub const MAX_TAG_CHARS: usize = 64;
 pub const MAX_DEPENDENCIES: usize = 64;
 pub const MAX_EXTERNAL_REFERENCES: usize = 32;
-pub const MAX_REQUIRED_CAPABILITIES: usize = 32;
 /// Upper bound on the optional immutable `clientRef` correlation string, in bytes.
 pub const MAX_CLIENT_REF_BYTES: usize = 128;
 /// Upper bound on the soft `routing.preferredRole` string, in characters; matches the
@@ -310,8 +309,16 @@ impl TaskDefinition {
         if self.external_references.len() > MAX_EXTERNAL_REFERENCES {
             return Err(TaskValidationError::TooManyExternalReferences);
         }
-        if self.routing.required_capabilities.len() > MAX_REQUIRED_CAPABILITIES {
+        if self.routing.required_capabilities.len() > crate::MAX_WORKER_CAPABILITIES {
             return Err(TaskValidationError::TooManyRequiredCapabilities);
+        }
+        if self
+            .routing
+            .required_capabilities
+            .iter()
+            .any(|name| !crate::is_capability_name(name))
+        {
+            return Err(TaskValidationError::InvalidCapability);
         }
         if let Some(role) = &self.routing.preferred_role {
             if role.chars().count() > MAX_PREFERRED_ROLE_CHARS {
@@ -366,6 +373,8 @@ pub enum TaskValidationError {
     TooManyExternalReferences,
     #[error("too many required capabilities")]
     TooManyRequiredCapabilities,
+    #[error("invalid capability name")]
+    InvalidCapability,
     #[error("routing.preferredRole exceeds the maximum length")]
     PreferredRoleTooLong,
     #[error("routing.preferredWorkerId must be a canonical Worker ID")]
@@ -491,6 +500,22 @@ mod tests {
     fn definition() -> TaskDefinition {
         let raw = r#"{"title":"Verify the build","prompt":"Run the test suite."}"#;
         serde_json::from_str(raw).unwrap()
+    }
+
+    #[test]
+    fn requirements_fit_a_single_inventory() {
+        let mut def = definition();
+        def.routing.required_capabilities = (0..crate::MAX_WORKER_CAPABILITIES)
+            .map(|i| format!("cap-{i}"))
+            .collect();
+        def.validate().unwrap();
+        def.routing.required_capabilities.push("extra".into());
+        assert_eq!(
+            def.validate(),
+            Err(TaskValidationError::TooManyRequiredCapabilities)
+        );
+        def.routing.required_capabilities = vec!["BAD".into()];
+        assert_eq!(def.validate(), Err(TaskValidationError::InvalidCapability));
     }
 
     #[test]

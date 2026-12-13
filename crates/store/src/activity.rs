@@ -9,7 +9,7 @@ use rusqlite::{params, Connection};
 
 use protocol::{
     ActivityItem, ActivityKind, ActivityPage, ActivityUploadReceipt, ActivityUploadRequest,
-    ExecutorKind, HubEventEnvelope, RunEndOutcome, RunRecord, TaskId, WorkerId,
+    HubEventEnvelope, RunRecord, TaskId, WorkerId,
 };
 
 use crate::deliverable::EVENT_DELIVERABLE;
@@ -63,64 +63,28 @@ fn merge_run(
     task: &TaskRow,
     run: &RunRecord,
 ) -> Result<bool, StoreError> {
-    let mut next = task.run.clone();
-    next.executor_kind = Some(run.executor_kind);
-    if run.model.is_some() {
-        next.model = run.model.clone();
+    let mut next = run.clone();
+    if let Some(old) = &task.run {
+        next.model = next.model.or_else(|| old.model.clone());
+        next.session_id = next.session_id.or_else(|| old.session_id.clone());
+        next.started_at_ms = next.started_at_ms.or(old.started_at_ms);
+        next.ended_at_ms = next.ended_at_ms.or(old.ended_at_ms);
+        next.end_outcome = next.end_outcome.or(old.end_outcome);
+        if let Some(previous) = old.usage {
+            let usage = next.usage.get_or_insert_default();
+            usage.input_tokens = usage.input_tokens.or(previous.input_tokens);
+            usage.output_tokens = usage.output_tokens.or(previous.output_tokens);
+            usage.cache_read_tokens = usage.cache_read_tokens.or(previous.cache_read_tokens);
+            usage.cache_write_tokens = usage.cache_write_tokens.or(previous.cache_write_tokens);
+            usage.reasoning_tokens = usage.reasoning_tokens.or(previous.reasoning_tokens);
+        }
+        if &next == old {
+            return Ok(false);
+        }
     }
-    if run.session_id.is_some() {
-        next.session_id = run.session_id.clone();
-    }
-    if run.started_at_ms.is_some() {
-        next.started_at_ms = run.started_at_ms;
-    }
-    if run.ended_at_ms.is_some() {
-        next.ended_at_ms = run.ended_at_ms;
-    }
-    // The outcome is an observation of the final native turn: the Worker reports it only at
-    // handling end, so a present value is conclusive and replaces the stored one. An absent
-    // value never clears an observed outcome.
-    if run.end_outcome.is_some() {
-        next.end_outcome = run.end_outcome;
-    }
-    let (usage_in, usage_out, cache_read, cache_write, reasoning) = match &run.usage {
-        Some(usage) => (
-            usage.input_tokens,
-            usage.output_tokens,
-            usage.cache_read_tokens,
-            usage.cache_write_tokens,
-            usage.reasoning_tokens,
-        ),
-        None => (None, None, None, None, None),
-    };
-    next.usage_input_tokens = usage_in.or(next.usage_input_tokens);
-    next.usage_output_tokens = usage_out.or(next.usage_output_tokens);
-    next.usage_cache_read_tokens = cache_read.or(next.usage_cache_read_tokens);
-    next.usage_cache_write_tokens = cache_write.or(next.usage_cache_write_tokens);
-    next.usage_reasoning_tokens = reasoning.or(next.usage_reasoning_tokens);
-    if next == task.run {
-        return Ok(false);
-    }
-    let usage = |count: Option<u64>| count.map(|n| stored_i64(n, "usage count")).transpose();
     tx.execute(
-        "UPDATE tasks SET run_executor_kind = ?1, run_model = ?2, run_session_id = ?3, \
-         run_started_at_ms = ?4, run_ended_at_ms = ?5, run_end_outcome = ?6, \
-         usage_input_tokens = ?7, usage_output_tokens = ?8, usage_cache_read_tokens = ?9, \
-         usage_cache_write_tokens = ?10, usage_reasoning_tokens = ?11 WHERE id = ?12",
-        params![
-            next.executor_kind.map(ExecutorKind::as_str),
-            next.model,
-            next.session_id,
-            next.started_at_ms,
-            next.ended_at_ms,
-            next.end_outcome.map(RunEndOutcome::as_str),
-            usage(next.usage_input_tokens)?,
-            usage(next.usage_output_tokens)?,
-            usage(next.usage_cache_read_tokens)?,
-            usage(next.usage_cache_write_tokens)?,
-            usage(next.usage_reasoning_tokens)?,
-            task.id.as_str()
-        ],
+        "UPDATE tasks SET run_json = ?1 WHERE id = ?2",
+        params![serde_json::to_string(&next)?, task.id.as_str()],
     )?;
     Ok(true)
 }

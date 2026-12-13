@@ -27,6 +27,17 @@ async fn progress_is_monotonic_and_only_the_claiming_worker_writes() {
         .record_progress(worker(), record.id.clone(), progress(150, "old"), T0 + 20)
         .await;
     assert!(matches!(backwards, Err(StoreError::StaleWrite)));
+    assert!(matches!(
+        store
+            .record_progress(
+                worker(),
+                record.id.clone(),
+                progress(200, "different"),
+                T0 + 25
+            )
+            .await,
+        Err(StoreError::StaleWrite)
+    ));
     let duplicate = store
         .record_progress(worker(), record.id.clone(), later, T0 + 30)
         .await

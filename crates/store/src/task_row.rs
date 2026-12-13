@@ -1,13 +1,13 @@
 //! The stored Task row: every column read back into one typed struct.
 //!
 //! The row carries the claim, the latest Result, the activity Summary, and the one run
-//! record as flat columns; `storage.md#tables` owns that shape.
+//! record as typed JSON; `storage.md#tables` owns that shape.
 
 use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::{
-    CancelState, ExecutorKind, RunEndOutcome, RunRecord, SlotId, SpaceId, TaskDefinition, TaskId,
-    TaskStatus, Usage, WorkerId,
+    CancelState, ExecutorKind, RunRecord, SlotId, SpaceId, TaskDefinition, TaskId, TaskStatus,
+    WorkerId,
 };
 
 use crate::error::StoreError;
@@ -19,9 +19,7 @@ macro_rules! task_columns {
              title, status, owner_worker_id, claimed_worker_id, slot_id, executor_kind, \
              claimed_at_ms, cancel_state, cancel_reason, deliverable_result_sha256, \
              deliverable_result_observed_at_ms, deliverable_result_recorded_at_ms, \
-             run_executor_kind, run_model, run_session_id, run_started_at_ms, run_ended_at_ms, \
-             run_end_outcome, usage_input_tokens, usage_output_tokens, usage_cache_read_tokens, \
-             usage_cache_write_tokens, usage_reasoning_tokens, created_at_ms, updated_at_ms, \
+             run_json, created_at_ms, updated_at_ms, \
              finished_at_ms, terminal_at_ms, archived_at_ms"
             $(, ", ", $extra)*
         )
@@ -37,54 +35,6 @@ pub(crate) const TASK_COLUMNS: &str = task_columns!(
     "deliverable_summary"
 );
 
-/// The Task's one run record as stored across the Task row's run columns.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct RunRow {
-    pub executor_kind: Option<ExecutorKind>,
-    pub model: Option<String>,
-    pub session_id: Option<String>,
-    pub started_at_ms: Option<i64>,
-    pub ended_at_ms: Option<i64>,
-    pub end_outcome: Option<RunEndOutcome>,
-    pub usage_input_tokens: Option<u64>,
-    pub usage_output_tokens: Option<u64>,
-    pub usage_cache_read_tokens: Option<u64>,
-    pub usage_cache_write_tokens: Option<u64>,
-    pub usage_reasoning_tokens: Option<u64>,
-}
-
-impl RunRow {
-    /// The wire run record; a Task whose run has not started reports `null`.
-    pub fn run_record(&self) -> Option<RunRecord> {
-        let executor_kind = self.executor_kind?;
-        let any_usage = [
-            self.usage_input_tokens,
-            self.usage_output_tokens,
-            self.usage_cache_read_tokens,
-            self.usage_cache_write_tokens,
-            self.usage_reasoning_tokens,
-        ]
-        .into_iter()
-        .any(|value| value.is_some());
-        let usage = any_usage.then_some(Usage {
-            input_tokens: self.usage_input_tokens,
-            output_tokens: self.usage_output_tokens,
-            cache_read_tokens: self.usage_cache_read_tokens,
-            cache_write_tokens: self.usage_cache_write_tokens,
-            reasoning_tokens: self.usage_reasoning_tokens,
-        });
-        Some(RunRecord {
-            executor_kind,
-            model: self.model.clone(),
-            session_id: self.session_id.clone(),
-            started_at_ms: self.started_at_ms,
-            ended_at_ms: self.ended_at_ms,
-            end_outcome: self.end_outcome,
-            usage,
-        })
-    }
-}
-
 /// Stored Task row before derived enrichment.
 #[derive(Debug, Clone)]
 pub struct TaskRow {
@@ -95,7 +45,7 @@ pub struct TaskRow {
     pub source_task_id: Option<TaskId>,
     pub space_id: SpaceId,
     pub title: String,
-    pub definition_json: String,
+    pub definition_json: Option<String>,
     pub status: TaskStatus,
     pub owner_worker_id: Option<WorkerId>,
     pub claimed_worker_id: Option<WorkerId>,
@@ -110,7 +60,7 @@ pub struct TaskRow {
     pub deliverable_result_observed_at_ms: Option<i64>,
     pub deliverable_result_recorded_at_ms: Option<i64>,
     pub deliverable_summary: Option<String>,
-    pub run: RunRow,
+    pub run: Option<RunRecord>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     pub finished_at_ms: Option<i64>,
@@ -122,7 +72,11 @@ pub struct TaskRow {
 
 impl TaskRow {
     pub fn definition(&self) -> Result<TaskDefinition, StoreError> {
-        Ok(serde_json::from_str(&self.definition_json)?)
+        Ok(serde_json::from_str(
+            self.definition_json
+                .as_deref()
+                .ok_or_else(|| StoreError::internal("summary lacks a definition"))?,
+        )?)
     }
 }
 
@@ -160,11 +114,6 @@ fn read_row(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<TaskRow> {
         .as_deref()
         .map(|raw| parse_executor_kind("executor_kind", raw))
         .transpose()?;
-    let run_executor_kind: Option<String> = row.get("run_executor_kind")?;
-    let run_executor_kind = run_executor_kind
-        .as_deref()
-        .map(|raw| parse_executor_kind("run_executor_kind", raw))
-        .transpose()?;
     Ok(TaskRow {
         id: TaskId::new(row.get::<_, String>("id")?),
         parent_task_id: row
@@ -180,7 +129,7 @@ fn read_row(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<TaskRow> {
         definition_json: if full {
             row.get("definition_json")?
         } else {
-            String::new()
+            None
         },
         status,
         owner_worker_id: row
@@ -207,38 +156,10 @@ fn read_row(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<TaskRow> {
         } else {
             None
         },
-        run: RunRow {
-            executor_kind: run_executor_kind,
-            model: row.get("run_model")?,
-            session_id: row.get("run_session_id")?,
-            started_at_ms: row.get("run_started_at_ms")?,
-            ended_at_ms: row.get("run_ended_at_ms")?,
-            end_outcome: row
-                .get::<_, Option<String>>("run_end_outcome")?
-                .as_deref()
-                .map(|raw| {
-                    RunEndOutcome::parse(raw)
-                        .ok_or_else(|| corrupt("run_end_outcome", format!("unknown {raw}")))
-                })
-                .transpose()?,
-            usage_input_tokens: usage_count("usage_input_tokens", row.get("usage_input_tokens")?)?,
-            usage_output_tokens: usage_count(
-                "usage_output_tokens",
-                row.get("usage_output_tokens")?,
-            )?,
-            usage_cache_read_tokens: usage_count(
-                "usage_cache_read_tokens",
-                row.get("usage_cache_read_tokens")?,
-            )?,
-            usage_cache_write_tokens: usage_count(
-                "usage_cache_write_tokens",
-                row.get("usage_cache_write_tokens")?,
-            )?,
-            usage_reasoning_tokens: usage_count(
-                "usage_reasoning_tokens",
-                row.get("usage_reasoning_tokens")?,
-            )?,
-        },
+        run: row
+            .get::<_, Option<String>>("run_json")?
+            .map(|json| serde_json::from_str(&json).map_err(|e| corrupt("run_json", e.to_string())))
+            .transpose()?,
         created_at_ms: row.get("created_at_ms")?,
         updated_at_ms: row.get("updated_at_ms")?,
         finished_at_ms: row.get("finished_at_ms")?,
@@ -276,14 +197,6 @@ fn corrupt(column: &'static str, message: impl Into<String>) -> rusqlite::Error 
 
 fn parse_executor_kind(column: &'static str, raw: &str) -> rusqlite::Result<ExecutorKind> {
     ExecutorKind::parse(raw).ok_or_else(|| corrupt(column, format!("unknown executor kind {raw}")))
-}
-
-fn usage_count(column: &'static str, raw: Option<i64>) -> rusqlite::Result<Option<u64>> {
-    raw.map(|value| {
-        u64::try_from(value)
-            .map_err(|_| corrupt(column, format!("stored usage count {value} is negative")))
-    })
-    .transpose()
 }
 
 pub fn load_task(conn: &Connection, task_id: &TaskId) -> Result<TaskRow, StoreError> {

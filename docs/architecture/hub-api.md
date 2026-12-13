@@ -285,7 +285,7 @@ Progress, Result, Finish, Activity, Deliverable writes, and the raw archive are 
 
 - The Worker forwards the [validated report](harness-integration.md#progress-steps) and adds `observedAtMs` for write ordering. The Hub checks the HTTP body limit, envelope shape and wire types, authenticated claim ownership, current connection and observation stamp. Full step validation runs once at the Worker boundary.
 - Hub stores **one latest-value row per Task**.
-- The observation stamp alone decides order: equal `observedAtMs` is an idempotent duplicate, an older one is rejected so retries cannot move Progress backwards, and every newer one is stored — even if its content is unchanged — so the stored watermark always advances. Suppressing unchanged content is the Worker's job; the Hub never compares report bodies.
+- For Progress and Result, an equal `observedAtMs` is a duplicate only for the same canonical document or Result digest (including absence). Conflicts and older stamps return `StaleWrite`. A newer stamp advances the watermark even when content is unchanged.
 - Returns `ProgressReceipt { taskId, acceptedAtMs, firstAcceptedAtMs, duplicate }`.
 - The first accepted report sets immutable `firstAcceptedAtMs` on the receipt. Even an all-pending snapshot proves only that the Harness has reported.
 - Progress never changes Task status and remains accepted even after cancellation.
