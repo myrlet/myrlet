@@ -90,20 +90,28 @@ confirmed Artifact with `download`; it verifies the confirmed byte count and SHA
 overwrites an existing file. Progress is an observation, not a countdown, and `finished` is
 never a success verdict. Delivery outputs are registered with `attach` and `link`.
 
-### Wait for selected Tasks without polling
+### Watch as a background Owner
 
-Start one background watch per batch instead of repeatedly calling `show`:
+Keep the goal, permitted actions, deadline, Task IDs and request IDs in your own session.
+On startup and after reconnect, refresh `list workers` and `show` for tracked Tasks.
+Global `myrlet --json watch` prints a fresh Snapshot on each connection. Use event lines
+as hints to read again. Missed events are never replayed.
 
 ```bash
 myrlet --json watch '<task-a>' '<task-b>' --timeout 600
 ```
 
-It prints exactly one decision object when any named Task becomes terminal (an execution at
-`finished` or `cancelled`, a coordination group at derived `finished`), for example
-`{"outcome":"terminal","terminal":[{"id":"task-a","kind":"execution","status":"finished"}],"remaining":["task-b"]}`.
-Review the terminal Tasks with `show`, then re-arm with only `remaining`. `--timeout` exits `8`
-with `outcome: "timeout"`. Statuses come from a fresh authoritative read, so unrelated cluster
-events do not wake the wait.
+A targeted wait prints one decision when any named Task is terminal. Inspect each entry in
+`terminal` with `show` and re-arm only for nonempty `remaining`. Exit `8` means timeout.
+Recheck current state and your deadline before waiting again.
+
+A `manual` execution can stay `dispatched` and hold its Slot after a turn. Heartbeat samples
+do not wake either watch. Check the optional top-level `executionState` with
+`myrlet --json show '<task-id>'` periodically, for example every 10 seconds. Missing means unknown. At `idle`,
+review the latest Activity and Deliverable before an authorized `append` or `close`. Wait for
+new evidence before acting again because an idle sample can outlast the turn it describes.
+For independent follow-ups, use `submit --source-task-id` with a stable idempotency key and
+track the new ID. Report blockers and uncertain outcomes to the user within the agreed scope.
 
 ## Change pending work and cancel
 

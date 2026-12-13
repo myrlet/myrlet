@@ -149,7 +149,7 @@ These commands run inside a Harness started by a Worker. They take **no Hub cred
 
 ### Global event stream (no targets)
 
-Without a target, subscribe to live hints and print a fresh Snapshot on every connection. In `--json` mode each line contains `type` and the corresponding `snapshot` or `event`. Missed signals are not replayed. `--limit` counts events across connections. Zero prints one Snapshot and exits. Retry transient disconnects with bounded backoff. Stop with Ctrl-C. Exit 0 on reaching the limit, 1 on fatal errors and 2 on invalid usage.
+Without a target, subscribe to live hints and print a fresh Snapshot on every connection. In `--json` mode each line contains `type` and the corresponding `snapshot` or `event`. Missed signals are not replayed. `--limit` counts events across connections. Zero prints one Snapshot and exits. While streaming, a transient failure opening the stream, reading the Snapshot or receiving events causes a reconnect with bounded backoff. Each new connection starts with a fresh Snapshot. Stop with Ctrl-C. Exit 0 on reaching the limit, 1 on fatal errors and 2 on invalid usage.
 
 ### Targeted wait (one or more Task IDs)
 
@@ -157,15 +157,19 @@ Without a target, subscribe to live hints and print a fresh Snapshot on every co
 myrlet --json watch ABCDEFGHJKMNPQRS ABCDEFGHJKMNPQRT --timeout 600
 ```
 
-One background call waits until **any** named Task is terminal, then prints exactly one decision object and exits. An execution Task is terminal at `finished` or `cancelled`; a coordination group counts when its derived status is `finished`. A target already terminal on entry returns after the first read. The Owner reviews the returned Tasks with `show` and re-arms with only `remaining`.
+One background call waits until **any** named Task is terminal, then prints exactly one decision object and exits. An execution Task is terminal at `finished` or `cancelled`; a coordination group counts when its derived status is `finished`. A target already terminal on entry returns after the first read. A targeted wait is terminal-only: it never returns on idle, Progress, Activity, or a non-terminal status change. The Owner reviews the returned Tasks with `show` and re-arms with only `remaining`.
 
 - **Output.** Targeted JSON mode is silent while waiting: no Snapshot line and no event line is ever printed. On a normal wake it prints one compact object:
   `{"outcome":"terminal","terminal":[{"id":"ABCDEFGHJKMNPQRS","kind":"execution","status":"finished"}],"remaining":["ABCDEFGHJKMNPQRT"]}`.
   On timeout it prints `{"outcome":"timeout","terminal":[],"remaining":["ABCDEFGHJKMNPQRS","ABCDEFGHJKMNPQRT"]}`. `terminal` and `remaining` both keep the argument order; `remaining` holds every requested ID not observed terminal. Results, Activity, Deliverables, and archives are fetched separately. Without `--json` the same decision prints as `outcome:`, `terminal:`, and `remaining:` lines.
-- **Verification.** Poll each target with `GET /v1/tasks/{id}` once per second. Use the full or one-hop state. No global list, Snapshot or event stream is used. Retry transient failures with bounded backoff. Only an observed terminal state counts; a missing or forbidden target is fatal.
+- **Verification.** Poll each target with `GET /v1/tasks/{id}` once per second. Use the full or one-hop state. No global list, Snapshot or event stream is used. A transient failure on one target leaves it outstanding while polling continues for the others. If every read fails transiently, retry with bounded backoff. Only an observed terminal state counts; a missing or forbidden target is fatal.
 - **Timeout.** `--timeout <seconds>` (1 to 86400) applies to all reads and delays. A confirmed terminal target takes precedence over a timeout on a later target.
 - **Exit codes.** `0` when at least one target is observed terminal (including `cancelled`); `8` when an explicit `--timeout` is reached, with the timeout decision on `stdout`; `1` for a fatal Hub, network, decode, or I/O error; `2` for CLI usage. A timeout is not an error line on `stderr`.
 - **Usage.** At least one bare `<task-id>` selects targeted mode; `--timeout` without a target, `--limit` with one, a repeated target, or a non-Task locator is a usage error. Stopping by signal behaves as in the global stream.
+
+### Observe a live manual execution
+
+`idle`, `running`, and `closing` are ephemeral observations on a full Task read, not Task statuses and not stream events. Neither watch mode reports them. To wait for a live `manual` Task to become idle before `append`, poll `myrlet --json show <task-id>` at a bounded interval and read the optional top-level `executionState`; absent means the claiming Worker currently reports none (unknown), which never proves termination. Use `activity` and the Deliverable to decide, not the state alone. This is an ordinary read: no new status endpoint, state history, or durable stream. The observation and its attribution are owned by [Worker protocol — Live execution observation](https://github.com/myrlet/myrlet/blob/main/docs/architecture/worker-protocol.md#live-execution-observation).
 
 ## Credentials and Tiers
 
