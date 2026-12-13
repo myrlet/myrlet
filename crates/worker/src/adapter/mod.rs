@@ -111,6 +111,7 @@ pub trait ExecutorAdapter: Send + Sync {
 /// and report Finish.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandlingEnded {
+    pub reason: protocol::RoundEndReason,
     pub task_id: TaskId,
     pub execution_ref: ExecutionRef,
 }

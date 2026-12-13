@@ -85,7 +85,9 @@ impl RuntimeCore {
         let Some(record) = self.store.get(task_id) else {
             return ProgressOutcome::Missing;
         };
-        let round = record.progress_round_number();
+        let Some(round) = record.open_round().map(|active|active.number) else {
+            return ProgressOutcome::Missing;
+        };
         let state = record.round_progress(round);
         let next_stamp = next_stamp(
             state.and_then(|state| state.last_observed_ms),
@@ -120,6 +122,7 @@ impl RuntimeCore {
                 match blocking::update_record(Arc::clone(&self.store), task_id.clone(), {
                     let pending = pending.clone();
                     move |record| {
+                        if record.open_round().is_none_or(|active| active.number != round) { return; }
                         let state = record.round_progress_mut(round);
                         state.pending = Some(pending);
                         state.last_observed_ms = Some(stamp);
@@ -160,6 +163,7 @@ impl RuntimeCore {
                 match blocking::update_record(Arc::clone(&self.store), task_id.clone(), {
                     let digest = digest.clone();
                     move |record| {
+                        if record.open_round().is_none_or(|active| active.number != round) { return; }
                         let state = record.round_progress_mut(round);
                         state.acked_sha256 = Some(digest);
                         if state

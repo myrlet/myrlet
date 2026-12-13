@@ -16,7 +16,6 @@ use crate::task_row::{load_task, TaskRow};
 pub const EVENT_TASK_CREATED: &str = "task.created";
 pub const EVENT_TASK_QUEUED: &str = "task.queued";
 pub const EVENT_TASK_UPDATED: &str = "task.updated";
-pub const EVENT_TASK_DISPATCHED: &str = "task.dispatched";
 pub const EVENT_TASK_LIFECYCLE: &str = "task.lifecycle";
 pub const EVENT_TASK_FINISHED: &str = "task.finished";
 pub const EVENT_TASK_CANCELLED: &str = "task.cancelled";

@@ -33,7 +33,7 @@ async fn a_claim_commits_once_and_racing_claims_yield_one_winner() {
             .claimed_at_ms,
         Some(T0)
     );
-    assert_eq!(event.unwrap().kind, "task.dispatched");
+    assert_eq!(event.unwrap().kind, "task.lifecycle");
 
     // The winning Worker replaying its own claim recovers the same Task: a lost
     // acknowledgement never produces a replacement event or a second claim.
@@ -88,19 +88,19 @@ async fn a_busy_slot_refuses_a_second_task_and_release_frees_it() {
     let first = submit(&store, "first", definition("first on slot-1")).await;
     let second = submit(&store, "second", definition("second on slot-1")).await;
 
-    let (dispatched_first, first_event) = store
+    let (claimed_first, first_event) = store
         .claim_task(worker(), claim(&first.id), T0)
         .await
         .unwrap();
     assert_eq!(
         store
-            .get_task(dispatched_first.task_id.clone())
+            .get_task(claimed_first.task_id.clone())
             .await
             .unwrap()
             .state,
         protocol::TaskState::Execution(TaskStatus::Starting)
     );
-    assert_eq!(dispatched_first.slot_id.as_str(), SLOT);
+    assert_eq!(claimed_first.slot_id.as_str(), SLOT);
     assert!(first_event.is_some());
 
     // The first Task still holds `slot-1`, so the Slot is busy at the Hub.
@@ -129,21 +129,21 @@ async fn a_busy_slot_refuses_a_second_task_and_release_frees_it() {
         .report_lifecycle(worker(), first.id.clone(), finish_at(1, T0 + 1), T0 + 1)
         .await
         .unwrap();
-    let (dispatched_second, second_event) = store
+    let (claimed_second, second_event) = store
         .claim_task(worker(), claim(&second.id), T0)
         .await
         .expect("a released claim frees the Slot");
     assert_eq!(
         store
-            .get_task(dispatched_second.task_id.clone())
+            .get_task(claimed_second.task_id.clone())
             .await
             .unwrap()
             .state,
         protocol::TaskState::Execution(TaskStatus::Starting)
     );
-    assert_eq!(dispatched_second.slot_id.as_str(), SLOT);
+    assert_eq!(claimed_second.slot_id.as_str(), SLOT);
     assert!(second_event.is_some());
-    assert_ne!(dispatched_first.task_id, dispatched_second.task_id);
+    assert_ne!(claimed_first.task_id, claimed_second.task_id);
 }
 
 /// The one-permit writer is reached on a multi-thread runtime too: overlapping claims and
@@ -179,12 +179,12 @@ async fn multi_thread_store_calls_serialize_overlapping_claims_and_progress() {
         .filter(Result::is_ok)
         .count();
     assert_eq!(winners, 1, "exactly one concurrent claim commits");
-    let dispatched = store.get_task(record.id.clone()).await.unwrap();
+    let claimed = store.get_task(record.id.clone()).await.unwrap();
     assert_eq!(
-        dispatched.state,
+        claimed.state,
         protocol::TaskState::Execution(TaskStatus::Starting)
     );
-    let winner = dispatched
+    let winner = claimed
         .claimed_worker_id
         .clone()
         .expect("one Worker owns the committed claim");

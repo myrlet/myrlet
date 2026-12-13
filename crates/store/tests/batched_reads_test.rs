@@ -393,7 +393,7 @@ async fn identical_result_content_with_a_newer_stamp_advances_the_watermark() {
         .await;
     assert!(matches!(delayed, Err(StoreError::StaleWrite)));
 
-    // A remains the stored value, and the Task stays dispatched (Result is not a verdict).
+    // A remains the stored value, and the Task stays claimed (Result is not a verdict).
     let detail = store.get_task(task).await.unwrap();
     assert_eq!(
         detail

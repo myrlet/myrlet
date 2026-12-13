@@ -187,9 +187,9 @@ mod tests {
         let mut framer = Framer::new(1_000);
         let records = framer.push(b"{\"x\":1}\r\n{\"y\":2}\n");
         assert_eq!(records[0].start, 1_000);
-        assert_eq!(records[0].end, 1_010, "the CR and LF are counted");
-        assert_eq!(records[1].start, 1_010);
-        assert_eq!(records[1].end, 1_018);
+        assert_eq!(records[0].end, 1_009, "the CR and LF are counted");
+        assert_eq!(records[1].start, 1_009);
+        assert_eq!(records[1].end, 1_017);
     }
 
     #[test]

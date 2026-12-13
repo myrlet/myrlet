@@ -156,6 +156,7 @@ impl RuntimeCore {
         if self
             .on_exit
             .send(execution::HandlingEnded {
+                reason: protocol::RoundEndReason::Terminated,
                 task_id: task_id.clone(),
                 execution_ref,
             })

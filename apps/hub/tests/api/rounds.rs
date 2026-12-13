@@ -146,7 +146,7 @@ async fn ordered_begin_settle_finish_opens_and_closes_rounds() {
     )
     .await;
     assert_eq!(status, 200, "{body}");
-    assert_eq!(body["taskStatus"], "finished");
+    assert_eq!(body["seq"], 6);
     let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
     assert_eq!(shown.1["task"]["status"], "finished");
     assert_eq!(shown.1["task"]["rounds"]["observed"], 2);
@@ -240,6 +240,17 @@ async fn a_non_harness_worker_reports_rounds_without_native_turns() {
         .claim_one(&mut socket, &credential, &connection, "process-rounds")
         .await;
 
+    // Actual execution evidence opens Round 1 before any Round-local Activity exists.
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(1, json!({ "kind": "begin", "roundNumber": 1 })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+
     // A plain output Activity and Round settlement, no Turn/Session/Usage.
     let activity = json!({
         "items": [
@@ -258,7 +269,7 @@ async fn a_non_harness_worker_reports_rounds_without_native_turns() {
         200
     );
     let settle = json!({
-        "seq": 1,
+        "seq": 2,
         "observedAtMs": 2_000,
         "event": {
             "kind": "settle",

@@ -1,4 +1,4 @@
-//! Worker Snapshot projection: per-Worker dispatched counts and derived unknown
+//! Worker Snapshot projection: per-Worker claimed counts and derived unknown
 //! capabilities come from batch loads, not one query pair per Worker.
 
 use std::collections::HashSet;
@@ -9,7 +9,7 @@ use store::HubStore;
 #[path = "common/mod.rs"]
 mod common;
 
-use common::task::{claim, claim_slot, definition, submit};
+use common::task::{claim_slot, definition, submit};
 use common::worker::{connect, list_capability, pair_as, OTHER, WORKER};
 use common::T0;
 
@@ -22,7 +22,7 @@ async fn submit_and_claim(store: &HubStore, worker_id: &WorkerId, key: &str, slo
 }
 
 #[tokio::test]
-async fn each_worker_gets_its_own_dispatched_count_and_unknown_capabilities() {
+async fn each_worker_gets_its_own_claimed_count_and_unknown_capabilities() {
     let store = HubStore::open_in_memory().unwrap();
     list_capability(&store, "shell").await;
     list_capability(&store, "docker").await;

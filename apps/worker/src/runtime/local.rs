@@ -112,7 +112,13 @@ async fn handle_request(core: Arc<RuntimeCore>, stream: UnixStream) {
 /// Resolve one command against the local store and local files.
 async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
     let task_id = command.task_id().clone();
-    let Some(record) = core.store.get(&task_id) else {
+    // A process can invoke the bootstrap command as soon as stdin closes. Wait for its
+    // admission write so Context cannot expose a missing Round path after successful spawn.
+    let entry = core.registry.entry(&task_id);
+    let admission = entry.admission.lock().await;
+    let current = core.store.get(&task_id);
+    drop(admission);
+    let Some(record) = current else {
         return LocalReply::rejected(
             &command,
             "no locally recorded Task has this ID on this Worker",

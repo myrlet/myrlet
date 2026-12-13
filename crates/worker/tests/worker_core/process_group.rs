@@ -61,6 +61,7 @@ async fn the_process_executor_reports_end_of_handling_and_confirms_cancel() {
     assert_eq!(
         ended,
         execution::HandlingEnded {
+                reason: protocol::RoundEndReason::Cancelled,
             task_id: TaskId::new("R1DX502S605EFK24"),
             execution_ref: execution_ref.clone(),
         }
@@ -169,10 +170,12 @@ async fn a_stalled_consumer_preserves_every_end_event_under_backpressure() {
         seen,
         vec![
             execution::HandlingEnded {
+                reason: protocol::RoundEndReason::Terminated,
                 task_id: TaskId::new("CDD5NYYMD1MVK3KK"),
                 execution_ref: first_ref,
             },
             execution::HandlingEnded {
+                reason: protocol::RoundEndReason::Terminated,
                 task_id: TaskId::new("DD6NVAA26AB8R3V1"),
                 execution_ref: second_ref,
             },

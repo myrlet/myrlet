@@ -51,7 +51,7 @@ impl RuntimeCore {
             drop(admission);
             // The process group is proven gone: settle any Round the driver never settled,
             // then Finish. Both are durable before a single byte leaves the Worker.
-            self.conclude_handling(&ended.task_id, RoundEndReason::Terminated)
+            self.conclude_handling(&ended.task_id, ended.reason)
                 .await;
             self.reconcile(&ended.task_id).await;
         }
@@ -145,8 +145,21 @@ impl RuntimeCore {
         if open.is_none() && record.lifecycle_is_finishing() {
             return;
         }
-        let output = open.and_then(|_| self.final_output(&record));
-        let usage = open.and_then(|_| self.pending_usage(task_id));
+        let output = open.and_then(|n| {
+            self.registry.get(task_id).and_then(|entry|entry.with_activity(|tracker|tracker.latest_assistant(n)).flatten()).map(Box::new).or_else(||self.final_output(&record))
+        });
+        let reason = match (record.executor_kind, reason) {
+            (protocol::ExecutorKind::Process, RoundEndReason::Terminated) => RoundEndReason::Closed,
+            _ => reason,
+        };
+        let usage = open.and_then(|n| self.registry.get(task_id)?.with_activity(|tracker|tracker.round_usage(n))?);
+        let progress = open.and_then(|number| {
+            let state=record.round_progress(number);
+            if let execution::LocalProgress::Report(snapshot) = execution::read_local_progress(&record.round_progress_path(number)) {
+                let observed_at_ms=super::intent::next_stamp(state.and_then(|s|s.last_observed_ms),None)?;
+                Some(protocol::ProgressReportRequest{round_number:number,observed_at_ms,report:snapshot.document})
+            } else {state?.pending.as_ref().map(|intent|intent.report())}
+        });
         let now = crate::now_ms();
         if let Err(error) = blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
             if record.finish_acknowledged_or_owed() { return; }
@@ -154,7 +167,8 @@ impl RuntimeCore {
                 round.ended_at_ms = Some(now);
                 round.usage = usage;
                 round.output_seq = output.as_ref().map(|item|item.seq);
-                record.lifecycle.enqueue(lifecycle::synthesized_settle(round.number,reason,output,usage),now);
+                record.round_progress.clear();
+                record.lifecycle.enqueue(LifecycleEvent::Settle{round_number:round.number,reason,output,usage,progress},now);
             }
             record.lifecycle.enqueue(LifecycleEvent::Finish,now);
         })
@@ -180,21 +194,6 @@ impl RuntimeCore {
         );
         item.round_number = record.next_round_number().checked_sub(1);
         Some(Box::new(item))
-    }
-
-    /// The usage the Harness observed since the open Round began.
-    ///
-    /// Usage is never stored as a Task total: a Round reports the running native total it
-    /// observed, and an unreported Round carries none.
-    fn pending_usage(&self, task_id: &TaskId) -> Option<protocol::Usage> {
-        let entry = self.registry.get(task_id)?;
-        let usage = entry.with_activity(|tracker| tracker.facts().usage.clone())?;
-        let reported = usage.input_tokens.is_some()
-            || usage.output_tokens.is_some()
-            || usage.cache_read_tokens.is_some()
-            || usage.cache_write_tokens.is_some()
-            || usage.reasoning_tokens.is_some();
-        reported.then_some(usage)
     }
 
     /// Serialize all reconciliation of one Task behind its own lock, so the poll loop, the
@@ -226,6 +225,13 @@ impl RuntimeCore {
         if ended && !record.finish_acknowledged_or_owed() {
             self.conclude_handling(task_id, RoundEndReason::Terminated).await;
         }
+        // Establish Round identity before sending observations that reference it.
+        // Drain all currently queued transitions even for a live, reconnected Task.
+        if !record.lifecycle_is_finishing() || record.lifecycle.head().is_some_and(|head| !matches!(head.event,LifecycleEvent::Finish)) {
+            while self.store.get(task_id).is_some_and(|r|r.lifecycle.head().is_some_and(|head|!matches!(head.event,LifecycleEvent::Finish))) {
+                if !matches!(self.flush_lifecycle(task_id).await,Flush::Accepted) { return; }
+            }
+        }
         let activity = async {
             // The last bounded window may take multiple uploads. Unavailable
             // telemetry never holds Finish indefinitely or delays Result.
@@ -249,7 +255,6 @@ impl RuntimeCore {
             let _ = tokio::time::timeout(std::time::Duration::from_secs(2), activity).await;
             if !ended {
                 // A live Task still submits ordered reports (Begin/Settle/Closing) promptly.
-                self.flush_lifecycle(task_id).await;
                 return false;
             }
             // Activity first, then the ordered queue: the Hub stores the Round's output and

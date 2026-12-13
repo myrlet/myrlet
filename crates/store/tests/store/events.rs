@@ -25,14 +25,14 @@ async fn a_mutation_returns_every_event_its_transaction_committed_after_commit()
     // A dependency completed by `/finish` promotes it and returns its `task.queued` event
     // after the `task.finished` one, so the live stream sees the promoted Task too.
     let prerequisite = submit(&store, "prereq", child("prereq", &root.id)).await;
-    let dispatched = store
+    let claimed = store
         .claim_task(worker(), claim(&prerequisite.id), T0)
         .await
         .unwrap()
         .0;
     assert_eq!(
         store
-            .get_task(dispatched.task_id.clone())
+            .get_task(claimed.task_id.clone())
             .await
             .unwrap()
             .state,
@@ -47,7 +47,7 @@ async fn a_mutation_returns_every_event_its_transaction_committed_after_commit()
     );
 
     let (_, finish_events) = store
-        .report_lifecycle(worker(), dispatched.task_id.clone(), finish_at(1, T0), T0)
+        .report_lifecycle(worker(), claimed.task_id.clone(), finish_at(1, T0), T0)
         .await
         .unwrap();
     let finish_kinds: Vec<&str> = finish_events

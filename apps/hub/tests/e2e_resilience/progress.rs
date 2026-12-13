@@ -225,8 +225,10 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
     // the sync is honest that it sent nothing.
     pass_stage(&signals, "absent-done", "absent-continue");
     assert_receipt(&sync_reply(&signals, "sync-absent.json"), &task, false);
-    let shown = show(&client, &task);
-    assert_eq!(show_status(&shown), "running", "{shown}");
+    let shown=poll("observed execution",Duration::from_secs(10),|| {
+        let shown = show(&client,&task);
+        (show_status(&shown)=="running").then_some(shown)
+    });
     assert_eq!(
         detail_steps(&client, &task),
         Some(Value::Null),

@@ -518,7 +518,10 @@ async fn a_round_output_from_another_task_is_never_associated() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let first = running(&store, "first-task").await;
-    let second = running(&store, "second-task").await;
+    store.record_inventory(worker(), inventory(&["shell"], 2), T0).await.unwrap();
+    let second = submit(&store,"second-task",definition("second-task")).await.id;
+    store.claim_task(worker(),claim_slot(&second,"slot-2"),T0).await.unwrap();
+    store.report_lifecycle(worker(),second.clone(),begin_first(T0),T0).await.unwrap();
     // Activity rows are keyed by (taskId, seq), so the same seq in another Task is independent.
     store
         .record_activity(

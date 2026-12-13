@@ -18,7 +18,7 @@ use std::sync::Arc;
 use execution::LocalTaskRecord;
 use protocol::{
     ActivityItem, LifecycleEvent, ProgressFileDocument, ProgressReportRequest,
-    RoundEndReason, Usage,
+    Usage,
 };
 
 use super::blocking;
@@ -255,7 +255,7 @@ fn settle_usage(
 ///
 /// Only the named Round's file is read; a missing or invalid file yields no snapshot rather
 /// than falling back to a previous Round's value.
-fn settle_progress(
+pub(super) fn settle_progress(
     event: &LifecycleEvent,
     store: &execution::TaskStore,
     task_id: &protocol::TaskId,
@@ -308,74 +308,11 @@ fn enrich_event(event: LifecycleEvent, observed: Option<&ObservedEvent>) -> Life
     }
 }
 
-/// Keep the larger of two Activity checkpoints so a concurrently persisted upload can never
-/// erase a Round span or assistant item the lifecycle pump already recorded.
-pub(super) fn merge_activity(
-    stored: &mut execution::ActivityCheckpoint,
-    incoming: execution::ActivityCheckpoint,
-) {
-    stored.offset = stored.offset.max(incoming.offset);
-    stored.safe_offset = stored.safe_offset.max(incoming.safe_offset);
-    stored.next_seq = stored.next_seq.max(incoming.next_seq);
-    if stored.facts != incoming.facts {
-        stored.facts = incoming.facts;
-    }
-    merge_rounds(&mut stored.rounds, incoming.rounds);
-    merge_assistants(&mut stored.latest_assistant, incoming.latest_assistant);
-    merge_usage(&mut stored.usage_at_begin, incoming.usage_at_begin);
-    if stored.open_round.is_none() {
-        stored.open_round = incoming.open_round;
-    }
-}
-
-fn merge_rounds(stored: &mut Vec<execution::RoundSpan>, incoming: Vec<execution::RoundSpan>) {
-    for round in incoming {
-        match stored.iter_mut().find(|r| r.number == round.number) {
-            Some(existing) => {
-                existing.start_offset = existing.start_offset.min(round.start_offset);
-                existing.end_offset = match (existing.end_offset, round.end_offset) {
-                    (Some(a), Some(b)) => Some(a.max(b)),
-                    (None, b) => b,
-                    (a, None) => a,
-                };
-            }
-            None => stored.push(round),
-        }
-    }
-    stored.sort_by_key(|round| round.number);
-}
-
-fn merge_assistants(
-    stored: &mut Vec<execution::RoundAssistant>,
-    incoming: Vec<execution::RoundAssistant>,
-) {
-    for entry in incoming {
-        match stored
-            .iter_mut()
-            .find(|r| r.round_number == entry.round_number)
-        {
-            Some(existing) => {
-                if entry.item.seq >= existing.item.seq {
-                    *existing = entry;
-                }
-            }
-            None => stored.push(entry),
-        }
-    }
-}
-
-fn merge_usage(
-    stored: &mut Vec<execution::RoundUsage>,
-    incoming: Vec<execution::RoundUsage>,
-) {
-    for entry in incoming {
-        if !stored
-            .iter()
-            .any(|r| r.round_number == entry.round_number)
-        {
-            stored.push(entry);
-        }
-    }
+/// The tailer owns one monotonically advancing checkpoint. An older upload must never
+/// overwrite a later boundary at the same byte offset, including an empty Round.
+pub(super) fn merge_activity(stored: &mut execution::ActivityCheckpoint, incoming: execution::ActivityCheckpoint) {
+    let position = |c: &execution::ActivityCheckpoint| (c.rounds.len(),c.open_round.is_none(),c.offset,c.next_seq);
+    if position(&incoming) >= position(stored) { *stored = incoming; }
 }
 
 /// Apply a Begin/Settle event to the Task's local Round facts.
@@ -420,6 +357,7 @@ fn apply_round_event(
             if round.ended_at_ms.is_some() {
                 return false;
             }
+            record.round_progress.retain(|state|state.round_number != *round_number);
             round.ended_at_ms = Some(observed_at_ms);
             round.usage = *usage;
             if let Some(item) = output {
@@ -442,21 +380,4 @@ pub(super) fn process_final_output(events: &[u8]) -> Option<String> {
         return None;
     }
     Some(execution::bounded_output(trimmed.to_owned()))
-}
-
-/// A `Settle` for an open Round whose driver never published one (crash, restart, plain
-/// process end). Explicit settlement always precedes Finish.
-pub(super) fn synthesized_settle(
-    round_number: u32,
-    reason: RoundEndReason,
-    output: Option<Box<ActivityItem>>,
-    usage: Option<Usage>,
-) -> LifecycleEvent {
-    LifecycleEvent::Settle {
-        round_number,
-        reason,
-        output,
-        usage,
-        progress: None,
-    }
 }

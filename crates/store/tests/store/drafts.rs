@@ -805,12 +805,12 @@ async fn the_completion_policy_survives_repeat_and_pending_edits() {
 
     // Once claimed, the policy is immutable.
     let claimed = submit(&store, "claimed", manual_definition("claimed")).await;
-    let (dispatched, _) = store
+    let (assignment, _) = store
         .claim_task(worker(), claim(&claimed.id), T0)
         .await
         .unwrap();
     assert_eq!(
-        dispatched.task.execution.completion_policy,
+        assignment.task.execution.completion_policy,
         protocol::CompletionPolicy::Manual
     );
     let request: PendingTaskUpdate = serde_json::from_value(serde_json::json!({

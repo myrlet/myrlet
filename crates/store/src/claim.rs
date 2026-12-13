@@ -16,7 +16,7 @@ use crate::context::{load_claimed_context, resolve_context_snapshot};
 use crate::error::StoreError;
 use crate::events::invalidation;
 use crate::task_row::load_task;
-use crate::tasks::{are_dependencies_satisfied, EVENT_TASK_DISPATCHED};
+use crate::tasks::{are_dependencies_satisfied, EVENT_TASK_LIFECYCLE};
 use crate::workers::load_worker;
 
 /// Resolve the Executor kind a claim runs: the requested kind (when compatible), else the
@@ -148,7 +148,7 @@ pub fn claim_task(
     )?;
     crate::tasks::transition_task(&tx, &row, TaskStatus::Starting, now_ms)?;
     let event = invalidation(
-        EVENT_TASK_DISPATCHED,
+        EVENT_TASK_LIFECYCLE,
         serde_json::json!({
             "taskId": request.task_id.as_str(),
             "workerId": worker_id.as_str(),
