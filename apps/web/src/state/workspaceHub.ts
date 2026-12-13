@@ -8,6 +8,7 @@ export type WorkspaceHub = Pick<
   | "session"
   | "refreshRevision"
   | "workerRevision"
+  | "archiveRevision"
   | "snapshot"
   | "tasks"
   | "workers"

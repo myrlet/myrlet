@@ -67,6 +67,7 @@ function Harness({
     session: { baseUrl: "" },
     refreshRevision: 0,
     workerRevision: 0,
+    archiveRevision: 0,
     snapshot: null,
     tasks,
     workers: [WORKER] as readonly WorkerRecord[],

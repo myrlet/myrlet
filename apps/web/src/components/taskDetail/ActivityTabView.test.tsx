@@ -481,13 +481,20 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
   it("downloads archives from the task menu and reports unavailability", async () => {
     const getTaskArchive = vi.fn().mockRejectedValue(new HubApiError(404, "NotFound", "Missing"));
     const client = { getTaskArchive } as unknown as HubClient;
-    render(
-      <TaskActions task={makeTaskRecord("task-archive")} clientRef={{ current: client }} onCopyText={vi.fn()} />,
+    const actions = (revision: number) => (
+      <TaskActions task={makeTaskRecord("task-archive")} archiveRevision={revision} clientRef={{ current: client }} onCopyText={vi.fn()} />
     );
+    const view = render(actions(0));
     fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Download archive" }));
     expect(getTaskArchive).toHaveBeenCalledWith("task-archive", expect.any(AbortSignal));
-    expect((await screen.findByRole("alert")).textContent).toContain("No raw log archive is available");
+    expect((await screen.findByRole("alert")).textContent).toContain("not available yet");
+    view.rerender(actions(1));
+    expect(screen.getByRole("status").textContent).toContain("archive changed");
+    expect(getTaskArchive).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Retry download" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(getTaskArchive).toHaveBeenCalledTimes(2);
   });
 
   it("formats raw archive filename with myrlet, workerId, taskId, harnessKind, and timestamp", () => {

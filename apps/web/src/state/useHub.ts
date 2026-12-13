@@ -90,6 +90,7 @@ export function useHub() {
   const [snapshot, setSnapshot] = useState<GlobalSnapshot | null>(null);
   const [lastSyncedAtMs, setLastSyncedAtMs] = useState<number | null>(null);
   const [refreshRevision, setRefreshRevision] = useState(0);
+  const [archiveRevision, setArchiveRevision] = useState(0);
   const [workerRevision, setWorkerRevision] = useState(0);
   /** Bumped whenever Worker view data must be dropped with the session. */
   const [viewGeneration, setViewGeneration] = useState(0);
@@ -278,6 +279,9 @@ export function useHub() {
       }
       if (envelope.kind === "space.changed") {
         setSpaceRevision((revision) => revision + 1);
+      }
+      if (envelope.kind === "task.archive" && eventTaskId(envelope) === selectedIdRef.current) {
+        setArchiveRevision((value) => value + 1);
       }
       noteActivityHint(envelope);
 
@@ -608,6 +612,7 @@ export function useHub() {
     workers,
     refreshRevision,
     workerRevision,
+    archiveRevision,
     refresh,
     /** Whether a mounted view renders latest Worker metrics; opening one reads the Snapshot. */
     setMetricsVisible,

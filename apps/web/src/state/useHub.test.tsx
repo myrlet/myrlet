@@ -641,6 +641,19 @@ describe("useHub SSE invalidation scope", () => {
     expect(control.task).toHaveBeenCalledTimes(2);
   });
 
+  it("only invalidates the visible archive and never downloads files on a hint", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    await act(async () => result.current.selectTask("task-1"));
+    control.task.mockClear();
+    await emitEvent({ ...envelope(2, "task.archive"), payload: { taskId: "task-2" } });
+    expect(result.current.archiveRevision).toBe(0);
+    expect(control.task).not.toHaveBeenCalled();
+    await emitEvent(envelope(3, "task.archive"));
+    expect(result.current.archiveRevision).toBe(1);
+    expect(control.task).toHaveBeenCalledTimes(1);
+  });
+
   it("skips metrics reads without a mounted consumer", async () => {
     const { result } = renderHook(() => useHub());
     await connect(result);

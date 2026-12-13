@@ -146,6 +146,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       onRotateWorker={rotateWorker}
       onRevokeWorker={revokeWorker}
       onUpdateWorker={updateWorker}
+      refreshRevision={hub.refreshRevision}
+      workerRevision={hub.workerRevision}
       onFetchWorkerDetail={hub.fetchWorkerDetail}
       onFetchWorkerMetricsHistory={hub.fetchWorkerMetricsHistory}
       onSelectTask={(id, order) => {

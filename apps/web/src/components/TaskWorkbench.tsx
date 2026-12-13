@@ -57,7 +57,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
       onClose={clearSelection}
       onStep={step}
       fallbackRef={fallbackRef}
-      actions={task && <TaskActions key={task.id} task={task} clientRef={clientRef} onCopyText={onCopyText} />}
+      actions={task && <TaskActions key={task.id} archiveRevision={hub.archiveRevision} task={task} clientRef={clientRef} onCopyText={onCopyText} />}
       header={
         <>
           <div className="bench-nav">

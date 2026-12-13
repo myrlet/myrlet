@@ -1,7 +1,8 @@
 /** Keep the latest Result and the Harness summary distinct. */
-import { cleanup, render, screen, fireEvent, within } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { HubApiError } from "../../api/http";
 import { makeDeliverable, makeTaskRecord } from "../../test/fixtures";
 import { ResultAndArtifacts } from "./ResultAndArtifacts";
 
@@ -110,4 +111,66 @@ it("previews the matching Hub result without requesting any artifact bytes", asy
   const dialog = screen.getByRole("dialog", { name: "result.md" });
   expect(await within(dialog).findByRole("heading", { name: "Published" })).toBeTruthy();
   expect(getTaskArtifact).not.toHaveBeenCalled();
+});
+
+describe("Artifact downloads the Hub cannot serve", () => {
+  const artifact = {
+    id: "art_missing",
+    name: "release.tar.gz",
+    sha256: "c".repeat(64),
+    mediaType: "application/gzip",
+    sizeBytes: 2048,
+  };
+
+  function renderWith(getTaskArtifact: ReturnType<typeof vi.fn>) {
+    const client = { getTaskArtifact } as unknown as import("../../api/client").HubClient;
+    const task = makeTaskRecord("unavailable", { deliverable: makeDeliverable({ artifacts: [artifact] }) });
+    render(<ResultAndArtifacts task={task} clientRef={{ current: client }} />);
+  }
+
+  it("keeps the metadata listed and marks the Artifact unavailable on 404", async () => {
+    const getTaskArtifact = vi
+      .fn()
+      .mockRejectedValue(new HubApiError(404, "NotFound", "artifact content not found"));
+    renderWith(getTaskArtifact);
+
+    fireEvent.click(screen.getByRole("button", { name: "Download release.tar.gz" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "release.tar.gz is unavailable. The Hub keeps its metadata but cannot serve the file.",
+    );
+    const item = await screen.findByRole("button", { name: "Download release.tar.gz (unavailable)" });
+    expect(item.textContent).toContain("2.0 KiB");
+    expect(item.textContent).toContain("Unavailable");
+
+    // Dismissing the notice does not remove the Artifact or its unavailable state; selecting retries.
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.getByRole("button", { name: "Download release.tar.gz (unavailable)" })).toBeTruthy();
+    fireEvent.click(item);
+    await waitFor(() => expect(getTaskArtifact).toHaveBeenCalledTimes(2));
+  });
+
+  it("never saves a body whose size differs from the confirmed metadata", async () => {
+    const getTaskArtifact = vi.fn().mockResolvedValue(new Blob(["short"]));
+    const createObjectURL = vi.fn(() => "blob:unused");
+    const original = URL.createObjectURL;
+    URL.createObjectURL = createObjectURL;
+    try {
+      renderWith(getTaskArtifact);
+      fireEvent.click(screen.getByRole("button", { name: "Download release.tar.gz" }));
+      expect(await screen.findByRole("button", { name: "Download release.tar.gz (unavailable)" })).toBeTruthy();
+      expect(createObjectURL).not.toHaveBeenCalled();
+    } finally {
+      URL.createObjectURL = original;
+    }
+  });
+
+  it("reports a transient failure without marking the Artifact unavailable", async () => {
+    const getTaskArtifact = vi.fn().mockRejectedValue(new HubApiError(503, "Unavailable", "Hub is restarting"));
+    renderWith(getTaskArtifact);
+
+    fireEvent.click(screen.getByRole("button", { name: "Download release.tar.gz" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Hub is restarting");
+    expect(screen.getByRole("button", { name: "Download release.tar.gz" })).toBeTruthy();
+    expect(screen.queryByText("Unavailable")).toBeNull();
+  });
 });

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { Copy, Download, File, FileCode2, FileImage, FileText } from "lucide-react";
 import type { HubClient } from "../../api/client";
@@ -44,9 +44,36 @@ function formatBytes(bytes: number): string {
   return `${mib.toFixed(1)} MiB`;
 }
 
+function unavailableMessage(name: string): string {
+  return `${name} is unavailable. The Hub keeps its metadata but cannot serve the file.`;
+}
+
+/**
+ * Listed metadata does not guarantee a download: the Hub keeps confirmed metadata when the
+ * stored file is missing or fails verification and answers `404` for the bytes. Such an
+ * Artifact stays listed, marked unavailable; selecting it again retries the read.
+ */
 function useArtifactDownload(taskId: string, clientRef: RefObject<HubClient | null> | undefined) {
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setError(null);
+    setDownloadingId(null);
+    setUnavailable(new Set());
+    return () => request.current?.abort();
+  }, [taskId]);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState<ReadonlySet<string>>(() => new Set());
+  const keyOf = (artifact: ArtifactMetadata) => `${taskId}\n${artifact.id}\n${artifact.sha256}`;
+  const mark = (artifact: ArtifactMetadata, missing: boolean) =>
+    setUnavailable((current) => {
+      const key = keyOf(artifact);
+      if (current.has(key) === missing) return current;
+      const next = new Set(current);
+      if (missing) next.add(key);
+      else next.delete(key);
+      return next;
+    });
 
   const download = (artifact: TaskArtifact): void => {
     const client = clientRef?.current ?? null;
@@ -56,10 +83,21 @@ function useArtifactDownload(taskId: string, clientRef: RefObject<HubClient | nu
     }
     if (downloadingId !== null) return;
     setError(null);
+    const controller = new AbortController();
+    request.current = controller;
+    const current = () => !controller.signal.aborted && clientRef?.current === client;
     setDownloadingId(artifact.id);
     void client
-      .getTaskArtifact(taskId, artifact.id)
+      .getTaskArtifact(taskId, artifact.id, controller.signal)
       .then((blob) => {
+        if (!current()) return;
+        // Never save a body that does not match the confirmed metadata.
+        if (blob.size !== artifact.sizeBytes) {
+          mark(artifact, true);
+          setError(unavailableMessage(artifact.name));
+          return;
+        }
+        mark(artifact, false);
         const url = URL.createObjectURL(blob);
         const anchor = document.createElement("a");
         anchor.href = url;
@@ -70,18 +108,24 @@ function useArtifactDownload(taskId: string, clientRef: RefObject<HubClient | nu
         URL.revokeObjectURL(url);
       })
       .catch((cause: unknown) => {
-        setError(
-          cause instanceof HubApiError && cause.status === 404
-            ? "These Artifact bytes are no longer available."
-            : cause instanceof Error
-              ? cause.message
-              : "The Artifact could not be downloaded.",
-        );
+        if (!current()) return;
+        if (cause instanceof HubApiError && cause.status === 404) {
+          mark(artifact, true);
+          setError(unavailableMessage(artifact.name));
+          return;
+        }
+        setError(cause instanceof Error ? cause.message : "The Artifact could not be downloaded.");
       })
-      .finally(() => setDownloadingId(null));
+      .finally(() => { if (current()) setDownloadingId(null); });
   };
 
-  return { download, downloadingId, error, dismissError: () => setError(null) };
+  return {
+    download,
+    downloadingId,
+    error,
+    dismissError: () => setError(null),
+    isUnavailable: (artifact: ArtifactMetadata) => unavailable.has(keyOf(artifact)),
+  };
 }
 
 export function ResultAndArtifacts({
@@ -104,7 +148,7 @@ export function ResultAndArtifacts({
     linkKeys.add(link.fullLabel);
     links.push(link);
   }
-  const { download, downloadingId, error, dismissError } = useArtifactDownload(task.id, clientRef);
+  const { download, downloadingId, error, dismissError, isUnavailable } = useArtifactDownload(task.id, clientRef);
 
   const markdown = result && hasResult(task) ? result.markdown : null;
   if (!markdown && !summary?.trim() && !links.length && !totalArtifacts) {
@@ -153,24 +197,28 @@ export function ResultAndArtifacts({
               const Icon = file.mediaType === "application/pdf" ? FileText : ARTIFACT_ICONS[artifact.kind];
               // The Hub Result is renderable Markdown. Artifact bytes stay download-only.
               const matchesReport = !!markdown && artifact.kind === "markdown" && !!file.sha256 && file.sha256 === result?.sha256;
+              const unavailable = !matchesReport && isUnavailable(file);
               return (
                 <li className="max-w-full" key={file.id}>
                   <button
                     type="button"
                     className="bench-file"
                     disabled={!matchesReport && downloadingId !== null}
-                    aria-label={`${matchesReport ? "Preview" : "Download"} ${file.name}`}
+                    data-unavailable={unavailable || undefined}
+                    aria-label={`${matchesReport ? "Preview" : "Download"} ${file.name}${unavailable ? " (unavailable)" : ""}`}
                     title={
                       matchesReport
                         ? "Preview matching Hub Result"
-                        : `Download ${file.name} · ${file.mediaType || ARTIFACT_KIND_LABELS[artifact.kind]}`
+                        : unavailable
+                          ? `${file.name} is unavailable on the Hub · select to try again`
+                          : `Download ${file.name} · ${file.mediaType || ARTIFACT_KIND_LABELS[artifact.kind]}`
                     }
                     onClick={() => (matchesReport ? setPreview(file) : download(artifact))}
                   >
                     <Icon size={14} />
                     <span className="truncate">{file.name}</span>
                     <small>{formatBytes(file.sizeBytes)}</small>
-                    {!matchesReport && <Download size={12} />}
+                    {unavailable ? <small>Unavailable</small> : !matchesReport && <Download size={12} />}
                   </button>
                 </li>
               );
@@ -212,10 +260,12 @@ export function ResultAndArtifacts({
               <button
                 className="bench-copy"
                 disabled={downloadingId !== null}
+                title={isUnavailable(preview) ? `${preview.name} is unavailable on the Hub · select to try again` : undefined}
                 onClick={() => download(projectArtifact(preview))}
               >
                 <Download size={13} />
                 Download
+                {isUnavailable(preview) && <small>Unavailable</small>}
               </button>
             </>
           }
