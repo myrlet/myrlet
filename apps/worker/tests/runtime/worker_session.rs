@@ -7,12 +7,12 @@ use crate::support;
 
 use std::time::Duration;
 
-use execution::credentials::save_credentials;
 use execution::WorkerConfig;
 use protocol::{LocalCommand, TaskId};
 use support::{eventually, temp_home, write_config, Report};
 use tokio::sync::watch;
 use worker::runtime::WorkerRuntime;
+use worker_sdk::credentials::save_credentials;
 
 /// Poll `probe` until it is true or `limit` elapses; returns the final value.
 #[tokio::test(flavor = "multi_thread")]
@@ -767,4 +767,16 @@ async fn an_oversized_control_request_is_bounded_and_rejected() {
     );
 
     support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disconnect_before_welcome_retries_registration() {
+    let mut hub = support::start().await;
+    let running = support::boot(&hub, &support::process_yaml(&hub.url, 1, &["true"]));
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.disconnect_worker();
+    hub.complete_handshake().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.heartbeat");
+    running.stop().await;
 }

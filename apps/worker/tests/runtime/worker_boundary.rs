@@ -35,7 +35,7 @@ fn run_worker(home: &Path, args: &[&str], boundary: Option<&str>) -> Output {
 /// start-path tests observe the guard rather than a missing credential.
 fn write_startable_home(home: &MyrletHome, hub: &str) {
     ensure_private_dir(&home.worker_dir()).expect("worker dir");
-    execution::credentials::save_credentials(
+    worker_sdk::credentials::save_credentials(
         &home.worker_credentials(),
         &support::credentials(),
         hub,

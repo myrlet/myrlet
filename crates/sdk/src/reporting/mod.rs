@@ -47,7 +47,7 @@ impl HubReporter {
     }
 
     /// Ask the Hub to commit one claim. `Ok(None)` means this Worker lost the race.
-    pub(crate) async fn claim(
+    pub async fn claim(
         &self,
         connection_id: &str,
         request: &ClaimTaskRequest,
@@ -88,7 +88,7 @@ impl HubReporter {
 
     /// Upload Activity items, the run record, and the optional Summary
     /// (`POST .../activity`, upserted by `(taskId, seq)`).
-    pub(crate) async fn post_activity(
+    pub async fn post_activity(
         &self,
         connection_id: &str,
         task_id: &TaskId,
@@ -102,7 +102,7 @@ impl HubReporter {
     }
 
     /// Append one bounded batch of resource samples (`POST /v1/worker/metrics`).
-    pub(crate) async fn post_metrics(
+    pub async fn post_metrics(
         &self,
         connection_id: &str,
         request: &WorkerMetricsReportRequest,
@@ -150,10 +150,7 @@ impl HubReporter {
     }
 
     /// Read the Hub's current Result copy for one owned Task without writing.
-    pub(crate) async fn get_result(
-        &self,
-        task_id: &TaskId,
-    ) -> Result<WorkerResultView, ReportError> {
+    pub async fn get_result(&self, task_id: &TaskId) -> Result<WorkerResultView, ReportError> {
         let url = self.task_url(task_id, "result")?;
         let response = self.http.get(url).bearer_auth(&self.bearer);
         let (status, bytes) = receive(response).await?;
@@ -168,10 +165,7 @@ impl HubReporter {
     ///
     /// This is the existing Worker-scoped Task read; the Hub returns the full Task only to
     /// its claimant. `None` means the Task is outside this Worker's visibility.
-    pub(crate) async fn get_task(
-        &self,
-        task_id: &TaskId,
-    ) -> Result<Option<TaskRecord>, ReportError> {
+    pub async fn get_task(&self, task_id: &TaskId) -> Result<Option<TaskRecord>, ReportError> {
         if !task_id.is_canonical() {
             return Err(ReportError::InvalidTaskId(task_id.to_string()));
         }
@@ -263,46 +257,37 @@ impl HubReporter {
         serde_json::from_slice(&response).map_err(|e| ReportError::Decode(e.to_string()))
     }
 
-    pub(crate) async fn put_archive(
+    pub async fn put_archive(
         &self,
         connection: &str,
         id: &TaskId,
-        archive: execution::CompressedArchive,
+        metadata: &ArchiveMetadata,
+        compressed: Vec<u8>,
     ) -> Result<ArchiveReceipt, ReportError> {
-        let meta = ArchiveMetadata {
-            raw_length: archive.raw_length,
-            raw_sha256: archive.raw_sha256,
-        };
-        self.put_bytes(connection, id, "archive", &meta, archive.compressed.into())
+        self.put_bytes(connection, id, "archive", metadata, compressed.into())
             .await
     }
 
-    pub(crate) async fn put_artifact(
+    pub async fn put_artifact(
         &self,
         connection: &str,
         id: &TaskId,
-        artifact: &execution::PendingArtifact,
+        artifact_id: &str,
+        metadata: &ArtifactRegistrationRequest,
+        body: reqwest::Body,
     ) -> Result<ArtifactUploadReceipt, ReportError> {
-        let file = protocol::open_private_read(&artifact.staged_path)
-            .map_err(|e| ReportError::Local(e.to_string()))?;
-        let meta = ArtifactRegistrationRequest {
-            name: artifact.name.clone(),
-            media_type: artifact.media_type.clone(),
-            size_bytes: artifact.size_bytes,
-            sha256: artifact.sha256.clone(),
-        };
         self.put_bytes(
             connection,
             id,
-            &artifact_endpoint(&artifact.artifact_id),
-            &meta,
-            tokio::fs::File::from_std(file).into(),
+            &artifact_endpoint(artifact_id),
+            metadata,
+            body,
         )
         .await
     }
 
     /// Remove one pending or confirmed Artifact.
-    pub(crate) async fn delete_artifact(
+    pub async fn delete_artifact(
         &self,
         connection_id: &str,
         task_id: &TaskId,
@@ -320,7 +305,7 @@ impl HubReporter {
     }
 
     /// Register one Link.
-    pub(crate) async fn put_link(
+    pub async fn put_link(
         &self,
         connection_id: &str,
         task_id: &TaskId,
@@ -341,7 +326,7 @@ impl HubReporter {
     }
 
     /// Remove one Link.
-    pub(crate) async fn delete_link(
+    pub async fn delete_link(
         &self,
         connection_id: &str,
         task_id: &TaskId,

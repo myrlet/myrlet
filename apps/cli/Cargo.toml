@@ -14,6 +14,7 @@ clap.workspace = true
 libc.workspace = true
 client.workspace = true
 execution.workspace = true
+worker-sdk.workspace = true
 protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true

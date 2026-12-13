@@ -17,7 +17,7 @@ use super::activity::ActivityDisposition;
 use super::blocking;
 use super::registry::TaskEntry;
 use super::{RuntimeCore, PROGRESS_FALLBACK_POLL, REPORT_POLL};
-use crate::reporting::ReportError;
+use worker_sdk::reporting::ReportError;
 
 impl RuntimeCore {
     /// Record end of handling, then relay the final Activity, Progress, Finish, and Result.

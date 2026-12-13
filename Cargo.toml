@@ -4,6 +4,7 @@ members = [
     "crates/protocol",
     "crates/store",
     "crates/worker",
+    "crates/sdk",
     "crates/client",
     "apps/hub",
     "apps/worker",
@@ -30,6 +31,7 @@ undocumented_unsafe_blocks = "deny"
 protocol = { path = "crates/protocol" }
 store = { path = "crates/store" }
 execution = { path = "crates/worker" }
+worker-sdk = { path = "crates/sdk" }
 client = { path = "crates/client" }
 
 # Core utilities

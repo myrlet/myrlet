@@ -8,7 +8,6 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use execution::tls::{build_http_client, build_tls_config, TlsError};
 use futures::{SinkExt, StreamExt};
 use protocol::{WorkerId, WorkerWireEnvelope, WorkerWireKind, WORKER_PROTOCOL_VERSION};
 use rustls_pki_types::pem::PemObject;
@@ -24,7 +23,8 @@ use tokio_tungstenite::tungstenite::handshake::server::{
 use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
-use worker::wss::{self, WssError};
+use worker_sdk::tls::{build_http_client, build_tls_config, TlsError};
+use worker_sdk::wss::{self, WssError};
 
 const CREDENTIAL: &str = "tls-test-cred";
 const CONNECT_PATH: &str = "/v1/worker/connect";
