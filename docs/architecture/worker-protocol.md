@@ -155,6 +155,12 @@ Hub commits the claim ─> replies ClaimTaskResponse
 - **Post-registration start failure converges as Finish**: If the local `Adapter.submit()` fails after durable registration (for example the Harness binary is missing or cannot start), the Worker keeps the claim, records the start failure as a local diagnostic on the per-Task record, and reports handling ended through the ordinary `/finish` path — never as a success/failure verdict and never by re-submitting. No Harness received the startup prompt, so neither an Activity timeline nor a raw archive is uploaded for that Task, and the Slot is released once the group is observed gone or the Finish is acknowledged.
 - **No `offer_acceptance_overdue` timer fencing**: Progress is an observation. Hub must never fence a Task merely because no Progress arrived within a timeout, even though the shipped Hub Prompt asks the Harness to report it.
 
+## Report selection
+
+At startup and after a durable update the Worker indexes Tasks with work outstanding in memory. Active execution, unresolved identity, unacknowledged Finish, cancellation, Progress, Result, Deliverable or required archive keeps work eligible. A final file observation accompanies handling end. Once settled, later file edits need an explicit local command. Retention still uses the slower maintenance sweep and the Hub archive stamp. New persisted intents return to the work set automatically.
+
+On reconnect only an ambiguous claim blocks new admission. The HTTP reporting loop runs independently with at most four concurrent Task reconciliations. A cancellation answer has one WSS acknowledgment path. Pending answers retry round-robin, one every two seconds, even without reconnecting. Only observed group disappearance proves termination.
+
 ## Restart Recovery
 
 A Worker that restarts after a crash (or a normal restart) runs recovery **before** accepting new claims:

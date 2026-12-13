@@ -51,6 +51,7 @@ enum Step {
     Signal(bool),
     Heartbeat,
     LeaseExpired,
+    RetryCancel,
     Reconnect,
     Frame(Box<Result<Option<WorkerWireEnvelope<Value>>, WssError>>),
     ControlReply(Box<ControlReplyOut>),
@@ -118,18 +119,17 @@ impl RuntimeCore {
         self.recheck_boundary()?;
         self.session.set_connection(welcome.connection_id.clone());
         tracing::info!("worker session established");
-        // The lease starts before the replay prelude. The ticker and the heartbeat helper are
-        // created first, so a large claim replay or report backlog still sends heartbeats and
-        // cannot let the Hub lease expire while the prelude runs serially.
         let lease_ttl = Duration::from_millis(welcome.lease_ttl_ms.max(1));
         let heartbeat = Duration::from_millis(welcome.heartbeat_interval_ms.max(100));
         let mut ticker = tokio::time::interval(heartbeat);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        // Replay the outstanding claim and flush any unacknowledged reports under the new
-        // token before admitting anything else.
+        // Resolve the single ambiguous admission before admitting new work. The
+        // independent report loop handles all prior HTTP writes.
         self.heartbeat_while(&mut ticker, &mut sink, self.retry_pending_claim())
             .await??;
-        self.flush_pending(&mut sink, &mut ticker).await?;
+        let mut retries = tokio::time::interval(Duration::from_secs(2));
+        retries.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let mut after = None;
 
         let mut deadline = Instant::now() + lease_ttl;
         let (control_tx, mut control_rx) = mpsc::channel(CONTROL_REPLY_QUEUE);
@@ -145,6 +145,7 @@ impl RuntimeCore {
                         Step::Heartbeat
                     }
                 }
+                _ = retries.tick() => Step::RetryCancel,
                 frame = wss::next(&mut source) => Step::Frame(Box::new(frame)),
                 Some(reply) = control_rx.recv() => Step::ControlReply(Box::new(reply)),
             };
@@ -163,6 +164,13 @@ impl RuntimeCore {
                     self.send_bye(&mut sink).await;
                     let _ = sink.close().await;
                     return Ok(Outcome::Shutdown);
+                }
+                Step::RetryCancel => {
+                    if let Some((id, cancel)) = self.store.pending_cancel(after.as_ref()) {
+                        self.send_cancelled(&mut sink, &id, cancel.state, cancel.reason)
+                            .await?;
+                        after = Some(id);
+                    }
                 }
                 Step::Reconnect => {
                     // A queued notification may belong to the previous session.

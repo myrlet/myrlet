@@ -292,3 +292,30 @@ fn prune_refuses_a_symlinked_artifact_staging_directory() {
     );
     assert!(dir.exists(), "nothing is removed");
 }
+
+#[test]
+fn settled_history_leaves_work_selection_and_pending_writes_reenter() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (store, id, dir) = store(&tmp);
+    assert_eq!(store.work_ids(), [id.clone()]);
+    store.update(&id, |r| r.mark_finish_acked()).unwrap();
+    assert!(store.work_ids().is_empty());
+    let store = TaskStore::open(dir.parent().unwrap().into()).unwrap();
+    assert_eq!(store.len(), 1);
+    assert!(store.work_ids().is_empty());
+    store
+        .update(&id, |r| {
+            r.cancel = Some(CancelReport {
+                state: CancelState::Uncertain,
+                reason: None,
+                acked: false,
+            })
+        })
+        .unwrap();
+    assert_eq!(store.pending_cancel(Some(&id)).unwrap().0, id);
+    assert_eq!(store.work_ids(), [id.clone()]);
+    store
+        .update(&id, |r| r.cancel.as_mut().unwrap().acked = true)
+        .unwrap();
+    assert!(store.work_ids().is_empty());
+}

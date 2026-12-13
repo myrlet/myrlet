@@ -10,42 +10,16 @@ use std::sync::Arc;
 
 use execution::LocalTaskRecord;
 use execution::Probe;
+use futures::{stream, StreamExt};
 use protocol::TaskId;
-use tokio::time::Interval;
 
 use super::activity::ActivityDisposition;
 use super::blocking;
 use super::registry::TaskEntry;
-use super::{RuntimeCore, RuntimeError, PROGRESS_FALLBACK_POLL, REPORT_POLL};
+use super::{RuntimeCore, PROGRESS_FALLBACK_POLL, REPORT_POLL};
 use crate::reporting::ReportError;
-use crate::wss::HubSink;
 
 impl RuntimeCore {
-    /// Re-send unacknowledged cancel reports and reconcile every retained Task.
-    ///
-    /// Each per-Task reconcile is driven through the shared heartbeat helper, so a large
-    /// reconnect backlog or one slow upload no longer lets the Hub lease expire mid-flush.
-    pub(super) async fn flush_pending(
-        &self,
-        sink: &mut HubSink,
-        ticker: &mut Interval,
-    ) -> Result<(), RuntimeError> {
-        if self.session.connection_id().is_none() {
-            return Ok(());
-        }
-        for record in self.store.load_all() {
-            if let Some(cancel) = &record.cancel {
-                if !cancel.acked {
-                    self.send_cancelled(sink, &record.task_id, cancel.state, cancel.reason.clone())
-                        .await?;
-                }
-            }
-            self.heartbeat_while(ticker, sink, self.reconcile(&record.task_id))
-                .await?;
-        }
-        Ok(())
-    }
-
     /// Record end of handling, then relay the final Activity, Progress, Finish, and Result.
     pub(super) async fn run_exit_handler(self: Arc<Self>) {
         let receiver = self
@@ -57,6 +31,8 @@ impl RuntimeCore {
             return;
         };
         while let Some(ended) = receiver.recv().await {
+            let entry = self.registry.entry(&ended.task_id);
+            let admission = entry.admission.lock().await;
             if let Err(error) =
                 blocking::update_record(Arc::clone(&self.store), ended.task_id.clone(), {
                     let execution_ref = ended.execution_ref.clone();
@@ -70,13 +46,12 @@ impl RuntimeCore {
             {
                 tracing::warn!(task = %ended.task_id, %error, "end of handling was not saved");
             }
+            drop(admission);
             self.reconcile(&ended.task_id).await;
         }
     }
 
-    /// Poll every retained Task, including a settled record still kept for the archive
-    /// lifecycle, for changed Result and new Activity, and reconcile Progress on the
-    /// low-frequency fallback tick (a missed notification recovers from the file).
+    /// A bounded pass over live and unsettled Tasks, independent of WSS.
     pub(super) async fn run_report_loop(self: Arc<Self>) {
         let mut ticker = tokio::time::interval(REPORT_POLL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -90,11 +65,9 @@ impl RuntimeCore {
                     if self.session.connection_id().is_none() {
                         continue;
                     }
-                    // A Finish ACK settles delivery, not future local file observations,
-                    // so settled records stay in the poll set; an unchanged file is a no-op.
-                    for task_id in self.store.task_ids() {
-                        self.reconcile_reports(&task_id).await;
-                    }
+                    let core = &self; stream::iter(self.store.work_ids()).for_each_concurrent(4, |id| async move {
+                        core.reconcile_with(&id,false).await;
+                    }).await;
                 }
                 _ = progress_ticker.tick() => {
                     if self.session.connection_id().is_none() {
@@ -102,7 +75,7 @@ impl RuntimeCore {
                     }
                     // One read per Task per tick inside reconciliation: a durable intent
                     // replays, a changed file sends, and an unchanged one writes nothing.
-                    for task_id in self.store.task_ids() {
+                    for task_id in self.store.work_ids() {
                         let outcome = self.reconcile_progress(&task_id).await;
                         outcome.log(&task_id);
                     }
@@ -118,7 +91,7 @@ impl RuntimeCore {
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
-            for task_id in self.store.task_ids() {
+            for task_id in self.store.work_ids() {
                 if self.store.pending_group_probe(&task_id).is_none() {
                     continue;
                 }
@@ -148,14 +121,9 @@ impl RuntimeCore {
     }
 
     /// Serialize all reconciliation of one Task behind its own lock, so the poll loop, the
-    /// exit handler, the reconnect flush, and a manual command never overlap for one Task.
+    /// exit handler, and a manual command never overlap for one Task.
     async fn reconcile(&self, task_id: &TaskId) {
         self.reconcile_with(task_id, true).await;
-    }
-
-    /// Reconcile Result and Activity only; Progress has its own low-frequency fallback.
-    async fn reconcile_reports(&self, task_id: &TaskId) {
-        self.reconcile_with(task_id, false).await;
     }
 
     /// The shared lock, connection, and record lookup for both reconciliation paths.
@@ -174,8 +142,11 @@ impl RuntimeCore {
         let Some(record) = self.store.get(task_id) else {
             return;
         };
-        self.reconcile_record(&entry, &record, &connection_id).await;
-        if with_progress {
+        if !record.settled() {
+            self.reconcile_record(&entry, &record, &connection_id).await;
+        }
+        self.sync_archive(&entry, &record, &connection_id).await;
+        if with_progress || record.finish_pending() {
             let outcome = self.reconcile_progress_locked(task_id).await;
             outcome.log(task_id);
         }
@@ -209,7 +180,6 @@ impl RuntimeCore {
         }
         self.sync_result(record, connection_id).await;
         self.sync_deliverables(record, connection_id).await;
-        self.sync_archive(entry, record, connection_id).await;
     }
 
     async fn post_finish_if_pending(&self, task_id: &TaskId, connection_id: &str) {
