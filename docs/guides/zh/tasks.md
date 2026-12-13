@@ -13,7 +13,7 @@ Myrlet 以 CLI 为主：这些命令通常由你自己的编码 Harness 以 Owne
 ```bash
 # 创建草稿
 myrlet --json create task --space myrlet --title 'Center the empty canvas'
-# 返回 status 为 "draft" 的 TaskRecord
+# 返回 status 为 "draft" 的 TaskReceipt
 
 # 填写可执行定义
 myrlet --json update '<task-id>' \
@@ -71,7 +71,7 @@ myrlet --json show '<task-id>'
 
 `--preferred-model` 会原样传给运行该任务的 Harness。Worker 清单会公布每个 Executor 由操作者维护的模型列表，但该列表仅供参考：未公布的显式值仍会被接受，也不会针对已公布列表进行回退或验证。用 `myrlet show worker:<worker-id>` 检查 Worker（添加 `--json` 可获得相同清单的结构化数据）。
 
-为新请求使用新的幂等键。用相同键重复完全相同的请求会重放已提交的结果；不同调用者复用该键会执行自己的操作。
+为新请求使用新的幂等键。用相同键重复完全相同的请求会返回原始回执；不同调用者复用该键会执行自己的操作。任务写操作打印回执（`id`、`status`、`ownerWorkerId`），而不是任务本身；用 `show` 读取当前状态。
 
 ### 从更早的 Task 继续工作
 
@@ -121,7 +121,7 @@ myrlet --json activity '<task-id>' --limit 200
 
 - 当你拥有完整读取权限时，`show` 返回完整任务，包括状态、claim、`blockedBy`、最新 Progress 步骤、单个 `deliverable` 对象（Summary、Result Markdown、Artifact 元数据和 Link）、运行记录以及 `activityCount`。
 - `tree` 返回有界层级；`eligibility` 解释任务现在是否可领取以及缺少什么。
-- `activity` 读取从 Harness 自身 stdout 投影出的有序 Activity 时间线：assistant 消息、推理、命令、文件读取和更改、工具调用以及生命周期或错误记录，从 `seq 0` 开始。空 stdout 不产生任何条目；任务 Prompt 不是 Activity 条目。
+- `activity` 读取从 Harness 自身 stdout 投影出的 Activity 时间线：assistant 消息、推理、使用 Harness 原生名称的工具调用（包括 shell 命令、文件读取和编辑），以及生命周期或错误记录，从 `seq 0` 开始。它是尽力而为的：条目可能缺失或迟到，`seq` 可能有空缺，因此绝不是完成的证据。空 stdout 不产生任何条目；任务 Prompt 不是 Activity 条目。完整输出见下文的原始归档。
 
 `held` 任务不可领取。通过完成某个前置条件（`finished` 会释放等待中的同级任务）或编辑其依赖来修复它。`cancelled` 的前置条件会让依赖者保持 `held`。
 
@@ -129,7 +129,7 @@ myrlet --json activity '<task-id>' --limit 200
 
 **目标：** 在 Worker 领取之前修改任务的定义或依赖。
 
-当任务处于 `held` 或 `queued` 时，你可以更改其定义或依赖：
+当任务处于 `draft`、`held` 或 `queued` 时，你可以更改其定义或依赖：
 
 ```bash
 myrlet --json update '<task-id>' --depends-on '<other-id>'
@@ -140,7 +140,7 @@ myrlet --json update '<task-id>' --preferred-role builder
 myrlet --json update '<task-id>' --clear-preferred-worker
 ```
 
-省略的字段保持不变。`parentTaskId`、`sourceTaskId` 和 `clientRef` 不可变。Hub 会重新验证同级规则、拒绝环路、重新计算 `held` ⇄ `queued`，并重新发出唤醒。如果 claim 在竞争中获胜，编辑会以 `409 InvalidTransition` 失败，已领取的任务保留其执行上下文。参见[对未领取任务的编辑](../../architecture/task-model.md#edits-to-an-unclaimed-task)。
+省略的字段保持不变；CLI 只发送指定的字段，由 Hub 合并。`kind`、`parentTaskId`、`sourceTaskId` 和 `clientRef` 不可变。依赖变化时，Hub 会重新验证同级规则并拒绝环路，重新计算 `held` ⇄ `queued`，并重新发出唤醒。如果 claim 在竞争中获胜，编辑会以 `409 InvalidTransition` 失败，已领取的任务保留其执行上下文。参见[对未领取任务的编辑](../../architecture/task-model.md#edits-to-an-unclaimed-task)。
 
 ## 取消、结束与重试
 
@@ -211,7 +211,7 @@ Worker 会验证两者并将其同步到 Hub。Hub 为每个任务保留最新 P
 
 每个任务恰好有一个 Deliverable，包含四个独立更新的部分：最后一条 Assistant **Summary**、Harness 写入的 **Result**、显式注册的 **Artifact** 和外部 **Link**。Deliverable 变更绝不改变任务状态或 Progress。模型由 [Deliverable](../../architecture/deliverables.md)定义。
 
-输出由 Harness 在执行内部通过本地控制套接字注册；文件只有在 `attach` 后才成为 Artifact，URL 只有在 `link` 后才成为 Link。完整报告工作流、结果状态和验证规则由 [Worker Harness 执行（英文）— 注册 Artifact 与 Link](../worker-harness-execution.md#register-artifacts-and-links)介绍。Artifact 随任务持久保存，与原始日志归档的保留期无关。
+输出由 Harness 在执行内部通过本地控制套接字注册；文件只有在 `attach` 后才成为 Artifact，URL 只有在 `link` 后才成为 Link。完整报告工作流、结果状态和验证规则由 [Worker Harness 执行（英文）— 注册 Artifact 与 Link](../worker-harness-execution.md#register-artifacts-and-links)介绍。Artifact 随任务持久保存，与 Worker 本地日志的保留期无关。
 
 通过 `show` 读取元数据；用 `myrlet download <task-id> <artifact-id> --output <path>` 下载已确认的 Artifact，它会在发布前校验确认的字节数和 SHA-256，且绝不覆盖现有文件。底层路由是 `GET /v1/tasks/{id}/deliverable/artifacts/{artifactId}`，与其他私有任务内容享有相同的完整任务读取授权。Hub 绝不抓取、代理或缓存 Link。
 
@@ -225,4 +225,4 @@ Worker 把确切的未压缩 Harness stdout 保存为独立的每任务归档，
 
 **目标：** 正确理解六个状态，不把它们当作成功或失败。
 
-用 `myrlet show <task-id>` 查看当前状态。六个值及其合法转换由 [任务模型 — 生命周期](../../architecture/task-model.md#lifecycle)定义；本指南不再重述。实践中：`draft` 已捕获但未授权运行，`held` 和 `queued` 尚未运行，`dispatched` 已有已提交的 claim，`finished` 表示处理已结束且**不是**成功或失败判定，`cancelled` 是终态且不证明远程进程已停止。
+用 `myrlet show <task-id>` 查看当前状态。六个值及其合法转换由 [任务模型 — 生命周期](../../architecture/task-model.md#lifecycle)定义；本指南不再重述。实践中：`draft` 已捕获但未授权运行，`held` 和 `queued` 尚未运行，`dispatched` 已有已提交的 claim，`finished` 表示处理已结束且**不是**成功或失败判定，`cancelled` 是终态且不证明远程进程已停止。协调组（`kind: "coordination"`）则显示由子任务派生的 `pending`、`active` 或 `finished`，因此先读 `kind` 再读 `status`。

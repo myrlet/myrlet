@@ -30,7 +30,7 @@ myrlet --json eligibility '<task-id>'
 myrlet --json watch
 ```
 
-`stats` reports online/offline/pending Worker counts, Task counts per status, and the queued backlog (`count`, `oldestQueuedForMs`, `dependencyReady`). `dependencyReady` is only the dependency condition; it ignores connectivity, approval, Slots, and capabilities, so it is not a claimability verdict.
+`stats` reports online/offline/pending Worker counts, execution Task counts per status, and the queued backlog (`count`, `oldestQueuedForMs`, `dependencyReady`). `dependencyReady` is only the dependency condition; it ignores connectivity, approval, Slots, and capabilities, so it is not a claimability verdict.
 
 Subscribe with `myrlet --json watch`. Refresh the Snapshot and visible Tasks on every connection. SSE hints may be lost. Read current state over HTTP before acting.
 
@@ -80,19 +80,21 @@ Hub and Worker log to `stdout`/`stderr` for the supervisor (`systemd`, `launchd`
 | `409 StaleWrite` on Worker reports | The Worker is using a superseded connection token. It reconnects and retries with the current token; see [Current connection](../architecture/worker-protocol.md#current-connection). |
 | `409 StaleObservation` | A Progress or Result write carried an older `observedAtMs` than the stored value. The newer value stays; the Worker advances its stamp. |
 | Hub fails to start | Another process holds `hub/hub.lock`. The error names its PID. Do not delete a live lock; stop the other process. |
-| Worker fails to start | Another process holds `worker/worker.lock`, or `MYRLET_HOME`/`worker.yaml` failed a path, symlink, or permission check. Myrlet fails closed rather than changing operator files. |
+| Worker fails to start | Another process holds `worker/worker.lock`; `worker.yaml` is invalid (run `myrlet check config`); `worker/credentials.json` is bound to a different Hub origin than `worker.yaml` (pair or import again); or `MYRLET_HOME`/`worker.yaml` failed a path, symlink, or permission check. Myrlet fails closed rather than changing operator files. |
 | `SECURITY ERROR: Co-located Hub detected` | The Worker's `MYRLET_HOME` also holds Hub state. Run the Worker on its own data root, or set `MYRLET_WORKER_EXECUTION_BOUNDARY=shared` to accept the shared-host risk; see [Security operations — Keep Hub and Workers on separate data roots](security.md#keep-hub-and-workers-on-separate-data-roots). |
 | `403 NotTaskOwner` | The Worker is not the effective owner of the Task or an ancestor. Take ownership or act as Admin; see [Task ownership](../architecture/authorization.md#task-ownership). |
 | `myrlet append` answers `unavailable` or `rejected` | Live `append` reaches only an active `dispatched` Harness execution whose claiming Worker still holds the native stdin pipe. After a Worker restart (`controlChannelLost`) or once handling begins closing (`closing`), `append` is refused; inspect `show` / `activity` and submit a follow-up Task if needed. |
 
 ### A Task stays dispatched after the Harness exits
 
-Check `myrlet show <task-id>`, `myrlet activity <task-id>`, and the claiming Worker's logs. If you see `Activity replay blocked`, `incomplete accepted Activity prefix`, or `events.jsonl read failed`, the Worker still owes the final Activity flush. It keeps retrying. A missing heartbeat alone cannot tell you whether execution stopped.
+Finish needs two facts: the Worker observed the original process group gone, and the Hub accepted the Finish report. Finish waits about two seconds at most for the final Activity upload and never for Result, Artifacts, or the archive. A missing heartbeat alone cannot tell you whether execution stopped.
 
-1. Verify that the original process group is gone. Preserve the Task directory and take a private [backup](backup-and-recovery.md) before attempting a repair. Raw output can contain secrets.
-2. Check the volume, file ownership, and read access under `$MYRLET_HOME/worker/tasks/<task-id>/`. Restore access to the original `events.jsonl` or restore a verified, complete copy from that same execution. Leave `task.json` and its checkpoint intact. Never substitute an empty log or splice output from a new run into it.
-3. The next successful poll resumes delivery. Verify the last Activity, the recorded outcome if available, and the Task status. Archive confirmation can follow Finish separately.
-4. If the evidence is irrecoverable, the Task owner or an Admin can explicitly end coordination with `myrlet cancel <task-id> --reason "Original Activity log unrecoverable"`. Check the cancellation response. Cancellation leaves dependent Tasks blocked and preserves outstanding local evidence. It neither confirms delivery nor stops the Worker's attempts to recover missing evidence. Review possible side effects before authorizing a separate retry.
+1. Check `myrlet show <task-id>` and the claiming Worker's logs. `recorded execution identity is unprovable` or `registered execution has no provable identity` means the Worker cannot prove that the process ended, so its Slot stays occupied and it reports nothing.
+2. If the process still runs, let it finish or cancel the Task. When the process group disappears, including after an operator ends it by hand, the Worker's probe observes it and reports Finish.
+3. If the Worker is offline or reconnecting, the Finish stays pending in `task.json` and is sent on the next connection.
+4. If the outcome can never be proven, the Task owner or an Admin can end coordination with `myrlet cancel <task-id> --reason "Execution identity unprovable"`. Cancellation is not proof that a remote process stopped, leaves dependents blocked, and preserves local evidence. Review possible side effects before authorizing a separate retry.
+
+Missing Activity items are accepted loss and never block Finish. The complete stdout stays in the Worker's `events.jsonl` and in the [raw archive](tasks.md#download-the-raw-harness-stdout-archive) once confirmed.
 
 ## Keep Hub and Workers aligned
 

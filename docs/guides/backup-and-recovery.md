@@ -6,7 +6,7 @@ By the end of this guide you will be able to back up a Hub and its Workers, rest
 
 | Item | Why | Notes |
 | --- | --- | --- |
-| Hub `hub/hub.sqlite` | Tasks, Workers, credentials (as hashes), Spaces, scoped Prompts, events | Back up online; treat as sensitive. |
+| Hub `hub/hub.sqlite` | Tasks, Workers, credentials (as hashes), Spaces, scoped Prompts, Activity, metric history | Back up online; treat as sensitive. |
 | Hub `hub/artifacts/` | Confirmed Deliverable Artifact files | Must be restored with the database. See the warning below. |
 | Hub and Worker YAML | Reproducible configuration | `hub/hub.yaml`, `worker/worker.yaml`. |
 | Worker `worker/credentials.json` | Preserves Worker identity | Mode `0600`; back up separately. |
@@ -14,7 +14,7 @@ By the end of this guide you will be able to back up a Hub and its Workers, rest
 
 The Hub database contains token verifiers, so protect backups with the same care as the live data root.
 
-**Confirmed Artifacts are database rows plus files.** The Hub keeps Artifact metadata in `hub.sqlite` and the confirmed bytes under `hub/artifacts/<taskId>/<artifactId>`. At startup it removes any confirmed Artifact row whose file is missing or no longer verifies, so a database-only restore silently deletes those Deliverables. Back up and restore the directory with the database.
+**Confirmed Artifacts are database rows plus files.** The Hub keeps Artifact metadata in `hub.sqlite` and the confirmed bytes under `hub/artifacts/<taskId>/<artifactId>`. A database restored without its files keeps the Artifact metadata, but every download of a missing or corrupt file answers `404`. Back up and restore the directory with the database.
 
 ## Back up the Hub database and Artifacts
 
@@ -37,7 +37,7 @@ Copy `worker/tasks/` or snapshot the Worker data volume. Reuse the same data dir
 
 Restoring each Worker's `worker/tasks/` directory matters for Result reconciliation. A missing volume, failed read, or incomplete restore cannot establish that an operator cleared a Result, so it preserves the Hub copy; only confirmed absence or emptiness after recovery clears it.
 
-Order: stop Workers, stop the Hub, restore the Hub database and Artifact directory, restore Worker data roots, start the Hub, then start the Workers. Restore the database and `hub/artifacts/` together; a database restored without its Artifact files drops every confirmed Artifact at the next Hub startup.
+Order: stop Workers, stop the Hub, restore the Hub database and Artifact directory, restore Worker data roots, start the Hub, then start the Workers. Restore the database and `hub/artifacts/` together; Artifacts whose files were not restored stay listed but cannot be downloaded.
 
 1. Stop Workers and the Hub cleanly (`SIGTERM`).
 2. Restore `hub/hub.sqlite` and the `hub/artifacts/` directory into `$MYRLET_HOME/hub/`.

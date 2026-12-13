@@ -30,7 +30,7 @@ myrlet --json eligibility '<task-id>'
 myrlet --json watch
 ```
 
-`stats` 报告在线/离线/待批准的 Worker 数量、各状态的任务数量，以及 queued 积压（`count`、`oldestQueuedForMs`、`dependencyReady`）。`dependencyReady` 只表示依赖条件；它忽略连接性、批准、Slot 和 capability，因此不是可领取性判定。
+`stats` 报告在线/离线/待批准的 Worker 数量、各状态的执行任务数量，以及 queued 积压（`count`、`oldestQueuedForMs`、`dependencyReady`）。`dependencyReady` 只表示依赖条件；它忽略连接性、批准、Slot 和 capability，因此不是可领取性判定。
 
 用 `myrlet --json watch` 订阅更新。首次连接和重连后都要刷新 Snapshot 和正在查看的任务。SSE 通知可能丢失，请通过 HTTP 查询确认最新状态。
 
@@ -80,19 +80,21 @@ Hub 和 Worker 把日志写入 `stdout`/`stderr`，交给 supervisor（`systemd`
 | Worker 报告出现 `409 StaleWrite` | Worker 使用了已被取代的连接 token。它会用当前 token 重新连接并重试；参见[当前连接](../../architecture/worker-protocol.md#current-connection)。 |
 | `409 StaleObservation` | Progress 或 Result 写入携带的 `observedAtMs` 比已存储值更旧。较新的值保留；Worker 推进其时间戳。 |
 | Hub 无法启动 | 另一个进程持有 `hub/hub.lock`。错误会指出其 PID。不要删除活动锁；停止另一个进程。 |
-| Worker 无法启动 | 另一个进程持有 `worker/worker.lock`，或 `MYRLET_HOME`/`worker.yaml` 未通过路径、符号链接或权限检查。Myrlet 会安全失败，而不是更改操作者文件。 |
+| Worker 无法启动 | 另一个进程持有 `worker/worker.lock`；`worker.yaml` 无效（运行 `myrlet check config`）；`worker/credentials.json` 绑定的 Hub 来源与 `worker.yaml` 不同（重新配对或导入）；或 `MYRLET_HOME`/`worker.yaml` 未通过路径、符号链接或权限检查。Myrlet 会安全失败，而不是更改操作者文件。 |
 | `SECURITY ERROR: Co-located Hub detected` | Worker 的 `MYRLET_HOME` 也持有 Hub 状态。请在独立的数据根上运行 Worker，或设置 `MYRLET_WORKER_EXECUTION_BOUNDARY=shared` 接受共享主机风险；参见[安全运维 — 让 Hub 与 Worker 使用独立的数据根](security.md#让-hub-与-worker-使用独立的数据根)。 |
 | `403 NotTaskOwner` | Worker 不是该任务或某个祖先的有效 owner。取得所有权或以 Admin 身份操作；参见 [任务所有权](../../architecture/authorization.md#task-ownership)。 |
 | `myrlet append` 返回 `unavailable` 或 `rejected` | 实时 `append` 只能到达活动的 `dispatched` Harness 执行，且其领取 Worker 仍持有原生 stdin 管道。Worker 重启后（`controlChannelLost`）或处理开始关闭后（`closing`），`append` 会被拒绝；检查 `show` / `activity`，并在需要时提交后续任务。 |
 
 ### Harness 退出后任务仍为 dispatched
 
-检查 `myrlet show <task-id>`、`myrlet activity <task-id>` 和领取任务的 Worker 日志。若出现 `Activity replay blocked`、`incomplete accepted Activity prefix` 或 `events.jsonl read failed`，Worker 仍需完成最后一次 Activity 上报，会继续重试。不能仅凭心跳消失判断执行结束。
+Finish 需要两个事实：Worker 观察到原进程组已消失，且 Hub 接受了 Finish 上报。Finish 最多等待约两秒的最终 Activity 上传，从不等待 Result、Artifact 或归档。不能仅凭心跳消失判断执行结束。
 
-1. 确认原进程组已退出。保留整个任务目录，先做受访问控制的[备份](backup-and-recovery.md)。原始输出可能含有敏感信息。
-2. 检查存储卷、`$MYRLET_HOME/worker/tasks/<task-id>/` 下文件的属主和读取权限。恢复对原 `events.jsonl` 的访问，或从同一次执行的备份恢复经核实完整的文件。保持 `task.json` 和检查点不变。不要用空文件替代日志，也不要拼接其他执行的输出。
-3. 下一次成功轮询会继续上报。核对末尾 Activity、已知的执行结局和任务状态。归档可以在 Finish 后独立完成确认。
-4. 如果证据确定无法恢复，任务所有者或 Admin 可以用 `myrlet cancel <task-id> --reason "原始 Activity 日志无法恢复"` 明确终止协调，并检查取消回执。依赖该任务的其他任务仍会被阻塞。取消不代表交付已完成，Worker 会保留尚未交付的本地证据并继续尝试恢复。另行授权重试前，先核实原执行已经产生的副作用。
+1. 检查 `myrlet show <task-id>` 和领取任务的 Worker 日志。出现 `recorded execution identity is unprovable` 或 `registered execution has no provable identity`，表示 Worker 无法证明进程已结束，因此其 Slot 保持占用，且不上报任何结果。
+2. 如果进程仍在运行，等待它结束或取消任务。进程组消失后（包括操作者手动结束它），Worker 的探测会观察到并上报 Finish。
+3. 如果 Worker 离线或正在重连，Finish 会在 `task.json` 中保持待发送，并在下一次连接时发送。
+4. 如果结局永远无法证明，任务所有者或 Admin 可以用 `myrlet cancel <task-id> --reason "执行身份无法证明"` 明确终止协调。取消不证明远程进程已停止，依赖任务仍被阻塞，本地证据会保留。另行授权重试前，先核实可能已产生的副作用。
+
+缺失的 Activity 条目属于可接受的丢失，从不阻塞 Finish。完整 stdout 保留在 Worker 的 `events.jsonl` 中，确认后也保留在[原始归档](tasks.md#下载原始-harness-stdout-归档)中。
 
 ## 保持 Hub 与 Worker 一致
 

@@ -41,7 +41,7 @@ Each scope holds at most one Markdown Prompt. The first committed claim snapshot
 
 Every Harness-backed Task starts a fresh native Session in its own per-Task directory; Myrlet `0.1.0` does not restore another Task's native Session. Continuity is explicit and Owner-driven:
 
-- The Owner chooses `parentTaskId`, `sourceTaskId`, and sibling `dependsOn` references when submitting a follow-up or retry.
+- The Owner chooses `parentTaskId`, `sourceTaskId`, and sibling `dependencies` when submitting a follow-up or retry.
 - The Harness records concrete file paths, branch and commit coordinates, and conclusions in `result.md`.
 - Reusable patches or generated files are registered with `myrlet attach`, so a follow-up Task can use them without re-exploring.
 
