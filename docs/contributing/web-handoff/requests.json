@@ -1,0 +1,53 @@
+{
+  "submitCoordination": {
+    "kind": "coordination",
+    "title": "Release 0.1.0",
+    "prompt": "Tracks the 0.1.0 release work."
+  },
+  "submitExecution": {
+    "parentTaskId": "ABCDEFGHJKMNPQ00",
+    "dependencies": ["ABCDEFGHJKMNPQ02"],
+    "title": "Publish release notes",
+    "prompt": "Write and publish the release notes.",
+    "routing": { "requiredCapabilities": ["shell"] }
+  },
+  "draft": { "title": "Follow-up idea" },
+  "patch": [
+    { "title": "Publish release notes and changelog" },
+    {
+      "routing": { "preferredRole": null, "preferredExecutorKind": "codex" },
+      "execution": { "timeoutSeconds": 1800 }
+    },
+    { "dependencies": ["ABCDEFGHJKMNPQ01", "ABCDEFGHJKMNPQ02"] },
+    { "input": null, "expectedOutput": { "format": "markdown" } }
+  ],
+  "cancel": { "reason": "Superseded by the hotfix." },
+  "bundleImport": {
+    "tasks": [
+      { "kind": "coordination", "clientRef": "release", "title": "Release 0.1.0" },
+      {
+        "clientRef": "build",
+        "parentTaskId": "release",
+        "title": "Build release artifacts",
+        "prompt": "Build and package the release."
+      },
+      {
+        "clientRef": "verify",
+        "parentTaskId": "release",
+        "dependencies": ["build"],
+        "title": "Verify release artifacts",
+        "prompt": "Verify the packaged release.",
+        "execution": { "completionPolicy": "manual" }
+      }
+    ]
+  },
+  "control": [
+    {
+      "requestId": "req_7f3c",
+      "operation": "append",
+      "message": "Also update the changelog.",
+      "delivery": "steer"
+    },
+    { "requestId": "req_close_1", "operation": "close" }
+  ]
+}

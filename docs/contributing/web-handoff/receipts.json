@@ -1,0 +1,36 @@
+{
+  "submit": {
+    "task": { "id": "ABCDEFGHJKMNPQ03", "status": "held", "ownerWorkerId": null },
+    "eligible": false
+  },
+  "submitCoordination": {
+    "task": { "id": "ABCDEFGHJKMNPQ00", "status": null, "ownerWorkerId": null },
+    "eligible": false
+  },
+  "draft": {
+    "id": "ABCDEFGHJKMNPQ20",
+    "status": "draft",
+    "ownerWorkerId": "0123456789ABCDEF"
+  },
+  "patch": { "id": "ABCDEFGHJKMNPQ03", "status": "held", "ownerWorkerId": null },
+  "cancel": { "id": "ABCDEFGHJKMNPQ03", "status": "cancelled", "ownerWorkerId": null },
+  "takeOwnership": {
+    "id": "ABCDEFGHJKMNPQ00",
+    "status": null,
+    "ownerWorkerId": "0123456789ABCDEF"
+  },
+  "trigger": { "taskId": "ABCDEFGHJKMNPQ20", "status": "queued", "nextDraftId": null },
+  "bundleImport": {
+    "clientRefToTaskId": {
+      "build": "ABCDEFGHJKMNPQ01",
+      "release": "ABCDEFGHJKMNPQ00",
+      "verify": "ABCDEFGHJKMNPQ02"
+    },
+    "tasks": [
+      { "id": "ABCDEFGHJKMNPQ00", "status": null, "ownerWorkerId": null },
+      { "id": "ABCDEFGHJKMNPQ01", "status": "queued", "ownerWorkerId": null },
+      { "id": "ABCDEFGHJKMNPQ02", "status": "held", "ownerWorkerId": null }
+    ],
+    "eligibleTaskIds": ["ABCDEFGHJKMNPQ01"]
+  }
+}

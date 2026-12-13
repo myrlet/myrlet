@@ -1,0 +1,29 @@
+[
+  {
+    "taskId": "ABCDEFGHJKMNPQ02",
+    "requestId": "req_7f3c",
+    "operation": "append",
+    "outcome": "unsupported",
+    "reason": "notSupported"
+  },
+  {
+    "taskId": "ABCDEFGHJKMNPQ02",
+    "requestId": "req_idle_1",
+    "operation": "append",
+    "outcome": "accepted",
+    "delivery": "followUp"
+  },
+  {
+    "taskId": "ABCDEFGHJKMNPQ02",
+    "requestId": "req_busy_1",
+    "operation": "append",
+    "outcome": "rejected",
+    "reason": "controlBusy"
+  },
+  {
+    "taskId": "ABCDEFGHJKMNPQ02",
+    "requestId": "req_close_1",
+    "operation": "close",
+    "outcome": "accepted"
+  }
+]

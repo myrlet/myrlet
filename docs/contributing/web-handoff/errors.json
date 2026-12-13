@@ -1,0 +1,62 @@
+[
+  {
+    "request": "GET /v1/events with a Last-Event-ID header",
+    "status": 400,
+    "body": {
+      "error": "InvalidInput",
+      "message": "replay is unsupported",
+      "hint": "refresh the snapshot on connect",
+      "param": "Last-Event-ID"
+    }
+  },
+  {
+    "request": "GET /v1/events?cursor=41",
+    "status": 400,
+    "body": {
+      "error": "InvalidInput",
+      "message": "events take no query parameters",
+      "hint": "refresh the snapshot on connect",
+      "param": "cursor"
+    }
+  },
+  {
+    "request": "POST /v1/tasks with kind coordination and dependencies, routing, execution or repeat; POST /v1/tasks/drafts with kind coordination",
+    "status": 400,
+    "body": {
+      "error": "InvalidInput",
+      "message": "coordination tasks cannot be drafts or specify dependencies, routing, execution or repeat"
+    }
+  },
+  {
+    "request": "POST /v1/tasks or PATCH /v1/tasks/{id} naming a coordination Task or a non-sibling in dependencies",
+    "status": 400,
+    "body": {
+      "error": "InvalidInput",
+      "message": "dependencies must be execution siblings"
+    }
+  },
+  {
+    "request": "POST /v1/tasks/{id}/cancel, /trigger or /control on a coordination Task",
+    "status": 409,
+    "body": {
+      "error": "InvalidTransition",
+      "message": "the task cannot make this transition"
+    }
+  },
+  {
+    "request": "POST /v1/tasks/{id}/finish (removed route)",
+    "status": 404,
+    "body": {
+      "error": "NotFound",
+      "message": "the requested resource does not exist"
+    }
+  },
+  {
+    "request": "POST /v1/tasks/{id} (edits moved to PATCH; Allow: GET, HEAD, PATCH)",
+    "status": 405,
+    "body": {
+      "error": "MethodNotAllowed",
+      "message": "the method is not allowed for this route"
+    }
+  }
+]

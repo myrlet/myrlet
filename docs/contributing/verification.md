@@ -58,6 +58,7 @@ Start with the suite that crosses the boundary you changed. The [local build ste
 
 | What you need to verify | Where to look |
 | --- | --- |
+| Rust-owned examples for the [Web handoff](web-handoff.md) | `cargo test -p protocol --test web_handoff` checks the new DTOs. `cargo test -p protocol --test web_contract` independently checks the Web-owned fixtures. |
 | The CLI submits a Task, the Hub dispatches it, and the Worker reports Progress and Result | [Cross-process scenarios](../../apps/hub/tests/e2e_resilience/), including [the process fixture](../../apps/hub/tests/e2e_resilience/e2e_process.rs) |
 | Hub HTTP/WSS authorization, connection fencing, Activity, or SSE invalidation | [Hub API tests](../../apps/hub/tests/api/) |
 | A Worker reconnects, recovers after a restart, or retries an unacknowledged report | [Worker runtime tests](../../apps/worker/tests/runtime/) |
