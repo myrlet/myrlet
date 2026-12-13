@@ -42,3 +42,29 @@ describe("RunTelemetry", () => {
     expect(screen.getByText("Interrupted")).toBeTruthy();
   });
 });
+
+it("scales the active bar independently from millions of cached tokens and hides zero values", () => {
+  const task = makeTaskRecord("run", {
+    run: {
+      executorKind: "codex",
+      model: null,
+      sessionId: null,
+      startedAtMs: 10,
+      endedAtMs: 20,
+      usage: {
+        inputTokens: 600,
+        outputTokens: 300,
+        reasoningTokens: 150,
+        cacheReadTokens: 37_400_000,
+        cacheWriteTokens: 0,
+      },
+    },
+  });
+  render(<RunTelemetry task={task} />);
+  expect(screen.getByText("1,050 tok")).toBeTruthy();
+  fireEvent.click(screen.getByText("Details"));
+  const bar = screen.getByLabelText("Token composition").querySelector(".usage-bar")!;
+  expect(Array.from(bar.children, (el) => (el as HTMLElement).style.flexGrow)).toEqual(["600", "300", "150"]);
+  expect(screen.getByText("37.4M").title).toBe("37,400,000");
+  expect(screen.queryByText("Cache write")).toBeNull();
+});

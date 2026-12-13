@@ -3,7 +3,17 @@
 import type { ReactNode } from "react";
 import { ChevronRight, Copy } from "lucide-react";
 
+const clock = new Intl.DateTimeFormat(undefined, { hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+export function ActivityTime({ ms }: { ms?: number | null }) {
+  if (ms == null) return null;
+  const date = new Date(ms);
+  if (!Number.isFinite(date.getTime())) return null;
+  return <time className="activity-clock tabular" dateTime={date.toISOString()} title={date.toLocaleString()}>{clock.format(date)}</time>;
+}
+
 interface RowHeaderProps {
+  readonly timestampMs?: number | null;
   readonly seq: number;
   readonly label: string;
   readonly preview: string | null;
@@ -20,6 +30,7 @@ interface RowHeaderProps {
 
 export function RowHeader({
   seq,
+  timestampMs,
   label,
   preview,
   statusLabel,
@@ -99,6 +110,7 @@ export function RowHeader({
           {errorKind === "harness" ? "Harness error" : "Tool reported error"}
         </span>
       ) : null}
+      <ActivityTime ms={timestampMs} />
     </div>
   );
 }

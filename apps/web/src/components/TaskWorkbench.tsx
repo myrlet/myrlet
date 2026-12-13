@@ -3,6 +3,7 @@ import { ArrowDown, ArrowLeft, ArrowUp, Undo2 } from "lucide-react";
 import type { WorkspaceHub } from "../state/workspaceHub";
 import type { useWorkspaceNavigation } from "../state/useWorkspaceNavigation";
 import { WorkbenchShell } from "./WorkbenchShell";
+import { Tooltip } from "../shared/ui/Tooltip";
 import { Kbd } from "./Kbd";
 import { DetailErrorNotice } from "./taskDetail/DetailErrorNotice";
 import { InlineExecutionDetails } from "./taskDetail/InlineExecutionDetails";
@@ -67,17 +68,16 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
               </button>
             )}
             <div className="bench-stepper">
-              <button type="button" aria-label="Previous task" disabled={index <= 0} onClick={() => step(-1)}>
-                <ArrowUp size={14} />
-              </button>
-              <button
-                type="button"
-                aria-label="Next task"
-                disabled={index < 0 || index >= total - 1}
-                onClick={() => step(1)}
-              >
-                <ArrowDown size={14} />
-              </button>
+              <Tooltip label="Previous task (K)">
+                <button type="button" aria-label="Previous task" disabled={index <= 0} onClick={() => step(-1)}>
+                  <ArrowUp size={14} />
+                </button>
+              </Tooltip>
+              <Tooltip label="Next task (J)">
+                <button type="button" aria-label="Next task" disabled={index < 0 || index >= total - 1} onClick={() => step(1)}>
+                  <ArrowDown size={14} />
+                </button>
+              </Tooltip>
               <span className="tabular">
                 {index < 0 ? "—" : index + 1} / {total}
               </span>

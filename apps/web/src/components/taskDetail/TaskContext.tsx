@@ -1,3 +1,5 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import { MarkdownText } from "./MarkdownText";
 import { formatDuration } from "../../format";
 import { Copy } from "lucide-react";
 import type { TaskRecord } from "../../api/types";
@@ -71,7 +73,11 @@ export function TaskContext({
       </header>
       {!connected && <p role="status">Reconnecting · Last known task data</p>}
       {m.status === "queued" && (
-        <CapabilityDiagnostic required={m.requiredCapabilities} workers={hub.workers} onInspect={onInspectWorkers} />
+        <CapabilityDiagnostic
+          required={m.requiredCapabilities}
+          workers={hub.workers}
+          onInspect={onInspectWorkers}
+        />
       )}
       {m.status === "held" && (
         <BlockerDiagnostic
@@ -89,7 +95,9 @@ export function TaskContext({
         </div>
       )}
       {m.status === "dispatched" && m.worker.online === false && <p>Worker offline · Last observed</p>}
-      {task.run?.endOutcome && task.run.endOutcome !== "completed" && <p>Last Harness turn {task.run.endOutcome}</p>}
+      {task.run?.endOutcome && task.run.endOutcome !== "completed" && (
+        <p>Last Harness turn {task.run.endOutcome}</p>
+      )}
       {!!task.progress?.length && (
         <PlanSection steps={task.progress} status={task.status} live={connected && m.worker.online !== false} />
       )}
@@ -107,7 +115,7 @@ export function TaskContext({
             </button>
           }
         >
-          <div className="bench-prompt">{task.task.prompt}</div>
+          <Instructions prompt={task.task.prompt} />
         </DetailSection>
       )}
       <TaskRelatedResources related={related} />
@@ -129,5 +137,40 @@ export function TaskContext({
         </dl>
       </DetailSection>
     </aside>
+  );
+}
+
+function Instructions({ prompt }: { prompt: string }) {
+  const content = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [long, setLong] = useState(false);
+  useLayoutEffect(() => {
+    const element = content.current;
+    if (!element) return;
+    const measure = () => setLong(element.scrollHeight > parseFloat(getComputedStyle(element).lineHeight) * 5 + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [prompt]);
+  return (
+    <div className="bench-prompt">
+      <div className={expanded ? undefined : "line-clamp-5 max-h-[5lh]"} onFocus={() => setExpanded(true)}>
+        <div ref={content}>
+          <MarkdownText markdown={prompt} />
+        </div>
+      </div>
+      {long && (
+        <button
+          type="button"
+          className="bench-copy"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? "Collapse" : "Show full prompt"}
+        </button>
+      )}
+    </div>
   );
 }

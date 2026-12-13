@@ -43,7 +43,7 @@ export function StatusMenu({
             key={status}
             className="filter-status-option"
             checked={statuses.has(status)}
-            disabled={!counts[status]}
+            disabled={!counts[status] && !statuses.has(status)}
             onCheckedChange={() => onToggle(status)}
             closeOnClick={false}
           >

@@ -50,8 +50,8 @@ vi.mock("../api/client", async (importOriginal) => {
       this.baseUrl = options.baseUrl;
     }
 
-    getSnapshot(): Promise<GlobalSnapshot> {
-      return control.snapshot(this);
+    getSnapshot(signal?: AbortSignal): Promise<GlobalSnapshot> {
+      return control.snapshot(this, signal);
     }
 
     getTask(taskId: string, signal?: AbortSignal): Promise<TaskReadResponse> {
@@ -68,8 +68,8 @@ vi.mock("../api/client", async (importOriginal) => {
       return control.tree(this, taskId, direction, maxDepth, limit, signal);
     }
 
-    getSecurityTrust(): Promise<SecurityTrustSettings> {
-      return control.settings(this);
+    getSecurityTrust(signal?: AbortSignal): Promise<SecurityTrustSettings> {
+      return control.settings(this, signal);
     }
 
     listSpaces(): Promise<{ spaces: Space[] }> {
@@ -173,6 +173,22 @@ async function connect(result: { current: ReturnType<typeof useHub> }): Promise<
 }
 
 describe("useHub Snapshot refresh recovery", () => {
+  it.each(["snapshot", "settings"] as const)("times out stalled %s reads during restore and allows retry", async (stage) => {
+    control.snapshot.mockResolvedValue(snapshot(1));
+    control[stage].mockImplementationOnce(() => new Promise(() => {}));
+    const { result } = renderHook(() => useHub());
+    await act(() => vi.advanceTimersByTimeAsync(9_999));
+    expect(result.current.restoring).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(result.current.restoring).toBe(false);
+    expect(result.current.restoreFailed).toBe(true);
+    expect(control[stage].mock.calls[0][1].aborted).toBe(true);
+    expect(result.current.session).toBeNull();
+    expect(control.openEvents).not.toHaveBeenCalled();
+    await connect(result);
+    expect(result.current.restoreFailed).toBe(false);
+  });
+
   it("surfaces a Space catalog read failure without ending the session", async () => {
     control.spaces.mockRejectedValueOnce(
       new HubApiError(503, "ServiceUnavailable", "catalog temporarily unavailable"),

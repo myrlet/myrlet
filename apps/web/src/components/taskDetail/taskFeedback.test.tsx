@@ -7,14 +7,14 @@ import {isRelated, taskDeliverables} from '../../model/taskDeliverables';
 import type {ProgressStep} from '../../api/types';
 
 afterEach(cleanup);
-it('renders only explicit deliverable links as outputs and keeps Task references in related resources',()=>{
+it('combines explicit links and rendered GitHub references without mixing in Task resources',async ()=>{
   const task=makeTaskRecord('artifacts',{deliverable:{summary:null,result:{markdown:'See [Unregistered](https://github.com/acme/demo/pull/99).',sha256:'a'.repeat(64),recordedAtMs:1},artifacts:[],links:[{id:'lnk_1',title:'Patch',url:'https://github.com/acme/demo/pull/42'},{id:'lnk_2',title:'Guide',url:'https://example.com/guide.pdf'}]},task:{...makeTaskRecord('t').task,externalReferences:['https://github.com/acme/demo/issues/2']}});
   const all=taskDeliverables(task);
   render(<><ResultAndArtifacts task={task}/><TaskRelatedResources related={all.filter(isRelated)}/></>);
   const outputs=screen.getByRole('list',{name:'Deliverable links'});
   expect(within(outputs).getByRole('link',{name:/Patch/})).toBeTruthy();
   expect(within(outputs).getByRole('link',{name:'Guide'}).getAttribute('href')).toBe('https://example.com/guide.pdf');
-  expect(within(outputs).queryByRole('link',{name:/Unregistered/})).toBeNull();
+  expect(await within(outputs).findByRole('link',{name:/acme\/demo #99/})).toBeTruthy();
   const related=screen.getByRole('list',{name:'Related resources list'});
   expect(within(related).getAllByRole('link')).toHaveLength(1);
 });

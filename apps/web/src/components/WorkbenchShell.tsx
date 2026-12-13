@@ -17,7 +17,7 @@ export function WorkbenchShell({ label, header, children, onClose, onStep, fallb
   return (
     <Dialog
       label={label}
-      fullscreen
+      workbench
       className="bench flex flex-col overflow-hidden bg-surface text-ink"
       onClose={onClose}
       returnFocus={fallbackRef}

@@ -28,14 +28,14 @@ describe("ResultAndArtifacts Result presence", () => {
     expect(screen.queryByText("None yet")).toBeNull();
   });
 
-  it("shows a Summary-only Task without treating it as a Result", () => {
+  it("shows a Summary-only Task without treating it as a Result", async () => {
     renderDeliverables(
       makeTaskRecord("summary-only", {
         deliverable: makeDeliverable({ summary: "Interim assistant message" }),
       }),
     );
     expect(screen.queryByRole("button", { name: "View result" })).toBeNull();
-    expect(screen.getByText("Interim assistant message")).toBeTruthy();
+    expect(await screen.findByText("Interim assistant message")).toBeTruthy();
     expect(screen.queryByText("None yet")).toBeNull();
   });
 
@@ -73,4 +73,23 @@ it("keeps attachments download-only, without reading their bytes on render", () 
   expect(screen.getAllByRole("button", { name: /Download/ })).toHaveLength(4);
   expect(view.container.querySelector("img,iframe,object")).toBeNull();
   expect(client.getTaskArtifact).not.toHaveBeenCalled();
+});
+
+it("keeps rendered GitHub links distinct from code samples and renders the collapsed summary as Markdown", async () => {
+  const url = "https://github.com/example/demo/issues/29";
+  renderDeliverables(
+    makeTaskRecord("links", {
+      deliverable: {
+        ...withResult(`[Issue](${url}) ${url} \`https://github.com/example/demo/pull/31\` \`{ status }\``),
+        summary: "## Delivered\n\n**Reviewed**",
+      },
+    }),
+  );
+  const strip = await screen.findByRole("list", { name: "Deliverable links" });
+  expect(strip.querySelectorAll("a")).toHaveLength(1);
+  expect(strip.querySelector("a")?.href).toBe(url);
+  expect(screen.getByText("{ status }").hasAttribute("data-short")).toBe(true);
+  fireEvent.click(screen.getByText("Harness summary"));
+  expect(await screen.findByRole("heading", { name: "Delivered" })).toBeTruthy();
+  expect(screen.getByText("Reviewed").tagName).toBe("STRONG");
 });

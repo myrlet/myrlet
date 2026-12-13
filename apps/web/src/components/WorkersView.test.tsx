@@ -129,9 +129,8 @@ describe("WorkersView one-time credential", () => {
     expect(screen.queryByText(/offline ·/)).toBeNull();
     expect(
       within(screen.getByRole("group", { name: "Filter Workers by status" }))
-        .getByRole("button", { name: /Offline/ })
-        .hasAttribute("disabled"),
-    ).toBe(true);
+        .queryByRole("button", { name: /Offline/ }),
+    ).toBeNull();
   });
 
   it("switches to a matching worker when a manual status filter excludes it", async () => {

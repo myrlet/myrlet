@@ -154,6 +154,13 @@ function CardCopy({ id }: { id: string }) {
   );
 }
 
+function compactMinutes(minutes: number) {
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return hours >= 24 || !rest ? `${Math.round(minutes / 60)}h` : `${hours}h ${rest}m`;
+}
+
 function TriageBody({ model: m }: { model: TaskPresentation }) {
   const { status, progress, activeStep, downstreamTasks, upstreamTasks, signal } = m;
   if (status === "dispatched")
@@ -173,8 +180,12 @@ function TriageBody({ model: m }: { model: TaskPresentation }) {
               • Step {activeStep.index}: {activeStep.title}
             </span>
             {m.elapsedMin !== null && (
-              <span className="pace-label mono" data-overrun={m.isOverrun}>
-                {m.elapsedMin}m{activeStep.estimateMin != null && ` / est. ${activeStep.estimateMin}m`}
+              <span
+                className="pace-label mono"
+                data-overrun={m.isOverrun}
+                title={`${m.elapsedMin}m elapsed${activeStep.estimateMin == null ? "" : ` / estimated ${activeStep.estimateMin}m`}`}
+              >
+                {compactMinutes(m.elapsedMin)}{activeStep.estimateMin != null && ` / ${compactMinutes(activeStep.estimateMin)}`}
               </span>
             )}
           </div>

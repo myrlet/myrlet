@@ -18,7 +18,6 @@ import {
   EMPTY_STATUSES,
   filterTasks,
   isTaskArchived,
-  matchesTaskFilters,
   nextSort,
   toggleStatus,
   type TaskFilterSelection,
@@ -69,24 +68,6 @@ export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
     [tasks, perspective],
   );
 
-  /** Counts inside the perspective, before the status narrowing. */
-  const perspectiveCounts = useMemo<Record<TaskStatus, number>>(() => {
-    const counts: Record<TaskStatus, number> = {
-      draft: 0,
-      held: 0,
-      queued: 0,
-      dispatched: 0,
-      finished: 0,
-      cancelled: 0,
-    };
-    for (const task of tasks) {
-      if (matchesTaskFilters(task, { ...selection, statuses: EMPTY_STATUSES })) {
-        counts[task.status] += 1;
-      }
-    }
-    return counts;
-  }, [tasks, selection]);
-
   const activeCount = useMemo(
     () => tasks.filter((task) => ACTIVE_STATUSES.includes(task.status)).length,
     [tasks],
@@ -114,7 +95,6 @@ export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
     selection,
     visibleTasks,
     perspectiveTasks,
-    perspectiveCounts,
     activeCount,
   };
 }

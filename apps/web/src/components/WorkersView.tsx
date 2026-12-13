@@ -14,7 +14,13 @@ import type {
 import { WorkerRow } from "./workers/WorkerCard";
 import { WorkerDetailCanvas } from "./workers/WorkerSummary";
 import type { FetchWorkerMetricsHistory } from "./workers/useWorkerMetricsHistory";
-import { WORKER_FILTERS, sortWorkers, workerCounts, workerFilterCounts, workerState } from "./workers/workerFilters";
+import {
+  WORKER_FILTERS,
+  sortWorkers,
+  workerCounts,
+  workerFilterCounts,
+  workerState,
+} from "./workers/workerFilters";
 import type { WorkerFilter } from "./workers/workerFilters";
 
 const NO_TASKS: readonly SnapshotTaskSummary[] = [];
@@ -136,7 +142,9 @@ export function WorkersView(props: WorkersViewProps) {
           )}
         </header>
         <div className="fleet-filters" role="group" aria-label="Filter Workers by status">
-          {WORKER_FILTERS.map(({ value, label }) => (
+          {WORKER_FILTERS.filter(
+            ({ value }) => value === "all" || value === filter || filterCounts[value] > 0,
+          ).map(({ value, label }) => (
             <button
               key={value}
               type="button"
@@ -155,7 +163,9 @@ export function WorkersView(props: WorkersViewProps) {
               worker={worker}
               selected={selected?.workerId === worker.workerId}
               tabIndex={
-                selected?.workerId === worker.workerId || ((!selected || !visible.includes(selected)) && !i) ? 0 : -1
+                selected?.workerId === worker.workerId || ((!selected || !visible.includes(selected)) && !i)
+                  ? 0
+                  : -1
               }
               onSelect={setSelectedId}
             />

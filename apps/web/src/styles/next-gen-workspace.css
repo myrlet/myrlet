@@ -187,6 +187,9 @@
 
 .history-ledger-tools { position: absolute; top: 0; right: var(--space-3); display: flex; align-items: center; gap: 4px; height: 32px; }
 .history-ledger-tools input { width: min(180px, 32cqw); height: 24px; padding: 2px 6px; }
+@container (max-width: 680px) {
+  .history-ledger-tools { position: static; justify-content: flex-end; padding-inline: 8px; }
+}
 .history-ledger-columns, .history-ledger-row { width: 100%; }
 .history-ledger-columns { position: sticky; top: 0; z-index: var(--z-canvas); display: grid; grid-template-columns: var(--history-columns); gap: 8px; padding: 6px var(--space-4); background: var(--bg-surface); color: var(--text-muted); font-size: var(--text-sm); font-weight: 500; }
 .history-ledger-columns > :nth-child(n+4) { text-align: right; }
@@ -470,8 +473,6 @@
 }
 .run-telemetry-popover-grid :is(.run-telemetry-end, .run-telemetry-session) { grid-column: 1 / -1; }
 .run-telemetry-session .run-telemetry-value { white-space: nowrap; overflow-x: auto; }
-.run-telemetry-tokens .run-telemetry-value { display: flex; gap: 2px 10px; flex-wrap: wrap; }
-.run-telemetry-tokens .run-telemetry-value > span { white-space: nowrap; }
 .run-telemetry-close {
   display: inline-grid; place-items: center; width: 22px; height: 22px;
   padding: 0; border: 0; border-radius: var(--radius-xs);

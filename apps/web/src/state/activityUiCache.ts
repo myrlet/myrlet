@@ -10,6 +10,7 @@
 import type { ActivityFilter } from "../model/activityFilters";
 
 export interface ActivityUiState {
+  readonly scrollTop?: number;
   readonly filter: ActivityFilter;
   readonly query: string;
   readonly expanded: ReadonlySet<number>;

@@ -364,15 +364,6 @@ li.raw-logs.activity-row[data-kind="toolCall"] .activity-chevron {
   color: var(--text-primary);
 }
 
-.raw-logs .activity-io[data-io="command"] .activity-io-value,
-.raw-logs .activity-io[data-io="stderr"] .activity-io-value,
-.raw-logs .activity-io[data-io="output"] .activity-io-value,
-.raw-logs .activity-io[data-io="input"] .activity-io-value {
-  white-space: pre;
-  overflow-wrap: normal;
-  overflow-x: auto;
-}
-
 .raw-logs .activity-io-value {
   margin: 0;
   padding: 5px var(--space-2);

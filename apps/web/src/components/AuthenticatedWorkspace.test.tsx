@@ -209,10 +209,40 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
   it("keeps the canvas in its normal state when History opens an archived Task", () => {
     render(<Harness calls={[]} tasks={[TARGET, OTHER, { ...ENDED, archivedAtMs: 10 }]} />);
     fireEvent.click(screen.getByRole("button", { name: /History/i }));
+    expect(screen.queryByText("Ended visible")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Include archived (1)" }));
+    expect(screen.getByText("Archived")).toBeTruthy();
     fireEvent.click(screen.getByText("Ended visible"));
     expect(screen.getByRole("button", { name: "Back to History" })).toBeTruthy();
-    expect(screen.getByText("Archived")).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).getByText("Archived")).toBeTruthy();
     expect(document.querySelector('.atlas-node[data-dimmed="true"], .atlas-node[data-selected="true"]')).toBeNull();
+  });
+
+  it("keeps terminal tasks accessible from By Worker and only offers Locate for canvas rows", () => {
+    render(<Harness calls={[]} tasks={[{ ...ENDED, archivedAtMs: 1 }]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
+    fireEvent.click(screen.getByRole("button", { name: /^History/ }));
+    fireEvent.click(screen.getByText("Include archived (1)"));
+    expect(screen.getByText("Ended visible")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    const list = within(screen.getByRole("dialog", { name: "Task list" }));
+    fireEvent.click(list.getByText("Include archived (1)"));
+    expect(list.getByText("Archived")).toBeTruthy();
+    expect(list.queryByText("Locate on canvas")).toBeNull();
+    fireEvent.keyDown(list.getByRole("combobox"), { key: "Enter", shiftKey: true });
+    expect(list.getByRole("treeitem")).toBeTruthy();
+  });
+
+  it("counts only topology-eligible finished tasks and preserves edges when filtering", () => {
+    const connected = { ...ENDED, id: "linked", title: "Linked item", dependencies: [TARGET.id] };
+    render(<Harness calls={[]} tasks={[TARGET, ENDED, connected]} />);
+    openFilters();
+    fireEvent.click(screen.getByRole("button", { name: "Status" }));
+    const option = screen.getByRole("menuitemcheckbox", { name: /Finished/ });
+    expect(within(option).getByText("1")).toBeTruthy();
+    fireEvent.click(option);
+    expect(screen.queryByText("No Tasks match the current filters")).toBeNull();
+    expect(screen.getByText("Linked item")).toBeTruthy();
   });
 
   it("opens on Canvas with List panel closed and All selected in the Filter popover", () => {

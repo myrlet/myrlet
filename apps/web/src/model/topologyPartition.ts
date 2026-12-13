@@ -5,14 +5,15 @@
  * Canvas keeps:
  * - Every active, blocked, queued, or draft Task (`dispatched`, `held`, `queued`, `draft`)
  * - Every terminal Task (`finished`, `cancelled`) that belongs to a connected
- *   Topology Island (parent/child, dependency, or source edge to any Task in scope).
+ *   non-archived Topology Island (parent/child, dependency, or source edge to any Task in scope).
  *
  * Standalone History Ledger holds:
- * - Isolated terminal Tasks (`finished`, `cancelled`) with no graph edges,
+ * - Archived and isolated terminal Tasks (all terminal Tasks in By Worker) (`finished`, `cancelled`) with no graph edges,
  *   sorted newest-first so the infinite canvas stays spacious and focused on
  *   live work and topology structure.
  */
 
+import { isTaskArchived } from "./taskFilters";
 import type { SnapshotTaskSummary } from "../api/types";
 
 export interface TopologyPartition {
@@ -35,15 +36,17 @@ function newestFirst(a: SnapshotTaskSummary, b: SnapshotTaskSummary): number {
 /** Partition a Task set into Topology canvas tasks vs. standalone history rows. */
 export function partitionTopologyTasks(
   tasks: readonly SnapshotTaskSummary[],
+  layout: "topology" | "workers" = "topology",
 ): TopologyPartition {
   if (tasks.length === 0) {
     return { canvasTasks: [], standaloneFinished: [], standaloneCancelled: [] };
   }
 
-  const byId = new Set(tasks.map((task) => task.id));
+  const eligible = layout === "topology" ? tasks.filter((task) => !isTaskArchived(task)) : [];
+  const byId = new Set(eligible.map((task) => task.id));
   const connectedIds = new Set<string>();
 
-  for (const task of tasks) {
+  for (const task of eligible) {
     if (task.parentTaskId !== null && byId.has(task.parentTaskId)) {
       connectedIds.add(task.id);
       connectedIds.add(task.parentTaskId);

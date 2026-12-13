@@ -10,7 +10,7 @@ afterEach(cleanup);
 it("keeps a scrollable dialog open while dismissing a nested popover", async () => {
   const close = vi.fn();
   render(
-    <Dialog label="Frame" onClose={close} fullscreen>
+    <Dialog label="Frame" onClose={close} workbench>
       <Popover label="Telemetry" trigger={<button>Details</button>}>
         <PopoverClose>Return</PopoverClose>
       </Popover>

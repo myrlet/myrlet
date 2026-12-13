@@ -8,6 +8,8 @@
 import { useCallback, useMemo, useState } from "react";
 
 import type { SnapshotTaskSummary, Space, WorkerRecord } from "../api/types";
+import { partitionTopologyTasks } from "../model/topologyPartition";
+import { isTaskArchived } from "../model/taskFilters";
 import { useTaskFilters } from "./useTaskFilters";
 import { useTaskSpaces } from "./useTaskSpaces";
 import { useWorkspaceOutline } from "./useWorkspaceOutline";
@@ -42,7 +44,6 @@ export function useWorkspaceModel({
     selection,
     visibleTasks,
     perspectiveTasks,
-    perspectiveCounts,
     activeCount,
   } = filters;
 
@@ -68,8 +69,22 @@ export function useWorkspaceModel({
         : scopedTasks.filter((task) => task.claimedWorkerId === focusWorkerId),
     [focusWorkerId, scopedTasks],
   );
+  // Partition before narrowing by status. A filter must not sever an edge and
+  // silently move the matching terminal endpoint into History.
+  const topology = useMemo(() => partitionTopologyTasks(
+    focusWorkerId === null ? perspectiveTasks : perspectiveTasks.filter((task) => task.claimedWorkerId === focusWorkerId),
+  ), [perspectiveTasks, focusWorkerId]);
+  const canvasCounts = useMemo(() => {
+    const counts = { draft: 0, held: 0, queued: 0, dispatched: 0, finished: 0, cancelled: 0 };
+    for (const task of topology.canvasTasks) counts[task.status]++;
+    return counts;
+  }, [topology]);
+  const [includeListArchived, setIncludeListArchived] = useState(false);
+  const listArchivedCount = focusFilteredTasks.filter(isTaskArchived).length;
+  const outlineTasks = useMemo(() => includeListArchived ? focusOutlineTasks : focusOutlineTasks.filter((task) => !isTaskArchived(task)),
+    [focusOutlineTasks, includeListArchived]);
   const { rows, allExpanded, hasTreeRows, toggleExpand, toggleExpandAll } =
-    useWorkspaceOutline(focusOutlineTasks, currentSpace, selection, sort);
+    useWorkspaceOutline(outlineTasks, currentSpace, selection, sort);
 
   /* Switching scope clears the status narrowing: the new set is a fresh view,
      not the old Space's filter applied to unfamiliar Tasks. */
@@ -115,7 +130,11 @@ export function useWorkspaceModel({
     selection,
     visibleTasks,
     perspectiveTasks,
-    perspectiveCounts,
+    topology,
+    canvasCounts,
+    listArchivedCount,
+    includeListArchived,
+    setIncludeListArchived,
     activeCount,
     filterActive,
     focusWorkerId,

@@ -85,7 +85,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     toggleStatus,
     clearStatuses,
     archivedCount,
-    perspectiveCounts,
+    canvasCounts,
     activeCount,
     focusWorkerId,
     setFocusWorkerId,
@@ -200,7 +200,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             activeCount={activeCount}
             onSelectPerspective={setPerspective}
             statuses={statuses}
-            statusCounts={perspectiveCounts}
+            statusCounts={canvasCounts}
             onToggleStatus={toggleStatus}
             onClearStatuses={clearStatuses}
             archivedCount={archivedCount}

@@ -247,6 +247,7 @@ export function PlanSection({
   const weighted = steps.every(hasStepEstimate);
   const widthLabel = weighted ? "Segment width follows estimated minutes per step" : "Step estimates incomplete; sized by step count";
 
+  const foldCompleted = steps.length > 5 && done === steps.length;
   const heading = (
     <>
       <span className="overview-plan-head">
@@ -255,6 +256,7 @@ export function PlanSection({
           {historical && "Last reported · "}{formatCount(done)}/{formatCount(steps.length)} completed
           {skipped > 0 ? ` · ${formatCount(skipped)} skipped` : ""}
         </span>
+        {foldCompleted && <span className="plan-expand">Expand all</span>}
       </span>
       <span className="plan-meter estimated-plan-meter" role="progressbar" aria-label="Harness-reported step progress"
         aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={done + skipped}
@@ -309,7 +311,7 @@ export function PlanSection({
       ) : undefined}
     >
       {waiting && <p className="overview-plan-empty">{waiting}</p>}
-      <details key={status} className="overview-plan-disclosure" open={status === "dispatched" || steps.length <= 10}>
+      <details key={status} className="overview-plan-disclosure" open={!foldCompleted}>
         <summary className="overview-plan-toggle" title="Expand or collapse step details">
           {heading}<span className="visually-hidden">Step details</span>
         </summary>

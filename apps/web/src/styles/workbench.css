@@ -35,7 +35,6 @@
 .bench {
   display: flex;
   flex-direction: column;
-  height: 100%;
   background: var(--bg-surface);
   color: var(--text-primary);
   outline: none;
@@ -182,12 +181,22 @@
 .bench .detail-section-head {
   justify-content: space-between;
 }
-.bench-prompt,
-.bench-summary p {
-  white-space: pre-wrap;
+.bench .bench-prompt,
+.bench .bench-prompt .result-markdown {
+  font-size: 13px;
   line-height: 1.6;
   margin: 0;
   overflow-wrap: anywhere;
+}
+.overview-plan-disclosure[open] .plan-expand { display: none; }
+.plan-expand { color: var(--accent); font-size: 11px; }
+.bench-result > .detail-section-head {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-canvas);
+  background: var(--bg-surface);
+  padding-block: 8px;
+  margin-top: -8px;
 }
 .bench-routing {
   display: grid;
@@ -327,9 +336,10 @@
   flex: none;
 }
 .bench .raw-logs .activity-io .activity-io-value {
-  white-space: pre;
-  overflow-x: auto;
-  overflow-wrap: normal;
+  white-space: pre-wrap;
+  max-height: none;
+  overflow: visible;
+  overflow-wrap: anywhere;
   word-break: normal;
 }
 .bench .json-punct {
@@ -341,15 +351,13 @@
   overflow: visible;
 }
 .usage-composition {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: 10px;
+  display: grid;
   row-gap: 5px;
   margin: 10px 0 14px;
   font-size: 11px;
   color: var(--text-secondary);
 }
-.usage-composition > div {
+.usage-bar {
   display: flex;
   width: 100%;
   height: 6px;
@@ -366,6 +374,34 @@
 }
 .bench .activity-controls-unified {
   top: 0;
+  isolation: isolate;
+}
+.bench .activity-controls-unified .activity-spark {
+  order: 20;
+  flex: 0 0 100%;
+  margin: 2px 0 0;
+}
+.bench .activity-spark [data-tone="error"] { z-index: var(--z-canvas); }
+.bench .activity-new-events-chip {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  box-shadow: 0 2px 8px #0002;
+  white-space: nowrap;
+}
+.bench .activity-toolbar-utilities { flex-wrap: wrap; }
+.bench .activity-clock {
+  font: 10px var(--font-mono);
+  color: var(--text-muted);
+  flex: none;
+  margin-inline-start: auto;
+}
+.bench li.raw-logs.activity-row .activity-row-head { display: flex; min-width: 0; }
+.bench .activity-row-head :is(.activity-toggle, .activity-toggle-static) { min-width: 0; flex: 1; }
+.bench :is(.bench-context, .bench-reader, .fleet-rail, .fleet-main) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
 }
 .bench .activity-filter-btn {
   transition: none;

@@ -6,7 +6,7 @@ interface Props {
   label: string;
   onClose: () => void;
   className?: string;
-  fullscreen?: boolean;
+  workbench?: boolean;
   initialFocus?: RefObject<HTMLElement | null>;
   returnFocus?: RefObject<HTMLElement | null>;
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
@@ -18,7 +18,7 @@ export function Dialog({
   label,
   onClose,
   className = "dialog-panel",
-  fullscreen,
+  workbench,
   initialFocus,
   returnFocus,
   onKeyDown,
@@ -32,23 +32,25 @@ export function Dialog({
   return (
     <Base.Root
       open
-      disablePointerDismissal={fullscreen}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
       <Base.Portal>
-        <Base.Backdrop className="fixed inset-0 z-workbench bg-black/50 backdrop-blur-[2px]" />
+        <Base.Backdrop
+          data-workbench-backdrop={workbench || undefined}
+          className={`fixed inset-0 z-workbench backdrop-blur-[2px] ${workbench ? "bg-black/30 dark:bg-black/55" : "bg-black/50"}`}
+        />
         <Base.Popup
           ref={panel}
           aria-label={label}
           aria-modal="true"
           initialFocus={initialFocus ?? panel}
           finalFocus={() =>
-            fullscreen && opener.current?.isConnected ? opener.current : (returnFocus?.current ?? true)
+            workbench && opener.current?.isConnected ? opener.current : (returnFocus?.current ?? true)
           }
           onKeyDown={onKeyDown}
-          className={`fixed inset-0 z-workbench m-auto min-w-0 bg-surface text-ink outline-none ${fullscreen ? "h-dvh w-screen" : "h-fit max-w-[calc(100vw-24px)]"} ${className}`}
+          className={`fixed inset-0 z-workbench m-auto min-w-0 bg-surface text-ink outline-none ${workbench ? "h-[88vh] w-[min(94vw,1360px)] rounded-[12px] border border-line shadow-xl" : "h-fit max-w-[calc(100vw-24px)]"} ${className}`}
         >
           {children}
         </Base.Popup>

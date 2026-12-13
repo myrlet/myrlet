@@ -42,9 +42,10 @@ export function useSecurityTrust({
     useState<AdminAuthorization>("unknown");
 
   const loadSettings = useCallback(
-    async (client: HubClient): Promise<void> => {
+    async (client: HubClient, signal?: AbortSignal): Promise<void> => {
       try {
-        const stored = await client.getSecurityTrust();
+        const stored = await client.getSecurityTrust(signal);
+        signal?.throwIfAborted();
         if (clientRef.current !== client) {
           return;
         }
@@ -53,6 +54,7 @@ export function useSecurityTrust({
         setSettings(stored);
         setSettingsError(null);
       } catch (settingsReadError) {
+        signal?.throwIfAborted();
         if (clientRef.current !== client) {
           return;
         }

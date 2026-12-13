@@ -215,13 +215,16 @@
 }
 .fleet-filters {
   margin: 16px 0;
-  gap: 3px;
-  flex-wrap: wrap;
+  gap: 2px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
 }
 .fleet-filters button {
+  flex: none;
+  white-space: nowrap;
   background: transparent;
   border: 0;
-  padding: 5px 7px;
+  padding: 5px 4px;
   border-radius: 6px;
   color: var(--text-secondary);
   font-size: 11px;
@@ -402,6 +405,12 @@
 .fleet-charts strong {
   font: 500 clamp(14px, 1.55cqi, 18px)/1.35 var(--font-mono);
   letter-spacing: -0.03em;
+}
+.spark-scale {
+  margin-top: auto;
+  text-align: right;
+  color: var(--text-muted);
+  font: 10px/1.4 var(--font-mono);
 }
 .fleet-charts .worker-sparkline,
 .trend-skeleton {

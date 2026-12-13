@@ -29,29 +29,45 @@ import { CANCEL_STATE_LABELS, RUN_END_OUTCOME_LABELS, formatDuration, formatTime
 
 const NUMBER_FMT = new Intl.NumberFormat("en-US");
 
+const COMPACT = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
 function TokenBar({ usage }: { usage: TokenUsage }) {
-  const buckets = [
-    ["Cache read", usage.cacheReadTokens, "var(--usage-cache-read)"],
-    ["Input", usage.inputTokens, "var(--usage-input)"],
-    ["Output", usage.outputTokens, "var(--usage-output)"],
-    ["Cache write", usage.cacheWriteTokens, "var(--usage-cache-write)"],
-    ["Reasoning", usage.reasoningTokens, "var(--usage-reasoning)"],
-  ] as const;
-  const visible = buckets.filter(([, value]) => value != null && value > 0);
-  if (!visible.length) return null;
+  const active = [
+    { label: "Input", value: usage.inputTokens ?? 0, color: "var(--usage-input)" },
+    { label: "Output", value: usage.outputTokens ?? 0, color: "var(--usage-output)" },
+    { label: "Reasoning", value: usage.reasoningTokens ?? 0, color: "var(--usage-reasoning)" },
+  ].filter(({ value }) => value > 0);
+  const cache = [
+    { label: "Cache read", value: usage.cacheReadTokens ?? 0, color: "" },
+    { label: "Cache write", value: usage.cacheWriteTokens ?? 0, color: "" },
+  ].filter(({ value }) => value > 0);
+  if (!active.length && !cache.length) return null;
   return (
     <div className="usage-composition" aria-label="Token composition">
-      <div aria-hidden="true">
-        {visible.map(([name, value, color]) => (
-          <span key={name} style={{ flexGrow: value!, background: color }} />
+      {!!active.length && (
+        <div className="usage-bar" aria-hidden="true">
+          {active.map(({ label, value, color }) => (
+            <span key={label} style={{ flexGrow: value, background: color }} />
+          ))}
+        </div>
+      )}
+      <dl className="grid grid-cols-[1fr_auto] gap-y-1 tabular-nums">
+        {[...active, ...cache].map(({ label, value, color }) => (
+          <div key={label} className="contents">
+            <dt>
+              {color && <i style={{ background: color }} />}
+              {label}
+            </dt>
+            <dd className="text-right font-mono text-ink" title={NUMBER_FMT.format(value)}>
+              {(color || value < 1000 ? NUMBER_FMT : COMPACT).format(value)}
+            </dd>
+          </div>
         ))}
-      </div>
-      {visible.map(([name, value, color]) => (
-        <span key={name}>
-          <i style={{ background: color }} />
-          {name} {NUMBER_FMT.format(value!)}
-        </span>
-      ))}
+      </dl>
     </div>
   );
 }
@@ -84,9 +100,9 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
   // the long identifiers stay in the overlay, so the bar never wraps and the
   // Activity list never moves when Details opens.
   const tokens = tokenCount(run?.usage);
-  const facts: readonly { label: string; value: string }[] = [
-    { label: "Tokens", value: tokens === null ? "—" : NUMBER_FMT.format(tokens) },
-    { label: "Slot", value: task.slotId ?? "—" },
+  const facts = [
+    ...(tokens ? [{ label: "Tokens", value: `${NUMBER_FMT.format(tokens)} tok` }] : []),
+    ...(task.slotId ? [{ label: "Slot", value: task.slotId }] : []),
   ];
 
   // The final native turn's ending, observed by the Harness's adapter. Absent is unknown and
@@ -116,10 +132,7 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
         {facts.map((fact) => (
           <span className="run-telemetry-fact" key={fact.label}>
             <span className="visually-hidden">{fact.label}</span>
-            <span className="run-telemetry-value tabular">
-              {fact.value}
-              {fact.label === "Tokens" && fact.value !== "—" ? " tok" : ""}
-            </span>
+            <span className="run-telemetry-value tabular">{fact.value}</span>
           </span>
         ))}
         <span className="header-spacer" />
@@ -169,30 +182,10 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
             <span className="run-telemetry-detail">
               <span className="run-telemetry-label">Claimed at</span>
               <span className="run-telemetry-value mono">
-                {task.claimedAtMs === null ? <span className="cell-empty">—</span> : formatTimestamp(task.claimedAtMs)}
-              </span>
-            </span>
-            <span className="run-telemetry-detail run-telemetry-tokens">
-              <span className="run-telemetry-label">Tokens</span>
-              <span className="run-telemetry-value mono tabular">
-                {run?.usage != null && Object.values(run.usage).some((value) => value != null) ? (
-                  [
-                    run.usage.inputTokens !== null ? `in ${NUMBER_FMT.format(run.usage.inputTokens)}` : null,
-                    run.usage.outputTokens !== null ? `out ${NUMBER_FMT.format(run.usage.outputTokens)}` : null,
-                    run.usage.cacheReadTokens !== null
-                      ? `cache read ${NUMBER_FMT.format(run.usage.cacheReadTokens)}`
-                      : null,
-                    run.usage.cacheWriteTokens !== null
-                      ? `cache write ${NUMBER_FMT.format(run.usage.cacheWriteTokens)}`
-                      : null,
-                    run.usage.reasoningTokens !== null
-                      ? `reasoning ${NUMBER_FMT.format(run.usage.reasoningTokens)}`
-                      : null,
-                  ]
-                    .filter((part): part is string => part !== null)
-                    .map((part) => <span key={part}>{part}</span>)
+                {task.claimedAtMs === null ? (
+                  <span className="cell-empty">—</span>
                 ) : (
-                  <span className="cell-empty">— (not emitted)</span>
+                  formatTimestamp(task.claimedAtMs)
                 )}
               </span>
             </span>

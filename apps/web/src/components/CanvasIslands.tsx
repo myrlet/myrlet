@@ -128,7 +128,7 @@ export function FilterPopover(props: FilterPopoverProps) {
               onClick={() => onSelectPerspective("all")}
               title={
                 archivedCount > 0
-                  ? `Every loaded Task, including ${formatCount(archivedCount)} archived`
+                  ? `All canvas tasks · ${formatCount(archivedCount)} archived in History and List`
                   : "Every loaded Task"
               }
             >

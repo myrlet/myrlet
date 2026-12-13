@@ -42,10 +42,9 @@ export function WorkspaceViewStack({
   const onCloseListPanel = () => setMode("board");
   const {
     focusWorker,
-    focusWorkerId,
     setFocusWorkerId,
-    focusFilteredTasks,
-    perspectiveTasks,
+    topology,
+    scopedTasks,
     workers,
     rows,
     allExpanded,
@@ -61,33 +60,23 @@ export function WorkspaceViewStack({
   const activeStatusLabel =
     tasksStatuses.length === 0 ? null : tasksStatuses.map((status) => TASK_STATUS_META[status].label).join(", ");
 
-  const scopedAllTasks = useMemo(
-    () =>
-      focusWorkerId === null
-        ? perspectiveTasks
-        : perspectiveTasks.filter((task) => task.claimedWorkerId === focusWorkerId),
-    [focusWorkerId, perspectiveTasks],
-  );
-
-  /* Partition Topology Islands + Live Tasks (on canvas) vs. Standalone Terminal History (bottom ledger). */
-  const allPartition = useMemo(() => partitionTopologyTasks(scopedAllTasks), [scopedAllTasks]);
-  const filteredPartition = useMemo(() => partitionTopologyTasks(focusFilteredTasks), [focusFilteredTasks]);
-
   const [historyOpen, setHistoryOpen] = useState(false);
-
-  const canvasTaskIds = useMemo(
-    () => new Set(allPartition.canvasTasks.map((task) => task.id)),
-    [allPartition.canvasTasks],
+  const history = useMemo(
+    () => (projection === "workers" ? partitionTopologyTasks(scopedTasks, "workers") : topology),
+    [projection, scopedTasks, topology],
   );
-  const standaloneHistoryCount =
-    filteredPartition.standaloneFinished.length + filteredPartition.standaloneCancelled.length;
+  const matchingCards = useMemo(
+    () => topology.canvasTasks.filter((task) => !statuses.size || statuses.has(task.status)),
+    [topology, statuses],
+  );
+  const canvasTaskIds = useMemo(() => new Set(matchingCards.map((task) => task.id)), [matchingCards]);
+  const standaloneHistoryCount = history.standaloneFinished.length + history.standaloneCancelled.length;
 
   const [finderTarget, setFinderTarget] = useState<string | null>(null);
   const focusTaskOnCanvas = (taskId: string): void => {
     onCloseListPanel();
     onSelectProjection("topology");
     locateTask(taskId);
-    if (!canvasTaskIds.has(taskId)) setHistoryOpen(true);
     setFinderTarget(taskId);
   };
 
@@ -110,19 +99,19 @@ export function WorkspaceViewStack({
       <div className="workspace-task-surface">
         <div className="view-body" data-view="board" ref={workspaceRef}>
           <div className="workspace-view-layer" inert={!boardMode ? true : undefined}>
-            {projection === "topology" ? (
-              <div className="topology-column">
-                <div className="topology-canvas-pane">
+            <div className="topology-column">
+              <div className="topology-canvas-pane">
+                {projection === "topology" ? (
                   <TaskGraphView
-                    tasks={filteredPartition.canvasTasks}
-                    allTasks={allPartition.canvasTasks}
+                    tasks={matchingCards}
+                    allTasks={topology.canvasTasks}
                     relationTasks={relationTasks}
                     filterActive={statuses.size > 0 || perspective === "active"}
                     workers={workers}
                     activeStatusLabel={activeStatusLabel}
                     scopeKey={`${currentSpace ?? "none"}::${perspective}::${
                       activeStatusLabel ?? "all"
-                    }::${focusWorkerId ?? "any"}`}
+                    }::${model.focusWorkerId ?? "any"}`}
                     onSelectTask={(taskId, order) => {
                       if (!boardMode) onCloseListPanel();
                       nav.open(taskId, "Topology", order);
@@ -136,32 +125,36 @@ export function WorkspaceViewStack({
                     standaloneHistoryCount={standaloneHistoryCount}
                     onOpenHistory={() => setHistoryOpen(true)}
                   />
-                </div>
-                <StandaloneHistoryLedger
-                  workers={workers}
-                  finished={filteredPartition.standaloneFinished}
-                  cancelled={filteredPartition.standaloneCancelled}
-                  selectedTaskId={selectedTaskId}
-                  onSelectTask={(id, order) => nav.open(id, "History", order)}
-                  open={historyOpen}
-                  finderTarget={finderTarget}
-                  onFinderFocus={() => setFinderTarget(null)}
-                  onToggleOpen={setHistoryOpen}
-                />
+                ) : (
+                  <ByWorkerCanvas
+                    tasks={scopedTasks}
+                    workers={workers}
+                    relationTasks={relationTasks}
+                    selectedTaskId={selectedTaskId}
+                    onSelectTask={(id, order) => nav.open(id, "By Worker", order)}
+                  />
+                )}
               </div>
-            ) : (
-              <ByWorkerCanvas
-                tasks={model.scopedTasks}
+              <StandaloneHistoryLedger
                 workers={workers}
-                relationTasks={relationTasks}
+                finished={history.standaloneFinished}
+                cancelled={history.standaloneCancelled}
                 selectedTaskId={selectedTaskId}
-                onSelectTask={(id, order) => nav.open(id, "By Worker", order)}
+                onSelectTask={(id, order) => nav.open(id, "History", order)}
+                open={historyOpen}
+                onToggleOpen={setHistoryOpen}
               />
-            )}
+            </div>
           </div>
           {!boardMode ? (
             <TaskListPanel
               rows={rows}
+              canvasTaskIds={canvasTaskIds}
+              archiveToggle={{
+                count: model.listArchivedCount,
+                included: model.includeListArchived,
+                onChange: model.setIncludeListArchived,
+              }}
               workers={workers}
               selectedTaskId={selectedTaskId}
               allExpanded={allExpanded}

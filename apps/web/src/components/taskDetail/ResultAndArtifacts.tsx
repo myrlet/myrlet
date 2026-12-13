@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
 import type { RefObject } from "react";
 import {
   ArrowUpRight,
@@ -29,9 +29,9 @@ import type { ArtifactKind, TaskArtifact } from "./artifacts";
 
 import { OutputLink } from "../TaskCard";
 import { hasResult } from "../../model/taskResult";
-import { outputsOf } from "../../model/triage";
+import { classifyLink, outputsOf } from "../../model/triage";
 
-const ResultMarkdown = lazy(() => import("../ResultMarkdown"));
+import { MarkdownText } from "./MarkdownText";
 
 export const ARTIFACT_KIND_LABELS: Readonly<Record<ArtifactKind, string>> = {
   markdown: "Markdown",
@@ -207,6 +207,14 @@ export function ResultAndArtifacts({
 }) {
   const { result, summary } = task.deliverable;
   const { imageArtifacts, documentArtifacts, links, totalArtifacts } = outputsOf(task.deliverable);
+  const [resultUrls, setResultUrls] = useState<string[]>([]);
+  const linkKeys = new Set(links.map((link) => link.kind === "external" ? link.url : link.fullLabel));
+  for (const url of result ? resultUrls : []) {
+    const link = classifyLink({ id: url, url, title: null });
+    if (!link || link.kind === "external" || linkKeys.has(link.fullLabel)) continue;
+    linkKeys.add(link.fullLabel);
+    links.push(link);
+  }
   const { download, downloadingId, error, dismissError } = useArtifactDownload(task.id, clientRef);
 
   const markdown = result && hasResult(task) ? result.markdown : null;
@@ -234,6 +242,7 @@ export function ResultAndArtifacts({
     <div className="bench-outputs">
       {(markdown || summary?.trim()) && (
         <DetailSection
+          className="bench-result"
           title={markdown ? "Result" : "Harness summary"}
           actions={
             <>
@@ -252,19 +261,15 @@ export function ResultAndArtifacts({
             </>
           }
         >
-          {markdown && (
-            <Suspense fallback={<p role="status">Loading result…</p>}>
-              <ResultMarkdown markdown={markdown} />
-            </Suspense>
-          )}
+          {markdown && <MarkdownText markdown={markdown} onLinks={setResultUrls} />}
           {summary?.trim() &&
             (markdown ? (
               <details className="bench-summary">
                 <summary>Harness summary</summary>
-                <p>{summary}</p>
+                <MarkdownText markdown={summary} />
               </details>
             ) : (
-              <p className="bench-prompt">{summary}</p>
+              <MarkdownText markdown={summary} />
             ))}
         </DetailSection>
       )}

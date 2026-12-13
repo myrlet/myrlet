@@ -13,7 +13,11 @@ import {
   ratioPercent,
 } from "../../model/workerMetrics";
 import { MetricsSparkline } from "./MetricsSparkline";
-import { METRICS_WINDOWS, useWorkerMetricsHistory, type FetchWorkerMetricsHistory } from "./useWorkerMetricsHistory";
+import {
+  METRICS_WINDOWS,
+  useWorkerMetricsHistory,
+  type FetchWorkerMetricsHistory,
+} from "./useWorkerMetricsHistory";
 
 export interface WorkerMetricsSectionProps {
   readonly worker: WorkerRecord;
@@ -88,15 +92,25 @@ export function WorkerMetricsSection({ worker, online, onFetchMetricsHistory }: 
   );
 
   const cpuPct = activeSample ? ratioPercent(activeSample.cpu.usageCores, activeSample.cpu.capacityCores) : null;
-  const memPct = activeSample ? ratioPercent(activeSample.memory.usedBytes, activeSample.memory.capacityBytes) : null;
+  const memPct = activeSample
+    ? ratioPercent(activeSample.memory.usedBytes, activeSample.memory.capacityBytes)
+    : null;
   const diskUsed = activeSample ? diskUsedBytes(activeSample.disk) : null;
   const diskPct = activeSample ? ratioPercent(diskUsed, activeSample.disk.totalBytes) : null;
 
   const { cpu, memory, disk } = activeSample ?? {};
-  const chart = (label: string, series: typeof cpuSeries, maxBound?: number | null) => {
+  const chart = (
+    label: string,
+    series: typeof cpuSeries,
+    formatScale: (value: number) => string,
+    maxBound?: number | null,
+  ) => {
     if (history.loading)
       return (
-        <div className="trend-skeleton rounded-control bg-well motion-safe:animate-pulse" aria-label="Loading trend" />
+        <div
+          className="trend-skeleton rounded-control bg-well motion-safe:animate-pulse"
+          aria-label="Loading trend"
+        />
       );
     if (!history.samples.length) return null;
     return (
@@ -105,6 +119,7 @@ export function WorkerMetricsSection({ worker, online, onFetchMetricsHistory }: 
         timestamps={timestamps}
         series={series}
         maxBound={maxBound}
+        formatScale={formatScale}
         activeIndex={hoverIndex}
         onHoverIndex={setHoverIndex}
       />
@@ -156,7 +171,7 @@ export function WorkerMetricsSection({ worker, online, onFetchMetricsHistory }: 
             {cpuPct !== null && ` (${cpuPct}%)`}
           </strong>
           <MeterBar percent={cpuPct} stale={isStale} />
-          {chart("CPU usage trend", cpuSeries, latest?.cpu.capacityCores)}
+          {chart("CPU usage trend", cpuSeries, formatCores, latest?.cpu.capacityCores)}
         </section>
         <section className="flex min-w-0 flex-col rounded-card border border-line bg-card p-4">
           <h4>
@@ -169,7 +184,12 @@ export function WorkerMetricsSection({ worker, online, onFetchMetricsHistory }: 
             {memPct !== null && ` (${memPct}%)`}
           </strong>
           <MeterBar percent={memPct} stale={isStale} />
-          {chart("Memory usage trend", memSeries, latest?.memory.capacityBytes)}
+          {memory?.usedBytes != null && memory.capacityBytes == null && (
+            <span className="worker-metric-io">
+              {activeSample?.scope === "container" ? "Container RSS" : "Memory in use"}
+            </span>
+          )}
+          {chart("Memory usage trend", memSeries, formatBytes, latest?.memory.capacityBytes)}
         </section>
         <section className="flex min-w-0 flex-col rounded-card border border-line bg-card p-4">
           <h4>
@@ -185,7 +205,7 @@ export function WorkerMetricsSection({ worker, online, onFetchMetricsHistory }: 
             <span>R {formatBytesPerSecond(disk?.readBytesPerSecond ?? null)}</span> ·{" "}
             <span>W {formatBytesPerSecond(disk?.writeBytesPerSecond ?? null)}</span>
           </div>
-          {chart("Disk read and write throughput trend", ioSeries)}
+          {chart("Disk read and write throughput trend", ioSeries, formatBytesPerSecond)}
         </section>
       </div>
       {history.error ? (

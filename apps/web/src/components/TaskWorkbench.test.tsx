@@ -57,7 +57,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("Fullscreen workbench", () => {
+describe("Floating workbench", () => {
   it("keeps one dialog, switches defaults per task, and restores focus", async () => {
     const dialog = open(makeTaskRecord("one"), makeTaskRecord("two", { status: "finished" }));
     expect(screen.getByRole("tabpanel", { name: "Activity" })).toBeTruthy();
@@ -108,7 +108,7 @@ describe("Fullscreen workbench", () => {
     expect(copy).toHaveBeenCalledWith("Task instructions", "A complete prompt");
     expect(screen.queryByText("Execution plan")).toBeNull();
   });
-  it.each(["finished", "cancelled"] as const)("never animates a historical running step for %s", (status) => {
+  it.each(["finished", "cancelled"] as const)("never animates a historical running step for %s", async (status) => {
     const dialog = open(
       makeTaskRecord("terminal", {
         status,
@@ -119,7 +119,7 @@ describe("Fullscreen workbench", () => {
     );
     expect(screen.getByText("Run checks")).toBeTruthy();
     expect(dialog.querySelector(".overview-plan-running, .bench-pace")).toBeNull();
-    expect(screen.getByText("Final message")).toBeTruthy();
+    expect(await screen.findByText("Final message")).toBeTruthy();
     if (status === "cancelled") expect(screen.getByText("Stopped by owner")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^(retry|dispatch|release|cancel)$/i })).toBeNull();
   });

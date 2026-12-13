@@ -46,7 +46,7 @@ function formatActivityDuration(durationMs: number | null | undefined): string |
 }
 
 /** Whether this kind has anything behind a toggle. */
-function isExpandable(item: ActivityItem): boolean {
+export function isExpandable(item: ActivityItem): boolean {
   switch (item.kind) {
     case "lifecycle":
       return false;
@@ -162,6 +162,7 @@ export function ActivityRow({
     >
       <RowHeader
         seq={item.seq}
+        timestampMs={item.timestampMs}
         label={activityLabel(item)}
         preview={activityPreview(item)}
         statusLabel={statusLabel}

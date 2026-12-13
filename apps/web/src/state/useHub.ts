@@ -50,6 +50,24 @@ export interface HubSession {
 
 const REFRESH_DEBOUNCE_MS = 150;
 
+// Bound each restore read, even if the transport stalls while reading the response body.
+async function restoreRead<T>(request: (signal: AbortSignal) => Promise<T>, controller: AbortController) {
+  const { signal } = controller;
+  let timer: number | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(() => {
+      const error = new Error("Hub request timed out.");
+      controller.abort(error);
+      reject(error);
+    }, 10_000);
+  });
+  try {
+    return await Promise.race([request(signal), timeout]);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 const EMPTY_TASKS: readonly SnapshotTaskSummary[] = [];
 const EMPTY_WORKERS: readonly WorkerRecord[] = [];
 
@@ -81,6 +99,7 @@ export function useHub() {
   const [spaceRevision, setSpaceRevision] = useState(0);
 
   const clientRef = useRef<HubClient | null>(null);
+  const restoreRef = useRef<AbortController | null>(null);
   const streamRef = useRef<AbortController | null>(null);
   const refreshTimerRef = useRef<number | null>(null);
   /** Set by `useSnapshotRefresh`; session cleanup cancels its retry timer. */
@@ -338,6 +357,7 @@ export function useHub() {
 
   const disconnect = useCallback(() => {
     clientRef.current = null;
+    restoreRef.current?.abort();
     streamRef.current?.abort();
     streamRef.current = null;
     if (refreshTimerRef.current !== null) {
@@ -359,6 +379,9 @@ export function useHub() {
    * origin picker because the cookie is same-origin only.
    */
   const restore = useCallback(async (): Promise<boolean> => {
+    restoreRef.current?.abort();
+    const controller = new AbortController();
+    restoreRef.current = controller;
     const client = new HubClient({ baseUrl: defaultBaseUrl() });
     clientRef.current = client;
     setRestoring(true);
@@ -366,12 +389,12 @@ export function useHub() {
     setConnection("connecting");
     setError(null);
     try {
-      const initial = await client.getSnapshot();
+      const initial = await restoreRead((signal) => client.getSnapshot(signal), controller);
       if (clientRef.current !== client) {
         return false;
       }
       applySnapshot(initial);
-      await loadSettings(client);
+      await restoreRead((signal) => loadSettings(client, signal), controller);
       if (clientRef.current !== client) {
         return false;
       }
@@ -394,6 +417,8 @@ export function useHub() {
         setError(describeConnectionError(connectError));
       }
       return false;
+    } finally {
+      if (restoreRef.current === controller) restoreRef.current = null;
     }
   }, [applySnapshot, loadSettings, resetViewState, startEventStream]);
 
@@ -559,6 +584,7 @@ export function useHub() {
   useEffect(
     () => () => {
       unmountedRef.current = true;
+      restoreRef.current?.abort();
       clientRef.current = null;
       streamRef.current?.abort();
       streamRef.current = null;

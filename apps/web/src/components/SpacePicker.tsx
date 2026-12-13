@@ -78,6 +78,7 @@ export function SpacePicker({
           {options.map((option) => (
             <MenuRadio
               key={option.value}
+              closeOnClick
               className="space-picker-option w-full"
               value={option.value}
               aria-label={optionLabel(option)}

@@ -341,7 +341,7 @@ describe("Workers fleet capacity and ordering", () => {
     expect(within(filters).getByRole("button", { name: /^Online 1$/ })).toBeInTheDocument();
     expect(within(filters).getByRole("button", { name: /^Offline 1$/ })).toBeInTheDocument();
     expect(within(filters).getByRole("button", { name: /^Pending 1$/ })).toBeInTheDocument();
-    expect(within(filters).getByRole("button", { name: /^Revoked 0$/ })).toBeInTheDocument();
+    expect(within(filters).queryByRole("button", { name: /^Revoked 0$/ })).toBeNull();
     expect(within(filters).getByRole("button", { name: /^All 3$/ })).toBeInTheDocument();
 
     const order = Array.from(panel.querySelectorAll<HTMLElement>(".fleet-row")).map((row) => row.dataset.workerId);

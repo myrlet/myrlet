@@ -1,7 +1,8 @@
 /** The task finder preserves the filtered display order for workbench stepping. */
 
 import { Fragment, useId, useMemo, useRef, useState } from "react";
-import type { RefObject } from "react";
+import { ArchiveToggle } from "./ArchiveToggle";
+import type { ComponentProps, RefObject } from "react";
 import { ArrowUpRight, ChevronRight, ChevronsUpDown, Search, X } from "lucide-react";
 
 import type { WorkerRecord } from "../../api/types";
@@ -18,6 +19,8 @@ import { HarnessGlyph } from "../workers/WorkerInventory";
 
 export interface TaskListPanelProps {
   readonly rows: readonly TreeRow[];
+  readonly canvasTaskIds?: ReadonlySet<string>;
+  readonly archiveToggle?: ComponentProps<typeof ArchiveToggle>;
   readonly workers: readonly WorkerRecord[];
   readonly selectedTaskId: string | null;
   readonly allExpanded: boolean;
@@ -36,6 +39,8 @@ export interface TaskListPanelProps {
 
 export function TaskListPanel({
   rows,
+  canvasTaskIds,
+  archiveToggle,
   workers,
   selectedTaskId,
   allExpanded,
@@ -76,6 +81,7 @@ export function TaskListPanel({
 
   const activeTaskId =
     visibleRows.find((row) => row.id === (focusedTaskId ?? selectedTaskId))?.id ?? visibleRows[0]?.id ?? null;
+  const canLocate = !!activeTaskId && (!canvasTaskIds || canvasTaskIds.has(activeTaskId));
   const activeDescendantId = activeTaskId ? `${treeId}-row-${activeTaskId}` : undefined;
 
   function highlight(index: number, moveFocus: boolean): void {
@@ -115,7 +121,7 @@ export function TaskListPanel({
       highlight(event.key === "Home" ? 0 : visibleRows.length - 1, true);
     } else if ((inSearch || row === target) && (event.key === "Enter" || (!inSearch && event.key === " "))) {
       event.preventDefault();
-      activateTask(activeTaskId, !event.shiftKey);
+      if (!event.shiftKey || canLocate) activateTask(activeTaskId, !event.shiftKey);
     }
   };
 
@@ -134,6 +140,7 @@ export function TaskListPanel({
           <span className="list-panel-count tabular">{visibleRows.length}</span>
         </div>
         <div className="list-panel-actions">
+          {archiveToggle && <ArchiveToggle {...archiveToggle} />}
           {hasTreeRows ? (
             <button
               type="button"
@@ -335,10 +342,12 @@ export function TaskListPanel({
           <Kbd>↓</Kbd>
           <span>Navigate</span>
         </span>
-        <span className="list-panel-key">
-          <Kbd>Shift+Enter</Kbd>
-          <span>Locate on canvas</span>
-        </span>
+        {canLocate && (
+          <span className="list-panel-key">
+            <Kbd>Shift+Enter</Kbd>
+            <span>Locate on canvas</span>
+          </span>
+        )}
         <span className="list-panel-key">
           <Kbd>Enter</Kbd>
           <span>Open details</span>

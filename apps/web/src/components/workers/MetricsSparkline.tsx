@@ -21,6 +21,7 @@ export interface MetricsSparklineProps {
   readonly series: readonly SparklineSeries[];
   /** Optional explicit upper bound (e.g., capacityCores or capacityBytes). */
   readonly maxBound?: number | null;
+  readonly formatScale?: (value: number) => string;
   readonly activeIndex: number | null;
   readonly onHoverIndex: (index: number | null) => void;
 }
@@ -35,11 +36,7 @@ interface Point {
   readonly y: number;
 }
 
-function buildSegments(
-  values: readonly (number | null)[],
-  xs: readonly number[],
-  maxVal: number,
-): Point[][] {
+function buildSegments(values: readonly (number | null)[], xs: readonly number[], maxVal: number): Point[][] {
   const segments: Point[][] = [];
   let current: Point[] = [];
   const plotHeight = HEIGHT - PAD_Y * 2;
@@ -65,9 +62,7 @@ function buildSegments(
 
 function pointsToPath(points: readonly Point[]): string {
   if (points.length === 0) return "";
-  return points
-    .map((pt, idx) => `${idx === 0 ? "M" : "L"}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`)
-    .join(" ");
+  return points.map((pt, idx) => `${idx === 0 ? "M" : "L"}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(" ");
 }
 
 export function MetricsSparkline({
@@ -75,14 +70,20 @@ export function MetricsSparkline({
   timestamps,
   series,
   maxBound = null,
+  formatScale,
   activeIndex,
   onHoverIndex,
 }: MetricsSparklineProps) {
   const count = timestamps.length;
 
-  const { xs, paths, hasData } = useMemo(() => {
+  const { xs, paths, hasData, scale } = useMemo(() => {
     if (count === 0) {
-      return { xs: [] as number[], paths: [] as { id: string; stroke: string; segments: Point[][] }[], hasData: false };
+      return {
+        xs: [] as number[],
+        paths: [] as { id: string; stroke: string; segments: Point[][] }[],
+        hasData: false,
+        scale: 0,
+      };
     }
     const minT = timestamps[0]!;
     const maxT = timestamps[count - 1]!;
@@ -115,7 +116,7 @@ export function MetricsSparkline({
       segments: buildSegments(s.values, computedXs, effectiveMax),
     }));
 
-    return { xs: computedXs, paths: computedPaths, hasData: foundAny };
+    return { xs: computedXs, paths: computedPaths, hasData: foundAny, scale: effectiveMax };
   }, [count, maxBound, series, timestamps]);
 
   const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>): void => {
@@ -146,55 +147,52 @@ export function MetricsSparkline({
   const activeX = activeIndex !== null && activeIndex >= 0 && activeIndex < xs.length ? xs[activeIndex]! : null;
 
   return (
-    <svg
-      className="worker-sparkline"
-      viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-      preserveAspectRatio="none"
-      role="img"
-      aria-label={label}
-      onPointerMove={handlePointerMove}
-      onPointerLeave={() => onHoverIndex(null)}
-    >
-      <line
-        x1={PAD_X}
-        y1={HEIGHT - PAD_Y}
-        x2={WIDTH - PAD_X}
-        y2={HEIGHT - PAD_Y}
-        className="worker-sparkline-baseline"
-      />
-      {paths.map((item) =>
-        item.segments.map((segment, segIdx) =>
-          segment.length === 1 ? (
-            <circle
-              key={`${item.id}-${segIdx}`}
-              cx={segment[0]!.x}
-              cy={segment[0]!.y}
-              r={1.75}
-              fill={item.stroke}
-            />
-          ) : (
-            <path
-              key={`${item.id}-${segIdx}`}
-              d={pointsToPath(segment)}
-              fill="none"
-              stroke={item.stroke}
-              strokeWidth={1.5}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              vectorEffect="non-scaling-stroke"
-            />
-          ),
-        ),
-      )}
-      {activeX !== null ? (
+    <div className="spark-scale">
+      {formatScale && <span title="Chart upper bound">max {formatScale(scale)}</span>}
+      <svg
+        className="worker-sparkline"
+        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+        preserveAspectRatio="none"
+        role="img"
+        aria-label={label}
+        onPointerMove={handlePointerMove}
+        onPointerLeave={() => onHoverIndex(null)}
+      >
         <line
-          x1={activeX}
-          y1={PAD_Y}
-          x2={activeX}
+          x1={PAD_X}
+          y1={HEIGHT - PAD_Y}
+          x2={WIDTH - PAD_X}
           y2={HEIGHT - PAD_Y}
-          className="worker-sparkline-cursor"
+          className="worker-sparkline-baseline"
         />
-      ) : null}
-    </svg>
+        {paths.map((item) =>
+          item.segments.map((segment, segIdx) =>
+            segment.length === 1 ? (
+              <circle
+                key={`${item.id}-${segIdx}`}
+                cx={segment[0]!.x}
+                cy={segment[0]!.y}
+                r={1.75}
+                fill={item.stroke}
+              />
+            ) : (
+              <path
+                key={`${item.id}-${segIdx}`}
+                d={pointsToPath(segment)}
+                fill="none"
+                stroke={item.stroke}
+                strokeWidth={1.5}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            ),
+          ),
+        )}
+        {activeX !== null ? (
+          <line x1={activeX} y1={PAD_Y} x2={activeX} y2={HEIGHT - PAD_Y} className="worker-sparkline-cursor" />
+        ) : null}
+      </svg>
+    </div>
   );
 }

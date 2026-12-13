@@ -21,9 +21,7 @@
 .result-markdown ul,
 .result-markdown ol { padding-left: var(--space-5); }
 .result-markdown a {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
+  overflow-wrap: anywhere;
   color: var(--accent);
   text-decoration: none;
 }
@@ -75,7 +73,8 @@
   overflow-wrap: break-word;
   vertical-align: top;
 }
-.result-markdown td code {
+.result-markdown a svg { display: inline-block; margin-inline-start: 3px; }
+.result-markdown :not(pre) > code[data-short] {
   white-space: nowrap;
 }
 .result-markdown th { background: var(--bg-well); font-weight: 600; }

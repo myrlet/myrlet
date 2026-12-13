@@ -73,8 +73,8 @@ export class HubClient {
   /* -------------------------------- Reads ------------------------------ */
 
   /** Primary read view: workers, bounded Task summaries, and `eventCursor`. */
-  async getSnapshot(): Promise<GlobalSnapshot> {
-    return this.request<GlobalSnapshot>("GET", "/v1/snapshot");
+  async getSnapshot(signal?: AbortSignal): Promise<GlobalSnapshot> {
+    return this.request<GlobalSnapshot>("GET", "/v1/snapshot", { signal });
   }
 
   /** Authoritative Task record, its claim, latest Progress, and run record. */
@@ -296,8 +296,8 @@ export class HubClient {
   }
 
   /** Read the single Hub-wide Security & Trust policy. */
-  async getSecurityTrust(): Promise<SecurityTrustSettings> {
-    return this.request<SecurityTrustSettings>("GET", "/v1/settings/security-trust");
+  async getSecurityTrust(signal?: AbortSignal): Promise<SecurityTrustSettings> {
+    return this.request<SecurityTrustSettings>("GET", "/v1/settings/security-trust", { signal });
   }
 
   /** Update the policy; an omitted field keeps its stored value. */
