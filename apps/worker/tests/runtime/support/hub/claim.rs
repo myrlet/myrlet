@@ -78,6 +78,16 @@ impl ClaimFixture {
     }
 }
 
+fn reply(task: TaskRecord, context: ClaimContextSnapshot) -> ClaimTaskResponse {
+    ClaimTaskResponse {
+        task_id: task.id,
+        slot_id: task.slot_id.unwrap(),
+        executor_kind: task.executor_kind.unwrap(),
+        task: task.task,
+        context,
+    }
+}
+
 fn empty_context() -> ClaimContextSnapshot {
     ClaimContextSnapshot {
         space_id: protocol::SpaceId::new("general"),
@@ -146,21 +156,15 @@ pub(super) async fn claim(
         return (
             StatusCode::OK,
             Json(
-                serde_json::to_value(ClaimTaskResponse {
-                    task: mismatched,
-                    context: claim_snapshot(&state).await,
-                })
-                .expect("claim response json"),
+                serde_json::to_value(reply(mismatched, claim_snapshot(&state).await))
+                    .expect("claim response json"),
             ),
         );
     }
     // Replaying the same claim after a lost reply returns the committed Task.
     if let Some(committed) = state.committed.lock().await.clone() {
         if committed.id == body.task_id && committed.slot_id.as_ref() == Some(&body.slot_id) {
-            let response = ClaimTaskResponse {
-                task: committed,
-                context: claim_snapshot(&state).await,
-            };
+            let response = reply(committed, claim_snapshot(&state).await);
             return (
                 StatusCode::OK,
                 Json(serde_json::to_value(response).expect("claim response json")),
@@ -192,11 +196,8 @@ pub(super) async fn claim(
     (
         StatusCode::OK,
         Json(
-            serde_json::to_value(ClaimTaskResponse {
-                task,
-                context: claim_snapshot(&state).await,
-            })
-            .expect("claim response json"),
+            serde_json::to_value(reply(task, claim_snapshot(&state).await))
+                .expect("claim response json"),
         ),
     )
 }

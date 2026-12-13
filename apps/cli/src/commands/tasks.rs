@@ -232,6 +232,9 @@ pub(super) async fn coordinate<W: Write>(
             };
             // A retry repeats the source definition as a brand-new Task; it never touches
             // the source itself and always links back to it.
+            if source.task.kind == protocol::TaskKind::Coordination {
+                return Err(CliError::Usage("retry requires an execution task".into()));
+            }
             let mut definition = source.task;
             definition.client_ref = None;
             definition.source_task_id = Some(source_id);

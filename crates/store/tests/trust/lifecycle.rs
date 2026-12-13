@@ -39,7 +39,7 @@ async fn an_in_flight_claim_survives_a_later_inventory_change() {
         .claim_task(worker(), claim(&first.id), T0)
         .await
         .unwrap();
-    assert_eq!(committed.task.slot_id.as_ref().unwrap().as_str(), "slot-1");
+    assert_eq!(committed.slot_id.as_str(), "slot-1");
 
     // The Worker reconnects with a new inventory; the committed claim is untouched.
     connect(&store, inventory(&["shell"])).await;

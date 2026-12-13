@@ -5,7 +5,7 @@
 
 use rusqlite::Connection;
 
-const FORMAT: i64 = 1;
+const FORMAT: i64 = 0x4D59_5201; // MYR, format 1
 
 use protocol::DEFAULT_HUB_PROMPT;
 
@@ -341,7 +341,7 @@ mod tests {
 
     #[test]
     fn unknown_formats_do_not_touch_operator_data() {
-        for version in [0, FORMAT + 1] {
+        for version in [0, 1, FORMAT + 1] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("hub.sqlite");
             let conn = Connection::open(&path).unwrap();

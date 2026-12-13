@@ -1,7 +1,7 @@
 //! Async `HubStore` facade for the scoped Prompts.
 
 use protocol::{
-    DeletePromptResponse, Prompt, PromptListResponse, PutPromptRequest, TaskDefinition, WorkerId,
+    DeletePromptResponse, Prompt, PromptListResponse, PutPromptRequest, TaskId, WorkerId,
 };
 
 use crate::context;
@@ -16,8 +16,9 @@ store_facade! {
     delete_prompt(id: String) -> DeletePromptResponse { context::delete_prompt(conn, &id) }
     /// Measure the Context a first claim by `worker_id` would capture now, without claiming:
     /// `ContextSnapshotTooLarge` while it still exceeds the budget.
-    check_claim_context(worker_id: WorkerId, definition: TaskDefinition) -> () {
+    check_claim_context(worker_id: WorkerId, task_id: TaskId) -> () {{
+        let definition = crate::task_row::load_task(conn,&task_id)?.claim_definition(conn)?;
         context::resolve_context_snapshot(conn, &definition.space_id, &worker_id, &definition)
             .map(|_| ())
-    }
+    }}
 }

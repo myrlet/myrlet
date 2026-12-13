@@ -57,6 +57,7 @@ async fn coordination_groups_follow_only_their_immediate_children() {
     let done = store.get_task(root.id.clone()).await.unwrap();
     assert_eq!(done.state, TaskState::Coordination(Finished));
     assert_eq!(done.subtree.cancelled, 1);
+    assert_eq!(done.subtree.total, 2);
     assert_eq!(done.terminal_at_ms, None);
     let mut invalid = child("invalid", &root.id);
     invalid.dependencies = vec![nested.id];

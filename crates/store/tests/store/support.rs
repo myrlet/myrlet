@@ -183,9 +183,8 @@ pub(crate) async fn claimed(store: &HubStore, definition: TaskDefinition, key: &
     store
         .claim_task(worker(), claim(&record.id), T0)
         .await
-        .unwrap()
-        .0
-        .task
+        .unwrap();
+    store.get_task(record.id).await.unwrap()
 }
 
 pub(crate) fn bundle_request() -> TaskBundleImportRequest {

@@ -53,8 +53,6 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 - Hub uses **one local SQLite database** in WAL mode (`PRAGMA foreign_keys = ON`, bounded `busy_timeout`).
 - Synchronous `rusqlite` work MUST NOT block Tokio async scheduler threads: wrap the single writer connection behind a one-permit semaphore + `tokio::task::block_in_place` on the multi-thread Tokio runtime (running inline only on current-thread test runtimes). Do not introduce separate actor threads, connection pools, or external message brokers.
 
-SQLite `user_version` identifies format 1. Initialize only an empty, unversioned database. Reject unsupported formats before setting WAL or writing schema or seeds. Operators must export data with its original tools and provision a fresh database.
-
 ### Tables
 
 | Table | Holds |
@@ -83,13 +81,7 @@ The `workers` table's tier, `name`, `roles`, approval, and inventory fields are 
 
 ### Schema cutover
 
-Myrlet `0.1.0` is pre-release: a schema change is applied in place and there is no migration, compatibility column, dual-read path, or data rewrite. A Hub database created before the Space and scoped-Prompt cutover is neither rewritten nor deleted; the Hub fails closed when it finds one and the operator must start from a fresh `hub.sqlite`. Initialization applies the complete DDL and seed rows in one SQLite transaction, so an incompatible existing schema fails without leaving any partially created table, index, or seed row behind. That includes the immediately previous `tasks` schema, which lacks `terminal_at_ms` / `archived_at_ms`, and a `task_archives` table whose received prefix is implicit in the BLOB length rather than the `received_bytes` column; both are rejected during initialization instead of opening and failing on the first Task read.
-
-The cutover removed the named Prompt catalog, the Skill catalog, the ordered bindings, and the paged Context reads. A fresh database also requires re-enrolling Workers and re-creating Admin credentials; install any Skill natively in each Harness. See [Scoped Prompts and Context — Removed Catalog and Skills](context.md#removed-catalog-and-skills).
-
-A restored or hand-inserted terminal Task row that lacks `terminal_at_ms` is never archived and never authorizes local cleanup: the Hub never infers a terminal time from `updated_at_ms`.
-
-The shared Web login credential predates this cutover in the `web_admin_token_hash` column, so an existing random-token installation keeps working: initialization adds the empty `web_admin_sessions` table if absent and does not rewrite the stored verifier. Cookies issued before the upgrade carried the token itself and are rejected because they are not sessions; those browsers sign in again. `myrlet rotate password --local` may then replace the token with a passphrase in place.
+SQLite `user_version` is `0x4D595201` (MYR, format 1). Initialize only an empty, unversioned database. Set the marker, catalog and seeds in one transaction. Reject other formats before setting WAL or writing any data. There are no migrations. Export with the original tools and provision a fresh database, then re-enroll Workers and recreate Admin credentials.
 
 ### Retention
 

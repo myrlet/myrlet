@@ -73,9 +73,21 @@ pub fn claim_task(
             && claimed_worker_id == worker_id
             && row.slot_id.as_ref() == Some(&request.slot_id);
         if replay {
-            let task = crate::tasks::build_record(&tx, &row)?;
+            let task = row.claim_definition(&tx)?;
+            let executor_kind = row
+                .executor_kind
+                .ok_or_else(|| StoreError::corrupt("claim without executor"))?;
             let context = load_claimed_context(&tx, &request.task_id)?;
-            return Ok((ClaimTaskResponse { task, context }, None));
+            return Ok((
+                ClaimTaskResponse {
+                    task_id: row.id,
+                    slot_id: request.slot_id.clone(),
+                    executor_kind,
+                    task,
+                    context,
+                },
+                None,
+            ));
         }
         return Err(StoreError::AlreadyClaimed);
     }
@@ -87,7 +99,7 @@ pub fn claim_task(
         return Err(StoreError::InvalidTransition);
     }
     let inventory = worker.inventory()?.ok_or(StoreError::InvalidTransition)?;
-    let definition = row.definition()?;
+    let definition = row.claim_definition(&tx)?;
     let executor_kind = resolve_executor_kind(request, &definition, &inventory)
         .ok_or(StoreError::InvalidTransition)?;
     // Slot range, capability fit, and Executor kind are conflicts with the Task's current
@@ -130,7 +142,16 @@ pub fn claim_task(
         }),
         now_ms,
     )?;
-    let task = crate::tasks::build_record(&tx, &load_task(&tx, &request.task_id)?)?;
+    let task = definition;
     tx.commit()?;
-    Ok((ClaimTaskResponse { task, context }, Some(event)))
+    Ok((
+        ClaimTaskResponse {
+            task_id: row.id,
+            slot_id: request.slot_id.clone(),
+            executor_kind,
+            task,
+            context,
+        },
+        Some(event),
+    ))
 }

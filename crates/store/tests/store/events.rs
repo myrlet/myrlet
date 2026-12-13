@@ -31,10 +31,13 @@ async fn a_mutation_returns_every_event_its_transaction_committed_in_sequence_or
         .claim_task(worker(), claim(&prerequisite.id), T0)
         .await
         .unwrap()
-        .0
-        .task;
+        .0;
     assert_eq!(
-        dispatched.state,
+        store
+            .get_task(dispatched.task_id.clone())
+            .await
+            .unwrap()
+            .state,
         protocol::TaskState::Execution(TaskStatus::Dispatched)
     );
     let mut dependent_definition = child("dependent", &root.id);
@@ -46,7 +49,7 @@ async fn a_mutation_returns_every_event_its_transaction_committed_in_sequence_or
     );
 
     let (_, finish_events) = store
-        .record_finish(worker(), dispatched.id.clone(), finish(), T0)
+        .record_finish(worker(), dispatched.task_id.clone(), finish(), T0)
         .await
         .unwrap();
     let finish_kinds: Vec<&str> = finish_events

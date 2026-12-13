@@ -539,7 +539,7 @@ fn load_subtree_counts(
                  UNION \
                  SELECT s.root_id, t.id FROM tasks t JOIN subtree s ON t.parent_task_id = s.id \
              ) \
-             SELECT s.root_id, COUNT(t.id), \
+             SELECT s.root_id, COUNT(t.status), \
                     COALESCE(SUM(t.status = 'draft'), 0), \
                     COALESCE(SUM(t.status = 'held'), 0), \
                     COALESCE(SUM(t.status = 'queued'), 0), \

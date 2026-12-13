@@ -104,7 +104,7 @@ async fn same_worker_recovers_claim_after_reconnect() {
         .post_worker("/v1/workers/claim", &cred, &newer, &claim)
         .await;
     assert_eq!(code, 200, "replay returned {replay}");
-    assert_eq!(replay["task"]["id"], committed["id"]);
+    assert_eq!(replay["taskId"], committed["id"]);
     // A replay is matched on Task and Slot only, so it still returns the committed claim
     // rather than committing a second one with another Executor kind.
     let other_kind =
@@ -113,7 +113,7 @@ async fn same_worker_recovers_claim_after_reconnect() {
         .post_worker("/v1/workers/claim", &cred, &newer, &other_kind)
         .await;
     assert_eq!(replayed.0, 200, "{}", replayed.1);
-    assert_eq!(replayed.1["task"]["executorKind"], "claude");
+    assert_eq!(replayed.1["executorKind"], "claude");
 }
 
 /// A pending-cancel Store read that fails must close the session instead of admitting it

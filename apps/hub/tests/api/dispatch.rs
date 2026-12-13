@@ -65,10 +65,11 @@ async fn waking_a_worker_creates_no_claim_and_a_claim_commits_one() {
         .post_worker("/v1/workers/claim", &credential, &connection, &claim)
         .await;
     assert_eq!(claimed.0, 200, "{}", claimed.1);
-    assert_eq!(claimed.1["task"]["status"], "dispatched");
-    assert_eq!(claimed.1["task"]["slotId"], "slot-1");
-    assert_eq!(claimed.1["task"]["claimedWorkerId"], _worker_id);
-    assert_eq!(claimed.1["task"]["executorKind"], "claude");
+    assert_eq!(claimed.1["taskId"], task_id);
+    assert!(claimed.1["task"].get("deliverable").is_none());
+    assert_eq!(claimed.1["slotId"], "slot-1");
+    assert_eq!(claimed.1["context"]["workerId"], _worker_id);
+    assert_eq!(claimed.1["executorKind"], "claude");
     assert!(claimed.1.get("delivery").is_none());
 
     // The winning Worker can replay its claim without committing another one.
@@ -76,7 +77,7 @@ async fn waking_a_worker_creates_no_claim_and_a_claim_commits_one() {
         .post_worker("/v1/workers/claim", &credential, &connection, &claim)
         .await;
     assert_eq!(repeated.0, 200, "{}", repeated.1);
-    assert_eq!(repeated.1["task"]["id"], claimed.1["task"]["id"]);
+    assert_eq!(repeated.1, claimed.1);
     let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
     assert_eq!(shown.1["task"]["claimedWorkerId"], _worker_id);
 }
@@ -286,5 +287,5 @@ async fn wakeup_rotates_past_two_silent_workers() {
         )
         .await;
     assert_eq!(claimed.0, 200, "{}", claimed.1);
-    assert_eq!(claimed.1["task"]["claimedWorkerId"], workers[2].0);
+    assert_eq!(claimed.1["context"]["workerId"], workers[2].0);
 }

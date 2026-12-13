@@ -741,7 +741,7 @@ async fn the_completion_policy_survives_repeat_and_pending_edits() {
         .await
         .unwrap();
     assert_eq!(
-        dispatched.task.task.execution.completion_policy,
+        dispatched.task.execution.completion_policy,
         protocol::CompletionPolicy::Manual
     );
     let request: PendingTaskUpdate = serde_json::from_value(serde_json::json!({

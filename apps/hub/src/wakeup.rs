@@ -134,7 +134,7 @@ async fn wake_eligible(state: &HubState) {
             .filter(|worker| worker.supports(&definition))
             .collect();
         for worker_id in marked_oversized(state, &task_id, &eligible) {
-            if !context_now_fits(state, &task_id, &worker_id, &definition).await {
+            if !context_now_fits(state, &task_id, &worker_id).await {
                 eligible.retain(|worker| worker.worker_id != worker_id);
             }
         }
@@ -179,15 +179,10 @@ fn marked_oversized(
 
 /// Re-measure one marked pair. A Context that now fits clears the mark so the pair is
 /// hinted again; one that still exceeds the budget, or cannot be measured, stays skipped.
-async fn context_now_fits(
-    state: &HubState,
-    task_id: &TaskId,
-    worker_id: &WorkerId,
-    definition: &TaskDefinition,
-) -> bool {
+async fn context_now_fits(state: &HubState, task_id: &TaskId, worker_id: &WorkerId) -> bool {
     match state
         .store
-        .check_claim_context(worker_id.clone(), definition.clone())
+        .check_claim_context(worker_id.clone(), task_id.clone())
         .await
     {
         Ok(()) => {

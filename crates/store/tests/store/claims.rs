@@ -12,16 +12,27 @@ async fn a_claim_commits_once_and_racing_claims_yield_one_winner() {
         .await
         .unwrap();
     assert_eq!(
-        first.task.state,
+        store.get_task(first.task_id.clone()).await.unwrap().state,
         protocol::TaskState::Execution(TaskStatus::Dispatched)
     );
-    assert_eq!(first.task.claimed_worker_id, Some(worker()));
-    assert_eq!(first.task.slot_id.as_ref().unwrap().as_str(), SLOT);
     assert_eq!(
-        first.task.executor_kind,
-        Some(protocol::ExecutorKind::Claude)
+        store
+            .get_task(first.task_id.clone())
+            .await
+            .unwrap()
+            .claimed_worker_id,
+        Some(worker())
     );
-    assert_eq!(first.task.claimed_at_ms, Some(T0));
+    assert_eq!(first.slot_id.as_str(), SLOT);
+    assert_eq!(first.executor_kind, protocol::ExecutorKind::Claude);
+    assert_eq!(
+        store
+            .get_task(first.task_id.clone())
+            .await
+            .unwrap()
+            .claimed_at_ms,
+        Some(T0)
+    );
     assert_eq!(event.unwrap().kind, "task.dispatched");
 
     // The winning Worker replaying its own claim recovers the same Task: a lost
@@ -31,7 +42,7 @@ async fn a_claim_commits_once_and_racing_claims_yield_one_winner() {
         .await
         .unwrap();
     assert!(replayed_event.is_none(), "a replay commits nothing new");
-    assert_eq!(recovered.task.id, first.task.id);
+    assert_eq!(recovered.task_id, first.task_id);
 
     // A different Worker still loses the race.
     let issued = store
@@ -83,13 +94,14 @@ async fn independent_tasks_may_share_a_slot_without_weakening_the_single_claim()
         .await
         .unwrap();
     assert_eq!(
-        dispatched_first.task.state,
+        store
+            .get_task(dispatched_first.task_id.clone())
+            .await
+            .unwrap()
+            .state,
         protocol::TaskState::Execution(TaskStatus::Dispatched)
     );
-    assert_eq!(
-        dispatched_first.task.slot_id.as_ref().unwrap().as_str(),
-        SLOT
-    );
+    assert_eq!(dispatched_first.slot_id.as_str(), SLOT);
     assert!(first_event.is_some());
 
     // The first Task is still `dispatched` on `slot-1`; the Hub must not treat the Slot as
@@ -99,15 +111,16 @@ async fn independent_tasks_may_share_a_slot_without_weakening_the_single_claim()
         .await
         .expect("Slot occupancy is not a Hub precondition");
     assert_eq!(
-        dispatched_second.task.state,
+        store
+            .get_task(dispatched_second.task_id.clone())
+            .await
+            .unwrap()
+            .state,
         protocol::TaskState::Execution(TaskStatus::Dispatched)
     );
-    assert_eq!(
-        dispatched_second.task.slot_id.as_ref().unwrap().as_str(),
-        SLOT
-    );
+    assert_eq!(dispatched_second.slot_id.as_str(), SLOT);
     assert!(second_event.is_some());
-    assert_ne!(dispatched_first.task.id, dispatched_second.task.id);
+    assert_ne!(dispatched_first.task_id, dispatched_second.task_id);
 
     // Each Task still has exactly one committed claim: a replay on the same Slot returns the
     // committed Task without a new claim, and the same Task cannot be recovered through a
@@ -116,7 +129,7 @@ async fn independent_tasks_may_share_a_slot_without_weakening_the_single_claim()
         .claim_task(worker(), claim(&first.id), T0)
         .await
         .unwrap();
-    assert_eq!(replayed.task.id, first.id);
+    assert_eq!(replayed.task_id, first.id);
     assert!(replayed_event.is_none(), "a replay commits nothing new");
     let other_slot = store
         .claim_task(worker(), claim_slot(&first.id, "slot-2"), T0)
@@ -467,8 +480,8 @@ async fn manual_completion_requires_a_compatible_executor_kind() {
         .await
         .unwrap();
     assert_eq!(
-        committed.task.executor_kind,
-        Some(protocol::ExecutorKind::Pi),
+        committed.executor_kind,
+        protocol::ExecutorKind::Pi,
         "the incompatible process kind is never resolved"
     );
 
@@ -541,8 +554,5 @@ async fn auto_completion_keeps_process_eligibility_and_diagnostics_agree() {
 
     // The auto Task still claims onto the process Executor.
     let (committed, _) = store.claim_task(worker_id, claim(&auto), T0).await.unwrap();
-    assert_eq!(
-        committed.task.executor_kind,
-        Some(protocol::ExecutorKind::Process)
-    );
+    assert_eq!(committed.executor_kind, protocol::ExecutorKind::Process);
 }

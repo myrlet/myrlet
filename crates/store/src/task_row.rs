@@ -72,6 +72,13 @@ pub struct TaskRow {
 }
 
 impl TaskRow {
+    pub(crate) fn claim_definition(&self, conn: &Connection) -> Result<TaskDefinition, StoreError> {
+        Ok(TaskDefinition {
+            dependencies: crate::reads::dependencies(conn, &self.id)?,
+            ..self.definition()?
+        })
+    }
+
     pub fn definition(&self) -> Result<TaskDefinition, StoreError> {
         Ok(serde_json::from_str(
             self.definition_json

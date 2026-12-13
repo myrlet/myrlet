@@ -325,7 +325,22 @@ async fn space_delete_removes_its_prompt_in_the_same_transaction() {
 async fn the_exact_budget_commits_and_one_byte_more_does_not() {
     let store = HubStore::open_in_memory().unwrap();
     let (worker, _credential) = enrolled(&store).await;
-    let task = definition("budget");
+    let dep = submit(&store, "dependency", definition("dep")).await;
+    store
+        .claim_task(worker.clone(), claim(&dep), T0)
+        .await
+        .unwrap();
+    store
+        .record_finish(
+            worker.clone(),
+            dep.clone(),
+            protocol::FinishReportRequest {},
+            T0,
+        )
+        .await
+        .unwrap();
+    let mut task = definition("budget");
+    task.dependencies.push(dep.clone());
     let fixed = serde_json::to_vec(&task).unwrap().len()
         + serde_json::to_vec(&ClaimContextSnapshot {
             space_id: SpaceId::new("general"),
@@ -356,7 +371,7 @@ async fn the_exact_budget_commits_and_one_byte_more_does_not() {
     )
     .await;
 
-    let ok_task = submit(&store, "exact", definition("budget")).await;
+    let ok_task = submit(&store, "exact", task.clone()).await;
     let (claimed, _) = store
         .claim_task(worker.clone(), claim(&ok_task), T0 + 1)
         .await
@@ -372,7 +387,20 @@ async fn the_exact_budget_commits_and_one_byte_more_does_not() {
         &"a".repeat(worker_len + 1),
     )
     .await;
-    let over_task = submit(&store, "over", definition("budget")).await;
+    let replay = store
+        .claim_task(worker.clone(), claim(&ok_task), T0 + 2)
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(claimed.task, task);
+    assert_eq!(replay.task, task);
+    let over_task = submit(&store, "over", task).await;
+    assert!(matches!(
+        store
+            .check_claim_context(worker.clone(), over_task.clone())
+            .await,
+        Err(StoreError::ContextSnapshotTooLarge { .. })
+    ));
     let error = store
         .claim_task(worker, claim(&over_task), T0 + 2)
         .await
