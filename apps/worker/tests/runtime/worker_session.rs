@@ -7,12 +7,12 @@ use crate::support;
 
 use std::time::Duration;
 
-use worker_sdk::credentials::save_credentials;
 use execution::WorkerConfig;
 use protocol::{LocalCommand, TaskId};
 use support::{eventually, temp_home, write_config, Report};
 use tokio::sync::watch;
 use worker::runtime::WorkerRuntime;
+use worker_sdk::credentials::save_credentials;
 
 /// Poll `probe` until it is true or `limit` elapses; returns the final value.
 #[tokio::test(flavor = "multi_thread")]
