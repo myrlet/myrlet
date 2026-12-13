@@ -6,13 +6,13 @@ use crate::support;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use execution::WorkerConfig;
 use execution::{LocalTaskRecord, PendingProgress, TaskStore};
 use protocol::{
     ensure_private_dir, write_private_file_atomic, MyrletHome, TASK_LOCAL_CLEANUP_AFTER_ARCHIVE_MS,
 };
 use protocol::{SlotId, TaskId};
 use worker::runtime::WorkerRuntime;
-use worker::WorkerConfig;
 
 use support::{eventually, temp_home, Report};
 

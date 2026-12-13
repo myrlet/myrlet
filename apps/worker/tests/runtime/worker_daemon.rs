@@ -6,13 +6,14 @@ use crate::support;
 
 use std::os::unix::fs::PermissionsExt;
 
+use execution::credentials::{load_credentials, save_credentials};
+use execution::tls::{build_http_client, build_tls_config, hub_ws_url};
+use execution::WorkerConfig;
 use protocol::write_private_file_atomic;
 use protocol::{ResultReportRequest, TaskId};
 use support::{temp_home, write_config, Report, CONNECTION_ID, CREDENTIAL};
-use worker::credentials::{load_credentials, save_credentials};
 use worker::reporting::{HubReporter, ReportError};
-use worker::tls::{build_http_client, build_tls_config, hub_ws_url};
-use worker::{WorkerConfig, WorkerRuntime};
+use worker::WorkerRuntime;
 
 const VALID_YAML: &str = r#"
 hub: "http://127.0.0.1:4140"

@@ -3,7 +3,8 @@
 
 use std::io::Read;
 
-use execution::{ActivityEvent, ActivityParser, Projected, RunFacts, Usage};
+use execution::{ActivityEvent, ActivityParser, Projected, RunFacts};
+use protocol::Usage;
 use serde_json::json;
 
 // Fixtures are real captures sanitized for the repository:

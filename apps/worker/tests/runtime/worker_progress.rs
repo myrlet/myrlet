@@ -12,12 +12,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use execution::LocalTaskRecord;
+use execution::WorkerConfig;
 use protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 use protocol::{LocalCommand, LocalReply, TaskId};
 use support::{temp_home, write_config, Report};
 use tokio::sync::watch;
 use worker::runtime::WorkerRuntime;
-use worker::WorkerConfig;
 
 /// Write the Harness-owned Progress file with a private mode, as a Harness would.
 fn write_progress(path: &Path, body: &str) {
@@ -610,7 +610,7 @@ async fn a_stopped_worker_recovers_the_latest_progress_file_after_restart() {
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    worker::credentials::save_credentials(
+    execution::credentials::save_credentials(
         &home.worker_credentials(),
         &support::credentials(),
         &config.hub,

@@ -8,6 +8,7 @@ use crate::support;
 
 use std::time::Duration;
 
+use execution::WorkerConfig;
 use execution::{LocalTaskRecord, TaskStore};
 use protocol::ExecutorKind;
 use protocol::{ensure_private_dir, MyrletHome};
@@ -15,7 +16,6 @@ use protocol::{SlotId, TaskId};
 use support::{eventually, temp_home, write_config, Report};
 use tokio::sync::watch;
 use worker::runtime::WorkerRuntime;
-use worker::WorkerConfig;
 
 async fn wait_for_task(home: &MyrletHome, task_id: &str) {
     let record = home.worker_tasks_dir().join(task_id).join("task.json");

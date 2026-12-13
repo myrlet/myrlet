@@ -9,13 +9,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use execution::WorkerConfig;
 use protocol::ExecutorKind;
 use protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 use protocol::{LocalCommand, LocalReply, TaskId, MAX_LOCAL_REPLY_BYTES};
 use serde_json::json;
 use tokio::sync::watch;
 use worker::runtime::WorkerRuntime;
-use worker::WorkerConfig;
 
 use support::{ClaimFixture, Report};
 

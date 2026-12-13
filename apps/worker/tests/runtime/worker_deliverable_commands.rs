@@ -6,6 +6,7 @@ use crate::support;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use execution::WorkerConfig;
 use execution::{LocalTaskRecord, PendingArtifact, PendingLink, TaskStore};
 use protocol::{
     ensure_private_dir, write_private_file_atomic, DeliverableOutcome, ExecutorKind, LocalCommand,
@@ -14,7 +15,6 @@ use protocol::{
 use support::DeliverableMode;
 use tokio::sync::watch;
 use worker::runtime::WorkerRuntime;
-use worker::WorkerConfig;
 
 fn task_dir(home: &MyrletHome, task_id: &str) -> PathBuf {
     ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");

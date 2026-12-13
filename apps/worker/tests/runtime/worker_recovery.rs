@@ -8,13 +8,13 @@ use crate::support;
 use std::time::Duration;
 
 use execution::RunFacts;
+use execution::WorkerConfig;
 use execution::{ActivityCheckpoint, LocalTaskRecord, PendingCorrelation, TaskStore};
 use protocol::ensure_private_dir;
 use protocol::{SlotId, TaskId};
 use support::{temp_home, write_config, write_script, Report};
 use tokio::sync::watch;
 use worker::runtime::WorkerRuntime;
-use worker::WorkerConfig;
 
 /// Rotate the live token, then wait for the Worker to reconnect and welcome it with the
 /// new token. The old token is now `409 StaleWrite`.

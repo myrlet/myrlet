@@ -3,7 +3,7 @@
 //! A directory is removed only when the Hub marked its Task Archived at least the fixed
 //! cleanup period ago and every existing safety condition still holds: the Finish (or cancel
 //! answer) is acknowledged, no Progress intent or Result revision is outstanding, the
-//! Activity queue is drained, any required Harness stdout archive is confirmed, and the Task
+//! final Activity pass has ended, any required Harness stdout archive is confirmed, and the Task
 //! is still recorded locally. The Worker never starts its own archive clock and never falls
 //! back to its local terminal time, so a missing Hub stamp always defers cleanup.
 //!

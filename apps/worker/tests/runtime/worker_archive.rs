@@ -10,6 +10,7 @@ use crate::support;
 use std::io::Read;
 use std::time::Duration;
 
+use execution::WorkerConfig;
 use execution::{LocalTaskRecord, TaskStore};
 use flate2::read::GzDecoder;
 use protocol::ensure_private_dir;
@@ -17,7 +18,6 @@ use protocol::MyrletHome;
 use protocol::{SlotId, TaskId};
 use tokio::sync::watch;
 use worker::runtime::WorkerRuntime;
-use worker::WorkerConfig;
 
 const RAW: &[u8] = concat!(
     "{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"m1\",\"session_id\":\"s1\"}\n",

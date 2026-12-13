@@ -80,7 +80,7 @@ pub async fn connect(
     credential: &str,
     tls: &Arc<rustls::ClientConfig>,
 ) -> Result<HubSocket, WssError> {
-    let ws_url = crate::tls::hub_ws_url(hub_url)?;
+    let ws_url = execution::tls::hub_ws_url(hub_url)?;
     let url = Url::parse(&ws_url).map_err(|error| WssError::Url {
         url: ws_url.clone(),
         message: error.to_string(),
@@ -139,7 +139,7 @@ pub async fn connect(
 }
 
 /// Serialize one envelope, enforcing the protocol version and the frame cap.
-pub fn encode<T: Serialize>(envelope: &WorkerWireEnvelope<T>) -> Result<Message, WssError> {
+fn encode<T: Serialize>(envelope: &WorkerWireEnvelope<T>) -> Result<Message, WssError> {
     if envelope.v != WORKER_PROTOCOL_VERSION {
         return Err(WssError::Protocol(envelope.v.clone()));
     }
@@ -155,7 +155,7 @@ pub fn encode<T: Serialize>(envelope: &WorkerWireEnvelope<T>) -> Result<Message,
 /// V1 carries every frame as a JSON document in a **text** message; binary is not a frame
 /// form in the contract. Ignoring binary here matches the Hub, which also ignores non-text
 /// messages instead of treating them as envelopes.
-pub fn decode(message: Message) -> Result<Option<WorkerWireEnvelope<Value>>, WssError> {
+fn decode(message: Message) -> Result<Option<WorkerWireEnvelope<Value>>, WssError> {
     let text = match message {
         Message::Text(text) => text,
         Message::Binary(_) => return Ok(None),
@@ -205,7 +205,7 @@ pub async fn next(source: &mut HubSource) -> Result<Option<WorkerWireEnvelope<Va
 #[derive(Debug, thiserror::Error)]
 pub enum WssError {
     #[error(transparent)]
-    Tls(#[from] crate::tls::TlsError),
+    Tls(#[from] execution::tls::TlsError),
     #[error("Hub WSS URL {url:?} is unusable: {message}")]
     Url { url: String, message: String },
     #[error("cannot connect to {target}: {source}")]

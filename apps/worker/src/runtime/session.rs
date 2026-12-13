@@ -229,10 +229,7 @@ impl RuntimeCore {
 
     /// Dispatch one inbound frame on the session loop.
     ///
-    /// `hub.wakeup` can perform an HTTP claim round-trip that outlives the lease, and a
-    /// `task.cancelled` ack can wait on a per-Task reconcile lock held by an HTTP reconcile,
-    /// so both are driven with [`heartbeat_while`](Self::heartbeat_while) on the session's
-    /// own ticker, exactly like the reconnect replay. No other serial work here adds a task.
+    /// The session keeps sending heartbeats while it drives a claim or saves a cancel ACK.
     async fn handle_frame(
         self: &Arc<Self>,
         sink: &mut HubSink,

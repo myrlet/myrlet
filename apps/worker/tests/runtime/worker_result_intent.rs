@@ -8,13 +8,13 @@ use crate::support;
 
 use std::time::{Duration, Instant};
 
+use execution::WorkerConfig;
 use execution::{LocalTaskRecord, PendingResult, TaskStore};
 use protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 use protocol::{result_sha256, SlotId, TaskId};
 use support::{eventually, temp_home, write_config, Report};
 use tokio::sync::watch;
 use worker::runtime::WorkerRuntime;
-use worker::WorkerConfig;
 
 const STAMP: i64 = 5_000;
 

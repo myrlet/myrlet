@@ -8,6 +8,7 @@ use crate::support;
 
 use std::time::Duration;
 
+use execution::WorkerConfig;
 use execution::{ActivityCheckpoint, CancelReport, LocalTaskRecord, TaskStore};
 use protocol::TaskId;
 use protocol::{ensure_private_dir, MyrletHome};
@@ -16,7 +17,6 @@ use serde_json::json;
 use support::{temp_home, write_config, Report};
 use tokio::sync::watch;
 use worker::runtime::WorkerRuntime;
-use worker::WorkerConfig;
 
 /// The locally observed run window a recovered Task's record carries. The Worker must report
 /// these values, not the time an upload attempt happens to run.

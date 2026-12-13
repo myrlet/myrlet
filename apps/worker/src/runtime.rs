@@ -48,16 +48,16 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use execution::config::{ConfigError, WorkerConfig};
+use execution::credentials::WorkerCredentials;
+use execution::tls::{self, TlsError};
 use execution::{ExecutorAdapter, HandlingEnded, StoreError, TaskStore};
 use protocol::ExecutorKind;
 use protocol::{ensure_private_dir, MyrletHome, PathError};
 use protocol::{InstanceLock, WorkerId};
 use tokio::sync::{mpsc, watch, Notify};
 
-use crate::config::WorkerConfig;
-use crate::credentials::WorkerCredentials;
 use crate::reporting::HubReporter;
-use crate::tls::{self, TlsError};
 use crate::wss::WssError;
 
 use registry::ActiveTaskRegistry;
@@ -363,7 +363,7 @@ pub enum RuntimeError {
     #[error(transparent)]
     Report(#[from] crate::reporting::ReportError),
     #[error(transparent)]
-    Config(#[from] crate::config::ConfigError),
+    Config(#[from] ConfigError),
     #[error("hub.welcome named worker {reported} but this Worker is {expected}")]
     WorkerMismatch {
         reported: WorkerId,

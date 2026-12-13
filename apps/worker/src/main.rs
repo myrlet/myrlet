@@ -3,10 +3,11 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
+use execution::credentials;
+use execution::WorkerConfig;
 use protocol::MyrletHome;
 use tokio::sync::watch;
-use worker::credentials;
-use worker::{wait_for_shutdown_signal, WorkerConfig, WorkerRuntime};
+use worker::{wait_for_shutdown_signal, WorkerRuntime};
 
 const USAGE: &str = "usage: worker";
 

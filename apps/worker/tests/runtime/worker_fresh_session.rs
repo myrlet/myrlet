@@ -11,11 +11,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use execution::TaskStore;
+use execution::WorkerConfig;
 use protocol::{ExecutorKind, TaskId};
 use support::{eventually, temp_home, write_config, ClaimFixture, Report};
 use tokio::sync::watch;
 use worker::runtime::WorkerRuntime;
-use worker::WorkerConfig;
 
 /// A fake Claude that records its argv and every stdin record, reports a Session named after
 /// its Task directory, settles one turn, then exits when the Worker closes the control pipe.
@@ -125,7 +125,7 @@ async fn a_linked_task_still_starts_a_fresh_session_with_one_bootstrap() {
         &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
     );
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    worker::credentials::save_credentials(
+    execution::credentials::save_credentials(
         &home.worker_credentials(),
         &support::credentials(),
         &config.hub,

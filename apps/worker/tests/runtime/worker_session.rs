@@ -7,12 +7,12 @@ use crate::support;
 
 use std::time::Duration;
 
+use execution::credentials::save_credentials;
+use execution::WorkerConfig;
 use protocol::{LocalCommand, TaskId};
 use support::{eventually, temp_home, write_config, Report};
 use tokio::sync::watch;
-use worker::credentials::save_credentials;
 use worker::runtime::WorkerRuntime;
-use worker::WorkerConfig;
 
 /// Poll `probe` until it is true or `limit` elapses; returns the final value.
 #[tokio::test(flavor = "multi_thread")]
@@ -429,7 +429,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     save_credentials(
         &home.worker_credentials(),
         &support::credentials(),
-        &worker::WorkerConfig::load(&home.worker_config())
+        &execution::WorkerConfig::load(&home.worker_config())
             .unwrap()
             .hub,
     )
@@ -579,7 +579,7 @@ async fn a_reconnect_flush_keeps_heartbeating_during_a_slow_upload() {
     save_credentials(
         &home.worker_credentials(),
         &support::credentials(),
-        &worker::WorkerConfig::load(&home.worker_config())
+        &execution::WorkerConfig::load(&home.worker_config())
             .unwrap()
             .hub,
     )
@@ -699,7 +699,7 @@ async fn a_control_socket_bind_failure_stops_the_worker() {
     save_credentials(
         &home.worker_credentials(),
         &support::credentials(),
-        &worker::WorkerConfig::load(&home.worker_config())
+        &execution::WorkerConfig::load(&home.worker_config())
             .unwrap()
             .hub,
     )
@@ -734,7 +734,7 @@ async fn an_oversized_control_request_is_bounded_and_rejected() {
     save_credentials(
         &home.worker_credentials(),
         &support::credentials(),
-        &worker::WorkerConfig::load(&home.worker_config())
+        &execution::WorkerConfig::load(&home.worker_config())
             .unwrap()
             .hub,
     )

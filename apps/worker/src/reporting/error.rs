@@ -76,7 +76,7 @@ pub enum ReportError {
 impl ReportError {
     /// Whether retrying later can plausibly succeed (the Task stays pending).
     /// The Hub refused a claim because the Task's complete Context exceeds the budget.
-    pub fn is_context_too_large(&self) -> bool {
+    pub(crate) fn is_context_too_large(&self) -> bool {
         matches!(self, Self::Response { code: Some(code), .. } if code == CONTEXT_TOO_LARGE)
     }
 

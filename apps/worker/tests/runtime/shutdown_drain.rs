@@ -9,12 +9,12 @@ use crate::support;
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
+use execution::credentials::save_credentials;
 use execution::TaskStore;
+use execution::WorkerConfig;
 use support::{process_alive, temp_home, write_config, KillOnDrop, Report};
 use tokio::sync::watch;
-use worker::credentials::save_credentials;
 use worker::runtime::WorkerRuntime;
-use worker::WorkerConfig;
 
 /// Poll for the leader PID the harness script wrote.
 fn poll_leader(path: &std::path::Path) -> i32 {

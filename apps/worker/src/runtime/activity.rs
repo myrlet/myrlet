@@ -12,9 +12,8 @@ use std::path::PathBuf;
 use execution::ActivityCheckpoint;
 use execution::ActivityTailer;
 use execution::LocalTaskRecord;
-use execution::RunEndOutcome;
 use execution::RunFacts;
-use protocol::{ActivityItem, ActivityUploadRequest, RunRecord};
+use protocol::{ActivityItem, ActivityUploadRequest, RunEndOutcome, RunRecord};
 
 /// One bounded upload: the encoded request and the checkpoint to persist once the whole queue
 /// is drained.
