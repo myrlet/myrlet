@@ -81,24 +81,6 @@ export function workerFilterCounts(counts: WorkerCounts): Record<WorkerFilter, n
   };
 }
 
-/**
- * Fleet Slot capacity: the reported Slot total and the free remainder after the
- * Hub-authoritative `activeTasks` claims. Free never goes negative even when a
- * stale Snapshot reports more claims than capacity.
- */
-export function workerSlotsFree(workers: readonly WorkerRecord[]): {
-  readonly free: number;
-  readonly total: number;
-} {
-  let total = 0;
-  let active = 0;
-  for (const worker of workers) {
-    total += workerSlots(worker);
-    active += Math.max(0, worker.activeTasks);
-  }
-  return { free: Math.max(0, total - active), total };
-}
-
 /** The short Worker ID suffix shown as a glanceable second line. */
 export function shortWorkerId(workerId: string): string {
   return workerId.slice(-5);

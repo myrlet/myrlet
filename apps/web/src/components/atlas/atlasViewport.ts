@@ -39,7 +39,7 @@ export const ATLAS_EDGE_CLEARANCE = 20;
 const FIT_PAD_X = ATLAS_EDGE_CLEARANCE;
 /* The compact bottom-left pill and the top chrome already clear the stage. */
 const FIT_PAD_TOP = ATLAS_EDGE_CLEARANCE;
-const FIT_PAD_BOTTOM = 72;
+const FIT_PAD_BOTTOM = 62;
 const FIT_PAD_LEFT = ATLAS_EDGE_CLEARANCE;
 /** Fit never magnifies past natural size; `0`/`+` remain the way to zoom in. */
 const FIT_MAX_SCALE = 1;
@@ -206,26 +206,6 @@ export function standaloneColumnsFor(count: number, width: number): number {
   const columns = Math.floor((availW + STANDALONE_GAP_PX) / (NODE_WIDTH + STANDALONE_GAP_PX));
   return Math.max(1, Math.min(MAX_STANDALONE_COLUMNS, columns));
 }
-
-/**
- * Smallest camera move that keeps a card clear of `keepVisibleRight` (the room
- * the Inspector occupies), never changing zoom. Cards already visible are left
- * untouched; wide cards keep their left edge when they cannot fully fit.
- */
-export const revealTaskInView = (
-  view: AtlasView,
-  cardWorld: AtlasPosition,
-  viewport: AtlasViewportSize,
-  keepVisibleRight: number,
-): AtlasView => {
-  const left = view.panX + cardWorld.x * view.scale;
-  const right = left + NODE_WIDTH * view.scale;
-  const limit = Math.max(NODE_WIDTH * view.scale, viewport.width - keepVisibleRight);
-  if (right <= limit) {
-    return view;
-  }
-  return { ...view, panX: view.panX - (right - limit) };
-};
 
 /**
  * First frame after the stage has a size, and every automatic re-frame after a

@@ -3,17 +3,17 @@ import { ArrowRight, Check, ChevronRight, GitBranch, TriangleAlert, X } from "lu
 import type { SnapshotTaskSummary, TaskRecord, TaskTreeResponse, WorkerRecord } from "../../api/types";
 import { formatDuration, formatProgressCounts, formatRelativeTime } from "../../format";
 import { shortId } from "../../model/shortId";
-import { matchCapabilities, progressSummaryOf } from "../../model/taskPresentation";
+import { matchCapabilities } from "../../model/taskRouting";
+import { progressSummaryOf } from "../../model/taskProgress";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { TaskStatusBadge } from "../StatusBadge";
-import "./TaskDiagnostics.css";
 
 export function CapabilityDiagnostic({ required, workers, onInspect }: {
   required: readonly string[];
   workers: readonly WorkerRecord[];
   onInspect?: () => void;
 }) {
-  if (!required.length || !workers.length) return null;
+  if (!required.length) return null;
   const { eligible, missing } = matchCapabilities(workers, required);
   if (eligible.length) return null;
   const title = missing.length ? "Missing capability" : "No matching Worker";

@@ -10,8 +10,7 @@ import { useId, useRef } from "react";
 import type { RefObject } from "react";
 import { X } from "lucide-react";
 
-import { useEscapeLayer } from "../state/useEscapeLayer";
-import { useModalFocus } from "../state/useModalFocus";
+import { Dialog } from "../shared/ui/Dialog";
 
 const SHORTCUTS: readonly { readonly keys: string; readonly label: string }[] = [
   { keys: "⌘K / Ctrl+K", label: "Open or close the Task finder" },
@@ -19,8 +18,9 @@ const SHORTCUTS: readonly { readonly keys: string; readonly label: string }[] = 
   { keys: "Shift+F", label: "Center the selected Task on the Canvas" },
   { keys: "0", label: "Reset Canvas zoom to 100%" },
   { keys: "↑ / ↓", label: "Move selection in the Task finder" },
-  { keys: "Enter", label: "Locate the selected Task on the Canvas" },
-  { keys: "Shift+Enter", label: "Open Task detail directly from the finder" },
+  { keys: "Shift+Enter", label: "Locate the selected Task on the Canvas" },
+  { keys: "Enter", label: "Open Task detail directly from the finder" },
+  { keys: "J / K", label: "Next or previous Task in the workbench" },
   { keys: "Esc", label: "Close the active overlay, or clear the selection" },
   { keys: "?", label: "Show this shortcut sheet" },
 ];
@@ -36,35 +36,13 @@ export function ShortcutsModal({ open, onClose, returnFocusRef }: ShortcutsModal
   const closeRef = useRef<HTMLButtonElement | null>(null);
   /* One shared modal contract: focus enters the sheet, Tab stays inside it,
      Escape closes only this layer, and focus returns to the opener. */
-  const { panelRef, onKeyDown } = useModalFocus<HTMLDivElement>({
-    open,
-    initialFocusRef: closeRef,
-    fallbackRef: returnFocusRef,
-  });
-  useEscapeLayer(open, onClose);
 
   if (!open) {
     return null;
   }
 
   return (
-    <div
-      className="backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
-    >
-      <div
-        ref={panelRef}
-        className="dialog-panel"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        onKeyDown={onKeyDown}
-      >
+    <Dialog label="Keyboard shortcuts" onClose={onClose} initialFocus={closeRef} returnFocus={returnFocusRef}>
         <div className="dialog-header">
           <div className="dialog-heading">
             <h2 className="dialog-title" id={titleId}>
@@ -97,7 +75,6 @@ export function ShortcutsModal({ open, onClose, returnFocusRef }: ShortcutsModal
             ))}
           </dl>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

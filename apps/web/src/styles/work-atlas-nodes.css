@@ -1,562 +1,367 @@
-/* ===================================================================== */
-/* Work Atlas Task Cards — one shared presentation                        */
-/*                                                                        */
-/* Every status shares one solid neutral surface and a 2px left state     */
-
-/* Worker or preference fact, two-line title, one single-line signal,     */
-/* segmented progress (only from a reported plan), and executor +        */
-/* relative time come from `model/taskPresentation.ts` through            */
-/* `TaskCardContent`. Finished and Cancelled keep their half-height      */
-/* terminal capsule. The wrapper below owns position, focus, selection,   */
-/* and pointer semantics — never card content.                            */
-/* ===================================================================== */
-
+/* Both surfaces use the same solid card. Only the atlas owns positioning. */
 .atlas-node {
-  --atlas-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   position: absolute;
-  z-index: 2;
+  z-index: var(--z-canvas);
   display: flex;
   flex-direction: column;
-  min-width: 0;
-  padding: 14px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-xl);
-
-  background: var(--task-surface);
-  /* A card is a content surface, not an overlay: no drop shadow. */
-  box-shadow: none;
   overflow: hidden;
-  text-align: left;
-  cursor: grab;
-  transform: translate3d(0, 0, 0);
-  transition:
-    border-color 100ms var(--atlas-ease),
-    box-shadow 180ms var(--atlas-ease),
-    opacity 180ms var(--atlas-ease),
-    background-color 180ms var(--atlas-ease);
 }
-
-.atlas-node[data-dragging="true"] {
-  transition: none;
+.slot-task-card {
+  position: relative;
 }
-
-/* ---- Compact terminal capsules (Finished & Cancelled) ---- */
-.atlas-node[data-compact-card="true"] {
-  flex-direction: row;
-  align-items: stretch;
-  padding: 8px var(--space-3) 7px;
+.atlas-node,
+.worker-slots-view .slot-task-card {
+  padding: 14px;
+  border: 1px solid var(--card-line);
+  background: var(--task-surface);
   border-radius: var(--radius-xl);
+  color: var(--text-primary);
+  text-align: left;
+  transition:
+    var(--transition-surface),
+    opacity var(--duration-base) var(--ease-out);
 }
-
-/* At the half-height terminal footprint the capsule is one readable row:
-   status, title and signal stack on the left, executor and time sit right. */
-.atlas-node[data-compact-card="true"] .task-card-content {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: auto auto;
-  align-content: center;
-  column-gap: 10px;
-  row-gap: 3px;
-}
-
-.atlas-node[data-compact-card="true"] .task-card-head {
-  grid-column: 1 / -1;
-}
-
-.atlas-node[data-compact-card="true"] .task-card-title {
-  grid-column: 1;
-}
-
-.atlas-node[data-compact-card="true"] .task-card-progress-group {
-  grid-column: 1;
-}
-
-.atlas-node[data-compact-card="true"] .task-card-footer {
-  grid-column: 2;
-  grid-row: 2 / span 2;
-  align-self: end;
-  margin-top: 0;
-  padding-top: 0;
-}
-
-.atlas-node[data-status="cancelled"] {
-
-  background: color-mix(in srgb, var(--bg-well) 72%, var(--bg-surface));
-}
-
-/* Shared opaque shells keep graph edges below both normal and dimmed cards. */
-.atlas-node, .slot-task-card {
-  --task-selection-shadow: 0 0 0 2px color-mix(in srgb, var(--selection-ring) 75%, transparent),
-    0 0 0 4px rgb(99 102 241 / 12%);
-}
-.atlas-node[data-status="held"], .slot-task-card[data-status="held"] { border-style: dashed; }
-.slot-card-arrow { display: none; }
-.slot-task-card .slot-card-arrow { display: block; opacity: 0; transition: opacity 100ms var(--ease-out); }
-.slot-task-card:is(:hover, :focus-visible) .slot-card-arrow { opacity: 1; }
-
-/* ---- Interaction states ---- */
-.atlas-node:hover,
-.atlas-node[data-hovered="true"] {
-  border-color: var(--border-strong);
-}
-
-.atlas-node[data-selected="true"] {
-  border-color: transparent;
-  box-shadow: var(--task-selection-shadow);
-  z-index: 5;
-}
-
-.atlas-node[data-dragging="true"] {
-  cursor: grabbing;
-  box-shadow: var(--shadow-overlay);
-  z-index: 10;
-  will-change: transform;
-}
-
-.atlas-node[data-filtered="out"] {
-  opacity: 0.22;
-  pointer-events: none;
-  border-color: var(--border-subtle);
-  box-shadow: none;
-}
-
-.atlas-node[data-filtered="out"]:hover,
-.atlas-node[data-filtered="out"][data-hovered="true"] {
-  opacity: 0.22;
-  border-color: var(--border-subtle);
-  box-shadow: none;
-}
-
-
-.atlas-node[data-dimmed="true"] > .task-card-content { opacity: 0.86; }
-.atlas-node[data-dimmed="true"] {
-  border-color: var(--border-subtle);
-  box-shadow: none;
-}
-
-.atlas-node[data-dimmed="true"]:hover > .task-card-content,
-.atlas-node[data-dimmed="true"][data-hovered="true"] > .task-card-content {
-  opacity: 1;
-}
-
-/* ---- Archived: a quiet dashed data flag, never a fourth visible token ---- */
-.atlas-node[data-archived="true"] {
+:is(.atlas-node, .worker-slots-view .slot-task-card)[data-status="held"] {
   border-style: dashed;
-  border-color: var(--border-subtle);
 }
-
-.atlas-node[data-archived="true"]:not(:hover):not([data-selected="true"]) {
-  background: color-mix(in srgb, var(--bg-surface) 72%, var(--bg-canvas));
+.atlas-node[data-dragging="true"] {
+  z-index: var(--z-chrome);
 }
-
-/* ---- Hover arrow: local convenience, keyboard-focus equivalent below ---- */
-.atlas-node-arrow {
-  position: absolute;
-  right: 10px;
-  bottom: 14px;
+.atlas-node[data-filtered="out"] {
+  opacity: 0.4;
   pointer-events: none;
-  display: inline-grid;
-  place-items: center;
-  color: var(--text-muted);
-  opacity: 0;
-  transition: opacity 100ms var(--atlas-ease);
 }
-
-.atlas-node:hover .atlas-node-arrow,
-.atlas-node[data-hovered="true"] .atlas-node-arrow,
-.atlas-node:focus-visible .atlas-node-arrow {
-  opacity: 1;
+.atlas-node[data-dimmed="true"] {
+  opacity: 0.65;
 }
-
-.atlas-cancel-label {
-  flex: none;
-  padding: 1px 5px;
-  border: 1px solid var(--status-cancelled-border);
-  border-radius: var(--radius-md);
-  background: var(--status-cancelled-bg);
-  color: var(--status-cancelled-fg);
-  font-size: var(--text-2xs);
-  line-height: 1.35;
+.atlas-node[data-related="true"] {
+  border-color: var(--selection-ring);
+  transition-duration: var(--duration-base);
 }
-
-/* ===================================================================== */
-/* Shared Task card content (Topology + Worker Slots)                     */
-/* ===================================================================== */
-
-.task-card-content {
+.triage-open {
+  position: absolute;
+  inset: 0;
+  background: none;
+  border: none;
+  cursor: inherit;
+  border-radius: inherit;
+}
+.atlas-node[data-selected="true"],
+:is(.atlas-node, .slot-task-card):focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--task-selection-shadow);
+}
+.triage {
   display: flex;
   flex-direction: column;
-  gap: 0;
-  flex: 1 1 auto;
+  flex: 1;
   min-width: 0;
-  min-height: 0;
+  width: 100%;
+  font: 400 11px/1.4 var(--font-sans);
+  color: var(--text-secondary);
 }
-
-/* ---- Header: 20px state anchor, compact label, Worker/preference fact ---- */
-.task-card-head {
-  flex: none;
+.triage-head,
+.triage-footer,
+.triage-line,
+.triage-chip,
+.triage-caps,
+.triage-executor,
+.triage-swap > :last-child {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  line-height: 1;
 }
-
-.task-card-status-anchor {
-  flex: none;
-  position: relative;
-  display: inline-grid;
+.triage-head {
+  height: 24px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.triage-head .task-card-status {
+  display: grid;
   place-items: center;
+  flex: none;
   width: 20px;
   height: 20px;
-  min-width: 20px;
-  min-height: 20px;
-
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, currentColor 10%, var(--task-surface));
-}
-
-.task-card-status-anchor[data-status="draft"] { color: var(--status-draft-fg); }
-.task-card-status-anchor[data-status="held"] { color: var(--status-held-fg); }
-.task-card-status-anchor[data-status="queued"] { color: var(--status-queued-fg); }
-.task-card-status-anchor[data-status="dispatched"] { color: var(--status-dispatched-fg); }
-.task-card-status-anchor[data-status="finished"] { color: var(--status-finished-fg); }
-.task-card-status-anchor[data-status="cancelled"] { color: var(--status-cancelled-fg); }
-
-.task-card-state {
-  flex: none;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 500;
-  padding: 3px 5px;
-  border-radius: var(--radius-md);
+  border-radius: 6px;
   background: var(--bg-well);
-  letter-spacing: 0;
+  color: var(--text-secondary);
 }
-
-.task-card-state[data-status="dispatched"] { color: var(--status-dispatched-fg); }
-.task-card-state[data-status="queued"] { color: var(--status-queued-fg); }
-.task-card-state[data-status="draft"] { color: var(--status-draft-fg); }
-
-.task-card-muted {
-  flex: none;
-  padding: 1px 5px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  color: var(--text-muted);
-  font-size: var(--text-2xs);
-  font-weight: 600;
+.triage[data-status="dispatched"] .task-card-status {
+  background: var(--status-dispatched-bg);
+  color: var(--status-dispatched-fg);
 }
-
-.task-card-worker {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-left: auto;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  color: var(--text-muted);
-  font-size: var(--text-2xs);
+.triage[data-status="queued"] .task-card-status {
+  background: var(--status-queued-bg);
+  color: var(--status-queued-fg);
 }
-
-.task-card-worker[data-kind="assigned"] { color: var(--text-secondary); }
-
-.task-card-worker-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.triage[data-status="draft"] .task-card-status {
+  background: var(--status-draft-bg);
+  color: var(--status-draft-fg);
 }
-
-.task-card-worker-state {
-  flex: none;
-  padding: 0 4px;
-  border-radius: var(--radius-md);
+.triage[data-status="cancelled"] .task-card-status {
   background: var(--status-cancelled-bg);
   color: var(--status-cancelled-fg);
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1.5;
 }
-
-.task-card-worker .connection-dot[data-state="unknown"] {
-  background: transparent;
-  border: 1px dashed var(--status-offline-fg);
-  opacity: 0.75;
+.triage-owner {
+  margin-left: 3px;
+  color: var(--text-muted);
+  font-weight: 400;
 }
-
-/* ---- Body: two-line title + one single-line shared signal ---- */
-.task-card-title {
-  flex: none;
-  min-width: 0;
-  margin-top: 10px;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.35;
-  color: var(--text-primary);
+.triage-owner[data-kind="assigned"]::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  background: var(--status-online-fg);
+  border-radius: 50%;
+  vertical-align: 1px;
+}
+.triage-title,
+.triage-excerpt {
   display: -webkit-box;
-  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
   overflow-wrap: anywhere;
 }
-
-.atlas-node[data-status="cancelled"] .task-card-title {
-  color: var(--text-muted);
-  text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--text-muted) 55%, transparent);
+.triage-title {
+  margin-top: 8px;
+  font: 600 14px/1.35 var(--font-sans);
+  color: var(--text-primary);
 }
-
-.task-card-signal {
-  flex: none;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-xs);
-  line-height: 1.3;
-  color: var(--text-secondary);
+.triage-body {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  justify-items: start;
 }
-
-.task-card-signal[data-tone="missing-capability"] {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  align-self: flex-start;
+.triage-body > * {
   max-width: 100%;
-  padding: 2px 5px;
-  border: 1px solid var(--status-queued-border);
-  border-radius: var(--radius-md);
+}
+.triage-excerpt {
+  font: 400 12px/1.45 var(--font-sans);
+}
+.triage-excerpt:empty,
+.triage-line:empty {
+  display: none;
+}
+.triage-plan {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 6px 9px;
+  background: color-mix(in srgb, var(--bg-well) 52%, transparent);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+}
+.triage-plan .triage-line {
+  justify-content: space-between;
+  gap: 9px;
+}
+.triage-plan .triage-line + .triage-line {
+  color: var(--text-primary);
+}
+.task-card-steps {
+  display: flex;
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  gap: 2px;
+}
+.task-card-step {
+  flex: 1;
+  background: var(--border-strong);
+  border-radius: 2px;
+}
+.task-card-step[data-state="filled"] {
+  background: var(--status-online-fg);
+}
+.task-card-step[data-state="next"] {
+  background: var(--status-dispatched-fg);
+}
+.pace-label {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+}
+.pace-label[data-overrun="true"],
+.triage-chip[data-missing] {
   color: var(--status-queued-fg);
   background: var(--status-queued-bg);
+  border-color: var(--status-queued-border);
 }
-.task-card-signal svg { flex: none; }
-.task-card-signal > span { overflow: hidden; text-overflow: ellipsis; }
-.task-card-signal[data-tone="blocked"] {
-  align-self: flex-start;
-  max-width: 100%;
-  padding: 3px 6px;
-  border-radius: var(--radius-md);
-  background: var(--bg-well);
-  color: var(--status-held-fg);
-  font-family: var(--font-mono);
+.pace-label[data-overrun="true"] {
+  padding: 2px 5px;
+  border-radius: 5px;
 }
-.task-card-signal[data-tone="slot"] { color: var(--status-queued-fg); }
-.task-card-signal[data-tone="worker"] { color: var(--text-muted); }
-.task-card-signal[data-tone="draft"] { color: var(--status-draft-fg); }
-.task-card-signal[data-tone="missing-progress"] { color: var(--text-muted); }
-.task-card-signal[data-tone="cancel"] { color: var(--text-muted); }
-
-.task-card-progress-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin-top: 10px; }
-.atlas-node[data-compact-card="true"] .task-card-progress-group { margin-top: 0; }
-
-/* Footer stays on the baseline when cards in a row stretch. */
-.task-card-footer {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  margin-top: auto;
-  padding-top: 12px;
-  min-width: 0;
-}
-
-.task-card-meta {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-  line-height: 1.2;
-  white-space: nowrap;
-}
-
-/* The Topology hover arrow has its own lane at the card's bottom-right. */
-.atlas-node .task-card-meta {
-  padding-right: 16px;
-}
-
-.task-card-harness {
-  gap: 4px;
+.triage-chip {
   display: inline-flex;
-  align-items: center;
+  max-width: 100%;
+  padding: 3px 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg-well);
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+.triage-chip svg,
+.triage-executor {
   flex: none;
 }
-
-.task-card-harness .worker-brand-mark,
-.task-card-harness .worker-harness-mark,
-.task-card-harness img,
-.task-card-harness svg {
+.triage-caps {
+  flex-wrap: wrap;
+}
+.triage-body .triage-caps {
+  flex-wrap: nowrap;
+  width: 100%;
+}
+.output-link {
+  position: relative;
+  font-weight: 500;
+  text-decoration: none;
+}
+.output-link[data-pr] {
+  color: var(--status-online-fg);
+  border-color: var(--status-online-border);
+  background: var(--status-online-bg);
+}
+.output-link:hover {
+  border-color: currentColor;
+}
+.triage-footer {
+  margin-top: auto;
+  padding-top: 10px;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  gap: 4px;
+}
+.triage-executor > :first-child {
   width: 14px;
   height: 14px;
 }
-
-
-.task-card-time {
+.triage-swap {
+  position: relative;
+  flex: none;
+  min-width: 55px;
   margin-left: auto;
-  flex: none;
+  color: var(--text-muted);
+  text-align: right;
+  white-space: nowrap;
+  font-size: 11px;
 }
-
-/* ---- Shared segmented progress bar + indeterminate track ---- */
-.task-card-steps {
-  flex: none;
-  display: flex;
-  gap: 3px;
-  width: 100%;
-  height: 6px;
+.triage-swap > * {
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
 }
-
-.task-card-steps[data-empty="true"] {
-  display: block;
-  border-radius: var(--radius-md);
-  background: var(--border-subtle);
-}
-
-.task-card-step {
-  position: relative;
-  flex: 1 1 0;
-  min-width: 2px;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--atlas-running-blue) 16%, var(--bg-well));
-  overflow: hidden;
-  transition: background-color 180ms var(--ease-out), opacity 180ms var(--ease-out);
-}
-
-.task-card-step[data-state="filled"] { background: var(--atlas-running-blue); }
-
-/* The active frontier is the next reported step, never a percentage. */
-.task-card-step[data-state="next"] {
-  background: color-mix(in srgb, var(--atlas-running-blue) 45%, var(--bg-well));
-}
-
-.task-card-step[data-static="true"] {
-  animation: none;
-  opacity: 1;
-}
-
-.task-card-step[data-changed="true"] {
-  animation: atlas-node-step-change 240ms var(--ease-out) 1;
-}
-
-.task-card-progress-track {
-  position: relative;
-  display: block;
-  width: 100%;
-  height: 6px;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--atlas-running-blue) 16%, var(--bg-well));
-  overflow: hidden;
-}
-
-.task-card-progress-shimmer {
+.triage-swap > :last-child {
   position: absolute;
-  inset: 0;
-  background: var(--text-muted);
-  opacity: 0.35;
-}
-
-@keyframes atlas-node-step-change {
-  0% { filter: brightness(1); }
-  35% { filter: brightness(1.35); }
-  100% { filter: brightness(1); }
-}
-
-/* ---- Topology wrapper: content fills the fixed-height card ---- */
-.atlas-node > .task-card-content {
-  flex: 1 1 auto;
-  width: 100%;
-}
-
-.atlas-node[data-compact-card="true"] .task-card-head {
-  gap: 6px;
-}
-
-.atlas-node[data-compact-card="true"] .task-card-status-anchor {
-  width: 20px;
-  height: 20px;
-  min-width: 20px;
-  min-height: 20px;
-}
-
-.atlas-node[data-compact-card="true"] .task-card-state {
-  font-size: var(--text-xs);
-}
-
-.atlas-node[data-compact-card="true"] .task-card-title {
-  margin-top: 0;
-  font-size: var(--text-sm);
-  line-height: 1.25;
-  -webkit-line-clamp: 1;
-}
-
-.atlas-node[data-compact-card="true"] .task-card-signal {
-  font-size: var(--text-2xs);
-}
-
-/* ===================================================================== */
-/* Zoomed-out readability (below 75% → Macro LOD)                         */
-/* Keep the title and status label readable; density comes from dropped    */
-/* footer detail, never from unreadable type.                             */
-/* ===================================================================== */
-
-.atlas-stage[data-lod="macro"] .atlas-node {
-  padding: 8px 10px 7px;
-  border-radius: var(--radius-md);
-}
-
-.atlas-stage[data-lod="macro"] .task-card-content {
+  right: 0;
+  top: 50%;
+  transform: translate(2px, -50%);
+  opacity: 0;
+  pointer-events: none;
+  color: var(--accent);
   gap: 3px;
+  font-weight: 500;
 }
-
-.atlas-stage[data-lod="macro"] .task-card-title {
-  margin-top: 0;
-  font-size: 12px;
-  line-height: 1.25;
-  -webkit-line-clamp: 1;
+.triage-swap button {
+  border: 0;
+  border-radius: 6px;
+  background: var(--bg-well);
+  padding: 5px;
+  min-width: 26px;
+  justify-content: center;
+  cursor: pointer;
 }
-
-.atlas-stage[data-lod="macro"] .task-card-state {
-  font-size: 12px;
+:is(.atlas-node, .slot-task-card):focus-within .triage-swap > :first-child {
+  opacity: 0;
 }
-
-.atlas-stage[data-lod="macro"] .task-card-signal,
-.atlas-stage[data-lod="macro"] .task-card-meta {
-  font-size: 10.5px;
+:is(.atlas-node, .slot-task-card):focus-within .triage-swap > :last-child {
+  opacity: 1;
+  transform: translate(0, -50%);
+  pointer-events: auto;
 }
-
-.atlas-stage[data-lod="macro"] .atlas-node[data-compact-card="true"] {
-  padding: 6px 10px;
-  align-items: center;
-  border-radius: var(--radius-md);
-}
-
-.atlas-stage[data-lod="macro"] .atlas-node[data-compact-card="true"] .task-card-status-anchor {
-  width: 18px;
-  height: 18px;
-  min-width: 18px;
-  min-height: 18px;
-}
-
-/* ---- Reduced motion ---- */
-@media (prefers-reduced-motion: reduce) {
-  .task-card-step[data-changed="true"] {
-    animation: none !important;
+@media (hover: hover) and (pointer: fine) {
+  :is(.atlas-node, .worker-slots-view .slot-task-card):hover {
+    border-color: var(--selection-ring);
+    box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.25);
   }
-
-  .atlas-node-arrow {
-    display: none;
+  .triage:hover .triage-swap > :first-child,
+  .triage-open:hover + .triage .triage-swap > :first-child {
+    opacity: 0;
+  }
+  .triage:hover .triage-swap > :last-child,
+  .triage-open:hover + .triage .triage-swap > :last-child {
+    opacity: 1;
+    transform: translate(0, -50%);
+    pointer-events: auto;
   }
 }
-
-.atlas-node .task-card-progress-group, .atlas-node .task-card-footer {
-  transition: opacity 100ms var(--ease-out);
+@media (hover: none) {
+  .triage-head .triage-swap > :first-child {
+    opacity: 0;
+  }
+  .triage-head .triage-swap > button {
+    opacity: 1;
+    transform: translate(0, -50%);
+    pointer-events: auto;
+  }
 }
-.atlas-stage[data-low-zoom="true"] .task-card-progress-group,
-.atlas-stage[data-low-zoom="true"] .task-card-footer { opacity: 0; visibility: hidden; transition: opacity 100ms var(--ease-out), visibility 0s 100ms; }
-.atlas-stage[data-low-zoom="true"] .task-card-title { font-size: 17px; line-height: 1.25; }
-.atlas-stage[data-low-zoom="true"] .atlas-node[data-compact-card="true"] .task-card-footer { display: none; }
+.triage-body,
+.triage-footer {
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.atlas-stage[data-low-zoom] :is(.triage-body, .triage-footer) {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    visibility 0s var(--duration-fast);
+}
+.atlas-stage[data-low-zoom] .triage-head {
+  font-size: 16px;
+}
+.atlas-stage[data-low-zoom] .triage-head :is(.triage-owner, .triage-swap) {
+  display: none;
+}
+
+.atlas-stage[data-low-zoom] .triage {
+  justify-content: center;
+}
+.atlas-stage[data-low-zoom] :is(.triage-body, .triage-footer) {
+  position: absolute;
+  pointer-events: none;
+}
+.atlas-stage[data-low-zoom] .triage-title {
+  font-size: 21px;
+}
+.triage-plan .pace-label {
+  line-height: 1.2;
+}
+.triage .triage-footer {
+  padding-top: 8px;
+}
+
+.triage-swap button.open-label {
+  padding: 0;
+  background: transparent;
+}
+.triage-swap:has(button:hover) > :first-child {
+  opacity: 0;
+}
+.triage-head .triage-swap {
+  min-width: 66px;
+}
+.triage-head button {
+  transition:
+    var(--transition-control),
+    opacity var(--duration-fast) var(--ease-out);
+}

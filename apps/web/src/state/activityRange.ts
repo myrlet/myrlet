@@ -3,7 +3,7 @@
  *
  * Pure data logic: no React. The cache is tagged with the session client so a
  * new Hub session can never show the previous one's timeline for a reused Task
- * ID, and `clearActivityCache()` is called when the session ends.
+ * ID. The workspace owns the map and releases it on unmount.
  */
 
 import type { HubClient } from "../api/client";
@@ -21,17 +21,10 @@ export interface LoadedActivity {
   readonly hasMore: boolean;
 }
 
-export const activityCache = new Map<string, LoadedActivity>();
-
 /** Cap the cache so a long session cannot hold every Task ever inspected. */
 const ACTIVITY_CACHE_LIMIT = 64;
 
-/** Release every cached timeline; called when the session ends. */
-export function clearActivityCache(): void {
-  activityCache.clear();
-}
-
-export function cacheActivity(next: LoadedActivity): void {
+export function cacheActivity(activityCache: Map<string, LoadedActivity>, next: LoadedActivity): void {
   activityCache.set(next.taskId, next);
   if (activityCache.size > ACTIVITY_CACHE_LIMIT) {
     const oldest = activityCache.keys().next().value;

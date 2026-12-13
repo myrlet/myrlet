@@ -5,6 +5,8 @@ import { AlertTriangle, Check, ChevronRight, Circle, LoaderCircle, Minus } from 
 
 import type { ProgressStep, StepStatus, TaskStatus, ProgressSummary } from "../../api/types";
 import { formatCount, formatDuration } from "../../format";
+import { stepPace } from "../../model/triage";
+import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { DetailSection } from "./DetailSection";
 import { hasStepEstimate, reportedStepDurationMs } from "./planSegments";
 
@@ -137,6 +139,8 @@ function StepRow({
   const duration = stepDuration(step);
   const status = step.status;
   const active = !historical && (status === "running" || status === "blocked");
+  const { nowMs } = useTaskCardFacts();
+  const pace = stepPace(step, nowMs ?? Date.now());
   const cells = <StepCells step={step} historical={historical} />;
   return <li className="overview-plan-step" tabIndex={-1} data-step-index={step.index} data-status={status} data-current={active || undefined}
     aria-label={`Step ${step.index}, ${step.title}, ${historical ? "last reported as " : ""}${stepStatusLabel(status)}`}>
@@ -150,6 +154,12 @@ function StepRow({
         {duration !== null && <span className="tabular">Actual {duration}</span>}
       </div>
     </details> : <div className="overview-plan-row">{cells}</div>}
+    {active && status === "running" && pace.elapsedMin != null && hasStepEstimate(step) && <div className="bench-pace">
+      <span className="pace-track"><span style={{ width: `${Math.min(100, pace.elapsedMin / step.estimateMin * 100)}%` }} data-overrun={pace.isOverrun}>
+        {pace.isOverrun && <span style={{ width: `${100 * step.estimateMin / pace.elapsedMin}%` }}/>}
+      </span></span>
+      <span className="pace-label mono" data-overrun={pace.isOverrun}>{pace.elapsedMin}m / est. {step.estimateMin}m</span>
+    </div>}
   </li>;
 }
 
@@ -210,7 +220,7 @@ export function PlanSection({
           }
         >
           <progress
-            className="inspector-plan-meter"
+            className="plan-meter"
             aria-label="Harness-reported step progress"
             max={aggregate.totalSteps}
             value={aggregate.resolvedSteps}
@@ -237,6 +247,7 @@ export function PlanSection({
   const weighted = steps.every(hasStepEstimate);
   const widthLabel = weighted ? "Segment width follows estimated minutes per step" : "Step estimates incomplete; sized by step count";
 
+  const foldCompleted = steps.length > 5 && done === steps.length;
   const heading = (
     <>
       <span className="overview-plan-head">
@@ -245,8 +256,9 @@ export function PlanSection({
           {historical && "Last reported · "}{formatCount(done)}/{formatCount(steps.length)} completed
           {skipped > 0 ? ` · ${formatCount(skipped)} skipped` : ""}
         </span>
+        {foldCompleted && <span className="plan-expand">Expand all</span>}
       </span>
-      <span className="inspector-plan-meter estimated-plan-meter" role="progressbar" aria-label="Harness-reported step progress"
+      <span className="plan-meter estimated-plan-meter" role="progressbar" aria-label="Harness-reported step progress"
         aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={done + skipped}
         aria-valuetext={`Done ${done}, skipped ${skipped}, ${steps.length} steps total. ${widthLabel}`}>
         {steps.map(step => {
@@ -299,7 +311,7 @@ export function PlanSection({
       ) : undefined}
     >
       {waiting && <p className="overview-plan-empty">{waiting}</p>}
-      <details key={status} className="overview-plan-disclosure" open={status === "dispatched" || steps.length <= 10}>
+      <details key={status} className="overview-plan-disclosure" open={!foldCompleted}>
         <summary className="overview-plan-toggle" title="Expand or collapse step details">
           {heading}<span className="visually-hidden">Step details</span>
         </summary>

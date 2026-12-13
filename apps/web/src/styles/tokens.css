@@ -51,7 +51,7 @@
   /* Motion: explicit curves and transitions only ---------------------- */
   --duration-fast: 120ms;
   --duration-base: 180ms;
-  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --transition-colors: background-color 120ms var(--ease-out),
     border-color 120ms var(--ease-out), color 120ms var(--ease-out);
@@ -63,14 +63,11 @@
 
   /* Layout ------------------------------------------------------------ */
   --view-header-height: 52px;
-  /* The filter bar and Board toolbar stack under the app bar; the floating
-     Inspector starts below both so it never covers a filter control. */
   --filter-bar-height: 44px;
   --atlas-toolbar-height: 38px;
   --status-bar-height: 26px;
   --control-compact: 28px;
   --control-default: 32px;
-  --inspector-width: 420px;
 
   /* Focus ------------------------------------------------------------- */
   --focus-ring-width: 2px;
@@ -82,10 +79,17 @@
   --terminal-border: #21262d;
 
   /* Overlay stacking order -------------------------------------------- */
-  --z-status-bar: 20;
-  --z-inspector: 60;
-  --z-overlay: 200;
-  --z-toast: 300;
+  --usage-cache-read: #16adba;
+  --usage-input: #508df3;
+  --usage-output: #9867e8;
+  --usage-cache-write: #d89336;
+  --usage-reasoning: #d2699b;
+  --held-track: #505a6e;
+  --z-canvas: 1;
+  --z-chrome: 20;
+  --z-workbench: 40;
+  --z-popover: 60;
+  --z-toast: 80;
 
   /* Theme-invariant aliases (resolve against the active palette). ----- */
   --atlas-edge-dependency: var(--text-secondary);
@@ -100,7 +104,7 @@
   color-scheme: light;
 
   /* Surfaces: a cool paper canvas lifts white Task cards a full tonal step. */
-  --bg-canvas: #f4f6f9; --bg-surface: #ffffff; --task-surface: #ffffff; --bg-well: #eef1f6; --bg-hover: #f0f3f7;
+  --bench-raised: #fff; --card-line: #e5e7eb; --bg-canvas: #f4f6f9; --bg-surface: #ffffff; --task-surface: #ffffff; --bg-well: #eef1f6; --bg-hover: #f0f3f7;
   --bg-active: #e7ebf1; --bg-selected: #f3f1ff; --bg-overlay: rgba(0, 0, 0, 0.35); --bg-raised: #fff; --selection-ring: #7468c5;
 
   /* Borders: gentle slate steps, present enough to hold adjacent cards apart. */
@@ -164,7 +168,7 @@
   :root:not([data-theme="light"]) {
     color-scheme: dark;
 
-    --bg-canvas: #0b0d11; --bg-surface: #181c24; --task-surface: #14171d; --bg-well: #20252f; --bg-hover: #272e39;
+    --bench-raised: #1a1d24; --card-line: #252934; --bg-canvas: #0b0c0f; --bg-surface: #181c24; --task-surface: #14171d; --bg-well: #20252f; --bg-hover: #272e39;
     --bg-active: #1d232e; --bg-selected: #1b1e36; --bg-overlay: rgba(0, 0, 0, 0.50); --bg-raised: #242a35; --selection-ring: #9698c9;
 
     --border-subtle: #232936; --border-default: #2c3443; --border-strong: #3c4658;
@@ -211,7 +215,7 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --bg-canvas: #0b0d11; --bg-surface: #181c24; --task-surface: #14171d; --bg-well: #20252f; --bg-hover: #272e39;
+  --bench-raised: #1a1d24; --card-line: #252934; --bg-canvas: #0b0c0f; --bg-surface: #181c24; --task-surface: #14171d; --bg-well: #20252f; --bg-hover: #272e39;
   --bg-active: #1d232e; --bg-selected: #1b1e36; --bg-overlay: rgba(0, 0, 0, 0.50); --bg-raised: #242a35; --selection-ring: #9698c9;
 
   --border-subtle: #232936; --border-default: #2c3443; --border-strong: #3c4658;

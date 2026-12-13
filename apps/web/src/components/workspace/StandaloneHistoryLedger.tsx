@@ -1,29 +1,29 @@
 /**
  * Collapsible Bottom History Ledger (outside canvas transform).
  *
- * Docked to the bottom of the Topology column, collapsed by default so the
- * infinite 2D Topology canvas keeps full vertical breathing room. Renders
- * isolated terminal Tasks (`finished` newest-first, plus a nested collapsible
- * `Cancelled` tombstone section collapsed by default) in crisp 1:1 DOM.
+ * Shared by both layouts. Terminal rows are newest first, with cancelled
+ * tasks grouped in their own disclosure. Archive-only spaces start expanded.
  */
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArchiveToggle } from "./ArchiveToggle";
+import { isTaskArchived } from "../../model/taskFilters";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Ban, CheckCircle2, ChevronRight, Search, X } from "lucide-react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
-import { CANCEL_STATE_LABELS, formatDuration, formatRelativeTime } from "../../format";
+import { CANCEL_STATE_LABELS, formatDuration } from "../../format";
 import { workerLabel } from "../../model/workerPresence";
 import { shortId } from "../../model/shortId";
-import { taskDisplayTitle } from "../../model/taskDisplay";
+import { selectTaskPresentation } from "../../model/taskPresentation";
+import { useTaskCardFacts } from "../../state/TaskCardFacts";
 
 export interface StandaloneHistoryLedgerProps {
   readonly workers?: readonly WorkerRecord[];
-  readonly finderTarget?: string | null;
-  readonly onFinderFocus?: () => void;
+  readonly archiveOnly?: boolean;
   readonly finished: readonly SnapshotTaskSummary[];
   readonly cancelled: readonly SnapshotTaskSummary[];
   readonly selectedTaskId: string | null;
-  readonly onSelectTask: (taskId: string) => void;
+  readonly onSelectTask: (taskId: string, order: string[]) => void;
   /** Optional controlled open state so the quiet canvas button can expand it. */
   readonly open?: boolean;
   readonly onToggleOpen?: (next: boolean) => void;
@@ -44,15 +44,16 @@ export function StandaloneHistoryLedger({
   finished,
   cancelled,
   workers = [],
+  archiveOnly = false,
   selectedTaskId,
   onSelectTask,
-  finderTarget,
-  onFinderFocus,
   open: controlledOpen,
   onToggleOpen,
 }: StandaloneHistoryLedgerProps) {
+  const context = useTaskCardFacts();
   const [internalOpen, setInternalOpen] = useState(false);
-  const [cancelledOpen, setCancelledOpen] = useState(false);
+  const [cancelledChoice, setCancelledOpen] = useState<boolean | null>(null);
+  const cancelledOpen = cancelledChoice ?? archiveOnly;
 
   const open = controlledOpen ?? internalOpen;
   const toggleOpen = (): void => {
@@ -73,28 +74,16 @@ export function StandaloneHistoryLedger({
   function workerName(task: SnapshotTaskSummary) {
     return task.claimedWorkerId ? workerNames.get(task.claimedWorkerId) ?? shortId(task.claimedWorkerId) : "—";
   }
-  const matches = (task: SnapshotTaskSummary) => !term || [task.title, task.id, task.status, workerName(task)].some(value => value.toLowerCase().includes(term));
+  const [archiveChoice, setIncluded] = useState<boolean | null>(null);
+  const included = archiveChoice ?? archiveOnly;
+  const archivedCount = finished.filter(isTaskArchived).length + cancelled.filter(isTaskArchived).length;
+  const matches = (task: SnapshotTaskSummary) => (included || !isTaskArchived(task)) && (!term || [task.title, task.id, task.status, workerName(task)].some(value => value.toLowerCase().includes(term)));
   const finishedRows = finished.filter(matches);
   const cancelledRows = cancelled.filter(matches);
   useLayoutEffect(() => {
     if (savedScroll.current !== null && scrollRef.current) scrollRef.current.scrollTop = savedScroll.current;
     savedScroll.current = null;
   }, [selectedTaskId]);
-  const ledgerRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (!open || !finderTarget) return;
-    if (query) { setQuery(""); return; }
-    if (!cancelledOpen && cancelled.some(task => task.id === finderTarget)) {
-      setCancelledOpen(true);
-      return;
-    }
-    const row = ledgerRef.current?.querySelector<HTMLElement>(`[data-task-id="${CSS.escape(finderTarget)}"]`);
-    if (row) {
-      row.focus();
-      onFinderFocus?.();
-    }
-  }, [open, finderTarget, cancelledOpen, cancelled, onFinderFocus, query]);
-
   const totalCount = finished.length + cancelled.length;
   if (totalCount === 0) {
     return null;
@@ -104,28 +93,29 @@ export function StandaloneHistoryLedger({
     const cancelled = task.status === "cancelled";
     const Icon = cancelled ? Ban : CheckCircle2;
     const warning = task.cancelState === "failed" || task.cancelState === "uncertain" ? task.cancelState : null;
-    const steps = task.progressSummary;
+    const model = selectTaskPresentation(task, context);
+    const steps = model.progress;
     return <li key={task.id}>
       <button type="button" className="history-ledger-row" data-task-id={task.id} data-selected={task.id === selectedTaskId || undefined}
         onClick={() => {
           savedScroll.current = scrollRef.current?.scrollTop ?? null;
-          onSelectTask(task.id);
+          onSelectTask(task.id, [...finishedRows, ...(term || cancelledOpen ? cancelledRows : [])].map(row => row.id));
         }}>
         <Icon size={13} className="history-ledger-icon" data-tone={task.status} aria-hidden="true" />
         <span className="history-ledger-row-title" data-cancelled={cancelled || undefined}>
-          {taskDisplayTitle(task)} {warning && <small className="history-ledger-warn" title={CANCEL_STATE_LABELS[warning]}>{warning === "uncertain" ? "Uncertain" : "Failed"}</small>}
+          {model.archived && <span className="list-panel-archived-tag mr-1">Archived</span>}
+          <span>{model.title}</span> {warning && <small className="history-ledger-warn" title={CANCEL_STATE_LABELS[warning]}>{warning === "uncertain" ? "Uncertain" : "Failed"}</small>}
         </span>
-        <span className="history-ledger-worker truncate" title={task.claimedWorkerId ?? undefined}>{workerName(task)}</span>
+        <span className="history-ledger-worker truncate" title={task.claimedWorkerId ?? undefined}>{model.worker.kind === "preferred" ? `Pref ${model.worker.label}` : workerName(task)}</span>
         <span className="history-ledger-meta">{steps?.totalSteps ? `${steps.resolvedSteps}/${steps.totalSteps}` : "—"}</span>
         <span className="history-ledger-meta">{durationText(task) ?? "—"}</span>
-        <span className="history-ledger-meta">{formatRelativeTime(task.updatedAtMs)}</span>
+        <span className="history-ledger-meta">{model.relativeTime}</span>
       </button>
     </li>;
   }
 
   return (
     <section
-      ref={ledgerRef}
       className="history-ledger"
       data-open={open}
       aria-label="History ledger"
@@ -155,6 +145,7 @@ export function StandaloneHistoryLedger({
           {open ? (
             <>
               <div className="history-ledger-tools">
+                <ArchiveToggle count={archivedCount} included={included} onChange={setIncluded} />
                 {searchOpen && <input autoFocus type="search" aria-label="Search history" placeholder="Search tasks or workers…" value={query} onChange={e => setQuery(e.target.value)} />}
                 <button type="button" className="icon-button" aria-label={searchOpen ? "Close history search" : "Search history"} aria-expanded={searchOpen}
                   onClick={() => { setSearchOpen(!searchOpen); setQuery(""); }}>{searchOpen ? <X size={14} /> : <Search size={14} />}</button>
@@ -169,7 +160,7 @@ export function StandaloneHistoryLedger({
                     onClick={() => setCancelledOpen(!cancelledOpen)}><ChevronRight size={12} className="history-ledger-chevron" data-open={Boolean(term) || cancelledOpen} />Cancelled ({cancelledRows.length})</button>
                   {(term || cancelledOpen) && <ul className="history-ledger-list">{cancelledRows.map(renderRow)}</ul>}
                 </div>}
-                {!finishedRows.length && !cancelledRows.length && <p className="detail-empty">No matching tasks.</p>}
+                {!finishedRows.length && !cancelledRows.length && <p className="detail-empty">{!included && archivedCount === totalCount ? "All tasks in this history are archived." : "No matching tasks."}</p>}
               </div>
             </>
           ) : null}

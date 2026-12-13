@@ -6,59 +6,40 @@
  */
 
 import { useCallback, useMemo, useState } from "react";
-import type { RefObject } from "react";
 
-import type { HubClient } from "../api/client";
-import type { SnapshotTaskSummary, Space, TaskRecord, WorkerRecord } from "../api/types";
-import { buildTaskContextIndex } from "../model/taskContext";
-import { taskDisplayTitle } from "../model/taskDisplay";
-import { isWorkerOnline } from "../model/workerPresence";
+import type { SnapshotTaskSummary, Space, WorkerRecord } from "../api/types";
+import { partitionTopologyTasks } from "../model/topologyPartition";
+import { buildTaskRelationIndex } from "../model/taskRelations";
+import { countStatuses } from "../model/taskIndex";
+import { isTaskArchived } from "../model/taskFilters";
 import { useTaskFilters } from "./useTaskFilters";
 import { useTaskSpaces } from "./useTaskSpaces";
-import { useCancelReasons } from "./useCancelReasons";
 import { useWorkspaceOutline } from "./useWorkspaceOutline";
-import type { ConnectionStatus } from "./useHub";
 
 export function useWorkspaceModel({
   tasks,
   workers,
   catalog,
-  selectedTaskId,
-  selectedTask,
-  clientRef,
-  connection,
 }: {
   readonly tasks: readonly SnapshotTaskSummary[];
   readonly workers: readonly WorkerRecord[];
   readonly catalog: readonly Space[] | null;
-  readonly selectedTaskId: string | null;
-  readonly selectedTask?: TaskRecord | null;
-  readonly clientRef: RefObject<HubClient | null>;
-  readonly connection: ConnectionStatus;
 }) {
-  const {
-    spaces,
-    spaceIdByTaskId,
-    currentSpace,
-    setSpace,
-    scopedTasks,
-  } = useTaskSpaces(tasks, catalog);
+  const { spaces, currentSpace, setSpace, scopedTasks } = useTaskSpaces(tasks, catalog);
 
+  const graph = useMemo(() => buildTaskRelationIndex(tasks), [tasks]);
   const filters = useTaskFilters(scopedTasks);
   const {
     perspective,
     setPerspective,
     statuses,
-    setStatuses,
     toggleStatus,
     clearStatuses,
     archivedCount,
     sort,
-    sortByColumn,
     selection,
     visibleTasks,
     perspectiveTasks,
-    perspectiveCounts,
     activeCount,
   } = filters;
 
@@ -79,80 +60,59 @@ export function useWorkspaceModel({
    */
   const focusOutlineTasks = useMemo(
     () =>
-      focusWorkerId === null
-        ? scopedTasks
-        : scopedTasks.filter((task) => task.claimedWorkerId === focusWorkerId),
+      focusWorkerId === null ? scopedTasks : scopedTasks.filter((task) => task.claimedWorkerId === focusWorkerId),
     [focusWorkerId, scopedTasks],
   );
-  const { rows, allExpanded, hasTreeRows, toggleExpand, toggleExpandAll } =
-    useWorkspaceOutline(focusOutlineTasks, currentSpace, selection, sort);
+  // Partition before narrowing by status. A filter must not sever an edge and
+  // silently move the matching terminal endpoint into History.
+  const topology = useMemo(
+    () =>
+      partitionTopologyTasks(
+        focusWorkerId === null
+          ? perspectiveTasks
+          : perspectiveTasks.filter((task) => task.claimedWorkerId === focusWorkerId),
+      ),
+    [perspectiveTasks, focusWorkerId],
+  );
+  const canvasCounts = useMemo(() => countStatuses(topology.canvasTasks), [topology]);
+  // A space containing only archived tasks should still be readable on first entry.
+  const archiveOnly = archivedCount > 0 && archivedCount === scopedTasks.length;
+  const [listChoice, setListChoice] = useState<boolean | null>(null);
+  const includeListArchived = listChoice ?? archiveOnly;
+  const listArchivedCount = focusFilteredTasks.filter(isTaskArchived).length;
+  const outlineTasks = useMemo(
+    () => (includeListArchived ? focusOutlineTasks : focusOutlineTasks.filter((task) => !isTaskArchived(task))),
+    [focusOutlineTasks, includeListArchived],
+  );
+  const { rows, allExpanded, hasTreeRows, toggleExpand, toggleExpandAll } = useWorkspaceOutline(
+    outlineTasks,
+    currentSpace,
+    selection,
+    sort,
+  );
 
   /* Switching scope clears the status narrowing: the new set is a fresh view,
      not the old Space's filter applied to unfamiliar Tasks. */
   const changeSpace = useCallback(
     (space: string) => {
       clearStatuses();
+      setListChoice(null);
       setSpace(space);
     },
     [clearStatuses, setSpace],
   );
-  const clearFilter = useCallback(() => {
-    clearStatuses();
-  }, [clearStatuses]);
 
-  /* A Task hidden by the current view can never stay selected. */
-  const visibleTaskIds = useMemo(
-    () => new Set(visibleTasks.map((task) => task.id)),
-    [visibleTasks],
-  );
-
-  /** Snapshot facts for the selected Task, used while its detail read is pending. */
-  const selectedSummary = useMemo(
-    () => tasks.find((task) => task.id === selectedTaskId) ?? null,
-    [selectedTaskId, tasks],
-  );
-
-  /* A Worker's tasks are one quick filter away from the Workers drawer. */
+  /* A Worker's tasks are one quick filter away from the Workers workbench. */
   const focusWorker = useMemo(
-    () =>
-      focusWorkerId === null
-        ? null
-        : workers.find((worker) => worker.workerId === focusWorkerId) ?? null,
+    () => (focusWorkerId === null ? null : (workers.find((worker) => worker.workerId === focusWorkerId) ?? null)),
     [focusWorkerId, workers],
   );
-  const focusWorkerTaskCount =
-    focusWorkerId === null ? 0 : focusFilteredTasks.length;
-
-  const taskLabels = useMemo(
-    () => new Map(tasks.map((task) => [task.id, taskDisplayTitle(task)] as const)),
-    [tasks],
-  );
-  const workerOnline = useMemo(
-    () => new Map(workers.map((worker) => [worker.workerId, isWorkerOnline(worker)] as const)),
-    [workers],
-  );
-  const cancelReasonById = useCancelReasons(tasks, clientRef, connection, selectedTask ?? null);
-  const taskContextById = useMemo(
-    () => buildTaskContextIndex(tasks, cancelReasonById),
-    [cancelReasonById, tasks],
-  );
-  const selectedAncestorIds = useMemo(() => {
-    const result = new Set<string>();
-    if (selectedTaskId === null) return result;
-    const byId = new Map(tasks.map((task) => [task.id, task] as const));
-    let current = byId.get(selectedTaskId)?.parentTaskId ?? null;
-    while (current !== null && !result.has(current)) {
-      result.add(current);
-      current = byId.get(current)?.parentTaskId ?? null;
-    }
-    return result;
-  }, [selectedTaskId, tasks]);
+  const focusWorkerTaskCount = focusWorkerId === null ? 0 : focusFilteredTasks.length;
 
   return {
-    tasks,
+    graph,
     workers,
     spaces,
-    spaceIdByTaskId,
     currentSpace,
     setSpace,
     scopedTasks,
@@ -160,16 +120,16 @@ export function useWorkspaceModel({
     perspective,
     setPerspective,
     statuses,
-    setStatuses,
     toggleStatus,
     clearStatuses,
     archivedCount,
-    sort,
-    sortByColumn,
-    selection,
     visibleTasks,
-    perspectiveTasks,
-    perspectiveCounts,
+    topology,
+    canvasCounts,
+    listArchivedCount,
+    includeListArchived,
+    archiveOnly,
+    setIncludeListArchived: setListChoice,
     activeCount,
     filterActive,
     focusWorkerId,
@@ -181,14 +141,8 @@ export function useWorkspaceModel({
     toggleExpand,
     toggleExpandAll,
     changeSpace,
-    clearFilter,
-    visibleTaskIds,
-    selectedSummary,
+    clearFilter: clearStatuses,
     focusWorker,
     focusWorkerTaskCount,
-    taskLabels,
-    workerOnline,
-    taskContextById,
-    selectedAncestorIds,
   };
 }

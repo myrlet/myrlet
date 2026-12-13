@@ -368,7 +368,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     ).toEqual(["0", "1", "2", "3", "4", "5", "6"]);
   });
 
-  it("exposes compact primary actions; the raw archive and jumps sit in the overflow menu", () => {
+  it("surfaces jumps and offers bulk expansion and raw archive actions in the menu", () => {
     const task = makeTaskRecord("task-icon-actions", {
       status: "finished",
       activityCount: allKinds.length,
@@ -392,17 +392,16 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       expect(button.querySelector("svg")).not.toBeNull();
     }
     expect(container.querySelector(".activity-toolbar-utilities")).not.toBeNull();
-    // Top/Latest no longer occupy their own hit targets on the toolbar.
-    expect(screen.queryByRole("button", { name: "Top" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Latest" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Top" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Bottom" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "More Activity actions" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Last message" }));
     expect(onOpenLastMessage).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: "More Activity actions" }));
-    expect(screen.getByRole("menuitem", { name: /Jump to first event/ })).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: /Jump to latest event/ })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: /Expand all/ })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: /Collapse all/ })).toBeTruthy();
     fireEvent.click(screen.getByRole("menuitem", { name: /Download raw logs/ }));
     expect(onDownloadArchive).toHaveBeenCalledTimes(1);
   });
@@ -681,4 +680,43 @@ describe("ActivityTabView focus idempotency", () => {
     expect(expandState(view.container)).toBe("true");
     expect(scroll.mock.calls.length).toBe(scrollsAfterFocus);
   });
+});
+
+it("keeps the reading anchor across incremental batches and counts only subsequent rows", async () => {
+  const task = makeTaskRecord("paged-reader", { activityCount: 6 });
+  const pane = (count: number) => (
+    <div className="detail-body">
+      <ActivityTabView task={task} hideTelemetry onCopyText={vi.fn()}
+        activity={{ ...makeActivityState(allKinds.slice(0, count)), hasMore: count < 6 }} />
+    </div>
+  );
+  const view = render(pane(2));
+  const body = view.container.firstElementChild as HTMLElement;
+  Object.defineProperties(body, { scrollHeight: { value: 1200 }, clientHeight: { value: 300 } });
+  body.scrollTo = vi.fn();
+  body.scrollTop = 120;
+  fireEvent.scroll(body);
+  view.rerender(pane(4));
+  view.rerender(pane(6));
+  await act(async () => { await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
+  expect(body.scrollTo).not.toHaveBeenCalled();
+  expect(body.scrollTop).toBe(120);
+  fireEvent.click(screen.getByText("4 new events ↓"));
+  expect(body.scrollTo).toHaveBeenCalledWith({ top: 1200, behavior: "auto" });
+});
+
+it("renders Assistant Markdown, copy icon and a stable event clock on expansion", async () => {
+  const item: ActivityItem = { seq: 1, timestampMs: 1234, kind: "message", data: {
+    role: "assistant", status: "completed", text: "## Delivered\n\n**Done** https://example.com",
+  } };
+  const { container } = render(<ActivityTabView task={makeTaskRecord("timestamp")} hideTelemetry
+    activity={makeActivityState([item])} onCopyText={vi.fn()} />);
+  const clock = container.querySelector("time");
+  expect(clock?.dateTime).toBe(new Date(1234).toISOString());
+  expect(container.querySelector(".activity-controls .activity-spark")).toBeTruthy();
+  fireEvent.click(container.querySelector(".activity-toggle")!);
+  expect(await screen.findByRole("heading", { name: "Delivered" })).toBeTruthy();
+  expect(screen.getByRole("link").getAttribute("href")).toContain("example.com");
+  expect(screen.getByTitle("Copy message").querySelector("svg")).toBeTruthy();
+  expect(container.querySelector("time")).toBe(clock);
 });

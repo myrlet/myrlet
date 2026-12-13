@@ -13,11 +13,10 @@ import {
   GROUP_PADDING,
   STANDALONE_HEADER_HEIGHT,
   buildSpatialLayout,
-  computeSpatialEdges,
 } from "../spatialLayout";
 import type { SpatialLayout } from "../spatialLayout";
 import type { AtlasEdge, AtlasPosition } from "../workAtlasLayout";
-import { NODE_WIDTH, nodeHeightFor } from "../workAtlasLayout";
+import { computeAtlasEdges, NODE_WIDTH, nodeHeightFor } from "../workAtlasLayout";
 import type { AtlasOffsets } from "./atlasOffsets";
 
 export interface SpatialModel {
@@ -105,7 +104,7 @@ export function useSpatialModel(
   }, [positions, spatial]);
 
   const edges = useMemo(
-    () => computeSpatialEdges(spatial.nodes.map((node) => node.task), positions),
+    () => computeAtlasEdges(spatial.nodes.map((node) => node.task), positions),
     [positions, spatial],
   );
 

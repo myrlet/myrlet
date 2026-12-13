@@ -1,3 +1,4 @@
+import { useWorkspaceStore } from "../state/useWorkspaceStore";
 /**
  * UI-03: a rotated credential is shown once and survives the Worker leaving the
  * active filter.
@@ -17,7 +18,10 @@ import type { WorkerRecord } from "../api/types";
 import { makeSnapshot, makeWorker, workerDetail } from "../test/fixtures";
 import { WorkersView } from "./WorkersView";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  useWorkspaceStore.getState().resetWorkspaceUi();
+});
 
 const ALPHA = makeWorker("Z3WSN42Z2Y8RWWK1", { name: "Alpha" });
 const BRAVO = makeWorker("RYVH4HP0V2TM06NP", { name: "Bravo" });
@@ -50,7 +54,6 @@ function Harness({ initial }: { readonly initial: readonly WorkerRecord[] }) {
       onSelectTask={() => undefined}
       onOpenPairing={() => undefined}
       onCopyText={() => undefined}
-      onClose={() => undefined}
     />
   );
 }
@@ -67,10 +70,7 @@ describe("WorkersView one-time credential", () => {
       await Promise.resolve();
     });
     fireEvent.click(
-      within(screen.getByRole("group", { name: "Filter Workers by status" })).getByRole(
-        "button",
-        { name: /Online/ },
-      ),
+      within(screen.getByRole("group", { name: "Filter Workers by status" })).getByRole("button", { name: /Online/ }),
     );
 
     fireEvent.click(screen.getByLabelText("More actions"));
@@ -84,18 +84,18 @@ describe("WorkersView one-time credential", () => {
     expect(detail?.getAttribute("aria-label")).toBe("Bravo details");
 
     fireEvent.click(
-      within(screen.getByRole("group", { name: "Filter Workers by status" })).getByRole(
-        "button",
-        { name: /^All/ },
-      ),
+      within(screen.getByRole("group", { name: "Filter Workers by status" })).getByRole("button", { name: /^All/ }),
     );
     fireEvent.click(screen.getByRole("option", { name: /Alpha/ }));
     fireEvent.click(screen.getByRole("option", { name: /Bravo/ }));
 
+    await act(async () => {
+      await Promise.resolve();
+    });
     expect(screen.queryByText("New credential (shown once)")).toBeNull();
   });
 
-  it("keeps the drawer when the only Worker leaves the visible filter", async () => {
+  it("keeps the selection when the only Worker leaves the visible filter", async () => {
     render(<Harness initial={[ALPHA]} />);
     await act(async () => {
       await Promise.resolve();
@@ -103,10 +103,7 @@ describe("WorkersView one-time credential", () => {
 
     fireEvent.click(screen.getByRole("option", { name: /Alpha/ }));
     fireEvent.click(
-      within(screen.getByRole("group", { name: "Filter Workers by status" })).getByRole(
-        "button",
-        { name: /Online/ },
-      ),
+      within(screen.getByRole("group", { name: "Filter Workers by status" })).getByRole("button", { name: /Online/ }),
     );
     fireEvent.click(screen.getByLabelText("More actions"));
     fireEvent.click(screen.getByText("Rotate credential"));
@@ -127,17 +124,16 @@ describe("WorkersView one-time credential", () => {
       await Promise.resolve();
     });
 
-    expect(screen.getByRole("button", { name: "1 Pending" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Pending 1" })).toBeTruthy();
     // ALPHA is online; the connected-but-unapproved Worker is not offline too.
     expect(screen.queryByText(/offline ·/)).toBeNull();
     expect(
       within(screen.getByRole("group", { name: "Filter Workers by status" }))
-        .getByRole("button", { name: /Offline/ })
-        .hasAttribute("disabled"),
-    ).toBe(true);
+        .queryByRole("button", { name: /Offline/ }),
+    ).toBeNull();
   });
 
-  it("closes an unrelated drawer when a manual status filter excludes it", async () => {
+  it("switches to a matching worker when a manual status filter excludes it", async () => {
     const pendingWorker = makeWorker("8CTM7GV8J5F68G9W", {
       name: "Pending Box",
       approval: "pending",
@@ -149,22 +145,20 @@ describe("WorkersView one-time credential", () => {
     });
 
     fireEvent.click(screen.getByRole("option", { name: /Alpha/ }));
-    expect(
-      document.querySelector(".workers-detail-drawer")?.getAttribute("aria-label"),
-    ).toBe("Alpha detail drawer");
+    expect(document.querySelector(".worker-detail")?.getAttribute("aria-label")).toBe("Alpha details");
 
     fireEvent.click(
-      within(screen.getByRole("group", { name: "Filter Workers by status" })).getByRole(
-        "button",
-        { name: /Pending/ },
-      ),
+      within(screen.getByRole("group", { name: "Filter Workers by status" })).getByRole("button", { name: /Pending/ }),
     );
 
-    expect(document.querySelector(".workers-detail-drawer")).toBeNull();
+    expect(document.querySelector(".worker-detail")?.getAttribute("aria-label")).toBe("Pending Box details");
+    await act(async () => {
+      await Promise.resolve();
+    });
     expect(screen.getByRole("option", { name: /Pending Box/ })).toBeTruthy();
   });
 
-  it("supports Overview-first rows, clickable Pending chip, Claimable Queue, and rotatedAtMs in Drawer", async () => {
+  it("supports worker rows, pending filter, claimable queue, and rotation date", async () => {
     const onSelectTask = vi.fn();
     const pendingWorker = makeWorker("8CTM7GV8J5F68G9W", {
       name: "Pending Box",
@@ -211,26 +205,28 @@ describe("WorkersView one-time credential", () => {
         onSelectTask={onSelectTask}
         onOpenPairing={() => undefined}
         onCopyText={() => undefined}
-        onClose={() => undefined}
       />,
     );
 
     // Overview row surfaces multi-harness icons and unknown capability warning.
     const row = screen.getByRole("option", { name: /Build Host/ });
-    expect(row.querySelector('.worker-row-harnesses [data-kind="claude"]')).not.toBeNull();
-    expect(row.querySelector('.worker-row-harnesses [data-kind="codex"]')).not.toBeNull();
+    expect(row.textContent).toContain("Claude");
+    expect(row.textContent).toContain("Codex");
     expect(row.textContent).toContain("1 unknown");
 
     // Click row to open Drawer and inspect Claimable Queue, Segmented Capacity, and rotatedAtMs.
     fireEvent.click(row);
     const claimableBtn = await screen.findByRole("button", { name: "Run GPU benchmark" });
     fireEvent.click(claimableBtn);
-    expect(onSelectTask).toHaveBeenCalledWith("task_claimable_1");
+    expect(onSelectTask).toHaveBeenCalledWith("task_claimable_1", ["task_claimable_1"]);
     expect(screen.getByText(/Credential rotated/)).toBeTruthy();
-    expect(document.querySelectorAll(".workers-detail-drawer .worker-capacity-segment")).toHaveLength(4);
+    expect(document.querySelectorAll(".worker-detail .fleet-slots > span")).toHaveLength(4);
 
     // Click Pending chip to filter.
-    fireEvent.click(screen.getByRole("button", { name: "1 Pending" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pending 1" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
     expect(screen.getByRole("option", { name: /Pending Box/ })).toBeTruthy();
     expect(screen.queryByRole("option", { name: /Build Host/ })).toBeNull();
   });

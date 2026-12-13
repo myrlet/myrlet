@@ -2,10 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { makeTaskRecord } from "../../test/fixtures";
 import {
-  ARTIFACT_PREVIEW_MAX_BYTES,
   artifactExtension,
   artifactKind,
-  isPreviewableKind,
   projectArtifact,
   taskArtifacts,
 } from "./artifacts";
@@ -39,13 +37,9 @@ describe("artifact classification", () => {
     /* HTML and SVG expose file metadata. */
     expect(artifactKind("page.html")).toBe("html");
     expect(artifactKind("change.patch")).toBe("diff");
-    expect(isPreviewableKind(artifactKind("page.html"))).toBe(false);
-    expect(isPreviewableKind(artifactKind("vector.svg"))).toBe(false);
-    expect(isPreviewableKind(artifactKind("notes.md"))).toBe(true);
-    expect(isPreviewableKind(artifactKind("main.rs"))).toBe(true);
   });
 
-  it("projects the deliverable into typed Artifacts with bounded previews", () => {
+  it("projects the deliverable into typed Artifacts with file metadata", () => {
     const task = makeTaskRecord("typed", {
       deliverable: {
         summary: null,
@@ -59,6 +53,5 @@ describe("artifact classification", () => {
     });
     expect(taskArtifacts(task).map((item) => item.kind)).toEqual(["markdown", "file"]);
     expect(projectArtifact(task.deliverable.artifacts[0]).extension).toBe("md");
-    expect(ARTIFACT_PREVIEW_MAX_BYTES).toBe(256 * 1024);
   });
 });

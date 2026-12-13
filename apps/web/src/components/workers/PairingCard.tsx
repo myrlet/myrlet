@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CreateEnrollmentCodeRequest, CreateEnrollmentCodeResponse } from "../../api/types";
 import { buildPairCommand, formatTimestamp } from "../../format";
 import { describeIssueError } from "../../api/errors";
-import { useEscapeLayer } from "../../state/useEscapeLayer";
+import { Dialog } from "../../shared/ui/Dialog";
 
 export interface PairingCardProps {
   readonly baseUrl: string;
@@ -21,7 +21,6 @@ export interface PairingCardProps {
  * live; the card owns only the lifetime and suggested-ID inputs.
  */
 export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onCopyText, onClose }: PairingCardProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const lifetimeRef = useRef<HTMLInputElement>(null);
   const copyRef = useRef<HTMLButtonElement>(null);
   const [lifetime, setLifetime] = useState("600");
@@ -29,19 +28,6 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
   const [error, setError] = useState("");
   const [now, setNow] = useState(Date.now);
   const seenCode = useRef(false);
-  useEscapeLayer(true, onClose);
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog === null) return;
-    const opener = document.activeElement;
-    if (typeof dialog.showModal === "function") dialog.showModal();
-    else dialog.setAttribute("open", "");
-    return () => {
-      if (typeof dialog.close === "function" && dialog.open) dialog.close();
-      else dialog.removeAttribute("open");
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
-    };
-  }, []);
   useEffect(() => {
     if (!issued) return;
     seenCode.current = true;
@@ -65,15 +51,7 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
     const control = showCode ? copyRef : lifetimeRef;
     control.current?.focus();
   }, [showCode]);
-  return <dialog ref={dialogRef} id="worker-pairing" className="worker-pair-dialog" aria-labelledby="pair-dialog-title"
-    onCancel={e => { e.preventDefault(); onClose(); }} onKeyDown={e => {
-      e.stopPropagation();
-      if (e.key === "Escape") { e.preventDefault(); onClose(); }
-    }}
-    onClick={e => { if (e.target === dialogRef.current) {
-      const rect = dialogRef.current.getBoundingClientRect();
-      if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) onClose();
-    } }}>
+  return <Dialog label="Pair a Worker" className="worker-pair-dialog" onClose={onClose} initialFocus={showCode ? copyRef : lifetimeRef}>
     <div className="pairing-card">
       <header className="pair-dialog-heading"><h2 id="pair-dialog-title" className="pairing-title">Pair a Worker</h2>
         <button type="button" className="icon-button" aria-label="Close pairing dialog" onClick={onClose}><X size={16}/></button></header>
@@ -97,5 +75,5 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
         <div className="pairing-action"><button type="button" className="button button-ghost" disabled={busy} onClick={onClose}>Cancel</button><button type="submit" className="button button-primary" disabled={busy}>{busy ? "Generating…" : "Generate Pairing Code"}</button></div>
       </form>}
     </div>
-  </dialog>;
+  </Dialog>;
 }

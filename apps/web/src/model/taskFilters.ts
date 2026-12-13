@@ -16,6 +16,7 @@
  */
 
 import type { SnapshotTaskSummary, TaskStatus } from "../api/types";
+import { toggleIn } from "../shared/toggleIn";
 import { compareTasks, taskProgressSummary } from "./taskIndex";
 import type { TaskTreeSource } from "./taskIndex";
 
@@ -57,17 +58,6 @@ export function isTaskArchived(
 }
 
 export const EMPTY_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>();
-
-/** Add or remove one value without mutating the caller's set. */
-export function toggleIn<T>(current: ReadonlySet<T>, value: T): ReadonlySet<T> {
-  const next = new Set(current);
-  if (next.has(value)) {
-    next.delete(value);
-  } else {
-    next.add(value);
-  }
-  return next;
-}
 
 export function toggleStatus(
   current: ReadonlySet<TaskStatus>,

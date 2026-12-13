@@ -44,3 +44,12 @@ describe("partitionTopologyTasks", () => {
     expect(result.standaloneCancelled).toEqual([]);
   });
 });
+
+it("keeps an archived endpoint in History and includes every terminal task in By Worker", () => {
+  const archived = makeSnapshot("archived", { status: "finished", archivedAtMs: 1 });
+  const connected = makeSnapshot("connected", { status: "finished", dependencies: ["active"] });
+  const active = makeSnapshot("active", { status: "queued", dependencies: ["archived"] });
+  const tasks = [archived, connected, active];
+  expect(partitionTopologyTasks(tasks).standaloneFinished).toEqual([archived]);
+  expect(partitionTopologyTasks(tasks, "workers").canvasTasks).toEqual([active]);
+});

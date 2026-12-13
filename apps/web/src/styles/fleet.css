@@ -1,0 +1,611 @@
+/* The lens is centered independently of the space picker and fleet controls. */
+@media (min-width: 1200px) {
+  .workspace-bar {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+  }
+}
+.workspace-bar .fleet-trigger {
+  border-radius: var(--radius-pill);
+  gap: 5px;
+  white-space: nowrap;
+}
+.fleet-trigger .connection-dot,
+.lane-heading .connection-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.fleet-trigger .connection-dot[data-state="online"],
+.lane-heading .connection-dot[data-state="online"] {
+  background: var(--status-online-fg);
+}
+.worker-slots-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+  width: 100%;
+  background: var(--bg-canvas);
+}
+.worker-slots-view > :is(.worker-cluster, .worker-cluster-empty) {
+  padding: 13px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+.worker-cluster .worker-cluster-label {
+  order: -1;
+}
+.worker-cluster .worker-cluster-bar {
+  flex: 1 1 120px;
+  width: auto;
+}
+.worker-columns {
+  display: flex;
+  align-items: start;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  gap: 24px;
+  padding: 0 24px 32px;
+  overscroll-behavior: contain;
+}
+.worker-column {
+  display: grid;
+  flex: none;
+  width: 320px;
+  gap: 12px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.worker-column:first-child {
+  margin-inline-start: auto;
+}
+.worker-column:last-child {
+  margin-inline-end: auto;
+}
+.worker-column .slot-task-card {
+  cursor: pointer;
+  height: 208px;
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+}
+.staging-head,
+.worker-lane-header {
+  height: 84px;
+  position: sticky;
+  top: 0;
+  z-index: var(--z-canvas);
+  background: var(--bg-canvas);
+  border: 0;
+  border-bottom: 1px solid var(--border-default);
+  display: flex;
+  justify-content: center;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 9px;
+  padding: 10px 0;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+  text-align: left;
+}
+.worker-lane-header {
+  cursor: pointer;
+}
+.worker-lane-header:hover strong {
+  color: var(--accent);
+}
+.staging-head,
+.lane-heading,
+.lane-telemetry,
+.lane-scope,
+.lane-telemetry > :last-child {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.staging-head {
+  flex-direction: row;
+  justify-content: space-between;
+}
+.lane-heading strong,
+.staging-head strong {
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 600;
+}
+.lane-heading .mono {
+  margin-left: auto;
+}
+.lane-count,
+.lane-scope {
+  flex: none;
+  display: inline-flex;
+  padding: 3px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  background: var(--bg-well);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.lane-stale {
+  color: var(--status-queued-fg);
+}
+.lane-telemetry > :last-child {
+  flex: none;
+  gap: 2px;
+  margin-left: auto;
+  color: var(--accent);
+}
+.lane-empty {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  padding: 16px;
+  color: var(--text-secondary);
+  border: 1px dashed var(--border-default);
+  border-radius: 10px;
+  text-align: center;
+}
+.fleet-nav {
+  grid-column: 1 / 3;
+  color: var(--text-muted);
+}
+.fleet-nav > span {
+  padding-inline: 12px;
+  border-left: 1px solid var(--border-default);
+}
+.fleet-split {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+}
+.fleet-rail,
+.fleet-main {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.fleet-rail {
+  padding: 20px 12px;
+  border-right: 1px solid var(--border-default);
+  background: var(--bg-canvas);
+}
+.fleet-rail header,
+.fleet-filters,
+.fleet-row > span,
+.fleet-name,
+.fleet-contact,
+.fleet-strip,
+.fleet-identity,
+.fleet-telemetry header,
+.worker-tool header,
+.fleet-charts h4,
+.execution-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.fleet-rail header,
+.fleet-row > span,
+.fleet-identity,
+.worker-tool header {
+  justify-content: space-between;
+}
+.fleet-rail header {
+  padding: 0 5px;
+}
+.fleet-rail h2,
+.fleet-main h2,
+.fleet-main h3,
+.fleet-charts h4 {
+  margin: 0;
+  font-weight: 600;
+}
+.fleet-rail h2 {
+  font-size: 16px;
+}
+.fleet-filters {
+  margin: 16px 0;
+  gap: 2px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+.fleet-filters button {
+  flex: none;
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  padding: 5px 4px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+.fleet-filters button:disabled {
+  cursor: default;
+  color: var(--text-muted);
+}
+.fleet-filters button[aria-pressed="true"] {
+  background: var(--bg-active);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.fleet-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  padding: 14px 12px;
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  text-align: left;
+  background: transparent;
+  font-size: 11px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.fleet-row strong {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.fleet-row:hover,
+.fleet-filters button:not(:disabled):hover {
+  background: var(--bg-hover);
+}
+.fleet-row[aria-selected="true"] {
+  background: var(--bg-surface);
+  border-color: var(--border-subtle);
+  box-shadow:
+    inset 2px 0 var(--accent),
+    var(--shadow-card);
+}
+.fleet-row small {
+  color: var(--status-queued-fg);
+}
+.fleet-slots {
+  display: flex;
+  flex: 1;
+  gap: 3px;
+  height: 6px;
+  overflow: hidden;
+  min-width: 0;
+  border-radius: 3px;
+}
+.fleet-slots span {
+  flex: 1;
+  background: var(--border-default);
+  border-radius: 2px;
+}
+.fleet-slots [data-busy] {
+  background: var(--status-dispatched-fg);
+}
+.fleet-main {
+  container: fleet / inline-size;
+  padding: 28px clamp(18px, 3vw, 48px);
+}
+.fleet-main .worker-detail {
+  width: 100%;
+  max-width: 1200px;
+  margin-inline: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+}
+.fleet-identity,
+.fleet-name,
+.fleet-contact,
+.fleet-telemetry header {
+  flex-wrap: wrap;
+}
+.fleet-identity > div {
+  min-width: 0;
+}
+.fleet-name h2 {
+  font-size: 20px;
+  overflow-wrap: anywhere;
+}
+.fleet-contact {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin-top: 8px;
+}
+.worker-detail-actions .activity-overflow-menu {
+  left: auto;
+  right: 0;
+  top: calc(100% + 5px);
+  background: var(--bench-raised);
+  border: 1px solid var(--border-default);
+  box-shadow: 0 10px 32px #0003;
+  animation: none;
+}
+.worker-detail-actions .danger-option {
+  color: var(--status-cancelled-fg);
+}
+.worker-detail-actions .activity-util-btn {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+}
+.worker-pair-dialog.worker-tool {
+  width: min(480px, 92vw);
+  padding: 18px;
+  background: var(--bench-raised);
+}
+.worker-tool:has(.json-body) {
+  width: min(820px, 94vw);
+}
+.worker-tool .worker-edit-form {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.worker-tool header {
+  margin-bottom: 14px;
+}
+.worker-tool .json-body .detail-section-title {
+  display: none;
+}
+.fleet-strip {
+  font-size: 12px;
+  gap: 14px;
+  color: var(--text-secondary);
+}
+.fleet-strip strong {
+  color: var(--text-primary);
+}
+.fleet-main h3,
+.fleet-executions > header .worker-section-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: normal;
+  text-transform: none;
+}
+.fleet-telemetry {
+  border-block: 1px solid var(--border-subtle);
+  padding-block: 22px;
+}
+.fleet-telemetry header {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 16px;
+}
+.fleet-telemetry .worker-metrics-windows {
+  margin-left: auto;
+}
+.fleet-charts {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.fleet-charts > section {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--task-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  padding: 16px;
+}
+.fleet-charts h4 {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.fleet-charts strong {
+  font: 500 clamp(14px, 1.55cqi, 18px)/1.35 var(--font-mono);
+  letter-spacing: -0.03em;
+}
+.spark-scale {
+  margin-top: auto;
+  text-align: right;
+  color: var(--text-muted);
+  font: 10px/1.4 var(--font-mono);
+}
+.fleet-charts .worker-sparkline,
+.trend-skeleton {
+  height: 72px;
+  width: 100%;
+  margin-top: auto;
+  border: 0;
+  background: transparent;
+}
+.trend-skeleton {
+  background: var(--bg-well);
+  animation: trend-loading 1.4s ease-in-out infinite alternate;
+}
+@keyframes trend-loading {
+  to {
+    opacity: 0.45;
+  }
+}
+.fleet-lower {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 24px;
+}
+.fleet-runtime > h3,
+.fleet-executions > header {
+  margin-bottom: 16px;
+}
+.runtime-part + .runtime-part {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+.runtime-part .worker-backend-row {
+  padding: 5px 0;
+  border: 0;
+  background: transparent;
+}
+.runtime-part .worker-section-title {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.runtime-part .worker-backend-row .mono {
+  margin-left: auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.runtime-part .capability-chip {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.worker-active-task-list .worker-slot-row {
+  position: relative;
+  padding: 12px 8px;
+}
+.worker-slot-row:has(.execution-link:hover) {
+  background: var(--bg-hover);
+}
+.execution-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: 500 13px/1.4 var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.execution-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.execution-meta {
+  color: var(--text-muted);
+  font-size: 11px;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+@container fleet (max-width: 850px) {
+  .fleet-lower {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container fleet (max-width: 690px) {
+  .fleet-charts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 1030px) {
+  .workspace-bar .mode-switch-list .kbd,
+  .workspace-bar-action-label,
+  .fleet-occupancy {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .fleet-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .fleet-rail {
+    padding: 8px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-default);
+    max-height: 35dvh;
+  }
+  .fleet-rail h2 {
+    font-size: 14px;
+  }
+  .fleet-filters {
+    margin: 6px 0;
+  }
+  .fleet-list {
+    overflow-x: auto;
+    display: flex;
+  }
+  .fleet-row {
+    flex: 0 0 max(154px, 50%);
+    gap: 4px;
+    padding: 8px;
+  }
+  .fleet-main {
+    padding: 16px;
+  }
+  .fleet-name h2 {
+    font-size: 17px;
+  }
+  .fleet-trigger > span:not(.connection-dot) {
+    display: none;
+  }
+  .worker-columns {
+    padding-inline: 12px;
+    gap: 16px;
+  }
+  .worker-column {
+    width: min(320px, calc(100vw - 24px));
+  }
+  .fleet-strip {
+    gap: 6px;
+  }
+}
+@media (max-width: 540px) {
+  .workspace-bar .workspace-brand,
+  .workspace-bar .workspace-nav-slash,
+  .workspace-filter-trigger > span,
+  .workspace-bar .mode-switch-list > span {
+    display: none;
+  }
+  .workspace-bar .workspace-bar-right {
+    gap: 3px;
+  }
+  .workspace-bar .workspace-bar-action {
+    padding-inline: 5px;
+  }
+}
+::view-transition-group(*) {
+  animation-duration: 320ms;
+  animation-timing-function: var(--ease-out);
+}
+::view-transition-old(root) {
+  animation-duration: 120ms;
+  animation-timing-function: var(--ease-out);
+}
+::view-transition-new(root) {
+  animation-duration: 180ms;
+  animation-timing-function: var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .trend-skeleton {
+    animation: none;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none;
+  }
+}
+
+.fleet-row:focus:not(:focus-visible) {
+  outline: none;
+}
+.fleet-trigger {
+  border: 1px solid var(--border-default);
+  background: var(--bg-well);
+}
+.worker-cluster .worker-cluster-legend {
+  flex: none;
+  margin-left: 0;
+}
+.worker-cluster .worker-slot-segment {
+  width: 0;
+}

@@ -1,0 +1,165 @@
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { ArrowDown, ArrowLeft, ArrowUp, Undo2 } from "lucide-react";
+import type { WorkspaceHub } from "../state/workspaceHub";
+import type { useWorkspaceNavigation } from "../state/useWorkspaceNavigation";
+import { WorkbenchShell } from "./WorkbenchShell";
+import { Tooltip } from "../shared/ui/Tooltip";
+import { Kbd } from "./Kbd";
+import { DetailErrorNotice } from "./taskDetail/DetailErrorNotice";
+import { InlineExecutionDetails } from "./taskDetail/InlineExecutionDetails";
+import { JsonViewer } from "../shared/ui/JsonViewer";
+import { ResultAndArtifacts } from "./taskDetail/ResultAndArtifacts";
+import { TaskContext } from "./taskDetail/TaskContext";
+
+const modes = ["Activity", "Result & Artifacts", "JSON"] as const;
+type Mode = (typeof modes)[number];
+interface Props {
+  hub: WorkspaceHub;
+  nav: ReturnType<typeof useWorkspaceNavigation>;
+  onCopyText: (label: string, text: string) => void;
+  onInspectWorkers: () => void;
+  fallbackRef: RefObject<HTMLElement | null>;
+}
+
+export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWorkers }: Props) {
+  const { detailError, detailLoading, clientRef } = hub;
+  const { reading, index, step, clearSelection } = nav;
+  const id = reading?.id;
+  const task = hub.selectedTask?.id === id ? hub.selectedTask : null;
+  const [choice, setChoice] = useState<{ id: string; mode: Mode } | null>(null);
+  const tabs = useRef<HTMLDivElement>(null);
+  // Decide once on first detail, so a late Result cannot interrupt Activity reading.
+  useLayoutEffect(() => {
+    if (!task) {
+      setChoice(null);
+      return;
+    }
+    const d = task.deliverable;
+    const result =
+      task.status === "finished" ||
+      d.result?.markdown.trim() ||
+      d.summary?.trim() ||
+      d.links.length ||
+      d.artifacts.length;
+    setChoice((previous) =>
+      previous?.id === task.id ? previous : { id: task.id, mode: result ? modes[1] : modes[0] },
+    );
+  }, [task]);
+  const mode = choice?.id === id ? choice?.mode : null;
+  const total = reading?.order.length ?? 0;
+  const changeMode = (next: Mode) => {
+    if (id) setChoice({ id, mode: next });
+  };
+  return (
+    <WorkbenchShell
+      label="Task workbench"
+      onClose={clearSelection}
+      onStep={step}
+      fallbackRef={fallbackRef}
+      header={
+        <>
+          <div className="bench-nav">
+            <button type="button" onClick={clearSelection} aria-label={`Back to ${reading?.origin}`}>
+              <ArrowLeft size={15} />
+              {reading?.origin}
+            </button>
+            {!!reading?.stack.length && (
+              <button type="button" onClick={nav.back} title="Back to previous task" aria-label="Back to previous task">
+                <Undo2 size={14} />
+                <span>Back to previous task</span>
+              </button>
+            )}
+            <div className="bench-stepper">
+              <Tooltip label="Previous task (K)">
+                <button type="button" aria-label="Previous task" disabled={index <= 0} onClick={() => step(-1)}>
+                  <ArrowUp size={14} />
+                </button>
+              </Tooltip>
+              <Tooltip label="Next task (J)">
+                <button type="button" aria-label="Next task" disabled={index < 0 || index >= total - 1} onClick={() => step(1)}>
+                  <ArrowDown size={14} />
+                </button>
+              </Tooltip>
+              <span className="tabular">
+                {index < 0 ? "—" : index + 1} / {total}
+              </span>
+              <Kbd>J</Kbd>
+              <Kbd>K</Kbd>
+            </div>
+          </div>
+          <div
+            className="bench-modes"
+            role="tablist"
+            aria-label="Workbench views"
+            ref={tabs}
+            onKeyDown={(event) => {
+              if (!mode) return;
+              const i = modes.indexOf(mode);
+              const next = { Home: 0, End: 2, ArrowLeft: (i + 2) % 3, ArrowRight: (i + 1) % 3 }[event.key];
+              if (next === undefined) return;
+              event.preventDefault();
+              changeMode(modes[next]);
+              tabs.current?.querySelectorAll("button")[next]?.focus();
+            }}
+          >
+            {modes.map((item) => (
+              <button
+                key={item}
+                type="button"
+                role="tab"
+                disabled={!task}
+                aria-selected={mode === item}
+                tabIndex={mode === item ? 0 : -1}
+                onClick={() => changeMode(item)}
+              >
+                {item}
+              </button>
+            ))}
+          </div>
+        </>
+      }
+    >
+      {detailError && (
+        <DetailErrorNotice
+          message={detailError}
+          busy={detailLoading}
+          onRetry={() => void hub.retrySelected()}
+          onDismiss={task ? hub.clearDetailError : clearSelection}
+        />
+      )}
+      {task && mode ? (
+        <div className="bench-split min-h-0 flex-1 lg:grid-cols-[380px_minmax(0,1fr)]" key={task.id}>
+          <TaskContext
+            task={task}
+            hub={hub}
+            onCopyText={onCopyText}
+            onSelect={nav.related}
+            onInspectWorkers={onInspectWorkers}
+          />
+          <section className="bench-reader detail-body" role="tabpanel" aria-label={mode} key={mode}>
+            <div className="bench-column mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 py-6 md:px-8">
+              {mode === "Activity" && (
+                <InlineExecutionDetails
+                  task={task}
+                  clientRef={clientRef}
+                  activityHint={hub.activityHint}
+                  onCopyText={onCopyText}
+                />
+              )}
+              {mode === "Result & Artifacts" && (
+                <ResultAndArtifacts task={task} clientRef={clientRef} onCopyText={onCopyText} />
+              )}
+              {mode === "JSON" && <JsonViewer label="Task JSON" value={task} onCopyText={onCopyText} />}
+            </div>
+          </section>
+        </div>
+      ) : (
+        !detailError && (
+          <p className="reading-empty" role="status">
+            Loading task…
+          </p>
+        )
+      )}
+    </WorkbenchShell>
+  );
+}

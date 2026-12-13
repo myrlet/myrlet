@@ -176,3 +176,10 @@
   stroke: var(--bg-surface);
   stroke-width: 1.5;
 }
+
+/* Reserve a map gutter, keeping the entire camera inside the remaining stage. */
+.atlas-board { position: relative; }
+.atlas-board:has(.atlas-minimap) .atlas-stage { margin-left: 220px; width: calc(100% - 220px); }
+@media (max-width: 880px) {
+  .atlas-board:has(.atlas-minimap) .atlas-stage { margin-left: 0; width: 100%; margin-bottom: 225px; }
+}

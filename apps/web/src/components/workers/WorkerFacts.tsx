@@ -1,10 +1,3 @@
-/**
- * Worker Detail Drawer sections D, E, and F:
- * D. Execution Backends & Models (grouped by Harness, showing reported models)
- * E. Capabilities & Roles
- * F. Enrollment & Access (secondary administrative metadata)
- */
-
 import type { WorkerApprovalStatus, WorkerDetail, WorkerRecord } from "../../api/types";
 import {
   EXECUTOR_KIND_LABELS,
@@ -45,9 +38,9 @@ export function WorkerFacts({
   return (
     <>
       {/* D. Execution Backends & Models */}
-      <section className="worker-drawer-section" aria-label="Execution backends">
+      <section className="runtime-part" aria-label="Execution backends">
         <header className="worker-section-head">
-          <span className="worker-section-title">Execution Backends</span>
+          <span className="worker-section-title">Execution backends</span>
           {executors.length > 0 ? (
             <span className="worker-section-note tabular">{executors.length}</span>
           ) : null}
@@ -96,11 +89,11 @@ export function WorkerFacts({
       </section>
 
       {/* E. Capabilities & Roles */}
-      <section className="worker-drawer-section" aria-label="Capabilities and roles">
+      <section className="runtime-part" aria-label="Capabilities and roles">
         <header className="worker-section-head">
-          <span className="worker-section-title">Capabilities &amp; Roles</span>
-          {capabilities.length > 0 ? (
-            <span className="worker-section-note tabular">{capabilities.length}</span>
+          <span className="worker-section-title">Capabilities &amp; roles</span>
+          {capabilities.length + worker.roles.length > 0 ? (
+            <span className="worker-section-note tabular">{capabilities.length + worker.roles.length}</span>
           ) : null}
         </header>
 
@@ -144,14 +137,14 @@ export function WorkerFacts({
       </section>
 
       {/* F. Enrollment & Access */}
-      <section className="worker-drawer-section worker-drawer-admin" aria-label="Enrollment and access">
+      <section className="runtime-part runtime-admin" aria-label="Enrollment and access">
         <header className="worker-section-head">
-          <span className="worker-section-title">Enrollment &amp; Access</span>
+          <span className="worker-section-title">Enrollment &amp; access</span>
         </header>
         <dl className="worker-admin-list">
           <dt>Approval</dt>
           <dd>{APPROVAL_LABELS[worker.approval]}</dd>
-          <dt>Enrollment</dt>
+          <dt>Enrolled</dt>
           <dd data-worker-detail="enrolled">
             {detailStatus === "loading" ? (
               "Loading…"

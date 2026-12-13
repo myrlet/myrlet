@@ -1,14 +1,4 @@
-/**
- * Board cards layer: places one `AtlasTaskNode` per laid-out Task.
- *
- * Iteration follows `layout.nodes`, so document order tracks the deterministic
- * layout rather than the Snapshot order. The card layer is Snapshot-only: the
- * selected Task's Detail is owned by the Inspector and is never passed down, so
- * selecting a Task cannot change card content or footprint. A non-null
- * `filteredOutIds` is dim mode: every card keeps its layout position and the
- * non-matching ones render muted (`data-filtered="out"`) rather than
- * disappearing.
- */
+/** Position the visible layout nodes. Muted cards retain their layout slots. */
 
 import type { WorkerRecord } from "../../api/types";
 import { AtlasTaskNode } from "./AtlasTaskNode";
@@ -18,6 +8,7 @@ import type { AtlasDensity } from "./atlasViewport";
 import type { AtlasNode, AtlasPosition } from "../workAtlasLayout";
 
 interface AtlasCardLayerProps {
+  readonly summaryOnly: boolean;
   readonly nodes: readonly AtlasNode[];
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly selectedTaskId: string | null;
@@ -38,6 +29,7 @@ interface AtlasCardLayerProps {
 
 export function AtlasCardLayer({
   nodes,
+  summaryOnly,
   positions,
   selectedTaskId,
   hoveredTaskId,
@@ -58,6 +50,7 @@ export function AtlasCardLayer({
         const position = positions.get(task.id) ?? node;
         return (
           <AtlasTaskNode
+            summaryOnly={summaryOnly}
             key={task.id} task={task} x={position.x} y={position.y}
             cardWidth={cardMetrics?.width}
             cardHeight={cardMetrics ? projectedCardHeight(task.status, cardMetrics) : undefined}

@@ -6,14 +6,10 @@
 import { describe, expect, it } from "vitest";
 
 import { makeSnapshot, makeTaskRecord, makeWorker } from "../test/fixtures";
-import {
-  buildTaskRelationIndex,
-  compareSlotOrder,
-  hasEligibleWorker,
-  progressPresentation,
-  relatedTaskIds,
-  selectTaskPresentation,
-} from "./taskPresentation";
+import { buildTaskRelationIndex, relatedTaskIds } from "./taskRelations";
+import { compareSlotOrder, hasEligibleWorker } from "./taskRouting";
+import { progressPresentation } from "./taskProgress";
+import { selectTaskPresentation } from "./taskPresentation";
 
 const workers = [
   makeWorker("w_gpu", { name: "gpu-box", inventory: { slots: 2, capabilities: ["gpu"], executors: [] } }),

@@ -1,0 +1,60 @@
+import { Dialog as Base } from "@base-ui/react/dialog";
+import { useRef, type KeyboardEventHandler, type ReactNode, type RefObject } from "react";
+
+interface Props {
+  children: ReactNode;
+  label: string;
+  onClose: () => void;
+  className?: string;
+  workbench?: boolean;
+  initialFocus?: RefObject<HTMLElement | null>;
+  returnFocus?: RefObject<HTMLElement | null>;
+  onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
+}
+
+/** Base UI owns dismissal, nested focus scopes, inert background and scroll locking. */
+export function Dialog({
+  children,
+  label,
+  onClose,
+  className = "dialog-panel",
+  workbench,
+  initialFocus,
+  returnFocus,
+  onKeyDown,
+}: Props) {
+  const panel = useRef<HTMLDivElement>(null);
+  const opener = useRef(
+    document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+      ? document.activeElement
+      : null,
+  );
+  return (
+    <Base.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <Base.Portal>
+        <Base.Backdrop
+          data-workbench-backdrop={workbench || undefined}
+          className={`fixed inset-0 z-workbench backdrop-blur-[2px] ${workbench ? "bg-black/30 dark:bg-black/55" : "bg-black/50"}`}
+        />
+        <Base.Popup
+          ref={panel}
+          aria-label={label}
+          aria-modal="true"
+          initialFocus={initialFocus ?? panel}
+          finalFocus={() =>
+            workbench && opener.current?.isConnected ? opener.current : (returnFocus?.current ?? true)
+          }
+          onKeyDown={onKeyDown}
+          className={`fixed inset-0 z-workbench m-auto min-w-0 bg-surface text-ink outline-none ${workbench ? "h-[88vh] w-[min(94vw,1360px)] rounded-[12px] border border-line shadow-xl" : "h-fit max-w-[calc(100vw-24px)]"} ${className}`}
+        >
+          {children}
+        </Base.Popup>
+      </Base.Portal>
+    </Base.Root>
+  );
+}

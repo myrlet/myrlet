@@ -1,49 +1,36 @@
-@import "./tokens.css";
-
-/* ===================================================================== */
-/* Myrlet Web UI — "Work Atlas"                                          */
-/*                                                                       */
-/* Read-only console for Hub operators:                                  */
-/*   AuthGate · single 52px App Bar · Full-bleed Spatial Board (default) */
-/*   · 5-level List outline · Collapsible Right Inspector · Workers &    */
-/*   Pairing Drawer                                                       */
-/*                                                                       */
-/* Every colour comes from semantic tokens in tokens.css so both themes  */
-/* (light, dark) stay crisp and legible.                                 */
-/* ===================================================================== */
-
-/* The stylesheet is split by surface. Feature imports below follow the
-   original rule order, so the cascade stays unchanged. */
-
-@import "./base.css";
-@import "./utilities.css";
-@import "./controls.css";
-@import "./badges.css";
-@import "./auth-gate.css";
-@import "./app-chrome.css";
-@import "./workspace.css";
-@import "./space-picker.css";
-@import "./inspector.css";
-@import "./task-detail.css";
-@import "./task-panels.css";
-@import "./task-detail-relations.css";
-@import "./result-markdown.css";
-@import "./json-viewer.css";
-@import "./filter-bar.css";
-@import "./spatial-canvas.css";
-@import "./work-atlas.css";
-@import "./work-atlas-nodes.css";
-@import "./work-atlas-controls.css";
-@import "./workers.css";
-@import "./workers-drawer.css";
-@import "./worker-card.css";
-@import "./worker-metrics.css";
-@import "./modals.css";
-@import "./result-reader.css";
-@import "./toasts.css";
-@import "./responsive.css";
-@import "./responsive-list-board.css";
-@import "./responsive-workers.css";
-@import "./responsive-app-bar.css";
-@import "./next-gen-workspace.css";
-@import "./reduced-motion.css";
+@import "./tailwind.css";
+@import "./tokens.css" layer(legacy);
+@import "./base.css" layer(legacy);
+@import "./utilities.css" layer(legacy);
+@import "./controls.css" layer(legacy);
+@import "./badges.css" layer(legacy);
+@import "./auth-gate.css" layer(legacy);
+@import "./app-chrome.css" layer(legacy);
+@import "./workspace.css" layer(legacy);
+@import "./space-picker.css" layer(legacy);
+@import "./task-detail.css" layer(legacy);
+@import "./task-panels.css" layer(legacy);
+@import "./task-detail-relations.css" layer(legacy);
+@import "./result-markdown.css" layer(legacy);
+@import "./json-viewer.css" layer(legacy);
+@import "./filter-bar.css" layer(legacy);
+@import "./spatial-canvas.css" layer(legacy);
+@import "./work-atlas.css" layer(legacy);
+@import "./work-atlas-nodes.css" layer(legacy);
+@import "./work-atlas-controls.css" layer(legacy);
+@import "./workers.css" layer(legacy);
+@import "./worker-card.css" layer(legacy);
+@import "./worker-metrics.css" layer(legacy);
+@import "./modals.css" layer(legacy);
+@import "./toasts.css" layer(legacy);
+@import "./responsive-list-board.css" layer(legacy);
+@import "./responsive-app-bar.css" layer(legacy);
+@import "./next-gen-workspace.css" layer(legacy);
+@import "../components/prompts/prompts-modal.css" layer(legacy);
+@import "../components/taskDetail/DetailSection.css" layer(legacy);
+@import "../components/taskDetail/TaskDiagnostics.css" layer(legacy);
+@import "../components/taskDetail/raw-logs.css" layer(legacy);
+@import "../components/taskDetail/execution-feedback.css" layer(legacy);
+@import "./workbench.css" layer(legacy);
+@import "./fleet.css" layer(legacy);
+@import "./reduced-motion.css" layer(legacy);

@@ -5,10 +5,12 @@ import { BookText, GitBranch, Layers, ListTree, SlidersHorizontal } from "lucide
 import { useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
-import type { SecurityTrustSettings, TaskStatus, UpdateSecurityTrustRequest } from "../../api/types";
+import { isWorkerOnline } from "../../model/workerPresence";
+import type { WorkerRecord, SecurityTrustSettings, TaskStatus, UpdateSecurityTrustRequest } from "../../api/types";
 import type { TaskPerspective } from "../../model/taskFilters";
 import type { TaskSpaceSummary } from "../../model/taskSpaces";
-import type { WorkspaceMode, WorkspaceProjection } from "../../model/workspaceMode";
+import { useWorkspaceStore } from "../../state/useWorkspaceStore";
+import type { WorkspaceProjection } from "../../model/workspaceMode";
 import type { Theme } from "../../state/useAppearance";
 import type { ConnectionStatus } from "../../state/useHub";
 import { FilterPopover, LeftIsland, RightIsland } from "../CanvasIslands";
@@ -24,29 +26,18 @@ const CONNECTION_LABELS: Readonly<Record<ConnectionStatus, string>> = {
 /** Projection order is the tab order; Arrow keys wrap at each end. */
 const PROJECTIONS: readonly { readonly id: WorkspaceProjection; readonly label: string }[] = [
   { id: "topology", label: "Topology" },
-  { id: "workers", label: "Worker Slots" },
+  { id: "workers", label: "By Worker" },
 ];
 
 export interface WorkspaceChromeProps {
-  readonly elementRef?: RefObject<HTMLElement | null>;
   readonly connection: ConnectionStatus;
-  readonly onToggleWorkers: () => void;
-  readonly onlineWorkerCount?: number;
-  readonly totalWorkerCount?: number;
-  readonly occupiedSlotCount?: number;
-  readonly totalSlotCount?: number;
-  readonly pendingWorkerCount?: number;
-  readonly promptsOpen?: boolean;
-  readonly onTogglePrompts?: () => void;
+  readonly workers: readonly WorkerRecord[];
   readonly promptsTriggerRef?: RefObject<HTMLButtonElement | null>;
   readonly theme: Theme;
   readonly onChangeTheme: (theme: Theme) => void;
   readonly onDisconnect: () => void;
   /** A logout request is outstanding; the sign-out action stays disabled. */
   readonly disconnectPending?: boolean;
-  readonly onOpenShortcuts: () => void;
-  readonly onOpenCapabilities: () => void;
-  readonly onOpenAdminAccess: () => void;
   readonly settings: SecurityTrustSettings | null;
   readonly settingsBusy: boolean;
   readonly settingsError: string | null;
@@ -63,7 +54,6 @@ export interface WorkspaceChromeProps {
   readonly archivedCount?: number;
   readonly workerToken: string | null;
   readonly onClearWorker: () => void;
-  readonly isolated: boolean;
   readonly onClearIsolation: () => void;
   readonly spaces: readonly TaskSpaceSummary[];
   readonly currentSpace: string | null;
@@ -72,31 +62,17 @@ export interface WorkspaceChromeProps {
   readonly totalTaskCount: number;
   readonly onSelectSpace: (space: string) => void;
   readonly spacesError: string | null;
-  readonly mode: WorkspaceMode;
-  readonly onSelectMode: (mode: WorkspaceMode) => void;
-  readonly projection?: WorkspaceProjection;
-  readonly onSelectProjection?: (projection: WorkspaceProjection) => void;
+  readonly onSelectProjection: (projection: WorkspaceProjection) => void;
 }
 
 export function WorkspaceChrome({
-  elementRef,
   connection,
-  onToggleWorkers,
-  onlineWorkerCount = 0,
-  totalWorkerCount = 0,
-  occupiedSlotCount = 0,
-  totalSlotCount = 0,
-  pendingWorkerCount = 0,
-  promptsOpen = false,
-  onTogglePrompts,
+  workers,
   promptsTriggerRef,
   theme,
   onChangeTheme,
   onDisconnect,
   disconnectPending,
-  onOpenShortcuts,
-  onOpenCapabilities,
-  onOpenAdminAccess,
   settings,
   settingsBusy,
   settingsError,
@@ -113,7 +89,6 @@ export function WorkspaceChrome({
   archivedCount = 0,
   workerToken,
   onClearWorker,
-  isolated,
   onClearIsolation,
   spaces,
   currentSpace,
@@ -122,16 +97,30 @@ export function WorkspaceChrome({
   tasksTruncated,
   onSelectSpace,
   spacesError,
-  mode,
-  onSelectMode,
-  projection = "topology",
   onSelectProjection,
 }: WorkspaceChromeProps) {
+  const listOpen = useWorkspaceStore((s) => s.surface?.kind === "list");
+  const closeSurface = useWorkspaceStore((s) => s.closeSurface);
+  const projection = useWorkspaceStore((s) => s.layoutMode);
+  const promptsOpen = useWorkspaceStore((s) => s.surface?.kind === "prompts");
+  const openOverlay = useWorkspaceStore((s) => s.openOverlay);
+  const isolated = useWorkspaceStore((s) => s.isolated);
+  const openWorkers = useWorkspaceStore((s) => s.openWorkersWorkbench);
+  const onToggleWorkers = () => openWorkers();
+  const onTogglePrompts = () => promptsOpen ? closeSurface() : openOverlay("prompts");
   const workerSlotsActive = projection === "workers";
+  const online = workers.filter(isWorkerOnline);
+  const onlineWorkerCount = online.length;
+  const totalWorkerCount = workers.length;
+  const pendingWorkerCount = workers.filter((w) => !w.revoked && w.approval === "pending").length;
+  const reported = online.filter((w) => w.inventory != null);
+  const occupiedSlotCount = reported.length
+    ? reported.reduce((sum, w) => sum + Math.min(w.activeTasks, w.inventory!.slots), 0)
+    : "—";
+  const totalSlotCount = reported.length ? reported.reduce((sum, w) => sum + w.inventory!.slots, 0) : "—";
   const workerTotalLabel = `${onlineWorkerCount}/${totalWorkerCount}`;
   const slotLabel = `${occupiedSlotCount}/${totalSlotCount} slots occupied`;
-  const pendingLabel =
-    pendingWorkerCount > 0 ? ` · ${pendingWorkerCount} pending approval` : "";
+  const pendingLabel = pendingWorkerCount > 0 ? ` · ${pendingWorkerCount} pending approval` : "";
   const workerTooltip = `${CONNECTION_LABELS[connection]} · ${onlineWorkerCount}/${totalWorkerCount} Workers online · ${slotLabel}${pendingLabel}`;
   const nonHealthy = connection !== "connected";
 
@@ -139,7 +128,7 @@ export function WorkspaceChrome({
      selection and focus together, Home/End jump to either end. */
   const projectionRefs = useRef(new Map<WorkspaceProjection, HTMLButtonElement>());
   const onProjectionKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    if (!onSelectProjection || event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing) return;
     const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
     if (!keys.includes(event.key)) return;
     event.preventDefault();
@@ -149,8 +138,7 @@ export function WorkspaceChrome({
         ? 0
         : event.key === "End"
           ? PROJECTIONS.length - 1
-          : (currentIndex + (event.key === "ArrowRight" ? 1 : -1) + PROJECTIONS.length) %
-            PROJECTIONS.length;
+          : (currentIndex + (event.key === "ArrowRight" ? 1 : -1) + PROJECTIONS.length) % PROJECTIONS.length;
     const next = PROJECTIONS[nextIndex];
     if (next === undefined) return;
     onSelectProjection(next.id);
@@ -158,7 +146,7 @@ export function WorkspaceChrome({
   };
 
   return (
-    <header ref={elementRef} className="workspace-chrome" aria-label="Workspace navigation">
+    <header className="workspace-chrome" aria-label="Workspace navigation">
       <div className="workspace-bar">
         <div className="workspace-bar-left">
           <LeftIsland />
@@ -180,67 +168,75 @@ export function WorkspaceChrome({
               </span>
             ) : null}
           </div>
-
-          {onSelectProjection ? (
-            <div
-              className="projection-switch"
-              role="tablist"
-              aria-label="Workspace projection"
-              data-active-projection={projection}
-              onKeyDown={onProjectionKeyDown}
-            >
-              <span
-                className="projection-switch-thumb"
-                aria-hidden="true"
-                data-projection={projection}
-              />
-              <button
-                ref={(element) => {
-                  if (element === null) projectionRefs.current.delete("topology");
-                  else projectionRefs.current.set("topology", element);
-                }}
-                type="button"
-                role="tab"
-                aria-label="Topology"
-                aria-selected={projection === "topology"}
-                tabIndex={projection === "topology" ? 0 : -1}
-                className="projection-switch-btn"
-                title="Topology"
-                data-active={projection === "topology"}
-                onClick={() => onSelectProjection("topology")}
-              >
-                <GitBranch size={13} strokeWidth={1.75} aria-hidden="true" />
-                <span>Topology</span>
-              </button>
-              <button
-                ref={(element) => {
-                  if (element === null) projectionRefs.current.delete("workers");
-                  else projectionRefs.current.set("workers", element);
-                }}
-                type="button"
-                role="tab"
-                aria-label="Worker Slots"
-                aria-selected={projection === "workers"}
-                tabIndex={projection === "workers" ? 0 : -1}
-                className="projection-switch-btn"
-                title={workerTooltip}
-                aria-description={workerTooltip}
-                data-active={projection === "workers"}
-                onClick={() => onSelectProjection("workers")}
-              >
-                <Layers size={13} strokeWidth={1.75} aria-hidden="true" />
-                <span>Worker Slots</span>
-                <span className="workers-trigger-count tabular" aria-hidden="true">{workerTotalLabel}</span>
-              </button>
-            </div>
-          ) : null}
         </div>
-
+        <div
+          className="projection-switch"
+          role="tablist"
+          aria-label="Workspace projection"
+          data-active-projection={projection}
+          onKeyDown={onProjectionKeyDown}
+        >
+          <span className="projection-switch-thumb" aria-hidden="true" data-projection={projection} />
+          <button
+            ref={(element) => {
+              if (element === null) projectionRefs.current.delete("topology");
+              else projectionRefs.current.set("topology", element);
+            }}
+            type="button"
+            role="tab"
+            aria-label="Topology"
+            aria-selected={projection === "topology"}
+            tabIndex={projection === "topology" ? 0 : -1}
+            className="projection-switch-btn"
+            title="Topology"
+            data-active={projection === "topology"}
+            onClick={() => onSelectProjection("topology")}
+          >
+            <GitBranch size={13} strokeWidth={1.75} aria-hidden="true" />
+            <span>Topology</span>
+          </button>
+          <button
+            ref={(element) => {
+              if (element === null) projectionRefs.current.delete("workers");
+              else projectionRefs.current.set("workers", element);
+            }}
+            type="button"
+            role="tab"
+            aria-label="By Worker"
+            aria-selected={projection === "workers"}
+            tabIndex={projection === "workers" ? 0 : -1}
+            className="projection-switch-btn"
+            title={workerTooltip}
+            aria-description={workerTooltip}
+            data-active={projection === "workers"}
+            onClick={() => onSelectProjection("workers")}
+          >
+            <Layers size={13} strokeWidth={1.75} aria-hidden="true" />
+            <span>By Worker</span>
+          </button>
+        </div>
         <div className="workspace-bar-right">
+          <button
+            type="button"
+            className="workspace-bar-action fleet-trigger tabular rounded-full border border-line bg-well"
+            title={workerTooltip}
+            aria-label={`Workers ${workerTotalLabel} · ${slotLabel}`}
+            aria-haspopup="dialog"
+            onClick={onToggleWorkers}
+          >
+            <span className="connection-dot" data-state={onlineWorkerCount ? "online" : "offline"} />
+            <span>Workers</span> {workerTotalLabel}{" "}
+            <span className="fleet-occupancy">
+              · {occupiedSlotCount}/{totalSlotCount}
+            </span>
+          </button>
           {workerSlotsActive ? (
             <span className="workspace-filter-slot workspace-filter-trigger workspace-bar-action" aria-hidden="true">
-              <SlidersHorizontal size={14} /><span>Filter</span>
-              {(statuses.size > 0 || perspective === "active") && <span className="workspace-filter-count">{statuses.size + Number(perspective === "active")}</span>}
+              <SlidersHorizontal size={14} />
+              <span>Filter</span>
+              {(statuses.size > 0 || perspective === "active") && (
+                <span className="workspace-filter-count">{statuses.size + Number(perspective === "active")}</span>
+              )}
             </span>
           ) : (
             <FilterPopover
@@ -270,38 +266,35 @@ export function WorkspaceChrome({
             </span>
           ) : null}
 
-          {onTogglePrompts ? (
-            <button
-              ref={promptsTriggerRef}
-              type="button"
-              className="workspace-bar-action"
-              data-open={promptsOpen}
-              aria-haspopup="dialog"
-              aria-expanded={promptsOpen}
-              aria-label="Prompts"
-              title="Prompts"
-              onClick={onTogglePrompts}
-            >
-              <BookText size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span className="workspace-bar-action-label">Prompts</span>
-            </button>
-          ) : null}
+          <button
+            ref={promptsTriggerRef}
+            type="button"
+            className="workspace-bar-action"
+            data-open={promptsOpen}
+            aria-haspopup="dialog"
+            aria-expanded={promptsOpen}
+            aria-label="Prompts"
+            title="Prompts"
+            onClick={onTogglePrompts}
+          >
+            <BookText size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span className="workspace-bar-action-label">Prompts</span>
+          </button>
 
           <div className="mode-switch" role="group" aria-label="Task list panel">
             <button
               ref={listTriggerRef}
               type="button"
               className="mode-switch-btn mode-switch-list"
-              data-active={mode === "list"}
-              aria-pressed={mode === "list"}
-              title={mode === "list" ? "Hide Task list panel (⌘K)" : "Show Task list panel (⌘K)"}
-              onClick={() => onSelectMode(mode === "list" ? "board" : "list")}
+              aria-label="List"
+              data-active={listOpen}
+              aria-pressed={listOpen}
+              title={listOpen ? "Hide Task list panel (⌘K)" : "Show Task list panel (⌘K)"}
+              onClick={() => listOpen ? closeSurface() : openOverlay("list")}
             >
               <ListTree size={14} strokeWidth={1.9} aria-hidden="true" />
               <span>List</span>
-              <Kbd decorative>
-                ⌘K
-              </Kbd>
+              <Kbd decorative>⌘K</Kbd>
             </button>
           </div>
 
@@ -310,10 +303,10 @@ export function WorkspaceChrome({
             onChangeTheme={onChangeTheme}
             onDisconnect={onDisconnect}
             disconnectPending={disconnectPending}
-            onOpenShortcuts={onOpenShortcuts}
+            onOpenShortcuts={() => openOverlay("shortcuts")}
             onOpenWorkers={onToggleWorkers}
-            onOpenCapabilities={onOpenCapabilities}
-            onOpenAdminAccess={onOpenAdminAccess}
+            onOpenCapabilities={() => openOverlay("capabilities")}
+            onOpenAdminAccess={() => openOverlay("adminAccess")}
             settings={settings}
             settingsBusy={settingsBusy}
             settingsError={settingsError}

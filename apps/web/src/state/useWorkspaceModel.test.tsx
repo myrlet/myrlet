@@ -30,9 +30,6 @@ describe("useWorkspaceModel List projection", () => {
         tasks: [parent, child],
         workers: [],
         catalog: null,
-        selectedTaskId: null,
-        clientRef: { current: null },
-        connection: "connected",
       }),
     );
 
@@ -64,9 +61,6 @@ describe("useWorkspaceModel List projection", () => {
         tasks: [parent, child],
         workers: [],
         catalog: null,
-        selectedTaskId: null,
-        clientRef: { current: null },
-        connection: "connected",
       }),
     );
 

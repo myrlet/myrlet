@@ -1,5 +1,7 @@
 /** Kind-specific expanded body for one Activity item. Rendering only; no Harness parsing. */
 
+import { Copy } from "lucide-react";
+import { MarkdownText } from "../MarkdownText";
 import type {
   ActivityItem,
   BackgroundTaskData,
@@ -98,12 +100,15 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
               onClick={() => onCopyText("Activity message", data.text)}
               title="Copy message"
             >
-              Copy
+              <Copy size={11} strokeWidth={1.75} aria-hidden />
+              <span>Copy</span>
             </button>
           </div>
-          <pre className="raw-logs-message-text" tabIndex={0}>
-            {data.text}
-          </pre>
+          {data.role === "assistant" ? (
+            <MarkdownText markdown={data.text} />
+          ) : (
+            <pre className="raw-logs-message-text" tabIndex={0}>{data.text}</pre>
+          )}
           <MetaLine parts={[activeStatusLabel(item)]} />
         </div>
       );

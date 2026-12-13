@@ -1,20 +1,3 @@
-/* ===================================================================== */
-/* Scoped Prompts Modal                                                  */
-/* ===================================================================== */
-
-.prompts-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: calc(var(--z-overlay) + 12);
-  display: grid;
-  place-items: center;
-  padding: var(--space-6);
-  background: var(--bg-overlay);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  animation: fade-in var(--duration-fast) var(--ease-out);
-}
-
 .prompts-modal {
   display: flex;
   flex-direction: column;

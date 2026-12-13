@@ -8,23 +8,39 @@
  * Hub, never a verdict.
  */
 
+import { useEffect, useRef } from "react";
 import { ExternalLink } from "lucide-react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 export interface ResultMarkdownProps {
   readonly markdown: string;
+  readonly onLinks?: (hrefs: string[]) => void;
 }
 
-export default function ResultMarkdown({ markdown }: ResultMarkdownProps) {
+export default function ResultMarkdown({ markdown, onLinks }: ResultMarkdownProps) {
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Collect only rendered links. Code samples, raw HTML and image sources stay out of the strip.
+    if (onLinks && root.current) {
+      onLinks(Array.from(root.current.querySelectorAll<HTMLAnchorElement>("a[href]"), (link) => link.href));
+    }
+  }, [markdown, onLinks]);
   return (
-    <div className="result-markdown">
+    <div className="result-markdown" ref={root}>
       <Markdown
         skipHtml
         remarkPlugins={[remarkGfm]}
         components={{
-          // Wide tables scroll inside their own container instead of pushing
-          // the whole reader (or the narrow Overview pane) sideways.
+          code({ children, className }) {
+            const short = typeof children === "string" && children.length <= 24 && !children.includes("\n");
+            return (
+              <code className={className} data-short={short || undefined}>
+                {children}
+              </code>
+            );
+          },
+          // Keep wide tables inside the reading pane.
           table({ children }) {
             return (
               <div className="result-table-scroll">

@@ -1,3 +1,4 @@
+import { MenuItem } from "../../shared/ui/DropdownMenu";
 /**
  * Activity: the read-only Harness timeline, ordered by `seq`, under the run
  * telemetry bar and behind a local filter + search row.
@@ -30,11 +31,14 @@ import {
 import type { ActivityItem, TaskRecord } from "../../api/types";
 import { isOmitted } from "../../api/types";
 import type { ActivityFilter } from "../../model/activityFilters";
-import { toggleIn } from "../../model/taskFilters";
+import { toggleIn } from "../../shared/toggleIn";
 import { useActivityUiCache } from "../../state/ActivityUiCacheContext";
-import { DetailActionMenu } from "./DetailActionMenu";
+import { DetailActionMenu } from "../../shared/ui/DetailActionMenu";
 import type { TaskActivityState } from "../../state/useTaskActivity";
-import { ActivityRow } from "./ActivityRow";
+import { useActivityScroll } from "./useActivityScroll";
+import { ActivityTime } from "./activity/rowParts";
+import { ActivityRow, isExpandable } from "./ActivityRow";
+import { ActivitySpark } from "./ActivitySpark";
 import { RunTelemetry } from "./RunTelemetry";
 import {
   ACTIVITY_FILTERS,
@@ -57,11 +61,6 @@ function isEmptyReasoning(item: ActivityItem): boolean {
   );
 }
 
-/**
- * Less-frequent Activity actions in one quiet menu: on-demand search, the last
- * message, the raw archive download, and the Top/Latest jumps. The trigger is a
- * real button, so keyboard and touch reach every action the old icon row had.
- */
 function ActivityOverflowMenu({
   hasRows,
   archiveDownloading,
@@ -69,8 +68,7 @@ function ActivityOverflowMenu({
   onSearch,
   triggerRef,
   onOpenLastMessage,
-  onTop,
-  onLatest,
+  onExpand,
 }: {
   readonly hasRows: boolean;
   readonly archiveDownloading: boolean;
@@ -78,65 +76,36 @@ function ActivityOverflowMenu({
   readonly onSearch: () => void;
   readonly triggerRef: React.RefObject<HTMLButtonElement | null>;
   readonly onOpenLastMessage?: () => void;
-  readonly onTop: () => void;
-  readonly onLatest: () => void;
+  readonly onExpand: (open: boolean) => void;
 }) {
   return (
     <DetailActionMenu label="More Activity actions" triggerRef={triggerRef}>
-      <button
-        type="button"
-        role="menuitem"
-        className="activity-overflow-item"
-        onClick={onSearch}
-      >
+      <MenuItem className="activity-overflow-item" onClick={onSearch}>
         <Search size={12} strokeWidth={1.75} aria-hidden="true" />
         <span>Search Activity</span>
-      </button>
+      </MenuItem>
       {onOpenLastMessage === undefined ? null : (
-        <button
-          type="button"
-          role="menuitem"
-          className="activity-overflow-item"
-          onClick={onOpenLastMessage}
-        >
+        <MenuItem className="activity-overflow-item" onClick={onOpenLastMessage}>
           <FileText size={12} strokeWidth={1.75} aria-hidden="true" />
           <span>Last message</span>
-        </button>
+        </MenuItem>
       )}
       {onDownloadArchive === undefined ? null : (
-        <button
-          type="button"
-          role="menuitem"
-          className="activity-overflow-item"
-          disabled={archiveDownloading}
-          onClick={onDownloadArchive}
-        >
+        <MenuItem className="activity-overflow-item" disabled={archiveDownloading} onClick={onDownloadArchive}>
           <Download size={12} strokeWidth={1.75} aria-hidden="true" />
           <span>{archiveDownloading ? "Downloading raw logs…" : "Download raw logs"}</span>
-        </button>
+        </MenuItem>
       )}
-      {hasRows ? (
+      {hasRows && (
         <>
-          <button
-            type="button"
-            role="menuitem"
-            className="activity-overflow-item"
-            onClick={onTop}
-          >
-            <ArrowUpToLine size={12} strokeWidth={1.75} aria-hidden="true" />
-            <span>Jump to first event</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="activity-overflow-item"
-            onClick={onLatest}
-          >
-            <ArrowDownToLine size={12} strokeWidth={1.75} aria-hidden="true" />
-            <span>Jump to latest event</span>
-          </button>
+          <MenuItem className="activity-overflow-item" onClick={() => onExpand(true)}>
+            Expand all
+          </MenuItem>
+          <MenuItem className="activity-overflow-item" onClick={() => onExpand(false)}>
+            Collapse all
+          </MenuItem>
         </>
-      ) : null}
+      )}
     </DetailActionMenu>
   );
 }
@@ -153,14 +122,15 @@ export interface ActivityTabViewProps {
   readonly archiveNotice?: string | null;
   readonly initialErrors?: boolean;
   readonly focusSeq?: number | null;
-  /** Hide RunTelemetry when Execution Summary is already rendered above in the Unified Task Panel. */
+  /** Use the compact sticky controls in the split workbench. */
   readonly hideTelemetry?: boolean;
 }
 
-/** Per-Task Activity scroll position preserved across Overview ↔ Activity tab switches. */
-const activityScrollTopByTask = new Map<string, number>();
+export function ActivityTabView(props: ActivityTabViewProps) {
+  return <ActivityTimeline key={props.task.id} {...props} />;
+}
 
-export function ActivityTabView({
+function ActivityTimeline({
   task,
   activity,
   onCopyText,
@@ -179,55 +149,32 @@ export function ActivityTabView({
    * `activityCount` already proves items exist, so an opened tab states that it
    * is loading instead of claiming it has nothing.
    */
-  const pending =
-    activity.loading || (activity.items.length === 0 && activity.awaitingFirstPage);
+  const pending = activity.loading || (activity.items.length === 0 && activity.awaitingFirstPage);
   const uiCache = useActivityUiCache();
   const cachedUi = uiCache.read(task.id);
-  const [expanded, setExpanded] = useState<ReadonlySet<number>>(
-    () => cachedUi?.expanded ?? new Set(),
-  );
-  const [filter, setFilter] = useState<ActivityFilter>(initialErrors ? "errors" : cachedUi?.filter ?? "all");
-  const [query, setQuery] = useState(initialErrors ? "" : cachedUi?.query ?? "");
+  const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => cachedUi?.expanded ?? new Set());
+  const [filter, setFilter] = useState<ActivityFilter>(initialErrors ? "errors" : (cachedUi?.filter ?? "all"));
+  const [query, setQuery] = useState(initialErrors ? "" : (cachedUi?.query ?? ""));
   // The compact toolbar shows a search icon; the full-width field opens on demand.
-  const [searchOpen, setSearchOpen] = useState(
-    () => (initialErrors ? "" : cachedUi?.query ?? "").trim() !== "",
-  );
+  const [searchOpen, setSearchOpen] = useState(() => (initialErrors ? "" : (cachedUi?.query ?? "")).trim() !== "");
   const searchFieldId = useId();
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [continueSearch, setContinueSearch] = useState(false);
-  const [followLive, setFollowLive] = useState(false);
-  const hasSavedScroll = activityScrollTopByTask.has(task.id);
-  const [jumpToLatest, setJumpToLatest] = useState(focusSeq === null && !hasSavedScroll);
-  const [freshSeqs, setFreshSeqs] = useState<ReadonlySet<number>>(() => new Set());
-  const [offscreenNewCount, setOffscreenNewCount] = useState(0);
-  const seenMaxSeqRef = useRef<number | null>(null);
-  const restoredScrollRef = useRef(false);
-  const listRef = useRef<HTMLUListElement | null>(null);
-  const sentinelRef = useRef<HTMLDivElement | null>(null);
-  /** The focus target already expanded and scrolled to, so a refresh is a no-op. */
+  const {
+    listRef,
+    sentinelRef,
+    controlsRef,
+    jumpToLatest,
+    followLive,
+    toggleFollow,
+    pauseFollow,
+    freshSeqs,
+    offscreenNewCount,
+    goToBottom,
+    goToTop,
+  } = useActivityScroll(task.id, activity, focusSeq, uiCache);
   const appliedFocusRef = useRef<number | null>(null);
-
-  // A new Task is a new timeline: drop expansion, the filter, and the search
-  // from the previous selection.
-  const [shownTaskId, setShownTaskId] = useState(task.id);
-  if (shownTaskId !== task.id) {
-    const nextCached = uiCache.read(task.id);
-    const nextHasSavedScroll = activityScrollTopByTask.has(task.id);
-    setShownTaskId(task.id);
-    setExpanded(nextCached?.expanded ?? new Set());
-    setFilter(nextCached?.filter ?? "all");
-    setQuery(nextCached?.query ?? "");
-    setSearchOpen((nextCached?.query ?? "").trim() !== "");
-    setContinueSearch(false);
-    setFollowLive(false);
-    setJumpToLatest(focusSeq === null && !nextHasSavedScroll);
-    setFreshSeqs(new Set());
-    setOffscreenNewCount(0);
-    seenMaxSeqRef.current = null;
-    restoredScrollRef.current = false;
-    appliedFocusRef.current = null;
-  }
 
   // Opening the search field moves focus into it without stealing focus on mount.
   useEffect(() => {
@@ -243,191 +190,27 @@ export function ActivityTabView({
     window.requestAnimationFrame(() => searchTriggerRef.current?.focus());
   }, []);
 
-  // Persist and restore per-Task scroll position across Overview ↔ Activity tab switches (O3).
-  useEffect(() => {
-    const container = listRef.current?.closest<HTMLElement>(".detail-body") ?? null;
-    if (!container) return;
-    if (!restoredScrollRef.current && focusSeq === null) {
-      const saved = activityScrollTopByTask.get(task.id);
-      if (saved !== undefined && activity.items.length > 0) {
-        restoredScrollRef.current = true;
-        window.requestAnimationFrame(() => {
-          container.scrollTop = saved;
-        });
-      }
-    }
-    const onScroll = (): void => {
-      activityScrollTopByTask.set(task.id, container.scrollTop);
-      const distanceFromBottom =
-        container.scrollHeight - container.scrollTop - container.clientHeight;
-      if (distanceFromBottom <= 80) {
-        setOffscreenNewCount(0);
-      }
-    };
-    container.addEventListener("scroll", onScroll, { passive: true });
-    return () => container.removeEventListener("scroll", onScroll);
-  }, [activity.items.length, focusSeq, task.id]);
-
-  // Highlight newly arrived live items without flashing the initial page load.
-  const lastSeq = activity.items.length > 0 ? activity.items[activity.items.length - 1].seq : null;
-  useEffect(() => {
-    if (lastSeq === null) return;
-    const prevMax = seenMaxSeqRef.current;
-    if (prevMax === null) {
-      seenMaxSeqRef.current = lastSeq;
-      return;
-    }
-    if (lastSeq > prevMax) {
-      const incoming = activity.items
-        .filter((item) => item.seq > prevMax)
-        .map((item) => item.seq);
-      seenMaxSeqRef.current = lastSeq;
-      if (incoming.length > 0) {
-        setFreshSeqs(new Set(incoming));
-        const container = listRef.current?.closest<HTMLElement>(".detail-body") ?? null;
-        if (!followLive && container) {
-          const distanceFromBottom =
-            container.scrollHeight - container.scrollTop - container.clientHeight;
-          if (distanceFromBottom > 80) {
-            setOffscreenNewCount((count) => count + incoming.length);
-          }
-        }
-        const timer = window.setTimeout(() => setFreshSeqs(new Set()), 1400);
-        return () => window.clearTimeout(timer);
-      }
-    }
-    return undefined;
-  }, [activity.items, followLive, lastSeq]);
-
   const prefersReducedMotion = (): boolean =>
     typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  const resolveScrollBehavior = (
-    requested: ScrollBehavior,
-    container: HTMLElement | null,
-    targetTop?: number,
-  ): ScrollBehavior => {
-    if (requested !== "smooth" || prefersReducedMotion()) {
-      return "auto";
-    }
-    if (
-      container !== null &&
-      targetTop !== undefined &&
-      container.clientHeight > 0 &&
-      Math.abs(targetTop - container.scrollTop) > container.clientHeight
-    ) {
-      return "auto";
-    }
-    return "smooth";
-  };
-
-  const scrollToBottom = useCallback((requested: ScrollBehavior = "auto") => {
-    const container = listRef.current?.closest<HTMLElement>(".detail-body") ?? null;
-    if (container) {
-      const behavior = resolveScrollBehavior(requested, container, container.scrollHeight);
-      container.scrollTo({ top: container.scrollHeight, behavior });
-    } else {
-      const behavior = prefersReducedMotion() ? "auto" : requested;
-      listRef.current?.lastElementChild?.scrollIntoView({ block: "end", behavior });
-    }
-  }, []);
-
-  const scrollToTop = useCallback((requested: ScrollBehavior = "auto") => {
-    const container = listRef.current?.closest<HTMLElement>(".detail-body") ?? null;
-    if (container) {
-      const behavior = resolveScrollBehavior(requested, container, 0);
-      container.scrollTo({ top: 0, behavior });
-    } else {
-      const behavior = prefersReducedMotion() ? "auto" : requested;
-      listRef.current?.firstElementChild?.scrollIntoView({ block: "start", behavior });
-    }
-  }, []);
-
-  // Follow live: page forward to the tail and keep the newest row in view.
   useEffect(() => {
-    if (!followLive) return;
-    if (activity.error !== null || activity.loading || activity.loadingMore) return;
-    if (activity.hasMore) {
-      void activity.loadMore();
-      return;
-    }
-    scrollToBottom("smooth");
-  }, [activity, followLive, lastSeq, scrollToBottom]);
-
-  // Entering Activity (or clicking Latest): page to the tail and jump to the bottom.
-  useEffect(() => {
-    if (!jumpToLatest || focusSeq !== null) return;
-    if (activity.error !== null) {
-      setJumpToLatest(false);
-      return;
-    }
-    if (activity.loading || activity.loadingMore || activity.awaitingFirstPage) return;
-    if (activity.hasMore) {
-      void activity.loadMore();
-      return;
-    }
-    if (activity.items.length === 0) {
-      setJumpToLatest(false);
-      return;
-    }
-    let frame2 = 0;
-    const frame1 = window.requestAnimationFrame(() => {
-      frame2 = window.requestAnimationFrame(() => {
-        scrollToBottom("auto");
-        setJumpToLatest(false);
-      });
-    });
-    return () => {
-      window.cancelAnimationFrame(frame1);
-      window.cancelAnimationFrame(frame2);
-    };
-  }, [activity, focusSeq, jumpToLatest, scrollToBottom]);
-
-  // Infinite scroll: automatically load the next page when approaching the bottom.
-  useEffect(() => {
-    if (
-      jumpToLatest ||
-      followLive ||
-      !activity.hasMore ||
-      activity.loading ||
-      activity.loadingMore ||
-      activity.error !== null
-    ) {
-      return;
-    }
-    const sentinel = sentinelRef.current;
-    if (sentinel === null || typeof IntersectionObserver === "undefined") {
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          void activity.loadMore();
-        }
-      },
-      { rootMargin: "240px 0px" },
-    );
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [activity, followLive, jumpToLatest]);
-
-  useEffect(() => {
-    uiCache.write(task.id, { filter, query, expanded });
+    uiCache.write(task.id, { ...uiCache.read(task.id), filter, query, expanded });
   }, [expanded, filter, query, task.id, uiCache]);
 
-  const toggle = useCallback((seq: number) => {
-    setExpanded((current) => toggleIn(current, seq));
-  }, []);
+  const toggle = useCallback(
+    (seq: number) => {
+      pauseFollow();
+      setExpanded((current) => toggleIn(current, seq));
+    },
+    [pauseFollow],
+  );
 
   const reportedErrorCount = activity.items.filter(reportedError).length;
   const trimmedQuery = query.trim();
   const shownItems = useMemo(
-    () =>
-      activity.items.filter(
-        (item) => matchesFilter(item, filter) && matchesSearch(item, trimmedQuery),
-      ),
+    () => activity.items.filter((item) => matchesFilter(item, filter) && matchesSearch(item, trimmedQuery)),
     [activity.items, filter, trimmedQuery],
   );
 
@@ -436,9 +219,7 @@ export function ActivityTabView({
     setQuery("");
     window.requestAnimationFrame(() => {
       window.requestAnimationFrame(() => {
-        listRef.current
-          ?.querySelector<HTMLElement>(`[data-seq="${seq}"]`)
-          ?.scrollIntoView({ block: "center" });
+        listRef.current?.querySelector<HTMLElement>(`[data-seq="${seq}"]`)?.scrollIntoView({ block: "center" });
       });
     });
   };
@@ -459,15 +240,12 @@ export function ActivityTabView({
   }, [activity, continueSearch, shownItems.length, trimmedQuery]);
 
   useEffect(() => {
-    if (
-      continueSearch &&
-      (trimmedQuery === "" || shownItems.length > 0 || !activity.hasMore)
-    ) {
+    if (continueSearch && (trimmedQuery === "" || shownItems.length > 0 || !activity.hasMore)) {
       setContinueSearch(false);
     }
   }, [activity.hasMore, continueSearch, shownItems.length, trimmedQuery]);
 
-  // Auto-page forward when a caller focuses a tail seq (e.g. from Recent Activity)
+  // Auto-page forward when a caller focuses a tail seq
   // that has not been loaded yet, stopping as soon as it arrives or no more pages exist.
   useEffect(() => {
     if (
@@ -495,9 +273,7 @@ export function ActivityTabView({
     // closed, and must not scroll the reader back while it is reading.
     if (appliedFocusRef.current === focusSeq) return;
     appliedFocusRef.current = focusSeq;
-    setExpanded((current) =>
-      current.has(focusSeq) ? current : new Set([...current, focusSeq]),
-    );
+    setExpanded((current) => (current.has(focusSeq) ? current : new Set([...current, focusSeq])));
     const scrollToTarget = (): void => {
       listRef.current
         ?.querySelector<HTMLElement>(`[data-seq="${focusSeq}"]`)
@@ -582,11 +358,7 @@ export function ActivityTabView({
               </button>
             )}
             {onOpenWide === undefined ? null : (
-              <button
-                type="button"
-                className="button button-sm button-ghost"
-                onClick={() => onOpenWide(null)}
-              >
+              <button type="button" className="button button-sm button-ghost" onClick={() => onOpenWide(null)}>
                 Wide view
               </button>
             )}
@@ -627,13 +399,24 @@ export function ActivityTabView({
         ) : null}
 
         {activity.items.length === 0 ? (
-          activity.error ? null : <div className="activity-empty" role="status">
-            <Activity size={20} aria-hidden="true" />
-            <p>{pending ? "Loading Activity…" : hasTimeline ? "Activity is not loaded yet." : "No Activity captured yet."}</p>
-          </div>
+          activity.error ? null : (
+            <div className="activity-empty" role="status">
+              <Activity size={20} aria-hidden="true" />
+              <p>
+                {pending
+                  ? "Loading Activity…"
+                  : hasTimeline
+                    ? "Activity is not loaded yet."
+                    : "No Activity captured yet."}
+              </p>
+            </div>
+          )
         ) : (
           <>
-            <div className={hideTelemetry ? "activity-controls activity-controls-unified" : "activity-controls"}>
+            <div
+              ref={controlsRef}
+              className={hideTelemetry ? "activity-controls activity-controls-unified" : "activity-controls"}
+            >
               <div className="activity-filter" role="group" aria-label="Filter Activity">
                 {ACTIVITY_FILTERS.map((entry) => (
                   <button
@@ -641,7 +424,10 @@ export function ActivityTabView({
                     type="button"
                     className="activity-filter-btn"
                     aria-pressed={filter === entry.id}
-                    onClick={() => setFilter(entry.id)}
+                    onClick={() => {
+                      pauseFollow();
+                      setFilter(entry.id);
+                    }}
                   >
                     {filterLabel(entry.id, entry.label)}
                     {entry.id === "errors" && reportedErrorCount > 0 ? (
@@ -665,6 +451,7 @@ export function ActivityTabView({
                     aria-label="Search Activity"
                     value={query}
                     onChange={(event) => {
+                      pauseFollow();
                       setQuery(event.target.value);
                       setContinueSearch(false);
                     }}
@@ -689,10 +476,7 @@ export function ActivityTabView({
                     <button
                       type="button"
                       className="activity-util-btn activity-new-events-chip"
-                      onClick={() => {
-                        setOffscreenNewCount(0);
-                        scrollToBottom("auto");
-                      }}
+                      onClick={goToBottom}
                     >
                       {offscreenNewCount} new {offscreenNewCount === 1 ? "event" : "events"} ↓
                     </button>
@@ -703,34 +487,64 @@ export function ActivityTabView({
                       className="activity-util-btn activity-follow-btn"
                       data-active={followLive ? "true" : undefined}
                       aria-pressed={followLive}
-                      onClick={() => setFollowLive((current) => !current)}
+                      onClick={toggleFollow}
                       title="Automatically follow new Activity events as they arrive"
                     >
                       <span className="activity-follow-dot" aria-hidden="true" />
                       <span>{followLive ? "Following" : "Follow"}</span>
                     </button>
                   ) : null}
-                  {<ActivityOverflowMenu
-                      triggerRef={searchTriggerRef}
-                      onSearch={() => setSearchOpen(true)}
-                      onOpenLastMessage={onOpenLastMessage}
-                      hasRows={shownItems.length > 0}
-                      archiveDownloading={archiveDownloading}
-                      onDownloadArchive={onDownloadArchive}
-                      onTop={() => {
-                        setJumpToLatest(false);
-                        scrollToTop();
-                      }}
-                      onLatest={() => {
-                        if (activity.hasMore) {
-                          setJumpToLatest(true);
-                        } else {
-                          scrollToBottom("auto");
-                        }
-                      }}
-                    />}
+                  {onDownloadArchive && (
+                    <button
+                      type="button"
+                      className="icon-button"
+                      title="Export raw archive"
+                      aria-label="Export raw archive"
+                      disabled={archiveDownloading}
+                      onClick={onDownloadArchive}
+                    >
+                      <Download size={14} />
+                    </button>
+                  )}
+                  <button className="icon-button" type="button" title="Top" aria-label="Top" onClick={goToTop}>
+                    <ArrowUpToLine size={14} />
+                  </button>
+                  <button
+                    className="icon-button"
+                    type="button"
+                    title="Bottom"
+                    aria-label="Bottom"
+                    onClick={goToBottom}
+                  >
+                    <ArrowDownToLine size={14} />
+                  </button>
+                  <ActivityOverflowMenu
+                    triggerRef={searchTriggerRef}
+                    onSearch={() => setSearchOpen(true)}
+                    onOpenLastMessage={onOpenLastMessage}
+                    hasRows={shownItems.length > 0}
+                    archiveDownloading={archiveDownloading}
+                    onDownloadArchive={onDownloadArchive}
+                    onExpand={(open) => {
+                      pauseFollow();
+                      setExpanded(
+                        open ? new Set(shownItems.filter(isExpandable).map((item) => item.seq)) : new Set(),
+                      );
+                      listRef.current
+                        ?.querySelectorAll<HTMLDetailsElement>(".activity-reasoning-disclosure")
+                        .forEach((group) => {
+                          group.open = open;
+                        });
+                    }}
+                  />
                 </div>
               ) : null}
+              {hideTelemetry && !searchOpen && (
+                <button className="activity-search-trigger bench-copy" onClick={() => setSearchOpen(true)}>
+                  <Search size={13} />
+                  Search
+                </button>
+              )}
               {hideTelemetry && searchOpen ? (
                 <label className="activity-search activity-search-full">
                   <Search size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -743,6 +557,7 @@ export function ActivityTabView({
                     aria-label="Search Activity"
                     value={query}
                     onChange={(event) => {
+                      pauseFollow();
                       setQuery(event.target.value);
                       setContinueSearch(false);
                     }}
@@ -768,27 +583,38 @@ export function ActivityTabView({
                   </button>
                 </label>
               ) : null}
+              <ActivitySpark
+                items={shownItems}
+                onJump={(seq) => {
+                  pauseFollow();
+                  const row = listRef.current?.querySelector<HTMLElement>(`[data-seq="${seq}"]`);
+                  const group = row?.closest<HTMLDetailsElement>("details.activity-reasoning-disclosure");
+                  if (group) group.open = true;
+                  row?.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+                  row?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+                }}
+              />
             </div>
             {shownItems.length === 0 ? (
               <div className="activity-empty" role="status">
                 <Search size={20} aria-hidden="true" />
                 <p>
-                {trimmedQuery !== ""
-                  ? (() => {
-                      const loaded = activity.items.length;
-                      const unloaded = Math.max(0, task.activityCount - loaded);
-                      const unit = loaded === 1 ? "entry" : "entries";
-                      return unloaded > 0
-                        ? `No match in the loaded ${loaded} ${unit}; ${unloaded} more not yet loaded.`
-                        : `No match in ${loaded} ${unit}.`;
-                    })()
-                  : filter === "errors"
-                    ? activity.items.length < task.activityCount
-                      ? `No reported errors in the loaded ${activity.items.length} of ${task.activityCount} entries.`
-                      : "No reported errors."
-                    : activity.items.length < task.activityCount
-                      ? `No Activity of this kind in the loaded ${activity.items.length} of ${task.activityCount} entries.`
-                      : "No Activity of this kind was captured."}
+                  {trimmedQuery !== ""
+                    ? (() => {
+                        const loaded = activity.items.length;
+                        const unloaded = Math.max(0, task.activityCount - loaded);
+                        const unit = loaded === 1 ? "entry" : "entries";
+                        return unloaded > 0
+                          ? `No match in the loaded ${loaded} ${unit}; ${unloaded} more not yet loaded.`
+                          : `No match in ${loaded} ${unit}.`;
+                      })()
+                    : filter === "errors"
+                      ? activity.items.length < task.activityCount
+                        ? `No reported errors in the loaded ${activity.items.length} of ${task.activityCount} entries.`
+                        : "No reported errors."
+                      : activity.items.length < task.activityCount
+                        ? `No Activity of this kind in the loaded ${activity.items.length} of ${task.activityCount} entries.`
+                        : "No Activity of this kind was captured."}
                 </p>
               </div>
             ) : (
@@ -820,13 +646,19 @@ export function ActivityTabView({
                           <span className="activity-seq mono tabular">
                             {formatSeq(entry.items[0].seq)}–{formatSeq(entry.items[entry.items.length - 1].seq)}
                           </span>
-                          <ChevronRight size={12} strokeWidth={1.75} className="activity-chevron" aria-hidden="true" />
+                          <ChevronRight
+                            size={12}
+                            strokeWidth={1.75}
+                            className="activity-chevron"
+                            aria-hidden="true"
+                          />
                           <span className="activity-row-head">
                             <span className="activity-kind">Reasoning</span>
                             <span className="activity-summary-line tabular">
                               {entry.items.length} empty reasoning steps
                             </span>
                           </span>
+                          <ActivityTime ms={entry.items[0].timestampMs} />
                         </summary>
                         <ul className="activity-reasoning-children">
                           {entry.items.map((item) => (
@@ -856,9 +688,7 @@ export function ActivityTabView({
                 disabled={activity.loadingMore || continueSearch}
                 onClick={() => setContinueSearch(true)}
               >
-                {activity.loadingMore || continueSearch
-                  ? "Continuing search…"
-                  : "Search more records"}
+                {activity.loadingMore || continueSearch ? "Continuing search…" : "Search more records"}
               </button>
             ) : null}
           </>

@@ -18,19 +18,17 @@ import {
   EMPTY_STATUSES,
   filterTasks,
   isTaskArchived,
-  matchesTaskFilters,
-  nextSort,
   toggleStatus,
   type TaskFilterSelection,
   type TaskPerspective,
   type TaskSort,
-  type TaskSortKey,
 } from "../model/taskFilters";
+
+const LIST_SORT: TaskSort = { key: "status", direction: "asc" };
 
 export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
   const [perspective, setPerspectiveState] = useState<TaskPerspective>("all");
   const [statuses, setStatusesState] = useState<ReadonlySet<TaskStatus>>(EMPTY_STATUSES);
-  const [sort, setSort] = useState<TaskSort>({ key: "status", direction: "asc" });
 
   const selection = useMemo<TaskFilterSelection>(
     () => ({ perspective, statuses }),
@@ -69,24 +67,6 @@ export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
     [tasks, perspective],
   );
 
-  /** Counts inside the perspective, before the status narrowing. */
-  const perspectiveCounts = useMemo<Record<TaskStatus, number>>(() => {
-    const counts: Record<TaskStatus, number> = {
-      draft: 0,
-      held: 0,
-      queued: 0,
-      dispatched: 0,
-      finished: 0,
-      cancelled: 0,
-    };
-    for (const task of tasks) {
-      if (matchesTaskFilters(task, { ...selection, statuses: EMPTY_STATUSES })) {
-        counts[task.status] += 1;
-      }
-    }
-    return counts;
-  }, [tasks, selection]);
-
   const activeCount = useMemo(
     () => tasks.filter((task) => ACTIVE_STATUSES.includes(task.status)).length,
     [tasks],
@@ -97,24 +77,17 @@ export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
     [tasks],
   );
 
-  const sortByColumn = useCallback((key: TaskSortKey) => {
-    setSort((current) => nextSort(current, key));
-  }, []);
-
   return {
     perspective,
     setPerspective,
     statuses,
-    setStatuses: setStatusesState,
     toggleStatus: toggle,
     clearStatuses,
     archivedCount,
-    sort,
-    sortByColumn,
+    sort: LIST_SORT,
     selection,
     visibleTasks,
     perspectiveTasks,
-    perspectiveCounts,
     activeCount,
   };
 }

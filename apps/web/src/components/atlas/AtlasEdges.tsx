@@ -82,7 +82,7 @@ export function AtlasEdgeLayer({ width, height, edges, subgraph }: AtlasEdgeLaye
       width={Math.max(1, width)}
       height={Math.max(1, height)}
       aria-hidden="true"
-      style={{ position: "absolute", left: 0, top: 0, zIndex: 1, overflow: "visible", pointerEvents: "none" }}
+      style={{ position: "absolute", left: 0, top: 0, zIndex: "var(--z-canvas)", overflow: "visible", pointerEvents: "none" }}
     >
       <AtlasEdgeMarkers />
       {edges.map((edge) => {

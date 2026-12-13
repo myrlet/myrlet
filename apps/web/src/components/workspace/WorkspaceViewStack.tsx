@@ -1,13 +1,11 @@
-/** The Topology Canvas, Worker Slots Swimlanes, Standalone History Ledger, List, and report layers. */
+/** The Topology Canvas, By Worker Swimlanes, Standalone History Ledger, List, and report layers. */
 
-import { useEffect, useMemo, useState } from "react";
-import type { ReactNode, RefObject } from "react";
+import { useMemo, useState } from "react";
+import type { RefObject } from "react";
 
-import type { useInspectorPanel } from "../../state/useInspectorPanel";
 import type { useWorkspaceModel } from "../../state/useWorkspaceModel";
 import type { useWorkspaceNavigation } from "../../state/useWorkspaceNavigation";
-import type { WorkspaceHub } from "../../state/workspaceHub";
-import type { WorkspaceMode, WorkspaceProjection } from "../../model/workspaceMode";
+import { canvasSelection, useWorkspaceStore } from "../../state/useWorkspaceStore";
 import type { TaskStatus } from "../../api/types";
 import type { SnapshotTaskSummary } from "../../api/types";
 import { TASK_STATUS_META } from "../../format";
@@ -15,69 +13,36 @@ import { partitionTopologyTasks } from "../../model/topologyPartition";
 import { workerLabel } from "../../model/workerPresence";
 import { TaskGraphView } from "../TaskGraphView";
 import type { TaskGraphControls } from "../TaskGraphView";
-import { TaskReportPane } from "../TaskReportPane";
-import type { TaskReportView } from "../TaskReportPane";
-import { WorkerSlotsView } from "../workers/WorkerSlotsView";
+import { ByWorkerCanvas } from "../workers/ByWorkerCanvas";
 import { StandaloneHistoryLedger } from "./StandaloneHistoryLedger";
 import { TaskListPanel } from "./TaskListPanel";
 
 export function WorkspaceViewStack({
-  hub,
   model,
   nav,
-  inspector,
-  boardMode,
-  projection = "topology",
-  onSelectProjection,
-  selectedWorkerId = null,
-  onSelectWorker,
-  onPairWorker,
-  reportView,
   workspaceRef,
   atlasRef,
-  setCanvasIsolated,
-  copyText,
-  closeReport,
-  onCloseListPanel,
   listTriggerRef,
-  onToggleInspector,
-  onFit,
   relationTasks,
-  children,
 }: {
-  readonly hub: WorkspaceHub;
   readonly model: ReturnType<typeof useWorkspaceModel>;
   readonly nav: ReturnType<typeof useWorkspaceNavigation>;
-  readonly inspector: ReturnType<typeof useInspectorPanel>;
-  readonly mode: WorkspaceMode;
-  readonly boardMode: boolean;
-  readonly projection?: WorkspaceProjection;
-  readonly onSelectProjection: (view: WorkspaceProjection) => void;
-  readonly selectedWorkerId?: string | null;
-  readonly onSelectWorker?: (workerId: string) => void;
-  readonly onPairWorker?: () => void;
-  readonly reportView: TaskReportView | null;
-  readonly tasksTruncated: boolean;
   readonly workspaceRef: RefObject<HTMLDivElement | null>;
   readonly atlasRef: RefObject<TaskGraphControls | null>;
-  readonly setCanvasIsolated: (isolated: boolean) => void;
-  readonly copyText: (label: string, text: string) => void;
-  readonly closeReport: () => void;
-  readonly onCloseListPanel: () => void;
   readonly listTriggerRef?: RefObject<HTMLButtonElement | null>;
-  readonly onToggleInspector: () => void;
-  readonly onFit: () => void;
   /** Every loaded Task, so selection focus can follow global relations. */
   readonly relationTasks?: readonly SnapshotTaskSummary[];
-  /** Right Split Workbench (InspectorSlot), rendered as a non-blocking sibling. */
-  readonly children?: ReactNode;
 }) {
+  const selectedTaskId = useWorkspaceStore(canvasSelection);
+  const projection = useWorkspaceStore((s) => s.layoutMode);
+  const boardMode = useWorkspaceStore((s) => s.surface?.kind !== "list");
+  const locateTask = useWorkspaceStore((s) => s.locateTask);
+  const onCloseListPanel = useWorkspaceStore((s) => s.closeSurface);
   const {
     focusWorker,
-    focusWorkerId,
     setFocusWorkerId,
-    focusFilteredTasks,
-    perspectiveTasks,
+    topology,
+    scopedTasks,
     workers,
     rows,
     allExpanded,
@@ -91,156 +56,116 @@ export function WorkspaceViewStack({
   } = model;
   const tasksStatuses = Array.from(statuses) as TaskStatus[];
   const activeStatusLabel =
-    tasksStatuses.length === 0
-      ? null
-      : tasksStatuses.map((status) => TASK_STATUS_META[status].label).join(", ");
+    tasksStatuses.length === 0 ? null : tasksStatuses.map((status) => TASK_STATUS_META[status].label).join(", ");
 
-  const scopedAllTasks = useMemo(
-    () =>
-      focusWorkerId === null
-        ? perspectiveTasks
-        : perspectiveTasks.filter((task) => task.claimedWorkerId === focusWorkerId),
-    [focusWorkerId, perspectiveTasks],
+  const [historyChoice, setHistoryChoice] = useState<{ space: string | null; open: boolean }>();
+  const historyOpen = historyChoice?.space === currentSpace ? historyChoice.open : model.archiveOnly;
+  const setHistoryOpen = (open: boolean) => setHistoryChoice({ space: currentSpace, open });
+  const history = useMemo(
+    () => (projection === "workers" ? partitionTopologyTasks(scopedTasks, "workers") : topology),
+    [projection, scopedTasks, topology],
   );
-
-  /* Partition Topology Islands + Live Tasks (on canvas) vs. Standalone Terminal History (bottom ledger). */
-  const allPartition = useMemo(() => partitionTopologyTasks(scopedAllTasks), [scopedAllTasks]);
-  const filteredPartition = useMemo(
-    () => partitionTopologyTasks(focusFilteredTasks),
-    [focusFilteredTasks],
+  const matchingCards = useMemo(
+    () => topology.canvasTasks.filter((task) => !statuses.size || statuses.has(task.status)),
+    [topology, statuses],
   );
+  const canvasTaskIds = useMemo(() => new Set(matchingCards.map((task) => task.id)), [matchingCards]);
+  const standaloneHistoryCount = history.standaloneFinished.length + history.standaloneCancelled.length;
 
-  const [historyOpen, setHistoryOpen] = useState(false);
-
-  const canvasTaskIds = useMemo(
-    () => new Set(allPartition.canvasTasks.map((task) => task.id)),
-    [allPartition.canvasTasks],
-  );
-  const standaloneHistoryCount =
-    filteredPartition.standaloneFinished.length +
-    filteredPartition.standaloneCancelled.length;
-
-  const [finderTarget, setFinderTarget] = useState<string | null>(null);
-  const focusTaskOnCanvas = (taskId: string): void => {
-    onCloseListPanel();
-    onSelectProjection("topology");
-    void hub.selectTask(taskId);
-    if (!canvasTaskIds.has(taskId)) setHistoryOpen(true);
-    setFinderTarget(taskId);
+  const [flyToTaskId, setFlyToTaskId] = useState<string | null>(null);
+  const focusTaskOnCanvas = (id: string) => {
+    locateTask(id);
+    setFlyToTaskId(id);
   };
-
-  useEffect(() => {
-    if (!finderTarget || !boardMode || !canvasTaskIds.has(finderTarget)) return;
-    nav.setFlyToTaskId(finderTarget);
-    const frame = requestAnimationFrame(() => {
+  // Focus only after the atlas has revealed a potentially collapsed group.
+  const finishFlight = () => {
+    if (!flyToTaskId) return;
+    setFlyToTaskId(null);
+    requestAnimationFrame(() => {
+      const { surface, locatedTaskId } = useWorkspaceStore.getState();
+      if (surface || locatedTaskId !== flyToTaskId) return;
+      const id = CSS.escape(flyToTaskId);
       const card = workspaceRef.current?.querySelector<HTMLElement>(
-        `.atlas-node[data-task-id="${CSS.escape(finderTarget)}"], .atlas-compact-row[data-task-id="${CSS.escape(finderTarget)}"] .atlas-compact-select`,
+        `.atlas-node[data-task-id="${id}"] .triage-open, .atlas-compact-row[data-task-id="${id}"] .atlas-compact-select`,
       );
       card?.focus({ preventScroll: true });
       if (card?.classList.contains("atlas-compact-select")) card.scrollIntoView?.({ block: "nearest" });
-      setFinderTarget(null);
     });
-    return () => cancelAnimationFrame(frame);
-  }, [boardMode, canvasTaskIds, finderTarget, nav.setFlyToTaskId, workspaceRef]);
-
-  const openTaskDetailFromList = (taskId: string, options?: { focus?: boolean }): void => {
-    onCloseListPanel();
-    /* A keyboard-opened detail takes focus; the finder's List trigger is the
-       return point recorded by the inspector. */
-    nav.selectTaskFromList(taskId, !canvasTaskIds.has(taskId));
-    if (options?.focus) inspector.focusDetail();
   };
 
-  const splitOpen = inspector.open && !inspector.expanded;
-
   return (
-    <div
-      className="workspace-split"
-      data-view="board"
-      data-projection={projection}
-      data-workbench-open={splitOpen ? "true" : undefined}
-    >
+    <div className="workspace-split" data-view="board" data-projection={projection}>
       <div className="workspace-task-surface">
         <div className="view-body" data-view="board" ref={workspaceRef}>
-          <div
-            className="workspace-view-layer"
-            inert={!boardMode || reportView !== null ? true : undefined}
-          >
-            {projection === "topology" ? (
-              <div className="topology-column">
-                <div className="topology-canvas-pane">
+          <div className="workspace-view-layer" inert={!boardMode ? true : undefined}>
+            <div className="topology-column">
+              <div className="topology-canvas-pane">
+                {projection === "topology" ? (
                   <TaskGraphView
-                    tasks={filteredPartition.canvasTasks}
-                    allTasks={allPartition.canvasTasks}
-                    relationTasks={relationTasks}
+                    tasks={matchingCards}
+                    allTasks={topology.canvasTasks}
+                    relationIndex={model.graph}
                     filterActive={statuses.size > 0 || perspective === "active"}
                     workers={workers}
-                    selectedTaskId={hub.selectedTaskId && canvasTaskIds.has(hub.selectedTaskId) ? hub.selectedTaskId : null}
-                    returnView={nav.returnView}
-                    onViewRestored={() => nav.setReturnView(null)}
-                    inspectorOpen={splitOpen}
                     activeStatusLabel={activeStatusLabel}
                     scopeKey={`${currentSpace ?? "none"}::${perspective}::${
                       activeStatusLabel ?? "all"
-                    }::${focusWorkerId ?? "any"}`}
-                    onToggleInspector={onToggleInspector}
-                    onFit={onFit}
-                    onArrange={() => atlasRef.current?.arrange()}
-                    onRestore={() => atlasRef.current?.restore()}
-                    onSelectTask={(taskId) => {
-                      if (!boardMode) onCloseListPanel();
-                      nav.selectTaskFromList(taskId);
+                    }::${model.focusWorkerId ?? "any"}`}
+                    onSelectTask={(taskId, order) => {
+                      nav.open(taskId, "Topology", order);
                     }}
                     onClearSelection={nav.clearSelection}
                     onClearFilter={model.clearFilter}
-                    onShowAll={
-                      perspective !== "all" ? () => model.setPerspective("all") : undefined
-                    }
-                    flyToTaskId={nav.flyToTaskId}
-                    onFlightHandled={() => nav.setFlyToTaskId(null)}
-                    onIsolationChange={setCanvasIsolated}
+                    onShowAll={perspective !== "all" ? () => model.setPerspective("all") : undefined}
+                    flyToTaskId={flyToTaskId}
+                    onFlightHandled={finishFlight}
                     controlsRef={atlasRef}
                     standaloneHistoryCount={standaloneHistoryCount}
-                    onOpenHistory={() => setHistoryOpen(true)}
+                    onOpenHistory={historyOpen ? undefined : () => setHistoryOpen(true)}
                   />
-                </div>
-                <StandaloneHistoryLedger
-                  workers={workers}
-                  finished={filteredPartition.standaloneFinished}
-                  cancelled={filteredPartition.standaloneCancelled}
-                  selectedTaskId={hub.selectedTaskId}
-                  onSelectTask={(taskId) => nav.selectTaskFromList(taskId, true)}
-                  open={historyOpen}
-                  finderTarget={finderTarget}
-                  onFinderFocus={() => setFinderTarget(null)}
-                  onToggleOpen={setHistoryOpen}
-                />
+                ) : (
+                  <ByWorkerCanvas
+                    tasks={scopedTasks}
+                    workers={workers}
+                    relationTasks={relationTasks}
+                    selectedTaskId={selectedTaskId}
+                    onSelectTask={(id, order) => nav.open(id, "By Worker", order)}
+                  />
+                )}
               </div>
-            ) : (
-              <WorkerSlotsView
-                tasks={perspectiveTasks}
+              <StandaloneHistoryLedger
+                key={currentSpace}
+                archiveOnly={model.archiveOnly}
                 workers={workers}
-                relationTasks={relationTasks}
-                selectedTaskId={hub.selectedTaskId}
-                selectedWorkerId={selectedWorkerId}
-                onSelectTask={(taskId) => nav.jumpToTask(taskId, false)}
-                onSelectWorker={(workerId) => onSelectWorker?.(workerId)}
-                onPairWorker={onPairWorker}
+                finished={history.standaloneFinished}
+                cancelled={history.standaloneCancelled}
+                selectedTaskId={selectedTaskId}
+                onSelectTask={(id, order) => nav.open(id, "History", order)}
+                open={historyOpen}
+                onToggleOpen={setHistoryOpen}
               />
-            )}
+            </div>
           </div>
           {!boardMode ? (
             <TaskListPanel
               rows={rows}
+              canvasTaskIds={canvasTaskIds}
+              archiveToggle={{
+                count: model.listArchivedCount,
+                included: model.includeListArchived,
+                onChange: model.setIncludeListArchived,
+              }}
               workers={workers}
-              selectedTaskId={hub.selectedTaskId}
+              selectedTaskId={selectedTaskId}
               allExpanded={allExpanded}
               hasTreeRows={hasTreeRows}
               filterActive={filterActive}
               focusWorkerName={focusWorker ? workerLabel(focusWorker) : null}
               onClearWorkerFilter={focusWorker ? () => setFocusWorkerId(null) : undefined}
               onSelectTask={focusTaskOnCanvas}
-              onOpenDetail={openTaskDetailFromList}
+              onOpenDetail={(id, order) => {
+                nav.open(id, "List", order);
+              }}
               onToggleExpand={toggleExpand}
               onToggleExpandAll={toggleExpandAll}
               onClearFilters={model.clearFilter}
@@ -248,17 +173,8 @@ export function WorkspaceViewStack({
               returnFocusRef={listTriggerRef}
             />
           ) : null}
-          {reportView === null ? null : (
-            <TaskReportPane
-              report={reportView}
-              onClose={closeReport}
-              onCopyText={copyText}
-              liveTask={hub.selectedTask}
-            />
-          )}
         </div>
       </div>
-      {children}
     </div>
   );
 }

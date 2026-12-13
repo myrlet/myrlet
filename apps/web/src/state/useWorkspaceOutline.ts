@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { TaskFilterSelection, TaskSort } from "../model/taskFilters";
-import { toggleIn } from "../model/taskFilters";
+import { toggleIn } from "../shared/toggleIn";
 import { buildTaskTreeRows } from "../model/taskTree";
 import type { TaskFilter } from "../model/taskTree";
 import { taskParentId } from "../model/taskIndex";

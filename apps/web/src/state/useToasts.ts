@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { ToastItem } from "../components/ToastStack";
+export interface ToastItem {
+  readonly id: string;
+  readonly message: string;
+  readonly tone?: "neutral" | "error";
+  readonly leaving?: boolean;
+}
 
 const TOAST_TIMEOUT_MS = 3_800;
 const ERROR_TOAST_TIMEOUT_MS = 10_000;

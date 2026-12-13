@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { buildTaskTreeRows } from "../../model/taskTree";
@@ -22,13 +22,12 @@ it("navigates from search and rows, scrolls the highlight and distinguishes Ente
   expect(second.getAttribute("aria-selected")).toBe("true");
   expect(second.scrollIntoView).toHaveBeenCalledWith({block: "nearest"});
   fireEvent.keyDown(input, { key: "Enter" });
-  expect(select.mock.calls).toEqual([[rows[1].id]]);
+  expect(inspect.mock.calls).toEqual([[rows[1].id, rows.map(row => row.id)]]);
   act(() => second.focus());
   fireEvent.keyDown(second, { key: "ArrowUp" });
   expect(document.activeElement).toBe(first);
   fireEvent.keyDown(first, { key: "Enter", shiftKey: true });
-  // The keyboard path also asks the workspace to hand focus to the details.
-  expect(inspect.mock.calls).toEqual([[rows[0].id, { focus: true }]]);
+  expect(select.mock.calls).toEqual([[rows[0].id]]);
 });
 
 it("expands and collapses a subtree from the row control", () => {
@@ -46,7 +45,7 @@ it("expands and collapses a subtree from the row control", () => {
   expect(toggle).toHaveBeenCalledWith(parent.id);
 });
 
-it("names Enter as Locate and Shift+Enter as Details in the footer", () => {
+it("names Shift+Enter as Locate and Enter as Details in the footer", () => {
   render(<TaskListPanel rows={rows} workers={[]} selectedTaskId={null} allExpanded={false}
     hasTreeRows={false} filterActive={false} onSelectTask={vi.fn()} onOpenDetail={vi.fn()}
     onToggleExpand={vi.fn()} onToggleExpandAll={vi.fn()} onClearFilters={vi.fn()} onClose={vi.fn()} />);
@@ -56,7 +55,7 @@ it("names Enter as Locate and Shift+Enter as Details in the footer", () => {
   expect(footer.textContent).not.toMatch(/↵\s*Open\b/);
 });
 
-it("returns Escape to the List trigger even when a shortcut opened the finder from another control", () => {
+it("returns Escape to the List trigger even when a shortcut opened the finder from another control", async () => {
   function Harness() {
     const [open, setOpen] = useState(false);
     const trigger = useRef<HTMLButtonElement>(null);
@@ -71,5 +70,5 @@ it("returns Escape to the List trigger even when a shortcut opened the finder fr
   fireEvent.keyDown(opener, { key: "k", metaKey: true });
   fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(document.activeElement).toBe(screen.getByText("List"));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByText("List")));
 });

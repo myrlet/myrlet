@@ -13,11 +13,11 @@ import {
   Maximize2,
   Minimize2,
   MoreHorizontal,
-  PanelRight,
   RotateCcw,
   Scan,
 } from "lucide-react";
 
+import { DropdownMenu, MenuItem } from "../../shared/ui/DropdownMenu";
 import { AtlasMinimap } from "./AtlasMinimap";
 import type { AtlasLayout } from "../workAtlasLayout";
 import type { AtlasFramingBounds, AtlasPosition } from "../workAtlasLayout";
@@ -36,8 +36,6 @@ export interface AtlasToolbarProps {
   readonly isolated: boolean;
   readonly selectedTaskId: string | null;
   readonly onIsolateSelected: () => void;
-  readonly inspectorOpen: boolean;
-  readonly onToggleInspector: () => void;
   readonly restoreSnapshot: boolean;
   readonly onArrange: () => void;
   readonly onRestore: () => void;
@@ -57,8 +55,6 @@ export function AtlasToolbar({
   isolated,
   selectedTaskId,
   onIsolateSelected,
-  inspectorOpen,
-  onToggleInspector,
   restoreSnapshot,
   onArrange,
   onRestore,
@@ -168,34 +164,13 @@ export function AtlasToolbar({
             <span>Restore</span>
           </button>
         ) : null}
-        <details className="atlas-more-tools">
-          <summary
-            className="atlas-floating-btn atlas-more-trigger"
-            data-icon-only="true"
-            aria-label="More canvas tools"
-            title="More canvas tools"
-          >
-            <MoreHorizontal size={14} strokeWidth={1.75} aria-hidden="true" />
-          </summary>
-          <div className="atlas-more-menu">
-            {selectedTaskId !== null ? (
-              <button
-                type="button"
-                className="atlas-more-item"
-                data-active={inspectorOpen ? "true" : undefined}
-                aria-pressed={inspectorOpen}
-                aria-label="Task detail panel"
-                aria-keyshortcuts="i"
-                title="Toggle task detail (i)"
-                onClick={onToggleInspector}
-              >
-                <PanelRight size={14} strokeWidth={1.75} aria-hidden="true" />
-                <span>Task detail</span>
-              </button>
-            ) : null}
+        <DropdownMenu label="More canvas tools" align="start" className="min-w-[180px]" trigger={
+          <button type="button" className="atlas-floating-btn atlas-more-trigger" aria-label="More canvas tools">
+            <MoreHorizontal size={14} aria-hidden="true"/>
+          </button>}>
             {selectedTaskId !== null || isolated ? (
-              <button
-                type="button"
+              <MenuItem
+
                 className="atlas-more-item"
                 data-active={isolated ? "true" : undefined}
                 aria-pressed={isolated}
@@ -205,19 +180,19 @@ export function AtlasToolbar({
               >
                 <GitFork size={14} strokeWidth={1.75} aria-hidden="true" />
                 <span>Related nodes</span>
-              </button>
+              </MenuItem>
             ) : null}
-            <button
-              type="button"
+            <MenuItem
+
               className="atlas-more-item"
               title="Reset manual card positions to auto layout"
               onClick={onArrange}
             >
               <LayoutGrid size={13} strokeWidth={1.75} aria-hidden="true" />
               <span>Rearrange</span>
-            </button>
-            <button
-              type="button"
+            </MenuItem>
+            <MenuItem
+
               className="atlas-more-item"
               title={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
               onClick={toggleFullscreen}
@@ -228,9 +203,8 @@ export function AtlasToolbar({
                 <Maximize2 size={13} strokeWidth={1.75} aria-hidden="true" />
               )}
               <span>{fullscreen ? "Exit fullscreen" : "Fullscreen"}</span>
-            </button>
-          </div>
-        </details>
+            </MenuItem>
+        </DropdownMenu>
       </div>
     </div>
   );

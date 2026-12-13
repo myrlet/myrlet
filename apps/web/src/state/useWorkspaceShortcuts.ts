@@ -1,195 +1,65 @@
-/**
- * Keyboard handling for the authenticated Work Atlas workspace.
- *
- * Mounted only while a Hub session exists, so these shortcuts are inert on the
- * Auth gate. Escape priority is explicit — shortcuts sheet, Workers drawer,
- * status filter, then selection — and a nested surface that already consumed
- * the key wins through `defaultPrevented`. Editable targets and modifier chords
- * never trigger workspace shortcuts.
- */
-
 import { useEffect } from "react";
+import { useWorkspaceStore } from "./useWorkspaceStore";
 
-import type { WorkspaceMode } from "../model/workspaceMode";
-
-export interface WorkspaceShortcutOptions {
-  readonly mode: WorkspaceMode;
-  readonly shortcutsOpen: boolean;
-  readonly workersOpen: boolean;
-  readonly filterApplied: boolean;
-  /** A selected Task or an open Inspector — both retract on Escape. */
-  readonly selectionActive: boolean;
-  /** A selected Task specifically; `Shift+F` only centers a real selection. */
-  readonly hasSelectedTask: boolean;
-  readonly openShortcuts: () => void;
-  readonly closeShortcuts: () => void;
-  readonly closeWorkers: () => void;
-  readonly clearFilter: () => void;
-  readonly clearWorkspace: () => void;
-  readonly toggleInspector: () => void;
-  readonly toggleFinder?: () => void;
-  readonly resetZoom: () => void;
-  readonly fitBoard: () => void;
-  readonly focusSelected: () => void;
-  readonly moveSelection: (direction: 1 | -1) => void;
-}
-
-export function useWorkspaceShortcuts(options: WorkspaceShortcutOptions): void {
-  const {
-    mode,
-    shortcutsOpen,
-    workersOpen,
-    filterApplied,
-    selectionActive,
-    hasSelectedTask,
-    openShortcuts,
-    closeShortcuts,
-    closeWorkers,
-    clearFilter,
-    clearWorkspace,
-    toggleInspector,
-    toggleFinder,
-    resetZoom,
-    fitBoard,
-    focusSelected,
-    moveSelection,
-  } = options;
-
+/** Base UI owns keys in overlays. The finder shortcut also toggles the open finder. */
+export function useWorkspaceShortcuts({
+  atlasRef,
+  filterApplied,
+  clearFilter,
+  clearWorkspace,
+}: {
+  atlasRef: React.RefObject<{ resetZoom(): void; fit(): void; focusSelected(): void } | null>;
+  filterApplied: boolean;
+  clearFilter: () => void;
+  clearWorkspace: () => void;
+}) {
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.target instanceof Element && event.target.closest("dialog[open]")) return;
-      if (event.key === "Escape") {
-        // A nested surface (e.g. the Settings popover) already consumed this
-        // Escape; do not also close the drawer or clear the selection.
-        if (event.defaultPrevented) {
-          return;
-        }
-        if (shortcutsOpen) {
-          event.preventDefault();
-          closeShortcuts();
-          return;
-        }
-        // The Workers drawer sits above the workspace, so it closes before the
-        // Task selection is allowed to change.
-        if (workersOpen) {
-          event.preventDefault();
-          closeWorkers();
-          return;
-        }
-        // Filter is workspace state, below every overlay but above the
-        // Inspector/selection. Escape peels it first and leaves the Inspector.
-        if (filterApplied) {
-          event.preventDefault();
-          clearFilter();
-          return;
-        }
-        if (selectionActive) {
-          event.preventDefault();
-          clearWorkspace();
-        }
-        return;
-      }
-
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.key.toLowerCase() === "k" &&
-        toggleFinder !== undefined &&
-        !shortcutsOpen &&
-        !workersOpen
-      ) {
+    const handle = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const state = useWorkspaceStore.getState();
+      const finder =
+        (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k";
+      if (finder && state.surface?.kind === "list") {
         event.preventDefault();
-        toggleFinder();
+        state.closeSurface();
         return;
       }
-
-      const target = event.target;
-      const inField =
-        target instanceof HTMLElement &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable);
-      if (inField) {
+      if (state.surface || document.querySelector('[role="dialog"], [role="menu"]')) return;
+      if (finder) {
+        event.preventDefault();
+        state.openOverlay("list");
         return;
       }
-      if (event.metaKey || event.ctrlKey || event.altKey) {
+      if (event.key === "Escape") {
+        if (filterApplied) clearFilter();
+        else if (state.locatedTaskId) clearWorkspace();
         return;
       }
-      if (shortcutsOpen || workersOpen) {
-        return;
-      }
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (
-        target instanceof Element &&
-        target.closest('[role="dialog"], [role="menu"]')
-      ) {
+        event.target instanceof HTMLElement &&
+        (event.target.isContentEditable || event.target.closest("input,textarea,select"))
+      )
         return;
-      }
-
       switch (event.key) {
         case "?":
-          event.preventDefault();
-          openShortcuts();
-          break;
-        case "i":
-          event.preventDefault();
-          toggleInspector();
+          state.openOverlay("shortcuts");
           break;
         case "0":
-          if (mode === "board") {
-            event.preventDefault();
-            resetZoom();
-          }
+          atlasRef.current?.resetZoom();
           break;
         case "f":
-          if (mode === "board") {
-            event.preventDefault();
-            fitBoard();
-          }
+          atlasRef.current?.fit();
           break;
         case "F":
-          if (mode === "board" && hasSelectedTask) {
-            event.preventDefault();
-            focusSelected();
-          }
-          break;
-        case "j":
-        case "ArrowDown":
-          if (mode === "list") {
-            event.preventDefault();
-            moveSelection(1);
-          }
-          break;
-        case "k":
-        case "ArrowUp":
-          if (mode === "list") {
-            event.preventDefault();
-            moveSelection(-1);
-          }
+          if (state.locatedTaskId) atlasRef.current?.focusSelected();
           break;
         default:
-          break;
+          return;
       }
+      event.preventDefault();
     };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [
-    clearFilter,
-    clearWorkspace,
-    closeShortcuts,
-    closeWorkers,
-    filterApplied,
-    resetZoom,
-    fitBoard,
-    focusSelected,
-    hasSelectedTask,
-    mode,
-    moveSelection,
-    openShortcuts,
-    selectionActive,
-    shortcutsOpen,
-    toggleInspector,
-    workersOpen,
-  ]);
+    document.addEventListener("keydown", handle);
+    return () => document.removeEventListener("keydown", handle);
+  }, [atlasRef, clearFilter, clearWorkspace, filterApplied]);
 }

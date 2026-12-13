@@ -60,7 +60,7 @@ describe("StandaloneHistoryLedger", () => {
     expect(screen.getByText("Aborted experiment").closest("button")?.children).toHaveLength(6);
 
     fireEvent.click(screen.getByText("Shipped release notes"));
-    expect(onSelect).toHaveBeenCalledWith("t_fin_1");
+    expect(onSelect).toHaveBeenCalledWith("t_fin_1", ["t_fin_1", "t_can_1", "t_can_2"]);
   });
   it("searches history by the actual claimant and includes collapsed cancelled matches", () => {
     render(<StandaloneHistoryLedger open finished={[makeSnapshot("done", { title: "Other Task", status: "finished" })]}
