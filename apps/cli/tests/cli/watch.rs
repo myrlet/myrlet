@@ -96,6 +96,30 @@ async fn authoritative_poll_observes_a_later_terminal_state_without_sse() {
 }
 
 #[tokio::test]
+async fn a_retryable_failure_does_not_starve_other_targets() {
+    let hub = Hub::default();
+    let healthy = "VDEF9MW1430B91M0";
+    let offline = "B1HVFTVC1MGC2PSK";
+    set_status(&hub, healthy, "dispatched");
+    hub.unavailable_tasks.lock().unwrap().insert(offline.into());
+    let url = start(hub.clone()).await;
+    let args = ["--json", "watch", healthy, offline, "--timeout", "4"];
+    let (result, _) = tokio::join!(ok(&args, &url), async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while task_reads(&hub, offline) == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        set_status(&hub, healthy, "finished");
+    });
+    let decision = decision(&result.0);
+    assert_eq!(decision["terminal"][0]["id"], healthy);
+    assert_eq!(decision["remaining"], json!([offline]));
+}
+
+#[tokio::test]
 async fn an_explicit_timeout_exits_8_and_reports_outstanding_targets() {
     let hub = Hub::default();
     set_status(&hub, "VDEF9MW1430B91M0", "dispatched");

@@ -12,17 +12,6 @@ use super::{runtime, Backoff};
 use crate::output::{self, WatchDecision, WatchTerminal};
 use crate::CliError;
 
-/// What one authoritative read pass observed.
-enum Wake {
-    /// At least one target was confirmed terminal; `remaining` keeps argument order.
-    Terminal {
-        terminal: Vec<WatchTerminal>,
-        remaining: Vec<String>,
-    },
-    /// Every target was read and none was terminal.
-    Waiting,
-}
-
 pub(super) async fn watch<W: Write>(
     client: &Client,
     targets: Vec<String>,
@@ -46,77 +35,38 @@ pub(super) async fn watch<W: Write>(
     }
 }
 
-/// Wait for any target to become terminal, or fail with [`CliError::Timeout`] at the deadline.
+/// A transient error for one target must not prevent observing another target finish.
+/// Back off when the whole Hub is unreachable. Otherwise poll every target each second.
 async fn wait(
     client: &Client,
     targets: &[String],
     deadline: Option<Instant>,
 ) -> Result<WatchDecision, CliError> {
-    loop {
-        if let Wake::Terminal {
-            terminal,
-            remaining,
-        } = probe(client, targets, deadline).await?
-        {
-            return Ok(WatchDecision::terminal(terminal, remaining));
-        }
-        pause(deadline, Duration::from_secs(1)).await?;
-    }
-}
-
-/// Read every target authoritatively and report the first pass that finds a terminal one.
-///
-/// A transient read failure never becomes a status: that target is retried with backoff,
-/// and if the deadline passes first it stays outstanding rather than being reported
-/// terminal. A target already confirmed terminal earlier in the same pass is preserved even
-/// when a later read reaches the deadline, so a timeout never overrides the `any` decision.
-/// A missing or forbidden target is fatal instead of silently ignored.
-async fn probe(
-    client: &Client,
-    targets: &[String],
-    deadline: Option<Instant>,
-) -> Result<Wake, CliError> {
-    let mut statuses: Vec<Option<TaskState>> = vec![None; targets.len()];
-    let mut pending: Vec<usize> = (0..targets.len()).collect();
     let mut backoff = Backoff::new();
     loop {
-        let mut failed = Vec::new();
-        for index in pending.drain(..) {
-            let id = TaskId::new(targets[index].as_str());
+        let mut statuses = vec![None; targets.len()];
+        for (target, status) in targets.iter().zip(&mut statuses) {
+            let id = TaskId::new(target.as_str());
             match before(deadline, client.get_task(&id)).await {
-                Ok(Ok(read)) => statuses[index] = Some(read_status(&read)),
-                Ok(Err(error)) if error.is_retryable() => failed.push(index),
+                Ok(Ok(read)) => *status = Some(read_status(&read)),
+                Ok(Err(error)) if error.is_retryable() => continue,
                 Ok(Err(error)) => return Err(runtime(error)),
-                // The deadline expired mid-pass. A status already confirmed earlier in
-                // this pass is authoritative, so it must outrank the timeout: keep it and
-                // leave only unverified targets outstanding. Without one, the whole
-                // command has genuinely timed out.
-                Err(CliError::Timeout) => {
-                    let (terminal, remaining) = split(targets, &statuses);
-                    return if terminal.is_empty() {
-                        Err(CliError::Timeout)
-                    } else {
-                        Ok(Wake::Terminal {
-                            terminal,
-                            remaining,
-                        })
-                    };
-                }
+                // Keep terminal observations even if the deadline interrupts a later read.
+                Err(CliError::Timeout) => break,
                 Err(error) => return Err(error),
             }
         }
         let (terminal, remaining) = split(targets, &statuses);
         if !terminal.is_empty() {
-            return Ok(Wake::Terminal {
-                terminal,
-                remaining,
-            });
+            return Ok(WatchDecision::terminal(terminal, remaining));
         }
-        if failed.is_empty() {
-            return Ok(Wake::Waiting);
-        }
-        pause(deadline, backoff.take()).await?;
-        pending = failed;
+        let delay = if statuses.iter().any(Option::is_some) {
+            backoff.reset();
+            Duration::from_secs(1)
+        } else {
+            backoff.take()
+        };
+        pause(deadline, delay).await?;
     }
 }
 

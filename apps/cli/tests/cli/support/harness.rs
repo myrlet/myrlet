@@ -69,6 +69,7 @@ pub(crate) struct Hub {
     pub(crate) missing_tasks: Arc<Mutex<HashSet<String>>>,
     /// Task IDs this stub answers with `403 Forbidden`.
     pub(crate) forbidden_tasks: Arc<Mutex<HashSet<String>>>,
+    pub(crate) unavailable_tasks: Arc<Mutex<HashSet<String>>>,
     /// Per-Task delay before a full Task read answers, used to exercise the deadline.
     pub(crate) task_read_delays: Arc<Mutex<HashMap<String, std::time::Duration>>>,
     /// One confirmed Artifact advertised on Task detail and served by its download route.
@@ -177,6 +178,7 @@ pub(crate) fn router(hub: Hub) -> Router {
     let cancel_reply = Arc::clone(&hub.cancel_reply);
     let task_statuses = Arc::clone(&hub.task_statuses);
     let missing_tasks = Arc::clone(&hub.missing_tasks);
+    let unavailable_tasks = Arc::clone(&hub.unavailable_tasks);
     let forbidden_tasks = Arc::clone(&hub.forbidden_tasks);
     let task_read_delays = Arc::clone(&hub.task_read_delays);
     let device_token_reply = Arc::clone(&hub.device_token_reply);
@@ -423,6 +425,7 @@ pub(crate) fn router(hub: Hub) -> Router {
             get(move |axum::extract::Path(id): axum::extract::Path<String>| {
                 let task_statuses = Arc::clone(&task_statuses);
                 let missing_tasks = Arc::clone(&missing_tasks);
+                let unavailable_tasks = Arc::clone(&unavailable_tasks);
                 let forbidden_tasks = Arc::clone(&forbidden_tasks);
                 let task_read_delays = Arc::clone(&task_read_delays);
                 let task_input = Arc::clone(&task_input);
@@ -446,6 +449,9 @@ pub(crate) fn router(hub: Hub) -> Router {
                             })),
                         )
                             .into_response();
+                    }
+                    if unavailable_tasks.lock().unwrap().contains(&id) {
+                        return StatusCode::SERVICE_UNAVAILABLE.into_response();
                     }
                     if missing_tasks.lock().unwrap().contains(&id) {
                         return (
