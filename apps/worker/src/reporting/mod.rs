@@ -52,7 +52,7 @@ impl HubReporter {
         connection_id: &str,
         request: &ClaimTaskRequest,
     ) -> Result<Option<ClaimTaskResponse>, ReportError> {
-        let url = format!("{}/v1/workers/claim", self.base_url());
+        let url = format!("{}/v1/worker/claim", self.base_url());
         let response = self
             .http
             .post(url)

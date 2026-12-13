@@ -4,7 +4,7 @@ By the end of this guide you will be able to check whether the Hub and Workers a
 
 ## Health and readiness
 
-`GET /health` and `GET /v1/health` are unauthenticated liveness probes. They answer once the Hub is serving.
+`GET /v1/health` is the unauthenticated liveness probe. It answers once the Hub is serving.
 
 Scheduling readiness is a separate fact. A Worker is ready to receive work only when it is online and approved:
 

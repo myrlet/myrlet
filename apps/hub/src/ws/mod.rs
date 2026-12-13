@@ -47,7 +47,7 @@ async fn send_message(
     )
 }
 
-/// `GET /v1/workers/connect`: reject non-Worker credentials before the upgrade runs.
+/// `GET /v1/worker/connect`: reject non-Worker credentials before the upgrade runs.
 pub async fn connect_worker(
     State(state): State<HubState>,
     headers: HeaderMap,

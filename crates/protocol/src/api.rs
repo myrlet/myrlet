@@ -83,7 +83,7 @@ impl fmt::Debug for CreateEnrollmentCodeResponse {
     }
 }
 
-/// `POST /v1/pair` request.
+/// `POST /v1/worker/pair` request.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PairWorkerRequest {

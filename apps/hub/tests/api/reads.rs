@@ -326,7 +326,7 @@ async fn a_worker_reads_only_the_task_it_claimed_and_one_hop_relatives() {
     let _ = read_frame(&mut socket).await; // the wakeup hint for a queued Task
     let claim = hub
         .post_worker(
-            "/v1/workers/claim",
+            "/v1/worker/claim",
             &credential,
             &connection,
             &claim_body(&dependency),

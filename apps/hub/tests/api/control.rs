@@ -367,7 +367,7 @@ async fn claimed_policy(hub: &Hub, policy: &str) -> (String, String, Socket, Str
     assert_eq!(wakeup["payload"]["taskId"], task_id);
     let claimed = hub
         .post_worker(
-            "/v1/workers/claim",
+            "/v1/worker/claim",
             &credential,
             &connection,
             &claim_body(&task_id),

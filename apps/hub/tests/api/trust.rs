@@ -200,7 +200,7 @@ async fn a_pending_worker_cannot_claim_and_approval_is_idempotent() {
     let task_id = queued_task(&hub, "pending", "Trust").await;
     let refused = hub
         .post_worker(
-            "/v1/workers/claim",
+            "/v1/worker/claim",
             &credential,
             &connection,
             &claim_body(&task_id),
@@ -227,7 +227,7 @@ async fn a_pending_worker_cannot_claim_and_approval_is_idempotent() {
     let _ = read_frame(&mut socket).await;
     let claimed = hub
         .post_worker(
-            "/v1/workers/claim",
+            "/v1/worker/claim",
             &credential,
             &connection,
             &claim_body(&task_id),

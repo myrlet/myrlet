@@ -160,7 +160,7 @@ principals do not receive global Worker or Task runtime observability.
 
 - Pairing codes are one-time, short-lived, and issued only by an authenticated Admin.
 - The `myrlet pair` command reads the enrollment code from standard input, never from command arguments.
-- Redeeming a valid code via `POST /v1/pair` immediately issues a Worker bearer credential bound to its `workerId` and consumes the code. A newly paired Worker starts at `permissionTier: worker`.
+- Redeeming a valid code via `POST /v1/worker/pair` immediately issues a Worker bearer credential bound to its `workerId` and consumes the code. A newly paired Worker starts at `permissionTier: worker`.
 - `suggestedWorkerId` on an enrollment code is only a default identity, never a binding requirement: redemption may omit `workerId` to use it, or supply any canonical `workerId` to choose another identity. Re-pairing the same Worker ID after revocation is allowed and follows the re-pairing rules below; pairing an already-enrolled, unrevoked Worker is refused.
 - Only Admin may change the server-stored Worker permission tier to `worker` or `owner`; a Worker cannot elevate itself through pairing, inventory, or API payloads.
 - Credential rotation invalidates the previous credential immediately and closes active WSS sessions while preserving the Worker's permission tier. Task coordination writes revalidate the original credential and current tier inside the single-writer transaction, before any mutation or idempotent reply. A queued request using a rotated or revoked credential is rejected; a demoted Worker cannot coordinate.

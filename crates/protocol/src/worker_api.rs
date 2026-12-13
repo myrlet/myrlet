@@ -9,7 +9,7 @@ use crate::inventory::ExecutorKind;
 use crate::snapshot::SnapshotWorker;
 use crate::task::{BlockingDependency, TaskDefinition};
 
-/// `POST /v1/workers/claim` request: claim one `queued` Task for one local Slot.
+/// `POST /v1/worker/claim` request: claim one `queued` Task for one local Slot.
 ///
 /// The current connection token travels in the `Myrlet-Connection-Id` header, not the body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,7 +22,7 @@ pub struct ClaimTaskRequest {
     pub executor_kind: Option<ExecutorKind>,
 }
 
-/// `POST /v1/workers/claim` response: the one committed claim, written onto the Task.
+/// `POST /v1/worker/claim` response: the one committed claim, written onto the Task.
 ///
 /// `context` is the scoped Prompt snapshot captured by the first committed claim
 /// and returned unchanged on replay; it is never part of a Task read or the Snapshot.

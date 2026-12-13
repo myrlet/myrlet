@@ -27,7 +27,7 @@ use worker::tls::TlsError;
 use worker::wss::{self, WssError};
 
 const CREDENTIAL: &str = "tls-test-cred";
-const CONNECT_PATH: &str = "/v1/workers/connect";
+const CONNECT_PATH: &str = "/v1/worker/connect";
 const TIMEOUT: Duration = Duration::from_secs(60);
 
 struct Pki {

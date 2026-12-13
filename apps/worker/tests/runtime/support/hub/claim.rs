@@ -109,7 +109,7 @@ async fn claim_snapshot(state: &HubState) -> ClaimContextSnapshot {
         .unwrap_or_else(empty_context)
 }
 
-/// `POST /v1/workers/claim`: commit one Task for the named Slot.
+/// `POST /v1/worker/claim`: commit one Task for the named Slot.
 pub(super) async fn claim(
     State(state): State<HubState>,
     headers: HeaderMap,

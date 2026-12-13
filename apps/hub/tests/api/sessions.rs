@@ -16,7 +16,7 @@ async fn a_superseded_connection_cannot_claim() {
     // Reconnect: the first connection is superseded and its token is rejected.
     let (_socket, newer) = hub.connect(&worker_id, &credential).await;
     let stale = hub
-        .post_worker("/v1/workers/claim", &credential, &connection, &claim)
+        .post_worker("/v1/worker/claim", &credential, &connection, &claim)
         .await;
     assert_eq!(stale.0, 409, "{}", stale.1);
     assert_eq!(stale.1["error"], "StaleWrite");
@@ -24,7 +24,7 @@ async fn a_superseded_connection_cannot_claim() {
     let missing = hub
         .request(
             "POST",
-            "/v1/workers/claim",
+            "/v1/worker/claim",
             Some(&credential),
             None,
             Some(&claim),
@@ -33,7 +33,7 @@ async fn a_superseded_connection_cannot_claim() {
     assert_eq!(missing.0, 409, "{}", missing.1);
     assert_eq!(missing.1["error"], "StaleWrite");
     let claimed = hub
-        .post_worker("/v1/workers/claim", &credential, &newer, &claim)
+        .post_worker("/v1/worker/claim", &credential, &newer, &claim)
         .await;
     assert_eq!(claimed.0, 200, "{}", claimed.1);
 }
@@ -92,7 +92,7 @@ async fn same_worker_recovers_claim_after_reconnect() {
     let claim = json!({ "taskId": id, "slotId": "slot-1" }).to_string();
     // The test transport discards the first response; the simulated Worker never learns it.
     assert_eq!(
-        hub.post_worker("/v1/workers/claim", &cred, &connection, &claim)
+        hub.post_worker("/v1/worker/claim", &cred, &connection, &claim)
             .await
             .0,
         200
@@ -101,7 +101,7 @@ async fn same_worker_recovers_claim_after_reconnect() {
     assert_eq!(committed["status"], "dispatched");
     let (_socket, newer) = hub.connect(&worker, &cred).await;
     let (code, replay) = hub
-        .post_worker("/v1/workers/claim", &cred, &newer, &claim)
+        .post_worker("/v1/worker/claim", &cred, &newer, &claim)
         .await;
     assert_eq!(code, 200, "replay returned {replay}");
     assert_eq!(replay["taskId"], committed["id"]);
@@ -110,7 +110,7 @@ async fn same_worker_recovers_claim_after_reconnect() {
     let other_kind =
         json!({ "taskId": id, "slotId": "slot-1", "executorKind": "codex" }).to_string();
     let replayed = hub
-        .post_worker("/v1/workers/claim", &cred, &newer, &other_kind)
+        .post_worker("/v1/worker/claim", &cred, &newer, &other_kind)
         .await;
     assert_eq!(replayed.0, 200, "{}", replayed.1);
     assert_eq!(replayed.1["executorKind"], "claude");

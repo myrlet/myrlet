@@ -65,7 +65,7 @@ async fn waking_a_worker_creates_no_claim_and_a_claim_commits_one() {
     // The Worker claims by Task ID and Slot ID; the Hub commits the sole claim.
     let claim = json!({ "taskId": task_id, "slotId": "slot-1" }).to_string();
     let claimed = hub
-        .post_worker("/v1/workers/claim", &credential, &connection, &claim)
+        .post_worker("/v1/worker/claim", &credential, &connection, &claim)
         .await;
     assert_eq!(claimed.0, 200, "{}", claimed.1);
     assert_eq!(claimed.1["taskId"], task_id);
@@ -77,7 +77,7 @@ async fn waking_a_worker_creates_no_claim_and_a_claim_commits_one() {
 
     // The winning Worker can replay its claim without committing another one.
     let repeated = hub
-        .post_worker("/v1/workers/claim", &credential, &connection, &claim)
+        .post_worker("/v1/worker/claim", &credential, &connection, &claim)
         .await;
     assert_eq!(repeated.0, 200, "{}", repeated.1);
     assert_eq!(repeated.1, claimed.1);
@@ -98,7 +98,7 @@ async fn ineligible_slots_and_unmet_capabilities_are_claim_conflicts() {
     let slotless_id = created.1["task"]["id"].as_str().unwrap().to_string();
     let missing_slot = json!({ "taskId": slotless_id, "slotId": "slot-2" }).to_string();
     let refused = hub
-        .post_worker("/v1/workers/claim", &credential, &connection, &missing_slot)
+        .post_worker("/v1/worker/claim", &credential, &connection, &missing_slot)
         .await;
     assert_eq!(refused.0, 409, "{}", refused.1);
     assert_eq!(refused.1["error"], "InvalidTransition");
@@ -209,7 +209,7 @@ async fn a_finished_prerequisite_releases_only_ready_dependents() {
     let (_, credential, _socket, connection) = hub.enrolled().await;
     let claim = json!({"taskId": first_id,"slotId":"slot-1"}).to_string();
     let claimed = hub
-        .post_worker("/v1/workers/claim", &credential, &connection, &claim)
+        .post_worker("/v1/worker/claim", &credential, &connection, &claim)
         .await;
     assert_eq!(claimed.0, 200);
     let closed = hub
@@ -283,7 +283,7 @@ async fn wakeup_rotates_past_two_silent_workers() {
     let claim = json!({ "taskId": id, "slotId": "slot-1" }).to_string();
     let claimed = hub
         .post_worker(
-            "/v1/workers/claim",
+            "/v1/worker/claim",
             &workers[2].1,
             &third_connection,
             &claim,

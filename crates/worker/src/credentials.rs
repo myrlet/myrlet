@@ -49,7 +49,7 @@ pub fn save_credentials(
     Ok(())
 }
 
-/// Redeem a one-time pairing code (`POST /v1/pair`) and persist the issued binding.
+/// Redeem a one-time pairing code (`POST /v1/worker/pair`) and persist the issued binding.
 pub async fn pair_with_hub(
     hub_url: &str,
     ca_file: Option<&Path>,
@@ -62,7 +62,7 @@ pub async fn pair_with_hub(
         url: hub_url.to_owned(),
         message: error.to_string(),
     })?;
-    let url = format!("{}/v1/pair", hub_url.trim_end_matches('/'));
+    let url = format!("{}/v1/worker/pair", hub_url.trim_end_matches('/'));
     let request = PairWorkerRequest {
         enrollment_code: code.to_owned(),
         worker_id,

@@ -187,11 +187,11 @@ fn tls_config_rejects_unusable_ca_bundles() {
 fn hub_ws_url_requires_http_or_https() {
     assert_eq!(
         hub_ws_url("http://127.0.0.1:4140").expect("ws url"),
-        "ws://127.0.0.1:4140/v1/workers/connect"
+        "ws://127.0.0.1:4140/v1/worker/connect"
     );
     assert_eq!(
         hub_ws_url("https://hub.example:4140/").expect("wss url"),
-        "wss://hub.example:4140/v1/workers/connect"
+        "wss://hub.example:4140/v1/worker/connect"
     );
     assert!(hub_ws_url("ftp://hub.example").is_err());
 }

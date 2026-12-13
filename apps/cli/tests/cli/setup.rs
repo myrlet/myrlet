@@ -237,7 +237,7 @@ async fn start_pair_hub() -> (
     let (sender, receiver) = oneshot::channel();
     let state = Arc::new(Mutex::new(Some(sender)));
     let app = Router::new()
-        .route("/v1/pair", post(pair_handler))
+        .route("/v1/worker/pair", post(pair_handler))
         .with_state(state);
     let handle = tokio::spawn(async move {
         axum::serve(listener, app).await.expect("serve pair Hub");

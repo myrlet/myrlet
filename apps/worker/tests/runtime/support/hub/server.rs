@@ -54,7 +54,7 @@ pub enum Report {
         /// The stub accepted (stored) the batch; a rejected oversized request is `false`.
         accepted: bool,
     },
-    /// One `/v1/workers/claim` attempt, whether it won or lost.
+    /// One `/v1/worker/claim` attempt, whether it won or lost.
     Claim {
         task_id: String,
         slot_id: String,
@@ -445,8 +445,8 @@ pub(super) async fn launch(options: Options) -> StubHub {
         deliverable_mode: options.deliverable_mode,
     };
     let router = Router::new()
-        .route("/v1/workers/connect", get(ws_handler))
-        .route("/v1/workers/claim", post(claim))
+        .route("/v1/worker/connect", get(ws_handler))
+        .route("/v1/worker/claim", post(claim))
         .route("/v1/worker/metrics", post(metrics))
         .route("/v1/worker/tasks/:task_id/progress", post(progress))
         .route("/v1/worker/tasks/:task_id/finish", post(finish))

@@ -23,14 +23,14 @@ use store::StoreError;
 /// Claimable Tasks considered per Worker detail read.
 const CLAIMABLE_LIMIT: usize = 50;
 
-/// `GET /health`, `GET /v1/health`: unauthenticated liveness.
+/// `GET /v1/health`: unauthenticated liveness.
 pub async fn health() -> Json<HealthResponse> {
     Json(HealthResponse {
         status: "ok".to_string(),
     })
 }
 
-/// `POST /v1/pair`: redeem a one-time pairing code (unauthenticated but bounded).
+/// `POST /v1/worker/pair`: redeem a one-time pairing code (unauthenticated but bounded).
 pub async fn pair_worker(State(state): State<HubState>, body: Body) -> Result<Response, ApiError> {
     run_bounded(state.clone(), async move {
         let request: PairWorkerRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
@@ -165,7 +165,7 @@ pub async fn update_worker(
     .await
 }
 
-/// `POST /v1/workers/claim`: explicitly claim one queued Task for one local Slot.
+/// `POST /v1/worker/claim`: explicitly claim one queued Task for one local Slot.
 ///
 /// The Worker credential identifies the claimant and the current-connection token fences a
 /// superseded process; the Hub rechecks eligibility and claim uniqueness atomically. The

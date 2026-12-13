@@ -219,6 +219,6 @@ Approve the ID printed by `pair` and verify `myrlet --json list workers` shows i
 
 ### Readiness and health
 
-`GET /health` (also `/v1/health`) is the unauthenticated liveness probe used by container health checks. Scheduling readiness is separate: a Worker appears in `GET /v1/workers` with `online: true` and `approval: "approved"`. A pending Worker is healthy but claims nothing. See [Operations](operations.md) for monitoring.
+`GET /v1/health` is the unauthenticated liveness probe used by container health checks. Scheduling readiness is separate: a Worker appears in `GET /v1/workers` with `online: true` and `approval: "approved"`. A pending Worker is healthy but claims nothing. See [Operations](operations.md) for monitoring.
 
 Images are published by [`.github/workflows/docker.yml`](../../.github/workflows/docker.yml) on `main` (tags `edge` and `sha-*`) and on `v*` tags (`latest` and semver); pull requests build without pushing to verify the Dockerfile. Keep Hub and Workers on the same tag or digest.

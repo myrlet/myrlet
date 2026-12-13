@@ -57,9 +57,8 @@ macro_rules! routes {
 pub fn build_router(state: HubState) -> Router {
     let guard = axum::middleware::from_fn_with_state(state.clone(), auth::same_origin_guard);
     routes! { guard;
-        "/health" => get(workers::health),
         "/v1/health" => get(workers::health),
-        "/v1/pair" => post(workers::pair_worker),
+        "/v1/worker/pair" => post(workers::pair_worker),
         "/v1/auth/device-requests" => post(auth::create_device_request),
         "/v1/auth/device-token" => post(auth::device_token),
         "/v1/auth/web/login" => post(auth::web_login),
@@ -94,8 +93,8 @@ pub fn build_router(state: HubState) -> Router {
         "/v1/spaces/:id" => get(spaces::get_space).patch(spaces::update_space).delete(spaces::remove_space),
         "/v1/enrollment-codes" => post(workers::create_enrollment_code),
         "/v1/workers" => get(workers::list_workers),
-        "/v1/workers/connect" => get(crate::ws::connect_worker),
-        "/v1/workers/claim" => post(workers::claim_task),
+        "/v1/worker/connect" => get(crate::ws::connect_worker),
+        "/v1/worker/claim" => post(workers::claim_task),
         "/v1/worker/metrics" => post(workers::report_metrics),
         "/v1/workers/:id/metrics/history" => get(workers::worker_metrics_history),
         "/v1/workers/:id" => get(workers::get_worker).patch(workers::update_worker),

@@ -45,7 +45,7 @@ async fn a_title_only_draft_is_visible_but_never_claimable() {
     assert!(eligibility.1["diagnostics"]["queuedForMs"].is_null());
     let claim = json!({ "taskId": task_id, "slotId": "slot-1" }).to_string();
     let refused = hub
-        .post_worker("/v1/workers/claim", &credential, &connection, &claim)
+        .post_worker("/v1/worker/claim", &credential, &connection, &claim)
         .await;
     assert_eq!(refused.0, 409, "{}", refused.1);
     let unchanged = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;

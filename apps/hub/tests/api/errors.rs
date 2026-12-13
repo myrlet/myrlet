@@ -203,9 +203,8 @@ async fn method_not_allowed_advertises_the_exact_allow_per_registered_route() {
     // its 405 must carry. Static routes (`tasks/drafts`, `workers/connect`, `workers/claim`)
     // must not be shadowed by their parameterized siblings.
     let cases = [
-        ("POST", "/health".to_string(), "GET, HEAD"),
         ("POST", "/v1/health".to_string(), "GET, HEAD"),
-        ("GET", "/v1/pair".to_string(), "POST"),
+        ("GET", "/v1/worker/pair".to_string(), "POST"),
         ("GET", "/v1/auth/device-requests".to_string(), "POST"),
         ("GET", "/v1/auth/device-token".to_string(), "POST"),
         ("GET", "/v1/auth/web/login".to_string(), "POST"),
@@ -266,8 +265,8 @@ async fn method_not_allowed_advertises_the_exact_allow_per_registered_route() {
         ),
         ("GET", "/v1/enrollment-codes".to_string(), "POST"),
         ("POST", "/v1/workers".to_string(), "GET, HEAD"),
-        ("POST", "/v1/workers/connect".to_string(), "GET, HEAD"),
-        ("GET", "/v1/workers/claim".to_string(), "POST"),
+        ("POST", "/v1/worker/connect".to_string(), "GET, HEAD"),
+        ("GET", "/v1/worker/claim".to_string(), "POST"),
         (
             "DELETE",
             "/v1/workers/0000000000000000".to_string(),

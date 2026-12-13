@@ -113,16 +113,15 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 
 | Method & Path | Purpose |
 | --- | --- |
-| `GET /health` | Process liveness probe (unauthenticated, unbounded). |
 | `GET /v1/health` | Unauthenticated liveness response `{ status }`. |
-| `POST /v1/pair` | Redeem a one-time pairing code (`{ enrollmentCode, workerId }`) for `{ workerId, credential }` in one step (body/timeout/concurrency bounded). |
+| `POST /v1/worker/pair` | Redeem a one-time pairing code (`{ enrollmentCode, workerId }`) for `{ workerId, credential }` in one step (body/timeout/concurrency bounded). |
 
 ### Embedded Web UI (Admin-only)
 
 `hub` embeds the built React/TypeScript/Vite Client (`apps/web`) in its binary and serves it from the Hub origin, so the browser talks to the same origin as the API (zero CORS).
 
 - The embedded Web UI requires the Hub's shared Web login credential at a native login form and then uses the separate opaque browser session carried in a same-origin HttpOnly cookie; it does not expose Worker-tier or Owner-tier access. A future Desktop shell must use an explicitly defined secure authentication transport; it does not inherit the browser-cookie contract by assumption. Programmatic HTTP clients use an Admin CLI bearer credential or a `worker` / `owner` credential; the Hub enforces authorization per route.
-- `GET`/`HEAD` on any path outside `/v1/*` and `/health` serves a static asset; unknown non-asset paths fall back to `index.html` for client-side (SPA) routing.
+- `GET`/`HEAD` on any path outside `/v1/*` serves a static asset; unknown non-asset paths fall back to `index.html` for client-side (SPA) routing.
 - Enabled by default (`uiEnabled: true`); set `uiEnabled: false` in `hub/hub.yaml` to disable it, after which UI paths return the JSON `404 NotFound` error body.
 - `/v1/*` NEVER falls back to HTML: an unknown `/v1/*` path always returns the JSON `404 NotFound` error body, whether or not the UI is enabled.
 - Every UI response carries strict security headers: `Content-Security-Policy` (self-only scripts and connections, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, and `X-Frame-Options: DENY`. `same-origin` withholds the referrer from every cross-origin request; `no-referrer` cannot be used because Chromium sends `Origin: null` on the native login form POST, which the Hub's same-origin check rejects.
@@ -216,8 +215,8 @@ A manual trigger returns:
 
 | Method & Path | Purpose |
 | --- | --- |
-| `GET /v1/workers/connect` | Authenticated Worker WSS upgrade endpoint. |
-| `POST /v1/workers/claim` | Explicitly claim one `queued` Task for one Slot. |
+| `GET /v1/worker/connect` | Authenticated Worker WSS upgrade endpoint. |
+| `POST /v1/worker/claim` | Explicitly claim one `queued` Task for one Slot. |
 | `POST /v1/worker/metrics` | Append a bounded batch of Worker resource-metric samples for the authenticated Worker. |
 | `POST /v1/worker/tasks/{taskId}/progress` | Report latest Harness-authored Progress for a Task claimed by this Worker. |
 | `POST /v1/worker/tasks/{taskId}/result` | Reconcile the Task's latest Markdown Result, or clear it, for a Task claimed by this Worker. |
@@ -258,7 +257,7 @@ Close replies use the same envelope without `delivery`; `accepted` acknowledges 
 
 ## Claiming a Task
 
-`POST /v1/workers/claim`
+`POST /v1/worker/claim`
 
 ```json
 { "taskId": "ABCDEFGHJKMNPQRS", "slotId": "slot-1", "executorKind": null }
@@ -490,5 +489,5 @@ The [Store kind list](../../crates/store/src/events.rs) identifies the wire kind
 ## Ingress Bounds## Ingress Bounds and Shutdown
 
 - Authenticated routes verify the bearer token or browser session cookie **before** reading/parsing request bodies (`401` on invalid credentials). `POST /v1/auth/web/login` is the sole bounded-body exception because the submitted Web login credential is the secret being verified; it requires same-origin `Origin`, enforces the 8 KiB form limit, reads that body outside the global command pool before taking a four-slot KDF permit, keeps the permit with the blocking derivation, and never logs the body. Device polling authenticates `Authorization: Device <deviceCode>` before reading a body and has no body.
-- Command requests enforce the fixed [ingress bounds](storage.md#fixed-constants) for body size, request timeout, and concurrency. The raw archive and Artifact download routes use a separate fixed download pool because each may buffer up to the fixed byte bound; their timeout bounds response preparation only, while the streamed body is bounded by holding the download permit for its lifetime. `/health`, `/v1/health`, SSE, and WSS are excluded from request timeout and concurrency permits.
+- Command requests enforce the fixed [ingress bounds](storage.md#fixed-constants) for body size, request timeout, and concurrency. The raw archive and Artifact download routes use a separate fixed download pool because each may buffer up to the fixed byte bound; their timeout bounds response preparation only, while the streamed body is bounded by holding the download permit for its lifetime. `/v1/health`, SSE, and WSS are excluded from request timeout and concurrency permits.
 - On `SIGTERM` / `SIGINT`, Hub stops admitting new mutations, drains in-flight requests up to `shutdownTimeoutMs` in `hub.yaml` (default 30 s per [Overridable defaults](storage.md#overridable-defaults)), and closes sockets cleanly without fabricating terminal Task outcomes.

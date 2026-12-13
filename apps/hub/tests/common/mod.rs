@@ -80,7 +80,7 @@ pub async fn start_with_config(adjust: impl FnOnce(&mut HubConfig)) -> Hub {
     tokio::spawn(async move { axum::serve(listener, build_router(served)).await.unwrap() });
     Hub {
         base: format!("http://{address}"),
-        connect_url: format!("ws://{address}/v1/workers/connect"),
+        connect_url: format!("ws://{address}/v1/worker/connect"),
         state: Some(state),
         _home: home,
     }
@@ -265,7 +265,7 @@ impl Hub {
         assert_eq!(issued.0, 200, "{}", issued.1);
         let body = json!({ "enrollmentCode": issued.1["enrollmentCode"] }).to_string();
         let paired = self
-            .request("POST", "/v1/pair", None, None, Some(&body))
+            .request("POST", "/v1/worker/pair", None, None, Some(&body))
             .await;
         assert!(paired.0 == 200, "pairing failed");
         let worker_id = paired.1["workerId"].as_str().unwrap().to_string();
@@ -286,7 +286,7 @@ impl Hub {
         assert_eq!(issued.0, 200, "{}", issued.1);
         let body = json!({ "enrollmentCode": issued.1["enrollmentCode"] }).to_string();
         let paired = self
-            .request("POST", "/v1/pair", None, None, Some(&body))
+            .request("POST", "/v1/worker/pair", None, None, Some(&body))
             .await;
         assert!(paired.0 == 200, "pairing failed");
         let body = &paired.1;
@@ -403,7 +403,7 @@ impl Hub {
 
         let claim = json!({ "taskId": task_id, "slotId": "slot-1" }).to_string();
         let claimed = self
-            .post_worker("/v1/workers/claim", credential, connection, &claim)
+            .post_worker("/v1/worker/claim", credential, connection, &claim)
             .await;
         assert_eq!(claimed.0, 200, "{}", claimed.1);
         task_id
