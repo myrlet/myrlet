@@ -86,6 +86,15 @@ Hub and Worker log to `stdout`/`stderr` for the supervisor (`systemd`, `launchd`
 | `403 NotTaskOwner` | The Worker is not the effective owner of the Task or an ancestor. Take ownership or act as Admin; see [Task ownership](../architecture/authorization.md#task-ownership). |
 | `myrlet append` answers `unavailable` or `rejected` | Live `append` reaches only an active `dispatched` Harness execution whose claiming Worker still holds the native stdin pipe. After a Worker restart (`controlChannelLost`) or once handling begins closing (`closing`), `append` is refused; inspect `show` / `activity` and submit a follow-up Task if needed. |
 
+### A Task stays dispatched after the Harness exits
+
+Check `myrlet show <task-id>`, `myrlet activity <task-id>`, and the claiming Worker's logs. If you see `Activity replay blocked`, `incomplete accepted Activity prefix`, or `events.jsonl read failed`, the Worker still owes the final Activity flush. It keeps retrying. A missing heartbeat alone cannot tell you whether execution stopped.
+
+1. Verify that the original process group is gone. Preserve the Task directory and take a private [backup](backup-and-recovery.md) before attempting a repair. Raw output can contain secrets.
+2. Check the volume, file ownership, and read access under `$MYRLET_HOME/worker/tasks/<task-id>/`. Restore access to the original `events.jsonl` or restore a verified, complete copy from that same execution. Leave `task.json` and its checkpoint intact. Never substitute an empty log or splice output from a new run into it.
+3. The next successful poll resumes delivery. Verify the last Activity, the recorded outcome if available, and the Task status. Archive confirmation can follow Finish separately.
+4. If the evidence is irrecoverable, the Task owner or an Admin can explicitly end coordination with `myrlet cancel <task-id> --reason "Original Activity log unrecoverable"`. Check the cancellation response. Cancellation leaves dependent Tasks blocked and preserves outstanding local evidence. It neither confirms delivery nor stops the Worker's attempts to recover missing evidence. Review possible side effects before authorizing a separate retry.
+
 ## Keep Hub and Workers aligned
 
 Pre-release releases carry no mixed-version wire compatibility. Upgrade Hub and Workers together: stop Workers, stop the Hub, back up state, deploy the new binaries, start the Hub then the Workers, and verify the handshake plus one submitted Task reaching `finished`. See [Backup and recovery](backup-and-recovery.md).

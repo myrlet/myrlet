@@ -94,7 +94,7 @@ describe("UnifiedTaskPanel", () => {
     expect(screen.queryByText(/Standalone task/)).toBeNull();
   });
 
-  it.each(["queued", "held"] as const)("prioritizes the capability gap for a %s Task", (status) => {
+  it.each(["queued", "held"] as const)("shows the capability gap for a %s Task", (status) => {
     const base = makeTaskRecord(status);
     renderPanel(makeTaskRecord(status, {
       status,

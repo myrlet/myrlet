@@ -41,8 +41,8 @@ async fn update_worker_sets_each_present_attribute() {
     .await;
     let patch = hub.all().pop().unwrap();
     assert_eq!(patch.body["name"], "Rename");
-    assert!(patch.body["permissionTier"].is_null());
-    assert!(patch.body["roles"].is_null());
+    assert!(patch.body.get("permissionTier").is_none());
+    assert!(patch.body.get("roles").is_none());
 
     let (code, _, err) = ok_err(&["update", "worker:0000000000000000"], &url).await;
     assert_eq!(code, ExitCode::from(2u8));

@@ -81,36 +81,37 @@ impl Client {
     /// Readable with either credential. The path is built from the query so a filter value
     /// is carried verbatim; server-side authorization still decides what it may return.
     pub async fn list_tasks(&self, query: &TaskListQuery) -> Result<TaskListResponse, ClientError> {
-        let mut url = url::Url::parse(&format!("{}/v1/tasks", self.base_url))
-            .map_err(|_| ClientError::InvalidUrl(self.base_url.clone()))?;
-        {
-            let mut pairs = url.query_pairs_mut();
-            if let Some(status) = query.status {
-                pairs.append_pair("status", status.as_str());
-            }
-            if let Some(parent) = &query.parent_task_id {
-                pairs.append_pair("parentTaskId", parent.as_str());
-            }
-            if let Some(space_id) = &query.space_id {
-                pairs.append_pair("spaceId", space_id.as_str());
-            }
-            if let Some(worker) = &query.claimed_worker_id {
-                pairs.append_pair("claimedWorkerId", worker.as_str());
-            }
-            if let Some(worker) = &query.owner_worker_id {
-                pairs.append_pair("ownerWorkerId", worker.as_str());
-            }
-            if query.archived != TaskArchiveFilter::Include {
-                pairs.append_pair("archived", query.archived.as_str());
-            }
-            if let Some(cursor) = &query.cursor {
-                pairs.append_pair("cursor", cursor);
-            }
-            if let Some(limit) = query.limit {
-                pairs.append_pair("limit", &limit.to_string());
-            }
+        let mut pairs = url::form_urlencoded::Serializer::new(String::new());
+        if let Some(status) = query.status {
+            pairs.append_pair("status", status.as_str());
         }
-        let path = url[url::Position::BeforePath..].to_owned();
+        if let Some(parent) = &query.parent_task_id {
+            pairs.append_pair("parentTaskId", parent.as_str());
+        }
+        if let Some(space_id) = &query.space_id {
+            pairs.append_pair("spaceId", space_id.as_str());
+        }
+        if let Some(worker) = &query.claimed_worker_id {
+            pairs.append_pair("claimedWorkerId", worker.as_str());
+        }
+        if let Some(worker) = &query.owner_worker_id {
+            pairs.append_pair("ownerWorkerId", worker.as_str());
+        }
+        if query.archived != TaskArchiveFilter::Include {
+            pairs.append_pair("archived", query.archived.as_str());
+        }
+        if let Some(cursor) = &query.cursor {
+            pairs.append_pair("cursor", cursor);
+        }
+        if let Some(limit) = query.limit {
+            pairs.append_pair("limit", &limit.to_string());
+        }
+        let filters = pairs.finish();
+        let path = if filters.is_empty() {
+            "/v1/tasks".to_owned()
+        } else {
+            format!("/v1/tasks?{filters}")
+        };
         decode_direct(&self.get(&path).await?)
     }
 

@@ -102,7 +102,9 @@ fn human_activity_output_neutralizes_untrusted_controls() {
             { "seq": 0, "kind": "message",
               "data": { "role": "assistant", "status": "completed", "text": "hello\u{1b}[31m\u{7f}" } },
             { "seq": 1, "kind": "toolCall",
-              "data": { "status": "completed", "name": "Read\u{9b}" } }
+              "data": { "status": "completed", "name": "Read\u{9b}" } },
+            { "seq": 2, "kind": "backgroundTask",
+              "data": { "taskId": "background", "status": "running", "reportedStatus": "active\u{7f}" } }
         ],
         "nextSeq": null,
         "truncated": false
@@ -116,6 +118,11 @@ fn human_activity_output_neutralizes_untrusted_controls() {
 
     let encoded = serde_json::to_vec(&page).unwrap();
     let decoded: ActivityPage = serde_json::from_slice(&encoded).unwrap();
+    assert!(matches!(
+        &decoded.items[2].data,
+        protocol::ActivityData::BackgroundTask(data)
+            if data.reported_status.as_deref() == Some("active\u{7f}")
+    ));
     assert!(matches!(
         &decoded.items[0].data,
         protocol::ActivityData::Message(data)

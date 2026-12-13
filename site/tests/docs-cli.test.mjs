@@ -8,7 +8,7 @@ const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const helpSource = await readFile(path.join(repoRoot, 'apps/cli/src/help.rs'), 'utf8');
 
 // The grouped `myrlet --help` summary is the single source of command words.
-// Parse only the four command sections; the USAGE preamble and EXAMPLES list
+// Parse only the command sections; the USAGE preamble and EXAMPLES list
 // contain prose and example invocations, not command definitions.
 export function summaryCommandWords(source) {
   const summary = source.match(/pub const SUMMARY: &str = "\\\n([\s\S]*?)";\n/);
@@ -103,6 +103,10 @@ export function commandErrors(markdown, allowed) {
   const errors = [];
   for (const block of shellBlocks(markdown)) {
     for (const line of block.lines) {
+      const command = stripQuotes(line.trim());
+      if (!command.startsWith('#') && /(?:^|[\s/])worker\s+pair(?:\s|$)/.test(command)) {
+        errors.push(`pairing belongs to myrlet, not the Worker daemon: ${line.trim()}`);
+      }
       const word = myrletCommandWord(line);
       if (!word) continue;
       if (word === 'tasks') {
@@ -160,18 +164,20 @@ test('every myrlet example in the guides and Skill uses one flat command word', 
   assert.deepEqual(errors, []);
 });
 
-test('the scanner rejects the removed nested tasks grammar', () => {
+test('the scanner rejects removed command forms', () => {
   const allowed = new Set(['submit', 'append', 'list']);
   const markdown = [
     '```bash',
     'myrlet --json tasks submit --title x',
     'myrlet --json tasks append <task-id>',
+    '"$REPO/target/release/worker" pair --hub-url "$MYRLET_HUB_URL"',
     '```',
   ].join('\n');
   const errors = commandErrors(markdown, allowed);
-  assert.equal(errors.length, 2);
+  assert.equal(errors.length, 3);
   assert.match(errors[0], /nested `tasks` command/);
   assert.match(errors[1], /nested `tasks` command/);
+  assert.match(errors[2], /pairing belongs to myrlet/);
 });
 
 test('the scanner accepts flat commands, paths, sudo, and command substitution', () => {

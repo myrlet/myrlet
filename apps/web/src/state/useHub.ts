@@ -27,6 +27,7 @@ import type {
   UpdateSecurityTrustRequest,
   WorkerRecord,
 } from "../api/types";
+import { eventTaskId } from "./activityEvents";
 import { clearActivityCache } from "./activityRange";
 import { useCapabilities } from "./useCapabilities";
 import { useSpaces } from "./useSpaces";
@@ -190,7 +191,6 @@ export function useHub() {
 
   const {
     activityHint,
-    watchPreviewActivity,
     noteActivityHint,
     noteActivityReconnect,
     resetActivityHints,
@@ -225,12 +225,13 @@ export function useHub() {
    * nothing.
    */
   const scheduleRefresh = useCallback(() => {
+    if (refreshTimerRef.current !== null) {
+      // Later hints merge into the pending intent; they never extend its deadline.
+      return;
+    }
     const intent = refreshIntentRef.current;
     if (intent.selected === "none" && !intent.settings && !intent.snapshot) {
       return;
-    }
-    if (refreshTimerRef.current !== null) {
-      window.clearTimeout(refreshTimerRef.current);
     }
     refreshTimerRef.current = window.setTimeout(() => {
       refreshTimerRef.current = null;
@@ -285,6 +286,8 @@ export function useHub() {
         refreshIntentRef.current,
         refreshIntentFor(envelope.kind, {
           metricsVisible: metricsVisibleRef.current,
+          taskId: eventTaskId(envelope),
+          selectedTaskId: selectedIdRef.current,
         }),
       );
       scheduleRefresh();
@@ -597,7 +600,6 @@ export function useHub() {
 
     /** Latest Activity invalidation hint; `null` until the first one arrives. */
     activityHint,
-    watchPreviewActivity,
 
     ...selection,
 

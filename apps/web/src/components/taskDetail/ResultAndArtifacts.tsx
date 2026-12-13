@@ -420,12 +420,7 @@ export interface ResultAndArtifactsProps {
   readonly task: TaskRecord;
   /** Explicit Deliverable Links, e.g. from `useTaskDeliverables`. */
   readonly outputs?: readonly TaskDeliverable[];
-  readonly loaded?: boolean;
-  /**
-   * Render an empty-state label instead of nothing when no summary, Result,
-   * Artifact, or Link exists. `TaskDeliverables` keeps this on for its legacy
-   * callers; the Overview leaves it off.
-   */
+  /** Show the default empty label when no custom fallback is provided. */
   readonly showEmptyState?: boolean;
   /** Live Hub client, used to preview and download Artifact bytes when no callback exists. */
   readonly clientRef?: RefObject<HubClient | null>;

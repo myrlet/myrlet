@@ -12,18 +12,33 @@ use protocol::{
 
 use crate::error::StoreError;
 
-pub(crate) const TASK_COLUMNS: &str =
-    "id, parent_task_id, root_task_id, depth, source_task_id, space_id, \
-     title, definition_json, status, owner_worker_id, claimed_worker_id, slot_id, executor_kind, \
-     claimed_at_ms, cancel_state, cancel_reason, deliverable_summary, \
-     deliverable_result_markdown, deliverable_result_sha256, deliverable_result_observed_at_ms, \
-     deliverable_result_recorded_at_ms, run_executor_kind, run_model, run_session_id, \
-     run_started_at_ms, run_ended_at_ms, run_end_outcome, usage_input_tokens, usage_output_tokens, \
-     usage_cache_read_tokens, usage_cache_write_tokens, usage_reasoning_tokens, created_at_ms, \
-     updated_at_ms, finished_at_ms, terminal_at_ms, archived_at_ms";
+macro_rules! task_columns {
+    ($($extra:literal),* $(,)?) => {
+        concat!(
+            "id, parent_task_id, root_task_id, depth, source_task_id, space_id, \
+             title, status, owner_worker_id, claimed_worker_id, slot_id, executor_kind, \
+             claimed_at_ms, cancel_state, cancel_reason, deliverable_result_sha256, \
+             deliverable_result_observed_at_ms, deliverable_result_recorded_at_ms, \
+             run_executor_kind, run_model, run_session_id, run_started_at_ms, run_ended_at_ms, \
+             run_end_outcome, usage_input_tokens, usage_output_tokens, usage_cache_read_tokens, \
+             usage_cache_write_tokens, usage_reasoning_tokens, created_at_ms, updated_at_ms, \
+             finished_at_ms, terminal_at_ms, archived_at_ms"
+            $(, ", ", $extra)*
+        )
+    };
+}
+
+/// Columns every summary projection reads; full rows append the stored definition and
+/// Deliverable bodies to the same base list.
+pub(crate) const TASK_SUMMARY_COLUMNS: &str = task_columns!();
+pub(crate) const TASK_COLUMNS: &str = task_columns!(
+    "definition_json",
+    "deliverable_result_markdown",
+    "deliverable_summary"
+);
 
 /// The Task's one run record as stored across the Task row's run columns.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct RunRow {
     pub executor_kind: Option<ExecutorKind>,
     pub model: Option<String>,
@@ -117,6 +132,15 @@ impl TaskRow {
 /// into the wrong field. A stored value that no longer parses is a conversion failure,
 /// which the Hub reports as an internal storage error rather than client input.
 pub(crate) fn task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
+    read_row(row, true)
+}
+
+/// Summary queries omit the three large text fields from the projection. Never use this for full reads.
+pub(crate) fn summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
+    read_row(row, false)
+}
+
+fn read_row(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<TaskRow> {
     let depth: i64 = row.get("depth")?;
     let depth = u8::try_from(depth)
         .map_err(|_| corrupt("depth", format!("stored depth {depth} is out of range")))?;
@@ -153,7 +177,11 @@ pub(crate) fn task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
             .map(TaskId::new),
         space_id: SpaceId::new(row.get::<_, String>("space_id")?),
         title: row.get("title")?,
-        definition_json: row.get("definition_json")?,
+        definition_json: if full {
+            row.get("definition_json")?
+        } else {
+            String::new()
+        },
         status,
         owner_worker_id: row
             .get::<_, Option<String>>("owner_worker_id")?
@@ -166,11 +194,19 @@ pub(crate) fn task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
         claimed_at_ms: row.get("claimed_at_ms")?,
         cancel_state,
         cancel_reason: row.get("cancel_reason")?,
-        deliverable_result_markdown: row.get("deliverable_result_markdown")?,
+        deliverable_result_markdown: if full {
+            row.get("deliverable_result_markdown")?
+        } else {
+            None
+        },
         deliverable_result_sha256: row.get("deliverable_result_sha256")?,
         deliverable_result_observed_at_ms: row.get("deliverable_result_observed_at_ms")?,
         deliverable_result_recorded_at_ms: row.get("deliverable_result_recorded_at_ms")?,
-        deliverable_summary: row.get("deliverable_summary")?,
+        deliverable_summary: if full {
+            row.get("deliverable_summary")?
+        } else {
+            None
+        },
         run: RunRow {
             executor_kind: run_executor_kind,
             model: row.get("run_model")?,
@@ -258,10 +294,13 @@ pub fn load_task(conn: &Connection, task_id: &TaskId) -> Result<TaskRow, StoreEr
 }
 
 /// Newest Tasks first; the Snapshot page bound is applied by the caller.
-pub fn list_task_rows(conn: &Connection, limit: usize) -> Result<Vec<TaskRow>, StoreError> {
+pub(crate) fn list_task_rows(conn: &Connection, limit: usize) -> Result<Vec<TaskRow>, StoreError> {
     let sql = all_task_rows_sql();
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![i64::try_from(limit).unwrap_or(i64::MAX)], task_row)?;
+    let rows = stmt.query_map(
+        params![i64::try_from(limit).unwrap_or(i64::MAX)],
+        summary_row,
+    )?;
     let mut tasks = Vec::new();
     for row in rows {
         tasks.push(row?);
@@ -270,7 +309,9 @@ pub fn list_task_rows(conn: &Connection, limit: usize) -> Result<Vec<TaskRow>, S
 }
 
 fn all_task_rows_sql() -> String {
-    format!("SELECT {TASK_COLUMNS} FROM tasks ORDER BY created_at_ms DESC, id DESC LIMIT ?1")
+    format!(
+        "SELECT {TASK_SUMMARY_COLUMNS} FROM tasks ORDER BY created_at_ms DESC, id DESC LIMIT ?1"
+    )
 }
 
 /// `EXPLAIN QUERY PLAN` for the unfiltered Snapshot Task page.

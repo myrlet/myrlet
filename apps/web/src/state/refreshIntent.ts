@@ -60,6 +60,10 @@ export interface RefreshContext {
    * unknown caller keeps the conservative refresh.
    */
   readonly metricsVisible?: boolean;
+  /** The Task named by a record-scoped hint, when its payload carries one. */
+  readonly taskId?: string | null;
+  /** The selected Task, or `null` when no detail view is open. */
+  readonly selectedTaskId?: string | null;
 }
 
 /** Map one invalidation kind to the read scope it requires. */
@@ -70,8 +74,12 @@ export function refreshIntentFor(
   switch (kind) {
     case "task.activity":
     case "task.deliverable":
+      if (context.taskId && context.selectedTaskId && context.taskId !== context.selectedTaskId) {
+        return NO_REFRESH;
+      }
       // Activity items and deliverable contents never appear in Snapshot
-      // summaries; the selected detail read covers them.
+      // summaries; the selected detail read covers them. A missing Task ID
+      // falls back to the conservative read.
       return { selected: "detail", settings: false, snapshot: false };
     case "task.progress":
     case "task.cancel_reported":

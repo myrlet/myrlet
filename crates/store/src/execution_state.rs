@@ -7,7 +7,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-use protocol::{CompletionPolicy, ExecutionStateSample, TaskDefinition, TaskId, WorkerId};
+use protocol::{CompletionPolicy, ExecutionStateSample, TaskDefinition, WorkerId};
 
 use crate::error::StoreError;
 
@@ -49,23 +49,6 @@ pub fn filter_manual_execution_states(
         }
     }
     Ok(kept)
-}
-
-/// The Worker currently claiming `task_id` while it is `dispatched`, when the Task is
-/// claimed at all. Its current connection token is resolved in Hub memory; this keeps the
-/// read path from loading the whole Task record.
-pub fn dispatched_worker(
-    conn: &Connection,
-    task_id: &TaskId,
-) -> Result<Option<WorkerId>, StoreError> {
-    let worker: Option<String> = conn
-        .query_row(
-            "SELECT claimed_worker_id FROM tasks WHERE id = ?1 AND status = 'dispatched'",
-            params![task_id.as_str()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok(worker.map(WorkerId::new))
 }
 
 /// Validate and filter one heartbeat's execution-state array.

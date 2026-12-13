@@ -2,7 +2,7 @@
 
 use crate::CliError;
 
-use super::{flagsets, unknown_choice, usage, Command, RawArgs, Scanner};
+use super::{flagsets, unknown_choice, Command, RawArgs, Scanner};
 
 /// `check config` validates the Worker configuration in place.
 pub(super) fn parse_check(scanner: &mut Scanner) -> Result<Command, CliError> {
@@ -18,11 +18,6 @@ pub(super) fn parse_check(scanner: &mut Scanner) -> Result<Command, CliError> {
 /// `pair [--hub-url <url>] [--worker-id <id>]` reads the enrollment code only from stdin.
 pub(super) fn parse_pair(scanner: &mut Scanner) -> Result<Command, CliError> {
     let mut raw = RawArgs::parse(scanner, "pair", flagsets::PAIR)?;
-    if raw.present("--code") {
-        return Err(usage(
-            "pair reads the enrollment code from stdin, not --code",
-        ));
-    }
     let hub_url = raw.single("--hub-url")?;
     let worker_id = raw.single("--worker-id")?;
     raw.finish("pair")?;

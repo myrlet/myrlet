@@ -163,6 +163,109 @@ fn seqs(report: &Report) -> Vec<u64> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn incomplete_replay_preserves_the_checkpoint_until_the_original_log_returns() {
+    let mut hub = support::start().await;
+    let (directory, home) = temp_home();
+    let id = "FVKTRMBA3KTBC102";
+    let original = directory.path().join("original.jsonl");
+    let tool = json!({"type":"assistant","message":{"content":[
+        {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"work"}}
+    ]}});
+    let prefix = format!("{}\n{tool}\n", message_line("accepted"));
+    std::fs::write(&original, &prefix).unwrap();
+    let mut tailer =
+        execution::ActivityTailer::new(execution::HarnessKind::Claude, ActivityCheckpoint::fresh());
+    tailer.poll(&original);
+    let saved = tailer.checkpoint();
+    assert_eq!(saved.pending.len(), 1);
+    seed_finished_claude_task_with(&home, id, &[], |r| r.activity = saved.clone());
+    let path = home.worker_tasks_dir().join(id).join("events.jsonl");
+    protocol::write_private_file_atomic(&path.with_file_name("result.md"), b"independent").unwrap();
+    let (worker, shutdown) = start_worker(&mut hub, &home).await;
+    let result = hub.next_report().await;
+    assert!(
+        matches!(result, Report::Result { text: Some(ref text), .. } if text == "independent"),
+        "the first reconciliation should send only Result, got {result:?}"
+    );
+    // Keep the truncated prefix through multiple report ticks. Independent Result
+    // reconciliation is allowed, but neither Activity nor a partial archive may commit.
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(1250);
+    while let Ok(report) = tokio::time::timeout_at(deadline, hub.next_report()).await {
+        assert!(
+            !matches!(
+                report,
+                Report::Activity { .. } | Report::Finish { .. } | Report::Archive { .. }
+            ),
+            "premature report: {report:?}"
+        );
+    }
+    assert_eq!(hub.archive_attempts(), 0);
+    let blocked = support::stored_record(&home, id).unwrap();
+    assert_eq!(blocked.activity, saved);
+    assert!(!blocked.finish_acked() && !blocked.archive_confirmed);
+    let completion = json!({"type":"user","message":{"content":[
+        {"type":"tool_result","tool_use_id":"t1","content":"done","is_error":false}
+    ]}});
+    let body = format!("{prefix}{completion}\n{}\n", message_line("new"));
+    std::fs::write(&original, &body).unwrap();
+    std::fs::rename(original, &path).unwrap();
+    let reports = collect_until_finish(&mut hub).await;
+    let items: Vec<_> = reports
+        .iter()
+        .filter_map(activity_items)
+        .flatten()
+        .collect();
+    assert_eq!(
+        items.iter().map(|item| item.seq).collect::<Vec<_>>(),
+        [1, 2]
+    );
+    assert_eq!(items[0].kind, ActivityKind::Command);
+    let recovered = support::stored_record(&home, id).unwrap();
+    assert_eq!(recovered.activity.offset, body.len() as u64);
+    assert!(recovered.activity.pending.is_empty());
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rejected_final_item_does_not_suppress_the_run_before_finish() {
+    let mut hub =
+        support::start_with_activity_failure(1, axum::http::StatusCode::PAYLOAD_TOO_LARGE).await;
+    let (_directory, home) = temp_home();
+    seed_finished_claude_task(
+        &home,
+        "FVKTRMBA3KTBC102",
+        "prompt",
+        &[message_line("rejected")],
+    );
+    let (worker, shutdown) = start_worker(&mut hub, &home).await;
+    let reports = collect_until_finish(&mut hub).await;
+    let attempts = reports
+        .iter()
+        .filter_map(|report| match report {
+            Report::Activity {
+                items,
+                run,
+                accepted,
+                ..
+            } => Some((
+                *accepted,
+                items.len(),
+                run.as_ref().and_then(|run| run.ended_at_ms),
+            )),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        attempts,
+        [
+            (false, 1, Some(OBSERVED_END_MS)),
+            (true, 0, Some(OBSERVED_END_MS))
+        ]
+    );
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_oversized_backlog_is_uploaded_as_ordered_bounded_batches_then_finish() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();

@@ -1,8 +1,7 @@
 //! Worker WSS upgrade, `worker.hello` handshake, lease loop, and Hub frame encoding.
 //!
 //! The Hub keeps one current connection per Worker in memory. A `worker.hello` stores the
-//! reported inventory and replays unacknowledged cancellations before `hub.welcome` hands
-//! out the opaque `connectionId` every Worker HTTP write must present.
+//! reported inventory. `hub.welcome` supplies the connection token before cancellation replay.
 
 use std::time::Duration;
 
@@ -36,12 +35,16 @@ pub(super) async fn next_message(socket: &mut WebSocket) -> Option<Result<Messag
     futures::StreamExt::next(socket).await
 }
 
-/// Write one outbound frame.
-pub(super) async fn send_message(
-    socket: &mut WebSocket,
+/// A stalled send must not keep a session online past its lease.
+async fn send_message(
+    socket: &mut (impl futures::Sink<Message> + Unpin),
     message: Message,
-) -> Result<(), axum::Error> {
-    futures::SinkExt::send(socket, message).await
+    deadline: tokio::time::Instant,
+) -> bool {
+    matches!(
+        tokio::time::timeout_at(deadline, futures::SinkExt::send(socket, message)).await,
+        Ok(Ok(()))
+    )
 }
 
 /// `GET /v1/workers/connect`: reject non-Worker credentials before the upgrade runs.
@@ -186,7 +189,11 @@ async fn run(state: HubState, worker_id: WorkerId, token: String, mut socket: We
         {
             Ok(ReplayOutcome::Complete) => {
                 spawn_wakeup(&state);
-                lease_loop(&state, &worker_id, &connection_id, &mut socket, &mut rx).await;
+                let (code, reason) =
+                    lease_loop(&state, &worker_id, &connection_id, &mut socket, &mut rx).await;
+                state.unregister_connection(&worker_id, &connection_id);
+                close(&mut socket, code, reason).await;
+                return;
             }
             Ok(ReplayOutcome::Superseded) => {
                 // A newer session installed itself while this one replayed. It owns the
@@ -201,6 +208,7 @@ async fn run(state: HubState, worker_id: WorkerId, token: String, mut socket: We
                 // Teardown is bounded independently of replay: unregister first, then try
                 // the close frame without letting a stalled socket keep the Worker online.
                 close_after_replay_failure(&state, &worker_id, &connection_id, &mut socket).await;
+                return;
             }
         }
     }
@@ -213,7 +221,7 @@ async fn lease_loop(
     connection_id: &str,
     socket: &mut WebSocket,
     rx: &mut mpsc::Receiver<Outbound>,
-) {
+) -> (u16, &'static str) {
     let lease = Duration::from_millis(LEASE_TTL_MS);
     let mut deadline = tokio::time::Instant::now() + lease;
     loop {
@@ -229,15 +237,15 @@ async fn lease_loop(
                     Message::Close(_) => break,
                     _ => continue,
                 };
-                match frames::handle_frame(state, socket, worker_id, connection_id, &text).await {
+                let renewed = tokio::time::Instant::now() + lease;
+                match frames::handle_frame(state, socket, worker_id, connection_id, &text, renewed).await {
                     frames::FrameOutcome::Accepted => {
-                        deadline = tokio::time::Instant::now() + lease;
+                        deadline = renewed;
                     }
                     frames::FrameOutcome::Ignored => {}
                     frames::FrameOutcome::Close => break,
                     frames::FrameOutcome::ProtocolError(reason) => {
-                        close(socket, 1008, reason).await;
-                        return;
+                        return (1008, reason);
                     }
                 }
             }
@@ -248,7 +256,7 @@ async fn lease_loop(
                 if !outbound.writable() {
                     continue;
                 }
-                if send_message(socket, Message::Text(outbound.frame)).await.is_err() {
+                if !send_message(socket, Message::Text(outbound.frame), deadline).await {
                     break;
                 }
             }
@@ -258,7 +266,7 @@ async fn lease_loop(
             }
         }
     }
-    close(socket, 1000, "connection closed").await;
+    (1000, "connection closed")
 }
 
 async fn read_hello(
@@ -317,8 +325,9 @@ pub(super) async fn send_frame<T: Serialize>(
     worker_id: &WorkerId,
     payload: T,
 ) -> bool {
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(HANDSHAKE_TIMEOUT_MS);
     match build_hub_frame(kind, worker_id, now_ms(), payload) {
-        Some(frame) => send_message(socket, Message::Text(frame)).await.is_ok(),
+        Some(frame) => send_message(socket, Message::Text(frame), deadline).await,
         None => false,
     }
 }
@@ -328,7 +337,8 @@ async fn close(socket: &mut WebSocket, code: u16, reason: &'static str) {
         code,
         reason: reason.into(),
     };
-    let _ = send_message(socket, Message::Close(Some(frame))).await;
+    let deadline = tokio::time::Instant::now() + replay::SESSION_CLOSE_TIMEOUT;
+    send_message(socket, Message::Close(Some(frame)), deadline).await;
 }
 
 #[cfg(test)]

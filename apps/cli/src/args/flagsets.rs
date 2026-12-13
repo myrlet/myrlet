@@ -56,7 +56,7 @@ pub(super) const CREATE_TASK: &[FlagDef] = &[
 pub(super) const IMPORT: &[FlagDef] =
     &[flag("--file"), flag("--idempotency-key"), switch("--stdin")];
 
-pub(super) const PAIR: &[FlagDef] = &[flag("--hub-url"), flag("--worker-id"), flag("--code")];
+pub(super) const PAIR: &[FlagDef] = &[flag("--hub-url"), flag("--worker-id")];
 
 pub(super) const UPDATE_TASK: &[FlagDef] = &[
     flag("--idempotency-key"),

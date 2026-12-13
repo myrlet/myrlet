@@ -228,6 +228,34 @@ fn absorb_survives_a_truncated_file_and_warns() {
 }
 
 #[test]
+fn a_missing_prefix_blocks_live_and_final_reads_until_replay_succeeds() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("events.jsonl");
+    let prefix = line("accepted");
+    std::fs::write(&path, &prefix).unwrap();
+    let mut first = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    first.poll(&path);
+    let saved = first.checkpoint();
+    std::fs::remove_file(&path).unwrap();
+    let mut resumed = ActivityTailer::new(HarnessKind::Claude, saved.clone());
+    assert!(!resumed.absorb_accepted(&path));
+    assert!(resumed.poll(&path).is_empty());
+    assert!(!resumed.finish(&path).ended);
+    assert_eq!(resumed.checkpoint(), saved);
+    std::fs::write(&path, format!("{prefix}{}", line("new"))).unwrap();
+    let suffix = resumed.poll(&path);
+    assert!(!resumed.replay_pending());
+    assert_eq!(suffix.items.len(), 1);
+    assert_eq!(suffix.items[0].seq, saved.next_seq);
+    assert_message(&suffix.items[0], "new");
+    // After a live read, truncating the file behind the cursor is still not EOF.
+    std::fs::write(&path, &prefix).unwrap();
+    assert!(!resumed.finish(&path).ended);
+    std::fs::write(&path, format!("{prefix}{}", line("new"))).unwrap();
+    assert!(resumed.finish(&path).ended);
+}
+
+#[test]
 fn absorb_is_a_no_op_for_a_fresh_checkpoint() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
@@ -248,7 +276,7 @@ fn one_poll_reads_at_most_the_fixed_chunk_and_resumes_from_the_last_newline() {
 
     let mut offset = 0;
     let mut oversized_scan = None;
-    let first = read_new_lines(&events, &mut offset, &mut oversized_scan)
+    let first = read_new_lines(&events, &mut offset, &mut oversized_scan, u64::MAX)
         .unwrap()
         .text
         .unwrap();
@@ -260,7 +288,7 @@ fn one_poll_reads_at_most_the_fixed_chunk_and_resumes_from_the_last_newline() {
     assert!(first.ends_with('\n'), "the read stops at a complete line");
 
     let before = offset;
-    let second = read_new_lines(&events, &mut offset, &mut oversized_scan)
+    let second = read_new_lines(&events, &mut offset, &mut oversized_scan, u64::MAX)
         .unwrap()
         .text
         .unwrap();
@@ -278,13 +306,38 @@ fn a_read_error_is_returned_instead_of_looking_like_no_new_data() {
     std::fs::create_dir(&events).unwrap();
 
     let mut offset = 0;
-    let error = read_new_lines(&events, &mut offset, &mut None)
+    let error = read_new_lines(&events, &mut offset, &mut None, u64::MAX)
         .expect_err("an unreadable events path is reported, not swallowed");
     assert_ne!(error.kind(), std::io::ErrorKind::NotFound);
     assert_eq!(
         offset, 0,
         "a failed read does not advance the candidate offset"
     );
+}
+
+#[test]
+fn a_final_read_error_is_retried_instead_of_ending() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    std::fs::create_dir(&events).unwrap();
+    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+
+    let failed = tailer.finish(&events);
+    assert!(!failed.ended, "a failed final read is not EOF");
+    assert_eq!(failed.offset, 0);
+
+    std::fs::remove_dir(&events).unwrap();
+    append(
+        &events,
+        &json!({"type":"assistant","message":{"content":[
+            {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sleep"}}
+        ]},"parent_tool_use_id":null}),
+    );
+    let end = tailer.finish(&events);
+    assert!(end.ended, "the retry reaches EOF and finalizes");
+    assert_eq!(end.items.len(), 1);
+    assert_eq!(end.items[0].seq, 0);
+    assert_eq!(status(&end.items[0]), Some(ActivityStatus::Incomplete));
 }
 
 #[test]
@@ -817,7 +870,7 @@ fn a_final_turn_failure_survives_restart_replay() {
 fn an_inconclusive_ending_after_restart_reports_no_outcome() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let tailer = ActivityTailer::new(HarnessKind::Codex, ActivityCheckpoint::fresh());
+    let mut tailer = ActivityTailer::new(HarnessKind::Codex, ActivityCheckpoint::fresh());
     append(
         &events,
         &json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
@@ -826,9 +879,9 @@ fn an_inconclusive_ending_after_restart_reports_no_outcome() {
         &events,
         &json!({"method":"turn/started","params":{"threadId":"th","turn":{"id":"tu","status":"inProgress","items":[]}}}),
     );
-    let checkpoint = tailer.checkpoint();
-    let mut resumed = ActivityTailer::new(HarnessKind::Codex, checkpoint);
-    resumed.absorb_accepted(&events);
+    tailer.poll(&events);
+    assert!(tailer.checkpoint().offset > 0);
+    let mut resumed = restart(HarnessKind::Codex, &tailer, &events);
     // The process is gone: the open turn never completed, so there is no conclusive ending.
     resumed.finish(&events);
     assert_eq!(resumed.facts().end_outcome, None);

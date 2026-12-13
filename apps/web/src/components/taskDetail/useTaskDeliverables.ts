@@ -12,7 +12,6 @@ import type { TaskDeliverable } from "../../model/taskDeliverables";
 export interface TaskDeliverablesState {
   readonly outputs: readonly TaskDeliverable[];
   readonly related: readonly TaskDeliverable[];
-  readonly loaded: boolean;
 }
 
 export function useTaskDeliverables(task: TaskRecord): TaskDeliverablesState {
@@ -21,7 +20,6 @@ export function useTaskDeliverables(task: TaskRecord): TaskDeliverablesState {
     return {
       outputs: all.filter((item) => !isRelated(item)),
       related: all.filter(isRelated),
-      loaded: true,
     };
   }, [task]);
 }

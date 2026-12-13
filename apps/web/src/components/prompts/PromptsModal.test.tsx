@@ -417,11 +417,37 @@ describe("PromptsModal", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByText("General body.")).toBeTruthy();
 
-    // Returning to A shows A's own unset state, not B's record or A's stale error.
+    // Returning to A restores its retained draft, not B's record or A's stale error.
     fireEvent.click(screen.getByRole("button", { name: /Homelab · homelab Not set/ }));
-    expect(await screen.findByText("No Prompt set")).toBeTruthy();
+    const restoredDraft = (await screen.findByRole("textbox", {
+      name: "Markdown",
+    })) as HTMLTextAreaElement;
+    expect(restoredDraft.value).toBe("# Homelab");
+    expect(screen.queryByText("No Prompt set")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText(/text must not be blank/)).toBeNull();
+  });
+
+  it("guards the failed draft on close and clears it only after retry succeeds", async () => {
+    const hub = client();
+    hub.updatePrompt.mockRejectedValueOnce(new Error("network failure"));
+    const { onClose } = renderModal(hub);
+    await screen.findByText("Be precise.");
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Markdown" }), {
+      target: { value: "# Draft after failure" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Close Prompts" }));
+    const warning = screen.getByRole("alertdialog", { name: "Unsaved Prompt changes" });
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(within(warning).getByRole("button", { name: "Keep editing" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("heading", { name: "Draft after failure" });
+    expect(hub.updatePrompt).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Close Prompts" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("blocks a second write to a scope whose save is pending, then releases it", async () => {
@@ -451,18 +477,13 @@ describe("PromptsModal", () => {
     expect(await screen.findByText("General body.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Edit" }).hasAttribute("disabled")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: /Homelab · homelab Configured/ }));
-    expect(await screen.findByText("Homelab body.")).toBeTruthy();
-
-    // A's content is viewable, but Edit and Delete are disabled until the write settles.
-    const edit = screen.getByRole("button", { name: "Edit" });
-    const remove = screen.getByRole("button", { name: "Delete" });
-    expect(edit.hasAttribute("disabled")).toBe(true);
-    expect(remove.hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("status").textContent).toMatch(/still in progress/);
-    fireEvent.click(edit);
-    fireEvent.click(remove);
-    expect(screen.queryByRole("textbox", { name: "Markdown" })).toBeNull();
-    expect(screen.queryByRole("alertdialog")).toBeNull();
+    const editor = await screen.findByRole("textbox", { name: "Markdown" });
+    expect((editor as HTMLTextAreaElement).value).toBe("# Homelab\n\nSaved body.");
+    expect((editor as HTMLTextAreaElement).readOnly).toBe(true);
+    const save = screen.getByRole("button", { name: "Saving…" });
+    expect(save.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(save);
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
     expect(hub.updatePrompt).toHaveBeenCalledTimes(1);
     expect(hub.deletePrompt).not.toHaveBeenCalled();
 
@@ -507,22 +528,18 @@ describe("PromptsModal", () => {
     fireEvent.click(screen.getByRole("button", { name: /General · general Configured/ }));
     expect(await screen.findByText("General body.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Homelab · homelab Not set/ }));
-    expect(await screen.findByText("No Prompt set")).toBeTruthy();
-
-    for (const button of screen.getAllByRole("button", { name: /^Create( Prompt)?$/ })) {
-      expect(button.hasAttribute("disabled")).toBe(true);
-    }
+    const pending = await screen.findByRole("button", { name: "Saving…" });
+    expect(pending.hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Create Prompt" })).toBeNull();
     expect(hub.updatePrompt).toHaveBeenCalledTimes(1);
 
     await act(async () => {
       put.reject(new HubApiError(400, "InvalidInput", "text must not be blank"));
     });
-    // The failed write releases the scope; its error belongs to this scope's selection.
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Create Prompt" }).hasAttribute("disabled"),
-      ).toBe(false),
-    );
+    // The failed write restores the submitted text for a retry in its own scope.
+    const editor = await screen.findByRole("textbox", { name: "Markdown" });
+    expect((editor as HTMLTextAreaElement).value).toBe("# Homelab");
+    expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(false);
   });
 
   it("preserves unsaved drafts across scope switches and focuses Cancel on delete confirm (UX-003, UX-014)", async () => {

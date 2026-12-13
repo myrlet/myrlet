@@ -7,11 +7,11 @@ use std::io::Write;
 
 use client::{poll_device_token, start_device_authorization};
 use protocol::{
-    canonical_origin, clear_admin_credentials, load_admin_credentials, save_admin_credentials,
-    send_local_admin, AdminCredentials, DeviceTokenResponse, LocalAdminCommand, MyrletHome,
+    clear_admin_credentials, load_admin_credentials, save_admin_credentials, send_local_admin,
+    AdminCredentials, DeviceTokenResponse, LocalAdminCommand, MyrletHome,
 };
 
-use super::credential::resolve_home;
+use super::credential::{configured_origin, resolve_home};
 use super::{render, render_result, runtime, Env};
 use crate::args::AuthCommand;
 use crate::output;
@@ -49,12 +49,7 @@ async fn login<W: Write, E: Write>(
     // A JSON-mode failure is reported on `stderr`, so the human instruction to run `login`
     // again must not land in the middle of a machine-readable stream either.
     let progress: &mut dyn Write = if json { stderr } else { stdout };
-    let origin = canonical_origin(env.hub_url).ok_or_else(|| {
-        CliError::Usage(format!(
-            "MYRLET_HUB_URL must be an absolute http(s) Hub URL, got {:?}",
-            env.hub_url
-        ))
-    })?;
+    let origin = configured_origin(env.hub_url)?;
     let ca = env.hub_ca_file.map(std::path::Path::new);
     if env.admin_token.is_some() {
         return Err(CliError::Usage(
@@ -113,27 +108,28 @@ async fn login<W: Write, E: Write>(
 
 /// `whoami`: report the credential that would be selected, without sending it.
 fn whoami<W: Write>(env: &Env<'_>, json: bool, stdout: &mut W) -> Result<(), CliError> {
-    let (origin, source, credential_id) = match env.home {
-        Some(home) => {
-            let home = resolve_home(home)?;
-            match load_admin_credentials(&home.admin_credentials()) {
-                Ok(admin) => (
-                    admin.hub_origin.clone(),
-                    "credentials.json".to_string(),
-                    Some(admin.credential_id),
-                ),
-                Err(_) => (env.hub_url.to_string(), "none".to_string(), None),
-            }
+    if env.admin_token.is_some() {
+        return render_status(
+            stdout,
+            &configured_origin(env.hub_url)?,
+            "MYRLET_ADMIN_TOKEN",
+            None,
+            json,
+        );
+    }
+    if let Some(home) = env.home {
+        let home = resolve_home(home)?;
+        if let Ok(admin) = load_admin_credentials(&home.admin_credentials()) {
+            return render_status(
+                stdout,
+                &admin.hub_origin,
+                "credentials.json",
+                Some(&admin.credential_id),
+                json,
+            );
         }
-        None => (env.hub_url.to_string(), "none".to_string(), None),
-    };
-    let override_active = env.admin_token.is_some();
-    let selected = if override_active {
-        "MYRLET_ADMIN_TOKEN"
-    } else {
-        source.as_str()
-    };
-    render_status(stdout, &origin, selected, credential_id.as_deref(), json)
+    }
+    render_status(stdout, &configured_origin(env.hub_url)?, "none", None, json)
 }
 
 /// `logout`: clear the local Admin credential; server-side revocation is separate.

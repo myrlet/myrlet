@@ -586,6 +586,69 @@ describe("useHub SSE invalidation scope", () => {
     expect(control.tree).not.toHaveBeenCalled();
   });
 
+  it("keeps the first hint's deadline under sustained hints", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    await act(async () => {
+      await result.current.selectTask("task-1");
+    });
+    control.snapshot.mockResolvedValue(snapshot(10));
+    control.snapshot.mockClear();
+    control.task.mockClear();
+    control.tree.mockClear();
+
+    act(() => {
+      streamHandlers?.onEvent(envelope(50, "task.activity"));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(control.task).not.toHaveBeenCalled();
+
+    act(() => {
+      streamHandlers?.onEvent(envelope(51, "task.activity"));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+
+    // The second hint merged into the pending read instead of moving its deadline.
+    expect(control.task).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      streamHandlers?.onEvent(envelope(52, "task.activity"));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150);
+    });
+    expect(control.task).toHaveBeenCalledTimes(2);
+  });
+
+  it("skips a detail hint for another known Task and reads without an ID", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    await act(async () => {
+      await result.current.selectTask("task-1");
+    });
+    control.snapshot.mockResolvedValue(snapshot(10));
+    control.snapshot.mockClear();
+    control.task.mockClear();
+    control.tree.mockClear();
+
+    await emitEvent({ ...envelope(60, "task.activity"), payload: { taskId: "task-2" } });
+    expect(control.task).not.toHaveBeenCalled();
+
+    await emitEvent({ ...envelope(61, "task.deliverable"), payload: { taskId: "task-2" } });
+    expect(control.task).not.toHaveBeenCalled();
+
+    // An unknown Task ID keeps the conservative selected read.
+    await emitEvent({ ...envelope(62, "task.activity"), payload: {} });
+    expect(control.task).toHaveBeenCalledTimes(1);
+
+    await emitEvent(envelope(63, "task.activity"));
+    expect(control.task).toHaveBeenCalledTimes(2);
+  });
+
   it("advances the cursor for a metrics hint without a Snapshot read when no view renders metrics", async () => {
     const { result } = renderHook(() => useHub());
     await connect(result);

@@ -59,16 +59,6 @@ export interface TaskGraphControls {
   isolateSelected: () => void;
 }
 
-/** Camera state plus the canvas/context split the layout actually produced. */
-export interface AtlasBoardMeta {
-  zoomPercent: number;
-  canRestore: boolean;
-  /** Cards drawn on the canvas. */
-  onCanvas: number;
-  /** Non-matching cards retained to explain a relationship. */
-  context: number;
-}
-
 export interface TaskGraphViewProps {
   /** Matching Tasks: the cards the current narrowing admits. */
   readonly tasks: readonly SnapshotTaskSummary[];
@@ -103,7 +93,6 @@ export interface TaskGraphViewProps {
   readonly onRestore: () => void;
   readonly onSelectTask: (taskId: string) => void;
   readonly onClearSelection: () => void;
-  readonly onBoardMetaChange: (meta: AtlasBoardMeta) => void;
   /** Mirrors lineage isolation so the center island can show a clear token. */
   readonly onIsolationChange?: (isolated: boolean) => void;
   readonly controlsRef: MutableRefObject<TaskGraphControls | null>;
@@ -136,7 +125,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     onRestore,
     onSelectTask,
     onClearSelection,
-    onBoardMetaChange,
     onIsolationChange,
     controlsRef,
     standaloneHistoryCount = 0,
@@ -217,11 +205,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
           layoutTasks.filter((task) => !matchingIds.has(task.id)).map((task) => task.id),
         )
       : null;
-  const contextCount =
-    filterActive
-      ? layoutTasks.filter((task) => !matchingIds.has(task.id)).length
-      : 0;
-
   const { hoveredTaskId, setHoveredTaskId, subgraph } = useAtlasFocus(edges, selectedTaskId);
   /* Selection focus is the one-hop upstream/downstream relation from the whole
      loaded Snapshot, not only the laid-out edges: a sibling root or a filtered
@@ -490,21 +473,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     restore,
     zoomIn,
     zoomOut,
-  ]);
-
-  useEffect(() => {
-    onBoardMetaChange({
-      zoomPercent,
-      canRestore: restoreSnapshot !== null,
-      onCanvas: spatial.nodes.length,
-      context: contextCount,
-    });
-  }, [
-    contextCount,
-    onBoardMetaChange,
-    restoreSnapshot,
-    spatial.nodes.length,
-    zoomPercent,
   ]);
 
   const panToWorldPoint = useCallback(

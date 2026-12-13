@@ -8,30 +8,12 @@ use std::collections::HashSet;
 
 use rusqlite::Connection;
 
-use protocol::{
-    EligibilityDiagnostics, SnapshotWorker, TaskDefinition, TaskEligibility, TaskId, TaskStatus,
-    WorkerId,
-};
+use protocol::{EligibilityDiagnostics, TaskEligibility, TaskId, TaskStatus, WorkerId};
 
 use crate::error::StoreError;
 use crate::inventory;
 use crate::reads;
-use crate::task_row::load_task;
-
-/// Whether a Worker is approved, unrevoked, and online: the pool that could take any work.
-fn is_online(worker: &SnapshotWorker) -> bool {
-    worker.may_receive_work()
-}
-
-/// Whether an online Worker satisfies the configured eligibility predicate: it has
-/// configured Slot capacity and reports every required capability.
-fn is_fully_eligible(worker: &SnapshotWorker, definition: &TaskDefinition) -> bool {
-    is_online(worker)
-        && worker
-            .inventory
-            .as_ref()
-            .is_some_and(|inventory| definition.is_supported_by(inventory))
-}
+use crate::task_row::{load_task, TaskRow};
 
 /// The base eligibility plus read-only diagnostics for one Task.
 pub fn diagnose(
@@ -40,8 +22,9 @@ pub fn diagnose(
     online_map: &HashSet<WorkerId>,
     now_ms: i64,
 ) -> Result<TaskEligibility, StoreError> {
-    let diagnostics = diagnostics(conn, task_id, online_map, now_ms)?;
-    reads::eligibility(conn, task_id, diagnostics)
+    let row = load_task(conn, task_id)?;
+    let diagnostics = diagnostics(conn, &row, online_map, now_ms)?;
+    reads::eligibility(conn, &row, diagnostics)
 }
 
 /// Compute the diagnostic hints for one Task over two separate worker sets.
@@ -53,17 +36,15 @@ pub fn diagnose(
 /// `onlineEligibleWorkerCount` requires a Worker that satisfies the full Task.
 fn diagnostics(
     conn: &Connection,
-    task_id: &TaskId,
+    row: &TaskRow,
     online_map: &HashSet<WorkerId>,
     now_ms: i64,
 ) -> Result<EligibilityDiagnostics, StoreError> {
-    let row = load_task(conn, task_id)?;
     let definition = row.definition()?;
-    let workers = inventory::list_workers(conn, online_map)?;
-    let online: Vec<&SnapshotWorker> = workers.iter().filter(|worker| is_online(worker)).collect();
+    let online = inventory::scheduling_workers(conn, online_map)?;
     let eligible_count = online
         .iter()
-        .filter(|worker| is_fully_eligible(worker, &definition))
+        .filter(|worker| worker.supports(&definition))
         .count();
 
     let missing_capabilities: Vec<String> = definition

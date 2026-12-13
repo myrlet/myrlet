@@ -286,6 +286,7 @@ export function PromptPreview(props: PromptPreviewProps) {
             ref={editorRef}
             className="prompts-editor-textarea"
             value={draft}
+            readOnly={saving}
             spellCheck={false}
             aria-describedby="prompts-editor-size"
             onChange={(event) => handleDraftChange(event.target.value)}

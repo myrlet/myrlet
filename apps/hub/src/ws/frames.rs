@@ -67,6 +67,7 @@ pub(super) async fn handle_frame(
     worker_id: &WorkerId,
     connection_id: &str,
     text: &str,
+    deadline: tokio::time::Instant,
 ) -> FrameOutcome {
     let frame = match parse_envelope(text, worker_id) {
         Ok(frame) => frame,
@@ -97,7 +98,7 @@ pub(super) async fn handle_frame(
         Dispatched::ProtocolError(reason) => FrameOutcome::ProtocolError(reason),
         Dispatched::Reply { kind, payload } => {
             if let Some(frame) = build_hub_frame(kind, worker_id, now, payload) {
-                if send_message(socket, Message::Text(frame)).await.is_err() {
+                if !send_message(socket, Message::Text(frame), deadline).await {
                     return FrameOutcome::Close;
                 }
             }

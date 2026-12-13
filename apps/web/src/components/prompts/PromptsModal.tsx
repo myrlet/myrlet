@@ -286,7 +286,6 @@ export function PromptsModal({
     if (client === null || target === null) return false;
     const targetId = target.id;
     if (!beginWrite(targetId)) return false;
-    setDraftForScope(targetId, null);
     setActionError(null);
     try {
       const saved = await client.updatePrompt(targetId, { text });

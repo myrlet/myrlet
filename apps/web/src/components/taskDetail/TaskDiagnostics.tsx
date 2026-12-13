@@ -13,7 +13,9 @@ export function CapabilityDiagnostic({ required, workers, onInspect }: {
   workers: readonly WorkerRecord[];
   onInspect?: () => void;
 }) {
-  const { missing } = matchCapabilities(workers, required);
+  if (!required.length || !workers.length) return null;
+  const { eligible, missing } = matchCapabilities(workers, required);
+  if (eligible.length) return null;
   const title = missing.length ? "Missing capability" : "No matching Worker";
   return (
     <section className="task-diagnostic" data-tone="warning" aria-label={title}>

@@ -428,7 +428,7 @@ fn activity_item<W: Write>(out: &mut W, item: &ActivityItem) -> io::Result<()> {
             "  [{seq}] backgroundTask {} {} status={}",
             sanitize_terminal(&data.task_id),
             label(&data.status),
-            data.reported_status.as_deref().unwrap_or("unknown")
+            sanitize_terminal(data.reported_status.as_deref().unwrap_or("unknown"))
         ),
         ActivityData::Notification(data) => match data.url.as_deref() {
             Some(url) => writeln!(

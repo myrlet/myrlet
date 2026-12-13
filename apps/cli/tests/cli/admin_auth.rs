@@ -274,6 +274,25 @@ async fn credential_lifecycle_commands_honour_the_json_output_contract() {
 }
 
 #[tokio::test]
+async fn whoami_does_not_mix_an_override_with_the_stored_identity() {
+    let home = short_worker_home("worker-bearer");
+    save_admin(home.path(), "https://old.example", "old-id");
+    let (code, out, err) = run_with_home(
+        &["--json", "whoami"],
+        "https://NEW.example:443/",
+        Some("fixture-override"),
+        home.path(),
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let status: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(status["credentialSource"], "MYRLET_ADMIN_TOKEN");
+    assert_eq!(status["hubOrigin"], "https://new.example");
+    assert!(status["credentialId"].is_null());
+    assert!(!out.contains("fixture-override"));
+}
+
+#[tokio::test]
 async fn whoami_reports_the_stored_credential_without_sending_it() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;

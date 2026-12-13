@@ -329,6 +329,7 @@ impl HubState {
             }
         }
         self.control.connection_ended(worker_id, connection_id);
+        self.set_execution_states(worker_id, connection_id, None);
     }
 
     /// Drop a Worker's session so its WSS loop closes cleanly.
@@ -460,6 +461,37 @@ mod tests {
         };
         let state = HubState::new(config, Arc::new(HubStore::open_in_memory().unwrap()));
         (home, state)
+    }
+
+    #[test]
+    fn unregister_drops_only_the_departing_execution_sample() {
+        let (_home, state) = state();
+        let worker = WorkerId::new("0000000000000000");
+        let task = TaskId::new("0000000000000001");
+        let (tx, _rx) = mpsc::channel(CONNECTION_QUEUE);
+        state.install_connection(
+            worker.clone(),
+            LiveWorker {
+                connection_id: "current".into(),
+                tx,
+            },
+        );
+        state.set_execution_states(
+            &worker,
+            "current",
+            Some(vec![ExecutionStateSample {
+                task_id: task.clone(),
+                state: ExecutionState::Idle,
+            }]),
+        );
+        state.unregister_connection(&worker, "previous");
+        assert_eq!(
+            state.execution_state(&worker, "current", &task),
+            Some(ExecutionState::Idle)
+        );
+        state.unregister_connection(&worker, "current");
+        assert!(!state.is_online(&worker));
+        assert_eq!(state.execution_state(&worker, "current", &task), None);
     }
 
     /// A poisoned connection map must still drop the revoked Worker instead of silently

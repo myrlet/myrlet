@@ -94,9 +94,6 @@ store_facade! {
     }
 
     // Reads.
-    dispatched_worker(task_id: TaskId) -> Option<WorkerId> {
-        crate::execution_state::dispatched_worker(conn, &task_id)
-    }
     get_task(task_id: TaskId) -> TaskRecord { reads::get_task(conn, &task_id) }
     get_task_tree(task_id: TaskId, direction: TaskTreeDirection, max_depth: u8, limit: usize)
         -> TaskTreeResponse
@@ -415,7 +412,10 @@ impl HubStore {
     #[cfg(any(test, feature = "test-support"))]
     pub async fn task_eligibility(&self, task_id: TaskId) -> Result<TaskEligibility, StoreError> {
         self.db
-            .call(move |conn| reads::eligibility(conn, &task_id, EligibilityDiagnostics::default()))
+            .call(move |conn| {
+                let row = crate::task_row::load_task(conn, &task_id)?;
+                reads::eligibility(conn, &row, EligibilityDiagnostics::default())
+            })
             .await
     }
 

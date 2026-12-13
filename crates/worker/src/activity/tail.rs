@@ -52,8 +52,7 @@ impl ActivityBatch {
 /// Hub upserts by `(taskId, seq)`), a logical item whose start was acknowledged still needs its
 /// later completion paired to the same seq, and the run facts already uploaded must not be lost
 /// when the file prefix is never re-read. Correlation state is rebuilt deterministically by
-/// replaying the accepted prefix; `pending` records the open keys and their sequence numbers as
-/// a fallback.
+/// replaying the accepted prefix. Until it is readable the original checkpoint is preserved.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ActivityCheckpoint {
@@ -105,30 +104,37 @@ pub struct ActivityTailer {
     oversized_scan: Option<u64>,
     next_seq: u64,
     finalized: bool,
+    /// A nonzero restart offset cannot be used until the matching parser is restored.
+    replay_pending: Option<Vec<PendingCorrelation>>,
 }
 
 impl ActivityTailer {
     pub fn new(kind: HarnessKind, checkpoint: ActivityCheckpoint) -> Self {
-        let seq_by_key = checkpoint
-            .pending
-            .iter()
-            .map(|pending| (pending.key.clone(), pending.seq))
-            .collect();
+        let replay_pending = (checkpoint.offset != 0).then_some(checkpoint.pending);
         Self {
             kind,
             parser: ActivityParser::with_facts(kind, checkpoint.facts),
-            seq_by_key,
+            seq_by_key: HashMap::new(),
             open: HashMap::new(),
             offset: checkpoint.offset,
             oversized_scan: None,
             next_seq: checkpoint.next_seq,
             finalized: false,
+            replay_pending,
         }
     }
 
     /// Candidate checkpoint covering everything read so far; persist only after all read entries
     /// have been accepted.
     pub fn checkpoint(&self) -> ActivityCheckpoint {
+        if let Some(pending) = &self.replay_pending {
+            return ActivityCheckpoint {
+                offset: self.offset,
+                next_seq: self.next_seq,
+                pending: pending.clone(),
+                facts: self.parser.facts().clone(),
+            };
+        }
         let mut pending: Vec<_> = self
             .open
             .iter()
@@ -151,64 +157,45 @@ impl ActivityTailer {
     /// the correlation state for a stream that was partially uploaded before this process
     /// started. Re-reading them recreates the same `seq → key` mapping deterministically, so a
     /// later completion updates the accepted row instead of creating a duplicate.
-    pub fn absorb_accepted(&mut self, events_path: &Path) {
-        if self.offset == 0 {
-            return;
+    /// A failed attempt leaves the checkpoint intact for the next poll.
+    pub fn absorb_accepted(&mut self, events_path: &Path) -> bool {
+        if self.replay_pending.is_none() {
+            return true;
         }
-        // Only the acknowledged prefix is read, never the whole file: `events.jsonl` grows
-        // for the Harness's entire run and recovery runs at startup.
-        let mut bytes = Vec::new();
-        match std::fs::File::open(events_path)
-            .and_then(|file| file.take(self.offset).read_to_end(&mut bytes))
-        {
-            Ok(read) => {
-                if (read as u64) < self.offset {
-                    tracing::warn!(
-                        path = %events_path.display(),
-                        accepted = self.offset,
-                        read,
-                        "events.jsonl is shorter than the accepted offset; correlation state \
-                         is only partially rebuilt"
-                    );
-                    return;
+        // Build a replacement incrementally. A short or unreadable prefix must leave
+        // the durable facts and pending correlations intact.
+        let mut replay = Self::new(self.kind, ActivityCheckpoint::fresh());
+        while replay.offset < self.offset {
+            let before = replay.offset;
+            let chunk = match read_new_lines(
+                events_path,
+                &mut replay.offset,
+                &mut replay.oversized_scan,
+                self.offset,
+            ) {
+                Ok(chunk) => chunk,
+                Err(error) => {
+                    tracing::warn!(%error, path = %events_path.display(), "accepted prefix could not be re-read");
+                    return false;
                 }
+            };
+            if replay.offset == before && !chunk.more {
+                tracing::warn!(path = %events_path.display(), "incomplete accepted Activity prefix");
+                return false;
             }
-            Err(error) => {
-                tracing::warn!(
-                    %error,
-                    path = %events_path.display(),
-                    accepted = self.offset,
-                    "accepted prefix could not be re-read; correlation state and cumulative \
-                     usage may be lost"
-                );
-                return;
-            }
+            replay.apply_chunk(chunk, false);
         }
-        let complete = bytes
-            .iter()
-            .rposition(|byte| *byte == b'\n')
-            .map_or(0, |i| i + 1);
-        // Replay from a fresh parser so the accepted prefix recomputes run facts (including
-        // cumulative usage) exactly once, instead of adding them to the persisted totals.
-        self.parser = ActivityParser::new(self.kind);
-        let mut events = Vec::new();
-        for line in bytes[..complete].split_inclusive(|byte| *byte == b'\n') {
-            if line.len() as u64 > POLL_READ_LIMIT {
-                events.push(Projected::Item(omitted_record_event()));
-                continue;
-            }
-            let text = String::from_utf8_lossy(line);
-            events.extend(self.parser.push_line(text.trim_end_matches(['\r', '\n'])));
-        }
-        // Replay assigns sequence numbers from zero, exactly as the live run did, so the
-        // rebuilt mapping matches what the Hub already stored.
-        let persisted_next = self.next_seq;
-        self.seq_by_key.clear();
-        self.open.clear();
-        self.next_seq = 0;
-        let mut scratch = ActivityBatch::default();
-        self.assign(events, &mut scratch, false);
-        self.next_seq = self.next_seq.max(persisted_next);
+        self.parser = replay.parser;
+        self.seq_by_key = replay.seq_by_key;
+        self.open = replay.open;
+        self.next_seq = self.next_seq.max(replay.next_seq);
+        self.replay_pending = None;
+        true
+    }
+
+    /// No new report or checkpoint may supersede the original evidence while this is true.
+    pub fn replay_pending(&self) -> bool {
+        self.replay_pending.is_some()
     }
 
     /// Run-time facts observed so far (model, session, usage).
@@ -222,37 +209,44 @@ impl ActivityTailer {
         self.poll_chunk(events_path).0
     }
 
-    fn poll_chunk(&mut self, events_path: &Path) -> (ActivityBatch, bool) {
+    fn apply_chunk(&mut self, chunk: ReadChunk, emit: bool) -> ActivityBatch {
         let mut batch = ActivityBatch::default();
-        let more = match read_new_lines(events_path, &mut self.offset, &mut self.oversized_scan) {
+        let mut events = Vec::new();
+        if chunk.omitted {
+            events.push(Projected::Item(omitted_record_event()));
+        }
+        if let Some(text) = chunk.text {
+            for line in text.lines() {
+                events.extend(self.parser.push_line(line));
+            }
+        }
+        self.assign(events, &mut batch, emit);
+        self.fill_state(batch)
+    }
+
+    fn poll_chunk(&mut self, events_path: &Path) -> (ActivityBatch, bool) {
+        if !self.absorb_accepted(events_path) {
+            return (self.fill_state(ActivityBatch::default()), true);
+        }
+        match read_new_lines(
+            events_path,
+            &mut self.offset,
+            &mut self.oversized_scan,
+            u64::MAX,
+        ) {
             Ok(chunk) => {
-                let mut events = Vec::new();
                 if chunk.omitted {
-                    tracing::warn!(
-                        path = %events_path.display(),
-                        offset = self.offset,
-                        "oversized events.jsonl record omitted"
-                    );
-                    events.push(Projected::Item(omitted_record_event()));
+                    tracing::warn!(path = %events_path.display(), offset = self.offset, "oversized events.jsonl record omitted");
                 }
-                if let Some(text) = chunk.text {
-                    for line in text.lines() {
-                        events.extend(self.parser.push_line(line));
-                    }
-                }
-                self.assign(events, &mut batch, true);
-                chunk.more
+                let more = chunk.more;
+                (self.apply_chunk(chunk, true), more)
             }
             Err(error) => {
-                tracing::warn!(
-                    path = %events_path.display(),
-                    %error,
-                    "events.jsonl read failed; no new Activity was observed this poll"
-                );
-                false
+                // A failed final read has not established EOF. Retry on the existing poll.
+                tracing::warn!(path = %events_path.display(), %error, "events.jsonl read failed");
+                (self.fill_state(ActivityBatch::default()), true)
             }
-        };
-        (self.fill_state(batch), more)
+        }
     }
 
     /// Drain one chunk of the ended stream. Finalize the Summary and open items only once
@@ -436,18 +430,29 @@ fn read_new_lines(
     path: &Path,
     offset: &mut u64,
     oversized_scan: &mut Option<u64>,
+    end: u64,
 ) -> std::io::Result<ReadChunk> {
     let mut file = match std::fs::File::open(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && *offset == 0
+                && oversized_scan.is_none() =>
+        {
             return Ok(ReadChunk::default());
         }
         Err(error) => return Err(error),
     };
     let start = oversized_scan.unwrap_or(*offset);
+    // Fail before replaying a large known-short prefix on every retry.
+    let required = if end == u64::MAX { start } else { end };
+    if required > 0 && file.metadata()?.len() < required {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
     file.seek(SeekFrom::Start(start))?;
     let mut bytes = Vec::new();
-    file.take(POLL_READ_LIMIT).read_to_end(&mut bytes)?;
+    file.take(POLL_READ_LIMIT.min(end.saturating_sub(start)))
+        .read_to_end(&mut bytes)?;
     let full = bytes.len() as u64 == POLL_READ_LIMIT;
 
     if oversized_scan.is_some() {
