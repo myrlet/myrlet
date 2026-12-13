@@ -121,6 +121,30 @@ async fn global_watch_refreshes_after_clean_eof() {
 }
 
 #[tokio::test]
+async fn global_watch_reconnects_when_the_snapshot_read_is_retryable() {
+    let hub = Hub::default();
+    *hub.snapshot_failures.lock().unwrap() = 1;
+    let url = start(hub.clone()).await;
+
+    // The first connection's Snapshot read answers `503`; watch must drop that stream,
+    // back off, and refresh on a new connection instead of failing the command.
+    let (events, err) = ok(&["watch", "--limit", "1", "--json"], &url).await;
+    assert_eq!(err, "");
+    let lines = json_lines(&events);
+    assert_eq!(
+        lines.iter().map(|line| &line["type"]).collect::<Vec<_>>(),
+        ["snapshot", "event"],
+        "{events}"
+    );
+    let snapshot_reads = hub
+        .all()
+        .iter()
+        .filter(|request| request.path == "/v1/snapshot")
+        .count();
+    assert_eq!(snapshot_reads, 2);
+}
+
+#[tokio::test]
 async fn eligibility_reads_claimability_and_blockers() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;

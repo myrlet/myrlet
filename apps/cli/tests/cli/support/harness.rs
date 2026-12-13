@@ -74,6 +74,8 @@ pub(crate) struct Hub {
     pub(crate) task_read_delays: Arc<Mutex<HashMap<String, std::time::Duration>>>,
     /// One confirmed Artifact advertised on Task detail and served by its download route.
     pub(crate) artifact: Arc<Mutex<Option<ArtifactStub>>>,
+    /// Number of upcoming `GET /v1/snapshot` reads to answer with a retryable `503`.
+    pub(crate) snapshot_failures: Arc<Mutex<usize>>,
 }
 
 /// A confirmed Artifact the stub advertises and serves.
@@ -184,6 +186,7 @@ pub(crate) fn router(hub: Hub) -> Router {
     let device_token_reply = Arc::clone(&hub.device_token_reply);
     let task_read_artifact = Arc::clone(&hub.artifact);
     let download_artifact = Arc::clone(&hub.artifact);
+    let snapshot_failures = Arc::clone(&hub.snapshot_failures);
     Router::new()
         .route(
             "/v1/health",
@@ -285,7 +288,24 @@ pub(crate) fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/snapshot",
-            get(|| async { Json(snapshot_value()) }),
+            get(move || {
+                let snapshot_failures = Arc::clone(&snapshot_failures);
+                async move {
+                    let mut remaining = snapshot_failures.lock().unwrap();
+                    if *remaining > 0 {
+                        *remaining -= 1;
+                        return (
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            Json(json!({
+                                "error": "Unavailable",
+                                "message": "the snapshot is temporarily unavailable",
+                            })),
+                        )
+                            .into_response();
+                    }
+                    Json(snapshot_value()).into_response()
+                }
+            }),
         )
         .route("/v1/stats", get(|| async { Json(stats_value()) }))
         .route(
