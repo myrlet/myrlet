@@ -73,7 +73,6 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 | `hub_settings` | Singleton row with `require_worker_approval` and the single shared Web login credential verifier (`web_admin_token_hash`); Local Root is an operating-system capability with no database credential row. |
 | `web_admin_sessions` | One row per successful Web login, storing only the SHA-256 verifier of that browser's opaque session credential. The plaintext session exists only in the browser cookie. Rotating or clearing the shared credential deletes every row in the same transaction; sessions have no application expiry. |
 | `enrollment_codes` | Short-lived one-time pairing codes. |
-| `hub_events` | Append-only `seq`, `kind`, `payload_json`, `created_at_ms` event log. |
 | `idempotency_keys` | Replayed submit/import/coordination requests, keyed by `(op, caller, key)` so one caller cannot replay another's committed result. |
 
 The `workers` table's tier, `name`, `roles`, approval, and inventory fields are written only through the paths owned by [Authorization](authorization.md). The `capabilities` table is owned by [Authorization — Capability list](authorization.md#capability-list), the `spaces` table and its `general` seed row by [Spaces](spaces.md), and the `prompts` table by [Scoped Prompts and Context](context.md).
@@ -86,7 +85,6 @@ SQLite `user_version` is `0x4D595201` (MYR, format 1). Initialize only an empty,
 
 The single writer periodically sweeps retained rows to bound their growth without new tables or counters, and the same sweep advances the Task archive lifecycle:
 
-- `hub_events` keeps the newest `EVENT_RETENTION_WINDOW` rows ([Fixed constants](#fixed-constants)). Trimming only ever removes rows a backfill cursor could no longer replay, so the `410 CursorExpired` boundary is unchanged, and the `AUTOINCREMENT` key never reuses a `seq`.
 - `enrollment_codes` rows that expired or were consumed are deleted after the pairing-code retention period; a live unredeemed code is never touched.
 - `admin_device_requests` rows, including denied and consumed requests, are retained through their original expiry plus the Device Authorization terminal retention period ([Fixed constants](#fixed-constants)), then swept. Expiry is derived from `expires_at_ms`; no additional expiry state or tombstone table is needed. Retained terminal rows cannot be approved or redeemed again. Admin CLI credentials remain until explicitly revoked; the shared Web login credential verifier remains in `hub_settings` and browser sessions remain in `web_admin_sessions` until the credential is rotated or cleared, or that browser logs out.
 - `idempotency_keys` rows older than the idempotency retention period are deleted; no caller replays a key that old, so the same key re-applies as a fresh command rather than conflicting.
@@ -214,7 +212,6 @@ These bounds are fixed and are not configurable.
 | Request timeout | 30 s | Maximum command request duration (health, SSE, WSS excluded). For archive and Artifact downloads it bounds response preparation (Store load, verification, decompression, file read), not the streamed body; a timed-out preparation keeps its download permit until the running blocking work exits. |
 | Concurrent requests | 128 | Maximum concurrent commands (over-limit returns `413` / `408` / `503`). |
 | Concurrent downloads | 4 | Maximum concurrent raw archive and Artifact downloads, which may each buffer the fixed 128 MiB bound; over-limit returns `503`. |
-| Event retention | 10,000 | Retained events for SSE backfill; older rows are swept periodically. |
 | Pairing-code retention | 24 h | Redeemed or expired `enrollment_codes` rows are swept after this age. |
 | Device Authorization lifetime | 10 min | From request creation to expiry; approval does not extend it. |
 | Device Authorization polling interval | 5 s | Minimum interval the CLI waits between poll requests. |

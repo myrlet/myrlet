@@ -14,7 +14,7 @@ use protocol::{
 };
 
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::workers::load_worker;
 
 /// Event kind for a batch that inserted at least one new sample.
@@ -221,16 +221,15 @@ pub fn record_samples(
         |row| row.get(0),
     )?;
     let event = if accepted > 0 {
-        Some(insert_event(
-            &tx,
+        Some(invalidation(
             EVENT_WORKER_METRICS_REPORTED,
-            &serde_json::json!({
+            serde_json::json!({
                 "workerId": worker_id.as_str(),
                 "sampleSeq": latest_sample_seq,
                 "accepted": accepted,
             }),
             now_ms,
-        )?)
+        ))
     } else {
         None
     };

@@ -52,7 +52,7 @@ async fn json_flag_anywhere_and_usage_errors() {
     let (before, _) = ok(&["--json", "list", "tasks"], &url).await;
     let before: Value = serde_json::from_str(&before).unwrap();
     assert_eq!(before["totalTasks"], 1);
-    assert_eq!(before["eventCursor"], 41);
+    assert!(before.get("eventCursor").is_none());
     let (after, _) = ok(&["list", "tasks", "--json"], &url).await;
     let after: Value = serde_json::from_str(&after).unwrap();
     assert_eq!(after["tasks"][0]["id"], "R1DX502S605EFK24");

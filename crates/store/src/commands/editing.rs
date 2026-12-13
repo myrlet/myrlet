@@ -44,9 +44,9 @@ pub fn create_task(
     let row = insert_new_task(&tx, def, owner_worker_id, TaskStatus::Held, now_ms)?;
     // Submission itself authorizes execution: the new rows decide `held` vs `queued`.
     let row = recompute_readiness(&tx, &row, now_ms)?;
-    let mut events = vec![created_event(&tx, &row, now_ms)?];
+    let mut events = vec![created_event(&row, now_ms)];
     if row.status == Some(TaskStatus::Queued) {
-        events.push(queue_event(&tx, &row.id, now_ms)?);
+        events.push(queue_event(&row.id, now_ms));
     }
     let response = row.receipt();
     record_idempotency(
@@ -131,7 +131,7 @@ pub fn update_task(
     } else {
         row
     };
-    let events = task_status_events(&tx, task_id, row.status, now_ms)?;
+    let events = task_status_events(task_id, row.status, now_ms);
     let record = row.receipt();
     record_idempotency(
         &tx,

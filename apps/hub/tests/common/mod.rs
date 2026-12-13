@@ -120,11 +120,8 @@ impl Hub {
     }
 
     /// Open the global SSE stream authenticated by the Web Admin cookie.
-    pub async fn open_events_cookie(&self, cookie: &str, cursor: Option<u64>) -> SseStream {
-        let path = match cursor {
-            Some(seq) => format!("/v1/events?cursor={seq}"),
-            None => "/v1/events".to_string(),
-        };
+    pub async fn open_events_cookie(&self, cookie: &str) -> SseStream {
+        let path = "/v1/events";
         let response = reqwest::Client::new()
             .get(format!("{}{path}", self.base))
             .header("Cookie", cookie)
@@ -573,16 +570,13 @@ pub async fn wait_for_task(stream: &mut SseStream, task_id: &str, timeout: Durat
 }
 
 /// Open the global SSE stream as `token` and assert it was authorized.
-pub async fn open_events(hub: &Hub, token: &str, cursor: Option<u64>) -> SseStream {
-    open_events_to(hub, &hub.base, token, cursor).await
+pub async fn open_events(hub: &Hub, token: &str) -> SseStream {
+    open_events_to(hub, &hub.base, token).await
 }
 
 /// Open the global SSE stream against an alternate base URL (a backpressure proxy).
-pub async fn open_events_to(hub: &Hub, base: &str, token: &str, cursor: Option<u64>) -> SseStream {
-    let path = match cursor {
-        Some(seq) => format!("/v1/events?cursor={seq}"),
-        None => "/v1/events".to_string(),
-    };
+pub async fn open_events_to(hub: &Hub, base: &str, token: &str) -> SseStream {
+    let path = "/v1/events";
     let response = reqwest::Client::new()
         .get(format!("{base}{path}"))
         .bearer_auth(token)

@@ -393,7 +393,7 @@ impl TaskCursor {
     }
 }
 
-/// `GET /v1/tasks` response: bounded Task summaries plus the Snapshot event cursor.
+/// `GET /v1/tasks` response: bounded Task summaries.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskListResponse {
@@ -403,7 +403,6 @@ pub struct TaskListResponse {
     /// Opaque cursor for the next page; `null` on the last page.
     #[serde(default)]
     pub next_cursor: Option<String>,
-    pub event_cursor: u64,
 }
 
 /// `GET /v1/workers` response.

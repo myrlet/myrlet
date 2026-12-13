@@ -301,7 +301,6 @@ pub(super) fn parse_stats(scanner: &mut Scanner) -> Result<super::Command, CliEr
 
 pub(super) fn parse_watch(scanner: &mut Scanner) -> Result<super::Command, CliError> {
     let mut raw = RawArgs::parse(scanner, "watch", flagsets::WATCH)?;
-    let cursor = raw.number::<u64>("--cursor")?;
     let limit = raw.number::<usize>("--limit")?;
     let timeout = raw.number::<u64>("--timeout")?;
     let targets = raw.positionals();
@@ -313,15 +312,14 @@ pub(super) fn parse_watch(scanner: &mut Scanner) -> Result<super::Command, CliEr
             ));
         }
         return Ok(super::Command::Watch {
-            cursor,
             limit,
             targets,
             timeout_seconds: None,
         });
     }
-    if cursor.is_some() || limit.is_some() {
+    if limit.is_some() {
         return Err(usage(
-            "watch --cursor and --limit apply only to the no-target event stream; targeted \
+            "watch --limit applies only to the no-target event stream; targeted \
              watch waits for the named Tasks",
         ));
     }
@@ -335,7 +333,6 @@ pub(super) fn parse_watch(scanner: &mut Scanner) -> Result<super::Command, CliEr
         }
     }
     Ok(super::Command::Watch {
-        cursor,
         limit,
         targets,
         timeout_seconds: timeout,

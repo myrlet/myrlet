@@ -9,7 +9,7 @@ Myrlet uses single-word directory names under `crates/` and `apps/`, shipping th
 ```text
 crates/protocol (protocol: canonical Task, IDs, enums, HTTP/WSS DTOs & path safety)
    ▲
-   ├── crates/store  (store: Hub SQLite persistence & append-only event log)
+   ├── crates/store  (store: Hub SQLite persistence)
    ├── crates/worker (execution: Worker per-Task local records, Progress watch, thin Harness adapters, Activity/run parsers, and shared Worker configuration, credential persistence, pairing, and TLS helpers)
    └── crates/client (client: transport-neutral HTTP/SSE operation layer + native reqwest/Tokio transport)
          ▲

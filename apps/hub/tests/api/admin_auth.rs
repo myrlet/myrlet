@@ -599,9 +599,8 @@ async fn a_cookie_authenticated_write_requires_a_matching_origin() {
 async fn an_admin_credential_revocation_closes_only_its_own_stream() {
     let hub = start().await;
     let (revoked_id, revoked_token) = issue_device_credential(&hub).await;
-    let cursor = hub.store().latest_seq().await.unwrap();
-    let mut revoked_stream = open_events(&hub, &revoked_token, Some(cursor)).await;
-    let mut other_stream = open_events(&hub, ADMIN, Some(cursor)).await;
+    let mut revoked_stream = open_events(&hub, &revoked_token).await;
+    let mut other_stream = open_events(&hub, ADMIN).await;
 
     let response = hub
         .delete_admin(&format!("/v1/admin/credentials/{revoked_id}"))
@@ -626,9 +625,8 @@ async fn web_token_rotation_closes_web_streams_and_spares_cli_streams() {
     let hub = start().await;
     let token = create_web_token(&hub).await;
     let cookie = login(&hub, &token).await;
-    let cursor = hub.store().latest_seq().await.unwrap();
-    let mut web_stream = hub.open_events_cookie(&cookie, Some(cursor)).await;
-    let mut cli_stream = open_events(&hub, ADMIN, Some(cursor)).await;
+    let mut web_stream = hub.open_events_cookie(&cookie).await;
+    let mut cli_stream = open_events(&hub, ADMIN).await;
 
     assert_eq!(
         hub.post_admin("/v1/admin/web-token/rotate", None, None)
@@ -653,9 +651,8 @@ async fn logging_out_one_web_session_closes_only_its_stream() {
     let token = create_web_token(&hub).await;
     let first_cookie = login(&hub, &token).await;
     let second_cookie = login(&hub, &token).await;
-    let cursor = hub.store().latest_seq().await.unwrap();
-    let mut first_stream = hub.open_events_cookie(&first_cookie, Some(cursor)).await;
-    let mut second_stream = hub.open_events_cookie(&second_cookie, Some(cursor)).await;
+    let mut first_stream = hub.open_events_cookie(&first_cookie).await;
+    let mut second_stream = hub.open_events_cookie(&second_cookie).await;
 
     let response = reqwest::Client::new()
         .post(format!("{}/v1/auth/web/logout", hub.base))

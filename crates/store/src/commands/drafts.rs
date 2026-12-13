@@ -58,7 +58,7 @@ pub fn create_draft(
         return Ok((record, Vec::new(), true));
     }
     let row = insert_new_task(&tx, def, owner_worker_id, TaskStatus::Draft, now_ms)?;
-    let events = vec![created_event(&tx, &row, now_ms)?];
+    let events = vec![created_event(&row, now_ms)];
     let record = row.receipt();
     record_idempotency(
         &tx,
@@ -116,7 +116,7 @@ pub fn trigger_task(
     let status = crate::tasks::released_status(&tx, task_id)?;
     transition_task(&tx, &row, status, now_ms)?;
 
-    let mut events = task_status_events(&tx, task_id, Some(status), now_ms)?;
+    let mut events = task_status_events(task_id, Some(status), now_ms);
 
     let next_draft_id = if definition.repeat {
         Some(create_successor_draft(
@@ -177,7 +177,7 @@ fn create_successor_draft(
         now_ms,
     )?;
     let row = load_task(tx, &successor_id)?;
-    events.push(created_event(tx, &row, now_ms)?);
+    events.push(created_event(&row, now_ms));
     Ok(successor_id)
 }
 

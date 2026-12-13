@@ -629,14 +629,7 @@ async fn confirmed_artifacts_survive_restart_and_expiry() {
     // The abandoned unconfirmed upload expires; the confirmed one does not.
     let later = T0 + ARTIFACT_UPLOAD_RETENTION_MS + 10;
     let sweep = store
-        .prune_retained(
-            10_000,
-            0,
-            0,
-            root.clone(),
-            ARTIFACT_UPLOAD_RETENTION_MS,
-            later,
-        )
+        .prune_retained(0, 0, root.clone(), ARTIFACT_UPLOAD_RETENTION_MS, later)
         .await
         .unwrap();
     assert_eq!(sweep.artifacts, 1);

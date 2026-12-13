@@ -148,10 +148,9 @@ pub fn snapshot_line<W: Write>(
     }
     writeln!(
         out,
-        "snapshot: {} task(s), {} worker(s), eventCursor {}",
+        "snapshot: {} task(s), {} worker(s)",
         snapshot.total_tasks,
         snapshot.workers.len(),
-        snapshot.event_cursor
     )
 }
 
@@ -165,9 +164,5 @@ pub fn event_line<W: Write>(
         let payload = serde_json::json!({ "type": "event", "event": event });
         return to_json(out, &payload);
     }
-    writeln!(
-        out,
-        "event {} {} at {}",
-        event.seq, event.kind, event.created_at_ms
-    )
+    writeln!(out, "event {} at {}", event.kind, event.created_at_ms)
 }

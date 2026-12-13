@@ -1,4 +1,4 @@
-//! Hub SQLite persistence: one blocking writer, an append-only event log, typed store calls.
+//! Hub SQLite persistence: one blocking writer, typed store calls.
 
 use std::path::Path;
 
@@ -85,12 +85,7 @@ pub use error::StoreError;
 
 use blocking::BlockingSqlite;
 
-/// Task record, every event the committed transaction wrote in durable sequence order
-/// (zero, one, or several — e.g. `task.created` followed by `task.queued`, or a `task.queued`
-/// promotion for each dependent), and whether this was an idempotent replay.
-///
-/// The Hub publishes exactly this list after the transaction commits, so a live SSE
-/// subscriber observes the same committed event set as replay from the same cursor.
+/// Original receipt, notifications to publish after commit, and replay flag.
 pub type TaskMutation = (TaskReceipt, Vec<protocol::HubEventEnvelope>, bool);
 
 /// Bundle response, its per-Task events, and the idempotent-replay flag.
@@ -108,7 +103,7 @@ pub type CancellationOutcome = (
     bool,
 );
 
-/// Manual-trigger response, the events the transaction wrote in durable order, and whether
+/// Manual-trigger response, the events the transaction wrote, and whether
 /// this was an idempotent replay.
 pub type TriggerOutcome = (
     protocol::TriggerTaskResponse,

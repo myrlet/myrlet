@@ -45,7 +45,7 @@ myrlet --json show '<task-id>'
 
 ### 4. 监视
 
-从 Snapshot 的 `eventCursor` 订阅 SSE，或运行 `myrlet --json watch`。把 SSE 帧视为失效提示，在做出决定前重新读取任务详情或 Snapshot。`task.deliverable`、`task.activity` 和 `task.owner_changed` 是刷新提示，不是权威载荷。SSE 机制和 `410 CursorExpired` 行为由 [Hub API — 事件日志与 SSE](../../architecture/hub-api.md#event-log-and-sse)定义。
+用 `myrlet --json watch` 订阅更新。首次连接和重连后都要刷新 Snapshot 和正在查看的任务。SSE 通知可能丢失，请通过 HTTP 查询确认最新状态。
 
 ### 5. 让 Worker 领取
 

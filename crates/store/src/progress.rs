@@ -14,7 +14,7 @@ use protocol::{
 };
 
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::task_row::{load_task, TaskRow};
 use crate::tasks::{self, EVENT_TASK_FINISHED};
 
@@ -138,16 +138,15 @@ pub fn record_progress(
         }
     };
 
-    let event = insert_event(
-        &tx,
+    let event = invalidation(
         EVENT_PROGRESS,
-        &serde_json::json!({
+        serde_json::json!({
             "taskId": task_id.as_str(),
             "observedAtMs": request.observed_at_ms,
             "receivedAtMs": now_ms,
         }),
         now_ms,
-    )?;
+    );
     tx.commit()?;
     Ok((receipt, Some(event)))
 }
@@ -174,7 +173,7 @@ fn claimed_task(
 
 /// Record the end of Worker handling; `cancelled` is never overwritten and replay is a no-op.
 ///
-/// Returns every event the transaction committed in durable sequence order: the
+/// Returns every event the transaction committed: the
 /// `task.finished` transition followed by one `task.queued` per promoted dependent.
 pub fn record_finish(
     conn: &mut Connection,
@@ -209,15 +208,14 @@ pub fn record_finish(
         return Err(StoreError::InvalidTransition);
     }
     tasks::transition_task(&tx, &task, TaskStatus::Finished, now_ms)?;
-    let mut events = vec![insert_event(
-        &tx,
+    let mut events = vec![invalidation(
         EVENT_TASK_FINISHED,
-        &serde_json::json!({
+        serde_json::json!({
             "taskId": task.id.as_str(),
             "status": TaskStatus::Finished.as_str(),
         }),
         now_ms,
-    )?];
+    )];
     events.extend(crate::commands::promote_siblings(&tx, &task, now_ms)?);
     tx.commit()?;
     Ok((

@@ -19,7 +19,7 @@ use super::storage::{
 };
 use super::{ArtifactDownload, ArtifactMetadata, EVENT_DELIVERABLE};
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::task_row::load_task;
 
 /// Register Artifact metadata and begin or resume its upload.
@@ -111,12 +111,11 @@ pub fn register_artifact(
         // No chunk will follow, so the verifier needs the real empty receiver now.
         ensure_empty_receiving(root, task_id, artifact_id)?;
     }
-    let event = insert_event(
-        &tx,
+    let event = invalidation(
         EVENT_DELIVERABLE,
-        &serde_json::json!({ "taskId": task_id.as_str() }),
+        serde_json::json!({ "taskId": task_id.as_str() }),
         now_ms,
-    )?;
+    );
     tx.commit()?;
     Ok((receipt(task_id, artifact_id, 0, false), Some(event)))
 }
@@ -284,12 +283,11 @@ pub fn finalize_artifact(
          WHERE task_id = ?2 AND artifact_id = ?3",
         params![now_ms, task_id.as_str(), artifact_id],
     )?;
-    let event = insert_event(
-        &tx,
+    let event = invalidation(
         EVENT_DELIVERABLE,
-        &serde_json::json!({ "taskId": task_id.as_str() }),
+        serde_json::json!({ "taskId": task_id.as_str() }),
         now_ms,
-    )?;
+    );
     tx.commit()?;
     Ok((
         receipt(task_id, artifact_id, stored.size_bytes, true),
@@ -320,12 +318,11 @@ pub fn delete_artifact(
         "DELETE FROM task_artifacts WHERE task_id = ?1 AND artifact_id = ?2",
         params![task_id.as_str(), artifact_id],
     )?;
-    let event = insert_event(
-        &tx,
+    let event = invalidation(
         EVENT_DELIVERABLE,
-        &serde_json::json!({ "taskId": task_id.as_str() }),
+        serde_json::json!({ "taskId": task_id.as_str() }),
         now_ms,
-    )?;
+    );
     tx.commit()?;
 
     // The row is gone, so these files are unreferenced. Cleanup is best effort; startup

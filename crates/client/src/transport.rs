@@ -96,15 +96,11 @@ pub(crate) async fn open_sse(
     http: &reqwest::Client,
     url: &str,
     bearer: &str,
-    last_event_id: Option<&str>,
 ) -> Result<EventStream, ClientError> {
-    let mut request = http
+    let request = http
         .get(url)
         .bearer_auth(bearer)
         .header(reqwest::header::ACCEPT, "text/event-stream");
-    if let Some(id) = last_event_id {
-        request = request.header("Last-Event-ID", id);
-    }
     let response = request.send().await.map_err(transport_error)?;
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {

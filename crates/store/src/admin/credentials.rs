@@ -6,7 +6,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use protocol::{sha256_hex, AdminCredentialSummary, HubEventEnvelope};
 
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::workers::random_hex;
 
 use super::device::invalidate_outstanding;
@@ -45,12 +45,11 @@ pub(crate) fn delete_credential(
     if deleted == 0 {
         return Ok(None);
     }
-    Ok(Some(insert_event(
-        tx,
+    Ok(Some(invalidation(
         EVENT_ADMIN_CREDENTIAL_REVOKED,
-        &serde_json::json!({ "credentialId": credential_id }),
+        serde_json::json!({ "credentialId": credential_id }),
         now_ms,
-    )?))
+    )))
 }
 
 /// Write or clear the single Web login credential verifier, emitting its invalidation.
@@ -68,12 +67,11 @@ fn write_web_credential(
         params![verifier],
     )?;
     tx.execute("DELETE FROM web_admin_sessions", [])?;
-    insert_event(
-        tx,
+    Ok(invalidation(
         EVENT_ADMIN_WEB_TOKEN_CHANGED,
-        &serde_json::json!({}),
+        serde_json::json!({}),
         now_ms,
-    )
+    ))
 }
 
 /// Read the provisioned Web login credential verifier, if any.
@@ -215,12 +213,7 @@ pub fn delete_web_admin_session(
         tx.commit()?;
         return Ok((false, None));
     }
-    let event = insert_event(
-        &tx,
-        EVENT_ADMIN_WEB_TOKEN_CHANGED,
-        &serde_json::json!({}),
-        now_ms,
-    )?;
+    let event = invalidation(EVENT_ADMIN_WEB_TOKEN_CHANGED, serde_json::json!({}), now_ms);
     tx.commit()?;
     Ok((true, Some(event)))
 }
@@ -245,12 +238,11 @@ pub fn revoke_all_admin_credentials(
     invalidate_outstanding(&tx)?;
     let mut events = Vec::new();
     for credential_id in credential_ids {
-        events.push(insert_event(
-            &tx,
+        events.push(invalidation(
             EVENT_ADMIN_CREDENTIAL_REVOKED,
-            &serde_json::json!({ "credentialId": credential_id }),
+            serde_json::json!({ "credentialId": credential_id }),
             now_ms,
-        )?);
+        ));
     }
     events.push(write_web_credential(&tx, None, now_ms)?);
     tx.commit()?;

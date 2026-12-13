@@ -32,7 +32,7 @@ myrlet --json watch
 
 `stats` 报告在线/离线/待批准的 Worker 数量、各状态的任务数量，以及 queued 积压（`count`、`oldestQueuedForMs`、`dependencyReady`）。`dependencyReady` 只表示依赖条件；它忽略连接性、批准、Slot 和 capability，因此不是可领取性判定。
 
-SSE 行是失效提示，不是权威状态。行动前重新读取 Snapshot 或任务详情。`410 CursorExpired` 表示请求的事件游标落在保留窗口之外；CLI 会重新读取 Snapshot 并从其 `eventCursor` 继续。内置 Web UI 渲染相同的只读集群与任务视图，用于可视化监控和 Admin 管理；任务变更和飞行中的 `append` 仍保留在 `myrlet` 上。
+用 `myrlet --json watch` 订阅更新。首次连接和重连后都要刷新 Snapshot 和正在查看的任务。SSE 通知可能丢失，请通过 HTTP 查询确认最新状态。
 
 ## 恢复 Admin 访问
 
@@ -79,7 +79,6 @@ Hub 和 Worker 把日志写入 `stdout`/`stderr`，交给 supervisor（`systemd`
 | 没有 Progress 或 Result | Hub Prompt 要求 Progress，并把 Result 视为可选，但两者都不是存活信号或成功/失败判定。检查 Worker 本地的 `stderr.log`、运行记录和 `activity <task-id>`。 |
 | Worker 报告出现 `409 StaleWrite` | Worker 使用了已被取代的连接 token。它会用当前 token 重新连接并重试；参见[当前连接](../../architecture/worker-protocol.md#current-connection)。 |
 | `409 StaleObservation` | Progress 或 Result 写入携带的 `observedAtMs` 比已存储值更旧。较新的值保留；Worker 推进其时间戳。 |
-| `410 CursorExpired` | SSE 游标早于保留的事件窗口。从当前 Snapshot 的 `eventCursor` 重新开始。 |
 | Hub 无法启动 | 另一个进程持有 `hub/hub.lock`。错误会指出其 PID。不要删除活动锁；停止另一个进程。 |
 | Worker 无法启动 | 另一个进程持有 `worker/worker.lock`，或 `MYRLET_HOME`/`worker.yaml` 未通过路径、符号链接或权限检查。Myrlet 会安全失败，而不是更改操作者文件。 |
 | `SECURITY ERROR: Co-located Hub detected` | Worker 的 `MYRLET_HOME` 也持有 Hub 状态。请在独立的数据根上运行 Worker，或设置 `MYRLET_WORKER_EXECUTION_BOUNDARY=shared` 接受共享主机风险；参见[安全运维 — 让 Hub 与 Worker 使用独立的数据根](security.md#让-hub-与-worker-使用独立的数据根)。 |

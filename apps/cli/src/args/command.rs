@@ -29,7 +29,6 @@ pub enum Command {
     Tasks(TasksCommand),
     Stats,
     Watch {
-        cursor: Option<u64>,
         limit: Option<usize>,
         /// Bare Task IDs to wait for; empty follows the global event stream.
         targets: Vec<String>,

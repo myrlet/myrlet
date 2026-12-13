@@ -342,7 +342,6 @@ async fn retention_removes_only_samples_older_than_thirty_days() {
     // One millisecond before thirty days, both original samples remain.
     let sweep = store
         .prune_retained(
-            10_000,
             0,
             0,
             std::path::PathBuf::from("/tmp"),
@@ -361,7 +360,6 @@ async fn retention_removes_only_samples_older_than_thirty_days() {
     // Past thirty days the two old samples are swept; the recent one remains.
     let sweep = store
         .prune_retained(
-            10_000,
             0,
             0,
             std::path::PathBuf::from("/tmp"),

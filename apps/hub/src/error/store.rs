@@ -145,11 +145,6 @@ impl From<StoreError> for ApiError {
                 "the Task already has the maximum number of Links",
             ),
             StoreError::InvalidInput(_) => unreachable!("handled before the fixed-message match"),
-            StoreError::CursorExpired => (
-                StatusCode::GONE,
-                "CursorExpired",
-                "the event cursor is older than the retained window; reload the snapshot",
-            ),
             StoreError::Unauthorized => (StatusCode::UNAUTHORIZED, "Unauthorized", UNAUTHORIZED),
             StoreError::DeviceDenied => (
                 StatusCode::FORBIDDEN,

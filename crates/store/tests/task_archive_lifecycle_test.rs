@@ -100,7 +100,6 @@ async fn archival_lands_on_the_exact_boundary_and_the_stamp_never_moves() {
         .prune_retained(
             0,
             0,
-            0,
             artifacts_root(),
             0,
             terminal_at_ms + TASK_ARCHIVE_AFTER_TERMINAL_MS - 1,
@@ -119,7 +118,6 @@ async fn archival_lands_on_the_exact_boundary_and_the_stamp_never_moves() {
 
     let boundary = store
         .prune_retained(
-            0,
             0,
             0,
             artifacts_root(),
@@ -142,7 +140,6 @@ async fn archival_lands_on_the_exact_boundary_and_the_stamp_never_moves() {
     // A repeated sweep is idempotent and keeps the first archive stamp.
     let later = store
         .prune_retained(
-            0,
             0,
             0,
             artifacts_root(),
@@ -190,7 +187,6 @@ async fn legacy_terminal_rows_without_a_stamp_are_never_archived() {
         .prune_retained(
             0,
             0,
-            0,
             artifacts_root(),
             0,
             100 * 365 * TASK_ARCHIVE_AFTER_TERMINAL_MS,
@@ -212,10 +208,9 @@ async fn global_housekeeping_keeps_working_alongside_archival() {
 
     let later = T0 + 8 * 24 * 60 * 60 * 1_000;
     let sweep = store
-        .prune_retained(1, 0, 7 * 24 * 60 * 60 * 1_000, artifacts_root(), 0, later)
+        .prune_retained(0, 7 * 24 * 60 * 60 * 1_000, artifacts_root(), 0, later)
         .await
         .unwrap();
-    assert!(sweep.events > 0, "the event log is still trimmed");
     assert_eq!(
         sweep.idempotency_keys, 1,
         "the create key older than retention is still forgotten"
@@ -238,7 +233,7 @@ async fn summaries_carry_the_archive_stamp_and_the_list_filter_selects_it() {
     let archived_at_ms = T0 + 100 + TASK_ARCHIVE_AFTER_TERMINAL_MS;
 
     let sweep = store
-        .prune_retained(1_000, 0, 0, artifacts_root(), 0, archived_at_ms)
+        .prune_retained(0, 0, artifacts_root(), 0, archived_at_ms)
         .await
         .unwrap();
     assert_eq!(sweep.archived_tasks, 1);

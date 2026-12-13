@@ -89,7 +89,7 @@ pub(super) const CAPABILITY_ADD: &[FlagDef] = &[flag("--description")];
 
 pub(super) const UPDATE_POLICY: &[FlagDef] = &[flag("--auto-approve")];
 
-pub(super) const WATCH: &[FlagDef] = &[flag("--cursor"), flag("--limit"), flag("--timeout")];
+pub(super) const WATCH: &[FlagDef] = &[flag("--limit"), flag("--timeout")];
 
 pub(super) const UPDATE_PROMPT: &[FlagDef] = &[flag("--file")];
 

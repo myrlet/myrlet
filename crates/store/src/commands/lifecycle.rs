@@ -7,7 +7,7 @@ use protocol::{CancelTaskRequest, HubEventEnvelope, TaskId, TaskReceipt, TaskSta
 use super::queue_event;
 use crate::access::{authenticated_coordinator, CoordinationCredential};
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
 use crate::tasks::{
@@ -55,16 +55,15 @@ pub fn cancel_task(
         "UPDATE tasks SET cancel_reason = ?1 WHERE id = ?2",
         params![request.reason, task_id.as_str()],
     )?;
-    let event = insert_event(
-        &tx,
+    let event = invalidation(
         EVENT_TASK_CANCELLED,
-        &serde_json::json!({
+        serde_json::json!({
             "taskId": task_id.as_str(),
             "status": TaskStatus::Cancelled.as_str(),
             "reason": request.reason,
         }),
         now_ms,
-    )?;
+    );
     let record = TaskReceipt {
         status: Some(TaskStatus::Cancelled),
         ..row.receipt()
@@ -88,7 +87,7 @@ const PROMOTE_CANDIDATES_SQL: &str =
      ORDER BY t.created_at_ms ASC, t.id ASC";
 
 /// Promote the waiting dependents of `row` whose dependencies all finished, returning the
-/// committed `task.queued` events in durable sequence order.
+/// committed `task.queued` events.
 ///
 /// Only a `finished` Task releases its dependents; a `cancelled` prerequisite keeps them
 /// `held` until the Owner edits dependencies or cancels them explicitly. The reverse
@@ -111,7 +110,7 @@ pub fn promote_siblings(
         }
         let waiting = load_task(tx, &task_id)?;
         transition_task(tx, &waiting, TaskStatus::Queued, now_ms)?;
-        events.push(queue_event(tx, &task_id, now_ms)?);
+        events.push(queue_event(&task_id, now_ms));
     }
     Ok(events)
 }

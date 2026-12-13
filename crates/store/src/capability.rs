@@ -12,7 +12,7 @@ use protocol::{
 };
 
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 
 pub const EVENT_CAPABILITY_CHANGED: &str = "capability.changed";
 
@@ -63,7 +63,7 @@ pub fn add_capability(
         description: request.description.clone(),
         created_at_ms: now_ms,
     };
-    let event = changed_event(&tx, &request.name, false, now_ms)?;
+    let event = changed_event(&request.name, false, now_ms)?;
     tx.commit()?;
     Ok((CreateCapabilityResponse { capability }, event))
 }
@@ -83,7 +83,7 @@ pub fn remove_capability(
     if removed == 0 {
         return Err(StoreError::NotFound);
     }
-    let event = changed_event(&tx, name, true, now_ms)?;
+    let event = changed_event(name, true, now_ms)?;
     tx.commit()?;
     Ok((
         RemoveCapabilityResponse {
@@ -114,21 +114,15 @@ fn capability_in_use(conn: &Connection, name: &str) -> Result<bool, StoreError> 
     Ok(in_use)
 }
 
-fn changed_event(
-    tx: &rusqlite::Transaction<'_>,
-    name: &str,
-    removed: bool,
-    now_ms: i64,
-) -> Result<HubEventEnvelope, StoreError> {
-    insert_event(
-        tx,
+fn changed_event(name: &str, removed: bool, now_ms: i64) -> Result<HubEventEnvelope, StoreError> {
+    Ok(invalidation(
         EVENT_CAPABILITY_CHANGED,
-        &serde_json::to_value(CapabilityChangedPayload {
+        serde_json::to_value(CapabilityChangedPayload {
             name: name.to_string(),
             removed,
         })?,
         now_ms,
-    )
+    ))
 }
 
 /// Reject `requiredCapabilities` entries that are absent from the Hub list.

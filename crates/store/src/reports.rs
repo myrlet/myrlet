@@ -7,7 +7,7 @@ use rusqlite::{params, Connection};
 use protocol::{HubEventEnvelope, TaskCancelledPayload, TaskStatus, WorkerId};
 
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::task_row::load_task;
 
 pub const EVENT_CANCEL_REPORTED: &str = "task.cancel_reported";
@@ -56,16 +56,15 @@ pub fn record_cancellation_report(
          WHERE id = ?3",
         params![payload.state.as_str(), payload.reason, task.id.as_str()],
     )?;
-    let event = insert_event(
-        &tx,
+    let event = invalidation(
         EVENT_CANCEL_REPORTED,
-        &serde_json::json!({
+        serde_json::json!({
             "taskId": task.id.as_str(),
             "state": payload.state.as_str(),
             "reason": payload.reason,
         }),
         now_ms,
-    )?;
+    );
     tx.commit()?;
     Ok((true, Some(event)))
 }

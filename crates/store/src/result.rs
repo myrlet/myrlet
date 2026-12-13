@@ -13,7 +13,7 @@ use protocol::{
 
 use crate::deliverable::EVENT_DELIVERABLE;
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::task_row::{load_task, TaskRow};
 
 /// Reconcile the Hub copy with the Worker's current content.
@@ -79,12 +79,11 @@ pub fn record_result(
     )?;
     // The invalidation payload is source-independent: every Deliverable write, including a
     // Result clear, emits exactly `{ taskId }`.
-    let event = insert_event(
-        &tx,
+    let event = invalidation(
         EVENT_DELIVERABLE,
-        &serde_json::json!({ "taskId": task_id.as_str() }),
+        serde_json::json!({ "taskId": task_id.as_str() }),
         now_ms,
-    )?;
+    );
     tx.commit()?;
     Ok((
         ResultReceipt {

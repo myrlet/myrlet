@@ -19,7 +19,7 @@ use protocol::{HubEventEnvelope, TaskDefinition, TaskId, TaskStatus, WorkerId};
 
 use crate::capability::validate_required_capabilities as validate_capabilities;
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::task_row::{load_task, TaskRow};
 use crate::tasks::{
     allocate_task_id, insert_task_with_status, place_new_task, validate_source_task, NewTask,
@@ -39,15 +39,10 @@ pub use lifecycle::{cancel_task, promote_siblings};
 pub use ownership::take_ownership;
 
 /// Emit the `task.created` event shared by Task submission and Bundle import.
-pub(crate) fn created_event(
-    tx: &Transaction<'_>,
-    row: &TaskRow,
-    now_ms: i64,
-) -> Result<HubEventEnvelope, StoreError> {
-    insert_event(
-        tx,
+pub(crate) fn created_event(row: &TaskRow, now_ms: i64) -> HubEventEnvelope {
+    invalidation(
         EVENT_TASK_CREATED,
-        &serde_json::json!({
+        serde_json::json!({
             "taskId": row.id.as_str(),
             "parentTaskId": row.parent_task_id.as_ref().map(TaskId::as_str),
             "rootTaskId": row.root_task_id.as_str(),
@@ -59,15 +54,10 @@ pub(crate) fn created_event(
 }
 
 /// Emit the `task.queued` event shared by creation, edits, and dependent promotion.
-pub(crate) fn queue_event(
-    tx: &Transaction<'_>,
-    task_id: &TaskId,
-    now_ms: i64,
-) -> Result<HubEventEnvelope, StoreError> {
-    insert_event(
-        tx,
+pub(crate) fn queue_event(task_id: &TaskId, now_ms: i64) -> HubEventEnvelope {
+    invalidation(
         EVENT_TASK_QUEUED,
-        &serde_json::json!({
+        serde_json::json!({
             "taskId": task_id.as_str(),
             "status": TaskStatus::Queued.as_str(),
         }),
@@ -107,22 +97,20 @@ fn insert_new_task(
 
 /// Emit the `task.updated` event and, when the Task became `queued`, its `task.queued` event.
 fn task_status_events(
-    tx: &Transaction<'_>,
     task_id: &TaskId,
     status: Option<TaskStatus>,
     now_ms: i64,
-) -> Result<Vec<HubEventEnvelope>, StoreError> {
-    let mut events = vec![insert_event(
-        tx,
+) -> Vec<HubEventEnvelope> {
+    let mut events = vec![invalidation(
         EVENT_TASK_UPDATED,
-        &serde_json::json!({
+        serde_json::json!({
             "taskId": task_id.as_str(),
             "status": status,
         }),
         now_ms,
-    )?];
+    )];
     if status == Some(TaskStatus::Queued) {
-        events.push(queue_event(tx, task_id, now_ms)?);
+        events.push(queue_event(task_id, now_ms));
     }
-    Ok(events)
+    events
 }

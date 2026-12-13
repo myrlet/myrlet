@@ -311,7 +311,6 @@ async fn task_list_total_stays_constant_across_pages() {
 async fn bundle_rejects_a_client_ref_that_shadows_a_stored_task_id() {
     let store = HubStore::open_in_memory().unwrap();
     let existing = submit(&store, "existing", definition("existing")).await;
-    let before = store.latest_seq().await.unwrap();
     let mut alias = definition("shadow");
     alias.client_ref = Some(existing.id.as_str().to_owned());
     let request = TaskBundleImportRequest {
@@ -321,7 +320,6 @@ async fn bundle_rejects_a_client_ref_that_shadows_a_stored_task_id() {
         .import_bundle("shadow".into(), request, None, T0)
         .await;
     assert!(matches!(result, Err(StoreError::InvalidInput(_))));
-    assert_eq!(store.latest_seq().await.unwrap(), before);
     assert!(store.get_task(existing.id).await.is_ok());
 }
 

@@ -28,7 +28,7 @@ use protocol::{
 };
 
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::task_row::load_task;
 
 mod upload;
@@ -298,12 +298,11 @@ pub fn finalize_archive(
             params![raw_length, request.raw_sha256, now_ms, task_id.as_str()],
         )?;
     }
-    let event = insert_event(
-        &tx,
+    let event = invalidation(
         EVENT_ARCHIVE,
-        &serde_json::json!({ "taskId": task_id.as_str() }),
+        serde_json::json!({ "taskId": task_id.as_str() }),
         now_ms,
-    )?;
+    );
     tx.commit()?;
     Ok((
         ArchiveFinalizeReceipt {

@@ -244,13 +244,13 @@ Finish. Exits 1 unless accepted; repeat an uncertain request with the same --req
 Credential: Owner or Admin.
 ";
 pub(crate) const WATCH: &str = "\
-myrlet watch [--cursor <seq>] [--limit <n>]
+myrlet watch [--limit <n>]
 myrlet watch <task-id>... [--timeout <seconds>]
 
 Without targets, follow the Hub Snapshot and event stream until --limit is reached or the process is stopped.
 With one or more bare Task IDs, wait until ANY named Task is finished or cancelled. A target
 already terminal at startup returns immediately. --timeout (1..86400 seconds) bounds the whole
-wait, including reads and reconnects; reaching it exits 8. A missing or forbidden target is fatal.
+wait, including reads and polling; reaching it exits 8. A missing or forbidden target is fatal.
 Credential: Owner or Admin.
 ";
 pub(crate) const STATS: &str = "\

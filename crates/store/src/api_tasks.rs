@@ -18,14 +18,13 @@ use crate::access::CoordinationCredential;
 use crate::archive::ArchiveDownload;
 use crate::deliverable::ArtifactDownload;
 use crate::{
-    activity, archive, bundle, capability, claim, commands, deliverable, events, reads, scoped,
+    activity, archive, bundle, capability, claim, commands, deliverable, reads, scoped,
     BundleOutcome, CancellationOutcome, HubStore, StoreError, TaskMutation, TriggerOutcome,
 };
 
 /// Rows changed by one [`HubStore::prune_retained`] sweep.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RetentionSweep {
-    pub events: usize,
     pub pairing_codes: usize,
     pub idempotency_keys: usize,
     /// Terminal Tasks marked Archived by this sweep.
@@ -37,14 +36,6 @@ pub struct RetentionSweep {
 
 store_facade! {
     conn,
-    // Events.
-    latest_seq() -> u64 { events::latest_seq(conn) }
-    list_events_after(after_seq: u64, limit: usize, retention_window: usize)
-        -> Vec<HubEventEnvelope>
-    {
-        events::list_events_after(conn, after_seq, limit, retention_window)
-    }
-
     // Task coordination.
     create_task(idempotency_key: String, task: TaskDefinition, owner: Option<CoordinationCredential>, now_ms: i64)
         -> TaskMutation
@@ -296,13 +287,11 @@ impl HubStore {
         .map_err(|_| StoreError::internal("artifact read task failed"))?
     }
 
-    /// Run the periodic Hub sweep: trim the event log, expired bookkeeping rows, and mark
+    /// Run the periodic Hub sweep: trim expired bookkeeping rows, and mark
     /// terminal Tasks Archived. Never deletes Task-associated data; abandoned unconfirmed
     /// Artifact uploads are the one bounded exception.
-    #[allow(clippy::too_many_arguments)]
     pub async fn prune_retained(
         &self,
-        event_window: usize,
         pairing_retention_ms: i64,
         idempotency_retention_ms: i64,
         artifacts_root: std::path::PathBuf,
@@ -311,7 +300,6 @@ impl HubStore {
     ) -> Result<RetentionSweep, StoreError> {
         self.db
             .call(move |conn| {
-                let events = events::prune_events(conn, event_window)?;
                 let pairing_codes =
                     crate::enrollment::prune_enrollment_codes(conn, now_ms, pairing_retention_ms)?;
                 let idempotency_keys = crate::idempotency::prune_idempotency_keys(
@@ -334,7 +322,6 @@ impl HubStore {
                     protocol::DEVICE_TERMINAL_RETENTION_MS,
                 )?;
                 Ok(RetentionSweep {
-                    events,
                     pairing_codes,
                     idempotency_keys,
                     archived_tasks,

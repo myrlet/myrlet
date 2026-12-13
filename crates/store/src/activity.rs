@@ -14,7 +14,7 @@ use protocol::{
 
 use crate::deliverable::EVENT_DELIVERABLE;
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::task_row::{load_task, TaskRow};
 
 pub const EVENT_ACTIVITY: &str = "task.activity";
@@ -111,12 +111,11 @@ pub fn record_activity(
     }
     let mut events = Vec::new();
     if activity_changed {
-        events.push(insert_event(
-            &tx,
+        events.push(invalidation(
             EVENT_ACTIVITY,
-            &serde_json::json!({ "taskId": task_id.as_str() }),
+            serde_json::json!({ "taskId": task_id.as_str() }),
             now_ms,
-        )?);
+        ));
     }
     // The Summary is the Deliverable's Summary part, not an Activity item: it emits its own
     // invalidation kind and leaves the ordered Activity timeline untouched.
@@ -128,12 +127,11 @@ pub fn record_activity(
                 params![summary, task_id.as_str()],
             )?;
             summary_changed = true;
-            events.push(insert_event(
-                &tx,
+            events.push(invalidation(
                 EVENT_DELIVERABLE,
-                &serde_json::json!({ "taskId": task_id.as_str() }),
+                serde_json::json!({ "taskId": task_id.as_str() }),
                 now_ms,
-            )?);
+            ));
         }
     }
     tx.commit()?;

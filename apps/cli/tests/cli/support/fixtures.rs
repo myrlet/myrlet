@@ -112,13 +112,13 @@ pub(crate) fn task_list() -> Value {
             "progressSummary":{"resolvedSteps":1,"totalSteps":3,"percentage":33},"activityCount":2,
             "subtree":{"total":1,"draft":0,"held":1,"queued":0,"dispatched":0,"finished":0,"cancelled":0}
         }],
-        "totalTasks":1,"truncated":false,"nextCursor":null,"eventCursor":41
+        "totalTasks":1,"truncated":false,"nextCursor":null
     })
 }
 
 pub(crate) fn snapshot_value() -> Value {
     json!({
-        "schemaVersion":"myrlet.snapshot/v1","generatedAtMs":100,"eventCursor":41,
+        "schemaVersion":"myrlet.snapshot/v1","generatedAtMs":100,
         "tasksTruncated":false,"totalTasks":1,"workers":[],
         "tasks":[]
     })

@@ -12,7 +12,7 @@ use protocol::{
 };
 
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 
 pub const EVENT_SPACE_CHANGED: &str = "space.changed";
 pub const GENERAL_SPACE_ID: &str = "general";
@@ -71,7 +71,7 @@ pub fn create_space(
         created_at_ms: now_ms,
         updated_at_ms: now_ms,
     };
-    let event = changed_event(&tx, &request.id, false, now_ms)?;
+    let event = changed_event(&request.id, false, now_ms)?;
     tx.commit()?;
     Ok((space, event))
 }
@@ -99,7 +99,7 @@ pub fn update_space(
         created_at_ms: current.created_at_ms,
         updated_at_ms: now_ms,
     };
-    let event = changed_event(&tx, id, false, now_ms)?;
+    let event = changed_event(id, false, now_ms)?;
     tx.commit()?;
     Ok((space, event))
 }
@@ -122,7 +122,7 @@ pub fn remove_space(
         return Err(StoreError::NotFound);
     }
     crate::context::remove_space_prompt(&tx, id)?;
-    let event = changed_event(&tx, id, true, now_ms)?;
+    let event = changed_event(id, true, now_ms)?;
     tx.commit()?;
     Ok((
         DeleteSpaceResponse {
@@ -178,19 +178,13 @@ fn space_in_use(conn: &Connection, id: &SpaceId) -> Result<bool, StoreError> {
     Ok(count > 0)
 }
 
-fn changed_event(
-    tx: &rusqlite::Transaction<'_>,
-    id: &SpaceId,
-    removed: bool,
-    now_ms: i64,
-) -> Result<HubEventEnvelope, StoreError> {
-    insert_event(
-        tx,
+fn changed_event(id: &SpaceId, removed: bool, now_ms: i64) -> Result<HubEventEnvelope, StoreError> {
+    Ok(invalidation(
         EVENT_SPACE_CHANGED,
-        &serde_json::to_value(SpaceChangedPayload {
+        serde_json::to_value(SpaceChangedPayload {
             id: id.clone(),
             removed,
         })?,
         now_ms,
-    )
+    ))
 }

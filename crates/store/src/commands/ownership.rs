@@ -6,7 +6,7 @@ use protocol::{TaskId, TaskOwnerChangedPayload, TaskReceipt, WorkerId};
 
 use crate::access::{authenticated_coordinator, CoordinationCredential};
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
 use crate::tasks::EVENT_TASK_OWNER_CHANGED;
@@ -45,17 +45,16 @@ pub fn take_ownership(
             params![caller.map(WorkerId::as_str), now_ms, task_id.as_str()],
         )?;
     }
-    let event = insert_event(
-        &tx,
+    let event = invalidation(
         EVENT_TASK_OWNER_CHANGED,
-        &serde_json::to_value(TaskOwnerChangedPayload {
+        serde_json::to_value(TaskOwnerChangedPayload {
             task_id: task_id.clone(),
             previous_owner_worker_id: previous,
             owner_worker_id: caller.cloned(),
             by_admin: caller.is_none(),
         })?,
         now_ms,
-    )?;
+    );
     let record = TaskReceipt {
         owner_worker_id: caller.cloned(),
         ..row.receipt()

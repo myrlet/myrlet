@@ -75,10 +75,8 @@ async fn a_repeat_successor_keeps_the_capability_in_use_until_cancelled() {
         )
         .await
         .unwrap();
-    let seq = store.latest_seq().await.unwrap();
     let in_use = store.remove_capability("docker".into(), T0).await;
     assert!(matches!(in_use, Err(StoreError::CapabilityInUse)));
-    assert_eq!(store.latest_seq().await.unwrap(), seq);
     store
         .cancel_task("cancel-next".into(), next, cancel_request(), None, T0)
         .await

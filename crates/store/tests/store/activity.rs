@@ -210,12 +210,6 @@ async fn activity_rejects_out_of_range_sequence_without_partial_writes() {
             .activity_count,
         0
     );
-    let events = store.list_events_after(0, 100, 10_000).await.unwrap();
-    assert!(
-        events.iter().all(|event| event.kind != "task.activity"),
-        "a rejected upload emits no event"
-    );
-
     // JSON preserves unsigned counters without SQLite signed integer narrowing.
     let run = RunRecord {
         executor_kind: protocol::ExecutorKind::Claude,

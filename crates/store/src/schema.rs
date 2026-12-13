@@ -285,13 +285,6 @@ CREATE TABLE IF NOT EXISTS enrollment_codes (
     created_at_ms       INTEGER NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS hub_events (
-    seq           INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind          TEXT NOT NULL,
-    payload_json  TEXT NOT NULL,
-    created_at_ms INTEGER NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS idempotency_keys (
     op            TEXT NOT NULL,
     caller        TEXT NOT NULL,

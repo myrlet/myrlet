@@ -57,8 +57,6 @@ pub enum StoreError {
     InvalidInput(String),
     #[error("internal store failure: {0}")]
     Internal(String),
-    #[error("event cursor is older than the retained window")]
-    CursorExpired,
     #[error("unauthorized")]
     Unauthorized,
     #[error("device authorization was denied")]

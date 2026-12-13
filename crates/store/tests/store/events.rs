@@ -1,13 +1,13 @@
-//! Committed event streams, cancellation reports, and cursor expiry.
+//! Committed event streams, cancellation reports, and idempotent replies.
 
 use crate::support::*;
 
 #[tokio::test]
-async fn a_mutation_returns_every_event_its_transaction_committed_in_sequence_order() {
+async fn a_mutation_returns_every_event_its_transaction_committed_after_commit() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
 
-    // Creation of a ready Task commits both `task.created` (seq 1) and `task.queued` (seq 2).
+    // Creation of a ready Task commits both `task.created` and `task.queued`.
     let (root, events, replay) = store
         .create_task("multi".into(), definition("root"), None, T0)
         .await
@@ -17,13 +17,6 @@ async fn a_mutation_returns_every_event_its_transaction_committed_in_sequence_or
     assert_eq!(kinds, ["task.created", "task.queued"]);
     assert_eq!(events[0].payload["status"], "queued");
     assert_eq!(events[0].payload["taskId"], root.id.as_str());
-    let seqs: Vec<u64> = events.iter().map(|event| event.seq).collect();
-    assert_eq!(
-        seqs[1],
-        seqs[0] + 1,
-        "events arrive in durable sequence order, none overwritten"
-    );
-
     // A dependency completed by `/finish` promotes it and returns its `task.queued` event
     // after the `task.finished` one, so the live stream sees the promoted Task too.
     let prerequisite = submit(&store, "prereq", child("prereq", &root.id)).await;
@@ -57,10 +50,6 @@ async fn a_mutation_returns_every_event_its_transaction_committed_in_sequence_or
         .map(|event| event.kind.as_str())
         .collect();
     assert_eq!(finish_kinds, ["task.finished", "task.queued"]);
-    assert!(
-        finish_events[1].seq > finish_events[0].seq,
-        "the promotion event follows the finish event in durable order"
-    );
     assert_eq!(
         finish_events[1].payload["taskId"].as_str(),
         Some(dependent.id.as_str()),
@@ -166,32 +155,6 @@ async fn a_cancellation_report_for_a_non_cancelled_task_is_not_recorded() {
         task.cancel_state, None,
         "the stored cancellation answer is untouched"
     );
-}
-
-#[tokio::test]
-async fn event_backfill_and_cursor_expiry() {
-    let store = HubStore::open_in_memory().unwrap();
-    for index in 0..4 {
-        submit(&store, &format!("e{index}"), definition("e")).await;
-    }
-    let latest = store.latest_seq().await.unwrap();
-    // Each ready Task emits `task.created` plus `task.queued`.
-    assert_eq!(latest, 8);
-    assert!(matches!(
-        store.list_events_after(latest + 1, 100, 10_000).await,
-        Err(StoreError::InvalidInput(_))
-    ));
-    let backfill = store.list_events_after(0, 100, 10_000).await.unwrap();
-    assert!(backfill.len() >= 4);
-    assert!(store
-        .list_events_after(latest, 100, 10_000)
-        .await
-        .unwrap()
-        .is_empty());
-    assert!(matches!(
-        store.list_events_after(0, 100, 3).await,
-        Err(StoreError::CursorExpired)
-    ));
 }
 
 #[tokio::test]

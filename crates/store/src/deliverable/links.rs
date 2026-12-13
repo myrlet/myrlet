@@ -9,7 +9,7 @@ use protocol::{
 
 use super::EVENT_DELIVERABLE;
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::task_row::load_task;
 
 /// Register one Link; repeating the same ID and metadata is idempotent.
@@ -68,12 +68,11 @@ pub fn register_link(
         "INSERT INTO task_links (task_id, link_id, title, url) VALUES (?1, ?2, ?3, ?4)",
         params![task_id.as_str(), link_id, title, request.url],
     )?;
-    let event = insert_event(
-        &tx,
+    let event = invalidation(
         EVENT_DELIVERABLE,
-        &serde_json::json!({ "taskId": task_id.as_str() }),
+        serde_json::json!({ "taskId": task_id.as_str() }),
         now_ms,
-    )?;
+    );
     tx.commit()?;
     Ok((
         LinkRegistrationReceipt {
@@ -102,12 +101,11 @@ pub fn delete_link(
     if deleted == 0 {
         return Err(StoreError::NotFound);
     }
-    let event = insert_event(
-        &tx,
+    let event = invalidation(
         EVENT_DELIVERABLE,
-        &serde_json::json!({ "taskId": task_id.as_str() }),
+        serde_json::json!({ "taskId": task_id.as_str() }),
         now_ms,
-    )?;
+    );
     tx.commit()?;
     Ok(Some(event))
 }

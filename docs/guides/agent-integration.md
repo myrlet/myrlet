@@ -45,7 +45,7 @@ A `held` Task names its blocking dependency IDs and statuses in `blockedBy`. To 
 
 ### 4. Watch
 
-Subscribe to SSE from the Snapshot's `eventCursor`, or run `myrlet --json watch`. Treat SSE frames as invalidation hints and re-read Task detail or Snapshot before deciding. `task.deliverable`, `task.activity`, and `task.owner_changed` are hints to refresh, not authoritative payloads. The SSE mechanics and `410 CursorExpired` behavior are owned by [Hub API — Event log and SSE](../architecture/hub-api.md#event-log-and-sse).
+Subscribe with `myrlet --json watch`. Refresh the Snapshot and visible Tasks on every connection. SSE hints may be lost. Read current state over HTTP before acting.
 
 ### 5. Let Workers claim
 

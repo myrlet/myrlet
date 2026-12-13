@@ -238,14 +238,12 @@ async fn queued_coordination_with_rotated_credential_cannot_write_or_replay() {
         .rotate_worker_credential(worker_id.clone(), T0 + 1)
         .await
         .unwrap();
-    let seq = store.latest_seq().await.unwrap();
     for key in ["before", "after"] {
         let denied = store
             .create_task(key.into(), definition("shell"), Some(old.clone()), T0)
             .await;
         assert!(matches!(denied, Err(StoreError::Unauthorized)));
     }
-    assert_eq!(store.latest_seq().await.unwrap(), seq);
     let current = store::access::CoordinationCredential::new(worker_id, &rotated.credential);
     let replay = store
         .create_task("before".into(), definition("shell"), Some(current), T0)
@@ -253,5 +251,4 @@ async fn queued_coordination_with_rotated_credential_cannot_write_or_replay() {
         .unwrap();
     assert!(replay.2);
     assert_eq!(replay.0.id, task.id);
-    assert_eq!(store.latest_seq().await.unwrap(), seq);
 }

@@ -210,7 +210,6 @@ async fn retention_sweeps_never_delete_the_archive_or_the_task() {
     // Sweep far past any former expiry: Hub retention must not delete Task archive data.
     hub.store()
         .prune_retained(
-            10_000,
             0,
             0,
             std::path::PathBuf::from("/nonexistent-myrlet-artifacts"),

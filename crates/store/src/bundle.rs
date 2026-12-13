@@ -186,9 +186,9 @@ pub fn import_bundle(
         if row.status == Some(TaskStatus::Queued) {
             eligible_task_ids.push(id.clone());
         }
-        events.push(created_event(&tx, &row, now_ms)?);
+        events.push(created_event(&row, now_ms));
         if row.status == Some(TaskStatus::Queued) {
-            events.push(queue_event(&tx, id, now_ms)?);
+            events.push(queue_event(id, now_ms));
         }
         records.push(row.receipt());
     }

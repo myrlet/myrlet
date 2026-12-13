@@ -15,7 +15,7 @@ use protocol::{
 };
 
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::metrics;
 use crate::workers::{
     list_worker_rows, load_worker, WorkerRow, EVENT_WORKER_INVENTORY_REPORTED, EVENT_WORKER_UPDATED,
@@ -45,12 +45,11 @@ pub fn record_inventory(
         params![inventory_json, now_ms, worker_id.as_str()],
     )?;
     let event = if changed {
-        Some(insert_event(
-            &tx,
+        Some(invalidation(
             EVENT_WORKER_INVENTORY_REPORTED,
-            &serde_json::json!({ "workerId": worker_id.as_str() }),
+            serde_json::json!({ "workerId": worker_id.as_str() }),
             now_ms,
-        )?)
+        ))
     } else {
         None
     };
@@ -125,15 +124,14 @@ pub fn update_worker_attributes(
     let event = if changed_fields.is_empty() {
         None
     } else {
-        Some(insert_event(
-            &tx,
+        Some(invalidation(
             EVENT_WORKER_UPDATED,
-            &serde_json::to_value(WorkerUpdatedPayload {
+            serde_json::to_value(WorkerUpdatedPayload {
                 worker_id: worker_id.clone(),
                 changed_fields,
             })?,
             now_ms,
-        )?)
+        ))
     };
     tx.commit()?;
     Ok((

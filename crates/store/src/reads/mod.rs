@@ -18,7 +18,6 @@ use protocol::{
 };
 
 use crate::error::StoreError;
-use crate::events::latest_seq;
 use crate::inventory;
 use crate::task_row::{list_task_rows, load_task, TaskRow};
 use list::count_filtered_tasks;
@@ -144,7 +143,7 @@ pub fn get_task_tree(
     })
 }
 
-/// Consistent cluster read: Workers plus a bounded page of newest Tasks and the event cursor.
+/// Consistent cluster read: Workers plus a bounded page of newest Tasks.
 pub fn list_snapshot(
     conn: &Connection,
     online_map: &HashSet<WorkerId>,
@@ -158,7 +157,6 @@ pub fn list_snapshot(
     Ok(GlobalSnapshot {
         schema_version: SNAPSHOT_SCHEMA_VERSION.to_string(),
         generated_at_ms: now_ms,
-        event_cursor: latest_seq(conn)?,
         tasks_truncated: total_tasks > tasks.len() as u64,
         total_tasks,
         workers: inventory::list_workers(conn, online_map)?,
@@ -193,7 +191,6 @@ pub fn list_tasks(
         truncated,
         total_tasks,
         next_cursor,
-        event_cursor: latest_seq(conn)?,
         tasks,
     })
 }

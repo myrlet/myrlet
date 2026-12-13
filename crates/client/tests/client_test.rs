@@ -79,7 +79,7 @@ async fn health_and_snapshot_match_the_contract() {
 
     let snapshot = client.snapshot().await.unwrap();
     assert_eq!(snapshot.schema_version, SNAPSHOT_SCHEMA_VERSION);
-    assert_eq!(snapshot.event_cursor, 41);
+    assert_eq!(snapshot.total_tasks, 0);
 }
 
 #[tokio::test]
@@ -150,7 +150,7 @@ async fn hub_errors_map_to_typed_client_errors() {
             get(|| async {
                 (
                     StatusCode::GONE,
-                    Json(json!({ "error": "CursorExpired", "message": "cursor expired" })),
+                    Json(json!({ "error": "Gone", "message": "resource gone" })),
                 )
             }),
         );
@@ -169,7 +169,7 @@ async fn hub_errors_map_to_typed_client_errors() {
         .get_task(&TaskId::new("ABCDEFGHJKMNPQRS"))
         .await
         .unwrap_err();
-    assert_eq!(error, ClientError::CursorExpired);
+    assert!(matches!(error, ClientError::Http { status: 410, .. }));
 }
 
 #[tokio::test]
@@ -222,7 +222,7 @@ async fn events(State(seen): State<Seen>, headers: HeaderMap) -> Response {
         .map(str::to_owned);
     *seen.0.lock().unwrap() = last_event_id;
 
-    let data = r#"{"seq":43,"kind":"task.status_changed","createdAtMs":123,"payload":{"title":"héllo ✓"}}"#;
+    let data = r#"{"kind":"task.status_changed","createdAtMs":123,"payload":{"title":"héllo ✓"}}"#;
     let body = format!("id: 43\nevent: task.status_changed\ndata: {data}\n\n").into_bytes();
     // Split inside a multi-byte UTF-8 character so chunks never align to char boundaries.
     let split = body.iter().position(|byte| *byte == 0xc3).unwrap() + 1;
@@ -244,20 +244,19 @@ async fn events(State(seen): State<Seen>, headers: HeaderMap) -> Response {
 }
 
 #[tokio::test]
-async fn open_events_streams_fragmented_utf8_with_last_event_id() {
+async fn open_events_streams_fragmented_utf8_without_a_cursor() {
     let seen = Seen::default();
     let app = Router::new()
         .route("/v1/events", get(events))
         .with_state(seen.clone());
     let client = Client::new(spawn(app).await, "admin-token").unwrap();
 
-    let mut stream = client.open_events(Some(42)).await.unwrap();
+    let mut stream = client.open_events().await.unwrap();
     let event = stream.next().await.unwrap().unwrap();
-    assert_eq!(event.seq, 43);
     assert_eq!(event.kind, "task.status_changed");
     assert_eq!(event.payload["title"], "héllo ✓");
     assert!(stream.next().await.is_none());
-    assert_eq!(seen.0.lock().unwrap().as_deref(), Some("42"));
+    assert_eq!(seen.0.lock().unwrap().as_deref(), None);
 }
 
 #[tokio::test]
@@ -268,16 +267,15 @@ async fn a_single_chunk_with_many_events_is_not_rejected() {
             let mut body = String::new();
             for seq in 1..=300u64 {
                 let data = format!(
-                    r#"{{"seq":{seq},"kind":"task.status_changed","createdAtMs":{seq},"payload":{{}}}}"#
+                    r#"{{"kind":"task.status_changed","createdAtMs":{seq},"payload":{{}}}}"#
                 );
                 body.push_str(&format!(
                     "id: {seq}\nevent: task.status_changed\ndata: {data}\n\n"
                 ));
             }
             // One transport chunk carrying every frame; chunking must not bound the page.
-            let stream = futures::stream::iter(vec![Ok::<Vec<u8>, std::io::Error>(
-                body.into_bytes(),
-            )]);
+            let stream =
+                futures::stream::iter(vec![Ok::<Vec<u8>, std::io::Error>(body.into_bytes())]);
             Response::builder()
                 .status(StatusCode::OK)
                 .header("content-type", "text/event-stream")
@@ -287,7 +285,7 @@ async fn a_single_chunk_with_many_events_is_not_rejected() {
     );
     let client = Client::new(spawn(app).await, "admin-token").unwrap();
 
-    let mut stream = client.open_events(None).await.unwrap();
+    let mut stream = client.open_events().await.unwrap();
     let mut count = 0;
     while let Some(item) = stream.next().await {
         item.expect("a large single chunk must stream without a frame-count cap");
@@ -810,7 +808,7 @@ async fn list_tasks_applies_the_hub_path_prefix_once() {
         .list_tasks(&protocol::TaskListQuery::default())
         .await
         .unwrap();
-    assert_eq!(page.event_cursor, 3);
+    assert!(page.tasks.is_empty());
 }
 
 #[tokio::test]
@@ -859,7 +857,6 @@ async fn list_tasks_builds_a_filtered_cursor_query_and_reads_stats() {
         ..Default::default()
     };
     let page = client.list_tasks(&query).await.unwrap();
-    assert_eq!(page.event_cursor, 7);
     assert!(page.next_cursor.is_none());
     let recorded = seen.0.lock().unwrap().pop().unwrap();
     assert_eq!(recorded.0, "GET");

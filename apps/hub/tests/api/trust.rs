@@ -354,7 +354,7 @@ async fn a_worker_attribute_change_is_observable_by_another_connected_client() {
     let (worker_id, _credential) = hub.pair().await;
 
     // Subscribe before the change so no committed event can fall between the two.
-    let mut stream = common::open_events(&hub, ADMIN, None).await;
+    let mut stream = common::open_events(&hub, ADMIN).await;
 
     let patched = hub
         .patch_admin(

@@ -13,7 +13,7 @@ use protocol::{
 
 use crate::context::{load_claimed_context, resolve_context_snapshot};
 use crate::error::StoreError;
-use crate::events::insert_event;
+use crate::events::invalidation;
 use crate::task_row::load_task;
 use crate::tasks::{are_dependencies_satisfied, EVENT_TASK_DISPATCHED};
 use crate::workers::load_worker;
@@ -130,10 +130,9 @@ pub fn claim_task(
     )?;
     // A replayed claim recomputes this same context from the committed rows, so it
     // never depends on when the snapshot was first taken.
-    let event = insert_event(
-        &tx,
+    let event = invalidation(
         EVENT_TASK_DISPATCHED,
-        &serde_json::json!({
+        serde_json::json!({
             "taskId": request.task_id.as_str(),
             "workerId": worker_id.as_str(),
             "slotId": request.slot_id.as_str(),
@@ -141,7 +140,7 @@ pub fn claim_task(
             "status": TaskStatus::Dispatched.as_str(),
         }),
         now_ms,
-    )?;
+    );
     let task = definition;
     tx.commit()?;
     Ok((

@@ -383,11 +383,10 @@ impl Client {
             .await
     }
 
-    /// Resumable SSE stream (`GET /v1/events`), resuming from `cursor` when given.
-    pub async fn open_events(&self, cursor: Option<u64>) -> Result<EventStream, ClientError> {
+    /// Open a live subscription before refreshing the snapshot.
+    pub async fn open_events(&self) -> Result<EventStream, ClientError> {
         let url = format!("{}/v1/events", self.base_url);
-        let cursor = cursor.map(|seq| seq.to_string());
-        transport::open_sse(&self.http, &url, &self.bearer, cursor.as_deref()).await
+        transport::open_sse(&self.http, &url, &self.bearer).await
     }
 
     /// Send one request and map non-2xx responses onto typed [`ClientError`]s.
