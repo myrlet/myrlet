@@ -146,8 +146,11 @@ pub async fn list_tasks(
     Query(query): Query<Vec<(String, String)>>,
 ) -> Result<Response, ApiError> {
     require_global_reader(&state, &headers).await?;
-    let request = query::task_list(query)?;
-    Ok(Json(state.store.list_tasks(request).await?).into_response())
+    crate::http::read_page(&state, async {
+        let request = query::task_list(query)?;
+        Ok(Json(state.store.list_tasks(request).await?).into_response())
+    })
+    .await
 }
 
 /// `GET /v1/tasks/{id}`: a global reader gets the full Task; a `worker`-tier credential
@@ -158,41 +161,44 @@ pub async fn get_task(
     Path(task_id): Path<String>,
 ) -> Result<Response, ApiError> {
     let caller = authenticate(&state, &headers).await?;
-    let task_id = ids::task_id(task_id)?;
-    let mut read = if caller.is_global() {
-        Some(TaskReadResponse::Full {
-            task: state.store.get_task(task_id).await?,
-            related: Vec::new(),
-            related_truncated: false,
-            execution_state: None,
-        })
-    } else {
-        state
-            .store
-            .worker_task_read(caller.worker_scope()?, task_id)
-            .await?
-    };
-    // The authorized record already carries the claim and status. A one-hop summary
-    // never receives a live sample, even if its Worker happens to be connected.
-    // Heartbeat samples are kept as reported, so this is the attribution check: only a
-    // dispatched manual Task shows one, and only from its claiming Worker's current
-    // connection.
-    if let Some(TaskReadResponse::Full {
-        task,
-        execution_state,
-        ..
-    }) = &mut read
-    {
-        if task.state == protocol::TaskState::Execution(TaskStatus::Dispatched)
-            && task.task.execution.completion_policy == protocol::CompletionPolicy::Manual
+    crate::http::read_page(&state, async {
+        let task_id = ids::task_id(task_id)?;
+        let mut read = if caller.is_global() {
+            Some(TaskReadResponse::Full {
+                task: state.store.get_task(task_id).await?,
+                related: Vec::new(),
+                related_truncated: false,
+                execution_state: None,
+            })
+        } else {
+            state
+                .store
+                .worker_task_read(caller.worker_scope()?, task_id)
+                .await?
+        };
+        // The authorized record already carries the claim and status. A one-hop summary
+        // never receives a live sample, even if its Worker happens to be connected.
+        // Heartbeat samples are kept as reported, so this is the attribution check: only a
+        // dispatched manual Task shows one, and only from its claiming Worker's current
+        // connection.
+        if let Some(TaskReadResponse::Full {
+            task,
+            execution_state,
+            ..
+        }) = &mut read
         {
-            *execution_state = task.claimed_worker_id.as_ref().and_then(|worker| {
-                let connection = state.current_connection(worker)?;
-                state.execution_state(worker, &connection, &task.id)
-            });
+            if task.state == protocol::TaskState::Execution(TaskStatus::Dispatched)
+                && task.task.execution.completion_policy == protocol::CompletionPolicy::Manual
+            {
+                *execution_state = task.claimed_worker_id.as_ref().and_then(|worker| {
+                    let connection = state.current_connection(worker)?;
+                    state.execution_state(worker, &connection, &task.id)
+                });
+            }
         }
-    }
-    concealed(read)
+        concealed(read)
+    })
+    .await
 }
 
 /// `GET /v1/tasks/{id}/activity`: a `seq`-ordered Activity page. Owner/Admin for any Task;
@@ -204,19 +210,22 @@ pub async fn task_activity(
     Query(query): Query<Vec<(String, String)>>,
 ) -> Result<Response, ApiError> {
     let caller = authenticate(&state, &headers).await?;
-    let query::ActivityQuery { after, limit } = query::task_activity(query)?;
-    let task_id = ids::task_id(task_id)?;
-    if caller.is_global() {
-        let page = state.store.task_activity(task_id, after, limit).await?;
-        return Ok(Json(page).into_response());
-    }
-    let worker_id = caller.worker_scope()?;
-    concealed(
-        state
-            .store
-            .worker_task_activity(worker_id, task_id, after, limit)
-            .await?,
-    )
+    crate::http::read_page(&state, async {
+        let query::ActivityQuery { after, limit } = query::task_activity(query)?;
+        let task_id = ids::task_id(task_id)?;
+        if caller.is_global() {
+            let page = state.store.task_activity(task_id, after, limit).await?;
+            return Ok(Json(page).into_response());
+        }
+        let worker_id = caller.worker_scope()?;
+        concealed(
+            state
+                .store
+                .worker_task_activity(worker_id, task_id, after, limit)
+                .await?,
+        )
+    })
+    .await
 }
 
 /// `GET /v1/tasks/{id}/eligibility`: whether this Task can be claimed, and why not.
@@ -229,21 +238,24 @@ pub async fn task_eligibility(
     Path(task_id): Path<String>,
 ) -> Result<Response, ApiError> {
     let caller = authenticate(&state, &headers).await?;
-    let task_id = ids::task_id(task_id)?;
-    if caller.is_global() {
-        let eligibility: TaskEligibility = state
-            .store
-            .task_eligibility_diagnostics(task_id, state.online_map(), now_ms())
-            .await?;
-        return Ok(Json(eligibility).into_response());
-    }
-    let worker_id = caller.worker_scope()?;
-    concealed(
-        state
-            .store
-            .worker_task_eligibility(worker_id, task_id, state.online_map(), now_ms())
-            .await?,
-    )
+    crate::http::read_page(&state, async {
+        let task_id = ids::task_id(task_id)?;
+        if caller.is_global() {
+            let eligibility: TaskEligibility = state
+                .store
+                .task_eligibility_diagnostics(task_id, state.online_map(), now_ms())
+                .await?;
+            return Ok(Json(eligibility).into_response());
+        }
+        let worker_id = caller.worker_scope()?;
+        concealed(
+            state
+                .store
+                .worker_task_eligibility(worker_id, task_id, state.online_map(), now_ms())
+                .await?,
+        )
+    })
+    .await
 }
 
 pub async fn get_task_tree(
@@ -253,25 +265,28 @@ pub async fn get_task_tree(
     Query(query): Query<Vec<(String, String)>>,
 ) -> Result<Response, ApiError> {
     let caller = authenticate(&state, &headers).await?;
-    let task_id = ids::task_id(task_id)?;
-    if caller.is_global() {
-        let query::TreeQuery {
-            direction,
-            max_depth,
-            limit,
-        } = query::task_tree(query)?;
-        let tree = state
-            .store
-            .get_task_tree(task_id, direction, max_depth, limit)
-            .await?;
-        return Ok(Json(tree).into_response());
-    }
-    // Worker-scoped tree reads are always the anchor Task plus the fixed one-hop related
-    // page. Traversal bounds apply only to the global bounded walk, so reject them rather
-    // than accept parameters that have no effect.
-    query::worker_task_tree(query)?;
-    let worker_id = caller.worker_scope()?;
-    concealed(state.store.worker_task_tree(worker_id, task_id).await?)
+    crate::http::read_page(&state, async {
+        let task_id = ids::task_id(task_id)?;
+        if caller.is_global() {
+            let query::TreeQuery {
+                direction,
+                max_depth,
+                limit,
+            } = query::task_tree(query)?;
+            let tree = state
+                .store
+                .get_task_tree(task_id, direction, max_depth, limit)
+                .await?;
+            return Ok(Json(tree).into_response());
+        }
+        // Worker-scoped tree reads are always the anchor Task plus the fixed one-hop related
+        // page. Traversal bounds apply only to the global bounded walk, so reject them rather
+        // than accept parameters that have no effect.
+        query::worker_task_tree(query)?;
+        let worker_id = caller.worker_scope()?;
+        concealed(state.store.worker_task_tree(worker_id, task_id).await?)
+    })
+    .await
 }
 
 /// Map an optional Worker-scoped read to JSON, concealing an out-of-scope Task as `404`.

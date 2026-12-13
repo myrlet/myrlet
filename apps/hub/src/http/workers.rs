@@ -65,8 +65,11 @@ pub async fn list_workers(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     require_global_reader(&state, &headers).await?;
-    let workers = state.store.list_workers(state.online_map()).await?;
-    Ok(Json(WorkerListResponse { workers }).into_response())
+    crate::http::read_page(&state, async {
+        let workers = state.store.list_workers(state.online_map()).await?;
+        Ok(Json(WorkerListResponse { workers }).into_response())
+    })
+    .await
 }
 
 /// `GET /v1/workers/{id}`: one Worker's detail.
@@ -80,20 +83,23 @@ pub async fn get_worker(
     Path(worker_id): Path<String>,
 ) -> Result<Response, ApiError> {
     let caller = require_global_reader(&state, &headers).await?;
-    let worker_id = ids::worker_id(worker_id)?;
-    let detail: WorkerDetailView = state
-        .store
-        .worker_detail(
-            worker_id,
-            state.online_map(),
-            match caller {
-                auth::Caller::Admin(_) => store::access::WorkerView::Admin,
-                auth::Caller::Worker { .. } => store::access::WorkerView::Owner,
-            },
-            CLAIMABLE_LIMIT,
-        )
-        .await?;
-    Ok(Json(detail).into_response())
+    crate::http::read_page(&state, async {
+        let worker_id = ids::worker_id(worker_id)?;
+        let detail: WorkerDetailView = state
+            .store
+            .worker_detail(
+                worker_id,
+                state.online_map(),
+                match caller {
+                    auth::Caller::Admin(_) => store::access::WorkerView::Admin,
+                    auth::Caller::Worker { .. } => store::access::WorkerView::Owner,
+                },
+                CLAIMABLE_LIMIT,
+            )
+            .await?;
+        Ok(Json(detail).into_response())
+    })
+    .await
 }
 
 /// `POST /v1/worker/metrics`: append a bounded batch of resource samples.
@@ -129,19 +135,22 @@ pub async fn worker_metrics_history(
     Query(query): Query<Vec<(String, String)>>,
 ) -> Result<Response, ApiError> {
     require_global_reader(&state, &headers).await?;
-    let worker_id = ids::worker_id(worker_id)?;
-    let query = query::metric_history(query, now_ms())?;
-    let history = state
-        .store
-        .worker_metric_history(
-            worker_id,
-            query.from_ms,
-            query.to_ms,
-            query.after_seq,
-            query.limit,
-        )
-        .await?;
-    Ok(Json(history).into_response())
+    crate::http::read_page(&state, async {
+        let worker_id = ids::worker_id(worker_id)?;
+        let query = query::metric_history(query, now_ms())?;
+        let history = state
+            .store
+            .worker_metric_history(
+                worker_id,
+                query.from_ms,
+                query.to_ms,
+                query.after_seq,
+                query.limit,
+            )
+            .await?;
+        Ok(Json(history).into_response())
+    })
+    .await
 }
 
 /// `PATCH /v1/workers/{id}`: update the present `permissionTier`, `name`, or `roles`.

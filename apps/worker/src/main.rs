@@ -59,7 +59,8 @@ fn run() -> Result<(), String> {
         &config.hub,
     ))?;
     let runtime = owned(WorkerRuntime::new(home, config, credentials))?;
-    new_runtime()?.block_on(async move {
+    let executor = new_runtime()?;
+    let result = executor.block_on(async move {
         let (sender, receiver) = watch::channel(false);
         let signal = async move {
             wait_for_shutdown_signal().await;
@@ -79,7 +80,9 @@ fn run() -> Result<(), String> {
                 }
             }
         }
-    })
+    });
+    executor.shutdown_background();
+    result
 }
 
 fn owned<T>(result: Result<T, impl std::fmt::Display>) -> Result<T, String> {

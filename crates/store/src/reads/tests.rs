@@ -386,13 +386,17 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
     }
     tx.commit().unwrap();
 
-    // The Record tree issues no declared-dependency query.
+    // The Record tree fetches one edge set per batch of full records.
     let (tree, dep_queries) =
         count_statements_containing(&conn, "FROM task_deps WHERE task_id IN", |conn| {
             get_task_tree(conn, &root, TaskTreeDirection::Descendants, 3, 1_000)
         })
         .unwrap();
-    assert_eq!(dep_queries, 2, "one edge query per chunk");
+    assert_eq!(
+        dep_queries,
+        tree.tasks.len().div_ceil(RECORD_BATCH),
+        "one edge query per chunk"
+    );
     assert_eq!(tree.tasks.len(), 602, "the tree crosses the 500-ID chunk");
     let first_chunk = tree
         .tasks
@@ -609,6 +613,7 @@ fn summary_reads_select_only_the_narrow_projection() {
     let ids = vec![TaskId::new("task_00000000"), TaskId::new("task_00000001")];
     for needle in [
         "definition_json",
+        "run_json",
         "deliverable_result_markdown",
         "deliverable_summary",
     ] {
@@ -638,4 +643,61 @@ fn summary_reads_select_only_the_narrow_projection() {
             .unwrap();
     assert_eq!(count, 1, "a full record still selects its definition");
     assert_eq!(record.task.title, "seeded");
+}
+
+#[test]
+fn large_task_pages_resume_at_the_last_delivered_summary_and_clip_the_tree() {
+    let conn = Connection::open_in_memory().unwrap();
+    schema::initialize(&conn, false).unwrap();
+    let tx = conn.unchecked_transaction().unwrap();
+    let root = TaskId::new("0000000000000000");
+    let mut def = definition(&"树".repeat(256));
+    let mut expected = Vec::new();
+    for index in 0..1800 {
+        let id = TaskId::new(format!("{index:016}"));
+        def.parent_task_id = (index > 0).then(|| root.clone());
+        def.prompt = if index < 40 {
+            "p".repeat(64 * 1024)
+        } else {
+            "p".into()
+        };
+        crate::tasks::insert_task(
+            &tx,
+            &crate::tasks::NewTask {
+                id: &id,
+                root_task_id: &root,
+                depth: if index == 0 { 1 } else { 2 },
+                owner_worker_id: None,
+            },
+            &def,
+            0,
+        )
+        .unwrap();
+        expected.push(id);
+    }
+    tx.commit().unwrap();
+    let tree = get_task_tree(&conn, &root, TaskTreeDirection::Descendants, 3, 500).unwrap();
+    assert!(tree.truncated && (1..40).contains(&tree.tasks.len()));
+    assert!(serde_json::to_vec(&tree.tasks).unwrap().len() <= 2 * 1024 * 1024);
+    let mut query = TaskListQuery {
+        limit: Some(2000),
+        ..Default::default()
+    };
+    let mut seen = Vec::new();
+    loop {
+        let page = list_tasks(&conn, &query).unwrap();
+        assert!(!page.tasks.is_empty());
+        assert!(serde_json::to_vec(&page.tasks).unwrap().len() <= 2 * 1024 * 1024);
+        if seen.is_empty() {
+            assert!(page.truncated);
+        }
+        seen.extend(page.tasks.into_iter().map(|task| task.id));
+        assert!(seen.len() <= expected.len());
+        if !page.truncated {
+            break;
+        }
+        query.cursor = Some(page.next_cursor.unwrap());
+    }
+    expected.reverse();
+    assert_eq!(seen, expected);
 }

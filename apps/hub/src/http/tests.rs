@@ -245,3 +245,23 @@ async fn a_timed_out_download_keeps_capacity_until_its_blocking_work_finishes() 
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
+
+#[tokio::test]
+async fn slow_json_readers_hold_capacity_until_their_body_is_dropped() {
+    let state = state();
+    let mut pages = Vec::new();
+    for _ in 0..state.read_permits.available_permits() {
+        pages.push(
+            read_page(&state, async { Ok(Response::new(Body::from("data"))) })
+                .await
+                .unwrap(),
+        );
+    }
+    let rejected = read_page(&state, async { panic!("overload must not run the read") }).await;
+    assert_eq!(
+        rejected.unwrap_err().status(),
+        axum::http::StatusCode::SERVICE_UNAVAILABLE
+    );
+    pages.pop();
+    assert_eq!(state.read_permits.available_permits(), 1);
+}

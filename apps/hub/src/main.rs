@@ -5,8 +5,7 @@ use std::process::ExitCode;
 use hub::{serve, HubConfig};
 use tracing_subscriber::EnvFilter;
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
         .init();
@@ -14,7 +13,14 @@ async fn main() -> ExitCode {
         Ok(config) => config,
         Err(error) => return fail("invalid hub configuration", &error),
     };
-    match serve(config).await {
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => return fail("cannot start Hub runtime", &error),
+    };
+    let result = runtime.block_on(serve(config));
+    // Dropping the runtime would wait indefinitely for detached blocking work.
+    runtime.shutdown_background();
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => fail("hub stopped with an error", &error),
     }

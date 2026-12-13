@@ -24,11 +24,14 @@ pub async fn snapshot(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     auth::require_global_reader(&state, &headers).await?;
-    let snapshot = state
-        .store
-        .list_snapshot(state.online_map(), SNAPSHOT_MAX_TASKS, now_ms())
-        .await?;
-    Ok(Json(snapshot).into_response())
+    crate::http::read_page(&state, async {
+        let snapshot = state
+            .store
+            .list_snapshot(state.online_map(), SNAPSHOT_MAX_TASKS, now_ms())
+            .await?;
+        Ok(Json(snapshot).into_response())
+    })
+    .await
 }
 
 /// No replay or cursor. Subscribe before the client fetches its fresh snapshot.

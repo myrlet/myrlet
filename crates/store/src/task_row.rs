@@ -19,7 +19,7 @@ macro_rules! task_columns {
              title, status, owner_worker_id, claimed_worker_id, slot_id, executor_kind, \
              claimed_at_ms, cancel_state, cancel_reason, deliverable_result_sha256, \
              deliverable_result_observed_at_ms, deliverable_result_recorded_at_ms, \
-             run_json, created_at_ms, updated_at_ms, \
+             created_at_ms, updated_at_ms, \
              finished_at_ms, terminal_at_ms, archived_at_ms"
             $(, ", ", $extra)*
         )
@@ -30,6 +30,7 @@ macro_rules! task_columns {
 /// Deliverable bodies to the same base list.
 pub(crate) const TASK_SUMMARY_COLUMNS: &str = task_columns!();
 pub(crate) const TASK_COLUMNS: &str = task_columns!(
+    "run_json",
     "definition_json",
     "deliverable_result_markdown",
     "deliverable_summary"
@@ -176,10 +177,15 @@ fn read_row(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<TaskRow> {
         } else {
             None
         },
-        run: row
-            .get::<_, Option<String>>("run_json")?
-            .map(|json| serde_json::from_str(&json).map_err(|e| corrupt("run_json", e.to_string())))
-            .transpose()?,
+        run: if full {
+            row.get::<_, Option<String>>("run_json")?
+                .map(|json| {
+                    serde_json::from_str(&json).map_err(|e| corrupt("run_json", e.to_string()))
+                })
+                .transpose()?
+        } else {
+            None
+        },
         created_at_ms: row.get("created_at_ms")?,
         updated_at_ms: row.get("updated_at_ms")?,
         finished_at_ms: row.get("finished_at_ms")?,

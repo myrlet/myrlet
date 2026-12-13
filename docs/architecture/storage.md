@@ -213,6 +213,8 @@ These bounds are fixed and are not configurable.
 | Request body | 2 MiB | Maximum command request body. |
 | Bundle request body | 1 MiB | Maximum Bundle import request body. |
 | Request timeout | 30 s | Maximum command request duration (health, SSE, WSS excluded). For archive and Artifact downloads it bounds response preparation (Store load, verification, decompression, file read), not the streamed body; a timed-out preparation keeps its download permit until the running blocking work exits. |
+| Task page | 2 MiB | Encoded Task array on a Snapshot, list or tree, with at least one item when available. Continue lists with the last returned key. |
+| Concurrent large JSON reads | 8 | Task projections, fleet, metrics history, statistics and Snapshot. A permit covers preparation (30 s timeout) through body delivery to HTTP. |
 | Concurrent requests | 128 | Maximum concurrent commands (over-limit returns `413` / `408` / `503`). |
 | Concurrent transfers | 4 | Shared between binary uploads and raw archive and Artifact downloads, which may each buffer the fixed 128 MiB bound; over-limit returns `503`. |
 | Pairing-code retention | 24 h | Redeemed or expired `enrollment_codes` rows are swept after this age. |

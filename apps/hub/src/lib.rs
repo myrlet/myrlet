@@ -18,7 +18,6 @@ use store::HubStore;
 use tokio::net::TcpListener;
 
 pub use config::HubConfig;
-use config::MAX_CONCURRENT_REQUESTS;
 pub use error::ConfigError;
 pub use http::build_router;
 pub use state::HubState;
@@ -43,8 +42,7 @@ pub enum HubError {
 pub async fn serve(config: HubConfig) -> Result<(), HubError> {
     let _lock = protocol::InstanceLock::acquire(&config.home.hub_lock())?;
     let store = HubStore::open(&config.home.hub_database())?;
-    // Reconcile interrupted Artifact uploads/finalization before any read can observe a
-    // confirmed row with a missing or unverified file.
+    // Recover interrupted publication without scanning confirmed Artifact content.
     store
         .reconcile_artifacts(config.home.hub_artifacts_dir(), state::now_ms())
         .await?;
@@ -59,34 +57,34 @@ pub async fn serve(config: HubConfig) -> Result<(), HubError> {
     tracing::info!(bind = %bound, "myrlet hub listening");
     let mut wakeup = wakeup::spawn_wakeup_loop(&state);
     let mut maintenance = maintenance::spawn_maintenance(&state);
+    let mut shutdown = state.shutdown_signal();
     let server = std::future::IntoFuture::into_future(
-        axum::serve(listener, build_router(state.clone()))
-            .with_graceful_shutdown(shutdown_signal(state.clone())),
+        axum::serve(listener, build_router(state.clone())).with_graceful_shutdown(async move {
+            let _ = shutdown.changed().await;
+        }),
     );
     tokio::pin!(server);
-    let mut wakeup_running = true;
-    let mut maintenance_running = true;
-    loop {
-        tokio::select! {
-            result = &mut server => {
-                local_admin::remove_socket(&state.config.home);
-                result?;
-                return Ok(());
+    let result = tokio::select! {
+        result = &mut server => result.map_err(HubError::from),
+        result = &mut wakeup => Err(background_failure("wakeup", result)),
+        result = &mut maintenance => Err(background_failure("maintenance", result)),
+        () = wait_for_signal() => {
+            let timeout = Duration::from_millis(state.config.shutdown_timeout_ms);
+            state.begin_shutdown();
+            for worker_id in state.online_map() {
+                state.disconnect_worker(&worker_id);
             }
-            result = &mut wakeup, if wakeup_running => {
-                wakeup_running = false;
-                if result.is_err() || !state.is_shutting_down() {
-                    return Err(background_failure("wakeup", result));
-                }
-            }
-            result = &mut maintenance, if maintenance_running => {
-                maintenance_running = false;
-                if result.is_err() || !state.is_shutting_down() {
-                    return Err(background_failure("maintenance", result));
+            match tokio::time::timeout(timeout, server).await {
+                Ok(result) => result.map_err(HubError::from),
+                Err(_) => {
+                    tracing::warn!("Hub drain deadline reached, outstanding requests may be incomplete");
+                    Ok(())
                 }
             }
         }
-    }
+    };
+    local_admin::remove_socket(&state.config.home);
+    result
 }
 
 /// Turn an unexpected background-task exit into a serving error.
@@ -96,22 +94,6 @@ fn background_failure(task: &'static str, result: Result<(), tokio::task::JoinEr
         Err(error) => error.to_string(),
     };
     HubError::Background { task, reason }
-}
-
-async fn shutdown_signal(state: HubState) {
-    wait_for_signal().await;
-    tracing::info!("shutdown signal received; draining in-flight commands");
-    state.begin_shutdown();
-    let timeout = Duration::from_millis(state.config.shutdown_timeout_ms);
-    let deadline = tokio::time::Instant::now() + timeout;
-    while state.command_permits.available_permits() < MAX_CONCURRENT_REQUESTS
-        && tokio::time::Instant::now() < deadline
-    {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    for worker_id in state.online_map() {
-        state.disconnect_worker(&worker_id);
-    }
 }
 
 async fn wait_for_signal() {

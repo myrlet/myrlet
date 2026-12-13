@@ -178,6 +178,34 @@ fn serde_field_name(message: &str) -> Option<String> {
     None
 }
 
+/// Limit concurrent large JSON reads through the last body chunk. Store work that is
+/// already running synchronously cannot be interrupted by the preparation timeout.
+async fn read_page(
+    state: &HubState,
+    read: impl Future<Output = Result<Response, ApiError>>,
+) -> Result<Response, ApiError> {
+    if state.is_shutting_down() {
+        return Err(ApiError::service_unavailable());
+    }
+    let permit = state
+        .read_permits
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ApiError::service_unavailable())?;
+    let response = tokio::time::timeout(Duration::from_millis(REQUEST_TIMEOUT_MS), read)
+        .await
+        .map_err(|_| ApiError::request_timeout())??;
+    let (parts, body) = response.into_parts();
+    let stream = async_stream::stream! {
+        let _permit = permit;
+        let mut chunks = body.into_data_stream();
+        while let Some(chunk) = chunks.next().await {
+            yield chunk;
+        }
+    };
+    Ok(Response::from_parts(parts, Body::from_stream(stream)))
+}
+
 /// Run one bounded command under a concurrency permit and the request timeout.
 pub(crate) async fn run_bounded<T>(
     state: HubState,

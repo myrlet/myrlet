@@ -82,6 +82,7 @@ pub struct HubState {
     /// publication is unresolved, even when the caller abandoned its response.
     pub(crate) uploads: Arc<Mutex<HashSet<(TaskId, String)>>>,
     pub command_permits: Arc<Semaphore>,
+    pub(crate) read_permits: Arc<Semaphore>,
     /// Bounds how many large download responses can be buffered at once.
     pub download_permits: Arc<Semaphore>,
     /// Bounds concurrent costed passphrase verifications during Web login.
@@ -120,6 +121,7 @@ impl HubState {
             fences: Arc::default(),
             uploads: Arc::default(),
             command_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
+            read_permits: Arc::new(Semaphore::new(8)),
             download_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOADS)),
             web_login_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_WEB_LOGINS)),
             shutdown: watch::Sender::new(false),
