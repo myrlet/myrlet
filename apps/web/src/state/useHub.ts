@@ -90,6 +90,7 @@ export function useHub() {
   const [snapshot, setSnapshot] = useState<GlobalSnapshot | null>(null);
   const [lastSyncedAtMs, setLastSyncedAtMs] = useState<number | null>(null);
   const [refreshRevision, setRefreshRevision] = useState(0);
+  const [accessRevision, setAccessRevision] = useState(0);
   const [archiveRevision, setArchiveRevision] = useState(0);
   const [workerRevision, setWorkerRevision] = useState(0);
   /** Bumped whenever Worker view data must be dropped with the session. */
@@ -273,6 +274,9 @@ export function useHub() {
     (envelope: HubEventEnvelope) => {
       if (envelope.kind.startsWith("worker.") && envelope.kind !== "worker.metrics_reported") {
         setWorkerRevision((value) => value + 1);
+      }
+      if (envelope.kind === "admin.credential_revoked") {
+        setAccessRevision((value) => value + 1);
       }
       if (envelope.kind === "capability.changed") {
         setCapabilityRevision((revision) => revision + 1);
@@ -613,6 +617,7 @@ export function useHub() {
     refreshRevision,
     workerRevision,
     archiveRevision,
+    accessRevision: accessRevision + refreshRevision,
     refresh,
     /** Whether a mounted view renders latest Worker metrics; opening one reads the Snapshot. */
     setMetricsVisible,

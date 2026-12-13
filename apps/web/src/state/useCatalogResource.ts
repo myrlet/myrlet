@@ -46,41 +46,40 @@ export function useCatalogResource<T>({
   const [value, setValue] = useState<T | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const readTokenRef = useRef(0);
+  const inFlight = useRef<{ client: HubClient; again: boolean } | null>(null);
 
   const reload = useCallback(async (): Promise<void> => {
     const client = clientRef.current;
-    if (!client) {
+    if (!client) return;
+    if (inFlight.current?.client === client) {
+      inFlight.current.again = true;
       return;
     }
-    const token = ++readTokenRef.current;
+    const read = { client, again: false };
+    inFlight.current = read;
     setLoading(true);
-    try {
-      const next = await load(client);
-      if (clientRef.current === client && readTokenRef.current === token) {
+    do {
+      read.again = false;
+      try {
+        const next = await load(client);
+        if (clientRef.current !== client || inFlight.current !== read) return;
         setValue(next);
         setError(null);
-      }
-    } catch (readError) {
-      if (clientRef.current === client && readTokenRef.current === token) {
-        if (readError instanceof HubApiError && readError.status === 401) {
+      } catch (error) {
+        if (clientRef.current !== client || inFlight.current !== read) return;
+        if (error instanceof HubApiError && error.status === 401) {
           failSession(client);
           return;
         }
-        setError(
-          readError instanceof Error ? readError.message : errorFallback,
-        );
+        setError(error instanceof Error ? error.message : errorFallback);
       }
-    } finally {
-      if (readTokenRef.current === token) {
-        setLoading(false);
-      }
-    }
+    } while (read.again);
+    inFlight.current = null;
+    setLoading(false);
   }, [clientRef, errorFallback, failSession, load]);
 
-  // A cleared session starts with no value.
   useEffect(() => {
-    readTokenRef.current += 1;
+    inFlight.current = null;
     setValue(null);
     setLoading(false);
     setError(null);

@@ -1,10 +1,8 @@
 /** A same-origin fetch stream exposes session rejection and supports cancellation. */
 import type { HubEventEnvelope } from "./types";
 import {
-  HubApiError,
   buildUrl,
   credentialedRequest,
-  errorFromBody,
   isAbortError,
   parseJson,
 } from "./http";
@@ -21,10 +19,6 @@ export interface EventStreamHandlers {
   onOpen?: () => void;
   /** One parsed invalidation hint. */
   onEvent: (event: HubEventEnvelope) => void;
-  /** The token was rejected; the stream is gone. */
-  onUnauthorized?: (error: HubApiError) => void;
-  /** A transient network/stream failure; retry with backoff. */
-  onDisconnect?: (error?: unknown) => void;
 }
 
 export interface EventStreamOptions {
@@ -45,16 +39,6 @@ function parseEventFrame(frame: string): HubEventEnvelope | null {
     return null;
   }
   return value as HubEventEnvelope;
-}
-
-async function readStreamError(response: Response): Promise<HubApiError> {
-  let text = "";
-  try {
-    text = await response.text();
-  } catch {
-    text = "";
-  }
-  return errorFromBody(response.status, parseJson(text));
 }
 
 /** Subscribe without a replay position. Each open starts a fresh observation. */
@@ -80,30 +64,13 @@ export async function openEventStream({
     if (signal.aborted || isAbortError(error)) {
       return "aborted";
     }
-    handlers.onDisconnect?.(error);
-    return "disconnected";
-  }
-
-  if (!response.ok) {
-    const error = await readStreamError(response);
-    if (response.status === 401) {
-      handlers.onUnauthorized?.(error);
-      return "unauthorized";
-    }
-    handlers.onDisconnect?.(error);
     return "disconnected";
   }
 
   const body = response.body;
-  if (!body) {
-    handlers.onDisconnect?.(
-      new HubApiError(
-        response.status,
-        "StreamUnavailable",
-        "The Hub returned an event stream without a body.",
-      ),
-    );
-    return "disconnected";
+  if (!response.ok || !body) {
+    await body?.cancel().catch(() => undefined);
+    return response.status === 401 ? "unauthorized" : "disconnected";
   }
 
   if (signal.aborted) {
@@ -142,7 +109,6 @@ export async function openEventStream({
     if (signal.aborted || isAbortError(error)) {
       return "aborted";
     }
-    handlers.onDisconnect?.(error);
     return "disconnected";
   } finally {
     try {

@@ -1,9 +1,11 @@
 /** Admin access management: pending CLI devices and issued credentials. */
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AdminAccessPanel } from "./AdminAccessPanel";
+
+afterEach(cleanup);
 
 interface PanelClient {
   listAdminDeviceRequests: ReturnType<typeof vi.fn>;
@@ -42,6 +44,18 @@ describe("AdminAccessPanel", () => {
     expect(screen.getByText("req_1")).toBeTruthy();
     expect(screen.getByText("adm_1")).toBeTruthy();
     expect(document.body.textContent).not.toContain("Bearer");
+  });
+
+  it("refreshes issued credentials when another administrator revokes one", async () => {
+    const hub = client();
+    const panel = (revision: number) => <AdminAccessPanel open revision={revision} onClose={() => {}} client={hub as never} />;
+    const view = render(panel(0));
+    await screen.findByText("adm_1");
+    hub.listAdminCredentials.mockResolvedValue({ credentials: [] });
+    view.rerender(panel(1));
+    await waitFor(() => expect(screen.queryByText("adm_1")).toBeNull());
+    expect(hub.listAdminCredentials).toHaveBeenCalledTimes(2);
+    view.unmount();
   });
 
   it("approves a pending request", async () => {

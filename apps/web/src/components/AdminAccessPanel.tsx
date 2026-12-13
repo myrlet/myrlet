@@ -21,6 +21,7 @@ import { formatTimestamp } from "../format";
 import { Dialog } from "../shared/ui/Dialog";
 
 export interface AdminAccessPanelProps {
+  readonly revision?: number;
   readonly open: boolean;
   readonly onClose: () => void;
   readonly client: HubClient | null;
@@ -42,6 +43,7 @@ const EMPTY: AccessState = {
 };
 
 export function AdminAccessPanel({
+  revision,
   open,
   onClose,
   client,
@@ -54,29 +56,36 @@ export function AdminAccessPanel({
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
 
+  const inFlight = useRef<{ client: HubClient; again: boolean } | null>(null);
   const load = useCallback(async () => {
     if (!client) {
       return;
     }
-    setState((current) => ({ ...current, loading: true, error: null }));
-    try {
-      const [requests, credentials] = await Promise.all([
-        client.listAdminDeviceRequests(),
-        client.listAdminCredentials(),
-      ]);
-      setState({
-        requests: requests.requests,
-        credentials: credentials.credentials,
-        loading: false,
-        error: null,
-      });
-    } catch (error) {
-      setState((current) => ({
-        ...current,
-        loading: false,
-        error: describeHubError(error, "Admin access could not be read."),
-      }));
+    if (inFlight.current?.client === client) {
+      inFlight.current.again = true;
+      return;
     }
+    const read = { client, again: false };
+    inFlight.current = read;
+    setState((current) => ({ ...current, loading: true, error: null }));
+    do {
+      read.again = false;
+      try {
+        const [requests, credentials] = await Promise.all([
+          client.listAdminDeviceRequests(), client.listAdminCredentials(),
+        ]);
+        if (inFlight.current !== read) return;
+        setState({ requests: requests.requests, credentials: credentials.credentials, loading: false, error: null });
+      } catch (error) {
+        if (inFlight.current !== read) return;
+        setState((current) => ({
+          ...current,
+          loading: false,
+          error: describeHubError(error, "Admin access could not be read."),
+        }));
+      }
+    } while (read.again);
+    inFlight.current = null;
   }, [client]);
 
   useEffect(() => {
@@ -84,7 +93,14 @@ export function AdminAccessPanel({
       setConfirmRevokeId(null);
       void load();
     }
+    return () => { inFlight.current = null; };
   }, [open, load]);
+
+  const lastRevision = useRef(revision);
+  useEffect(() => {
+    if (open && lastRevision.current !== revision) void load();
+    lastRevision.current = revision;
+  }, [open, load, revision]);
 
   if (!open) {
     return null;

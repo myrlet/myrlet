@@ -27,6 +27,7 @@ import type { PromptSelection, ScopeTarget } from "./PromptScopeTree";
 import { Dialog } from "../../shared/ui/Dialog";
 
 export interface PromptsModalProps {
+  readonly refreshRevision?: number;
   readonly clientRef: RefObject<HubClient | null>;
   readonly spaces: readonly TaskSpaceSummary[];
   readonly workers: readonly WorkerRecord[];
@@ -41,6 +42,7 @@ function hubTarget(): ScopeTarget {
 }
 
 export function PromptsModal({
+  refreshRevision,
   clientRef,
   spaces,
   workers,
@@ -205,12 +207,12 @@ export function PromptsModal({
     [clientRef],
   );
 
-  // Load the configured-Prompt list once on open.
+  // Refresh the catalog on open and when the live subscription recovers.
   useEffect(() => {
     const controller = new AbortController();
     void loadList(controller.signal);
     return () => controller.abort();
-  }, [loadList]);
+  }, [loadList, refreshRevision]);
 
   // Default selection: the Hub scope.
   useEffect(() => {
@@ -232,14 +234,17 @@ export function PromptsModal({
     if (!workers.some((worker) => worker.workerId === id)) setSelection(hubTarget());
   }, [selection, setSelection, spaces, workers]);
 
-  // Read the selected scope's Prompt whenever the selection changes.
+  // Selection changes clear the previous record. A refresh keeps the mounted
+  // editor and its draft intact while reading the latest detail.
+  const lastScope = useRef<string | null>(null);
   useEffect(() => {
     if (selection === null) return;
     const controller = new AbortController();
-    setRecord(null);
+    if (lastScope.current !== selection.id) setRecord(null);
+    lastScope.current = selection.id;
     void loadDetail(selection, controller.signal);
     return () => controller.abort();
-  }, [loadDetail, selection]);
+  }, [loadDetail, selection, refreshRevision]);
 
   useEffect(() => {
     if (confirmDiscardClose) {

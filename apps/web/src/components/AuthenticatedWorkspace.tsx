@@ -249,6 +249,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           {workersPanel}
           {surface === "prompts" ? (
             <PromptsModal
+              refreshRevision={hub.refreshRevision}
               clientRef={hub.clientRef}
               spaces={spaces}
               workers={workers}
@@ -267,6 +268,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           />
 
           <AdminAccessPanel
+            revision={hub.accessRevision}
             open={surface === "adminAccess"}
             onClose={closeSurface}
             client={hub.clientRef.current}

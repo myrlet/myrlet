@@ -70,6 +70,7 @@ function Harness({
     refreshRevision: 0,
     workerRevision: 0,
     archiveRevision: 0,
+    accessRevision: 0,
     snapshot: null,
     tasks,
     workers: [WORKER] as readonly WorkerRecord[],

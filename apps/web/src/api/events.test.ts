@@ -87,16 +87,16 @@ describe("HubClient.openEvents", () => {
   it("reports an unauthorized session on HTTP 401", async () => {
     stubFetch(() => jsonResponse({ error: "Unauthorized", message: "Invalid token." }, 401));
 
-    const onUnauthorized = vi.fn();
+    const onOpen = vi.fn();
     const client = new HubClient({ baseUrl: "" });
 
     const outcome = await client.openEvents(new AbortController().signal, {
       ...noopHandlers,
-      onUnauthorized,
+      onOpen,
     });
 
     expect(outcome).toBe("unauthorized");
-    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    expect(onOpen).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
 });
