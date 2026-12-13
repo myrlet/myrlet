@@ -282,7 +282,11 @@ pub fn clear_admin_credentials(path: &Path) -> std::io::Result<bool> {
 /// fragment is dropped, so two spellings of the same origin compare equal.
 pub fn canonical_origin(raw: &str) -> Option<String> {
     let parsed = url::Url::parse(raw.trim()).ok()?;
-    if !matches!(parsed.scheme(), "http" | "https") || parsed.host().is_none() {
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
         return None;
     }
     let origin = parsed.origin();

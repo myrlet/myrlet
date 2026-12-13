@@ -146,10 +146,6 @@ fn encode_segment(raw: &str) -> Result<String, ClientError> {
 
 /// Require an absolute `http(s)` base URL with no query or fragment; drop any trailing slash.
 pub(crate) fn normalize_origin(raw: &str) -> Result<String, ClientError> {
-    let parsed =
-        url::Url::parse(raw.trim()).map_err(|_| ClientError::InvalidUrl(raw.to_string()))?;
-    if !matches!(parsed.scheme(), "http" | "https") || parsed.host().is_none() {
-        return Err(ClientError::InvalidUrl(raw.to_string()));
-    }
-    Ok(parsed.origin().ascii_serialization())
+    protocol::canonical_origin(raw)
+        .ok_or_else(|| ClientError::InvalidUrl("expected an HTTP(S) origin".into()))
 }

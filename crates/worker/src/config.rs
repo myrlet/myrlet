@@ -86,9 +86,17 @@ impl WorkerConfig {
         let url = Url::parse(self.hub.trim()).map_err(|error| ConfigError::InvalidHubUrl {
             message: error.to_string(),
         })?;
-        if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        if !matches!(url.scheme(), "http" | "https")
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
             return Err(ConfigError::InvalidHubUrl {
-                message: "hub must be an http(s) URL with a host".to_owned(),
+                message:
+                    "hub must be an http(s) URL with a host and no userinfo, query or fragment"
+                        .to_owned(),
             });
         }
         if self.slots > MAX_SLOTS {

@@ -57,6 +57,9 @@ pub async fn pair_with_hub(
     worker_id: Option<WorkerId>,
     credentials_path: &Path,
 ) -> Result<WorkerCredentials, CredentialsError> {
+    if protocol::canonical_origin(hub_url).is_none() || hub_url.contains(['?', '#']) {
+        return Err(LoadError::Origin.into());
+    }
     crate::tls::warn_plaintext_hub(hub_url);
     let http = crate::tls::build_http_client(ca_file).map_err(|error| CredentialsError::Pair {
         url: hub_url.to_owned(),
@@ -87,7 +90,7 @@ pub async fn pair_with_hub(
     if !status.is_success() {
         let message = serde_json::from_slice::<ErrorResponse>(&bytes)
             .map(|error| error.message)
-            .unwrap_or_else(|_| String::from_utf8_lossy(&bytes).into_owned());
+            .unwrap_or_else(|_| format!("HTTP {status}"));
         return Err(CredentialsError::PairRejected {
             status: status.as_u16(),
             message,

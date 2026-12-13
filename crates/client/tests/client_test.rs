@@ -28,12 +28,15 @@ fn snapshot(schema_version: &str) -> Value {
     json!({
         "schemaVersion": schema_version,
         "generatedAtMs": 1_764_070_000_500i64,
-        "eventCursor": 41,
         "tasksTruncated": false,
         "totalTasks": 0,
         "workers": [],
         "tasks": []
     })
+}
+
+fn task_receipt() -> Value {
+    json!({"id": "ABCDEFGHJKMNPQRS", "status":"queued", "ownerWorkerId":null})
 }
 
 fn task_record() -> Value {
@@ -111,7 +114,7 @@ async fn create_task(State(captured): State<Captured>, headers: HeaderMap) -> im
         .lock()
         .unwrap()
         .push((header("authorization"), header("idempotency-key")));
-    Json(json!({ "task": task_record(), "eligible": true }))
+    Json(json!({ "task": task_receipt(), "eligible": true }))
 }
 
 #[tokio::test]
@@ -657,7 +660,7 @@ async fn ownership_and_activity_use_the_task_scoped_routes() {
                         "/v1/tasks/ABCDEFGHJKMNPQRS/owner".to_string(),
                         key,
                     ));
-                    Json(task_record())
+                    Json(task_receipt())
                 },
             ),
         )
@@ -800,9 +803,12 @@ async fn worker_update_and_capabilities_use_the_contract_routes() {
 
 #[tokio::test]
 async fn list_tasks_applies_the_hub_path_prefix_once() {
-    let app = Router::new().route("/broker/v1/tasks", get(|| async {
-        Json(json!({"tasks": [], "totalTasks": 0, "truncated": false, "nextCursor": null, "eventCursor": 3}))
-    }));
+    let app = Router::new().route(
+        "/broker/v1/tasks",
+        get(|| async {
+            Json(json!({"tasks": [], "totalTasks": 0, "truncated": false, "nextCursor": null}))
+        }),
+    );
     let client = Client::new(format!("{}/broker/", spawn(app).await), "test-token").unwrap();
     let page = client
         .list_tasks(&protocol::TaskListQuery::default())
@@ -827,8 +833,7 @@ async fn list_tasks_builds_a_filtered_cursor_query_and_reads_stats() {
                         "tasks": [],
                         "totalTasks": 0,
                         "truncated": false,
-                        "nextCursor": null,
-                        "eventCursor": 7
+                        "nextCursor": null
                     }))
                 },
             ),
@@ -928,4 +933,29 @@ async fn a_download_writer_failure_is_local_not_transport() {
         !error.is_retryable(),
         "a local sink failure must not be retried as a transport blip"
     );
+}
+
+#[tokio::test]
+async fn authenticated_reads_refuse_redirects_and_bound_unstructured_errors() {
+    let app = Router::new()
+        .route(
+            "/v1/snapshot",
+            get(|| async { axum::response::Redirect::temporary("/target") }),
+        )
+        .route(
+            "/target",
+            get(|| async { Json(snapshot(SNAPSHOT_SCHEMA_VERSION)) }),
+        )
+        .route(
+            "/v1/stats",
+            get(|| async { (StatusCode::SERVICE_UNAVAILABLE, "x".repeat(64 * 1024)) }),
+        );
+    let client = Client::new(spawn(app).await, "admin-token").unwrap();
+    assert!(matches!(
+        client.snapshot().await,
+        Err(ClientError::Http { status: 307, .. })
+    ));
+    let error = client.stats().await.unwrap_err();
+    assert!(error.is_retryable());
+    assert!(error.to_string().len() < 200);
 }

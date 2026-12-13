@@ -422,10 +422,18 @@ pub(crate) fn invalid_id() -> ClientError {
 
 /// Require an absolute `http(s)` Hub URL with no query or fragment; trailing `/` is trimmed.
 fn normalize_base_url(raw: &str) -> Result<String, ClientError> {
-    let parsed = url::Url::parse(raw).map_err(|_| ClientError::InvalidUrl(raw.to_string()))?;
+    let parsed = url::Url::parse(raw)
+        .map_err(|_| ClientError::InvalidUrl("expected an HTTP(S) Hub URL".into()))?;
     let absolute = matches!(parsed.scheme(), "http" | "https") && parsed.host().is_some();
-    if !absolute || parsed.query().is_some() || parsed.fragment().is_some() {
-        return Err(ClientError::InvalidUrl(raw.to_string()));
+    if !absolute
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err(ClientError::InvalidUrl(
+            "expected an HTTP(S) Hub URL".into(),
+        ));
     }
     Ok(parsed.as_str().trim_end_matches('/').to_string())
 }
