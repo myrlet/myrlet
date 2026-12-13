@@ -59,13 +59,13 @@ readonly SERVICE_GID=10001
 # This is the only way the entrypoint writes or configures anything inside the shared
 # service data root: as root, a write or chown through a service-controlled path would let
 # the service user redirect it, so service-data initialization runs under this identity.
-as_service() {
-  if [ "$(id -u)" -eq 0 ] && command -v setpriv >/dev/null 2>&1; then
-    setpriv --reuid="$SERVICE_UID" --regid="$SERVICE_GID" --clear-groups "$@"
-  else
-    "$@"
-  fi
-}
+# Launch the executable directly. A backgrounded shell function would make $! name
+# a wrapper and leave the actual daemon alive after the shutdown trap reaps it.
+if [ "$(id -u)" -eq 0 ]; then
+  service=(setpriv --reuid="$SERVICE_UID" --regid="$SERVICE_GID" --clear-groups)
+else
+  service=(env)
+fi
 
 # Run one command as the invoking (service) user, failing closed rather than escalating.
 is_root() { [ "$(id -u)" -eq 0 ]; }
@@ -168,10 +168,10 @@ hub_dir="${MYRLET_HOME}/hub"
 hub_config="${hub_dir}/hub.yaml"
 # The Hub's state subtree and default configuration are created by the service identity.
 refuse_symlinked_dir "$hub_dir"
-as_service install -d -m 0700 "$hub_dir"
+"${service[@]}" install -d -m 0700 "$hub_dir"
 if [ ! -f "$hub_config" ]; then
   log "no hub configuration at ${hub_config}; writing the default bindAddr 0.0.0.0:4140"
-  as_service sh -c 'umask 077 && printf "bindAddr: 0.0.0.0:4140\n" > "$1"' _ "$hub_config"
+  "${service[@]}" sh -c 'umask 077 && printf "bindAddr: 0.0.0.0:4140\n" > "$1"' _ "$hub_config"
 fi
 if [ ! -r "$hub_config" ]; then
   die "cannot read the hub configuration at ${hub_config}."
@@ -196,7 +196,7 @@ local_hub_url="http://127.0.0.1:${port}"
 
 # --- Hub --------------------------------------------------------------------
 log "starting hub on ${bind_addr} (MYRLET_HOME=${MYRLET_HOME})"
-as_service "$HUB_BIN" &
+"${service[@]}" "$HUB_BIN" &
 hub_pid=$!
 
 # Bootstrap this entrypoint's own Admin CLI credential.
@@ -314,8 +314,8 @@ if [ ! -f "$worker_credentials" ]; then
   fi
   # `myrlet pair` writes the Hub-assigned identity to credentials.json.
   refuse_symlinked_dir "$worker_dir"
-as_service install -d -m 0700 "$worker_dir"
-  if ! pair_out="$(printf '%s\n' "$code" | as_service "$CLI_BIN" pair --hub-url "$local_hub_url" 2>&1)"; then
+  "${service[@]}" install -d -m 0700 "$worker_dir"
+  if ! pair_out="$(printf '%s\n' "$code" | "${service[@]}" "$CLI_BIN" pair --hub-url "$local_hub_url" 2>&1)"; then
     die "pairing the local worker failed: ${pair_out}"
   fi
   log "$pair_out"
@@ -342,12 +342,12 @@ log "local worker identity ${local_worker_id}"
 # (`0600`), hence the explicit `umask 077` around the write.
 if [ ! -f "$worker_config" ]; then
   log "writing default worker configuration to ${worker_config}"
-  as_service install -d -m 0700 "$worker_dir"
+  "${service[@]}" install -d -m 0700 "$worker_dir"
   # The default configuration is generated into a private service-owned temp file, then
   # renamed into place. The quoted heredoc keeps the demo executor's shell verbatim, and the
   # Hub URL is substituted afterwards so the body is not re-expanded by this shell.
   worker_config_tmp="${worker_dir}/.worker.yaml.tmp.$$"
-  as_service sh -c 'umask 077 && cat > "$1"' _ "$worker_config_tmp" <<'WORKER_YAML'
+  "${service[@]}" sh -c 'umask 077 && cat > "$1"' _ "$worker_config_tmp" <<'WORKER_YAML'
 hub: __HUB_URL__
 slots: 2
 capabilities: [shell]
@@ -380,19 +380,19 @@ executors:
 WORKER_YAML
   # Substitute the Hub URL and rename into place under the service umask, so the final
   # worker.yaml stays `0600` (a separate write would reset the mode).
-  as_service sh -c 'set -e; umask 077; f="$1"; u="$2"; tmp="$f.sub"; sed "s|__HUB_URL__|$u|g" "$f" > "$tmp"; mv -f "$tmp" "$f"; mv -f "$f" "$3"' _ "$worker_config_tmp" "$local_hub_url" "$worker_config"
+  "${service[@]}" sh -c 'set -e; umask 077; f="$1"; u="$2"; tmp="$f.sub"; sed "s|__HUB_URL__|$u|g" "$f" > "$tmp"; mv -f "$tmp" "$f"; mv -f "$f" "$3"' _ "$worker_config_tmp" "$local_hub_url" "$worker_config"
 fi
 
 # Fail fast on a user-mounted, invalid `worker.yaml` instead of crash-looping
 # the daemon after the Hub is already up.
 log "validating worker configuration"
-as_service "$CLI_BIN" check config
+"${service[@]}" "$CLI_BIN" check config
 
 # --- Worker -----------------------------------------------------------------
 log "starting worker"
 # The Worker never receives an Admin credential: its environment carries only
 # MYRLET_HOME, and the entrypoint's credential file is root-owned `0600`.
-as_service "$WORKER_BIN" &
+"${service[@]}" "$WORKER_BIN" &
 worker_pid=$!
 
 # --- Approve this Worker only -----------------------------------------------

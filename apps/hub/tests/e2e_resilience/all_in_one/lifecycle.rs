@@ -64,7 +64,20 @@ async fn a_fresh_install_reaches_a_completed_first_task() {
         "claimed by the local worker: {shown}"
     );
 
+    // A wrapper can exit successfully while its child keeps serving. Compare against
+    // the real daemon lock owners and check that both were reaped on shutdown.
+    let (hub_pid, worker_pid) = entry.daemon_pids(Duration::from_secs(10));
+    for (name, pid) in [("hub", hub_pid), ("worker", worker_pid)] {
+        let lock = std::fs::read_to_string(home.join(format!("{name}/{name}.lock"))).unwrap();
+        assert_eq!(
+            lock.trim(),
+            pid.to_string(),
+            "the entrypoint supervises {name} directly"
+        );
+    }
     entry.stop();
+    assert!(!super::entrypoint::pid_alive(hub_pid));
+    assert!(!super::entrypoint::pid_alive(worker_pid));
 }
 
 /// Recover the local Worker from a genuine "paired, but never approved or applied" state.
