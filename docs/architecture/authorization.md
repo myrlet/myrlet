@@ -51,7 +51,7 @@ API; Workers still claim queued Tasks, and `preferredWorkerId` remains a soft pr
 
 ### Admin — system administration
 
-The Admin principal can perform all global Task reads and every Task coordination operation, and additionally:
+The Admin principal can perform all global Task reads and ordinary Task coordination operations, subject to the [standing draft authority](#standing-draft-authority) restriction. It can also:
 - Enroll, approve, and revoke Workers through the supported trust operations.
 - Issue, rotate, and revoke Worker credentials.
 - Set a Worker's permission tier to `worker` or `owner`, and set its display `name` and `roles`, through `PATCH /v1/workers/{id}`.
@@ -127,7 +127,7 @@ Ownership is a coordination boundary between Workers; per-Agent identity stays o
 - Any owner-tier Worker may create a Root Task of either kind. Coordination groups inherit the same subtree authority and cannot be claimed, cancelled or finished by command. **Takeover**: any owner-tier Worker may become owner of a Task via `POST /v1/tasks/{id}/owner`. Takeover is unconditional by design: ownership is a coordination boundary that prevents accidental cross-Worker writes, not an isolation boundary against another owner-tier Worker. Takeover invalidates the current Task. No ownership history is stored.
 - **Stored vs effective owner**: `ownerWorkerId` is the stored owner and may point at a revoked or demoted Worker. Authority comes only from an effective owner: the stored owner while it is unrevoked and owner-tier. A revoked or demoted owner keeps the record but loses its write authority; another owner-tier Worker takes over, or the Admin acts.
 - **Denial**: an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields; `requiredTier` / `currentTier` remain for tier denials only.
-- The Admin may perform every Task coordination action. Admin takeover clears `ownerWorkerId` and signals the change; Admin is not a synthetic Worker owner.
+- The Admin may perform every manual Task coordination action. Admin takeover clears `ownerWorkerId` and signals the change; Admin is not a synthetic Worker owner.
 
 ### Standing draft authority
 

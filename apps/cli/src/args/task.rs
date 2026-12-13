@@ -134,6 +134,21 @@ impl InlineTask {
 /// The editable fields of `update <task-id>`; each value flag conflicts with its clear flag.
 #[derive(Args)]
 pub(super) struct TaskEdit {
+    /// Set the draft's next trigger (UTC Unix milliseconds, direct Owner only)
+    #[arg(long, value_parser = clap::value_parser!(i64).range(0..))]
+    trigger_at_ms: Option<i64>,
+    /// Remove the trigger time and any interval, keeping the draft
+    #[arg(long, conflicts_with_all = ["trigger_at_ms", "repeat_every_seconds"])]
+    clear_trigger: bool,
+    /// Set the fixed interval on a repeating draft
+    #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+    repeat_every_seconds: Option<i64>,
+    /// Leave future successor drafts unscheduled
+    #[arg(long, conflicts_with = "repeat_every_seconds")]
+    clear_interval: bool,
+    /// Enable or disable a successor at release
+    #[arg(long, value_name = "BOOL", action = clap::ArgAction::Set)]
+    repeat: Option<bool>,
     #[arg(long, allow_hyphen_values = true)]
     title: Option<String>,
     #[arg(long, allow_hyphen_values = true)]
@@ -167,8 +182,16 @@ pub(super) struct TaskEdit {
 
 impl TaskEdit {
     /// Every edit flag and whether it was given, for target checks.
-    pub(super) fn given(&self) -> [(&'static str, bool); 13] {
+    pub(super) fn given(&self) -> [(&'static str, bool); 18] {
         [
+            ("--trigger-at-ms", self.trigger_at_ms.is_some()),
+            ("--clear-trigger", self.clear_trigger),
+            (
+                "--repeat-every-seconds",
+                self.repeat_every_seconds.is_some(),
+            ),
+            ("--clear-interval", self.clear_interval),
+            ("--repeat", self.repeat.is_some()),
             ("--title", self.title.is_some()),
             ("--prompt", self.prompt.is_some()),
             ("--space", self.space.is_some()),
@@ -200,7 +223,7 @@ impl TaskEdit {
         if file.is_none() && !self.given().iter().any(|(_, given)| *given) {
             return Err(usage(
                 "update <task-id> requires at least one of --title, --prompt, --space, \
-                 --depends-on, --completion-policy, --file, or a routing flag",
+                 --depends-on, --completion-policy, --file, a schedule flag, or a routing flag",
             ));
         }
         let required_capabilities = if self.clear_capabilities {
@@ -228,6 +251,12 @@ impl TaskEdit {
                 ),
             },
             completion_policy: self.completion_policy,
+            trigger_at_ms: clearable(self.trigger_at_ms, self.clear_trigger),
+            repeat_every_seconds: clearable(
+                self.repeat_every_seconds,
+                self.clear_trigger || self.clear_interval,
+            ),
+            repeat: self.repeat,
             file,
         })
     }

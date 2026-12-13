@@ -9,6 +9,7 @@ mod capabilities;
 mod context;
 mod control;
 mod error;
+mod inbox;
 mod ops;
 mod spaces;
 mod sse;

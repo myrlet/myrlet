@@ -176,7 +176,7 @@ Local Root has no HTTP route. `myrlet --local ...` connects to `$MYRLET_HOME/hub
 | Method & Path | Purpose |
 | --- | --- |
 | `POST /v1/tasks` | Submit one Task, authorizing execution (`Idempotency-Key` required). Returns `SubmitTaskResponse { task, eligible }`. Readiness rules are owned by [Task model — Submission and readiness](task-model.md#submission-and-readiness). |
-| `POST /v1/tasks/drafts` | Create one Task as `draft` without authorizing execution (`Idempotency-Key` required). The body is a `TaskDefinition` in which `title` is required and `prompt` may be omitted or the empty string; every other bound still applies. Returns `201` with a `TaskReceipt`. See [Task model — Draft Capture, Trigger, and Repeat](task-model.md#draft-capture-trigger-and-repeat). |
+| `POST /v1/tasks/drafts` | Create one Task as `draft` without authorizing execution (`Idempotency-Key` required). The body is a `TaskDefinition` in which `title` is required and `prompt` may be blank only for an unscheduled draft. Returns `201` with a `TaskReceipt`. See [Task model — Draft Capture, Trigger, and Repeat](task-model.md#draft-capture-trigger-and-repeat). |
 | `POST /v1/tasks/{id}/trigger` | Manually release an existing `draft` Task under its existing ID (`Idempotency-Key` required). Validates the executable definition and applies the ordinary dependency-readiness rule. Returns `TriggerTaskResponse { taskId, status, nextDraftId }`; `nextDraftId` names the one successor draft created by a repeat draft and is `null` for an ordinary draft. A non-draft, terminal, or already released Task is `409 InvalidTransition`; an incomplete definition is `400 InvalidInput`. |
 | `PATCH /v1/tasks/{id}` | Partial pending edit of mutable `TaskDefinition` fields or `dependencies` on an unclaimed Task (`Idempotency-Key` required), merged inside the Hub transaction; returns a `TaskReceipt`. `kind`, `parentTaskId`, `sourceTaskId`, and `clientRef` are immutable. See [Task model — Edits to an unclaimed Task](task-model.md#edits-to-an-unclaimed-task). |
 | `POST /v1/tasks/{id}/cancel` | Cancel any non-terminal execution Task (`Idempotency-Key` required); a coordination Task is `409 InvalidTransition`. The optional `reason` is at most 4 KiB; a longer value is `400 InvalidInput`. |
@@ -191,7 +191,7 @@ Draft creation and PATCH accept `triggerAtMs` and `repeatEverySeconds` under the
 A manual trigger returns:
 
 ```json
-{ "taskId": "ABCDEFGHJKMNPQRS", "status": "queued", "nextDraftId": "ABCDEFGHJKMNPQRS" }
+{ "taskId": "ABCDEFGHJKMNPQRS", "status": "queued", "nextDraftId": "ABCDEFGHJKMNPQRT" }
 ```
 
 `status` is `queued` when every declared dependency was already `finished`, otherwise `held`. `nextDraftId` is the one successor draft for a repeat draft and `null` otherwise.

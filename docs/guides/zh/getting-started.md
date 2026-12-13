@@ -163,7 +163,7 @@ export MYRLET_HUB_URL='http://127.0.0.1:4140'
 "$REPO/target/release/myrlet" watch
 ```
 
-提交即授权执行。没有前置依赖时，任务变为 `queued`，Hub 唤醒一个符合条件的 Worker，该 Worker 为一个空闲 Slot 领取它。`draft` 是例外：`myrlet create task --title …` 捕获它但不授权执行，只有 `myrlet trigger <task-id>` 才会释放它。六个状态及其就绪规则由 [任务模型](../../architecture/task-model.md#lifecycle)定义。`finished` 表示处理已结束，并不是成功或失败的判定。
+提交即授权执行。没有前置依赖时，任务变为 `queued`，Hub 唤醒一个符合条件的 Worker，该 Worker 为一个空闲 Slot 领取它。`draft` 是例外：`myrlet create task --title …` 捕获它但不授权执行，使用 `myrlet trigger <task-id>` 或[授权定时触发](tasks.md#定时触发草稿)释放它。六个状态及其就绪规则由 [任务模型](../../architecture/task-model.md#lifecycle)定义。`finished` 表示处理已结束，并不是成功或失败的判定。
 
 Harness 可以把执行步骤发布到任务目录中的 `progress.json`，把 Markdown 报告发布到 `result.md`。Worker 会把两者同步到 Hub，即使 Worker 之后断开连接，`myrlet show <task-id>` 也会列出步骤和最新的 Result。具体文件规则由 [Harness 集成 — Progress 与 Result 文件](../../architecture/harness-integration.md#progress-and-result-files)定义。
 

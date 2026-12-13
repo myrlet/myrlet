@@ -10,12 +10,13 @@ This is the authoritative reference for exact CLI syntax and behavior. The [Myrl
 myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 ```
 
-- Every command is **one English word**. Only `list <kind>`, `check config`, and `import worker` take a literal second word; there are no other subcommands and no hyphenated command names.
+- Every command is **one English word**. `list <kind>`, `create task`, `create message`, `check config` and `import worker` take a literal second word. There are no other subcommands and no hyphenated command names.
 - A **target** names what the command acts on. A bare target is a Task ID. Other resources use a typed locator:
 
 | Locator | Resource |
 | --- | --- |
 | `<task-id>` | A Task (`16-character ID`). |
+| `message:<id>` | One Inbox message (`msg_` and 32 lowercase hexadecimal digits). |
 | `worker:<worker-id>` | A Worker (`16-character ID`). |
 | `space:<space-id>` | A [Space](https://github.com/myrlet/myrlet/blob/main/docs/architecture/spaces.md). |
 | `prompt:hub`, `prompt:space:<space-id>`, `prompt:worker:<worker-id>` | The one optional [scoped Prompt](https://github.com/myrlet/myrlet/blob/main/docs/architecture/context.md#scoped-prompts) of a scope; the part after `prompt:` is the Prompt ID. |
@@ -26,12 +27,12 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 | `webtoken` | The shared randomly generated Web Admin Token. |
 | `password` | The shared operator-chosen Web login passphrase. |
 
-- `list` takes a plural kind: `tasks`, `workers`, `spaces`, `prompts`, `capabilities`, or `devices`.
+- `list` takes a plural kind: `tasks`, `messages`, `workers`, `spaces`, `prompts`, `capabilities`, or `devices`.
 - `check` takes the literal target `config`. `import` takes the optional literal target `worker`; without it, `import --file <bundle>` imports a Task Bundle.
 - `--json` may appear anywhere a flag is accepted. Results write to `stdout`; diagnostics write to `stderr`. Under `--json`, most commands write a single result object to `stdout` and, on failure, a structured error object as the final `stderr` line. Two command-specific shapes are intentional: `login` writes its device-authorization progress to `stderr` before that final error object, and `watch` streams one JSON object per line on `stdout`. `--help` (or `-h`) prints the command list, or one command's usage and flags when it follows that command.
 - `--local` selects Hub Local Root for the commands marked **Local Root**. It connects only to `$MYRLET_HOME/hub/admin.sock`, ignores `MYRLET_HUB_URL` and `MYRLET_ADMIN_TOKEN`, and never falls back to HTTP; the Hub accepts it only from the OS administrator. `--local` on any other command is a usage error.
 - Syntax errors are usage errors (exit `2`): an unknown command or flag (with a suggestion when one is close), a missing or repeated single-value flag, conflicting flags such as a value flag and its `--clear-…` counterpart, and a flag that does not apply to the selected target (for example `update space:<id> --title`). `--title`, `--prompt`, `--message`, and `--reason` accept values that begin with `-`.
-- Routine commands are non-interactive. `create password` and `rotate password` are the exception: they read the passphrase twice from a controlling terminal with echo disabled, never accept it as a command argument, and change nothing on a mismatch, interrupted read, or absent terminal. `--idempotency-key` is optional on Task mutations; when omitted the CLI generates a fresh key. Supply an explicit key when you may retry the same request after a lost response.
+- Routine commands are non-interactive. `create password` and `rotate password` are the exception: they read the passphrase twice from a controlling terminal with echo disabled, never accept it as a command argument, and change nothing on a mismatch, interrupted read, or absent terminal. `--idempotency-key` is optional on Task and Inbox mutations; when omitted the CLI generates a fresh key. Supply an explicit key when you may retry the same request after a lost response.
 
 ## Resource management
 
@@ -49,12 +50,18 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 | `myrlet show space:<id>` | Owner or Admin | One Space |
 | `myrlet show prompt:<scope>` | Owner or Admin | One Prompt; prints its Markdown text, or the full record including `isDefault` with `--json` |
 | `myrlet show policy` | Owner or Admin | The Worker approval policy |
+| `myrlet list messages [--limit <n>] [--cursor <c>]` | Worker, Owner or Admin | Newest first. Default 20, maximum 50. Follow `nextCursor` until null. Admin sees all, senders see only their currently authorized messages. |
+| `myrlet show message:<id>` | Sender or Admin | Read one message without changing the shared marker. |
+| `myrlet create message --message <text> [--task-id <id>] [--idempotency-key <key>]` | Worker or Owner | Send nonblank Markdown up to 64 KiB. Ordinary Workers must name their own claimed Task. Owners may omit the Task. |
+| `myrlet append message:<id> --message <text> [--idempotency-key <key>]` | Sender | Append verbatim within the same byte limit and clear the read marker. |
+| `myrlet update message:<id> --message <text> [--idempotency-key <key>]` | Sender | Replace Markdown and clear the read marker. |
+| `myrlet update message:<id> --read \| --unread [--idempotency-key <key>]` | Admin | Set or clear the shared operator read marker. |
 | `myrlet create space:<id> --name <name>` | Admin | Create a Space; a duplicate id is a conflict |
 | `myrlet create capability:<name> --description <text>` | Admin | Add a capability name to the list |
-| `myrlet create task --title <t> [--prompt <p>] [--space <id>] [--repeat] [--idempotency-key <key>]` | Owner or Admin | Save a `draft` Task without authorizing execution. A title suffices and `prompt` may be omitted; `--space` defaults to `general`; `--repeat` opts into one successor draft on manual trigger. Prints a `TaskReceipt` (`id`, `status`, `ownerWorkerId`) |
+| `myrlet create task --title <t> [--prompt <p>] [--space <id>] [--repeat] [--trigger-at-ms <ms>] [--repeat-every-seconds <n>] [--idempotency-key <key>]` | Owner or Admin | Capture a draft. The direct Owner may set a UTC Unix millisecond instant with a complete prompt. An interval requires an instant and `--repeat`. Each repeat release creates one successor. Prints a `TaskReceipt` (`id`, `status`, `ownerWorkerId`) |
 | `myrlet create webtoken --local` | Local Root | Create the initial Web Admin Token; prints it once |
 | `myrlet create password --local` | Local Root | Create the initial Web login passphrase; prompts twice with echo disabled and prints no secret |
-| `myrlet update <task-id> [--title <t>] [--prompt <p>] [--space <id>] [--depends-on <id>…] [--capability <name>…] [--clear-capabilities] [--preferred-worker-id <worker-id>] [--clear-preferred-worker] [--preferred-role <r>] [--clear-preferred-role] [--preferred-executor-kind claude\|codex\|pi\|process] [--clear-preferred-executor-kind] [--completion-policy auto\|manual] [--file <update.json>] [--idempotency-key <key>]` | Owner or Admin | Edit an unclaimed Task. Every omitted field stays unchanged; `--space` must reference an existing Space; `--capability` replaces `requiredCapabilities` and `--clear-capabilities` empties it; the `--preferred-*` flags set a soft preference and their `--clear-preferred-*` counterparts clear it (`null`). A value flag and its `--clear-…` flag conflict, and at least one option is required. `--file` takes a `PendingTaskUpdate` JSON object of fields to change; a flag overrides the same field from the file. The CLI sends one `PATCH` and the Hub merges it, including individual `routing` and `execution` fields. Prints a `TaskReceipt`. Never editable: `kind`, `parentTaskId`, `sourceTaskId`, `clientRef` |
+| `myrlet update <task-id> [--title <t>] [--prompt <p>] [--space <id>] [--depends-on <id>…] [--capability <name>…] [--clear-capabilities] [--preferred-worker-id <worker-id>] [--clear-preferred-worker] [--preferred-role <r>] [--clear-preferred-role] [--preferred-executor-kind claude\|codex\|pi\|process] [--clear-preferred-executor-kind] [--completion-policy auto\|manual] [--trigger-at-ms <ms> \| --clear-trigger] [--repeat <bool>] [--repeat-every-seconds <n> \| --clear-interval] [--file <update.json>] [--idempotency-key <key>]` | Owner or Admin | Edit an unclaimed Task. Only the direct Owner may arm or retime a draft. `--clear-trigger` removes both time fields. `--clear-interval` keeps the current instant. Another principal editing a draft disarms it. Otherwise omitted fields stay unchanged. `--space` must reference an existing Space; `--capability` replaces `requiredCapabilities` and `--clear-capabilities` empties it; the `--preferred-*` flags set a soft preference and their `--clear-preferred-*` counterparts clear it (`null`). A value flag and its `--clear-…` flag conflict, and at least one option is required. `--file` takes a `PendingTaskUpdate` JSON object of fields to change; a flag overrides the same field from the file. The CLI sends one `PATCH` and the Hub merges it, including individual `routing` and `execution` fields. Prints a `TaskReceipt`. Never editable: `kind`, `parentTaskId`, `sourceTaskId`, `clientRef` |
 | `myrlet update worker:<id> [--permission-tier worker\|owner] [--name <t>] [--role <r>]...` | Admin | Set any present Worker attribute; never creates a credential or Agent identity |
 | `myrlet update space:<id> --name <name>` | Admin | Rename a Space |
 | `myrlet update prompt:<scope> --file <path>` | Admin | Create or replace the scope's one Prompt from a UTF-8 Markdown file; the Space or Worker must exist |

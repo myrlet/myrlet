@@ -30,7 +30,7 @@ pub const DEFAULT_HUB_URL: &str = "http://127.0.0.1:4140";
 const AFTER_HELP: &str = "\
 Targets: a bare target is a Task ID; other resources use worker:<id>, space:<id>,
 prompt:hub | prompt:space:<id> | prompt:worker:<id>, capability:<name>, device:<request-id>,
-credential:<id>, policy, webtoken, or password. --local selects Hub-local Root and never uses
+credential:<id>, message:<id>, policy, webtoken, or password. --local selects Hub-local Root and never uses
 HTTP. Results go to stdout; diagnostics go to stderr.
 
 Examples:
@@ -85,16 +85,16 @@ struct LocalTask {
 
 #[derive(Subcommand)]
 enum Verb {
-    /// List tasks, workers, spaces, prompts, capabilities, or devices
+    /// List tasks, messages, workers, spaces, prompts, capabilities, or devices
     #[command(subcommand, arg_required_else_help = false)]
     List(ListCommand),
-    /// Show one Task, worker:<id>, space:<id>, prompt:<scope>, or policy
+    /// Show one Task, worker:<id>, message:<id>, space:<id>, prompt:<scope>, or policy
     ///
     /// A prompt prints its Markdown, or the full record including isDefault with --json.
     ///
-    /// Credential: Worker, Owner, or Admin for a Task; Owner or Admin otherwise.
+    /// Credential: Worker, Owner, or Admin for a Task or Inbox message; Owner or Admin otherwise.
     Show {
-        /// <task-id>, worker:<id>, space:<id>, prompt:<scope>, or policy
+        /// <task-id>, worker:<id>, message:<id>, space:<id>, prompt:<scope>, or policy
         #[arg(value_parser = Target::parse)]
         target: Target,
     },
@@ -113,10 +113,11 @@ enum Verb {
         #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
         output: String,
     },
-    /// Create a draft Task, space:<id>, capability:<name>, webtoken, or password
+    /// Create a draft Task, Inbox message, space:<id>, capability:<name>, webtoken, or password
     ///
-    /// create task --title <t> saves a draft that is never authorized for execution; release
-    /// it with `myrlet trigger <task-id>`. create space:<id> --name <name>; create
+    /// create task --title <t> saves a draft for manual or scheduled release.
+    /// create message --message <text> sends to the Inbox with a Worker credential.
+    /// create space:<id> --name <name>; create
     /// capability:<name> --description <text>; create webtoken --local; create password
     /// --local. A passphrase is read twice from the controlling terminal with echo disabled,
     /// never from an argument. A scope's Prompt is written with `update prompt:<scope>`.
@@ -124,14 +125,14 @@ enum Verb {
     /// Credential: Owner or Admin for task; Admin for space or capability; Local Root with
     /// --local for webtoken or password.
     Create(Box<resource::CreateArgs>),
-    /// Edit a Task, worker:<id>, space:<id>, prompt:<scope>, or the approval policy
+    /// Edit a Task, message:<id>, worker:<id>, space:<id>, prompt:<scope>, or the approval policy
     ///
     /// update <task-id> edits an unclaimed Task; omitted fields stay unchanged and at least
     /// one edit is required. update worker:<id> sets --permission-tier, --name, or --role;
     /// update space:<id> --name; update prompt:<scope> --file <path> creates or replaces the
     /// scope's Prompt; update policy --auto-approve <bool>.
     ///
-    /// Credential: Owner or Admin for a Task; Admin otherwise.
+    /// Credential: Owner or Admin for a Task, sender for message text, Admin for read state or administration.
     Update(Box<resource::UpdateArgs>),
     /// Delete space:<id>, prompt:<scope>, or capability:<name>
     ///
@@ -234,16 +235,20 @@ enum Verb {
         #[arg(value_parser = task_target)]
         task_id: String,
     },
-    /// Hand a follow-up (or --steer) message to the live execution
+    /// Append to an Inbox message or send input to a live Task
     ///
     /// Accepted never means consumed; a settled manual Task accepts a follow-up as the next
     /// turn in the same native Session. Exits 1 unless accepted; repeat an uncertain request
     /// with the same --request-id.
     ///
-    /// Credential: Owner or Admin.
+    /// Credential: Owner or Admin for live input. Only the sender can append Inbox text.
     Append {
-        #[arg(value_parser = task_target)]
-        task_id: String,
+        /// Bare Task ID or message:<id>
+        #[arg(value_parser = Target::parse)]
+        target: Target,
+        /// Inbox only. Reuse on retries to avoid duplicate text.
+        #[arg(long, conflicts_with_all = ["steer", "request_id"])]
+        idempotency_key: Option<String>,
         #[arg(long, allow_hyphen_values = true)]
         message: String,
         /// Steer the active turn instead of queueing a follow-up

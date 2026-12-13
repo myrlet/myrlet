@@ -22,6 +22,10 @@ fn label(command: &Command) -> &'static str {
         Command::Pair { .. } => "pair",
         Command::ImportWorker { .. } => "import worker",
         Command::List(ListCommand::Tasks { .. }) => "list tasks",
+        Command::List(ListCommand::Messages { .. }) => "list messages",
+        Command::Show(ShowCommand::Message { .. }) => "show message",
+        Command::Create(CreateCommand::Message { .. }) => "create message",
+        Command::Update(UpdateCommand::Message { .. }) => "update message",
         Command::List(ListCommand::Workers) => "list workers",
         Command::List(ListCommand::Spaces) => "list spaces",
         Command::List(ListCommand::Prompts) => "list prompts",
@@ -96,6 +100,29 @@ fn label(command: &Command) -> &'static str {
 fn every_command_parses_to_its_operation() {
     let cases: &[(&[&str], &str)] = &[
         (&["list", "tasks"], "list tasks"),
+        (&["list", "messages", "--limit", "10"], "list messages"),
+        (&["create", "message", "--message", "FYI"], "create message"),
+        (
+            &["show", "message:msg_0123456789abcdef0123456789abcdef"],
+            "show message",
+        ),
+        (
+            &[
+                "update",
+                "message:msg_0123456789abcdef0123456789abcdef",
+                "--read",
+            ],
+            "update message",
+        ),
+        (
+            &[
+                "append",
+                "message:msg_0123456789abcdef0123456789abcdef",
+                "--message",
+                "More",
+            ],
+            "update message",
+        ),
         (&["list", "workers"], "list workers"),
         (&["list", "spaces"], "list spaces"),
         (&["list", "prompts"], "list prompts"),
