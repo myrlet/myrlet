@@ -98,6 +98,7 @@ impl ProcessRunner {
             source,
         })?;
         let mut command = Command::new(spec.program);
+        command.env_remove("MYRLET_ADMIN_TOKEN");
         command
             .args(spec.args)
             .stdin(match spec.stdin {

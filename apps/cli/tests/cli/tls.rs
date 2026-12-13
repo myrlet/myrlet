@@ -100,8 +100,8 @@ async fn verify_cli_https() {
             let _ = tls.shutdown().await;
         }
     });
-    let home = short_worker_home("worker-bearer");
     let url = format!("https://{addr}");
+    let home = short_worker_home("worker-bearer", &url);
     let rejected = run_cli(&url, home.path(), None).await;
     assert!(!rejected.status.success(), "unknown root must fail");
     let accepted = run_cli(&url, home.path(), Some(&ca)).await;

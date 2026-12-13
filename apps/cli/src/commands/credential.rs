@@ -73,7 +73,7 @@ pub async fn select(
             ))
         }
         Err(error) if error.may_fall_back() && !requires_admin => {
-            let worker = load_worker_credentials(&home.worker_credentials())
+            let worker = load_worker_credentials(&home.worker_credentials(), &configured_origin)
                 .map_err(|error| CliError::Runtime(error.to_string()))?;
             Ok(SelectedCredential::Worker {
                 token: worker.credential,

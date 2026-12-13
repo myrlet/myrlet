@@ -124,9 +124,13 @@ async fn a_linked_task_still_starts_a_fresh_session_with_one_bootstrap() {
         &home,
         &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
     );
-    worker::credentials::save_credentials(&home.worker_credentials(), &support::credentials())
-        .expect("credentials");
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    worker::credentials::save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+        &config.hub,
+    )
+    .expect("credentials");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);

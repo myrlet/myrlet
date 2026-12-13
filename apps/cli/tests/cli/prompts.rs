@@ -77,7 +77,7 @@ async fn prompt_crud_sends_the_canonical_routes_and_bodies() {
 async fn prompt_writes_require_admin_and_never_fall_back_to_a_worker() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", &url);
     let dir = tempfile::tempdir().unwrap();
     let prompt_file = dir.path().join("hub.md");
     std::fs::write(&prompt_file, "# Hub\n").unwrap();

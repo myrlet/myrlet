@@ -92,7 +92,7 @@ async fn the_entrypoint_converges_a_paired_worker_left_unapproved() {
         let credentials = home.join("worker/credentials.json");
         let document = std::fs::read_to_string(&credentials).expect("pairing wrote credentials");
         let parsed: serde_json::Value = serde_json::from_str(&document).expect("credentials");
-        let worker_id = parsed["workerId"]
+        let worker_id = parsed["credentials"]["workerId"]
             .as_str()
             .expect("the credential names a worker")
             .to_owned();

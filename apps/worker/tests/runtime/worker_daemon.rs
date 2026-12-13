@@ -132,26 +132,37 @@ fn credentials_are_private_and_fail_closed() {
     let path = home.worker_credentials();
     let credentials = support::credentials();
 
-    save_credentials(&path, &credentials).expect("save credentials");
+    save_credentials(&path, &credentials, "https://example.test").expect("save credentials");
     let mode = std::fs::metadata(&path)
         .expect("metadata")
         .permissions()
         .mode()
         & 0o777;
     assert_eq!(mode, 0o600, "credentials must be owner-only");
-    assert_eq!(load_credentials(&path).expect("load"), credentials);
+    assert_eq!(
+        load_credentials(&path, "https://example.test").expect("load"),
+        credentials
+    );
+    assert!(load_credentials(&path, "http://example.test").is_err());
+    assert!(load_credentials(&path, "https://example.test:8443").is_err());
     let debug = format!("{credentials:?}");
     assert!(debug.contains("<redacted>"), "Debug must redact: {debug}");
     assert!(!debug.contains(CREDENTIAL), "Debug leaked the credential");
 
     std::fs::remove_file(&path).expect("remove credentials");
-    assert!(load_credentials(&path).is_err(), "missing must fail closed");
+    assert!(
+        load_credentials(&path, "https://example.test").is_err(),
+        "missing must fail closed"
+    );
     write_private_file_atomic(&path, b"{not json").expect("write corrupt");
-    assert!(load_credentials(&path).is_err(), "corrupt must fail closed");
-    save_credentials(&path, &credentials).expect("save again");
+    assert!(
+        load_credentials(&path, "https://example.test").is_err(),
+        "corrupt must fail closed"
+    );
+    save_credentials(&path, &credentials, "https://example.test").expect("save again");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
     assert!(
-        load_credentials(&path).is_err(),
+        load_credentials(&path, "https://example.test").is_err(),
         "permissive must fail closed"
     );
 }

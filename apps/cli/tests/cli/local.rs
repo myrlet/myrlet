@@ -48,7 +48,7 @@ fn context_reply() -> TaskContext {
 #[cfg(unix)]
 #[tokio::test]
 async fn context_prints_the_complete_markdown() {
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", "http://localhost");
     let context = context_reply();
     let (server, _socket) = serve_one_local_request(
         home.path(),
@@ -92,7 +92,7 @@ async fn context_prints_the_complete_markdown() {
 #[cfg(unix)]
 #[tokio::test]
 async fn context_json_prints_the_full_local_reply() {
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", "http://localhost");
     let context = context_reply();
     let (server, _socket) = serve_one_local_request(
         home.path(),
@@ -143,7 +143,7 @@ async fn an_incomplete_context_is_a_runtime_error_with_no_stdout() {
             "warnings": [],
         }),
     ] {
-        let home = short_worker_home("worker-bearer");
+        let home = short_worker_home("worker-bearer", "http://localhost");
         let (server, _socket) = serve_one_local_request(home.path(), reply.clone());
         let (code, stdout, stderr) = run_with_home(
             &["context", "R1DX502S605EFK24"],
@@ -164,7 +164,7 @@ async fn an_incomplete_context_is_a_runtime_error_with_no_stdout() {
 
 #[tokio::test]
 async fn progress_uses_only_the_local_control_socket() {
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", "http://localhost");
     let (server, _socket) = serve_one_local_request(
         home.path(),
         json!({
@@ -204,7 +204,7 @@ async fn result_modes_send_the_documented_operations() {
         (Some("--check"), "result_check"),
         (Some("--status"), "result_status"),
     ] {
-        let home = short_worker_home("worker-bearer");
+        let home = short_worker_home("worker-bearer", "http://localhost");
         let (server, _socket) = serve_one_local_request(
             home.path(),
             json!({
@@ -229,7 +229,7 @@ async fn result_modes_send_the_documented_operations() {
 
 #[tokio::test]
 async fn attach_resolves_a_relative_path_against_the_current_directory() {
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", "http://localhost");
     let (server, _socket) = serve_one_local_request(
         home.path(),
         json!({
@@ -259,7 +259,7 @@ async fn attach_resolves_a_relative_path_against_the_current_directory() {
 
 #[tokio::test]
 async fn link_carries_an_optional_title() {
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", "http://localhost");
     let (server, _socket) = serve_one_local_request(
         home.path(),
         json!({

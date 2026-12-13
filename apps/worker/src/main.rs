@@ -54,7 +54,10 @@ fn run() -> Result<(), String> {
         worker::boundary::warn_shared();
     }
     let config = owned(WorkerConfig::load(&home.worker_config()))?;
-    let credentials = owned(credentials::load_credentials(&home.worker_credentials()))?;
+    let credentials = owned(credentials::load_credentials(
+        &home.worker_credentials(),
+        &config.hub,
+    ))?;
     let runtime = owned(WorkerRuntime::new(home, config, credentials))?;
     new_runtime()?.block_on(async move {
         let (sender, receiver) = watch::channel(false);

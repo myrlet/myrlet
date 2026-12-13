@@ -23,7 +23,7 @@ async fn login_reports_terminal_device_states_instead_of_cursor_expiry() {
         let hub = Hub::default();
         *hub.device_token_reply.lock().unwrap() = reply;
         let url = start(hub).await;
-        let home = short_worker_home("worker-bearer");
+        let home = short_worker_home("worker-bearer", &url);
 
         let (status, _out, err) = run_with_home(&["login"], &url, None, home.path()).await;
         assert_eq!(status, ExitCode::from(1u8), "{err}");
@@ -41,7 +41,7 @@ async fn login_reports_terminal_device_states_instead_of_cursor_expiry() {
 async fn a_json_login_emits_one_stdout_object_and_progress_on_stderr() {
     let hub = Hub::default();
     let url = start(hub).await;
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", &url);
 
     let (status, out, err) = run_with_home(&["--json", "login"], &url, None, home.path()).await;
     assert_eq!(status, ExitCode::SUCCESS, "{err}");
@@ -101,7 +101,7 @@ async fn a_json_login_emits_one_stdout_object_and_progress_on_stderr() {
 async fn a_readable_root_credential_is_preferred_over_the_worker_file() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", &url);
     save_admin(home.path(), &url, "{{SECRET_hxhw2ihd}}");
 
     let (code, _, err) = run_with_home(&["list", "tasks"], &url, None, home.path()).await;
@@ -117,7 +117,7 @@ async fn a_readable_root_credential_is_preferred_over_the_worker_file() {
 async fn an_unreadable_admin_file_falls_back_to_the_worker_credential() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", &url);
     let path = home.path().join("credentials.json");
     std::fs::write(&path, b"{}").unwrap();
     #[cfg(unix)]
@@ -144,7 +144,7 @@ async fn an_unreadable_admin_file_falls_back_to_the_worker_credential() {
 async fn a_malformed_root_credential_fails_closed_instead_of_downgrading() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", &url);
     let path = home.path().join("credentials.json");
     std::fs::write(&path, br#"{"hubOrigin":"http://127.0.0.1:9"}"#).unwrap();
     #[cfg(unix)]
@@ -163,7 +163,7 @@ async fn a_malformed_root_credential_fails_closed_instead_of_downgrading() {
 async fn a_stored_admin_credential_sends_only_the_real_request() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", &url);
     save_admin(home.path(), &url, "{{SECRET_hxhw2ihd}}");
 
     let (code, _, err) = run_with_home(&["list", "tasks"], &url, None, home.path()).await;
@@ -184,7 +184,7 @@ async fn a_stored_admin_credential_sends_only_the_real_request() {
 async fn a_credential_bound_to_another_origin_is_refused_locally() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", &url);
     save_admin(home.path(), "http://127.0.0.1:9", "{{SECRET_hxhw2ihd}}");
 
     let (code, _, err) = run_with_home(&["list", "tasks"], &url, None, home.path()).await;
@@ -197,7 +197,7 @@ async fn a_credential_bound_to_another_origin_is_refused_locally() {
 async fn the_explicit_override_wins_and_is_not_forwarded_to_another_origin() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", &url);
     save_admin(home.path(), &url, "{{SECRET_hxhw2ihd}}");
 
     let (code, _, err) = run_with_home(
@@ -218,7 +218,7 @@ async fn the_explicit_override_wins_and_is_not_forwarded_to_another_origin() {
 #[tokio::test]
 async fn logout_clears_the_local_admin_credential_only() {
     let url = "http://127.0.0.1:1";
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", &url);
     save_admin(home.path(), url, "{{SECRET_hxhw2ihd}}");
     assert!(home.path().join("credentials.json").exists());
 
@@ -234,7 +234,7 @@ async fn logout_clears_the_local_admin_credential_only() {
 async fn credential_lifecycle_commands_honour_the_json_output_contract() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", &url);
     save_admin(home.path(), &url, "{{SECRET_hxhw2ihd}}");
 
     let (code, out, err) = run_with_home(
@@ -275,7 +275,7 @@ async fn credential_lifecycle_commands_honour_the_json_output_contract() {
 
 #[tokio::test]
 async fn whoami_does_not_mix_an_override_with_the_stored_identity() {
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", "https://old.example");
     save_admin(home.path(), "https://old.example", "old-id");
     let (code, out, err) = run_with_home(
         &["--json", "whoami"],
@@ -296,7 +296,7 @@ async fn whoami_does_not_mix_an_override_with_the_stored_identity() {
 async fn whoami_reports_the_stored_credential_without_sending_it() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", &url);
     save_admin(home.path(), &url, "{{SECRET_hxhw2ihd}}");
 
     let (code, out, err) = run_with_home(&["--json", "whoami"], &url, None, home.path()).await;
@@ -310,7 +310,7 @@ async fn whoami_reports_the_stored_credential_without_sending_it() {
 async fn local_devices_fails_closed_without_a_socket_and_never_uses_http() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", &url);
 
     let (code, _, err) = run_with_home(
         &["list", "devices", "--local"],
@@ -409,7 +409,7 @@ async fn every_local_root_operation_uses_the_socket_and_never_http() {
     for (args, operation, reply, needle) in cases {
         let hub = Hub::default();
         let url = start(hub.clone()).await;
-        let home = short_worker_home("worker-bearer");
+        let home = short_worker_home("worker-bearer", &url);
         let server = serve_one_local_admin_request(home.path(), reply);
         let (code, out, err) =
             run_with_home(&args, &url, Some("ignored-admin-token"), home.path()).await;
@@ -425,7 +425,7 @@ async fn every_local_root_operation_uses_the_socket_and_never_http() {
 async fn devices_list_shows_issued_credentials_and_revoke_uses_the_listed_id() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", &url);
     save_admin(home.path(), &url, "{{SECRET_hxhw2ihd}}");
 
     let (code, out, err) =

@@ -428,7 +428,10 @@ pub(crate) fn enroll_extra_worker(entry: &Entrypoint, cli: &Path, other_home: &P
     let creds = std::fs::read_to_string(other_home.join("worker/credentials.json"))
         .expect("other worker credentials");
     let parsed: serde_json::Value = serde_json::from_str(&creds).expect("credentials json");
-    parsed["workerId"].as_str().expect("workerId").to_owned()
+    parsed["credentials"]["workerId"]
+        .as_str()
+        .expect("workerId")
+        .to_owned()
 }
 
 impl Drop for Entrypoint {

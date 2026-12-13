@@ -80,7 +80,7 @@ Hub Local Root provides first-run bootstrap and recovery without requiring an ex
   exact syntax is owned by the [CLI reference](../../skills/myrlet/references/cli.md#administration).
   In a container, run the same command inside the Hub container as UID 0.
 - Local Root can approve or deny any pending Admin Device Authorization request, create the initial shared Web login credential (random Web Admin Token or chosen passphrase), rotate that credential in either mode, revoke an individual Admin CLI credential, and revoke all remote Admin credentials. A newly created or rotated Web token is displayed once to the operator's terminal; a chosen passphrase is read twice from the controlling terminal with echo disabled and is never displayed. Neither the passphrase nor the token is persisted by the CLI or written to logs. All mutations go through the Hub's existing single-writer path; the CLI never writes SQLite directly.
-- Local Root is never stored in the Hub database and cannot be issued, rotated, disabled, or revoked through HTTP or by a remote Admin. If the Hub-local socket is unavailable, Local Root operations fail closed; there is no HTTP fallback.
+- Local Root verifies peer UID before reading and allows three seconds each for reading and writing one line. Local Root is never stored in the Hub database and cannot be issued, rotated, disabled, or revoked through HTTP or by a remote Admin. If the Hub-local socket is unavailable, Local Root operations fail closed; there is no HTTP fallback.
 
 ### Admin CLI credentials
 
@@ -167,7 +167,7 @@ principals do not receive global Worker or Task runtime observability.
 - Only Admin may change the server-stored Worker permission tier to `worker` or `owner`; a Worker cannot elevate itself through pairing, inventory, or API payloads.
 - Credential rotation invalidates the previous credential immediately and closes active WSS sessions while preserving the Worker's permission tier. Task coordination writes revalidate the original credential and current tier inside the single-writer transaction, before any mutation or idempotent reply. A queued request using a rotated or revoked credential is rejected; a demoted Worker cannot coordinate.
 - Re-pairing a revoked Worker starts a fresh trust decision, resets its permission tier to `worker`, and clears its stored inventory; an Admin must explicitly promote it again if needed.
-- Worker stores its binding atomically in `worker/credentials.json` with mode `0600` (POSIX) or equivalent owner-only ACL. Missing or corrupt credential files fail closed rather than silently generating a new identity.
+- Worker stores `{ hubOrigin, credentials: { workerId, credential } }` atomically in `worker/credentials.json` with mode `0600` (POSIX) or equivalent owner-only ACL. Pairing binds the canonical HTTP(S) origin of the contacted Hub. Import uses the local configuration or the CLI Hub URL if unconfigured. CLI and daemon reject missing, corrupt or mismatched bindings before sending. Child processes inherit the native environment with `MYRLET_ADMIN_TOKEN` removed.
 - Revocation removes trust and disconnects the Worker. Token and pairing-code plaintext must never appear in Task data, logs, code, or release artifacts.
 
 ## Worker Trust and Approval

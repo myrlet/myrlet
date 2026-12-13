@@ -6,6 +6,21 @@ use std::fs::{self, Metadata};
 use std::io::{ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
 
+/// Unlink a leftover socket after the instance lock is held; a non-socket entry is refused.
+#[cfg(unix)]
+pub fn remove_stale_socket(path: &Path) -> Result<(), std::io::Error> {
+    use std::os::unix::fs::FileTypeExt;
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_socket() => std::fs::remove_file(path),
+        Ok(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!("{path:?} exists and is not a socket; refusing to replace it"),
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 const ENV_MYRLET_HOME: &str = "MYRLET_HOME";
 
 /// Declares `root`-relative accessors so the layout has exactly one definition.
@@ -494,4 +509,23 @@ mod tests {
                 if source.kind() == ErrorKind::PermissionDenied
         ));
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn only_an_actual_socket_is_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file");
+    let socket = dir.path().join("socket");
+    fs::write(&file, b"keep").unwrap();
+    assert!(remove_stale_socket(&file).is_err());
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&socket, &link).unwrap();
+    assert!(remove_stale_socket(&link).is_err());
+    assert!(link.is_symlink());
+    drop(listener);
+    remove_stale_socket(&socket).unwrap();
+    assert!(!socket.exists());
+    assert_eq!(fs::read(file).unwrap(), b"keep");
 }

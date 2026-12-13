@@ -27,19 +27,24 @@ pub enum CredentialsError {
 }
 
 /// Load the stored binding, verifying `0600`-style ownership first. Never generates one.
-pub fn load_credentials(path: &Path) -> Result<WorkerCredentials, CredentialsError> {
-    Ok(load_worker_credentials(path)?)
+pub fn load_credentials(path: &Path, hub: &str) -> Result<WorkerCredentials, CredentialsError> {
+    Ok(load_worker_credentials(path, hub)?)
 }
 
 /// Store the binding atomically with owner-only permissions.
 pub fn save_credentials(
     path: &Path,
     credentials: &WorkerCredentials,
+    hub: &str,
 ) -> Result<(), CredentialsError> {
     if !credentials.is_complete() {
         return Err(LoadError::Incomplete(path.to_path_buf()).into());
     }
-    let bytes = serde_json::to_vec(credentials).map_err(CredentialsError::Serialize)?;
+    let doc = protocol::WorkerBinding {
+        hub_origin: protocol::canonical_origin(hub).ok_or(LoadError::Origin)?,
+        credentials: credentials.clone(),
+    };
+    let bytes = serde_json::to_vec(&doc).map_err(CredentialsError::Serialize)?;
     write_private_file_atomic(path, &bytes)?;
     Ok(())
 }
@@ -93,7 +98,7 @@ pub async fn pair_with_hub(
     if !credentials.is_complete() {
         return Err(LoadError::Incomplete(credentials_path.to_path_buf()).into());
     }
-    save_credentials(credentials_path, &credentials)?;
+    save_credentials(credentials_path, &credentials, hub_url)?;
     Ok(credentials)
 }
 

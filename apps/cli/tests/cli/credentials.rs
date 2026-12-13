@@ -6,7 +6,7 @@ use crate::support::*;
 async fn worker_tier_commands_use_the_worker_credential_and_admin_commands_do_not() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", &url);
 
     // A read/coordination command with no Admin token falls back to the Worker credential.
     let (code, _, err) = run_with_home(&["list", "tasks"], &url, None, home.path()).await;
@@ -66,7 +66,7 @@ async fn worker_tier_commands_use_the_worker_credential_and_admin_commands_do_no
 async fn admin_commands_never_send_a_worker_credential() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    let home = short_worker_home("worker-bearer");
+    let home = short_worker_home("worker-bearer", &url);
     let dir = tempfile::tempdir().unwrap();
     let prompt = dir.path().join("hub.md");
     std::fs::write(&prompt, "# Hub\n").unwrap();
@@ -113,4 +113,15 @@ async fn worker_commands_fail_closed_without_any_credential() {
     let (code, _, err) = run_with_home(&["list", "tasks"], &url, None, home.path()).await;
     assert_eq!(code, ExitCode::from(1u8));
     assert!(err.contains("credential"), "{err}");
+}
+
+#[tokio::test]
+async fn a_worker_binding_never_crosses_origins() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", "https://other.example");
+    let (code, _, error) = run_with_home(&["list", "tasks"], &url, None, home.path()).await;
+    assert_ne!(code, ExitCode::SUCCESS);
+    assert!(error.contains("different Hub origin"));
+    assert!(hub.all().is_empty());
 }
