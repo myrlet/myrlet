@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 
-use execution::credentials::{save_credentials, WorkerCredentials};
+use worker_sdk::credentials::{save_credentials, WorkerCredentials};
 use execution::WorkerConfig;
 use protocol::{ExecutorKind, MyrletHome, WorkerId};
 use worker::runtime::WorkerRuntime;

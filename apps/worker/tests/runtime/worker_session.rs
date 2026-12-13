@@ -7,7 +7,7 @@ use crate::support;
 
 use std::time::Duration;
 
-use execution::credentials::save_credentials;
+use worker_sdk::credentials::save_credentials;
 use execution::WorkerConfig;
 use protocol::{LocalCommand, TaskId};
 use support::{eventually, temp_home, write_config, Report};

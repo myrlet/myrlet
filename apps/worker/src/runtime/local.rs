@@ -17,7 +17,7 @@ use tokio::net::{UnixListener, UnixStream};
 use super::context;
 use super::progress::ProgressOutcome;
 use super::{RuntimeCore, RuntimeError};
-use crate::reporting::ReportError;
+use worker_sdk::reporting::ReportError;
 
 /// One control request is a single small JSON line naming a Task ID. Bound the line so a
 /// local client cannot make the Worker buffer an unbounded request.
@@ -61,7 +61,7 @@ pub(super) async fn serve(core: Arc<RuntimeCore>, socket_path: &Path) -> Result<
 
 /// Serve one CLI request under the shared request bound and write one JSON reply line.
 async fn handle(core: Arc<RuntimeCore>, stream: UnixStream) {
-    match tokio::time::timeout(execution::tls::HTTP_TIMEOUT, handle_request(core, stream)).await {
+    match tokio::time::timeout(worker_sdk::tls::HTTP_TIMEOUT, handle_request(core, stream)).await {
         Ok(()) => {}
         Err(_) => tracing::debug!("control request exceeded the request timeout"),
     }

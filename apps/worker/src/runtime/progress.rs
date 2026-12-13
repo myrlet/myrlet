@@ -12,7 +12,7 @@ use protocol::TaskId;
 use super::blocking;
 use super::intent::{classify, next_stamp, PendingIntent};
 use super::RuntimeCore;
-use crate::reporting::ReportError;
+use worker_sdk::reporting::ReportError;
 
 /// The local outcome of one reconciliation, so the control socket can answer honestly.
 #[derive(Debug, Clone, PartialEq, Eq)]

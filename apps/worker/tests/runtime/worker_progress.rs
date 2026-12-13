@@ -610,7 +610,7 @@ async fn a_stopped_worker_recovers_the_latest_progress_file_after_restart() {
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    execution::credentials::save_credentials(
+    worker_sdk::credentials::save_credentials(
         &home.worker_credentials(),
         &support::credentials(),
         &config.hub,

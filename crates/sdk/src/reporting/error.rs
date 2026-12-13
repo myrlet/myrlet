@@ -8,7 +8,7 @@ use protocol::{ClaimTaskResponse, ErrorResponse, ProgressValidationError, Result
 /// refusal that committed nothing but is not a lost race: it keeps the code and the Hub's
 /// size/limit message so the Worker can report it. Every other conflict
 /// (`AlreadyClaimed`, `InvalidTransition`, ...) means another claim or state change won.
-pub(super) fn claim_conflict(
+pub(crate) fn claim_conflict(
     task_id: &str,
     body: &[u8],
 ) -> Result<Option<ClaimTaskResponse>, ReportError> {
@@ -76,7 +76,7 @@ pub enum ReportError {
 impl ReportError {
     /// Whether retrying later can plausibly succeed (the Task stays pending).
     /// The Hub refused a claim because the Task's complete Context exceeds the budget.
-    pub(crate) fn is_context_too_large(&self) -> bool {
+    pub fn is_context_too_large(&self) -> bool {
         matches!(self, Self::Response { code: Some(code), .. } if code == CONTEXT_TOO_LARGE)
     }
 

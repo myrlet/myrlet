@@ -18,7 +18,7 @@ use protocol::{result_sha256, ResultReceipt, ResultReportRequest, TaskId};
 use super::blocking::{self, BlockingError};
 use super::intent::{classify, next_stamp, PendingIntent};
 use super::RuntimeCore;
-use crate::reporting::ReportError;
+use worker_sdk::reporting::ReportError;
 
 impl RuntimeCore {
     /// Reconcile the Hub Result with the current local content.

@@ -9,7 +9,7 @@ use crate::support;
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
-use execution::credentials::save_credentials;
+use worker_sdk::credentials::save_credentials;
 use execution::TaskStore;
 use execution::WorkerConfig;
 use support::{process_alive, temp_home, write_config, KillOnDrop, Report};

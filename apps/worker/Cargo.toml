@@ -10,24 +10,18 @@ name = "worker"
 path = "src/main.rs"
 
 [dependencies]
-bytes = "1"
 futures.workspace = true
 libc.workspace = true
 protocol.workspace = true
 execution.workspace = true
-reqwest.workspace = true
+worker-sdk.workspace = true
 rustls.workspace = true
-rustls-pki-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-tokio-rustls.workspace = true
-tokio-tungstenite.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-url.workspace = true
-uuid.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
@@ -35,6 +29,7 @@ axum.workspace = true
 flate2.workspace = true
 libc.workspace = true
 tempfile.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true

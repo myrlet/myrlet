@@ -11,10 +11,9 @@
 use std::future::Future;
 use std::time::Duration;
 
-use futures::{SinkExt, StreamExt};
+use futures::SinkExt;
 use protocol::HubHeartbeatAckPayload;
 use protocol::HubWakeupPayload;
-use protocol::HubWelcomePayload;
 use protocol::SlotId;
 use protocol::TaskCancelPayload;
 use protocol::TaskCancelledAckPayload;
@@ -24,18 +23,18 @@ use protocol::WorkerHeartbeatPayload;
 use protocol::WorkerHelloPayload;
 use protocol::WorkerWireEnvelope;
 use protocol::WorkerWireKind;
-use protocol::WORKER_PROTOCOL_VERSION;
 use serde::Serialize;
 use serde_json::Value;
 use std::sync::Arc;
 
 use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, Interval, MissedTickBehavior};
+use worker_sdk::session::{self, HandshakeError};
+use worker_sdk::wss::{self, HubSink, WssError};
 
 use super::control::{ControlReplies, ControlReplyOut, CONTROL_REPLY_QUEUE};
 use super::{RuntimeCore, RuntimeError};
 use crate::boundary::{self, Boundary};
-use crate::wss::{self, HubSink, HubSource, WssError};
 
 /// How one WSS session ended.
 pub(super) enum Outcome {
@@ -81,37 +80,35 @@ impl RuntimeCore {
         // A pending connect, hello, or welcome has no frame to observe shutdown, so select on
         // the shutdown channel itself. Without this a `SIGTERM` during the handshake leaves the
         // session future pending until an external bound fires, and `drain` never runs.
-        let handshake = async {
-            let socket = wss::connect(&hub_url, &self.creds.credential, &self.tls).await?;
-            let (mut sink, mut source) = socket.split();
-            self.send_hello(&mut sink).await?;
-            let welcome = await_welcome(&mut source).await?;
-            Ok::<_, RuntimeError>((sink, source, welcome))
+        let hello = WorkerHelloPayload {
+            inventory: self.config.inventory(),
+            retained_task_ids: self.store.retained_task_ids(),
         };
-        let (mut sink, mut source, welcome) = tokio::select! {
+        let registered = session::connect_and_register(
+            &hub_url,
+            &self.creds.credential,
+            &self.tls,
+            &self.creds.worker_id,
+            hello,
+        );
+        let registered = tokio::select! {
             _ = shutdown.wait_for(|requested| *requested) => {
                 self.shutting_down.store(true, std::sync::atomic::Ordering::SeqCst);
                 return Ok(Outcome::Shutdown);
             }
-            result = tokio::time::timeout(Duration::from_millis(protocol::LEASE_TTL_MS), handshake) => {
-                match result {
-                    Ok(result) => result?,
-                    Err(_) => {
-                        tracing::warn!("worker handshake timed out before hub.welcome");
-                        return Ok(Outcome::Lost);
-                    }
+            result = registered => match result {
+                Ok(registered) => registered,
+                Err(HandshakeError::TimedOut) => {
+                    tracing::warn!("worker handshake timed out before hub.welcome");
+                    return Ok(Outcome::Lost);
                 }
+                // A transport or framing failure is retryable, but it stays an `Err` so the
+                // connect loop keeps its escalating backoff instead of resetting it.
+                Err(error) => return Err(RuntimeError::Handshake(error)),
             }
         };
-        if welcome.worker_id != self.creds.worker_id {
-            return Err(RuntimeError::WorkerMismatch {
-                reported: welcome.worker_id,
-                expected: self.creds.worker_id.clone(),
-            });
-        }
-        if welcome.connection_id.is_empty() {
-            return Err(RuntimeError::NoConnectionId);
-        }
+        let welcome = registered.welcome;
+        let (mut sink, mut source) = (registered.sink, registered.source);
         // The Worker may have started before its local Hub created `MYRLET_HOME/hub/*`. The
         // first check runs before the Worker touches any Hub, so a footprint that appeared
         // since then is only visible here; re-apply the rule before this session is used, so
@@ -309,34 +306,34 @@ impl RuntimeCore {
         sink: &mut HubSink,
         future: impl Future<Output = T>,
     ) -> Result<T, RuntimeError> {
-        let mut future = std::pin::pin!(future);
-        loop {
-            tokio::select! {
-                value = future.as_mut() => return Ok(value),
-                _ = ticker.tick() => self.send_heartbeat(sink).await?,
-            }
+        let worker_id = self.creds.worker_id.clone();
+        session::heartbeat_while(
+            ticker,
+            sink,
+            &worker_id,
+            || self.heartbeat_payload(),
+            future,
+        )
+        .await
+        .map_err(RuntimeError::Wss)
+    }
+
+    /// The heartbeat body: connection liveness plus the live manual executions sampled from
+    /// in-memory state only, so a heartbeat never waits on native acknowledgement.
+    fn heartbeat_payload(&self) -> WorkerHeartbeatPayload {
+        WorkerHeartbeatPayload {
+            execution_states: super::control::execution_states(self),
         }
     }
 
-    /// Send `worker.hello`.
-    async fn send_hello(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
-        let payload = WorkerHelloPayload {
-            inventory: self.config.inventory(),
-            retained_task_ids: self.store.retained_task_ids(),
-        };
-        let envelope = self.envelope(WorkerWireKind::WorkerHello, None, payload);
-        wss::send(sink, &envelope).await?;
-        Ok(())
-    }
-
     pub(super) async fn send_heartbeat(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
-        // Sample the live manual executions from in-memory state only, so a heartbeat never
-        // waits on a native acknowledgement or another Task's work.
-        let payload = WorkerHeartbeatPayload {
-            execution_states: super::control::execution_states(self),
-        };
-        self.send_frame(sink, WorkerWireKind::WorkerHeartbeat, None, payload)
-            .await
+        self.send_frame(
+            sink,
+            WorkerWireKind::WorkerHeartbeat,
+            None,
+            self.heartbeat_payload(),
+        )
+        .await
     }
 
     /// Write one control answer on the session its request arrived on.
@@ -345,7 +342,12 @@ impl RuntimeCore {
         sink: &mut HubSink,
         out: ControlReplyOut,
     ) -> Result<(), RuntimeError> {
-        let mut envelope = self.envelope(WorkerWireKind::TaskControlResult, None, out.reply);
+        let mut envelope = session::envelope(
+            &self.creds.worker_id,
+            WorkerWireKind::TaskControlResult,
+            None,
+            out.reply,
+        );
         envelope.reply_to = Some(out.reply_to);
         wss::send(sink, &envelope).await?;
         Ok(())
@@ -370,37 +372,8 @@ impl RuntimeCore {
         slot_id: Option<SlotId>,
         payload: T,
     ) -> Result<(), RuntimeError> {
-        let envelope = self.envelope(kind, slot_id, payload);
-        wss::send(sink, &envelope).await?;
-        Ok(())
-    }
-
-    fn envelope<T>(
-        &self,
-        kind: WorkerWireKind,
-        slot_id: Option<SlotId>,
-        payload: T,
-    ) -> WorkerWireEnvelope<T> {
-        WorkerWireEnvelope {
-            v: WORKER_PROTOCOL_VERSION.to_owned(),
-            kind,
-            message_id: format!("msg_{}", uuid::Uuid::new_v4().simple()),
-            worker_id: self.creds.worker_id.clone(),
-            slot_id,
-            sent_at_ms: crate::now_ms(),
-            reply_to: None,
-            payload,
-        }
-    }
-}
-
-async fn await_welcome(source: &mut HubSource) -> Result<HubWelcomePayload, RuntimeError> {
-    loop {
-        let Some(envelope) = wss::next(source).await? else {
-            return Err(RuntimeError::NoWelcome);
-        };
-        if envelope.kind == WorkerWireKind::HubWelcome {
-            return Ok(serde_json::from_value(envelope.payload)?);
-        }
+        session::send_frame(sink, &self.creds.worker_id, kind, slot_id, payload)
+            .await
+            .map_err(RuntimeError::Wss)
     }
 }
