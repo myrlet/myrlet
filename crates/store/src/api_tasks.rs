@@ -13,7 +13,7 @@ use protocol::{
     TaskRecord, TaskTreeDirection, TaskTreeResponse, TriggerTaskRequest, WorkerId,
 };
 
-use crate::access::CoordinationCredential;
+use crate::access::Coordinator;
 use crate::archive::ArchiveDownload;
 use crate::deliverable::ArtifactDownload;
 use crate::{
@@ -36,45 +36,45 @@ pub struct RetentionSweep {
 store_facade! {
     conn,
     // Task coordination.
-    create_task(idempotency_key: String, task: TaskDefinition, owner: Option<CoordinationCredential>, now_ms: i64)
+    create_task(idempotency_key: String, task: TaskDefinition, owner: Coordinator, now_ms: i64)
         -> TaskMutation
     {
-        commands::create_task(conn, &idempotency_key, &task, owner.as_ref(), now_ms)
+        commands::create_task(conn, &idempotency_key, &task, &owner, now_ms)
     }
-    create_draft(idempotency_key: String, task: TaskDefinition, owner: Option<CoordinationCredential>, now_ms: i64)
+    create_draft(idempotency_key: String, task: TaskDefinition, owner: Coordinator, now_ms: i64)
         -> TaskMutation
     {
-        commands::create_draft(conn, &idempotency_key, &task, owner.as_ref(), now_ms)
+        commands::create_draft(conn, &idempotency_key, &task, &owner, now_ms)
     }
-    trigger_task(idempotency_key: String, task_id: TaskId, request: TriggerTaskRequest, caller: Option<CoordinationCredential>, now_ms: i64)
+    trigger_task(idempotency_key: String, task_id: TaskId, request: TriggerTaskRequest, caller: Coordinator, now_ms: i64)
         -> TriggerOutcome
     {
-        commands::trigger_task(conn, &idempotency_key, &task_id, &request, caller.as_ref(), now_ms)
+        commands::trigger_task(conn, &idempotency_key, &task_id, &request, &caller, now_ms)
     }
-    update_task(idempotency_key: String, task_id: TaskId, request: PendingTaskUpdate, caller: Option<CoordinationCredential>, now_ms: i64)
+    update_task(idempotency_key: String, task_id: TaskId, request: PendingTaskUpdate, caller: Coordinator, now_ms: i64)
         -> TaskMutation
     {
-        commands::update_task(conn, &idempotency_key, &task_id, &request, caller.as_ref(), now_ms)
+        commands::update_task(conn, &idempotency_key, &task_id, &request, &caller, now_ms)
     }
-    import_bundle(idempotency_key: String, request: TaskBundleImportRequest, owner: Option<CoordinationCredential>, now_ms: i64)
+    import_bundle(idempotency_key: String, request: TaskBundleImportRequest, owner: Coordinator, now_ms: i64)
         -> BundleOutcome
     {
-        bundle::import_bundle(conn, &idempotency_key, &request, owner.as_ref(), now_ms)
+        bundle::import_bundle(conn, &idempotency_key, &request, &owner, now_ms)
     }
-    cancel_task(idempotency_key: String, task_id: TaskId, request: CancelTaskRequest, caller: Option<CoordinationCredential>, now_ms: i64)
+    cancel_task(idempotency_key: String, task_id: TaskId, request: CancelTaskRequest, caller: Coordinator, now_ms: i64)
         -> CancellationOutcome
     {
-        commands::cancel_task(conn, &idempotency_key, &task_id, &request, caller.as_ref(), now_ms)
+        commands::cancel_task(conn, &idempotency_key, &task_id, &request, &caller, now_ms)
     }
-    control_target(task_id: TaskId, caller: Option<CoordinationCredential>)
+    control_target(task_id: TaskId, caller: Coordinator)
         -> commands::ControlTarget
     {
-        commands::control_target(conn, &task_id, caller.as_ref())
+        commands::control_target(conn, &task_id, &caller)
     }
-    take_ownership(idempotency_key: String, task_id: TaskId, caller: Option<CoordinationCredential>, now_ms: i64)
+    take_ownership(idempotency_key: String, task_id: TaskId, caller: Coordinator, now_ms: i64)
         -> TaskMutation
     {
-        commands::take_ownership(conn, &idempotency_key, &task_id, caller.as_ref(), now_ms)
+        commands::take_ownership(conn, &idempotency_key, &task_id, &caller, now_ms)
     }
 
     // Reads.

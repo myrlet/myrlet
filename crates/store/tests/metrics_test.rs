@@ -296,7 +296,12 @@ async fn freshness_is_fresh_stale_or_never_reported_by_acceptance_time() {
         .unwrap();
     assert_eq!(stale.metrics.freshness, MetricsFreshness::Stale);
     let detail = store
-        .worker_detail(worker.clone(), HashSet::new(), None, 0)
+        .worker_detail(
+            worker.clone(),
+            HashSet::new(),
+            store::access::WorkerView::Admin,
+            0,
+        )
         .await
         .unwrap();
     assert!(detail.worker.metrics.latest.is_some());

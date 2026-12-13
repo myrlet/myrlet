@@ -136,7 +136,7 @@ async fn finish_without_progress_and_cancel_is_never_overwritten() {
             "cc".into(),
             cancelled.id.clone(),
             cancel_request(),
-            None,
+            store::access::Coordinator::Admin,
             T0,
         )
         .await

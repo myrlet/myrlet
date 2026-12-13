@@ -84,15 +84,15 @@ async fn a_revoked_owner_can_no_longer_create_tasks() {
     let store = HubStore::open_in_memory().unwrap();
     list_capability(&store, "shell").await;
     let (worker_id, credential) = owner_worker(&store).await;
-    let caller = store::access::CoordinationCredential::new(worker_id.clone(), &credential);
+    let caller = store::access::Coordinator::worker(worker_id.clone(), &credential);
 
     // Baseline: an owner-tier Worker creates root and child Tasks before revocation.
     let (root, _, _) = store
-        .create_task("root".into(), definition("shell"), Some(caller.clone()), T0)
+        .create_task("root".into(), definition("shell"), caller.clone(), T0)
         .await
         .unwrap();
     store
-        .create_task("child".into(), child(&root.id), Some(caller.clone()), T0)
+        .create_task("child".into(), child(&root.id), caller.clone(), T0)
         .await
         .unwrap();
 
@@ -101,19 +101,14 @@ async fn a_revoked_owner_can_no_longer_create_tasks() {
     // Both a child write and a new root are refused inside the write transaction, even
     // though the request authenticated before the revoke committed.
     let denied_child = store
-        .create_task("child-2".into(), child(&root.id), Some(caller.clone()), T0)
+        .create_task("child-2".into(), child(&root.id), caller.clone(), T0)
         .await;
     assert!(
         matches!(denied_child, Err(StoreError::Unauthorized)),
         "{denied_child:?}"
     );
     let denied_root = store
-        .create_task(
-            "root-2".into(),
-            definition("shell"),
-            Some(caller.clone()),
-            T0,
-        )
+        .create_task("root-2".into(), definition("shell"), caller.clone(), T0)
         .await;
     assert!(
         matches!(denied_root, Err(StoreError::Unauthorized)),
@@ -126,9 +121,9 @@ async fn a_demoted_owner_can_no_longer_coordinate_tasks() {
     let store = HubStore::open_in_memory().unwrap();
     list_capability(&store, "shell").await;
     let (worker_id, credential) = owner_worker(&store).await;
-    let caller = store::access::CoordinationCredential::new(worker_id.clone(), &credential);
+    let caller = store::access::Coordinator::worker(worker_id.clone(), &credential);
     let (root, _, _) = store
-        .create_task("root".into(), definition("shell"), Some(caller.clone()), T0)
+        .create_task("root".into(), definition("shell"), caller.clone(), T0)
         .await
         .unwrap();
 
@@ -139,7 +134,7 @@ async fn a_demoted_owner_can_no_longer_coordinate_tasks() {
         .unwrap();
 
     let denied = store
-        .create_task("child".into(), child(&root.id), Some(caller.clone()), T0)
+        .create_task("child".into(), child(&root.id), caller.clone(), T0)
         .await;
     assert!(
         matches!(denied, Err(StoreError::OwnerTierRequired)),
@@ -157,7 +152,12 @@ async fn a_revoked_worker_can_no_longer_report_on_its_claim() {
     approve(&store).await;
 
     let (task, _, _) = store
-        .create_task("execute".into(), definition("shell"), None, T0)
+        .create_task(
+            "execute".into(),
+            definition("shell"),
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     store
@@ -227,9 +227,9 @@ async fn queued_coordination_with_rotated_credential_cannot_write_or_replay() {
     let store = HubStore::open_in_memory().unwrap();
     list_capability(&store, "shell").await;
     let (worker_id, credential) = owner_worker(&store).await;
-    let old = store::access::CoordinationCredential::new(worker_id.clone(), &credential);
+    let old = store::access::Coordinator::worker(worker_id.clone(), &credential);
     let task = store
-        .create_task("before".into(), definition("shell"), Some(old.clone()), T0)
+        .create_task("before".into(), definition("shell"), old.clone(), T0)
         .await
         .unwrap()
         .0;
@@ -239,13 +239,13 @@ async fn queued_coordination_with_rotated_credential_cannot_write_or_replay() {
         .unwrap();
     for key in ["before", "after"] {
         let denied = store
-            .create_task(key.into(), definition("shell"), Some(old.clone()), T0)
+            .create_task(key.into(), definition("shell"), old.clone(), T0)
             .await;
         assert!(matches!(denied, Err(StoreError::Unauthorized)));
     }
-    let current = store::access::CoordinationCredential::new(worker_id, &rotated.credential);
+    let current = store::access::Coordinator::worker(worker_id, &rotated.credential);
     let replay = store
-        .create_task("before".into(), definition("shell"), Some(current), T0)
+        .create_task("before".into(), definition("shell"), current, T0)
         .await
         .unwrap();
     assert!(replay.2);

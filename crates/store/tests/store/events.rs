@@ -9,7 +9,12 @@ async fn a_mutation_returns_every_event_its_transaction_committed_after_commit()
 
     // Creation of a ready Task commits both `task.created` and `task.queued`.
     let (root, events, replay) = store
-        .create_task("multi".into(), definition("root"), None, T0)
+        .create_task(
+            "multi".into(),
+            definition("root"),
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     assert!(!replay);
@@ -58,7 +63,12 @@ async fn a_mutation_returns_every_event_its_transaction_committed_after_commit()
 
     // An idempotent replay publishes nothing: the transaction wrote no new events.
     let (_, replay_events, replay) = store
-        .create_task("multi".into(), definition("root"), None, T0)
+        .create_task(
+            "multi".into(),
+            definition("root"),
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     assert!(replay);
@@ -75,7 +85,7 @@ async fn a_duplicate_cancellation_report_is_recorded_without_a_second_event() {
             "cancel-op".into(),
             record.id.clone(),
             cancel_request(),
-            None,
+            store::access::Coordinator::Admin,
             T0,
         )
         .await
@@ -176,7 +186,7 @@ async fn cancelling_an_unclaimed_task_keeps_the_operator_reason() {
             CancelTaskRequest {
                 reason: Some(reason.into()),
             },
-            None,
+            store::access::Coordinator::Admin,
             T0,
         )
         .await
@@ -210,7 +220,7 @@ async fn an_oversized_cancel_reason_is_rejected_before_any_write() {
             "cancel-oversized".into(),
             record.id.clone(),
             oversized,
-            None,
+            store::access::Coordinator::Admin,
             T0,
         )
         .await;
@@ -232,7 +242,7 @@ async fn an_oversized_cancel_reason_is_rejected_before_any_write() {
             CancelTaskRequest {
                 reason: Some(at_bound.clone()),
             },
-            None,
+            store::access::Coordinator::Admin,
             T0 + 1,
         )
         .await

@@ -2,7 +2,7 @@
 //! cancellation, and ownership takeover.
 //!
 //! Every coordination write first authenticates the writer's Task authority: the Admin
-//! principal (`None`) or the effective owner of the Task or one of its ancestors. There is
+//! principal or the effective owner of the Task or one of its ancestors. There is
 //! no version fence; the single writer checks the unclaimed precondition in the transaction.
 //!
 //! The implementations live beside this module, grouped by responsibility: `editing`
@@ -15,7 +15,7 @@ use std::collections::HashSet;
 
 use rusqlite::Transaction;
 
-use protocol::{HubEventEnvelope, TaskDefinition, TaskId, TaskStatus, WorkerId};
+use protocol::{HubEventEnvelope, TaskDefinition, TaskId, TaskStatus};
 
 use crate::capability::validate_required_capabilities as validate_capabilities;
 use crate::error::StoreError;
@@ -71,7 +71,7 @@ pub(crate) fn queue_event(task_id: &TaskId, now_ms: i64) -> HubEventEnvelope {
 fn insert_new_task(
     tx: &Transaction<'_>,
     def: &TaskDefinition,
-    owner_worker_id: Option<&WorkerId>,
+    owner_worker_id: &crate::access::Coordinator,
     status: TaskStatus,
     now_ms: i64,
 ) -> Result<TaskRow, StoreError> {
@@ -86,7 +86,7 @@ fn insert_new_task(
             id: &id,
             root_task_id: &root_task_id,
             depth,
-            owner_worker_id,
+            owner_worker_id: owner_worker_id.owner(),
         },
         def,
         status,

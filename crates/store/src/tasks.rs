@@ -73,7 +73,7 @@ pub fn place_new_task(
     tx: &Transaction<'_>,
     def: &TaskDefinition,
     id: &TaskId,
-    owner_worker_id: Option<&WorkerId>,
+    owner_worker_id: &crate::access::Coordinator,
 ) -> Result<(TaskId, u8), StoreError> {
     let (root_task_id, depth) = match &def.parent_task_id {
         Some(parent_id) => {
@@ -87,12 +87,7 @@ pub fn place_new_task(
             }
             (parent.root_task_id, parent.depth + 1)
         }
-        None => {
-            // A root Task is a coordination write: the Worker must still be an unrevoked
-            // owner-tier principal in this transaction.
-            crate::access::require_coordinator(tx, owner_worker_id)?;
-            (id.clone(), 1)
-        }
+        None => (id.clone(), 1),
     };
     for dependency in &def.dependencies {
         let dep = load_task(tx, dependency)?;
@@ -349,13 +344,11 @@ pub fn effective_owner(
 pub fn require_authority(
     conn: &Connection,
     task_id: &TaskId,
-    worker_id: Option<&WorkerId>,
+    caller: &crate::access::Coordinator,
 ) -> Result<(), StoreError> {
-    let Some(worker_id) = worker_id else {
-        return Ok(()); // the Admin principal may perform every coordination action
+    let Some(worker_id) = caller.owner() else {
+        return Ok(());
     };
-    // Recheck the caller's current trust and tier with the write, not the earlier snapshot.
-    crate::access::require_coordinator(conn, Some(worker_id))?;
     if effective_owner(conn, task_id, worker_id)? {
         return Ok(());
     }

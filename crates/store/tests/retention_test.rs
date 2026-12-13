@@ -68,14 +68,24 @@ async fn expired_and_consumed_pairing_codes_are_pruned() {
 async fn old_idempotency_keys_are_pruned_and_recent_ones_replay() {
     let store = HubStore::open_in_memory().unwrap();
     let first = store
-        .create_task("old-key".into(), definition("old"), None, T0)
+        .create_task(
+            "old-key".into(),
+            definition("old"),
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap()
         .0;
 
     // Replaying inside retention returns the originally committed Task.
     let replayed = store
-        .create_task("old-key".into(), definition("old"), None, T0 + 1)
+        .create_task(
+            "old-key".into(),
+            definition("old"),
+            store::access::Coordinator::Admin,
+            T0 + 1,
+        )
         .await
         .unwrap();
     assert!(replayed.2, "an idempotent replay is flagged");
@@ -89,7 +99,12 @@ async fn old_idempotency_keys_are_pruned_and_recent_ones_replay() {
         .unwrap();
     assert_eq!(sweep.idempotency_keys, 1);
     let fresh = store
-        .create_task("old-key".into(), definition("old"), None, later + 1)
+        .create_task(
+            "old-key".into(),
+            definition("old"),
+            store::access::Coordinator::Admin,
+            later + 1,
+        )
         .await
         .unwrap();
     assert!(!fresh.2, "the swept key no longer replays");

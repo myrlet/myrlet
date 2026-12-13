@@ -117,7 +117,12 @@ async fn the_safety_tick_ends_a_stream_that_lost_authority_silently() {
     // check passed and it is not already dead.
     let (_, event, _) = state
         .store
-        .create_task("live-key".into(), task_definition("live"), None, 2)
+        .create_task(
+            "live-key".into(),
+            task_definition("live"),
+            store::access::Coordinator::Admin,
+            2,
+        )
         .await
         .unwrap();
     let committed = event.len();

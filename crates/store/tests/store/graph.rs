@@ -17,7 +17,13 @@ async fn coordination_groups_follow_only_their_immediate_children() {
         .await
         .is_err());
     assert!(store
-        .cancel_task("cancel".into(), root.id.clone(), cancel_request(), None, T0)
+        .cancel_task(
+            "cancel".into(),
+            root.id.clone(),
+            cancel_request(),
+            store::access::Coordinator::Admin,
+            T0
+        )
         .await
         .is_err());
     group.parent_task_id = Some(root.id.clone());
@@ -49,7 +55,7 @@ async fn coordination_groups_follow_only_their_immediate_children() {
             "cancel-next".into(),
             next.id.clone(),
             cancel_request(),
-            None,
+            store::access::Coordinator::Admin,
             T0,
         )
         .await
@@ -62,12 +68,22 @@ async fn coordination_groups_follow_only_their_immediate_children() {
     let mut invalid = child("invalid", &root.id);
     invalid.dependencies = vec![nested.id];
     assert!(store
-        .create_task("invalid".into(), invalid, None, T0)
+        .create_task(
+            "invalid".into(),
+            invalid,
+            store::access::Coordinator::Admin,
+            T0
+        )
         .await
         .is_err());
     group.dependencies = vec![next.id];
     assert!(store
-        .create_task("invalid-group".into(), group.clone(), None, T0)
+        .create_task(
+            "invalid-group".into(),
+            group.clone(),
+            store::access::Coordinator::Admin,
+            T0
+        )
         .await
         .is_err());
     group.dependencies.clear();
@@ -155,7 +171,7 @@ async fn a_dependency_edit_moves_a_queued_task_to_held_and_back() {
             "u1".into(),
             dependent.id.clone(),
             update_request(vec![prerequisite.id.clone()]),
-            None,
+            store::access::Coordinator::Admin,
             T0,
         )
         .await
@@ -171,7 +187,7 @@ async fn a_dependency_edit_moves_a_queued_task_to_held_and_back() {
             "u2".into(),
             dependent.id.clone(),
             update_request(Vec::new()),
-            None,
+            store::access::Coordinator::Admin,
             T0,
         )
         .await
@@ -203,7 +219,7 @@ async fn cancelled_prerequisite_keeps_dependents_held_until_the_owner_edits() {
             "c1".into(),
             prerequisite.id.clone(),
             cancel_request(),
-            None,
+            store::access::Coordinator::Admin,
             T0,
         )
         .await
@@ -224,7 +240,7 @@ async fn cancelled_prerequisite_keeps_dependents_held_until_the_owner_edits() {
             "u1".into(),
             dependent.id.clone(),
             update_request(vec![replacement.id.clone()]),
-            None,
+            store::access::Coordinator::Admin,
             T0,
         )
         .await
@@ -249,7 +265,7 @@ async fn update_rejects_cycles_self_reference_and_claimed_tasks() {
             "self".into(),
             first.id.clone(),
             update_request(vec![first.id.clone()]),
-            None,
+            store::access::Coordinator::Admin,
             T0,
         )
         .await;
@@ -259,7 +275,7 @@ async fn update_rejects_cycles_self_reference_and_claimed_tasks() {
             "u1".into(),
             second.id.clone(),
             update_request(vec![first.id.clone()]),
-            None,
+            store::access::Coordinator::Admin,
             T0,
         )
         .await
@@ -269,7 +285,7 @@ async fn update_rejects_cycles_self_reference_and_claimed_tasks() {
             "u2".into(),
             first.id.clone(),
             update_request(vec![second.id.clone()]),
-            None,
+            store::access::Coordinator::Admin,
             T0,
         )
         .await;
@@ -281,7 +297,7 @@ async fn update_rejects_cycles_self_reference_and_claimed_tasks() {
             "u3".into(),
             claimed_record.id.clone(),
             update_request(Vec::new()),
-            None,
+            store::access::Coordinator::Admin,
             T0,
         )
         .await;
@@ -304,7 +320,12 @@ async fn five_level_tree_depth_and_cancel_without_cascade() {
         );
     }
     let too_deep = store
-        .create_task("l6".into(), child("l6", &deepest.id), None, T0)
+        .create_task(
+            "l6".into(),
+            child("l6", &deepest.id),
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await;
     assert!(matches!(too_deep, Err(StoreError::InvalidInput(_))));
     let tree = store
@@ -318,7 +339,13 @@ async fn five_level_tree_depth_and_cancel_without_cascade() {
         .unwrap();
     assert_eq!(ancestors.tasks.len(), 5);
     let cancelled = store
-        .cancel_task("c".into(), root.id.clone(), cancel_request(), None, T0)
+        .cancel_task(
+            "c".into(),
+            root.id.clone(),
+            cancel_request(),
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     assert_eq!(cancelled.0.status, Some(TaskStatus::Cancelled));
@@ -349,7 +376,13 @@ async fn nested_patches_preserve_unrelated_fields_and_explicit_null_clears() {
     for (i, edit) in edits.into_iter().enumerate() {
         let update = serde_json::from_value(edit).unwrap();
         store
-            .update_task(format!("edit-{i}"), id.clone(), update, None, T0)
+            .update_task(
+                format!("edit-{i}"),
+                id.clone(),
+                update,
+                store::access::Coordinator::Admin,
+                T0,
+            )
             .await
             .unwrap();
         let task = store.get_task(id.clone()).await.unwrap().task;

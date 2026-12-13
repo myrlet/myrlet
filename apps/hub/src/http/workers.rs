@@ -86,7 +86,10 @@ pub async fn get_worker(
         .worker_detail(
             worker_id,
             state.online_map(),
-            caller.worker_id().cloned(),
+            match caller {
+                auth::Caller::Admin(_) => store::access::WorkerView::Admin,
+                auth::Caller::Worker { .. } => store::access::WorkerView::Owner,
+            },
             CLAIMABLE_LIMIT,
         )
         .await?;

@@ -16,7 +16,7 @@ async fn takeover_idempotency_never_leaks_a_cross_caller_success() {
         .take_ownership(
             "take-key".into(),
             task.id.clone(),
-            Some(CoordinationCredential::new(worker(), &token)),
+            Coordinator::worker(worker(), &token),
             T0,
         )
         .await
@@ -27,7 +27,7 @@ async fn takeover_idempotency_never_leaks_a_cross_caller_success() {
         .take_ownership(
             "take-key".into(),
             task.id.clone(),
-            Some(CoordinationCredential::new(worker(), &token)),
+            Coordinator::worker(worker(), &token),
             T0,
         )
         .await
@@ -41,7 +41,7 @@ async fn takeover_idempotency_never_leaks_a_cross_caller_success() {
         .take_ownership(
             "take-key".into(),
             task.id.clone(),
-            Some(CoordinationCredential::new(other(), &other_token)),
+            Coordinator::worker(other(), &other_token),
             T0 + 1,
         )
         .await
@@ -146,7 +146,7 @@ async fn a_worker_submission_is_owned_and_an_admin_submission_is_not() {
         &store,
         "owned",
         definition("owned"),
-        Some(CoordinationCredential::new(worker(), &token)),
+        Coordinator::worker(worker(), &token),
     )
     .await;
     assert_eq!(owned.owner_worker_id, Some(worker()));
@@ -173,7 +173,7 @@ async fn ownership_authority_inherits_down_the_tree() {
         &store,
         "root",
         definition("root"),
-        Some(CoordinationCredential::new(worker(), &token)),
+        Coordinator::worker(worker(), &token),
     )
     .await;
     // A child created by the owner under its own root inherits authority.
@@ -181,7 +181,7 @@ async fn ownership_authority_inherits_down_the_tree() {
         &store,
         "child",
         child("child", &root.id),
-        Some(CoordinationCredential::new(worker(), &token)),
+        Coordinator::worker(worker(), &token),
     )
     .await;
 
@@ -191,7 +191,7 @@ async fn ownership_authority_inherits_down_the_tree() {
             "edit".into(),
             child_record.id.clone(),
             update_request(Vec::new()),
-            Some(CoordinationCredential::new(worker(), &token)),
+            Coordinator::worker(worker(), &token),
             T0,
         )
         .await
@@ -201,7 +201,7 @@ async fn ownership_authority_inherits_down_the_tree() {
             "cancel".into(),
             child_record.id.clone(),
             cancel_request(),
-            Some(CoordinationCredential::new(worker(), &token)),
+            Coordinator::worker(worker(), &token),
             T0,
         )
         .await
@@ -231,7 +231,7 @@ async fn a_worker_without_authority_is_denied_with_not_task_owner() {
                 "u".into(),
                 task.id.clone(),
                 update_request(Vec::new()),
-                Some(CoordinationCredential::new(worker(), &token)),
+                Coordinator::worker(worker(), &token),
                 T0,
             )
             .await
@@ -241,7 +241,7 @@ async fn a_worker_without_authority_is_denied_with_not_task_owner() {
                 "c".into(),
                 task.id.clone(),
                 cancel_request(),
-                Some(CoordinationCredential::new(worker(), &token)),
+                Coordinator::worker(worker(), &token),
                 T0,
             )
             .await
@@ -250,7 +250,7 @@ async fn a_worker_without_authority_is_denied_with_not_task_owner() {
             .create_task(
                 "child".into(),
                 child("child", &task.id),
-                Some(CoordinationCredential::new(worker(), &token)),
+                Coordinator::worker(worker(), &token),
                 T0,
             )
             .await
@@ -260,7 +260,13 @@ async fn a_worker_without_authority_is_denied_with_not_task_owner() {
     }
     // The Admin may still act on the unowned Task.
     store
-        .cancel_task("admin".into(), task.id, cancel_request(), None, T0)
+        .cancel_task(
+            "admin".into(),
+            task.id,
+            cancel_request(),
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
 }
@@ -277,7 +283,7 @@ async fn takeover_is_unconditional_and_emits_owner_changed() {
         .take_ownership(
             "takeover".into(),
             task.id.clone(),
-            Some(CoordinationCredential::new(other(), &other_token)),
+            Coordinator::worker(other(), &other_token),
             T0,
         )
         .await
@@ -296,7 +302,7 @@ async fn takeover_is_unconditional_and_emits_owner_changed() {
         .take_ownership(
             "takeover-2".into(),
             task.id.clone(),
-            Some(CoordinationCredential::new(worker(), &token)),
+            Coordinator::worker(worker(), &token),
             T0 + 1,
         )
         .await
@@ -338,7 +344,13 @@ async fn capabilities_add_remove_and_guard_live_tasks() {
 
     // Once the Task is terminal, removal succeeds and emits a removal event.
     store
-        .cancel_task("c".into(), task.id, cancel_request(), None, T0)
+        .cancel_task(
+            "c".into(),
+            task.id,
+            cancel_request(),
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     let (removed, event) = store.remove_capability("docker".into(), T0).await.unwrap();

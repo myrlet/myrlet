@@ -130,7 +130,7 @@ async fn concurrent_superseded_session_cannot_heartbeat_or_report_cancellation()
         .create_task(
             "create".to_string(),
             serde_json::from_str(r#"{"title":"T","prompt":"p"}"#).unwrap(),
-            None,
+            store::access::Coordinator::Admin,
             now_ms(),
         )
         .await
@@ -155,7 +155,7 @@ async fn concurrent_superseded_session_cannot_heartbeat_or_report_cancellation()
             "cancel-for-fence-test".to_string(),
             task.id.clone(),
             CancelTaskRequest::default(),
-            None,
+            store::access::Coordinator::Admin,
             now_ms(),
         )
         .await

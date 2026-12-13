@@ -5,7 +5,7 @@ use rusqlite::{params, Connection, Transaction};
 use protocol::{PendingTaskUpdate, TaskDefinition, TaskId, TaskReceipt, TaskStatus};
 
 use super::{created_event, insert_new_task, queue_event, task_status_events};
-use crate::access::{authenticated_coordinator, CoordinationCredential};
+use crate::access::Coordinator;
 use crate::capability::validate_required_capabilities as validate_capabilities;
 use crate::error::StoreError;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
@@ -26,13 +26,14 @@ pub fn create_task(
     conn: &mut Connection,
     idempotency_key: &str,
     def: &TaskDefinition,
-    credential: Option<&CoordinationCredential>,
+    credential: &Coordinator,
     now_ms: i64,
 ) -> Result<TaskMutation, StoreError> {
     validate_definition(def)?;
     let digest = digest_request(def)?;
     let tx = conn.transaction()?;
-    let owner_worker_id = authenticated_coordinator(&tx, credential)?;
+    credential.authenticate(&tx)?;
+    let owner_worker_id = credential.owner();
     if let Some(hit) = check_idempotency(
         &tx,
         IdempotencyScope::new(OP_CREATE, owner_worker_id, idempotency_key),
@@ -41,7 +42,7 @@ pub fn create_task(
         let response: TaskReceipt = serde_json::from_str(&hit.response_json)?;
         return Ok((response, Vec::new(), true));
     }
-    let row = insert_new_task(&tx, def, owner_worker_id, TaskStatus::Held, now_ms)?;
+    let row = insert_new_task(&tx, def, credential, TaskStatus::Held, now_ms)?;
     // Submission itself authorizes execution: the new rows decide `held` vs `queued`.
     let row = recompute_readiness(&tx, &row, now_ms)?;
     let mut events = vec![created_event(&row, now_ms)];
@@ -69,7 +70,7 @@ pub fn update_task(
     idempotency_key: &str,
     task_id: &TaskId,
     request: &PendingTaskUpdate,
-    credential: Option<&CoordinationCredential>,
+    credential: &Coordinator,
     now_ms: i64,
 ) -> Result<TaskMutation, StoreError> {
     let digest = digest_request(&serde_json::json!({
@@ -77,7 +78,8 @@ pub fn update_task(
         "request": request,
     }))?;
     let tx = conn.transaction()?;
-    let caller = authenticated_coordinator(&tx, credential)?;
+    credential.authenticate(&tx)?;
+    let caller = credential.owner();
     if let Some(hit) = check_idempotency(
         &tx,
         IdempotencyScope::new(OP_UPDATE, caller, idempotency_key),
@@ -86,7 +88,7 @@ pub fn update_task(
         let record: TaskReceipt = serde_json::from_str(&hit.response_json)?;
         return Ok((record, Vec::new(), true));
     }
-    require_authority(&tx, task_id, caller)?;
+    require_authority(&tx, task_id, credential)?;
     let row = load_task(&tx, task_id)?;
     // A claimed or terminal Task keeps the execution context it was claimed with, so an
     // edit that races a claim fails here.

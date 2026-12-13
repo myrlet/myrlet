@@ -70,7 +70,7 @@ async fn snapshot_and_task_list_stay_bounded_and_camel_case() {
             .create_task(
                 format!("cap-{index}"),
                 task_definition.clone(),
-                None,
+                store::access::Coordinator::Admin,
                 1_764_070_000_000,
             )
             .await

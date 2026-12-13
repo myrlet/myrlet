@@ -84,7 +84,13 @@ async fn space_catalog_crud_protects_general_and_referenced_entries() {
 
     // Finishing the Task does not release the reference: in-use means any Task.
     store
-        .cancel_task("cancel".into(), task_id, cancel_request(), None, T0 + 3)
+        .cancel_task(
+            "cancel".into(),
+            task_id,
+            cancel_request(),
+            store::access::Coordinator::Admin,
+            T0 + 3,
+        )
         .await
         .unwrap();
     let still_in_use = store.remove_space(ops, T0 + 4).await.unwrap_err();
@@ -114,7 +120,7 @@ async fn task_writes_reject_an_unknown_space_reference() {
     task.space_id = SpaceId::new("missing");
 
     let create = store
-        .create_task("bad".into(), task, None, T0)
+        .create_task("bad".into(), task, store::access::Coordinator::Admin, T0)
         .await
         .unwrap_err();
     assert!(matches!(create, StoreError::InvalidInput(_)));
@@ -123,7 +129,13 @@ async fn task_writes_reject_an_unknown_space_reference() {
     let update: PendingTaskUpdate =
         serde_json::from_value(serde_json::json!({ "spaceId": "missing" })).unwrap();
     let edit = store
-        .update_task("edit".into(), task_id, update, None, T0 + 1)
+        .update_task(
+            "edit".into(),
+            task_id,
+            update,
+            store::access::Coordinator::Admin,
+            T0 + 1,
+        )
         .await
         .unwrap_err();
     assert!(matches!(edit, StoreError::InvalidInput(_)));
@@ -133,7 +145,12 @@ async fn task_writes_reject_an_unknown_space_reference() {
     }))
     .unwrap();
     let import = store
-        .import_bundle("bundle".into(), bundle, None, T0 + 2)
+        .import_bundle(
+            "bundle".into(),
+            bundle,
+            store::access::Coordinator::Admin,
+            T0 + 2,
+        )
         .await
         .unwrap_err();
     assert!(matches!(import, StoreError::InvalidInput(_)));

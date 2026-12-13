@@ -13,7 +13,7 @@ pub(crate) use protocol::{
     TaskBundleImportRequest, TaskCancelledPayload, TaskDefinition, TaskId, TaskOwnerChangedPayload,
     TaskRecord, TaskStatus, TaskTreeDirection, ToolCallData, Usage, WorkerId, WorkerInventory,
 };
-pub(crate) use store::access::CoordinationCredential;
+pub(crate) use store::access::Coordinator;
 pub(crate) use store::{HubStore, StoreError};
 
 /// A no-filter list query bounded to `limit` summaries.
@@ -144,14 +144,14 @@ pub(crate) async fn promote(store: &HubStore, worker_id: WorkerId) {
 }
 
 pub(crate) async fn submit(store: &HubStore, key: &str, definition: TaskDefinition) -> TaskRecord {
-    submit_as(store, key, definition, None).await
+    submit_as(store, key, definition, Coordinator::Admin).await
 }
 
 pub(crate) async fn submit_as(
     store: &HubStore,
     key: &str,
     definition: TaskDefinition,
-    owner: Option<CoordinationCredential>,
+    owner: Coordinator,
 ) -> TaskRecord {
     let (record, _, _) = store
         .create_task(key.into(), definition, owner, T0)

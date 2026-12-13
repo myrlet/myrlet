@@ -11,7 +11,7 @@ use protocol::{
     TaskBundleImportRequest, TaskBundleImportResponse, TaskId, TaskStatus, MAX_TREE_DEPTH,
 };
 
-use crate::access::{authenticated_coordinator, CoordinationCredential};
+use crate::access::Coordinator;
 use crate::capability::validate_required_capabilities;
 use crate::commands::{created_event, queue_event};
 use crate::error::StoreError;
@@ -29,7 +29,7 @@ pub fn import_bundle(
     conn: &mut Connection,
     idempotency_key: &str,
     request: &TaskBundleImportRequest,
-    credential: Option<&CoordinationCredential>,
+    credential: &Coordinator,
     now_ms: i64,
 ) -> Result<BundleOutcome, StoreError> {
     request
@@ -37,7 +37,8 @@ pub fn import_bundle(
         .map_err(|source| StoreError::invalid(source.to_string()))?;
     let digest = digest_request(request)?;
     let tx = conn.transaction()?;
-    let owner_worker_id = authenticated_coordinator(&tx, credential)?;
+    credential.authenticate(&tx)?;
+    let owner_worker_id = credential.owner();
     if let Some(hit) = check_idempotency(
         &tx,
         IdempotencyScope::new(OP_BUNDLE, owner_worker_id, idempotency_key),
@@ -46,9 +47,6 @@ pub fn import_bundle(
         let response: TaskBundleImportResponse = serde_json::from_str(&hit.response_json)?;
         return Ok((response, Vec::new(), true));
     }
-    // Importing is a coordination write for its owner, including root Tasks that never hit
-    // `require_authority` through a parent.
-    crate::access::require_coordinator(&tx, owner_worker_id)?;
 
     // Hub owns every ID; bundle-local `clientRef` strings resolve to them. One `taken`
     // set spans the whole import so IDs allocated in this transaction cannot collide.
@@ -106,7 +104,7 @@ pub fn import_bundle(
                     }
                     None => {
                         // Importing under an existing Task requires authority on it.
-                        require_authority(&tx, parent_id, owner_worker_id)?;
+                        require_authority(&tx, parent_id, credential)?;
                         let parent = load_task(&tx, parent_id)?;
                         raw_depths[index] = Some(parent.depth + 1);
                         raw_roots[index] = Some(parent.root_task_id);

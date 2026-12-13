@@ -16,7 +16,12 @@ fn complete_draft(title: &str) -> TaskDefinition {
 
 async fn create_draft(store: &HubStore, key: &str, definition: TaskDefinition) -> TaskRecord {
     let (record, _, _) = store
-        .create_draft(key.into(), definition, None, T0)
+        .create_draft(
+            key.into(),
+            definition,
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     store.get_task(record.id).await.unwrap()
@@ -32,7 +37,7 @@ async fn trigger(
             key.into(),
             task_id.clone(),
             protocol::TriggerTaskRequest {},
-            None,
+            store::access::Coordinator::Admin,
             T0,
         )
         .await
@@ -70,7 +75,7 @@ async fn a_repeat_successor_keeps_the_capability_in_use_until_cancelled() {
             "cancel-first".into(),
             original.id,
             cancel_request(),
-            None,
+            store::access::Coordinator::Admin,
             T0,
         )
         .await
@@ -78,7 +83,13 @@ async fn a_repeat_successor_keeps_the_capability_in_use_until_cancelled() {
     let in_use = store.remove_capability("docker".into(), T0).await;
     assert!(matches!(in_use, Err(StoreError::CapabilityInUse)));
     store
-        .cancel_task("cancel-next".into(), next, cancel_request(), None, T0)
+        .cancel_task(
+            "cancel-next".into(),
+            next,
+            cancel_request(),
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     assert!(
@@ -131,7 +142,13 @@ async fn a_title_only_draft_is_visible_editable_and_never_claimed() {
     }))
     .unwrap();
     store
-        .update_task("edit".into(), created.id.clone(), request, None, T0)
+        .update_task(
+            "edit".into(),
+            created.id.clone(),
+            request,
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     let edited = store.get_task(created.id.clone()).await.unwrap();
@@ -230,7 +247,7 @@ async fn a_repeat_trigger_creates_exactly_one_clean_successor_draft() {
     let store = HubStore::open_in_memory().unwrap();
     let (_, token) = enrolled(&store).await;
     promote(&store, worker()).await;
-    let owner = Some(CoordinationCredential::new(worker(), &token));
+    let owner = Coordinator::worker(worker(), &token);
 
     let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
         "clientRef": "local-submission",
@@ -322,7 +339,13 @@ async fn a_repeat_trigger_creates_exactly_one_clean_successor_draft() {
     let edit: PendingTaskUpdate =
         serde_json::from_value(serde_json::json!({ "prompt": "edited successor" })).unwrap();
     store
-        .update_task("edit".into(), successor_id, edit, None, T0)
+        .update_task(
+            "edit".into(),
+            successor_id,
+            edit,
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     let released = store.get_task(created.id).await.unwrap();
@@ -537,7 +560,13 @@ async fn a_successor_can_be_edited_and_triggered_independently() {
     let edit: PendingTaskUpdate =
         serde_json::from_value(serde_json::json!({ "prompt": "edited successor" })).unwrap();
     store
-        .update_task("edit".into(), second.clone(), edit, None, T0)
+        .update_task(
+            "edit".into(),
+            second.clone(),
+            edit,
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     let released = store.get_task(first.id.clone()).await.unwrap();
@@ -572,7 +601,13 @@ async fn cancelling_an_untriggered_successor_creates_no_replacement() {
         .next_draft_id
         .expect("successor");
     store
-        .cancel_task("cancel".into(), second.clone(), cancel_request(), None, T0)
+        .cancel_task(
+            "cancel".into(),
+            second.clone(),
+            cancel_request(),
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     let successor = store.get_task(second).await.unwrap();
@@ -591,14 +626,14 @@ async fn draft_authority_is_the_ordinary_task_ownership_boundary() {
     promote(&store, worker()).await;
     let (_, other_token) = enrolled_other(&store).await;
     promote(&store, other()).await;
-    let owner = CoordinationCredential::new(worker(), &token);
-    let stranger = CoordinationCredential::new(other(), &other_token);
+    let owner = Coordinator::worker(worker(), &token);
+    let stranger = Coordinator::worker(other(), &other_token);
 
     let (created, _, _) = store
         .create_draft(
             "draft".into(),
             complete_draft("owned draft"),
-            Some(owner.clone()),
+            owner.clone(),
             T0,
         )
         .await
@@ -613,7 +648,7 @@ async fn draft_authority_is_the_ordinary_task_ownership_boundary() {
                 "edit-other".into(),
                 created.id.clone(),
                 edit.clone(),
-                Some(stranger.clone()),
+                stranger.clone(),
                 T0
             )
             .await,
@@ -625,7 +660,7 @@ async fn draft_authority_is_the_ordinary_task_ownership_boundary() {
                 "trigger-other".into(),
                 created.id.clone(),
                 protocol::TriggerTaskRequest {},
-                Some(stranger),
+                stranger,
                 T0
             )
             .await,
@@ -638,7 +673,7 @@ async fn draft_authority_is_the_ordinary_task_ownership_boundary() {
             "edit-owner".into(),
             created.id.clone(),
             edit,
-            Some(owner.clone()),
+            owner.clone(),
             T0,
         )
         .await
@@ -648,7 +683,7 @@ async fn draft_authority_is_the_ordinary_task_ownership_boundary() {
             "trigger-owner".into(),
             created.id,
             protocol::TriggerTaskRequest {},
-            Some(owner),
+            owner,
             T0,
         )
         .await
@@ -664,7 +699,7 @@ async fn a_cancelled_draft_is_terminal_and_cannot_be_triggered() {
             "cancel".into(),
             created.id.clone(),
             cancel_request(),
-            None,
+            store::access::Coordinator::Admin,
             T0,
         )
         .await
@@ -701,7 +736,7 @@ async fn the_completion_policy_survives_repeat_and_pending_edits() {
     let store = HubStore::open_in_memory().unwrap();
     let (_, token) = enrolled(&store).await;
     promote(&store, worker()).await;
-    let owner = Some(CoordinationCredential::new(worker(), &token));
+    let owner = Coordinator::worker(worker(), &token);
 
     let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
         "title": "repeat manual",
@@ -752,7 +787,13 @@ async fn the_completion_policy_survives_repeat_and_pending_edits() {
     }))
     .unwrap();
     store
-        .update_task("edit".into(), queued.id.clone(), request, None, T0)
+        .update_task(
+            "edit".into(),
+            queued.id.clone(),
+            request,
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     let edited = store.get_task(queued.id).await.unwrap();
@@ -776,7 +817,13 @@ async fn the_completion_policy_survives_repeat_and_pending_edits() {
     }))
     .unwrap();
     let refused = store
-        .update_task("edit-2".into(), claimed.id.clone(), request, None, T0)
+        .update_task(
+            "edit-2".into(),
+            claimed.id.clone(),
+            request,
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await;
     assert!(matches!(refused, Err(StoreError::InvalidTransition)));
     assert_eq!(

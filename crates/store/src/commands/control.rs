@@ -8,7 +8,7 @@ use rusqlite::Connection;
 
 use protocol::{ExecutorKind, TaskId, TaskStatus, WorkerId};
 
-use crate::access::{authenticated_coordinator, CoordinationCredential};
+use crate::access::Coordinator;
 use crate::error::StoreError;
 use crate::task_row::load_task;
 use crate::tasks::require_authority;
@@ -25,10 +25,11 @@ pub struct ControlTarget {
 pub fn control_target(
     conn: &Connection,
     task_id: &TaskId,
-    credential: Option<&CoordinationCredential>,
+    credential: &Coordinator,
 ) -> Result<ControlTarget, StoreError> {
-    let caller = authenticated_coordinator(conn, credential)?;
-    require_authority(conn, task_id, caller)?;
+    credential.authenticate(conn)?;
+
+    require_authority(conn, task_id, credential)?;
     let row = load_task(conn, task_id)?;
     Ok(ControlTarget {
         status: row.status.ok_or(StoreError::InvalidTransition)?,

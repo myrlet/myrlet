@@ -38,7 +38,12 @@ async fn the_policy_defaults_on_and_a_pending_worker_cannot_claim() {
     let snapshot = store.list_workers(HashSet::new()).await.unwrap();
     assert_eq!(snapshot[0].inventory.as_ref().unwrap().slots, 1);
     let (record, _, _) = store
-        .create_task("pending".into(), definition("shell"), None, T0)
+        .create_task(
+            "pending".into(),
+            definition("shell"),
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     let refused = store.claim_task(worker(), claim(&record.id), T0).await;
@@ -56,7 +61,12 @@ async fn approval_alone_admits_a_claim() {
     pair(&store).await;
     connect(&store, inventory(&["shell"])).await;
     let (record, _, _) = store
-        .create_task("waiting".into(), definition("shell"), None, T0)
+        .create_task(
+            "waiting".into(),
+            definition("shell"),
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap();
     let gated = store.claim_task(worker(), claim(&record.id), T0).await;

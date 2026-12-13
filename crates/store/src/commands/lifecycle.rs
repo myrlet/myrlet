@@ -5,7 +5,7 @@ use rusqlite::{params, Connection, Transaction};
 use protocol::{CancelTaskRequest, HubEventEnvelope, TaskId, TaskReceipt, TaskStatus};
 
 use super::queue_event;
-use crate::access::{authenticated_coordinator, CoordinationCredential};
+use crate::access::Coordinator;
 use crate::error::StoreError;
 use crate::events::invalidation;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
@@ -26,7 +26,7 @@ pub fn cancel_task(
     idempotency_key: &str,
     task_id: &TaskId,
     request: &CancelTaskRequest,
-    credential: Option<&CoordinationCredential>,
+    credential: &Coordinator,
     now_ms: i64,
 ) -> Result<CancellationOutcome, StoreError> {
     request.validate().map_err(StoreError::invalid)?;
@@ -35,7 +35,8 @@ pub fn cancel_task(
         "request": request,
     }))?;
     let tx = conn.transaction()?;
-    let caller = authenticated_coordinator(&tx, credential)?;
+    credential.authenticate(&tx)?;
+    let caller = credential.owner();
     if let Some(hit) = check_idempotency(
         &tx,
         IdempotencyScope::new(OP_CANCEL, caller, idempotency_key),
@@ -44,7 +45,7 @@ pub fn cancel_task(
         let record: TaskReceipt = serde_json::from_str(&hit.response_json)?;
         return Ok((record, None, None, true));
     }
-    require_authority(&tx, task_id, caller)?;
+    require_authority(&tx, task_id, credential)?;
     let row = load_task(&tx, task_id)?;
     if row.status.is_some_and(|s| s.is_terminal()) {
         return Err(StoreError::InvalidTransition);

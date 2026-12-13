@@ -4,7 +4,7 @@ use rusqlite::{params, Connection};
 
 use protocol::{TaskId, TaskOwnerChangedPayload, TaskReceipt, WorkerId};
 
-use crate::access::{authenticated_coordinator, CoordinationCredential};
+use crate::access::Coordinator;
 use crate::error::StoreError;
 use crate::events::invalidation;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
@@ -20,12 +20,13 @@ pub fn take_ownership(
     conn: &mut Connection,
     idempotency_key: &str,
     task_id: &TaskId,
-    credential: Option<&CoordinationCredential>,
+    credential: &Coordinator,
     now_ms: i64,
 ) -> Result<TaskMutation, StoreError> {
     let digest = digest_request(&serde_json::json!({ "taskId": task_id.as_str() }))?;
     let tx = conn.transaction()?;
-    let caller = authenticated_coordinator(&tx, credential)?;
+    credential.authenticate(&tx)?;
+    let caller = credential.owner();
     if let Some(hit) = check_idempotency(
         &tx,
         IdempotencyScope::new(OP_TAKEOVER, caller, idempotency_key),
@@ -34,9 +35,6 @@ pub fn take_ownership(
         let record: TaskReceipt = serde_json::from_str(&hit.response_json)?;
         return Ok((record, Vec::new(), true));
     }
-    // Takeover is itself an authority grant: only a currently trusted owner-tier Worker may
-    // perform it.
-    crate::access::require_coordinator(&tx, caller)?;
     let row = load_task(&tx, task_id)?;
     let previous = row.owner_worker_id.clone();
     if previous.as_ref() != caller {

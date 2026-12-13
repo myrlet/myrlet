@@ -270,7 +270,7 @@ async fn held_tasks_and_cancelled_tasks_cannot_be_claimed() {
             "c".into(),
             prerequisite.id.clone(),
             cancel_request(),
-            None,
+            store::access::Coordinator::Admin,
             T0,
         )
         .await
@@ -317,7 +317,12 @@ async fn eligibility_diagnostics_explain_why_a_queued_task_is_unclaimed() {
     preferred.routing.preferred_role = Some("builder".into());
     preferred.routing.preferred_executor_kind = Some(protocol::ExecutorKind::Claude);
     let with_pref = store
-        .create_task("pref".into(), preferred, None, T0)
+        .create_task(
+            "pref".into(),
+            preferred,
+            store::access::Coordinator::Admin,
+            T0,
+        )
         .await
         .unwrap()
         .0;
@@ -404,7 +409,7 @@ async fn eligibility_diagnostics_cover_split_capabilities_without_a_full_match()
     let mut task = definition("needs both");
     task.routing.required_capabilities = vec!["rust".into(), "docker".into()];
     let record = store
-        .create_task("split".into(), task, None, T0)
+        .create_task("split".into(), task, store::access::Coordinator::Admin, T0)
         .await
         .unwrap()
         .0;
@@ -525,7 +530,12 @@ async fn auto_completion_keeps_process_eligibility_and_diagnostics_agree() {
     let online: HashSet<WorkerId> = [worker_id.clone()].into_iter().collect();
 
     let claimable = store
-        .worker_detail(worker_id.clone(), online.clone(), None, 16)
+        .worker_detail(
+            worker_id.clone(),
+            online.clone(),
+            store::access::WorkerView::Admin,
+            16,
+        )
         .await
         .unwrap()
         .claimable_task_ids;

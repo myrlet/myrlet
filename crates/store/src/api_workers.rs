@@ -87,10 +87,10 @@ store_facade! {
     get_worker(worker_id: WorkerId, online_map: HashSet<WorkerId>) -> SnapshotWorker {
         inventory::get_worker(conn, &worker_id, &online_map)
     }
-    worker_detail(worker_id: WorkerId, online_map: HashSet<WorkerId>, caller: Option<WorkerId>, claimable_limit: usize)
+    worker_detail(worker_id: WorkerId, online_map: HashSet<WorkerId>, caller:crate::access::WorkerView, claimable_limit: usize)
         -> WorkerDetailView
     {
-        inventory::worker_detail_view(conn, &worker_id, &online_map, caller.as_ref(), claimable_limit)
+        inventory::worker_detail_view(conn, &worker_id, &online_map, caller, claimable_limit)
     }
 
     // Worker resource metric history.
