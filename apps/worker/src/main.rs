@@ -1,13 +1,13 @@
-//! Myrlet Worker daemon: outbound WSS client and Hub HTTP Progress/Finish reporter.
+//! Myrlet Worker daemon: local execution driven over the `worker-sdk` Hub session.
 
 use std::process::ExitCode;
 use std::time::Duration;
 
-use execution::credentials;
 use execution::WorkerConfig;
 use protocol::MyrletHome;
 use tokio::sync::watch;
 use worker::{wait_for_shutdown_signal, WorkerRuntime};
+use worker_sdk::credentials;
 
 const USAGE: &str = "usage: worker";
 

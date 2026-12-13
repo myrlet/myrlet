@@ -125,7 +125,7 @@ async fn a_linked_task_still_starts_a_fresh_session_with_one_bootstrap() {
         &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
     );
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    execution::credentials::save_credentials(
+    worker_sdk::credentials::save_credentials(
         &home.worker_credentials(),
         &support::credentials(),
         &config.hub,

@@ -23,6 +23,8 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{client_async_with_config, WebSocketStream};
 use url::{Host, Url};
 
+use crate::tls;
+
 /// TCP stream carrying either plaintext (loopback) or verified TLS bytes.
 pub enum HubStream {
     Plain(TcpStream),
@@ -80,7 +82,7 @@ pub async fn connect(
     credential: &str,
     tls: &Arc<rustls::ClientConfig>,
 ) -> Result<HubSocket, WssError> {
-    let ws_url = execution::tls::hub_ws_url(hub_url)?;
+    let ws_url = tls::hub_ws_url(hub_url)?;
     let url = Url::parse(&ws_url).map_err(|error| WssError::Url {
         url: ws_url.clone(),
         message: error.to_string(),
@@ -205,7 +207,7 @@ pub async fn next(source: &mut HubSource) -> Result<Option<WorkerWireEnvelope<Va
 #[derive(Debug, thiserror::Error)]
 pub enum WssError {
     #[error(transparent)]
-    Tls(#[from] execution::tls::TlsError),
+    Tls(#[from] tls::TlsError),
     #[error("Hub WSS URL {url:?} is unusable: {message}")]
     Url { url: String, message: String },
     #[error("cannot connect to {target}: {source}")]

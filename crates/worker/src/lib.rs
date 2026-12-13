@@ -2,10 +2,10 @@
 //! Harness adapters.
 //!
 //! The Worker daemon (`apps/worker`) owns the Hub session and decides when each local
-//! transition happens; this crate owns the execution side it drives. The `config`,
-//! `credentials`, and `tls` modules are also the Worker setup surface the CLI uses.
-//! Re-exports below are limited to what those consumers and this crate's own integration
-//! tests name.
+//! transition happens; this crate owns the execution side it drives. Worker↔Hub transport,
+//! credential pairing, and TLS live in the separate `worker-sdk` crate. The `config` module
+//! is the Worker configuration surface the CLI uses. Re-exports below are limited to what
+//! those consumers and this crate's own integration tests name.
 
 mod activity;
 mod adapter;
@@ -19,8 +19,6 @@ mod result_watch;
 mod task_store;
 
 pub mod config;
-pub mod credentials;
-pub mod tls;
 
 pub use activity::tail::{ActivityCheckpoint, ActivityTailer, PendingCorrelation};
 pub use activity::{ActivityEvent, ActivityParser, Projected, RunFacts};
@@ -42,4 +40,3 @@ pub use task_store::{
     CancelReport, LocalTaskRecord, PendingArtifact, PendingLink, PendingProgress, PendingResult,
     StoreError, TaskStore,
 };
-pub use tls::plaintext_hub_warning;

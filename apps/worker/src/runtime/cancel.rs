@@ -21,8 +21,8 @@ use protocol::{
 use super::blocking;
 use super::shutdown::ShutdownBudget;
 use super::{RuntimeCore, RuntimeError};
-use crate::wss::HubSink;
 use tokio::time::Interval;
+use worker_sdk::wss::HubSink;
 
 /// How often the drain wait re-reads the store for still-running executions.
 const DRAIN_POLL: Duration = Duration::from_millis(100);
