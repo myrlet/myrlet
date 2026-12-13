@@ -121,9 +121,9 @@ Frames have `event:` and `data:` only, plus `:` keep-alive comments. Parse `data
 | `worker.*` except metrics | Snapshot or `GET /v1/workers`; the open Worker detail |
 | `worker.metrics_reported` | the Worker's latest sample; the open metrics history |
 | `space.changed`, `capability.changed`, `settings.security_trust`, `admin.credential_revoked` | that catalog, setting or credential list |
-| `admin.web_token_changed` | every browser session was deleted; expect `401` and show the login form |
+| `admin.web_token_changed` | a session was deleted or the shared credential changed. Recheck the current session and show login on `401` |
 
-**Stream end.** The Hub closes the stream on shutdown, when the credential or session stops authorizing global reads (rechecked on every event and every 60 seconds), and when a subscriber falls more than 128 hints behind. All three look like a normal end of stream. Reconnect with backoff and run the connect sequence; a `401` on reconnect means sign in again. The `cursor_expired` outcome and its handler have no remaining trigger.
+**Stream end.** The Hub closes the stream on shutdown, when the credential or session stops authorizing global reads (rechecked on admission, relevant trust changes and every 60 seconds), and when a subscriber falls more than 128 hints behind. All three look like a normal end of stream. Reconnect with backoff and run the connect sequence; a `401` on reconnect means sign in again. The `cursor_expired` outcome and its handler have no remaining trigger.
 
 The archival sweep still emits no hint; `archivedAtMs` appears on the next Snapshot refresh.
 

@@ -82,7 +82,11 @@ fn event_stream(
     async_stream::stream! {
         let mut tick = tokio::time::interval(interval);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        // Recheck after subscribing, before even a ready frame can win the select.
         tick.tick().await;
+        if !reauthorize(&state, &auth).await {
+            return;
+        }
         while !*shutdown.borrow() {
             let next = tokio::select! {
                 biased;
@@ -93,7 +97,8 @@ fn event_stream(
                     Err(_) => break,
                 },
             };
-            if !reauthorize(&state, &auth).await || *shutdown.borrow() {
+            let check = next.as_ref().is_none_or(|event| affects_authority(&auth, event));
+            if (check && !reauthorize(&state, &auth).await) || *shutdown.borrow() {
                 break;
             }
             if let Some(event) = next {
@@ -109,6 +114,31 @@ fn event_stream(
 enum StreamAuth {
     Worker { worker_id: WorkerId, token: String },
     Admin(auth::AdminCredential),
+}
+
+/// Check changes to the subscriber's authority before emitting the corresponding
+/// invalidation. Ordinary Task and telemetry updates require no Store work per reader.
+fn affects_authority(auth: &StreamAuth, event: &protocol::HubEventEnvelope) -> bool {
+    use store::{admin, workers};
+    let kind = event.kind.as_str();
+    match auth {
+        StreamAuth::Admin(auth::AdminCredential::Cli { .. }) => {
+            kind == admin::EVENT_ADMIN_CREDENTIAL_REVOKED
+        }
+        StreamAuth::Admin(auth::AdminCredential::Web { .. }) => {
+            kind == admin::EVENT_ADMIN_WEB_TOKEN_CHANGED
+        }
+        StreamAuth::Worker { worker_id, .. } => {
+            matches!(
+                kind,
+                workers::EVENT_WORKER_REVOKED
+                    | workers::EVENT_WORKER_ROTATED
+                    | workers::EVENT_WORKER_UPDATED
+                    | workers::EVENT_WORKER_PAIRED
+                    | workers::EVENT_WORKER_APPROVED
+            ) && event.payload["workerId"] == worker_id.as_str()
+        }
+    }
 }
 
 /// Re-read the original credential and confirm it still grants global-read authority.

@@ -175,3 +175,55 @@ async fn lagged_readers_disconnect_instead_of_accumulating_history() {
     }
     assert!(stream.next().await.is_none());
 }
+
+#[test]
+fn task_and_telemetry_hints_do_not_trigger_a_credential_read() {
+    let worker_id = WorkerId::new("0000000000000000");
+    let owner = StreamAuth::Worker {
+        worker_id: worker_id.clone(),
+        token: String::new(),
+    };
+    let web = StreamAuth::Admin(auth::AdminCredential::Web {
+        session: String::new(),
+    });
+    let event = |kind: &str| protocol::HubEventEnvelope {
+        created_at_ms: 0,
+        kind: kind.into(),
+        payload: serde_json::json!({"workerId":worker_id}),
+    };
+    for kind in ["task.activity", "task.progress", "worker.metrics_reported"] {
+        assert!(!affects_authority(&owner, &event(kind)));
+        assert!(!affects_authority(&web, &event(kind)));
+    }
+    assert!(affects_authority(&owner, &event("worker.updated")));
+    assert!(affects_authority(&web, &event("admin.web_token_changed")));
+}
+
+#[tokio::test]
+async fn a_demotion_between_admission_and_subscription_fences_the_first_hint() {
+    let (state, id) = test_state();
+    let credential = owner(&state, &id).await;
+    state
+        .store
+        .update_worker_attributes(
+            id,
+            WorkerUpdateRequest {
+                permission_tier: Some(PermissionTier::Worker),
+                ..Default::default()
+            },
+            2,
+        )
+        .await
+        .unwrap();
+    let stream = event_stream(state.clone(), credential, Duration::from_secs(60));
+    tokio::pin!(stream);
+    state.publish_event(Some(protocol::HubEventEnvelope {
+        kind: "task.updated".into(),
+        created_at_ms: 3,
+        payload: serde_json::json!({}),
+    }));
+    assert!(tokio::time::timeout(Duration::from_secs(2), stream.next())
+        .await
+        .unwrap()
+        .is_none());
+}
