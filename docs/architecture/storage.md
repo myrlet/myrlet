@@ -58,7 +58,8 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 | --- | --- |
 | `spaces` | Logical Space catalog (`id`, `name`, `created_at_ms`, `updated_at_ms`). The `general` row always exists. Owned by [Spaces](spaces.md). |
 | `prompts` | At most one Markdown Prompt per scope (`id`, `text`, `created_at_ms`, `updated_at_ms`), where `id` is `hub`, `space:<spaceId>`, or `worker:<workerId>`. An absent row means the scope has no Prompt. Owned by [Scoped Prompts and Context](context.md). |
-| `tasks` | One Task row: stored `definition_json` (client-supplied fields except dependency edges, including the draft-only `repeat` and optional execution `completionPolicy`), `space_id`, nullable execution status (`NULL` identifies coordination and no display state is stored), owner, claim fields (including the immutable `claimed_context_json` first-claim snapshot), Deliverable Summary/Result columns, one typed `run_json` record including unsigned usage counters, lifecycle stamps, and timestamps. The Task row is the one-to-one Deliverable owner; no separate `task_deliverables` table or Deliverable ID exists. No `version`. Owned by [Task model](task-model.md), [Deliverables](deliverables.md), and [Harness integration](harness-integration.md). |
+| `tasks` | One Task row: stored `definition_json` (client-supplied fields except dependency edges, including `repeat`, the optional schedule and execution `completionPolicy`), `space_id`, nullable execution status (`NULL` identifies coordination and no display state is stored), owner, claim fields (including the immutable `claimed_context_json` first-claim snapshot), Deliverable Summary/Result columns, one typed `run_json` record including unsigned usage counters, lifecycle stamps, and timestamps. Virtual columns project `trigger_at_ms` and `repeat_every_seconds` from the definition for indexed due scans and summary reads. The Task row is the one-to-one Deliverable owner; no separate `task_deliverables` table or Deliverable ID exists. No `version`. Owned by [Task model](task-model.md), [Deliverables](deliverables.md), and [Harness integration](harness-integration.md). |
+| `inbox_messages` | [Operator Inbox](hub-api.md#operator-inbox) content, ID, authenticated sender, optional Task reference, creation, update and shared read timestamps. Retained indefinitely with no delete operation. |
 | `task_deps` | Sibling dependency edges. |
 | `task_progress` | One latest Progress row per Task (Task ID, the normalized step document, Worker observation stamp, latest and first Hub receipt times). There is no whole-Task estimate, per-turn segment or Progress history. |
 | `task_activity` | One row per `(task_id, seq)` holding the [canonical Activity item](hub-api.md#activity-item). The single writer replaces the stored projection on upsert. |
@@ -81,7 +82,7 @@ Binary PUTs share the large-transfer permits. Each attempt is bounded to ten min
 
 ### Schema cutover
 
-SQLite `user_version` is `0x4D595201` (MYR, format 1). Initialize only an empty, unversioned database. Set the marker, catalog and seeds in one transaction. Reject other formats before setting WAL or writing any data. There are no migrations. Export with the original tools and provision a fresh database, then re-enroll Workers and recreate Admin credentials.
+SQLite `user_version` is `0x4D595202` (MYR, format 2). Initialize only an empty, unversioned database. Set the marker, catalog and seeds in one transaction. Reject other formats before setting WAL or writing any data. There are no migrations. Export with the original tools and provision a fresh database, then re-enroll Workers and recreate Admin credentials.
 
 ### Retention
 

@@ -129,6 +129,14 @@ Ownership is a coordination boundary between Workers; per-Agent identity stays o
 - **Denial**: an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields; `requiredTier` / `currentTier` remain for tier denials only.
 - The Admin may perform every Task coordination action. Admin takeover clears `ownerWorkerId` and signals the change; Admin is not a synthetic Worker owner.
 
+### Standing draft authority
+
+Only the draft's direct effective owner may arm or retime a schedule. Admin and ancestor owners keep ordinary manual authority, including disarm. An ownerless draft requires Owner takeover before arming. Takeover, revocation, demotion or a definition edit by another principal clears the grant atomically. Promotion does not restore it. Being offline does not revoke ownership. The Hub verifies the direct owner's current authority in the release transaction without replaying a credential or acting as Admin.
+
+## Inbox authority
+
+A Worker credential supplies the immutable sender Worker ID. Only that sender may create, append or replace content and read its own eligible messages. Ordinary Workers require a Task they claimed. Owner-tier senders may omit the reference or name any fully readable Task. Check current identity, tier and Task visibility on every read and write, including replay. Hide inaccessible records as missing. A message gives no Task access. Admin alone reads the entire Inbox, receives its invalidations and manages the single shared read marker. Admin cannot send or change message content. These are ordinary authenticated client operations, independent of execution reports.
+
 ## Task Read Visibility
 
 For authorization, a Task is assigned to a Worker when that Worker claims it (`claimedWorkerId`). A Task's `preferredWorkerId` is a routing preference and grants no read access.
