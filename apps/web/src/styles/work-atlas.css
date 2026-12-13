@@ -126,30 +126,6 @@
     opacity 140ms var(--ease-out);
 }
 
-.atlas-edge-halo {
-  fill: none;
-  stroke-linecap: round;
-}
-
-.atlas-edge[data-flowing="true"] {
-  animation: atlas-edge-flow 1.4s linear infinite;
-}
-
-@keyframes atlas-edge-flow {
-  from {
-    stroke-dashoffset: 24;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .atlas-edge[data-flowing="true"] {
-    animation: none;
-  }
-}
-
 .atlas-edge-label text {
   fill: var(--text-secondary);
   font-family: var(--font-mono);

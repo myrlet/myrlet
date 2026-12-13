@@ -1,5 +1,5 @@
 /** Keep the latest Result and the Harness summary distinct. */
-import { cleanup, render, screen, fireEvent } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { makeDeliverable, makeTaskRecord } from "../../test/fixtures";
@@ -39,7 +39,7 @@ describe("ResultAndArtifacts Result presence", () => {
     expect(screen.queryByText("None yet")).toBeNull();
   });
 
-  it("labels the native summary apart from the Hub result when both exist", () => {
+  it("keeps the duplicate native summary out of the report", () => {
     renderDeliverables(
       makeTaskRecord("both", {
         deliverable: makeDeliverable({
@@ -48,8 +48,8 @@ describe("ResultAndArtifacts Result presence", () => {
         }),
       }),
     );
-    expect(screen.getByText("Harness summary").closest("details")?.open).toBe(false);
-    expect(screen.getByText("Harness summary")).toBeTruthy();
+    expect(screen.queryByText("Harness summary")).toBeNull();
+    expect(screen.queryByText("Interim assistant message")).toBeNull();
   });
 
   it("states the empty case when no part is present", () => {
@@ -75,7 +75,7 @@ it("keeps attachments download-only, without reading their bytes on render", () 
   expect(client.getTaskArtifact).not.toHaveBeenCalled();
 });
 
-it("keeps rendered GitHub links distinct from code samples and renders the collapsed summary as Markdown", async () => {
+it("keeps GitHub links distinct from code samples and suppresses duplicate summaries", async () => {
   const url = "https://github.com/example/demo/issues/29";
   renderDeliverables(
     makeTaskRecord("links", {
@@ -89,7 +89,25 @@ it("keeps rendered GitHub links distinct from code samples and renders the colla
   expect(strip.querySelectorAll("a")).toHaveLength(1);
   expect(strip.querySelector("a")?.href).toBe(url);
   expect(screen.getByText("{ status }").hasAttribute("data-short")).toBe(true);
-  fireEvent.click(screen.getByText("Harness summary"));
-  expect(await screen.findByRole("heading", { name: "Delivered" })).toBeTruthy();
-  expect(screen.getByText("Reviewed").tagName).toBe("STRONG");
+  expect(screen.queryByText("Harness summary")).toBeNull();
+});
+
+it("previews the matching Hub result without requesting any artifact bytes", async () => {
+  const getTaskArtifact = vi.fn();
+  const client = { getTaskArtifact } as unknown as import("../../api/client").HubClient;
+  const task = makeTaskRecord("matching", {
+    deliverable: {
+      ...withResult("# Published"),
+      artifacts: [
+        { id: "1", name: "result.md", sha256: "a".repeat(64), mediaType: "text/markdown", sizeBytes: 11 },
+        { id: "2", name: "different.md", sha256: "b".repeat(64), mediaType: "text/markdown", sizeBytes: 11 },
+      ],
+    },
+  });
+  render(<ResultAndArtifacts task={task} clientRef={{ current: client }} />);
+  expect(screen.getByRole("button", { name: "Download different.md" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Preview result.md" }));
+  const dialog = screen.getByRole("dialog", { name: "result.md" });
+  expect(await within(dialog).findByRole("heading", { name: "Published" })).toBeTruthy();
+  expect(getTaskArtifact).not.toHaveBeenCalled();
 });

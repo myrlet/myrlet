@@ -82,11 +82,10 @@ describe('finished prefix of a long execution plan', () => {
 it('starts a completed six-step plan folded and opens a plan with a blocked step', () => {
   const steps = longPlan(Array(6).fill('done'));
   const view = render(<PlanSection status="finished" steps={steps} />);
-  const disclosure = screen.getByText('Expand all').closest('details')!;
+  const disclosure = screen.getByText('Steps').closest('details')!;
   expect(disclosure.open).toBe(false);
-  fireEvent.click(screen.getByText('Expand all'));
+  fireEvent.click(screen.getByText('Steps'));
   expect(disclosure.open).toBe(true);
   view.rerender(<PlanSection status="dispatched" steps={longPlan([...Array(5).fill('done'), 'blocked'])} />);
-  expect(screen.queryByText('Expand all')).toBeNull();
   expect(view.container.querySelector<HTMLDetailsElement>('.overview-plan-disclosure')?.open).toBe(true);
 });

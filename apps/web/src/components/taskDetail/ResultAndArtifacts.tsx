@@ -14,6 +14,7 @@ import { OutputLink } from "./OutputLink";
 import { hasResult } from "../../model/taskResult";
 import { classifyLink, outputsOf } from "../../model/triage";
 
+import { TaskSheet } from "./TaskSheet";
 import { MarkdownText } from "./MarkdownText";
 
 const ARTIFACT_KIND_LABELS: Readonly<Record<ArtifactKind, string>> = {
@@ -94,8 +95,9 @@ export function ResultAndArtifacts({
 }) {
   const { result, summary } = task.deliverable;
   const { imageArtifacts, documentArtifacts, links, totalArtifacts } = outputsOf(task.deliverable);
+  const [preview, setPreview] = useState<ArtifactMetadata | null>(null);
   const [resultUrls, setResultUrls] = useState<string[]>([]);
-  const linkKeys = new Set(links.map((link) => link.kind === "external" ? link.url : link.fullLabel));
+  const linkKeys = new Set(links.map((link) => (link.kind === "external" ? link.url : link.fullLabel)));
   for (const url of result ? resultUrls : []) {
     const link = classifyLink({ id: url, url, title: null });
     if (!link || link.kind === "external" || linkKeys.has(link.fullLabel)) continue;
@@ -112,60 +114,24 @@ export function ResultAndArtifacts({
       </p>
     );
   }
-  function downloadButton(file: ArtifactMetadata) {
-    return (
-      <button
-        className="icon-button"
-        disabled={downloadingId !== null}
-        aria-label={`Download ${file.name}`}
-        title="Download"
-        onClick={() => download(projectArtifact(file))}
-      >
-        <Download size={14} />
-      </button>
-    );
-  }
+  const report = markdown ?? summary?.trim();
+  const reportLabel = markdown ? "Result" : "Harness summary";
   return (
     <div className="bench-outputs">
-      {(markdown || summary?.trim()) && (
-        <DetailSection
-          className="bench-result"
-          title={markdown ? "Result" : "Harness summary"}
-          actions={
-            <>
-              {markdown && result && (
-                <time title={new Date(result.recordedAtMs).toLocaleString()}>
-                  {formatRelativeTime(result.recordedAtMs)}
-                </time>
-              )}
-              <button
-                className="bench-copy"
-                onClick={() => onCopyText?.(markdown ? "Result" : "Harness summary", markdown ?? summary ?? "")}
-              >
-                <Copy size={13} />
-                Copy
-              </button>
-            </>
-          }
-        >
-          {markdown && <MarkdownText markdown={markdown} onLinks={setResultUrls} />}
-          {summary?.trim() &&
-            (markdown ? (
-              <details className="bench-summary">
-                <summary>Harness summary</summary>
-                <MarkdownText markdown={summary} />
-              </details>
-            ) : (
-              <MarkdownText markdown={summary} />
-            ))}
-        </DetailSection>
-      )}
       {!!links.length && (
         <DetailSection title="Links">
           <ul className="output-links" aria-label="Deliverable links">
             {links.map((link) => (
               <li key={link.id}>
                 <OutputLink link={link} />
+                <button
+                  className="icon-button"
+                  title="Copy URL"
+                  aria-label={`Copy URL for ${link.fullLabel}`}
+                  onClick={() => onCopyText?.("URL", link.url)}
+                >
+                  <Copy size={13} />
+                </button>
               </li>
             ))}
           </ul>
@@ -181,25 +147,82 @@ export function ResultAndArtifacts({
               </button>
             </div>
           )}
-          {[...imageArtifacts, ...documentArtifacts].map((file) => {
-            const artifact = projectArtifact(file);
-            const Icon = file.mediaType === "application/pdf" ? FileText : ARTIFACT_ICONS[artifact.kind];
-            return (
-              <div key={file.id} className="bench-file">
-                <div>
-                  <Icon size={16} />
-                  <span className="truncate" title={file.name}>
-                    {file.name}
-                  </span>
-                  <small>
-                    {file.mediaType || ARTIFACT_KIND_LABELS[artifact.kind]} · {formatBytes(file.sizeBytes)}
-                  </small>
-                  {downloadButton(file)}
-                </div>
-              </div>
-            );
-          })}
+          <ul className="output-files flex flex-wrap gap-2" aria-label="Artifacts">
+            {[...imageArtifacts, ...documentArtifacts].map((file) => {
+              const artifact = projectArtifact(file);
+              const Icon = file.mediaType === "application/pdf" ? FileText : ARTIFACT_ICONS[artifact.kind];
+              // The Hub Result is renderable Markdown. Artifact bytes stay download-only.
+              const matchesReport = !!markdown && artifact.kind === "markdown" && !!file.sha256 && file.sha256 === result?.sha256;
+              return (
+                <li className="max-w-full" key={file.id}>
+                  <button
+                    type="button"
+                    className="bench-file"
+                    disabled={!matchesReport && downloadingId !== null}
+                    aria-label={`${matchesReport ? "Preview" : "Download"} ${file.name}`}
+                    title={
+                      matchesReport
+                        ? "Preview matching Hub Result"
+                        : `Download ${file.name} · ${file.mediaType || ARTIFACT_KIND_LABELS[artifact.kind]}`
+                    }
+                    onClick={() => (matchesReport ? setPreview(file) : download(artifact))}
+                  >
+                    <Icon size={14} />
+                    <span className="truncate">{file.name}</span>
+                    <small>{formatBytes(file.sizeBytes)}</small>
+                    {!matchesReport && <Download size={12} />}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
         </DetailSection>
+      )}
+      {report && (
+        <DetailSection
+          className="bench-result"
+          title={reportLabel}
+          actions={
+            <>
+              {markdown && result && (
+                <time title={new Date(result.recordedAtMs).toLocaleString()}>
+                  {formatRelativeTime(result.recordedAtMs)}
+                </time>
+              )}
+              <button className="bench-copy" onClick={() => onCopyText?.(reportLabel, markdown ?? summary ?? "")}>
+                <Copy size={13} />
+                Copy
+              </button>
+            </>
+          }
+        >
+          <MarkdownText markdown={report} onLinks={markdown ? setResultUrls : undefined} />
+        </DetailSection>
+      )}
+      {preview && markdown && preview.sha256 === result?.sha256 && (
+        <TaskSheet
+          title={preview.name}
+          close={() => setPreview(null)}
+          actions={
+            <>
+              <button className="bench-copy" onClick={() => onCopyText?.("Result", markdown)}>
+                <Copy size={13} />
+                Copy
+              </button>
+              <button
+                className="bench-copy"
+                disabled={downloadingId !== null}
+                onClick={() => download(projectArtifact(preview))}
+              >
+                <Download size={13} />
+                Download
+              </button>
+            </>
+          }
+        >
+          {error && <p role="alert">{error}</p>}
+          <MarkdownText markdown={markdown} />
+        </TaskSheet>
       )}
     </div>
   );

@@ -66,11 +66,14 @@ describe("Floating workbench", () => {
     fireEvent.keyDown(dialog, { key: "j" });
     expect(screen.getByText("No result or artifacts yet.")).toBeTruthy();
     expect(screen.getByText("2 / 2")).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "JSON" }));
+    expect(screen.queryByRole("tab", {name:"JSON"})).toBeNull();
+    fireEvent.click(screen.getByRole("button", {name:"Task actions"}));
+    fireEvent.click(screen.getByRole("menuitem", {name:"Inspect raw JSON"}));
     fireEvent.click(screen.getByText("Fold nested"));
     fireEvent.click(screen.getByText("Expand all"));
     fireEvent.click(screen.getByText("Copy JSON"));
     expect(JSON.parse(copy.mock.calls[0][1]).id).toBe("two");
+    fireEvent.keyDown(screen.getByRole("dialog", {name:"Raw JSON"}),{key:"Escape"});
     fireEvent.keyDown(dialog, { key: "k" });
     expect(screen.getByText("1 / 2")).toBeTruthy();
     expect(screen.getByRole("dialog")).toBe(dialog);
@@ -105,6 +108,7 @@ describe("Floating workbench", () => {
     expect(inspect).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByLabelText("Copy Task ID"));
     expect(copy).toHaveBeenCalledWith("Task ID", "waiting");
+    fireEvent.click(screen.getByText("View prompt"));
     fireEvent.click(screen.getByText("Copy"));
     expect(copy).toHaveBeenCalledWith("Task instructions", "A complete prompt");
     expect(screen.queryByText("Execution plan")).toBeNull();

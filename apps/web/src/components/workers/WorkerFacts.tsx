@@ -1,10 +1,5 @@
 import type { WorkerApprovalStatus, WorkerDetail, WorkerRecord } from "../../api/types";
-import {
-  EXECUTOR_KIND_LABELS,
-  formatRelativeTime,
-  formatTimestamp,
-  isUnknownCapability,
-} from "../../format";
+import { EXECUTOR_KIND_LABELS, formatRelativeTime, formatTimestamp, isUnknownCapability } from "../../format";
 import { workerCapabilities, workerExecutors } from "../../model/workerInventory";
 import { HarnessGlyph } from "./WorkerInventory";
 import type { WorkerDetailStatus } from "./useWorkerDetail";
@@ -23,17 +18,9 @@ export interface WorkerFactsProps {
   readonly onRetryDetail: () => void;
 }
 
-export function WorkerFacts({
-  worker,
-  detail,
-  detailStatus,
-  detailError,
-  onRetryDetail,
-}: WorkerFactsProps) {
+export function WorkerFacts({ worker }: Pick<WorkerFactsProps, "worker">) {
   const executors = workerExecutors(worker);
-  const capabilities = [
-    ...new Set([...workerCapabilities(worker), ...worker.unknownCapabilities]),
-  ].sort();
+  const capabilities = [...new Set([...workerCapabilities(worker), ...worker.unknownCapabilities])].sort();
 
   return (
     <>
@@ -41,9 +28,7 @@ export function WorkerFacts({
       <section className="runtime-part" aria-label="Execution backends">
         <header className="worker-section-head">
           <span className="worker-section-title">Execution backends</span>
-          {executors.length > 0 ? (
-            <span className="worker-section-note tabular">{executors.length}</span>
-          ) : null}
+          {executors.length > 0 ? <span className="worker-section-note tabular">{executors.length}</span> : null}
         </header>
         {executors.length === 0 ? (
           <p className="worker-section-empty">No execution backends reported.</p>
@@ -135,51 +120,41 @@ export function WorkerFacts({
           </div>
         ) : null}
       </section>
-
-      {/* F. Enrollment & Access */}
-      <section className="runtime-part runtime-admin" aria-label="Enrollment and access">
-        <header className="worker-section-head">
-          <span className="worker-section-title">Enrollment &amp; access</span>
-        </header>
-        <dl className="worker-admin-list">
-          <dt>Approval</dt>
-          <dd>{APPROVAL_LABELS[worker.approval]}</dd>
-          <dt>Enrolled</dt>
-          <dd data-worker-detail="enrolled">
-            {detailStatus === "loading" ? (
-              "Loading…"
-            ) : detailStatus !== "ready" || detail?.createdAtMs == null ? (
-              "Unavailable"
-            ) : (
-              <span title={`Enrolled ${formatTimestamp(detail.createdAtMs)}`}>
-                {formatRelativeTime(detail.createdAtMs)}
-              </span>
-            )}
-          </dd>
-          {detail?.rotatedAtMs != null ? (
-            <>
-              <dt>Credential rotated</dt>
-              <dd>
-                <span title={`Rotated ${formatTimestamp(detail.rotatedAtMs)}`}>
-                  {formatRelativeTime(detail.rotatedAtMs)}
-                </span>
-              </dd>
-            </>
-          ) : null}
-        </dl>
-
-        {detailStatus === "unavailable" ? (
-          <div className="alert alert-error" role="alert">
-            <span>
-              Worker details unavailable
-              {detailError ? `: ${detailError}` : "."}
-            </span>
-            <button type="button" className="button button-sm" onClick={onRetryDetail}>
-              Retry
-            </button>
-          </div>
-        ) : null}
-      </section>
     </>
+  );
+}
+
+export function Enrollment({ worker, detail, detailStatus, detailError, onRetryDetail }: WorkerFactsProps) {
+  return (
+    <div className="fleet-enrollment text-xs text-muted" aria-label="Enrollment and access">
+      {APPROVAL_LABELS[worker.approval]} · Enrolled{" "}
+      <span
+        data-worker-detail="enrolled"
+        title={detail?.createdAtMs == null ? undefined : formatTimestamp(detail.createdAtMs)}
+      >
+        {detailStatus === "loading"
+          ? "Loading…"
+          : detailStatus !== "ready" || detail?.createdAtMs == null
+            ? "Unavailable"
+            : formatRelativeTime(detail.createdAtMs)}
+      </span>
+      {detail?.rotatedAtMs != null && (
+        <span title={formatTimestamp(detail.rotatedAtMs)}>
+          {" "}
+          · Credential rotated {formatRelativeTime(detail.rotatedAtMs)}
+        </span>
+      )}
+      {detailStatus === "unavailable" ? (
+        <div className="alert alert-error" role="alert">
+          <span>
+            Worker details unavailable
+            {detailError ? `: ${detailError}` : "."}
+          </span>
+          <button type="button" className="button button-sm" onClick={onRetryDetail}>
+            Retry
+          </button>
+        </div>
+      ) : null}
+    </div>
   );
 }

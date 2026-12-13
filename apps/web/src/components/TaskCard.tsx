@@ -10,8 +10,6 @@ import type { TaskProgressPresentation } from "../model/taskProgress";
 
 export interface TaskCardProps {
   readonly presentation: TaskPresentation;
-  /** The surrounding worker lane already names its claimant. */
-  readonly inWorkerLane?: boolean;
   /** A known Slot id, shown as one compact token (By Worker lanes only). */
   readonly slot?: string | null;
   /** Presentational distribution; the surface owns fonts and card height. */
@@ -82,21 +80,12 @@ function ProgressSegments({ progress }: { readonly progress: TaskProgressPresent
 function CapabilityDiff({ model }: { model: TaskPresentation }) {
   return (
     <span className="triage-caps">
-      {model.requiredCapabilities.map((name) => {
-        const missing = model.missingCapabilities.includes(name);
-        const Icon = missing ? X : Check;
-        return (
-          <span
-            key={name}
-            className="triage-chip"
-            data-missing={missing || undefined}
-            title={`${missing ? "Missing capability" : "Available"} · ${name}`}
-          >
-            <Icon size={12} aria-hidden />
-            <span className="truncate">{name}</span>
-          </span>
-        );
-      })}
+      {model.missingCapabilities.map(name => (
+        <span key={name} className="triage-chip" data-missing title={`Missing capability · ${name}`}>
+          <X size={12} aria-hidden />
+          <span className="truncate">{name}</span>
+        </span>
+      ))}
     </span>
   );
 }
@@ -201,7 +190,7 @@ function TriageBody({ model: m }: { model: TaskPresentation }) {
           <span className="truncate">Blocked by: {first.title}</span>
           {!!summary?.totalSteps && ` · ${summary.resolvedSteps}/${summary.totalSteps}`}
         </span>
-      ) : (
+      ) : status === "draft" ? null : (
         <span className="truncate" title={signal.ariaText}>
           {signal.text}
         </span>
@@ -210,36 +199,15 @@ function TriageBody({ model: m }: { model: TaskPresentation }) {
   );
 }
 
-function footerFacts(m: TaskPresentation, inLane: boolean) {
-  const { status, progress, timeout, tokens, activityCount, worker } = m;
-  switch (status) {
-    case "dispatched":
-      return [
-        !inLane && worker.slotId,
-        `${activityCount} ${activityCount === 1 ? "event" : "events"}`,
-        tokens != null && `${formatCount(tokens)} tok`,
-      ];
-    case "finished":
-      return [progress.totalSteps > 0 && `${progress.resolvedSteps}/${progress.totalSteps} steps`, m.duration];
-    case "queued":
-      return [timeout && `timeout ${timeout}`];
-    case "held":
-      return [m.requiredCapabilities[0]];
-    case "draft":
-      return [!m.routingPending && (worker.kind === "preferred" ? `Pref ${worker.label}` : "Unclaimed")];
-    case "cancelled":
-      return [];
-  }
-}
-
 export const TaskCard = memo(function TaskCard({
   presentation: m,
   slot,
-  inWorkerLane = false,
   density,
 }: TaskCardProps) {
   const { worker, status, executorKind } = m;
-  const facts = footerFacts(m, inWorkerLane).filter(Boolean).join(" · ");
+  const facts = status === "finished"
+    ? [m.progress.totalSteps > 0 && `${m.progress.resolvedSteps}/${m.progress.totalSteps} steps`, m.duration].filter(Boolean).join(" · ")
+    : status === "held" ? m.requiredCapabilities[0] : null;
   return (
     <div className="triage flex min-w-0 flex-1 flex-col text-secondary" data-density={density} data-status={status}>
       <div className="triage-head">
@@ -264,10 +232,10 @@ export const TaskCard = memo(function TaskCard({
             {harnessName(executorKind)}
           </span>
         )}
-        <span className="truncate" title={facts}>
-          {executorKind && facts && "· "}
+        {facts && <span className="truncate" title={facts}>
+          {executorKind && "· "}
           {facts}
-        </span>
+        </span>}
         <span className="triage-swap">
           <span>{m.relativeTime}</span>
           <Tooltip label="Open workbench">

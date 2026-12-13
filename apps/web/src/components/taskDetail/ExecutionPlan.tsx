@@ -247,18 +247,20 @@ export function PlanSection({
   const weighted = steps.every(hasStepEstimate);
   const widthLabel = weighted ? "Segment width follows estimated minutes per step" : "Step estimates incomplete; sized by step count";
 
-  const foldCompleted = steps.length > 5 && done === steps.length;
+
   const heading = (
     <>
-      <span className="overview-plan-head">
-        <ChevronRight className="plan-chevron" size={13} aria-hidden="true" />
-        <span className="overview-plan-section-counts tabular" aria-label="Reported step counts">
-          {historical && "Last reported · "}{formatCount(done)}/{formatCount(steps.length)} completed
-          {skipped > 0 ? ` · ${formatCount(skipped)} skipped` : ""}
+      <span className="context-row">
+        <span>Steps</span>
+        <span className="inline-flex items-center gap-1 tabular" title={`${done} completed · ${skipped} skipped`}>
+          {formatCount(done + skipped)} / {formatCount(steps.length)}
+          <ChevronRight className="plan-chevron" size={12} aria-hidden />
         </span>
-        {foldCompleted && <span className="plan-expand">Expand all</span>}
+        <span className="visually-hidden" aria-label="Reported step counts">
+          {done}/{steps.length} completed{skipped ? ` · ${skipped} skipped` : ""}
+        </span>
       </span>
-      <span className="plan-meter estimated-plan-meter" role="progressbar" aria-label="Harness-reported step progress"
+      <span className="plan-meter estimated-plan-meter visually-hidden" role="progressbar" aria-label="Harness-reported step progress"
         aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={done + skipped}
         aria-valuetext={`Done ${done}, skipped ${skipped}, ${steps.length} steps total. ${widthLabel}`}>
         {steps.map(step => {
@@ -311,7 +313,7 @@ export function PlanSection({
       ) : undefined}
     >
       {waiting && <p className="overview-plan-empty">{waiting}</p>}
-      <details key={status} className="overview-plan-disclosure" open={!foldCompleted}>
+      <details key={status} className="overview-plan-disclosure" open={status === "dispatched"}>
         <summary className="overview-plan-toggle" title="Expand or collapse step details">
           {heading}<span className="visually-hidden">Step details</span>
         </summary>

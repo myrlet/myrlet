@@ -11,14 +11,15 @@ export function OutputLink({ link, compact = false }: { link: ClassifiedLink; co
       rel="noopener noreferrer"
       className="triage-chip output-link"
       data-pr={pr || undefined}
-      title={link.url}
+      title={link.title ? `${link.title} · ${link.url}` : link.url}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
       <Icon size={13} />
       <span className="truncate">
         {compact ? link.shortLabel : link.fullLabel}
-        {!compact && pr && link.title && ` · ${link.title}`}
+        {!compact && pr && " · Open PR"}
+        {!compact && link.kind === "github_issue" && " · Open issue"}
       </span>
       <ArrowUpRight size={12} />
     </a>

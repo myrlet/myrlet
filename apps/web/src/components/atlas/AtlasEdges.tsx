@@ -2,7 +2,7 @@
  * Board relationship rendering for the three real Hub edges, with living
  * status-aware styling and connection port dots on DAG nodes only.
  *
- * - Upstream -> Dispatched: soft blue halo + animated flowing dashed stroke.
+ * - Upstream -> Dispatched: muted blue dashed stroke.
  * - Upstream -> Held: crisp amber dashed stroke calling out the block.
  * - Terminal (Finished / Cancelled): calm muted gray receding into background.
  * - Port dots appear exclusively at endpoints of real edges (never on
@@ -134,23 +134,10 @@ export function AtlasEdgeLayer({ width, height, edges, subgraph }: AtlasEdgeLaye
 
         return (
           <g key={edge.key} data-edge-tone={tone}>
-            {/* Soft blue halo under flowing running edges */}
-            {tone === "running" && !dimmed ? (
-              <path
-                className="atlas-edge-halo"
-                d={edge.path}
-                fill="none"
-                stroke="var(--atlas-running-blue)"
-                strokeWidth={3.5}
-                opacity={0.2}
-              />
-            ) : null}
-
             <path
               className="atlas-edge"
               data-kind={edge.kind}
               data-tone={tone}
-              data-flowing={tone === "running" && highlighted ? "true" : undefined}
               data-highlighted={highlighted ? "true" : undefined}
               data-dimmed={dimmed ? "true" : undefined}
               data-hovered={hoveredEdgeKey === edge.key ? "true" : undefined}

@@ -64,7 +64,10 @@ export function WorkersView(props: WorkersViewProps) {
     onCopyText,
   } = props;
 
-  const [filter, setFilter] = useState<WorkerFilter>("all");
+  const [requestedFilter, setFilter] = useState<WorkerFilter>("all");
+  const counts = useMemo(() => workerCounts(workers), [workers]);
+  const filterCounts = useMemo(() => workerFilterCounts(counts), [counts]);
+  const filter = filterCounts[requestedFilter] ? requestedFilter : "all";
   const [selectedId, setSelectedId] = useState(() => {
     const { surface } = useWorkspaceStore.getState();
     return surface?.kind === "workers" ? surface.workerId : null;
@@ -88,8 +91,6 @@ export function WorkersView(props: WorkersViewProps) {
     setSelectedId(visible[0]?.workerId ?? null);
   }, [workers, selectedId, visible, setSelectedId]);
 
-  const counts = useMemo(() => workerCounts(workers), [workers]);
-  const filterCounts = useMemo(() => workerFilterCounts(counts), [counts]);
   const selected = useMemo(
     () => workers.find((worker) => worker.workerId === selectedId) ?? visible[0] ?? null,
     [workers, selectedId, visible],
@@ -144,19 +145,18 @@ export function WorkersView(props: WorkersViewProps) {
           )}
         </header>
         <div className="fleet-filters" role="group" aria-label="Filter Workers by status">
-          {WORKER_FILTERS.filter(
-            ({ value }) => value === "all" || value === filter || filterCounts[value] > 0,
-          ).map(({ value, label }) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={filter === value}
-              disabled={value !== "all" && filterCounts[value] === 0}
-              onClick={() => changeFilter(value)}
-            >
-              {label} {filterCounts[value]}
-            </button>
-          ))}
+          {WORKER_FILTERS.filter(({ value }) => value === "all" || filterCounts[value] > 0).map(
+            ({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={filter === value}
+                onClick={() => changeFilter(value)}
+              >
+                {label} {filterCounts[value]}
+              </button>
+            ),
+          )}
         </div>
         <div role="listbox" aria-label="Workers" ref={listRef} className="fleet-list">
           {visible.map((worker, i) => (

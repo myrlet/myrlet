@@ -61,7 +61,8 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const presentation = useTaskPresentation(task, worker);
   const { observeCard } = useTaskCardFacts();
   // At low zoom the summary needs only Snapshot fields, except for unclaimed routing.
-  const needsDetail = !props.summaryOnly || task.claimedWorkerId === null;
+  const needsDetail = task.claimedWorkerId === null || (!props.summaryOnly &&
+    (task.status !== "dispatched" || !!task.progressSummary?.totalSteps || task.executorKind == null));
   const slot = slotLabel(task.slotId);
   const workerOfflineDispatched =
     task.status === "dispatched" && task.claimedWorkerId !== null && presentation.worker.online === false;

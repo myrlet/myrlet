@@ -13,12 +13,7 @@
  * related read resolved. Nothing here invents a relationship.
  */
 
-import type {
-  SnapshotTaskSummary,
-  TaskRecord,
-  TaskStatus,
-  TaskTreeResponse,
-} from "../../api/types";
+import type { SnapshotTaskSummary, TaskRecord, TaskStatus, TaskTreeResponse } from "../../api/types";
 import { TASK_STATUS_META } from "../../format";
 import { shortId } from "../../model/shortId";
 import { taskDisplayTitle } from "../../model/taskDisplay";
@@ -48,7 +43,9 @@ function relationIndex(
   tree: TaskTreeResponse | null,
   snapshotTasks: readonly SnapshotTaskSummary[],
 ): Pick<TaskRelationIndex, "byId" | "childrenByParent" | "dependedOnBy"> {
-  const tasks = new Map<string, TaskRecord | SnapshotTaskSummary>((tree?.tasks ?? []).map(record => [record.id, record]));
+  const tasks = new Map<string, TaskRecord | SnapshotTaskSummary>(
+    (tree?.tasks ?? []).map((record) => [record.id, record]),
+  );
   for (const summary of snapshotTasks) tasks.set(summary.id, summary);
   return buildTaskRelationIndex([...tasks.values()], tree?.related);
 }
@@ -69,7 +66,9 @@ function RelationGroup({
   }
   return (
     <div className="detail-relation-group" data-compact={title === "Upstream" || title === "Downstream"}>
-      <h4 className="detail-relation-title">{title} ({rows.length})</h4>
+      <h4 className="detail-relation-title">
+        {title} ({rows.length})
+      </h4>
       <ul className="dep-list">
         {rows.map((row) => (
           <li key={row.id}>
@@ -84,9 +83,7 @@ function RelationGroup({
                 }`}
                 title={row.id}
               >
-                <span className="dep-card-title truncate">
-                  {taskDisplayTitle(row)}
-                </span>
+                <span className="dep-card-title truncate">{taskDisplayTitle(row)}</span>
                 {row.title.trim() && <span className="dep-card-id mono">{shortId(row.id)}</span>}
               </button>
               {row.status === null ? (
@@ -159,10 +156,7 @@ export function Relations({
     { title: "Parent", rows: parentId === null ? [] : [resolve(parentId)] },
     {
       title: "Upstream",
-      rows: uniqueRows(
-        [...task.task.dependencies, ...blockedStatusById.keys()].map(resolve),
-        task.id,
-      ),
+      rows: uniqueRows([...task.task.dependencies, ...blockedStatusById.keys()].map(resolve), task.id),
     },
     {
       title: "Downstream",
@@ -174,21 +168,11 @@ export function Relations({
     },
   ];
   const truncated = tree !== null && (tree.truncated || tree.relatedTruncated);
-  const bounded = truncated || snapshotTruncated;
   const relationReadPending = loading && tree === null;
   const relationReadFailed = error !== null && tree === null;
 
-  if (
-    !relationReadPending &&
-    !relationReadFailed &&
-    !bounded &&
-    groups.every((group) => group.rows.length === 0)
-  ) {
-    return null;
-  }
-
-  return (
-    <DetailSection title="Relations" className="detail-relations">
+  const notice = (
+    <>
       {relationReadPending ? (
         <p className="detail-empty relation-truncated" role="status">
           Loading related Tasks…
@@ -209,19 +193,23 @@ export function Relations({
           The Snapshot page is bounded; an older Task outside it may carry a relation.
         </p>
       ) : null}
-      {relationReadPending && groups.every((group) => group.rows.length === 0) ? null : (
-        groups
-          .filter((group) => group.rows.length > 0)
-          .map((group) => (
-            <RelationGroup
-              key={group.title}
-              title={group.title}
-              rows={group.rows}
-              currentId={task.id}
-              onSelectTask={onSelectTask}
-            />
-          ))
-      )}
+    </>
+  );
+  const present = groups.filter((group) => group.rows.length > 0);
+  if (!present.length) return notice;
+
+  return (
+    <DetailSection title="Relations" className="detail-relations">
+      {notice}
+      {present.map((group) => (
+        <RelationGroup
+          key={group.title}
+          title={group.title}
+          rows={group.rows}
+          currentId={task.id}
+          onSelectTask={onSelectTask}
+        />
+      ))}
     </DetailSection>
   );
 }

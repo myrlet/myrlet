@@ -1,7 +1,6 @@
-/** Workspace navigation chrome: one 48px row with brand, Space scope, projection switcher, filters, fleet, Prompts, List, and Settings. */
+/** Workspace navigation chrome: one 48px row with brand, Space scope, projection switcher, filters, fleet, List, and Settings. */
 
-import { Kbd } from "../Kbd";
-import { BookText, GitBranch, Layers, ListTree, SlidersHorizontal } from "lucide-react";
+import { GitBranch, Layers, ListTree } from "lucide-react";
 import { useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
@@ -32,7 +31,6 @@ const PROJECTIONS: readonly { readonly id: WorkspaceProjection; readonly label: 
 export interface WorkspaceChromeProps {
   readonly connection: ConnectionStatus;
   readonly workers: readonly WorkerRecord[];
-  readonly promptsTriggerRef?: RefObject<HTMLButtonElement | null>;
   readonly theme: Theme;
   readonly onChangeTheme: (theme: Theme) => void;
   readonly onDisconnect: () => void;
@@ -68,7 +66,6 @@ export interface WorkspaceChromeProps {
 export function WorkspaceChrome({
   connection,
   workers,
-  promptsTriggerRef,
   theme,
   onChangeTheme,
   onDisconnect,
@@ -102,12 +99,10 @@ export function WorkspaceChrome({
   const listOpen = useWorkspaceStore((s) => s.surface?.kind === "list");
   const closeSurface = useWorkspaceStore((s) => s.closeSurface);
   const projection = useWorkspaceStore((s) => s.layoutMode);
-  const promptsOpen = useWorkspaceStore((s) => s.surface?.kind === "prompts");
   const openOverlay = useWorkspaceStore((s) => s.openOverlay);
   const isolated = useWorkspaceStore((s) => s.isolated);
   const openWorkers = useWorkspaceStore((s) => s.openWorkersWorkbench);
   const onToggleWorkers = () => openWorkers();
-  const onTogglePrompts = () => promptsOpen ? closeSurface() : openOverlay("prompts");
   const workerSlotsActive = projection === "workers";
   const online = workers.filter(isWorkerOnline);
   const onlineWorkerCount = online.length;
@@ -230,15 +225,7 @@ export function WorkspaceChrome({
               · {occupiedSlotCount}/{totalSlotCount}
             </span>
           </button>
-          {workerSlotsActive ? (
-            <span className="workspace-filter-slot workspace-filter-trigger workspace-bar-action" aria-hidden="true">
-              <SlidersHorizontal size={14} />
-              <span>Filter</span>
-              {(statuses.size > 0 || perspective === "active") && (
-                <span className="workspace-filter-count">{statuses.size + Number(perspective === "active")}</span>
-              )}
-            </span>
-          ) : (
+          {!workerSlotsActive && (
             <FilterPopover
               perspective={perspective}
               activeCount={activeCount}
@@ -266,21 +253,6 @@ export function WorkspaceChrome({
             </span>
           ) : null}
 
-          <button
-            ref={promptsTriggerRef}
-            type="button"
-            className="workspace-bar-action"
-            data-open={promptsOpen}
-            aria-haspopup="dialog"
-            aria-expanded={promptsOpen}
-            aria-label="Prompts"
-            title="Prompts"
-            onClick={onTogglePrompts}
-          >
-            <BookText size={14} strokeWidth={1.75} aria-hidden="true" />
-            <span className="workspace-bar-action-label">Prompts</span>
-          </button>
-
           <div className="mode-switch" role="group" aria-label="Task list panel">
             <button
               ref={listTriggerRef}
@@ -294,7 +266,6 @@ export function WorkspaceChrome({
             >
               <ListTree size={14} strokeWidth={1.9} aria-hidden="true" />
               <span>List</span>
-              <Kbd decorative>⌘K</Kbd>
             </button>
           </div>
 
@@ -305,6 +276,7 @@ export function WorkspaceChrome({
             disconnectPending={disconnectPending}
             onOpenShortcuts={() => openOverlay("shortcuts")}
             onOpenWorkers={onToggleWorkers}
+            onOpenPrompts={() => openOverlay("prompts")}
             onOpenCapabilities={() => openOverlay("capabilities")}
             onOpenAdminAccess={() => openOverlay("adminAccess")}
             settings={settings}

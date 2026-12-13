@@ -49,7 +49,7 @@
 .atlas-node[data-selected="true"],
 :is(.atlas-node, .slot-task-card):focus-within {
   border-color: var(--accent);
-  box-shadow: var(--task-selection-shadow);
+
 }
 .triage {
   display: flex;
@@ -292,7 +292,7 @@
 @media (hover: hover) and (pointer: fine) {
   :is(.atlas-node, .worker-slots-view .slot-task-card):hover {
     border-color: var(--selection-ring);
-    box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.25);
+
   }
   .triage:hover .triage-swap > :first-child,
   .triage-open:hover + .triage .triage-swap > :first-child {

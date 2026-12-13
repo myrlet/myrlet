@@ -1,14 +1,13 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { MarkdownText } from "./MarkdownText";
 import { formatDuration } from "../../format";
-import { Copy } from "lucide-react";
+import { ChevronDown, Copy, FileText } from "lucide-react";
 import type { TaskRecord } from "../../api/types";
 import { cancelAnswer } from "../../model/taskPresentation";
 import { useTaskPresentation } from "../../state/TaskCardFacts";
 import type { WorkspaceHub } from "../../state/workspaceHub";
-import { TaskStatusBadge } from "../StatusBadge";
+import { TaskSheet } from "./TaskSheet";
 import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
-import { DetailSection } from "./DetailSection";
 import { PlanSection } from "./ExecutionPlan";
 import { TaskRelatedResources } from "./TaskRelatedResources";
 import { isRelated, taskDeliverables } from "../../model/taskDeliverables";
@@ -35,42 +34,77 @@ export function TaskContext({
   const running =
     connected && task.status === "dispatched" && task.run?.startedAtMs != null && task.run.endedAtMs == null;
   const duration = running ? formatDuration(task.run?.startedAtMs, m.nowMs) : m.duration;
+  const [promptOpen, setPromptOpen] = useState(false);
+  const worker = m.worker.kind === "preferred" ? `Pref ${m.worker.label}` : m.worker.label;
   const routing = [
-    ["Worker", m.worker.kind === "preferred" ? `Pref ${m.worker.label}` : m.worker.label],
-    ["Executor", executor],
-    ["Model", task.run?.model ?? task.task.execution.preferredModel],
+    ["Model", task.run?.model ?? task.task.execution?.preferredModel],
     ["Timeout", m.timeout],
     ["Capabilities", m.requiredCapabilities.join(", ")],
-  ];
+  ].filter(([, value]) => value);
   return (
-    <aside
-      className="bench-context min-w-0 overflow-y-auto border-line p-4 md:border-r md:p-5"
-      aria-label="Task context"
-    >
+    <aside className="bench-context min-w-0 overflow-y-auto bg-canvas" aria-label="Task context">
       <header>
         <h2>{m.title}</h2>
-        <div className="bench-facts">
-          <TaskStatusBadge status={task.status} compact />
-          {m.executorKind && (
-            <span className="bench-executor">
+        <div className="bench-facts" title={m.relativeTime}>
+          <span className="task-dot" data-status={m.status} />
+          {m.statusLabel}
+          {m.worker.kind === "assigned" && <span className="truncate">· {worker}</span>}
+          {duration && <span>· {duration}</span>}
+          {m.archived && <span>Archived</span>}
+        </div>
+      </header>
+      <div className="context-rows">
+        <div className="context-row">
+          <span>Worker</span>
+          <span className="truncate" title={m.worker.title}>
+            {worker}
+          </span>
+        </div>
+        {executor && m.executorKind && (
+          <div className="context-row">
+            <span>Harness</span>
+            <span className="inline-flex items-center gap-1">
               <HarnessGlyph kind={m.executorKind} />
               {executor}
             </span>
-          )}
-          <span>{[duration, m.relativeTime].filter(Boolean).join(" · ")}</span>
-          {m.archived && <span>Archived</span>}
+          </div>
+        )}
+        {!!task.progress?.length && (
+          <PlanSection steps={task.progress} status={task.status} live={connected && m.worker.online !== false} />
+        )}
+        <div className="context-row">
+          <span>Task ID</span>
+          <button
+            className="bench-copy mono"
+            type="button"
+            aria-label="Copy Task ID"
+            title={task.id}
+            onClick={() => onCopyText("Task ID", task.id)}
+          >
+            #{task.id.slice(-6)} <Copy size={12} />
+          </button>
         </div>
-        <button
-          className="bench-id mono"
-          type="button"
-          aria-label="Copy Task ID"
-          title={task.id}
-          onClick={() => onCopyText("Task ID", task.id)}
-        >
-          <span className="truncate">{task.id}</span>
-          <Copy size={12} />
+      </div>
+      {!!task.task.prompt.trim() && (
+        <button className="bench-copy" onClick={() => setPromptOpen(true)}>
+          <FileText size={14} />
+          View prompt
         </button>
-      </header>
+      )}
+      {promptOpen && (
+        <TaskSheet
+          title="Task instructions"
+          close={() => setPromptOpen(false)}
+          actions={
+            <button className="bench-copy" onClick={() => onCopyText("Task instructions", task.task.prompt)}>
+              <Copy size={13} />
+              Copy
+            </button>
+          }
+        >
+          <MarkdownText markdown={task.task.prompt} />
+        </TaskSheet>
+      )}
       {!connected && <p role="status">Reconnecting · Last known task data</p>}
       {m.status === "queued" && (
         <CapabilityDiagnostic
@@ -98,26 +132,6 @@ export function TaskContext({
       {task.run?.endOutcome && task.run.endOutcome !== "completed" && (
         <p>Last Harness turn {task.run.endOutcome}</p>
       )}
-      {!!task.progress?.length && (
-        <PlanSection steps={task.progress} status={task.status} live={connected && m.worker.online !== false} />
-      )}
-      {!!task.task.prompt.trim() && (
-        <DetailSection
-          title="Task instructions"
-          actions={
-            <button
-              type="button"
-              className="bench-copy"
-              onClick={() => onCopyText("Task instructions", task.task.prompt)}
-            >
-              <Copy size={12} />
-              Copy
-            </button>
-          }
-        >
-          <Instructions prompt={task.task.prompt} />
-        </DetailSection>
-      )}
       <TaskRelatedResources related={related} />
       <Relations
         task={task}
@@ -126,51 +140,21 @@ export function TaskContext({
         snapshotTruncated={hub.snapshot?.tasksTruncated}
         onSelectTask={onSelect}
       />
-      <DetailSection title="Routing">
-        <dl className="bench-routing">
-          {routing.map(([label, value]) => (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd>{value || "—"}</dd>
-            </div>
-          ))}
-        </dl>
-      </DetailSection>
-    </aside>
-  );
-}
-
-function Instructions({ prompt }: { prompt: string }) {
-  const content = useRef<HTMLDivElement>(null);
-  const [expanded, setExpanded] = useState(false);
-  const [long, setLong] = useState(false);
-  useLayoutEffect(() => {
-    const element = content.current;
-    if (!element) return;
-    const measure = () => setLong(element.scrollHeight > parseFloat(getComputedStyle(element).lineHeight) * 5 + 1);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [prompt]);
-  return (
-    <div className="bench-prompt">
-      <div className={expanded ? undefined : "line-clamp-5 max-h-[5lh]"} onFocus={() => setExpanded(true)}>
-        <div ref={content}>
-          <MarkdownText markdown={prompt} />
-        </div>
-      </div>
-      {long && (
-        <button
-          type="button"
-          className="bench-copy"
-          aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {expanded ? "Collapse" : "Show full prompt"}
-        </button>
+      {!!routing.length && (
+        <details className="context-routing">
+          <summary>
+            Routing <ChevronDown size={13} />
+          </summary>
+          <dl>
+            {routing.map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
       )}
-    </div>
+    </aside>
   );
 }

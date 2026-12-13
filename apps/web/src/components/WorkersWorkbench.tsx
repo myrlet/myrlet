@@ -2,7 +2,6 @@ import { useState } from "react";
 import type { RefObject } from "react";
 
 import { WorkbenchShell } from "./WorkbenchShell";
-import { Kbd } from "./Kbd";
 import type { CreateEnrollmentCodeRequest, CreateEnrollmentCodeResponse } from "../api/types";
 import { PairingCard } from "./workers/PairingCard";
 import { WorkersView } from "./WorkersView";
@@ -48,8 +47,6 @@ export function WorkersWorkbench(props: WorkersWorkbenchProps) {
             ← Canvas
           </button>
           <span>Workers</span>
-          <Kbd>J</Kbd>
-          <Kbd>K</Kbd>
         </div>
       }
     >

@@ -12,12 +12,10 @@ import { useCallback } from "react";
 import type { ActivityItem } from "../../api/types";
 import { isOmitted } from "../../api/types";
 import {
-  activityIcon,
+  logKind,
   activityLabel,
   activityPreview,
   activityStatusLabel,
-  commandOutput,
-  firstLine,
   isToolError,
   itemStatus,
   reportedError,
@@ -28,7 +26,6 @@ import { RowHeader } from "./activity/rowParts";
 interface ActivityRowProps {
   readonly item: ActivityItem;
   readonly expanded: boolean;
-  readonly fresh?: boolean;
   readonly onToggle: (seq: number) => void;
   readonly onCopyText: (label: string, text: string) => void;
   readonly onShowContext?: (seq: number) => void;
@@ -63,31 +60,9 @@ export function isExpandable(item: ActivityItem): boolean {
   }
 }
 
-/** First-line error preview for a collapsed error-carrying row. */
-function errorSummary(item: ActivityItem): string {
-  if (isOmitted(item.data)) return "Content omitted (too large).";
-  switch (item.kind) {
-    case "error":
-      return firstLine(item.data.text) ?? "Error content not recorded";
-    case "command":
-      return (
-        firstLine(commandOutput(item.data)) ??
-        firstLine(item.data.command) ??
-        "Output not recorded"
-      );
-    case "toolCall":
-      return firstLine(item.data.output) ?? "Output not recorded";
-    case "fileChange":
-      return firstLine(item.data.progress) ?? "File operation reported an error";
-    default:
-      return "Output not recorded";
-  }
-}
-
 export function ActivityRow({
   item,
   expanded,
-  fresh = false,
   onToggle,
   onCopyText,
   onShowContext,
@@ -100,7 +75,7 @@ export function ActivityRow({
     item.kind === "error" ? "harness" : isToolError(item) ? "tool" : null;
   const expandable = isExpandable(item);
   const bodyId = `activity-item-${item.seq}`;
-  const Icon = activityIcon(item);
+  const preview = activityPreview(item);
   const toggle = useCallback(() => onToggle(item.seq), [item.seq, onToggle]);
 
   let trailing = null;
@@ -158,38 +133,28 @@ export function ActivityRow({
       data-status={status ?? undefined}
       data-error={isError ? "true" : undefined}
       data-expanded={expanded ? "true" : undefined}
-      data-fresh={fresh ? "true" : undefined}
     >
       <RowHeader
         seq={item.seq}
         timestampMs={item.timestampMs}
         label={activityLabel(item)}
-        preview={activityPreview(item)}
+        preview={item.kind === "toolCall" && preview ? `${activityLabel(item)} · ${preview}` : preview}
         statusLabel={statusLabel}
         status={status}
         errorKind={errorKind}
         expandable={expandable}
         expanded={expanded}
         bodyId={bodyId}
-        icon={<Icon size={13} strokeWidth={1.75} aria-hidden="true" />}
+        kind={logKind(item)}
         trailing={trailing}
         onToggle={toggle}
       />
 
-      {isError && !expanded && (errorKind === "harness" || onShowContext !== undefined) ? (
-        <p className="activity-error-preview">
-          <span className="activity-error-output">{errorSummary(item)}</span>
-          {onShowContext === undefined ? null : (
-            <button
-              type="button"
-              className="activity-context-button"
-              onClick={() => onShowContext(item.seq)}
-            >
-              View surrounding records
-            </button>
-          )}
-        </p>
-      ) : null}
+      {isError && onShowContext && (
+        <button type="button" className="activity-context-button" onClick={() => onShowContext(item.seq)}>
+          View surrounding records
+        </button>
+      )}
 
       {expanded && expandable ? (
         <div id={bodyId}>
