@@ -84,17 +84,17 @@ Start one background watch per batch instead of repeatedly calling `show`:
 myrlet --json watch '<task-a>' '<task-b>' --timeout 600
 ```
 
-It prints exactly one decision object when any named Task reaches `finished` or `cancelled`,
-for example
-`{"outcome":"terminal","terminal":[{"id":"task-a","status":"finished"}],"remaining":["task-b"]}`.
+It prints exactly one decision object when any named Task becomes terminal (an execution at
+`finished` or `cancelled`, a coordination group at derived `finished`), for example
+`{"outcome":"terminal","terminal":[{"id":"task-a","kind":"execution","status":"finished"}],"remaining":["task-b"]}`.
 Review the terminal Tasks with `show`, then re-arm with only `remaining`. `--timeout` exits `8`
 with `outcome: "timeout"`. Statuses come from a fresh authoritative read, so unrelated cluster
 events do not wake the wait.
 
 ## Change pending work and cancel
 
-While a Task is unclaimed you may change its fields or dependencies; among authorized writers
-the last write wins. See [Task model — Edits to an unclaimed Task](https://github.com/myrlet/myrlet/blob/main/docs/architecture/task-model.md#edits-to-an-unclaimed-task).
+While a Task is unclaimed you may change its fields or dependencies; `update` sends only the
+fields you name and the Hub merges them. Among authorized writers the last write wins. See [Task model — Edits to an unclaimed Task](https://github.com/myrlet/myrlet/blob/main/docs/architecture/task-model.md#edits-to-an-unclaimed-task).
 
 ```bash
 myrlet --json update '<task-id>' --depends-on '<other-id>'
@@ -166,8 +166,9 @@ For additional instructions within the same execution, keep one cumulative Task 
 
 ## Interpret status and retry honestly
 
-Read the current status from `show`. The six states and legal transitions are owned by
-[Task model — Lifecycle](https://github.com/myrlet/myrlet/blob/main/docs/architecture/task-model.md#lifecycle).
+Read the current status from `show`, together with `kind`. The six execution states and legal
+transitions are owned by [Task model — Lifecycle](https://github.com/myrlet/myrlet/blob/main/docs/architecture/task-model.md#lifecycle);
+a coordination group only displays `pending`, `active`, or `finished`, derived from its children.
 A `draft` is captured but not authorized to run. `finished` is not a success or failure verdict,
 and `cancelled` is terminal but not proof that a remote process or side effect stopped.
 
