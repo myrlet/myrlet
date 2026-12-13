@@ -1,23 +1,45 @@
-//! Typed locators: classify a target token and validate its resource ID.
+//! Typed locators and the protocol value rules clap applies while parsing.
+//!
+//! A bare target is a Task ID; a prefix selects another resource. Each locator is validated
+//! with its protocol rule during parsing, so a malformed ID is a usage error before any
+//! request is built.
 
-use super::{usage, Scanner};
-use crate::CliError;
+use clap::builder::{PossibleValuesParser, TypedValueParser};
 
-/// A typed locator: a bare target is a Task, a prefix selects another resource.
-pub(super) enum Resource<'a> {
-    Task(&'a str),
-    Worker(&'a str),
-    Space(&'a str),
-    Prompt(&'a str),
-    Capability(&'a str),
-    Device(&'a str),
-    Credential(&'a str),
+/// One classified, validated command target.
+#[derive(Debug, Clone)]
+pub enum Target {
+    Task(String),
+    Worker(String),
+    Space(String),
+    Prompt(String),
+    Capability(String),
+    Device(String),
+    Credential(String),
     Policy,
     WebToken,
     Password,
 }
 
-impl Resource<'_> {
+impl Target {
+    /// Classify and validate one target token. A token without a known prefix is a Task ID.
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.split_once(':') {
+            Some(("worker", id)) => worker_id(id).map(Self::Worker),
+            Some(("space", id)) => space_id(id).map(Self::Space),
+            Some(("prompt", id)) => prompt_id(id).map(Self::Prompt),
+            Some(("capability", name)) => capability_name(name).map(Self::Capability),
+            Some(("device", id)) => short_token("device request ID", id).map(Self::Device),
+            Some(("credential", id)) => short_token("credential ID", id).map(Self::Credential),
+            _ => Ok(match raw {
+                "policy" => Self::Policy,
+                "webtoken" => Self::WebToken,
+                "password" => Self::Password,
+                _ => Self::Task(raw.to_string()),
+            }),
+        }
+    }
+
     pub(super) fn label(&self) -> &'static str {
         match self {
             Self::Task(_) => "Task",
@@ -34,123 +56,74 @@ impl Resource<'_> {
     }
 }
 
-/// Classify one target token. A bare token is a Task ID.
-pub(super) fn classify(target: &str) -> Resource<'_> {
-    if let Some(rest) = target.strip_prefix("worker:") {
-        return Resource::Worker(rest);
-    }
-    if let Some(rest) = target.strip_prefix("space:") {
-        return Resource::Space(rest);
-    }
-    if let Some(rest) = target.strip_prefix("prompt:") {
-        return Resource::Prompt(rest);
-    }
-    if let Some(rest) = target.strip_prefix("capability:") {
-        return Resource::Capability(rest);
-    }
-    if let Some(rest) = target.strip_prefix("device:") {
-        return Resource::Device(rest);
-    }
-    if let Some(rest) = target.strip_prefix("credential:") {
-        return Resource::Credential(rest);
-    }
-    match target {
-        "policy" => Resource::Policy,
-        "webtoken" => Resource::WebToken,
-        "password" => Resource::Password,
-        _ => Resource::Task(target),
+/// A bare Task ID for a Task-scoped argument; any other locator is refused.
+pub(super) fn task_target(raw: &str) -> Result<String, String> {
+    match Target::parse(raw)? {
+        Target::Task(id) => Ok(id),
+        other => Err(format!(
+            "expected a bare <task-id>, got a {} target",
+            other.label()
+        )),
     }
 }
 
-/// Require a bare Task target for a Task-scoped command.
-pub(super) fn task_target(raw: &str) -> Result<String, CliError> {
-    match classify(raw) {
-        Resource::Task(id) => Ok(id.to_string()),
-        other => Err(CliError::Usage(format!(
-            "expected a bare <task-id>, got a {} target {:?}",
-            other.label(),
-            raw
-        ))),
-    }
-}
-
-/// Consume a leading target token, allowing global flags first (`show --json <target>`).
-pub(super) fn take_target(scanner: &mut Scanner, missing: &str) -> Result<String, CliError> {
-    // `leading_globals` also records `--help`; an error here is converted to Help by the
-    // top-level parser, so the exact message does not matter on that path.
-    if scanner.leading_globals() {
-        return Err(usage(missing));
-    }
-    scanner.take_token().ok_or_else(|| usage(missing))
-}
-
-/// A typed command/target pair that does not exist.
-pub(super) fn unsupported(command: &str, target: &str, accepted: &str) -> CliError {
-    usage(format!(
-        "`{command}` does not accept a {target} target; expected {accepted}"
-    ))
-}
-
-/// Build the error for a Hub-local Root operation that omitted `--local`.
-pub(super) fn require_local(command: &str) -> CliError {
-    usage(format!(
-        "{command} is a Hub-local Root operation and requires --local; run it on the Hub host as the OS administrator"
-    ))
-}
-
-/// Validate a canonical Worker ID (16 Crockford Base32 characters).
-pub(super) fn worker_id(raw: &str) -> Result<String, CliError> {
+/// A canonical Worker ID (16 Crockford Base32 characters).
+pub(super) fn worker_id(raw: &str) -> Result<String, String> {
     let id = protocol::WorkerId::new(raw);
     if !id.is_canonical() {
-        return Err(usage(format!(
+        return Err(format!(
             "a Worker ID must be 16 Crockford Base32 characters, got {raw:?}"
-        )));
+        ));
     }
     Ok(id.as_str().to_string())
 }
 
-/// Validate a Space ID with the protocol rule.
-pub(super) fn space_id(raw: &str) -> Result<String, CliError> {
+fn space_id(raw: &str) -> Result<String, String> {
     if !protocol::is_space_id(raw) {
-        return Err(usage(format!(
+        return Err(format!(
             "a Space ID must be an ASCII token of at most 64 characters, got {raw:?}"
-        )));
+        ));
     }
     Ok(raw.to_string())
 }
 
-/// Validate a Prompt ID and return its canonical form.
-pub(super) fn prompt_id(raw: &str) -> Result<String, CliError> {
+/// A Prompt ID in its canonical form.
+fn prompt_id(raw: &str) -> Result<String, String> {
     protocol::PromptScope::parse(raw)
         .map(|scope| scope.id())
         .ok_or_else(|| {
-            usage(format!(
-                "a Prompt ID must be hub, space:<space-id>, or worker:<worker-id>, got {raw:?}"
-            ))
+            format!("a Prompt ID must be hub, space:<space-id>, or worker:<worker-id>, got {raw:?}")
         })
 }
 
-/// Validate a capability name with the protocol rule.
-pub(super) fn capability_name(raw: &str) -> Result<String, CliError> {
+/// A capability name with the protocol rule.
+pub(super) fn capability_name(raw: &str) -> Result<String, String> {
     if !protocol::is_capability_name(raw) {
-        return Err(usage(format!(
+        return Err(format!(
             "a capability name must match [a-z0-9][a-z0-9-]* (at most 32 characters), got {raw:?}"
-        )));
+        ));
     }
     Ok(raw.to_string())
 }
 
-/// Validate a short ASCII token (a device request ID or credential ID).
-pub(super) fn short_token(kind: &str, raw: &str) -> Result<String, CliError> {
+/// A short ASCII token (a device request ID or credential ID).
+fn short_token(kind: &str, raw: &str) -> Result<String, String> {
     if raw.is_empty()
         || raw.len() > 128
         || !raw
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
     {
-        return Err(usage(format!(
-            "a {kind} must be a short ASCII token, got {raw:?}"
-        )));
+        return Err(format!("a {kind} must be a short ASCII token, got {raw:?}"));
     }
     Ok(raw.to_string())
+}
+
+/// A value parser for one closed protocol token set; clap lists the tokens in help.
+pub(super) fn tokens<T: Clone + Send + Sync + 'static>(
+    values: &'static [&'static str],
+    parse: fn(&str) -> Option<T>,
+) -> impl TypedValueParser<Value = T> {
+    PossibleValuesParser::new(values.iter().copied())
+        .try_map(move |raw| parse(&raw).ok_or_else(|| format!("unsupported value {raw:?}")))
 }

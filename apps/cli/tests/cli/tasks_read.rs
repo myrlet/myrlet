@@ -65,7 +65,7 @@ async fn list_import_workers_show_and_watch() {
     ] {
         let (code, _, err) = ok_err(&args, &url).await;
         assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
-        assert!(err.contains("unknown command"), "{args:?}: {err}");
+        assert!(err.contains("unrecognized subcommand"), "{args:?}: {err}");
     }
 
     let (policies, _) = ok(&["--json", "show", "policy"], &url).await;

@@ -304,8 +304,9 @@ fn shipped_hub_prompt_invocations_parse() {
     }
 }
 
+/// A pairing code on argv is refused without echoing it back.
 #[test]
-fn pair_rejects_removed_code_flag_before_consuming_a_value() {
+fn pair_rejects_a_code_argument_without_echoing_it() {
     for argv in [
         vec!["--code"],
         vec!["--code=fixture"],
@@ -321,7 +322,7 @@ fn pair_rejects_removed_code_flag_before_consuming_a_value() {
         let myrlet::CliError::Usage(message) = failure.error else {
             panic!("expected usage error")
         };
-        assert!(message.contains("stdin"), "{message}");
-        assert!(!message.contains("fixture"));
+        assert!(message.contains("--code"), "{message}");
+        assert!(!message.contains("fixture"), "{message}");
     }
 }

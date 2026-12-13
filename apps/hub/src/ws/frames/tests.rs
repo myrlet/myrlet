@@ -450,7 +450,16 @@ async fn beat(
     liveness: &mut Liveness,
 ) -> Dispatched {
     let kind = WorkerWireKind::WorkerHeartbeat;
-    dispatch(state, worker_id, "conn_live", kind, json!({}), now, liveness).await
+    dispatch(
+        state,
+        worker_id,
+        "conn_live",
+        kind,
+        json!({}),
+        now,
+        liveness,
+    )
+    .await
 }
 
 /// Heartbeats inside the persistence interval refresh only in-memory liveness; the first one

@@ -10,6 +10,7 @@ name = "myrlet"
 path = "src/main.rs"
 
 [dependencies]
+clap.workspace = true
 libc.workspace = true
 client.workspace = true
 execution.workspace = true

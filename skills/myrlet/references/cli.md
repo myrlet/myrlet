@@ -10,7 +10,7 @@ This is the authoritative reference for exact CLI syntax and behavior. The [Myrl
 myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 ```
 
-- Every command is **one English word**. There are no subcommands or hyphenated command names.
+- Every command is **one English word**. Only `list <kind>`, `check config`, and `import worker` take a literal second word; there are no other subcommands and no hyphenated command names.
 - A **target** names what the command acts on. A bare target is a Task ID. Other resources use a typed locator:
 
 | Locator | Resource |
@@ -28,8 +28,9 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 
 - `list` takes a plural kind: `tasks`, `workers`, `spaces`, `prompts`, `capabilities`, or `devices`.
 - `check` takes the literal target `config`. `import` takes the optional literal target `worker`; without it, `import --file <bundle>` imports a Task Bundle.
-- `--json` may appear anywhere a flag is accepted. Results write to `stdout`; diagnostics write to `stderr`. Under `--json`, most commands write a single result object to `stdout` and, on failure, a structured error object as the final `stderr` line. Two command-specific shapes are intentional: `login` writes its device-authorization progress to `stderr` before that final error object, and `watch` streams one JSON object per line on `stdout`. `--help` (or `-h`) prints the grouped command summary.
+- `--json` may appear anywhere a flag is accepted. Results write to `stdout`; diagnostics write to `stderr`. Under `--json`, most commands write a single result object to `stdout` and, on failure, a structured error object as the final `stderr` line. Two command-specific shapes are intentional: `login` writes its device-authorization progress to `stderr` before that final error object, and `watch` streams one JSON object per line on `stdout`. `--help` (or `-h`) prints the command list, or one command's usage and flags when it follows that command.
 - `--local` selects Hub Local Root for the commands marked **Local Root**. It connects only to `$MYRLET_HOME/hub/admin.sock`, ignores `MYRLET_HUB_URL` and `MYRLET_ADMIN_TOKEN`, and never falls back to HTTP; the Hub accepts it only from the OS administrator. `--local` on any other command is a usage error.
+- Syntax errors are usage errors (exit `2`): an unknown command or flag (with a suggestion when one is close), a missing or repeated single-value flag, conflicting flags such as a value flag and its `--clear-…` counterpart, and a flag that does not apply to the selected target (for example `update space:<id> --title`). `--title`, `--prompt`, `--message`, and `--reason` accept values that begin with `-`.
 - Routine commands are non-interactive. `create password` and `rotate password` are the exception: they read the passphrase twice from a controlling terminal with echo disabled, never accept it as a command argument, and change nothing on a mismatch, interrupted read, or absent terminal. `--idempotency-key` is optional on Task mutations; when omitted the CLI generates a fresh key. Supply an explicit key when you may retry the same request after a lost response.
 
 ## Resource management

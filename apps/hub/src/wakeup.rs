@@ -513,12 +513,12 @@ mod tests {
             ..TaskHints::default()
         };
         assert!(hints.next_worker(&workers, &definition()).is_none());
-        hints.last = Some((
-            workers[0].worker_id.clone(),
-            Instant::now() - HINT_INTERVAL,
-        ));
+        hints.last = Some((workers[0].worker_id.clone(), Instant::now() - HINT_INTERVAL));
         assert_eq!(
-            hints.next_worker(&workers, &definition()).unwrap().worker_id,
+            hints
+                .next_worker(&workers, &definition())
+                .unwrap()
+                .worker_id,
             workers[1].worker_id
         );
     }
@@ -540,7 +540,11 @@ mod tests {
         scheduler.visit([&second]);
         scheduler.advance(None);
         assert_eq!(scheduler.after, None);
-        assert_eq!(scheduler.tasks.len(), 2, "both were queued during the sweep");
+        assert_eq!(
+            scheduler.tasks.len(),
+            2,
+            "both were queued during the sweep"
+        );
 
         // The next sweep finds only the second Task queued.
         scheduler.visit([&second]);

@@ -58,7 +58,7 @@ async fn update_worker_sets_each_present_attribute() {
     )
     .await;
     assert_eq!(code, ExitCode::from(2u8));
-    assert!(err.contains("worker or owner"), "{err}");
+    assert!(err.contains("possible values: worker, owner"), "{err}");
 }
 
 #[tokio::test]

@@ -126,7 +126,7 @@ async fn update_rejects_invalid_routing_flags_and_conflicts() {
                 "gpu",
                 "--clear-preferred-role",
             ],
-            "cannot be combined",
+            "cannot be used with",
         ),
         (
             vec![
@@ -136,7 +136,7 @@ async fn update_rejects_invalid_routing_flags_and_conflicts() {
                 "gpu",
                 "--clear-capabilities",
             ],
-            "cannot be combined",
+            "cannot be used with",
         ),
         (
             vec![
@@ -146,7 +146,7 @@ async fn update_rejects_invalid_routing_flags_and_conflicts() {
                 "00000000000A0000",
                 "--clear-preferred-worker",
             ],
-            "cannot be combined",
+            "cannot be used with",
         ),
         (vec!["update", "R1DX502S605EFK24"], "at least one"),
     ] {
