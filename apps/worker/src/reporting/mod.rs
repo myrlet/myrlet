@@ -2,9 +2,6 @@
 //! and outcome-free Finish. Every write carries the Worker credential plus the current
 //! `Myrlet-Connection-Id` token; a superseded token is `409 StaleWrite`.
 
-use std::collections::HashSet;
-use std::sync::{Arc, Mutex, PoisonError};
-
 mod error;
 
 use error::claim_conflict;
@@ -24,28 +21,12 @@ use protocol::{
 };
 use serde::Serialize;
 
-/// Duplicate-finish guard: one in-flight `/finish` per Task, released on drop.
-struct FinishGuard {
-    in_flight: Arc<Mutex<HashSet<TaskId>>>,
-    task_id: TaskId,
-}
-
-impl Drop for FinishGuard {
-    fn drop(&mut self) {
-        self.in_flight
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.task_id);
-    }
-}
-
 /// Worker-authenticated HTTP reporter for one Hub.
 #[derive(Clone)]
 pub struct HubReporter {
     hub_url: String,
     bearer: String,
     http: reqwest::Client,
-    in_flight_finish: Arc<Mutex<HashSet<TaskId>>>,
 }
 
 /// The Worker write path suffix for one Artifact.
@@ -63,7 +44,6 @@ impl HubReporter {
             hub_url: hub_url.into(),
             bearer: bearer.into(),
             http,
-            in_flight_finish: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
@@ -188,31 +168,18 @@ impl HubReporter {
         })
     }
 
-    /// Report end of handling (`POST .../finish`). `Ok(None)` means an identical report    /// is already in flight for this Task, so this call did not post anything.
+    /// Serialized by the Task reconciliation lock.
     pub async fn post_finish(
         &self,
         connection_id: &str,
         task_id: &TaskId,
-    ) -> Result<Option<FinishReceipt>, ReportError> {
-        {
-            let mut in_flight = self
-                .in_flight_finish
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if !in_flight.insert(task_id.clone()) {
-                return Ok(None);
-            }
-        }
-        let _guard = FinishGuard {
-            in_flight: Arc::clone(&self.in_flight_finish),
-            task_id: task_id.clone(),
-        };
+    ) -> Result<FinishReceipt, ReportError> {
         let body = self
             .post(connection_id, task_id, "finish", &FinishReportRequest {})
             .await?;
         let receipt: FinishReceipt = serde_json::from_slice(&body)
             .map_err(|error| ReportError::Decode(format!("invalid Finish receipt: {error}")))?;
-        Ok(Some(receipt))
+        Ok(receipt)
     }
 
     /// Reconcile the Hub copy with the current local Result (`Some` writes, `None` clears).

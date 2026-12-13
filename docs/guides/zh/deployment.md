@@ -109,9 +109,9 @@ myrlet --json approve worker:<worker-id>
 
 批准只影响之后的决定，绝不追溯作用于已提交的 claim。轮换保留批准决定；吊销 Worker 并重新配对同一 ID 会重新开始批准流程。相同的操作也位于 Web UI 的 Workers 页面；**Settings → Security & Trust** 编辑策略。权限层级、轮换、吊销和 capability 见 [Hub 与 Worker 管理](hub-worker-management.md)。
 
-### Worker 配置重载
+### 应用 Worker 配置
 
-Worker 会监视 `worker.yaml`。无效编辑会在本地被拒绝，最后一个有效的运行时配置保持生效。有效的调度变更会让 Worker 重新连接，新的 `worker.hello` 清单立即生效；飞行中的工作不受影响。完整重载规则由[调度变更重载](../../architecture/worker-protocol.md#scheduling-change-reload)定义。
+修改 `worker.yaml` 后，先运行 `myrlet check config`，等正在执行的任务结束后重启 Worker。Hub 使用新连接在 `worker.hello` 中报告的清单。
 
 ### Worker TLS
 

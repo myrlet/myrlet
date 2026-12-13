@@ -9,17 +9,15 @@
 //!
 //! - [`session_coordinator::SessionCoordinator`] owns the current connection token, the one
 //!   pending claim, its attempt state, and the drain flag.
-//! - [`registry::ActiveTaskRegistry`] owns per-Task adapter, Activity, start stamp, and one
+//! - [`registry::ActiveTaskRegistry`] owns per-Task Activity, and one
 //!   independent reconciliation lock per Task.
 //!
 //! Neither shares a mutex with the other or with unrelated Task state.
 //!
-//! `worker.yaml` is watched locally. A scheduling-relevant change reconnects so the next
-//! `worker.hello` carries the new inventory; a local-only change (`shutdownTimeoutMs`,
-//! Executor `path` / `args`) applies without reconnecting.
+//! Local configuration is immutable for the lifetime of the process.
 //!
 //! `RuntimeCore` methods live beside their concern under `runtime/`: session, claims,
-//! reports, progress, results, recovery, maintenance, cancel, control, shutdown, local, config_watch,
+//! reports, progress, results, recovery, maintenance, cancel, control, shutdown, local,
 //! and the shared pending-intent/stamp rules in `intent`.
 
 mod activity;
@@ -28,7 +26,6 @@ mod archive_sync;
 mod blocking;
 mod cancel;
 mod claims;
-mod config_watch;
 mod context;
 mod control;
 mod deliverables;
@@ -47,13 +44,13 @@ mod shutdown;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use execution::{ExecutorAdapter, HandlingEnded, StoreError, TaskStore};
+use protocol::ExecutorKind;
 use protocol::{ensure_private_dir, MyrletHome, PathError};
-use protocol::{ExecutorKind, WorkerInventory};
 use protocol::{InstanceLock, WorkerId};
 use tokio::sync::{mpsc, watch, Notify};
 
@@ -78,26 +75,16 @@ const MAX_BACKOFF: Duration = Duration::from_secs(10);
 ///
 /// The handle is cloneable so an observer (tests, or a future local status surface) can
 /// inspect the same runtime the run loop owns without a second copy.
-#[derive(Clone)]
 pub struct WorkerRuntime {
     core: Arc<RuntimeCore>,
-}
-
-/// The live, reloadable half of the runtime: current config, reported inventory, adapters.
-///
-/// Claim admission reads this one snapshot, so the Slot selected for a claim and the
-/// adapters used to admit it always come from the same configuration.
-pub(super) struct RuntimeState {
-    pub(super) config: WorkerConfig,
-    pub(super) inventory: WorkerInventory,
-    pub(super) adapters: HashMap<ExecutorKind, Arc<dyn ExecutorAdapter>>,
 }
 
 pub(super) struct RuntimeCore {
     pub(super) home: MyrletHome,
     /// Held for the runtime's lifetime so a second Worker on this `MYRLET_HOME` fails closed.
     pub(super) _lock: InstanceLock,
-    pub(super) state: RwLock<RuntimeState>,
+    config: WorkerConfig,
+    adapters: HashMap<ExecutorKind, Arc<dyn ExecutorAdapter>>,
     pub(super) creds: WorkerCredentials,
     pub(super) store: Arc<TaskStore>,
     pub(super) reporter: Arc<HubReporter>,
@@ -106,7 +93,7 @@ pub(super) struct RuntimeCore {
     pub(super) session: SessionCoordinator,
     pub(super) reconnect: Notify,
     pub(super) shutting_down: AtomicBool,
-    /// Per-Task adapter, Activity, start stamp, and reconciliation lock.
+    /// Per-Task Activity, and reconciliation lock.
     pub(super) registry: ActiveTaskRegistry,
     /// Bounded: end-of-handling is never dropped under backpressure.
     pub(super) on_exit: mpsc::Sender<HandlingEnded>,
@@ -132,7 +119,6 @@ impl WorkerRuntime {
         ensure_private_dir(&home.worker_dir())?;
         let store = TaskStore::open(home.worker_tasks_dir())?;
         store.reconcile_deliverables()?;
-        let inventory = config.inventory();
         let adapters = config.build_adapters().into_iter().collect();
         tls::warn_plaintext_hub(&config.hub);
         let ca_file = config.hub_ca_file.clone();
@@ -147,11 +133,8 @@ impl WorkerRuntime {
             core: Arc::new(RuntimeCore {
                 home,
                 _lock: lock,
-                state: RwLock::new(RuntimeState {
-                    config,
-                    inventory,
-                    adapters,
-                }),
+                config,
+                adapters,
                 creds: credentials,
                 store: Arc::new(store),
                 reporter: Arc::new(reporter),
@@ -169,11 +152,11 @@ impl WorkerRuntime {
 
     /// Run until `shutdown` is signalled: recover, reconnect on loss, drain on exit.
     pub async fn run(&self, mut shutdown: watch::Receiver<bool>) -> Result<(), RuntimeError> {
-        let (exit_task, report_task, probe_task) = Arc::clone(&self.core).spawn_reports();
-        let maintenance = tokio::spawn({
-            let core = Arc::clone(&self.core);
-            async move { core.run_maintenance().await }
-        });
+        let mut critical = tokio::task::JoinSet::new();
+        critical.spawn(self.core.clone().run_exit_handler());
+        critical.spawn(self.core.clone().run_report_loop());
+        critical.spawn(self.core.clone().run_slot_probe());
+        critical.spawn(self.core.clone().run_maintenance());
         // Resource metrics have their own task and never join the Task report loop.
         let metric_task = tokio::spawn({
             let core = Arc::clone(&self.core);
@@ -187,10 +170,6 @@ impl WorkerRuntime {
             let core = Arc::clone(&self.core);
             async move { local::serve(core, &socket_path).await }
         });
-        let watcher = tokio::spawn({
-            let core = Arc::clone(&self.core);
-            async move { core.watch_config().await }
-        });
         let drain_signal = tokio::spawn({
             let core = Arc::clone(&self.core);
             async move { core.watch_drain_signal().await }
@@ -199,53 +178,42 @@ impl WorkerRuntime {
         let mut control_finished = false;
         let result = tokio::select! {
             result = self.core.connect_loop(&mut shutdown) => result,
+            stopped = critical.join_next() => Err(RuntimeError::CriticalTask(format!("{stopped:?}"))),
             served = &mut control => {
                 // The control task already completed; polling its handle again panics.
                 control_finished = true;
                 match served {
                     Ok(result) => result,
-                    Err(error) => Err(RuntimeError::ControlTask(error.to_string())),
+                    Err(error) => Err(RuntimeError::CriticalTask(error.to_string())),
                 }
             }
         };
-        if result.is_ok() {
-            self.core.drain().await;
-        }
-        watcher.abort();
+        self.core.begin_drain();
+        self.core.shutting_down.store(true, Ordering::SeqCst);
+        self.core.session.clear_connection();
+        self.core.drain().await;
         drain_signal.abort();
         if !control_finished {
             control.abort();
         }
-        exit_task.abort();
-        report_task.abort();
-        probe_task.abort();
-        maintenance.abort();
+        critical.shutdown().await;
         metric_task.abort();
         // Await the aborted tasks so every `Arc<RuntimeCore>` clone is dropped before `run`
         // returns. Otherwise the single-instance lock can outlive this run and a restart on
         // the same `MYRLET_HOME` races the previous instance.
-        let _ = watcher.await;
         let _ = drain_signal.await;
         if !control_finished {
             let _ = control.await;
         }
-        let _ = exit_task.await;
-        let _ = report_task.await;
-        let _ = probe_task.await;
-        let _ = maintenance.await;
         let _ = metric_task.await;
         result
     }
 
-    /// Replace the adapter for one Executor kind before [`WorkerRuntime::run`] starts, so an
-    /// embedding (or a test) can supply its own bridge. A later `worker.yaml` reload rebuilds
-    /// the configured adapters.
+    /// Supply an adapter before starting the runtime.
     #[doc(hidden)]
-    pub fn install_adapter(&self, kind: ExecutorKind, adapter: Arc<dyn ExecutorAdapter>) {
-        self.core
-            .state
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
+    pub fn install_adapter(&mut self, kind: ExecutorKind, adapter: Arc<dyn ExecutorAdapter>) {
+        Arc::get_mut(&mut self.core)
+            .expect("adapter installation precedes run")
             .adapters
             .insert(kind, adapter);
     }
@@ -297,21 +265,12 @@ pub async fn wait_for_shutdown_signal() {
 }
 
 impl RuntimeCore {
-    /// The live config/inventory/adapters. Callers never hold this guard across an await.
-    pub(super) fn state(&self) -> std::sync::RwLockReadGuard<'_, RuntimeState> {
-        self.state.read().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(super) fn inventory(&self) -> WorkerInventory {
-        self.state().inventory.clone()
-    }
-
     pub(super) fn hub_url(&self) -> String {
-        self.state().config.hub.clone()
+        self.config.hub.clone()
     }
 
     pub(super) fn shutdown_timeout_ms(&self) -> u64 {
-        self.state().config.shutdown_timeout_ms()
+        self.config.shutdown_timeout_ms()
     }
 
     /// Enter drain mode: stop taking new work, keep serving existing work.
@@ -419,8 +378,8 @@ pub enum RuntimeError {
         #[source]
         source: std::io::Error,
     },
-    #[error("worker control socket task failed: {0}")]
-    ControlTask(String),
+    #[error("critical worker loop stopped: {0}")]
+    CriticalTask(String),
     #[error("{0}")]
     Boundary(String),
 }

@@ -22,7 +22,6 @@ use protocol::TaskControlPayload;
 use protocol::WorkerByePayload;
 use protocol::WorkerHeartbeatPayload;
 use protocol::WorkerHelloPayload;
-use protocol::WorkerInventory;
 use protocol::WorkerWireEnvelope;
 use protocol::WorkerWireKind;
 use protocol::WORKER_PROTOCOL_VERSION;
@@ -84,13 +83,11 @@ impl RuntimeCore {
         let handshake = async {
             let socket = wss::connect(&hub_url, &self.creds.credential, &self.tls).await?;
             let (mut sink, mut source) = socket.split();
-            // Record the inventory this `worker.hello` reports, so a scheduling change that
-            // lands before `hub.welcome` is not mistaken for an already-current session.
-            let sent_inventory = self.send_hello(&mut sink).await?;
+            self.send_hello(&mut sink).await?;
             let welcome = await_welcome(&mut source).await?;
-            Ok::<_, RuntimeError>((sink, source, welcome, sent_inventory))
+            Ok::<_, RuntimeError>((sink, source, welcome))
         };
-        let (mut sink, mut source, welcome, sent_inventory) = tokio::select! {
+        let (mut sink, mut source, welcome) = tokio::select! {
             _ = shutdown.wait_for(|requested| *requested) => {
                 self.shutting_down.store(true, std::sync::atomic::Ordering::SeqCst);
                 return Ok(Outcome::Shutdown);
@@ -119,14 +116,7 @@ impl RuntimeCore {
         // since then is only visible here; re-apply the rule before this session is used, so
         // no connection token is published for an unacknowledged shared data root.
         self.recheck_boundary()?;
-        {
-            // The config writer invalidates the token under this same inventory lock.
-            let state = self.state();
-            if state.inventory != sent_inventory {
-                return Ok(self.lost());
-            }
-            self.session.set_connection(welcome.connection_id.clone());
-        }
+        self.session.set_connection(welcome.connection_id.clone());
         tracing::info!("worker session established");
         // The lease starts before the replay prelude. The ticker and the heartbeat helper are
         // created first, so a large claim replay or report backlog still sends heartbeats and
@@ -323,15 +313,15 @@ impl RuntimeCore {
         }
     }
 
-    /// Send `worker.hello` and return the inventory it reported.
-    async fn send_hello(&self, sink: &mut HubSink) -> Result<WorkerInventory, RuntimeError> {
+    /// Send `worker.hello`.
+    async fn send_hello(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
         let payload = WorkerHelloPayload {
-            inventory: self.inventory(),
+            inventory: self.config.inventory(),
             retained_task_ids: self.store.retained_task_ids(),
         };
         let envelope = self.envelope(WorkerWireKind::WorkerHello, None, payload);
         wss::send(sink, &envelope).await?;
-        Ok(envelope.payload.inventory)
+        Ok(())
     }
 
     pub(super) async fn send_heartbeat(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {

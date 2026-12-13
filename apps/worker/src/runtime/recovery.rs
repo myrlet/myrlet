@@ -9,7 +9,7 @@
 //! - leader alive with a matching start time → re-adopt it: a cancel signals the proven group,
 //!   and the Worker polls until it disappears before reporting Finish. An interactive
 //!   Harness (`claude`, `codex`, `pi`) lost its native control pipe with the old process, so
-//!   it is ended at once through the pinned adapter's `cancel` (proven-identity termination;
+//!   it is ended at once through the configured adapter's `cancel` (proven-identity termination;
 //!   no Hub cancellation answer is recorded) and then converges Finish the same way;
 //! - anything else → `uncertain`, and the group is never signalled. A registered record with
 //!   no durable `executionRef` (and no start failure or pending Finish) is in this group: its
@@ -19,7 +19,6 @@
 //! `task.cancel`; a recorded cancel report is re-sent by the normal flush.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use protocol::{CancelState, ExecutionRef};
 
@@ -29,9 +28,6 @@ use execution::{ActivityTailer, HarnessKind, LocalTaskRecord};
 use super::activity::ActivityTracker;
 use super::blocking;
 use super::RuntimeCore;
-
-/// How often a re-adopted process group is re-probed until it disappears.
-const READOPT_POLL: Duration = Duration::from_millis(250);
 
 impl RuntimeCore {
     /// Load the store, re-probe every recorded execution, and seed per-Task entries so a
@@ -110,19 +106,15 @@ impl RuntimeCore {
 
     /// Re-adopt a proven live group: keep its cancellation path, then watch it disappear.
     fn readopt(self: &Arc<Self>, record: LocalTaskRecord, execution_ref: ExecutionRef) {
-        let adapter = self.state().adapters.get(&record.executor_kind).cloned();
+        let adapter = self.adapters.get(&record.executor_kind).cloned();
         let entry = self.registry.entry(&record.task_id);
-        if let Some(adapter) = &adapter {
-            entry.pin_adapter(Arc::clone(adapter));
-        }
         let interactive = HarnessKind::for_kind(record.executor_kind).is_some();
         if interactive {
             entry.mark_control_lost();
         }
         tracing::info!(task = %record.task_id, "re-adopted a live execution after restart");
-        let core = Arc::clone(self);
-        tokio::spawn(async move {
-            if interactive {
+        if interactive {
+            tokio::spawn(async move {
                 // The native control pipe died with the previous Worker process and can never
                 // be recovered, so the execution is ended now; held messages are lost.
                 match &adapter {
@@ -139,19 +131,9 @@ impl RuntimeCore {
                         "no adapter can end a re-adopted interactive execution"
                     ),
                 }
-            }
-            // The recovered process is not our child, so only its disappearance is evidence.
-            // A leader that exits before the rest of its group makes the probe `Unprovable`;
-            // keep watching until the whole group is observed gone, so the Slot is freed then
-            // rather than held forever.
-            while probe(execution_ref.as_str()) != Probe::Gone {
-                tokio::time::sleep(READOPT_POLL).await;
-                if core.shutting_down.load(std::sync::atomic::Ordering::SeqCst) {
-                    return;
-                }
-            }
-            core.observed_gone(&record).await;
-        });
+            });
+        }
+        // The one Slot probe owns disappearance detection for adopted groups too.
     }
 
     /// Record local end of handling and wake the exit handler.

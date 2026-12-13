@@ -218,7 +218,7 @@ async fn a_second_runtime_on_the_same_home_fails_closed_naming_the_holder() {
 }
 
 #[tokio::test]
-async fn reporter_sends_the_connection_token_and_dedupes_finish() {
+async fn reporter_fences_progress_and_finish_with_the_connection_token() {
     let mut hub = support::start().await;
     let http = build_http_client(None).expect("http client");
     let reporter = HubReporter::new(hub.url.clone(), CREDENTIAL, http.clone());
@@ -250,20 +250,7 @@ async fn reporter_sends_the_connection_token_and_dedupes_finish() {
         .await;
     assert!(matches!(denied, Err(ReportError::Unauthorized)));
 
-    let (first, second) = tokio::join!(
-        reporter.post_finish(CONNECTION_ID, &task_id),
-        reporter.post_finish(CONNECTION_ID, &task_id)
-    );
-    let results = [first, second];
-    let posted = results
-        .iter()
-        .filter(|result| matches!(result, Ok(Some(_))))
-        .count();
-    let deduped = results
-        .iter()
-        .filter(|result| matches!(result, Ok(None)))
-        .count();
-    assert_eq!((posted, deduped), (1, 1), "finish must post once");
+    reporter.post_finish(CONNECTION_ID, &task_id).await.unwrap();
     assert_eq!(
         hub.next_report().await,
         Report::Finish {

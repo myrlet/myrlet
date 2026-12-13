@@ -120,7 +120,7 @@ impl RuntimeCore {
         if !record.cleanup_due(now_ms)
             || !record.settled()
             || !record.archive_settled()
-            || !entry.has_no_pending_work()
+            || !entry.activity_drained()
         {
             return false;
         }
@@ -148,8 +148,8 @@ impl RuntimeCore {
             return false;
         }
         match self.registry.get(&record.task_id) {
-            Some(entry) => entry.has_no_pending_work(),
-            // A Task this process holds no entry for has no start stamp or Activity upload
+            Some(entry) => entry.activity_drained(),
+            // A Task this process holds no entry for has no Activity upload
             // of its own; its durable record alone decides.
             None => true,
         }

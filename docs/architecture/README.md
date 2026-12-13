@@ -55,7 +55,7 @@ document catalog.
 | Live Harness control (Append and Close) | [Worker protocol — Live Harness Control](worker-protocol.md#live-harness-control) |
 | Wakeup and claim, handoff and idempotency | [Worker protocol — Wakeup and claim](worker-protocol.md#wakeup-and-claim) |
 | Restart recovery | [Worker protocol — Restart recovery](worker-protocol.md#restart-recovery) |
-| Scheduling-change reload | [Worker protocol — Scheduling-change reload](worker-protocol.md#scheduling-change-reload) |
+| Startup configuration | [Worker protocol — Startup configuration](worker-protocol.md#startup-configuration) |
 | Local control socket and Worker shutdown | [Worker protocol — Worker local state, control socket, and shutdown](worker-protocol.md#worker-local-state-control-socket-and-shutdown) |
 | Adapter contract, executors, launch mode, interactive control, settlement and manual completion, startup prompt | [Harness integration](harness-integration.md) |
 | Progress file, Result file, `done`, end detection | [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files) |

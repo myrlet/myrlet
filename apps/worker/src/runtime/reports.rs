@@ -2,7 +2,7 @@
 //! exit-driven Finish. Each report is independent, waits for a live connection token, never
 //! writes a Harness-owned file, and never invents a terminal verdict.
 //!
-//! Per-Task state is reached through the registry: the Activity tracker and start stamp live
+//! Per-Task state is reached through the registry: the Activity tracker lives
 //! in the Task's own entry, and only that Task's reconciliation lock is taken.
 
 use std::sync::atomic::Ordering;
@@ -11,7 +11,6 @@ use std::sync::Arc;
 use execution::LocalTaskRecord;
 use execution::Probe;
 use protocol::TaskId;
-use tokio::task::JoinHandle;
 use tokio::time::Interval;
 
 use super::activity::ActivityDisposition;
@@ -22,25 +21,6 @@ use crate::reporting::ReportError;
 use crate::wss::HubSink;
 
 impl RuntimeCore {
-    /// Spawn the exit handler, the report poller, and the Slot-reuse probe.
-    pub(super) fn spawn_reports(
-        self: Arc<Self>,
-    ) -> (JoinHandle<()>, JoinHandle<()>, JoinHandle<()>) {
-        let exit = tokio::spawn({
-            let core = Arc::clone(&self);
-            async move { core.run_exit_handler().await }
-        });
-        let poller = tokio::spawn({
-            let core = Arc::clone(&self);
-            async move { core.run_report_loop().await }
-        });
-        let probe = tokio::spawn({
-            let core = Arc::clone(&self);
-            async move { core.run_slot_probe().await }
-        });
-        (exit, poller, probe)
-    }
-
     /// Re-send unacknowledged cancel reports and reconcile every retained Task.
     ///
     /// Each per-Task reconcile is driven through the shared heartbeat helper, so a large
@@ -67,7 +47,7 @@ impl RuntimeCore {
     }
 
     /// Record end of handling, then relay the final Activity, Progress, Finish, and Result.
-    async fn run_exit_handler(self: Arc<Self>) {
+    pub(super) async fn run_exit_handler(self: Arc<Self>) {
         let receiver = self
             .on_exit_rx
             .lock()
@@ -97,7 +77,7 @@ impl RuntimeCore {
     /// Poll every retained Task, including a settled record still kept for the archive
     /// lifecycle, for changed Result and new Activity, and reconcile Progress on the
     /// low-frequency fallback tick (a missed notification recovers from the file).
-    async fn run_report_loop(self: Arc<Self>) {
+    pub(super) async fn run_report_loop(self: Arc<Self>) {
         let mut ticker = tokio::time::interval(REPORT_POLL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut progress_ticker = tokio::time::interval(PROGRESS_FALLBACK_POLL);
@@ -133,7 +113,7 @@ impl RuntimeCore {
 
     /// Free a Slot whose group is now observed gone (e.g. an operator killed it by hand) and
     /// settle a cancel that could not prove termination when it was first answered.
-    async fn run_slot_probe(self: Arc<Self>) {
+    pub(super) async fn run_slot_probe(self: Arc<Self>) {
         let mut ticker = tokio::time::interval(REPORT_POLL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -199,7 +179,6 @@ impl RuntimeCore {
             let outcome = self.reconcile_progress_locked(task_id).await;
             outcome.log(task_id);
         }
-        self.release_start_if_settled(&entry, task_id);
     }
 
     /// The ordered report sequence shared by both reconciliation paths, with the Task lock
@@ -224,7 +203,7 @@ impl RuntimeCore {
         // Finish (or Result); the Hub still accepts Progress after `finished`/`cancelled`, and
         // an unacknowledged snapshot keeps replaying from its durable intent on later polls.
         let activity_ready = self.upload_activity(entry, record, connection_id).await;
-        if record.finish_pending() && !record.finish_acked() && activity_ready {
+        if record.finish_pending() && activity_ready {
             self.post_finish_if_pending(&record.task_id, connection_id)
                 .await;
         }
@@ -233,26 +212,9 @@ impl RuntimeCore {
         self.sync_archive(entry, record, connection_id).await;
     }
 
-    /// Release the Harness start stamp once the final Activity/run-record upload has converged
-    /// and the Finish is acknowledged. Checking this on every reconciliation (not only right
-    /// after the Finish ack) covers the case where the ack landed on a poll whose final
-    /// Activity upload had not yet converged: the stamp is then released on the later poll
-    /// that drains it. This is what makes a normally completed Task pruneable in-process.
-    fn release_start_if_settled(&self, entry: &Arc<TaskEntry>, task_id: &TaskId) {
-        if entry.started_at().is_some()
-            && entry.activity_drained()
-            && self
-                .store
-                .get(task_id)
-                .is_some_and(|record| record.finish_acked())
-        {
-            entry.release_started_at();
-        }
-    }
-
     async fn post_finish_if_pending(&self, task_id: &TaskId, connection_id: &str) {
         match self.reporter.post_finish(connection_id, task_id).await {
-            Ok(Some(_)) => {
+            Ok(_) => {
                 if let Err(error) =
                     blocking::update_record(Arc::clone(&self.store), task_id.clone(), |record| {
                         record.mark_finish_acked();
@@ -264,9 +226,7 @@ impl RuntimeCore {
                 {
                     tracing::warn!(task = %task_id, %error, "acknowledged Finish was not saved");
                 }
-                self.release_finished_adapter(task_id);
             }
-            Ok(None) => {}
             Err(ReportError::StaleWrite(_)) => self.stale_write(connection_id),
             Err(error) => {
                 // Finish is idempotent. Keep it pending for the next poll without tearing

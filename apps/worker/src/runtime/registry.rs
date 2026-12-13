@@ -1,7 +1,6 @@
 //! One registry for the Tasks this process is actively handling.
 //!
-//! Each Task gets one [`TaskEntry`] holding the adapter that admitted (or was re-adopted
-//! for) it, its incremental Activity tracker, its Harness start stamp, and its **own**
+//! Each entry holds incremental Activity and a per-Task
 //! reconciliation lock. The entries map is only a directory: it is locked for the time it
 //! takes to hand out or remove one `Arc`, never while a Task reports. Unrelated Tasks
 //! therefore never serialize on one global mutex.
@@ -20,21 +19,15 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use execution::{CompressedArchive, ExecutorAdapter};
+use execution::CompressedArchive;
 use protocol::TaskId;
 
 use super::activity::ActivityTracker;
 
 /// Everything this process holds for one Task.
 pub(super) struct TaskEntry {
-    /// The adapter that admitted (or was re-adopted for) this Task. Released once the Hub
-    /// acknowledges Finish or a cancel answer, because cancellation can no longer be needed.
-    adapter: Mutex<Option<Arc<dyn ExecutorAdapter>>>,
     /// Incremental Activity state, present only for a Harness Executor.
     activity: Mutex<Option<ActivityTracker>>,
-    /// Harness spawn time used for the run record. Released on a normal Finish once the final
-    /// Activity/run-record upload has converged.
-    started_at: Mutex<Option<i64>>,
     /// Transient compressed stdout archive, computed once per delivery episode so a large
     /// archive is not recompressed on every poll while its upload is retried. Never persisted;
     /// released on Hub confirmation or when the Task entry is pruned.
@@ -54,9 +47,7 @@ pub(super) struct TaskEntry {
 impl TaskEntry {
     fn new() -> Self {
         Self {
-            adapter: Mutex::new(None),
             activity: Mutex::new(None),
-            started_at: Mutex::new(None),
             archive: Mutex::new(None),
             reconcile: tokio::sync::Mutex::new(()),
             admission: Arc::default(),
@@ -71,28 +62,6 @@ impl TaskEntry {
 
     pub(super) fn control_lost(&self) -> bool {
         self.control_lost.load(Ordering::SeqCst)
-    }
-
-    pub(super) fn pin_adapter(&self, adapter: Arc<dyn ExecutorAdapter>) {
-        *self.adapter.lock().unwrap_or_else(PoisonError::into_inner) = Some(adapter);
-    }
-
-    pub(super) fn adapter(&self) -> Option<Arc<dyn ExecutorAdapter>> {
-        self.adapter
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    pub(super) fn release_adapter(&self) {
-        *self.adapter.lock().unwrap_or_else(PoisonError::into_inner) = None;
-    }
-
-    pub(super) fn has_adapter(&self) -> bool {
-        self.adapter
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
     }
 
     pub(super) fn seed_activity(&self, tracker: ActivityTracker) {
@@ -112,27 +81,6 @@ impl TaskEntry {
             .map(f)
     }
 
-    pub(super) fn set_started_at(&self, started_at_ms: i64) {
-        *self
-            .started_at
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(started_at_ms);
-    }
-
-    pub(super) fn started_at(&self) -> Option<i64> {
-        *self
-            .started_at
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(super) fn release_started_at(&self) {
-        *self
-            .started_at
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = None;
-    }
-
     /// The transient compressed archive for this Task, if one was already built.
     pub(super) fn archive(&self) -> Option<Arc<CompressedArchive>> {
         self.archive
@@ -149,12 +97,6 @@ impl TaskEntry {
     /// Release the cached archive once it no longer needs delivery.
     pub(super) fn clear_archive(&self) {
         *self.archive.lock().unwrap_or_else(PoisonError::into_inner) = None;
-    }
-
-    /// Whether a Task has nothing left that a still-running report or a still-unresolved
-    /// process identity needs: no pinned adapter, no start stamp, and no pending Activity.
-    pub(super) fn has_no_pending_work(&self) -> bool {
-        !self.has_adapter() && self.started_at().is_none() && self.activity_drained()
     }
 
     pub(super) fn activity_drained(&self) -> bool {
@@ -204,36 +146,11 @@ impl ActiveTaskRegistry {
             _ => false,
         }
     }
-
-    /// The distinct adapter `Arc`s this process currently holds, one per Task entry, so an
-    /// execution is sampled through the adapter actually pinned to it even after a
-    /// `worker.yaml` reload replaced the configured adapter map. Entries are deduplicated by
-    /// pointer identity, so two Tasks sharing one adapter are sampled once.
-    pub(super) fn pinned_adapters(&self) -> Vec<Arc<dyn ExecutorAdapter>> {
-        let entries: Vec<Arc<TaskEntry>> = {
-            let entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-            entries.values().cloned().collect()
-        };
-        let mut adapters: Vec<Arc<dyn ExecutorAdapter>> = Vec::new();
-        for entry in entries {
-            let Some(adapter) = entry.adapter() else {
-                continue;
-            };
-            if adapters
-                .iter()
-                .all(|existing| !Arc::ptr_eq(existing, &adapter))
-            {
-                adapters.push(adapter);
-            }
-        }
-        adapters
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use execution::ProcessAdapter;
     use std::time::Duration;
 
     /// Two different Tasks hold two different locks: one Task's reconciliation never
@@ -262,61 +179,8 @@ mod tests {
         );
     }
 
-    /// The heartbeat samples the adapters pinned to live Tasks, deduplicated by identity, so a
-    /// `worker.yaml` reload that replaces the configured adapter map cannot hide an ongoing
-    /// execution from the observation.
-    #[tokio::test]
-    async fn pinned_adapters_are_deduplicated_and_survive_a_config_reload() {
-        let registry = ActiveTaskRegistry::default();
-        let shared: Arc<dyn ExecutorAdapter> = Arc::new(ProcessAdapter::new(None, Vec::new()));
-        let first = registry.entry(&TaskId::new("VDEF9MW1430B91M0"));
-        let second = registry.entry(&TaskId::new("B1HVFTVC1MGC2PSK"));
-        let unpinned = registry.entry(&TaskId::new("GRRCC7P34AM59F7W"));
-        first.pin_adapter(Arc::clone(&shared));
-        second.pin_adapter(Arc::clone(&shared));
-        assert!(
-            !unpinned.has_adapter(),
-            "an entry without a pinned adapter adds nothing"
-        );
-
-        let adapters = registry.pinned_adapters();
-        assert_eq!(adapters.len(), 1, "the shared adapter is sampled once");
-        assert!(Arc::ptr_eq(&adapters[0], &shared));
-
-        // Simulate a config reload replacing the configured adapter map: the pinned adapter is
-        // untouched, so it is still sampled.
-        let replacement: Arc<dyn ExecutorAdapter> = Arc::new(ProcessAdapter::new(None, Vec::new()));
-        assert!(!Arc::ptr_eq(&replacement, &shared));
-        let adapters = registry.pinned_adapters();
-        assert_eq!(adapters.len(), 1);
-        assert!(Arc::ptr_eq(&adapters[0], &shared));
-    }
-
-    /// Adapter, Activity, and start stamp are released independently and prune becomes
-    /// reachable only once all three are gone.
-    #[tokio::test]
-    async fn a_task_is_ready_to_prune_only_after_every_held_fact_is_released() {
-        let registry = ActiveTaskRegistry::default();
-        let entry = registry.entry(&TaskId::new("VDEF9MW1430B91M0"));
-        let adapter: Arc<dyn ExecutorAdapter> = Arc::new(ProcessAdapter::new(None, Vec::new()));
-        entry.pin_adapter(Arc::clone(&adapter));
-        entry.set_started_at(1);
-        assert!(!entry.has_no_pending_work());
-
-        entry.release_adapter();
-        assert!(!entry.has_adapter());
-        assert!(
-            !entry.has_no_pending_work(),
-            "the start stamp is still held"
-        );
-
-        entry.release_started_at();
-        assert!(entry.started_at().is_none());
-        assert!(entry.has_no_pending_work());
-    }
-
     /// A Task whose Activity timeline is still un-drained (queued items, not finalized) is not
-    /// prunable even after its adapter and start stamp are gone, so cleanup never removes a
+    /// prunable  so cleanup never removes a
     /// directory while final Activity reporting is still pending.
     #[tokio::test]
     async fn a_task_with_pending_activity_is_not_ready_to_prune() {
@@ -339,10 +203,6 @@ mod tests {
         tracker.refresh(false);
         entry.seed_activity(tracker);
         assert!(!entry.activity_drained());
-        assert!(
-            !entry.has_no_pending_work(),
-            "pending Activity blocks pruning"
-        );
     }
 
     /// The transient archive cache is per Task and can be released once delivery no longer

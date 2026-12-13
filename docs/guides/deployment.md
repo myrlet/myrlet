@@ -109,9 +109,9 @@ myrlet --json approve worker:<worker-id>
 
 Approval governs later decisions and never acts retroactively on a committed claim. Rotation keeps the approval decision; revoking a Worker and re-pairing the same ID starts a fresh approval. The same operations are in the Web UI Workers page; **Settings → Security & Trust** edits the policy. See [Hub and Worker management](hub-worker-management.md) for tiers, rotation, revocation, and capabilities.
 
-### Worker configuration reload
+### Apply Worker configuration
 
-The Worker watches `worker.yaml`. An invalid edit is rejected locally and the last valid runtime configuration stays active. A valid scheduling change reconnects the Worker, and the new `worker.hello` inventory applies immediately; in-flight work is unaffected. The full reload rule is owned by [Scheduling-change reload](../architecture/worker-protocol.md#scheduling-change-reload).
+After changing `worker.yaml`, run `myrlet check config`, drain existing work and restart the Worker. The Hub uses the inventory reported in `worker.hello` on the new connection.
 
 ### Worker TLS
 

@@ -23,12 +23,9 @@ The HTTP request/response shapes for claims and reporting live in [Hub API](hub-
 
 Pairing, credential, and trust-gate rules live in [Authorization — Pairing and Worker credentials](authorization.md#pairing-and-worker-credentials) and [Authorization — Worker trust and approval](authorization.md#worker-trust-and-approval).
 
-## Scheduling-Change Reload
+## Startup configuration
 
-The Worker watches its local `worker.yaml` and validates a replacement before activating it. An invalid edit keeps the last valid runtime configuration and reports a local diagnostic. For a valid scheduling change (Slots, capabilities, Executor kinds, or an Executor's `models` list) the Worker reconnects its WSS session; the new `worker.hello` carries the new inventory, which the Hub stores as the latest report before sending `hub.welcome`, and it takes effect immediately. In-flight work is unaffected. An edit that changes no reported fact requires no reconnect: an updated `shutdownTimeoutMs` applies to the next Worker shutdown, and updated Executor `path` / `args` apply to newly started Tasks. `hub` and `hubCaFile` take effect only after the Worker restarts. A reload never writes `worker.yaml`, installs a Harness, or restarts one, and never strands a running execution.
-
-Configuration changes arrive only by reconnect. The approval gate itself is owned by
-[Authorization](authorization.md#worker-trust-and-approval).
+Load and validate `worker.yaml` once at startup. Invalid configuration prevents startup. To change local executors, inventory, TLS, or shutdown settings, validate, drain, and restart the Worker. Each new connection reports the startup inventory. Hub-managed identity, approval, roles, credentials and permissions have their own lifecycle under [Authorization](authorization.md#worker-trust-and-approval).
 
 ## Wakeup and Claim
 

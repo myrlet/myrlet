@@ -57,7 +57,7 @@ pub fn boot_in(
     write_config(&home, yaml);
     save_credentials(&home.worker_credentials(), &credentials()).expect("credentials");
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home.clone(), config, credentials()).expect("runtime");
+    let mut runtime = WorkerRuntime::new(home.clone(), config, credentials()).expect("runtime");
     if let Some((kind, adapter)) = adapter {
         runtime.install_adapter(kind, adapter);
     }
