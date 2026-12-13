@@ -6,11 +6,6 @@
  * with the same bounded backoff as the SSE loop; a rejected token ends the
  * session. Only the newest failure owns the retry timer.
  *
- * Two reads can overlap: the SSE debounce, a manual refresh, a command's
- * refresh, and a reconnect can all ask at once. Every Snapshot read carries a
- * start order, so an older response that resolves last is discarded rather
- * than replacing newer content while the event cursor stays ahead.
- *
  * An invalidation only needs part of the selected Task read. A refresh request
  * carries the selected scope (`none`, `detail`, `full`), a Security & Trust
  * flag, and whether the Global Snapshot must be re-read; overlapping requests
@@ -19,8 +14,7 @@
  * settings-only request re-reads just the policy, so neither pays for a
  * Snapshot read. The Snapshot flag survives merging, so a Worker/space hint
  * that shares a debounce window with an Activity hint still refreshes the
- * Snapshot. Only Snapshot reads keep the start-order/stale-response rule and
- * the bounded retry.
+ * Snapshot. Only Snapshot reads use the bounded retry.
  */
 
 import { useCallback, useEffect, useRef } from "react";
@@ -58,9 +52,6 @@ function mergeOptions(
   return mergeIntent(left, normalizeOptions(next));
 }
 
-/** Outcome of one Snapshot read. `stale` means a newer read already committed. */
-type SnapshotReload = "applied" | "stale" | "failed";
-
 export function useSnapshotRefresh({
   clientRef,
   streamOpenRef,
@@ -84,12 +75,8 @@ export function useSnapshotRefresh({
   const refreshAllRef = useRef<(options?: RefreshOptions) => Promise<void>>(
     async () => undefined,
   );
-  /** Start order of every Snapshot read, so an older response cannot commit late. */
-  const readSeqRef = useRef(0);
-  /** Highest read start order that has committed. */
-  const committedSeqRef = useRef(0);
   /** One refresh loop at a time; overlapping callers merge into a trailing read. */
-  const inFlightRef = useRef(false);
+  const inFlightRef = useRef<HubClient | null>(null);
   const pendingOptionsRef = useRef<RefreshOptions | null>(null);
   /** Scope of the read whose failure owns the retry timer. */
   const retryOptionsRef = useRef<Required<RefreshOptions> | null>(null);
@@ -101,24 +88,17 @@ export function useSnapshotRefresh({
     }
     refreshAttemptRef.current = 0;
     retryOptionsRef.current = null;
-    readSeqRef.current = 0;
-    committedSeqRef.current = 0;
+    inFlightRef.current = null;
     pendingOptionsRef.current = null;
   }, []);
 
   const reloadSnapshot = useCallback(
-    async (client: HubClient): Promise<SnapshotReload> => {
-      const readSeq = ++readSeqRef.current;
+    async (client: HubClient): Promise<boolean> => {
       try {
         const next = await client.getSnapshot();
         if (clientRef.current !== client) {
-          return "failed";
+          return false;
         }
-        // A newer read already committed; this response describes older state.
-        if (readSeq < committedSeqRef.current) {
-          return "stale";
-        }
-        committedSeqRef.current = readSeq;
         applySnapshot(next);
         refreshAttemptRef.current = 0;
         if (retryTimerRef.current !== null) {
@@ -130,18 +110,18 @@ export function useSnapshotRefresh({
         if (streamOpenRef.current) {
           setConnection("connected");
         }
-        return "applied";
+        return true;
       } catch (reloadError) {
         if (clientRef.current !== client) {
-          return "failed";
+          return false;
         }
         if (reloadError instanceof HubApiError && reloadError.status === 401) {
           failSession(client);
-          return "failed";
+          return false;
         }
         // The last Snapshot stays visible (never fabricated). The refresh path
         // owns the retry so the SSE loop's own reconnect does not double it.
-        return "failed";
+        return false;
       }
     },
     [applySnapshot, clientRef, failSession, setConnection, streamOpenRef],
@@ -174,30 +154,23 @@ export function useSnapshotRefresh({
 
   const refreshAll = useCallback(
     async (options: RefreshOptions = {}): Promise<void> => {
-      const requested = normalizeOptions(options);
-      if (inFlightRef.current) {
+      // A successful narrow read must not discard a wider pending retry.
+      const requested = mergeIntent(retryOptionsRef.current ?? NEUTRAL_INTENT, normalizeOptions(options));
+      retryOptionsRef.current = null;
+      const client = clientRef.current;
+      if (!client) return;
+      if (inFlightRef.current === client) {
         // Coalesce: one trailing read covers everything that arrived mid-flight.
         pendingOptionsRef.current = mergeOptions(pendingOptionsRef.current, requested);
         return;
       }
-      inFlightRef.current = true;
+      inFlightRef.current = client;
       try {
         let current: Required<RefreshOptions> | null = requested;
         while (current !== null) {
-          const client = clientRef.current;
-          if (!client) {
-            return;
-          }
-          // A detail-only invalidation cannot change the Snapshot, and a
-          // settings-only one cannot change any Task. Reading the Snapshot on
-          // those paths would serialize them behind an unrelated read and let
-          // an older Snapshot response win the stale-order race for nothing.
-          // `snapshot` survives merging, so a Worker/space/capability hint in
-          // the same window still gets its Snapshot read.
+          if (clientRef.current !== client) return;
           if (current.snapshot) {
-            // The Snapshot read keeps its start order and stale-response rule.
-            const outcome = await reloadSnapshot(client);
-            if (outcome === "failed") {
+            if (!(await reloadSnapshot(client))) {
               if (clientRef.current === client) {
                 // Include anything that queued while this read was failing.
                 retryOptionsRef.current = normalizeOptions(
@@ -208,24 +181,21 @@ export function useSnapshotRefresh({
               }
               return;
             }
-            if (outcome !== "applied") {
-              current = nextPending();
-              continue;
-            }
           }
           if (current.settings) {
             await loadSettings(client);
           }
+          if (clientRef.current !== client) return;
           if (current.selected === "detail") {
             await refreshSelected(false);
           } else if (current.selected === "full") {
             await refreshSelected(true);
           }
+          if (clientRef.current !== client) return;
           current = nextPending();
-          continue;
         }
       } finally {
-        inFlightRef.current = false;
+        if (inFlightRef.current === client) inFlightRef.current = null;
       }
 
       function nextPending(): Required<RefreshOptions> | null {
@@ -251,5 +221,5 @@ export function useSnapshotRefresh({
     [],
   );
 
-  return { reloadSnapshot, refreshAll, clearRetry };
+  return { refreshAll, clearRetry };
 }

@@ -8,8 +8,6 @@
  * replaced client is ignored.
  */
 
-import { useEffect, useRef } from "react";
-
 import type { HubClient } from "../api/client";
 import type { Space } from "../api/types";
 import { useCatalogResource } from "./useCatalogResource";
@@ -26,8 +24,6 @@ interface UseSpacesOptions {
   readonly viewGeneration: number;
   readonly failSession: (client: HubClient) => void;
   readonly revision: number;
-  /** The Hub session is connected; loading follows the first connect and every resync. */
-  readonly connected: boolean;
 }
 
 const loadSpaces = (client: HubClient): Promise<Space[]> =>
@@ -38,7 +34,6 @@ export function useSpaces({
   viewGeneration,
   failSession,
   revision,
-  connected,
 }: UseSpacesOptions): SpacesState {
   const {
     value: spaces,
@@ -52,25 +47,5 @@ export function useSpaces({
     load: loadSpaces,
     errorFallback: "The Space catalog could not be loaded.",
   });
-  const connectedRef = useRef(false);
-
-  // A cleared session also forgets that it had connected.
-  useEffect(() => {
-    connectedRef.current = false;
-  }, [viewGeneration]);
-
-  // The initial authenticated load and every later reconnect/resync read the catalog.
-  useEffect(() => {
-    if (!connected) {
-      connectedRef.current = false;
-      return;
-    }
-    if (connectedRef.current) {
-      return;
-    }
-    connectedRef.current = true;
-    void reload();
-  }, [connected, reload]);
-
   return { spaces, error, reload };
 }

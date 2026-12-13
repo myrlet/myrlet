@@ -1,7 +1,6 @@
 {
   "schemaVersion": "myrlet.snapshot/v1",
   "generatedAtMs": 1764001000000,
-  "eventCursor": 42,
   "tasksTruncated": false,
   "totalTasks": 1,
   "workers": [

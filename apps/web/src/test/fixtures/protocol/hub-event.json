@@ -1,163 +1,159 @@
 [
   {
-    "seq": 1,
     "kind": "task.created",
-    "createdAtMs": 1764001000001,
-    "payload": { "taskId": "ABCDEFGHJKMNPQRS" }
+    "createdAtMs": 1797120000000,
+    "payload": {
+      "taskId": "ABCDEFGHJKMNPQ00",
+      "parentTaskId": null,
+      "rootTaskId": "ABCDEFGHJKMNPQ00",
+      "ownerWorkerId": null,
+      "status": null
+    }
   },
   {
-    "seq": 2,
     "kind": "task.queued",
-    "createdAtMs": 1764001000002,
-    "payload": { "taskId": "ABCDEFGHJKMNPQRS" }
+    "createdAtMs": 1797120000100,
+    "payload": { "taskId": "ABCDEFGHJKMNPQ01", "status": "queued" }
   },
   {
-    "seq": 3,
     "kind": "task.updated",
-    "createdAtMs": 1764001000003,
-    "payload": { "taskId": "ABCDEFGHJKMNPQRS", "changedFields": ["title"] }
+    "createdAtMs": 1797120000400,
+    "payload": { "taskId": "ABCDEFGHJKMNPQ03", "status": "held" }
   },
   {
-    "seq": 4,
     "kind": "task.dispatched",
-    "createdAtMs": 1764001000004,
+    "createdAtMs": 1797120005000,
     "payload": {
-      "taskId": "ABCDEFGHJKMNPQRS",
-      "workerId": "A1B2C3D4E5F60000",
-      "slotId": "slot-1"
+      "taskId": "ABCDEFGHJKMNPQ01",
+      "workerId": "0123456789ABCDEF",
+      "slotId": "slot-1",
+      "executorKind": "claude",
+      "status": "dispatched"
     }
   },
   {
-    "seq": 5,
     "kind": "task.finished",
-    "createdAtMs": 1764001000005,
-    "payload": { "taskId": "ABCDEFGHJKMNPQRS" }
+    "createdAtMs": 1797120300000,
+    "payload": { "taskId": "ABCDEFGHJKMNPQ01", "status": "finished" }
   },
   {
-    "seq": 6,
     "kind": "task.cancelled",
-    "createdAtMs": 1764001000006,
-    "payload": { "taskId": "ABCDEFGHJKMNPQRS" }
+    "createdAtMs": 1797120400000,
+    "payload": {
+      "taskId": "ABCDEFGHJKMNPQ03",
+      "status": "cancelled",
+      "reason": "Superseded by the hotfix."
+    }
   },
   {
-    "seq": 7,
     "kind": "task.cancel_reported",
-    "createdAtMs": 1764001000007,
+    "createdAtMs": 1797120401000,
     "payload": {
-      "taskId": "ABCDEFGHJKMNPQRS",
+      "taskId": "ABCDEFGHJKMNPQ02",
       "state": "confirmed",
-      "reason": "Operator cancelled after review."
+      "reason": null
     }
   },
   {
-    "seq": 8,
-    "kind": "task.progress",
-    "createdAtMs": 1764001000008,
-    "payload": { "taskId": "ABCDEFGHJKMNPQRS" }
-  },
-  {
-    "seq": 9,
-    "kind": "task.deliverable",
-    "createdAtMs": 1764001000009,
-    "payload": { "taskId": "ABCDEFGHJKMNPQRS" }
-  },
-  {
-    "seq": 10,
-    "kind": "task.activity",
-    "createdAtMs": 1764001000010,
-    "payload": { "taskId": "ABCDEFGHJKMNPQRS", "seq": 12 }
-  },
-  {
-    "seq": 11,
-    "kind": "task.archive",
-    "createdAtMs": 1764001000011,
-    "payload": { "taskId": "ABCDEFGHJKMNPQRS" }
-  },
-  {
-    "seq": 12,
     "kind": "task.owner_changed",
-    "createdAtMs": 1764001000012,
+    "createdAtMs": 1797120402000,
     "payload": {
-      "taskId": "ABCDEFGHJKMNPQRS",
+      "taskId": "ABCDEFGHJKMNPQ00",
       "previousOwnerWorkerId": null,
-      "ownerWorkerId": "A1B2C3D4E5F60000",
-      "byAdmin": true
+      "ownerWorkerId": "0123456789ABCDEF",
+      "byAdmin": false
     }
   },
   {
-    "seq": 13,
-    "kind": "capability.changed",
-    "createdAtMs": 1764001000013,
-    "payload": { "name": "shell", "removed": false }
+    "kind": "task.progress",
+    "createdAtMs": 1797120350500,
+    "payload": {
+      "taskId": "ABCDEFGHJKMNPQ02",
+      "observedAtMs": 1797120350000,
+      "receivedAtMs": 1797120350500
+    }
   },
   {
-    "seq": 14,
+    "kind": "task.deliverable",
+    "createdAtMs": 1797120290000,
+    "payload": { "taskId": "ABCDEFGHJKMNPQ01" }
+  },
+  {
+    "kind": "task.activity",
+    "createdAtMs": 1797120291000,
+    "payload": { "taskId": "ABCDEFGHJKMNPQ01" }
+  },
+  {
+    "kind": "task.archive",
+    "createdAtMs": 1797120305000,
+    "payload": { "taskId": "ABCDEFGHJKMNPQ01" }
+  },
+  {
+    "kind": "worker.paired",
+    "createdAtMs": 1797110000000,
+    "payload": { "workerId": "0123456789ABCDEF", "approval": "pending" }
+  },
+  {
+    "kind": "worker.approved",
+    "createdAtMs": 1797110001000,
+    "payload": {
+      "workerId": "0123456789ABCDEF",
+      "approval": "approved",
+      "changed": true
+    }
+  },
+  {
+    "kind": "worker.rotated",
+    "createdAtMs": 1797110002000,
+    "payload": { "workerId": "0123456789ABCDEF" }
+  },
+  {
+    "kind": "worker.revoked",
+    "createdAtMs": 1797110003000,
+    "payload": { "workerId": "0123456789ABCDEF" }
+  },
+  {
+    "kind": "worker.updated",
+    "createdAtMs": 1797110004000,
+    "payload": { "workerId": "0123456789ABCDEF", "changedFields": ["name"] }
+  },
+  {
+    "kind": "worker.inventory_reported",
+    "createdAtMs": 1797110005000,
+    "payload": { "workerId": "0123456789ABCDEF" }
+  },
+  {
+    "kind": "worker.metrics_reported",
+    "createdAtMs": 1797120591000,
+    "payload": {
+      "workerId": "0123456789ABCDEF",
+      "sampleSeq": 1797120590000,
+      "accepted": 1
+    }
+  },
+  {
     "kind": "space.changed",
-    "createdAtMs": 1764001000014,
+    "createdAtMs": 1797110006000,
     "payload": { "id": "general", "removed": false }
   },
   {
-    "seq": 15,
-    "kind": "worker.paired",
-    "createdAtMs": 1764001000015,
-    "payload": { "workerId": "A1B2C3D4E5F60000", "approval": "approved" }
+    "kind": "capability.changed",
+    "createdAtMs": 1797110007000,
+    "payload": { "name": "shell", "removed": false }
   },
   {
-    "seq": 16,
-    "kind": "worker.rotated",
-    "createdAtMs": 1764001000016,
-    "payload": { "workerId": "A1B2C3D4E5F60000" }
-  },
-  {
-    "seq": 17,
-    "kind": "worker.revoked",
-    "createdAtMs": 1764001000017,
-    "payload": { "workerId": "A1B2C3D4E5F60000" }
-  },
-  {
-    "seq": 18,
-    "kind": "worker.approved",
-    "createdAtMs": 1764001000018,
-    "payload": { "workerId": "A1B2C3D4E5F60000" }
-  },
-  {
-    "seq": 19,
-    "kind": "worker.updated",
-    "createdAtMs": 1764001000019,
-    "payload": { "workerId": "A1B2C3D4E5F60000", "changedFields": ["name"] }
-  },
-  {
-    "seq": 20,
-    "kind": "worker.inventory_reported",
-    "createdAtMs": 1764001000020,
-    "payload": { "workerId": "A1B2C3D4E5F60000" }
-  },
-  {
-    "seq": 21,
     "kind": "settings.security_trust",
-    "createdAtMs": 1764001000021,
+    "createdAtMs": 1797110008000,
     "payload": { "requireWorkerApproval": true }
   },
   {
-    "seq": 22,
     "kind": "admin.credential_revoked",
-    "createdAtMs": 1764001000022,
-    "payload": { "revokedCredentialCount": 1 }
+    "createdAtMs": 1797110009000,
+    "payload": { "credentialId": "example-credential-id" }
   },
   {
-    "seq": 23,
     "kind": "admin.web_token_changed",
-    "createdAtMs": 1764001000023,
+    "createdAtMs": 1797110010000,
     "payload": {}
-  },
-  {
-    "seq": 24,
-    "kind": "worker.metrics_reported",
-    "createdAtMs": 1764001000024,
-    "payload": {
-      "workerId": "A1B2C3D4E5F60000",
-      "sampleSeq": 42,
-      "accepted": 1
-    }
   }
 ]

@@ -9,7 +9,7 @@ import { mergeIntent, NO_REFRESH, refreshIntentFor, SNAPSHOT_ONLY } from "./refr
 
 describe("refreshIntentFor", () => {
   it("maps detail-only hints to a selected record read", () => {
-    for (const kind of ["task.activity", "task.deliverable"] as const) {
+    for (const kind of ["task.archive", "task.deliverable"] as const) {
       expect(refreshIntentFor(kind)).toEqual({
         selected: "detail",
         settings: false,
@@ -18,10 +18,10 @@ describe("refreshIntentFor", () => {
     }
   });
 
-  it("keeps the Snapshot read for Progress and cancel answers", () => {
-    // Snapshot summaries carry progressSummary/cancelState, so Board and List
+  it("keeps the Snapshot read for Progress and Activity counts", () => {
+    // Snapshot summaries carry progressSummary/activityCount, so Board and List
     // rows would stay stale without a Snapshot read.
-    for (const kind of ["task.progress", "task.cancel_reported"] as const) {
+    for (const kind of ["task.progress", "task.activity"] as const) {
       expect(refreshIntentFor(kind)).toEqual({
         selected: "detail",
         settings: false,
@@ -45,6 +45,7 @@ describe("refreshIntentFor", () => {
       "task.dispatched",
       "task.finished",
       "task.cancelled",
+      "task.cancel_reported",
       "task.updated",
       "task.owner_changed",
     ] as const) {
@@ -58,7 +59,6 @@ describe("refreshIntentFor", () => {
 
   it("keeps a Snapshot read for Worker, capability, and Space news", () => {
     for (const kind of [
-      "task.archive",
       "capability.changed",
       "space.changed",
       "worker.paired",
@@ -85,9 +85,9 @@ describe("refreshIntentFor", () => {
     ).toEqual(NO_REFRESH);
   });
 
-  it("treats Admin credential news as no view change", () => {
+  it("rechecks the browser session only on Web credential changes", () => {
     expect(refreshIntentFor("admin.credential_revoked")).toEqual(NO_REFRESH);
-    expect(refreshIntentFor("admin.web_token_changed")).toEqual(NO_REFRESH);
+    expect(refreshIntentFor("admin.web_token_changed")).toEqual(SNAPSHOT_ONLY);
   });
 });
 

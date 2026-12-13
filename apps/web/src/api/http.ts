@@ -93,8 +93,6 @@ export function defaultErrorCode(status: number): string {
       return "RequestTimeout";
     case 409:
       return "Conflict";
-    case 410:
-      return "CursorExpired";
     case 413:
       return "PayloadTooLarge";
     case 503:

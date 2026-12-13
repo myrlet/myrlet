@@ -1,13 +1,4 @@
-/**
- * Fetch-based SSE reader for Hub invalidation hints.
- *
- * Why `fetch` and not `EventSource`: the Hub authenticates the Admin SSE stream with
- * the same-origin HttpOnly `myrlet_admin` browser-session cookie, and a `fetch` reader
- * lets this module carry credentials, resume with `Last-Event-ID`, and surface typed
- * failures. This module owns frame parsing and the stream loop; the HTTP client owns
- * reads, writes, and session construction.
- */
-
+/** A same-origin fetch stream exposes session rejection and supports cancellation. */
 import type { HubEventEnvelope } from "./types";
 import {
   HubApiError,
@@ -22,7 +13,6 @@ import {
 export type EventStreamOutcome =
   | "aborted"
   | "unauthorized"
-  | "cursor_expired"
   | "disconnected"
   | "ended";
 
@@ -33,67 +23,28 @@ export interface EventStreamHandlers {
   onEvent: (event: HubEventEnvelope) => void;
   /** The token was rejected; the stream is gone. */
   onUnauthorized?: (error: HubApiError) => void;
-  /** The resume cursor fell outside retention; reload the Snapshot. */
-  onCursorExpired?: (error: HubApiError) => void;
   /** A transient network/stream failure; retry with backoff. */
   onDisconnect?: (error?: unknown) => void;
 }
 
 export interface EventStreamOptions {
   readonly baseUrl: string;
-  readonly cursor: number | null | undefined;
   readonly signal: AbortSignal;
   readonly handlers: EventStreamHandlers;
 }
 
-/**
- * Parse one SSE frame into a `HubEventEnvelope`.
- *
- * Frames carry `id:` (the event sequence) and `data:` (the JSON envelope).
- * Comment lines (`:`) and unknown fields (`event:`, `retry:`) are ignored.
- */
+/** Only data lines carry the envelope. Comments and other SSE fields are framing. */
 function parseEventFrame(frame: string): HubEventEnvelope | null {
-  let frameId: number | null = null;
-  const dataLines: string[] = [];
-
-  for (const rawLine of frame.split("\n")) {
-    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-    if (line === "" || line.startsWith(":")) {
-      continue;
-    }
-    const colon = line.indexOf(":");
-    const field = colon === -1 ? line : line.slice(0, colon);
-    let value = colon === -1 ? "" : line.slice(colon + 1);
-    if (value.startsWith(" ")) {
-      value = value.slice(1);
-    }
-    if (field === "data") {
-      dataLines.push(value);
-    } else if (field === "id") {
-      const parsed = Number.parseInt(value, 10);
-      if (Number.isFinite(parsed)) {
-        frameId = parsed;
-      }
-    }
-  }
-
-  if (dataLines.length === 0) {
+  const data = frame.split("\n")
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice(5).trimStart())
+    .join("\n");
+  const value = parseJson(data);
+  if (!value || typeof value !== "object" || !("kind" in value) || typeof value.kind !== "string" ||
+      !("createdAtMs" in value) || typeof value.createdAtMs !== "number" || !("payload" in value)) {
     return null;
   }
-
-  const parsed = parseJson(dataLines.join("\n"));
-  if (typeof parsed !== "object" || parsed === null) {
-    return null;
-  }
-
-  const envelope = parsed as HubEventEnvelope;
-  if (typeof envelope.seq !== "number") {
-    if (frameId === null) {
-      return null;
-    }
-    envelope.seq = frameId;
-  }
-  return envelope;
+  return value as HubEventEnvelope;
 }
 
 async function readStreamError(response: Response): Promise<HubApiError> {
@@ -106,16 +57,9 @@ async function readStreamError(response: Response): Promise<HubApiError> {
   return errorFromBody(response.status, parseJson(text));
 }
 
-/**
- * Stream Hub invalidation hints until the connection ends or `signal` aborts.
- *
- * Resolves with the terminal outcome after invoking the matching handler; it
- * never throws for expected stream states. `cursor` is sent as `Last-Event-ID`
- * so Hub can backfill (and answer `410 CursorExpired`).
- */
+/** Subscribe without a replay position. Each open starts a fresh observation. */
 export async function openEventStream({
   baseUrl,
-  cursor,
   signal,
   handlers,
 }: EventStreamOptions): Promise<EventStreamOutcome> {
@@ -123,10 +67,6 @@ export async function openEventStream({
     Accept: "text/event-stream",
     "Cache-Control": "no-cache",
   };
-  if (typeof cursor === "number" && Number.isFinite(cursor) && cursor > 0) {
-    headers["Last-Event-ID"] = String(cursor);
-  }
-
   let response: Response;
   try {
     response = await fetch(buildUrl(baseUrl, "/v1/events"), {
@@ -150,10 +90,6 @@ export async function openEventStream({
       handlers.onUnauthorized?.(error);
       return "unauthorized";
     }
-    if (response.status === 410) {
-      handlers.onCursorExpired?.(error);
-      return "cursor_expired";
-    }
     handlers.onDisconnect?.(error);
     return "disconnected";
   }
@@ -170,6 +106,10 @@ export async function openEventStream({
     return "disconnected";
   }
 
+  if (signal.aborted) {
+    await body.cancel();
+    return "aborted";
+  }
   handlers.onOpen?.();
 
   const reader = body.getReader();
@@ -190,20 +130,13 @@ export async function openEventStream({
         const frame = buffer.slice(0, boundary);
         buffer = buffer.slice(boundary + 2);
         const event = parseEventFrame(frame);
-        if (event) {
+        if (event && !signal.aborted) {
           handlers.onEvent(event);
         }
         boundary = buffer.indexOf("\n\n");
       }
     }
 
-    buffer += decoder.decode();
-    if (buffer.trim() !== "") {
-      const event = parseEventFrame(buffer);
-      if (event) {
-        handlers.onEvent(event);
-      }
-    }
     return signal.aborted ? "aborted" : "ended";
   } catch (error) {
     if (signal.aborted || isAbortError(error)) {

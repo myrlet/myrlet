@@ -72,7 +72,7 @@ export class HubClient {
 
   /* -------------------------------- Reads ------------------------------ */
 
-  /** Primary read view: workers, bounded Task summaries, and `eventCursor`. */
+  /** Primary read view: workers and bounded Task summaries. */
   async getSnapshot(signal?: AbortSignal): Promise<GlobalSnapshot> {
     return this.request<GlobalSnapshot>("GET", "/v1/snapshot", { signal });
   }
@@ -349,13 +349,11 @@ export class HubClient {
 
   /** Stream invalidation hints; framing and lifecycle live in `api/events.ts`. */
   async openEvents(
-    cursor: number | null | undefined,
     signal: AbortSignal,
     handlers: EventStreamHandlers,
   ): Promise<EventStreamOutcome> {
     return openEventStream({
       baseUrl: this.baseUrl,
-      cursor,
       signal,
       handlers,
     });

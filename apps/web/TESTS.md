@@ -7,7 +7,7 @@ in CI from `.github/workflows/ci.yml`. There is no second, parallel suite.
 
 | Area | Files |
 | --- | --- |
-| Transport | `src/api/events.test.ts` (SSE headers, frame parsing, 401/410 outcomes), `src/api/health.test.ts` |
+| Transport | `src/api/events.test.ts` (live SSE headers, frame parsing and session rejection), `src/api/client.ts` |
 | Session and refresh | `src/state/useHub.test.tsx` (session establishment, Snapshot ordering, SSE invalidation scope, `task.updated` Tree refresh, coalescing, retry, auth failure), `src/state/useSnapshotRefresh.test.tsx` (intent merging and retry scope) |
 | Authorization | `src/state/useSecurityTrust.test.tsx` (confirmed/denied/unknown Admin authority, 403 vs transient, session fence), connect authority cases in `useHub.test.tsx`, Owner/Admin behavior in `AuthenticatedWorkspace.test.tsx`, `useWorkspaceStore.test.ts`, `shared/ui/primitives.test.tsx` |
 | Selected Task | `src/state/useTaskDetail.test.tsx` (request fencing, abort, full-vs-detail cancellation, tree convergence, 401), `src/state/useTaskActivity.test.tsx` (paging, same-seq correction, failure retry, session/selection fences) |

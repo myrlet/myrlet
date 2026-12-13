@@ -296,7 +296,6 @@ describe("protocol fixtures match the Web wire interfaces", () => {
 
   it("GlobalSnapshot carries the worker and bounded Task read models", () => {
     expect(keysOf(snapshot)).toEqual([
-      "eventCursor",
       "generatedAtMs",
       "schemaVersion",
       "tasks",
@@ -378,7 +377,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       Object.keys(HUB_EVENT_KIND_COVERAGE).sort(),
     );
     for (const event of hubEvents) {
-      expect(keysOf(event)).toEqual(["createdAtMs", "kind", "payload", "seq"]);
+      expect(keysOf(event)).toEqual(["createdAtMs", "kind", "payload"]);
     }
     const kinds = new Set(hubEvents.map((event) => event.kind));
     expect(kinds.has("task.archive")).toBe(true);

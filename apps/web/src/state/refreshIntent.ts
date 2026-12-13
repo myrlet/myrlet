@@ -56,7 +56,7 @@ export interface RefreshContext {
   /**
    * Whether a mounted view renders latest Worker metrics. A metrics-only hint
    * changes nothing else, so a closed Workers surface can skip the Snapshot
-   * read while still advancing the SSE cursor. Defaults to `true` so an
+   * read. Defaults to `true` so an
    * unknown caller keeps the conservative refresh.
    */
   readonly metricsVisible?: boolean;
@@ -71,21 +71,15 @@ export function refreshIntentFor(
   kind: HubEventEnvelope["kind"],
   context: RefreshContext = {},
 ): Required<RefreshOptions> {
+  const selected = context.taskId && context.taskId !== context.selectedTaskId ? "none" : "detail";
   switch (kind) {
-    case "task.activity":
     case "task.deliverable":
-      if (context.taskId && context.selectedTaskId && context.taskId !== context.selectedTaskId) {
-        return NO_REFRESH;
-      }
-      // Activity items and deliverable contents never appear in Snapshot
-      // summaries; the selected detail read covers them. A missing Task ID
-      // falls back to the conservative read.
-      return { selected: "detail", settings: false, snapshot: false };
+    case "task.archive":
+      return { selected, settings: false, snapshot: false };
+    case "task.activity":
     case "task.progress":
-    case "task.cancel_reported":
-      // Snapshot summaries carry `progressSummary` and `cancelState`, which the
-      // List, Board, and Worker cards render, so these need the Snapshot too.
-      return { selected: "detail", settings: false, snapshot: true };
+      // The Snapshot carries activityCount and progressSummary, including on other cards.
+      return { selected, settings: false, snapshot: true };
     case "settings.security_trust":
       // A second Admin can change the policy; only the policy read is affected.
       return { selected: "none", settings: true, snapshot: false };
@@ -94,16 +88,12 @@ export function refreshIntentFor(
     case "task.dispatched":
     case "task.finished":
     case "task.cancelled":
+    case "task.cancel_reported":
     case "task.updated":
     case "task.owner_changed":
       return { selected: "full", settings: false, snapshot: true };
     case "worker.metrics_reported":
-      // Only the latest Worker metrics change. When no mounted view renders
-      // them, the cursor still advances and a later view open requests the
-      // Snapshot explicitly; a coalesced Task or Worker hint keeps its own
-      // Snapshot flag through `mergeIntent`.
       return context.metricsVisible === false ? NO_REFRESH : SNAPSHOT_ONLY;
-    case "task.archive":
     case "capability.changed":
     case "space.changed":
     case "worker.paired":
@@ -115,8 +105,9 @@ export function refreshIntentFor(
       // These change Snapshot facts (Worker presence/inventory, derived
       // capability names) even when they cannot change the selected Task.
       return SNAPSHOT_ONLY;
-    case "admin.credential_revoked":
     case "admin.web_token_changed":
+      return SNAPSHOT_ONLY;
+    case "admin.credential_revoked":
       return NO_REFRESH;
     default:
       return NO_REFRESH;

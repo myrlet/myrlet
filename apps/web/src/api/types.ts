@@ -706,7 +706,6 @@ export interface GlobalSnapshot {
   /** Always `"myrlet.snapshot/v1"`. */
   schemaVersion: string;
   generatedAtMs: number;
-  eventCursor: number;
   tasksTruncated: boolean;
   totalTasks: number;
   workers: WorkerRecord[];
@@ -716,8 +715,7 @@ export interface GlobalSnapshot {
 /**
  * Hub SSE event kinds emitted by the Hub store. Frames are invalidation hints,
  * never authoritative state: refresh the Snapshot or Task detail instead of
- * trusting the payload. `admin.*` frames only trigger server-side credential
- * revalidation; the Web never needs to refresh view state for them.
+ * trusting the payload.
  */
 export type HubEventKind =
   | "task.created"
@@ -745,9 +743,8 @@ export type HubEventKind =
   | "admin.credential_revoked"
   | "admin.web_token_changed";
 
-/** One invalidation hint replayed on the Hub SSE event stream. */
+/** One live invalidation. Refetch the current resource after a hint. */
 export interface HubEventEnvelope {
-  seq: number;
   kind: HubEventKind;
   createdAtMs: number;
   payload: unknown;
