@@ -212,6 +212,7 @@ pub async fn start_with_progress_gate_once(gate: Arc<tokio::sync::Notify>) -> St
     launch(Options {
         progress_gate: Some(gate),
         progress_gate_once: true,
+        ack_heartbeats: true,
         ..Options::default()
     })
     .await

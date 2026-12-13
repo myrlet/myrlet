@@ -104,6 +104,15 @@ async fn a_manual_task_idles_then_runs_a_delayed_append_and_closes_on_request() 
         support::eventually(|| turns_received(&dir) >= 1, Duration::from_secs(15)).await,
         "the startup prompt reached the native process"
     );
+    assert!(
+        support::eventually(
+            || support::stored_record(&running.home, TASK)
+                .is_some_and(|r| r.execution_ref.is_some()),
+            Duration::from_secs(5)
+        )
+        .await,
+        "successful admission persisted the execution identity"
+    );
     let pid = support::stored_record(&running.home, TASK)
         .and_then(|record| record.execution_ref)
         .map(|reference| reference.to_string());
