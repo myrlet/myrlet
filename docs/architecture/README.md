@@ -2,13 +2,18 @@
 
 This directory is the **single normative contract** for Myrlet's first release (`0.1.0`).
 
-Myrlet is a self-hosted, single-Hub, cross-host Task Broker connecting Humans, Owner Agents, and enrolled Workers across machines.
+Myrlet is a self-hosted, single-Hub, cross-host Task Broker connecting Humans, Owner Agents, and enrolled Workers across machines. The [Product brief](../../PRODUCT.md) explains why these independent execution environments are connected.
 
-> **Core boundary:** Hub owns Task and Worker facts. Owner Agents make decisions.
+> **Core boundary:** Hub owns Task and Worker facts. Owner Agents make decisions. Workers execute independently.
+> Hub persists information, enforces authorization, and applies the explicit Task coordination and selection rules defined by this contract. It does not interpret capabilities, choose models on semantic grounds, decide task decomposition, assess Deliverables, or determine the next business action.
 > Harnesses own execution semantics and their own installation, config, credentials, Sessions, and Harness-managed Workspaces. A Myrlet [Space](spaces.md) is only a logical Task grouping with at most one optional shared [Prompt](context.md#scoped-prompts); it is not a Harness Workspace or a filesystem workspace.
 > Workers start Harnesses through thin adapters in a private per-Task directory, watch the Progress and Result files, parse the Harness's own structured stdout into an activity timeline, Summary, and run record, and manage the Task's one [Deliverable](deliverables.md), including explicitly registered Artifacts and Links.
 > Harnesses use the documented `myrlet` CLI for any Myrlet operations; they never connect to Worker WSS or Hub internals.
 > Myrlet is not a Planner, Workflow/DAG Engine, Agent Harness, Result Verifier, Approval Engine, Sandbox, or LLM Gateway.
+
+An Owner may be interactive or run in the background using the same authorized operations. Neither pattern adds a principal type or a Hub-side Agent loop. The [CLI watch contract](../../skills/myrlet/references/cli.md#watch) provides an observation interface; authoritative reads, not notification delivery, establish current Task facts. Owner Agents choose what Context to pass between Tasks within their authority. The Hub does not infer that relationship or dependency implies full read access (see [Task read visibility](authorization.md#task-read-visibility)).
+
+Integration is deliberately thin: native Harness functionality stays native, and missing execution observations are not synthesized for feature parity. The Hub enforces its own information and operation permissions; isolation and external access remain the operator's responsibility under the [non-invasive Harness boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox). This does not relax the current deployment or claim requirements.
 
 ## Authority Order
 

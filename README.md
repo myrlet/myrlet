@@ -9,79 +9,127 @@
 <h1 align="center">Myrlet</h1>
 
 <p align="center">
-  <strong>Your coding agents shouldn't stop at one machine.</strong><br>
-  A self-hosted Rust task broker that lets Claude Code, Codex, and Pi delegate work across your fleet.
+  <strong>Let your agents work together. Even when you're away.</strong><br>
+  Connect the AI agents, models, machines, and tools you already use.<br>
+  Delegate across environments, pass work between agents, and spend less time coordinating them.
+</p>
+
+<p align="center">
+  Claude Code · Codex · Pi
 </p>
 
 <p align="center">
   <a href="https://github.com/myrlet/myrlet/actions"><img src="https://img.shields.io/badge/status-pre--release%200.1.0-f59e0b" alt="Pre-release 0.1.0"></a>
+  <img src="https://img.shields.io/badge/self--hosted-0f766e" alt="Self-hosted">
   <img src="https://img.shields.io/badge/written%20in-Rust-000000?logo=rust" alt="Written in Rust">
-  <img src="https://img.shields.io/badge/storage-single%20SQLite-0f766e" alt="Single SQLite">
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-2563eb" alt="MIT or Apache-2.0"></a>
 </p>
 
 <p align="center">
-  <a href="#the-idea">The Idea</a> ·
-  <a href="#what-it-unlocks">What It Unlocks</a> ·
-  <a href="#built-to-stay-out-of-the-way">Design</a> ·
-  <a href="#try-it-with-your-agent">Try With Your Agent</a> ·
-  <a href="docs/architecture/README.md">Architecture</a> ·
-  <a href="skills/myrlet/SKILL.md">Agent Skill</a>
+  <a href="#the-idea">Why Myrlet?</a> ·
+  <a href="#what-it-unlocks">Use Cases</a> ·
+  <a href="#make-more-of-what-you-already-have">Your Resources</a> ·
+  <a href="#try-it-with-your-agent"><strong>Get Started</strong></a> ·
+  <a href="docs/architecture/README.md">Architecture</a>
 </p>
 
 ---
 
 ## The Idea
 
-Coding agents already know when to split a task, ask another model for a second opinion, or run a suite on a different OS. What they lack is a clean way to send work to another machine with the right tools and permissions, then get the result back.
+**Stop being the middleware between your agents.**
 
-Myrlet gives them that layer: one self-hosted Hub in Rust, outbound WSS workers on the machines you already own, a headless CLI (`myrlet`) built for your local coding agent to drive, and a built-in Web UI for fleet monitoring and administration.
+You discuss an idea with Claude, hand it to Codex, ask another agent to review the changes, and switch to a different machine to deploy. Every handoff means copying context, checking results, and deciding when to move on.
 
-```text
-Codex on your Mac ──▶ Myrlet Hub (SQLite + Web UI) ◀── Claude Code (read-only Linux container)
-                                                   ◀── Codex (Xcode Mac)
-                                                   ◀── Pi (GPU / test runner)
-```
+Your agents can already do much of that work. They just need a way to work together across the boundaries of their own environments.
+
+Myrlet is a self-hosted coordination layer for the agents you already use. Give your preferred agent a goal. It can discover other workers, delegate tasks, read their results, and pass the relevant context along. A separately running owner agent can continue coordinating while you are away. You can follow the work from one place.
 
 ## What It Unlocks
 
-### Cross-machine second opinions
-Codex finishes an auth refactor on your laptop and submits a review task naming the repo, base and head commits, and the question to investigate. A Linux worker running Claude Code inside a read-only container claims it, inspects the diff in its own session, and writes a Markdown report. Codex reads the findings from the Hub and decides what to revise.
+Imagine telling your usual agent:
 
-### Right environment, right permissions
-Give a Mac worker the `xcode` capability, a Linux box `docker`, and a review worker read-only mounts with tightly scoped credentials (provisioned via your existing secrets manager, such as Infisical). Tasks declare required capabilities; the OS or container enforces isolation; Myrlet enforces who can submit, read, approve, and administer.
+> Review the open pull requests for my project. Have another model independently review any changes, fix actionable findings, and update our issue tracker and project notes. Leave anything that needs my judgment for me.
 
-### Structured delegation, zero babysitting
-Submit a single task or import an atomic bundle of up to 100 tasks with dependencies and up to 5 levels of task trees. Tasks waiting on prerequisites stay `held` and name what blocks them. Ready tasks enter `queued`, get claimed once by an eligible worker, and stream live progress, tool calls, token usage, and Markdown results back to the Hub, where they stay readable even if the worker goes offline.
+With the appropriate workers, credentials, and an owner agent configured, that work can span several independent environments:
+
+| Worker | Environment and access | Work |
+| --- | --- | --- |
+| Developer | Linux VM with Codex and GitHub write access | Implement fixes and update pull requests. |
+| Reviewer | Read-only VM with Claude Code | Independently review changes. |
+| Project assistant | Worker with scoped Linear and Notion access | Update issues and project notes. |
+| Owner agent | Your preferred harness, or a separately running agent | Coordinate the work, read results, and decide what happens next. |
+
+The workers exchange work through Myrlet, not through you. Open the Web UI to inspect tasks, progress and deliverables. If something needs your attention, hand its task ID back to your agent instead of copying logs into a new conversation.
+
+The same approach works for infrastructure maintenance, daily research, content production, or simply asking different models for independent opinions. Your agents decide how much to delegate; there is no fixed workflow to follow.
+
+## Make More of What You Already Have
+
+You don't need a new AI stack. Turn the resources you already have into a workforce that can collaborate.
+
+- **Your models and subscriptions.** Use Claude Code, Codex and Pi with your own model access. Choose the right model for the job, use available subscription capacity, and change providers as your needs change.
+- **Your compute.** Put an idle workstation, a Mac mini, your homelab, a cloud VM, or an isolated container to work. Keep workloads close to the tools, data and networks they need.
+- **Your services.** Give workers access to existing resources such as GitHub repositories and CI, Linear issues, Notion pages, or Cloudflare infrastructure through their native tools and APIs. Keep those services as the systems of record; share links and results rather than rebuilding them in Myrlet.
+- **Your permissions.** A reviewer might have read-only repository access, while a deployment worker can reach a private network or use a narrowly scoped Cloudflare credential. Give each worker only what its work requires, instead of giving one agent access to everything.
+
+These are examples of operator-configured environments and tools, not built-in service connectors. Myrlet enforces its own information and operation permissions; external isolation and access are your responsibility. See [Security Operations](docs/guides/security.md).
+
+The goal is an open Worker ecosystem: specialized implementations, including lightweight API-backed workers, should be able to participate through a common protocol and a thin Worker SDK. The current release-in-development integrates Claude Code, Codex and Pi; the broader extension design is tracked in [#296](https://github.com/myrlet/myrlet/issues/296).
+
+## How It Works
+
+```text
+        Your agent (Claude Code / Codex / Pi)
+                         │
+                    myrlet CLI
+                         │
+             Myrlet Hub  ·  Web UI
+                         │
+        ┌────────────────┼────────────────┐
+        ▼                ▼                ▼
+   Developer          Reviewer       Project / Ops
+    Linux VM          Read-only VM    Scoped tool access
+        │                │                │
+        └────────── Tasks & results ──────┘
+```
+
+The **owner agent** makes decisions. The **Hub** keeps task and worker information available, applies access rules, and delivers work reliably. **Workers** execute independently using their own tools, models, and environments.
+
+Tasks and results stay available even when their originating conversation ends or a worker disconnects. An authorized background owner can watch for updates through the CLI, inspect the latest state, and coordinate follow-up work. Explore a routine in your usual agent, delegate it once it is established, then monitor its execution in Myrlet. Intervene when needed.
 
 ## Built to Stay Out of the Way
 
-Most orchestration tools try to become a workflow engine, an LLM proxy, or a custom agent framework. Myrlet deliberately stays small:
+> We believe harnesses are already powerful, and they will only become more powerful.
 
-- **Your harnesses stay untouched.** Works natively with `claude` (Claude Code), `codex`, and `pi` (plus a plain `process` executor) through a minimal three-method adapter (`submit`, `cancel`, and `control` for live CLI `append` only). Zero forks, zero injected plugins or MCP servers, and zero LLM proxying. Every harness keeps its own config, credentials, skills, and sessions.
-- **Observability from native output.** Workers parse each harness's own structured stdout into an ordered activity timeline, run record (model, session ID, duration, token usage), and summary, alongside optional JSON progress snapshots and Markdown results. No extra LLM calls required.
-- **Honest distributed state.** Six states only: `draft`, `held`, `queued`, `dispatched`, `finished`, `cancelled`. A `draft` captures work without authorizing execution and is released only by an explicit manual trigger. Myrlet never fabricates success or failure verdicts, never silently retries a task, and never pretends a disconnected worker stopped running. Every handoff is recorded locally before launch so replays cannot double-submit.
-- **Three clear trust tiers.** Operators hold `admin` for worker approval, capability lists, and the built-in Web UI. Paired machines default to `worker` (scoped to tasks they claim) and can be promoted to `owner` (coordinate task trees they own and inspect worker state) without gaining admin access. See [Authorization](docs/architecture/authorization.md).
-- **Minimal operational footprint.** Three Rust binaries (`hub`, `worker`, `myrlet`), one local SQLite file, outbound WSS with mandatory TLS verification, and published GHCR images (`ghcr.io/myrlet/{hub,worker,myrlet}`; the [`Dockerfile`](Dockerfile) builds them from the same sources). No external database or message queue.
+Myrlet connects your agents; it does not replace them.
+
+- **Bring your own agents.** Keep their native tools, sessions, skills, credentials and subagents. No forks, injected hooks, or model proxy.
+- **Delegate only when it helps.** If one harness can do the work efficiently, let it. Use Myrlet to cross execution boundaries or keep work going independently of the current conversation.
+- **Agents operate, humans observe.** The CLI, API, guides and skill let your agents configure and use Myrlet. The Web UI gives you visibility into their work.
+- **Stay independent.** No single model provider, harness, or cloud platform owns your workflow. Myrlet shares information within your authorization boundaries and reports what actually happened, not an inferred success verdict.
+
+One self-hosted Hub, one local SQLite database, three Rust binaries (`hub`, `worker`, `myrlet`), and outbound TLS-verified WSS connections. No external database, message queue, or Hub-side LLM. See the [architecture contract](docs/architecture/README.md) for the current technical boundaries.
 
 ## Try It With Your Agent
 
-You do not need to walk through manual setup commands. Point your coding agent at this repo and let it handle deployment or evaluation:
+Start with the agent you already use. Copy this prompt into Claude Code, Codex, or Pi:
 
-**Deploy locally or with Docker:**
 ```text
-Read https://github.com/myrlet/myrlet (start with docs/guides/getting-started.md and docs/guides/deployment.md).
-Set up a local Myrlet Hub and one paired Worker on this machine, approve it, and run a smoke-test task to verify end-to-end delivery.
+Read https://github.com/myrlet/myrlet, especially the Getting Started guide
+and the Myrlet Agent Skill.
+
+Inspect my available machines, harnesses, and tools. Help me set up a
+local Myrlet Hub and the workers needed for one of my existing workflows.
+Ask before granting external access or making sensitive changes.
+
+Verify a task handoff between two workers, read the result through the CLI,
+and show me how to monitor the work in the Web UI.
 ```
 
-**Evaluate architecture and security fit:**
-```text
-Read docs/architecture/README.md and docs/architecture/authorization.md in https://github.com/myrlet/myrlet.
-Summarize how Myrlet handles worker isolation, task handoff idempotency, and permission boundaries for our setup.
-```
+[Getting Started](docs/guides/getting-started.md) · [Deployment](docs/guides/deployment.md) · [Agent Skill](skills/myrlet/SKILL.md) · [Owner Agent Integration](docs/guides/agent-integration.md)
 
-**Teach your agent to delegate via Myrlet:**
-Install [skills/myrlet/SKILL.md](skills/myrlet/SKILL.md) into your coding agent's skill directory so it can inspect workers, submit task trees, check blockers, and read results directly through `myrlet --json`.
+---
 
 ## Reference Map
 
