@@ -143,8 +143,7 @@
 .log-time,
 .log-kind,
 .log-status,
-.activity-trailing-group,
-.activity-file-counts {
+.activity-trailing-group {
   font-size: 11px;
   color: var(--text-muted);
   flex: none;
@@ -168,16 +167,10 @@
   color: var(--text-primary);
   font-weight: 500;
 }
-.log-stream [data-error] > .log-line :is(.log-kind, .log-summary),
-.activity-diff-del,
-.activity-exit-badge[data-ok="false"] {
+.log-stream [data-error] > .log-line :is(.log-kind, .log-summary) {
   color: var(--status-cancelled-fg);
 }
-.activity-diff-add {
-  color: var(--status-online-fg);
-}
 .activity-trailing-group,
-.activity-file-counts,
 .activity-meta-badges {
   display: inline-flex;
   gap: 6px;
@@ -235,16 +228,6 @@
 .activity-meta-badges {
   color: var(--text-muted);
   font: 11px/1.55 var(--font-sans);
-}
-.activity-file-entry {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.activity-file-path {
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 .activity-context-button,
 .activity-safe-link {

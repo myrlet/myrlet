@@ -19,6 +19,7 @@ import { describe, expect, it } from "vitest";
 
 import type {
   ActivityKind,
+  TaskActivityResponse,
   CancelState,
   ExecutorKind,
   GlobalSnapshot,
@@ -35,6 +36,7 @@ import type {
   WorkerInventory,
 } from "../api/types";
 
+import activityFixture from "./fixtures/protocol/activity-page.json";
 import hubEventFixtures from "./fixtures/protocol/hub-event.json";
 import snapshotFixture from "./fixtures/protocol/snapshot.json";
 import snapshotTaskSummaryFixture from "./fixtures/protocol/snapshot-task-summary.json";
@@ -57,6 +59,7 @@ type WireShape<T> = T extends string
 
 // Compile-time assignments: a required Web field missing from the fixture, or a
 // fixture whose nesting no longer matches the interface, fails `tsc`.
+const activityPage: WireShape<TaskActivityResponse> = activityFixture;
 const taskRecord: WireShape<TaskRecord> = taskRecordFixture;
 const snapshotTaskSummary: WireShape<SnapshotTaskSummary> = snapshotTaskSummaryFixture;
 const snapshot: WireShape<GlobalSnapshot> = snapshotFixture;
@@ -155,9 +158,7 @@ const ACTIVITY_KINDS: Record<ActivityKind, true> = {
   lifecycle: true,
   message: true,
   reasoning: true,
-  command: true,
-  fileRead: true,
-  fileChange: true,
+  omitted: true,
   toolCall: true,
   backgroundTask: true,
   notification: true,
@@ -259,7 +260,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       expectLiteral(EXECUTOR_KINDS, executor.kind, "ExecutorInventory.kind");
     }
     // The Activity timeline's closed kind set is part of the same wire contract.
-    expect(Object.keys(ACTIVITY_KINDS)).toHaveLength(11);
+    expect(activityPage.items.map(({ kind }) => kind).sort()).toEqual(Object.keys(ACTIVITY_KINDS).sort());
   });
 
   it("SnapshotTaskSummary exposes the archive stamp but not the detail-only terminal stamp", () => {

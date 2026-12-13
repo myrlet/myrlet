@@ -175,9 +175,8 @@ export type ActivityStatus = "running" | "completed" | "incomplete";
 export type LifecycleScope = "session" | "agent" | "turn";
 export type LifecyclePhase = "start" | "end" | "settled";
 export type MessageRole = "assistant" | "user" | "system";
-export type FileAction = "create" | "modify" | "delete" | "rename" | "unknown";
 
-/** The oversized-item placeholder; it replaces any kind's ordinary payload. */
+/** The oversized-item placeholder: only the encoded item size, no original kind. */
 export interface OmittedData {
   omittedBytes: number;
 }
@@ -206,50 +205,17 @@ export interface ReasoningData {
   estimatedTokens?: number | null;
 }
 
-export interface CommandData {
-  status: ActivityStatus;
-  durationMs?: number | null;
-  isError?: boolean | null;
-  progress?: string | null;
-  command: string;
-  stdout?: string | null;
-  stderr?: string | null;
-  output?: string | null;
-  exitCode?: number | null;
-}
-
-export interface FileReadData {
-  status: ActivityStatus;
-  durationMs?: number | null;
-  isError?: boolean | null;
-  progress?: string | null;
-  path?: string | null;
-  startLine?: number | null;
-  lineLimit?: number | null;
-}
-
-export interface FileChange {
-  path: string;
-  action: FileAction;
-  oldPath?: string | null;
-  addedLines?: number | null;
-  deletedLines?: number | null;
-}
-
-export interface FileChangeData {
-  status: ActivityStatus;
-  durationMs?: number | null;
-  isError?: boolean | null;
-  progress?: string | null;
-  files: FileChange[];
-}
-
+/**
+ * A Harness tool call, including shell commands, file reads and edits. `name` is the Harness's
+ * native display text; its vocabulary differs per Harness and never selects a renderer.
+ */
 export interface ToolCallData {
   status: ActivityStatus;
   durationMs?: number | null;
   isError?: boolean | null;
   progress?: string | null;
   name: string;
+  /** Structured tool input; file contents are removed before projection. */
   input?: unknown;
   output?: string | null;
 }
@@ -293,44 +259,37 @@ export interface ActivityEnvelope {
 }
 
 /**
- * One Activity timeline item, ordered by `seq` and upserted by `(taskId, seq)`.
+ * One Activity timeline item, ordered by `seq` and upserted by `(taskId, seq)`. `seq` has gaps,
+ * and a later read can replace an item under the same `seq`.
  *
- * Each kind's `data` may instead be an `OmittedData` placeholder when the item itself was too
- * large to upload; renderers must handle both.
+ * `kind` and `data` are one tagged pair. An individually oversized item is its own `omitted`
+ * kind and does not keep its original kind.
  */
 export type ActivityItem = ActivityEnvelope &
   (
-    | { kind: "lifecycle"; data: LifecycleData | OmittedData }
-    | { kind: "message"; data: MessageData | OmittedData }
-    | { kind: "reasoning"; data: ReasoningData | OmittedData }
-    | { kind: "command"; data: CommandData | OmittedData }
-    | { kind: "fileRead"; data: FileReadData | OmittedData }
-    | { kind: "fileChange"; data: FileChangeData | OmittedData }
-    | { kind: "toolCall"; data: ToolCallData | OmittedData }
-    | { kind: "backgroundTask"; data: BackgroundTaskData | OmittedData }
-    | { kind: "notification"; data: NotificationData | OmittedData }
-    | { kind: "error"; data: ErrorData | OmittedData }
-    | { kind: "unknown"; data: UnknownData | OmittedData }
+    | { kind: "lifecycle"; data: LifecycleData }
+    | { kind: "message"; data: MessageData }
+    | { kind: "reasoning"; data: ReasoningData }
+    | { kind: "toolCall"; data: ToolCallData }
+    | { kind: "backgroundTask"; data: BackgroundTaskData }
+    | { kind: "notification"; data: NotificationData }
+    | { kind: "error"; data: ErrorData }
+    | { kind: "unknown"; data: UnknownData }
+    | { kind: "omitted"; data: OmittedData }
   );
 
 /** Each Activity kind selects one of the wire payloads above. */
 export type ActivityKind = ActivityItem["kind"];
 
-/** `true` when `data` is the oversized-item placeholder rather than an ordinary payload. */
-export function isOmitted(data: unknown): data is OmittedData {
-  return (
-    typeof data === "object" &&
-    data !== null &&
-    typeof (data as OmittedData).omittedBytes === "number"
-  );
-}
-
-/** `GET /v1/tasks/{id}/activity` page, ordered by `seq`. */
+/** `GET /v1/tasks/{id}/activity` (`ActivityPage`), ordered by `seq`. */
 export interface TaskActivityResponse {
   taskId: TaskId;
   items: ActivityItem[];
-  /** Cursor to pass as `after` for the next page; present only when more items exist. */
-  nextSeq?: number | null;
+  /**
+   * Cursor to pass as `after` for the next page; `null` on the last page. A page can also end
+   * at its byte bound below `limit`, so continue whenever this is set.
+   */
+  nextSeq: number | null;
   /** `true` when Activity items exist beyond this page. */
   truncated: boolean;
 }

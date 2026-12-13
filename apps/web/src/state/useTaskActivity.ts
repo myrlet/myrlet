@@ -168,25 +168,11 @@ export function useTaskActivity({
             taskId: requestTaskId,
             client,
             items: mergeItems(usablePrevious.items, page.items),
-            nextAfter: page.nextSeq ?? null,
+            nextAfter: page.nextSeq,
             hasMore: page.truncated,
           };
-        } else if (mode === "refresh") {
-          next = await readLoadedRange(client, requestTaskId, usablePrevious, controller.signal);
         } else {
-          const page = await client.getTaskActivity(
-            requestTaskId,
-            null,
-            PAGE_SIZE,
-            controller.signal,
-          );
-          next = {
-            taskId: requestTaskId,
-            client,
-            items: page.items,
-            nextAfter: page.nextSeq ?? null,
-            hasMore: page.truncated,
-          };
+          next = await readLoadedRange(client, requestTaskId, usablePrevious, controller.signal);
         }
         if (!isCurrent()) {
           return;

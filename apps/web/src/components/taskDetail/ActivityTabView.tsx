@@ -3,7 +3,6 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { ArrowDownToLine, ArrowUpToLine, Activity, Search, X } from "lucide-react";
 
 import type { ActivityItem, TaskRecord } from "../../api/types";
-import { isOmitted } from "../../api/types";
 import type { ActivityFilter } from "../../model/activityFilters";
 import { toggleIn } from "../../shared/toggleIn";
 import { useActivityUiCache } from "../../state/ActivityUiCacheContext";
@@ -29,7 +28,6 @@ const formatSeq = (seq: number): string => `#${String(seq).padStart(3, "0")}`;
 function isEmptyReasoning(item: ActivityItem): boolean {
   return (
     item.kind === "reasoning" &&
-    !isOmitted(item.data) &&
     reasoningSummary(item.data) === null &&
     reasoningText(item.data) === null
   );

@@ -48,83 +48,35 @@ export function mergeItems(
   return Array.from(bySeq.values()).sort((left, right) => left.seq - right.seq);
 }
 
-export function lastSeq(items: readonly ActivityItem[]): number | null {
-  return items.length === 0 ? null : items[items.length - 1].seq;
-}
-
-/**
- * Re-read every page the tab already shows, starting at `seq 0`.
- *
- * `after` is exclusive and pages are contiguous, so walking the cursor rebuilds
- * the loaded range exactly and picks up an item whose content changed in place.
- * A complete range keeps walking until the Hub has no more items, so newly
- * appended Activity appears too; a partially loaded range stops as soon as the
- * cursor reaches its last loaded `seq` and leaves "Load more" to grow it, so a
- * short page never triggers a fetch beyond what the tab already shows. The page
- * budget is derived from the loaded range, so a re-read can never walk an
- * unbounded timeline.
- */
+/** Refresh the visible sequence range from the beginning. A byte-limited page can
+ * contain a single item, and late arrivals may fill earlier gaps. Stop at the
+ * previous high-water mark, allowing one more page when following the live end. */
 export async function readLoadedRange(
   client: HubClient,
   taskId: string,
   previous: LoadedActivity | null,
   signal?: AbortSignal,
 ): Promise<LoadedActivity> {
-  if (previous === null) {
-    const page = await client.getTaskActivity(taskId, null, PAGE_SIZE, signal);
-    return {
-      taskId,
-      client,
-      items: page.items,
-      nextAfter: page.nextSeq ?? null,
-      hasMore: page.truncated,
-    };
-  }
-
-  const upTo = lastSeq(previous.items);
-  const extend = !previous.hasMore;
-  const pageBudget = Math.ceil(previous.items.length / PAGE_SIZE) + 2;
-  const items = new Map<number, ActivityItem>(
-    previous.items.map((item) => [item.seq, item]),
-  );
+  const through = previous?.items.at(-1)?.seq;
+  const items: ActivityItem[] = [];
   let after: number | null = null;
-  let nextAfter: number | null = null;
-  let hasMore = false;
-
-  for (let pageIndex = 0; pageIndex < pageBudget; pageIndex += 1) {
-    const page: TaskActivityResponse = await client.getTaskActivity(
-      taskId,
-      after,
-      PAGE_SIZE,
-      signal,
-    );
+  let extending = through === undefined;
+  while (true) {
+    const page: TaskActivityResponse = await client.getTaskActivity(taskId, after, PAGE_SIZE, signal);
+    const next = page.nextSeq;
+    if (page.truncated && (next === null || next <= (after ?? -1))) {
+      throw new Error("The Activity page did not advance.");
+    }
     for (const item of page.items) {
-      // A partial range is refreshed exactly as loaded; only a complete range
-      // extends into new Activity. "Load more" is the sole way to grow it.
-      if (extend || upTo === null || item.seq <= upTo) {
-        items.set(item.seq, item);
+      if (previous?.hasMore && through !== undefined && item.seq > through) {
+        return { client, taskId, items, nextAfter: through, hasMore: true };
       }
+      items.push(item);
     }
-    nextAfter = page.nextSeq ?? null;
-    hasMore = page.truncated;
-    if (!page.truncated || nextAfter === null) {
-      break;
+    if (!page.truncated || next === null || extending || (previous?.hasMore && next === through)) {
+      return { client, taskId, items, nextAfter: next, hasMore: page.truncated };
     }
-    // A partially loaded range stops once the cursor reaches the last `seq` it
-    // already shows; only a complete range keeps extending into new Activity.
-    // (`after` is exclusive, so equality still leaves a later page.)
-    if (!extend && upTo !== null && nextAfter >= upTo) {
-      break;
-    }
-    after = nextAfter;
+    extending = through !== undefined && next >= through;
+    after = next;
   }
-
-  if (!extend && upTo !== null) {
-    // The cursor stays at the loaded range's end, not at whatever page the
-    // walk happened to read last, so "Load more" continues where it left off.
-    nextAfter = upTo;
-  }
-
-  const merged = Array.from(items.values()).sort((left, right) => left.seq - right.seq);
-  return { taskId, client, items: merged, nextAfter, hasMore };
 }

@@ -10,24 +10,20 @@ import type {
   ActivityItem,
   ActivityKind,
   ActivityStatus,
-  CommandData,
-  FileChange,
   ReasoningData,
 } from "../../api/types";
-import { isOmitted } from "../../api/types";
 import type { ActivityFilter } from "../../model/activityFilters";
 import { ACTIVITY_STATUS_LABELS } from "../../format";
 
 export const ACTIVITY_FILTERS: readonly { id: ActivityFilter; label: string }[] = [
   { id: "all", label: "All" },
   { id: "errors", label: "Errors" },
-  { id: "files", label: "Files" },
   { id: "messages", label: "Messages" },
 ];
 
 const LOG_KINDS: Record<ActivityKind, string> = {
-  lifecycle: "sys", fileRead: "read", fileChange: "edit", command: "cmd", message: "msg",
-  error: "err", notification: "note", backgroundTask: "job", reasoning: "think", toolCall: "tool", unknown: "other",
+  lifecycle: "sys", message: "msg", error: "err", notification: "note", backgroundTask: "job",
+  reasoning: "think", toolCall: "tool", unknown: "other", omitted: "omit",
 };
 
 export function logKind(item: ActivityItem) {
@@ -36,13 +32,9 @@ export function logKind(item: ActivityItem) {
 
 /** The lifecycle status of an item, if its kind carries one. */
 export function itemStatus(item: ActivityItem): ActivityStatus | null {
-  if (isOmitted(item.data)) return null;
   switch (item.kind) {
     case "message":
     case "reasoning":
-    case "command":
-    case "fileRead":
-    case "fileChange":
     case "toolCall":
     case "backgroundTask":
       return item.data.status;
@@ -51,21 +43,12 @@ export function itemStatus(item: ActivityItem): ActivityStatus | null {
   }
 }
 
-/** Whether a tool-shaped item explicitly reported an error. */
+/** Whether a tool call explicitly reported an error. */
 export function isToolError(item: ActivityItem): boolean {
-  if (isOmitted(item.data)) return false;
-  switch (item.kind) {
-    case "command":
-    case "fileRead":
-    case "fileChange":
-    case "toolCall":
-      return item.data.isError === true;
-    default:
-      return false;
-  }
+  return item.kind === "toolCall" && item.data.isError === true;
 }
 
-/** A Harness-level error or a tool-shaped item whose call reported an error. */
+/** A Harness-level error or a tool call that reported an error. */
 export function reportedError(item: ActivityItem): boolean {
   return item.kind === "error" || isToolError(item);
 }
@@ -76,8 +59,6 @@ export function matchesFilter(item: ActivityItem, filter: ActivityFilter): boole
       return true;
     case "errors":
       return reportedError(item);
-    case "files":
-      return item.kind === "fileRead" || item.kind === "fileChange";
     case "messages":
       return item.kind === "message";
   }
@@ -99,57 +80,6 @@ export function firstLine(text: string | null | undefined): string | null {
 export function preview(text: string | null | undefined): string | null {
   if (text == null || text === "") return null;
   return text.length > PREVIEW_CHARS ? `${text.slice(0, PREVIEW_CHARS)}…` : text;
-}
-
-/**
- * Strip common shell wrapper prefixes (e.g. `/usr/bin/bash -c "..."`) for single-line
- * collapsed previews only; expanded views still show the full command.
- */
-export function compactCommandPreview(command: string | null | undefined): string | null {
-  if (command == null) return null;
-  let text = command.trim();
-  const wrapped = text.match(/^(?:\/(?:usr\/)?bin\/)?(?:ba|z|da|a)?sh\s+-[a-zA-Z]*c\s+([\s\S]+)$/);
-  if (wrapped) {
-    let inner = wrapped[1].trim();
-    if (
-      (inner.startsWith('"') && inner.endsWith('"')) ||
-      (inner.startsWith("'") && inner.endsWith("'"))
-    ) {
-      inner = inner.slice(1, -1).trim();
-    }
-    text = inner;
-  }
-  // Strip leading `cd <dir> &&` working-directory boilerplate in single-line previews only.
-  text = text.replace(/^cd\s+(?:"[^"]+"|'[^']+'|\S+)\s*&&\s*/, "");
-  return firstLine(text);
-}
-
-export function targetSummary(path: string | null): string | null {
-  if (path === null) return null;
-  const slash = path.lastIndexOf("/");
-  if (slash < 0) return path;
-  const file = path.slice(slash + 1);
-  const parent = path.slice(0, slash);
-  const parentParts = parent.split("/").filter(Boolean);
-  const parentTail = parentParts.slice(-2).join("/");
-  return parentTail === "" ? file : `${file} · ${parentTail}`;
-}
-
-export function basename(path: string): string {
-  const slash = path.lastIndexOf("/");
-  return slash >= 0 ? path.slice(slash + 1) : path;
-}
-
-/** A one-based requested line range, e.g. `L10–29` or `L10+`. */
-export function lineRange(
-  startLine: number | null | undefined,
-  lineLimit: number | null | undefined,
-): string | null {
-  if (startLine == null && lineLimit == null) return null;
-  const start = startLine ?? 1;
-  if (lineLimit == null) return `L${start}`;
-  if (lineLimit <= 0) return `L${start}`;
-  return `L${start}–${start + lineLimit - 1}`;
 }
 
 export function formatDuration(durationMs: number | null | undefined): string | null {
@@ -192,42 +122,7 @@ export function reasoningMeta(data: ReasoningData): string[] {
   return parts.filter((part): part is string => part != null);
 }
 
-/** Added/deleted counts, or `null` when the evidence was not available. */
-export function fileCounts(file: FileChange): string | null {
-  if (file.addedLines == null && file.deletedLines == null) return null;
-  const added = file.addedLines == null ? "?" : `+${file.addedLines}`;
-  const deleted = file.deletedLines == null ? "?" : `−${file.deletedLines}`;
-  if (file.addedLines === 0 && file.deletedLines === 0) return "0";
-  return `${added} ${deleted}`;
-}
-
-export function fileActionLabel(file: FileChange): string {
-  switch (file.action) {
-    case "create":
-      return "Created";
-    case "delete":
-      return "Deleted";
-    case "rename":
-      return "Renamed";
-    case "modify":
-      return "Modified";
-    default:
-      return "Changed";
-  }
-}
-
-/** Combined command output, whichever stream(s) the Harness reported. */
-export function commandOutput(data: CommandData): string | null {
-  const parts: string[] = [];
-  if (data.stdout != null && data.stdout !== "") parts.push(data.stdout);
-  if (data.stderr != null && data.stderr !== "") parts.push(data.stderr);
-  if (parts.length === 0 && data.output != null && data.output !== "") {
-    return data.output;
-  }
-  return parts.length === 0 ? null : parts.join("\n");
-}
-
-/** Reserved tool input for a generic call, pretty-printed when it is structured JSON. */
+/** Tool input for a generic call, pretty-printed when it is structured JSON. */
 export function structuredInput(input: unknown): string | null {
   if (input == null) return null;
   if (typeof input === "string") return input;
@@ -235,6 +130,20 @@ export function structuredInput(input: unknown): string | null {
     return JSON.stringify(input, null, 2);
   } catch {
     return String(input);
+  }
+}
+
+/**
+ * Tool input on one bounded line for collapsed previews and their tooltip; the expanded body
+ * keeps the complete `structuredInput`.
+ */
+function compactInput(input: unknown): string | null {
+  if (input == null) return null;
+  if (typeof input === "string") return preview(firstLine(input));
+  try {
+    return preview(firstLine(JSON.stringify(input)));
+  } catch {
+    return preview(firstLine(String(input)));
   }
 }
 
@@ -256,18 +165,16 @@ const KIND_LABELS: Readonly<Record<ActivityKind, string>> = {
   lifecycle: "Lifecycle",
   message: "Message",
   reasoning: "Reasoning",
-  command: "Command",
-  fileRead: "Read",
-  fileChange: "File change",
   toolCall: "Tool",
   backgroundTask: "Background Task",
   notification: "Notification",
   error: "Error",
   unknown: "Unknown event",
+  omitted: "Omitted content",
 };
 
 export function activityLabel(item: ActivityItem): string {
-  if (item.kind === "toolCall" && !isOmitted(item.data)) {
+  if (item.kind === "toolCall") {
     return item.data.name.trim() || KIND_LABELS.toolCall;
   }
   return KIND_LABELS[item.kind];
@@ -280,10 +187,9 @@ export function activityStatusLabel(item: ActivityItem): string | null {
 
 /** One-line preview shared by log rows and the density scrubber. */
 export function activityPreview(item: ActivityItem): string | null {
-  if (isOmitted(item.data)) {
-    return `Content omitted: ${item.data.omittedBytes} bytes`;
-  }
   switch (item.kind) {
+    case "omitted":
+      return `Content omitted: ${item.data.omittedBytes} bytes`;
     case "lifecycle":
       return `${item.data.scope} ${item.data.phase}${
         item.data.stopReason == null ? "" : ` · ${item.data.stopReason}`
@@ -302,25 +208,8 @@ export function activityPreview(item: ActivityItem): string | null {
       // Never let a metadata-only block read like supplied summary text.
       return meta.length > 0 ? `No summary supplied · ${meta.join(" · ")}` : "No summary supplied";
     }
-    case "command":
-      return compactCommandPreview(item.data.command);
-    case "fileRead": {
-      const range = lineRange(item.data.startLine, item.data.lineLimit);
-      return item.data.path == null
-        ? range
-        : `${targetSummary(item.data.path)}${range === null ? "" : ` · ${range}`}`;
-    }
-    case "fileChange": {
-      if (item.data.files.length === 0) return null;
-      const first = item.data.files[0];
-      const counts = fileCounts(first);
-      const more = item.data.files.length > 1 ? ` +${item.data.files.length - 1}` : "";
-      return `${targetSummary(first.path)}${counts === null ? "" : ` ${counts}`}${more}`;
-    }
     case "toolCall":
-      return firstLine(
-        item.data.input == null ? item.data.output : structuredInput(item.data.input),
-      );
+      return item.data.input == null ? firstLine(item.data.output) : compactInput(item.data.input);
     case "backgroundTask":
       return firstLine(item.data.description ?? item.data.summary ?? item.data.reportedStatus);
     case "notification":
@@ -341,53 +230,41 @@ export function matchesSearch(item: ActivityItem, query: string): boolean {
     item.sourceSubtype,
     item.sourceId,
   ];
-  if (!isOmitted(item.data)) {
-    switch (item.kind) {
-      case "lifecycle":
-        fields.push(item.data.scope, item.data.phase, item.data.stopReason);
-        break;
-      case "message":
-        fields.push(item.data.text);
-        break;
-      case "reasoning":
-        fields.push(item.data.displaySummary, item.data.text);
-        break;
-      case "command":
-        fields.push(item.data.command, commandOutput(item.data));
-        break;
-      case "fileRead":
-        fields.push(item.data.path);
-        break;
-      case "fileChange":
-        for (const file of item.data.files) {
-          fields.push(file.path, file.oldPath, file.action);
-        }
-        break;
-      case "toolCall":
-        fields.push(item.data.name, item.data.output, structuredInput(item.data.input));
-        break;
-      case "backgroundTask":
-        fields.push(
-          item.data.taskId,
-          item.data.description,
-          item.data.reportedStatus,
-          item.data.summary,
-        );
-        break;
-      case "notification":
-        fields.push(
-          item.data.text,
-          item.data.provider,
-          item.data.identifier,
-          item.data.url,
-        );
-        break;
-      case "error":
-        fields.push(item.data.text, item.data.code);
-        break;
-      case "unknown":
-        break;
-    }
+  switch (item.kind) {
+    case "lifecycle":
+      fields.push(item.data.scope, item.data.phase, item.data.stopReason);
+      break;
+    case "message":
+      fields.push(item.data.text);
+      break;
+    case "reasoning":
+      fields.push(item.data.displaySummary, item.data.text);
+      break;
+    case "toolCall":
+      fields.push(item.data.name, item.data.output, structuredInput(item.data.input));
+      break;
+    case "backgroundTask":
+      fields.push(
+        item.data.taskId,
+        item.data.description,
+        item.data.reportedStatus,
+        item.data.summary,
+      );
+      break;
+    case "notification":
+      fields.push(
+        item.data.text,
+        item.data.provider,
+        item.data.identifier,
+        item.data.url,
+      );
+      break;
+    case "error":
+      fields.push(item.data.text, item.data.code);
+      break;
+    case "unknown":
+    case "omitted":
+      break;
   }
   return fields.some(
     (value) => typeof value === "string" && value.toLowerCase().includes(needle),

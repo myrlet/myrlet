@@ -10,7 +10,6 @@
 import { useCallback } from "react";
 
 import type { ActivityItem } from "../../api/types";
-import { isOmitted } from "../../api/types";
 import {
   logKind,
   activityLabel,
@@ -50,11 +49,11 @@ export function isExpandable(item: ActivityItem): boolean {
     case "reasoning":
       // A reasoning block with only metadata is still worth expanding: the body explicitly
       // states when neither emitted text nor a provider summary was supplied.
-      return !isOmitted(item.data);
+      return true;
     case "message":
-      return !isOmitted(item.data) && item.data.text !== "";
+      return item.data.text !== "";
     case "error":
-      return !isOmitted(item.data) && item.data.text !== "";
+      return item.data.text !== "";
     default:
       return true;
   }
@@ -79,49 +78,14 @@ export function ActivityRow({
   const toggle = useCallback(() => onToggle(item.seq), [item.seq, onToggle]);
 
   let trailing = null;
-  if (!expanded && !isOmitted(item.data)) {
-    if (item.kind === "fileChange") {
-      let added = 0;
-      let removed = 0;
-      let hasAny = false;
-      for (const file of item.data.files) {
-        if (file.addedLines != null) {
-          added += file.addedLines;
-          hasAny = true;
-        }
-        if (file.deletedLines != null) {
-          removed += file.deletedLines;
-          hasAny = true;
-        }
-      }
-      if (hasAny) {
-        trailing = (
-          <span className="activity-file-counts mono tabular">
-            {added > 0 ? <span className="activity-diff-add">+{added}</span> : null}
-            {removed > 0 ? <span className="activity-diff-del">-{removed}</span> : null}
-          </span>
-        );
-      }
-    } else if (item.kind === "command" || item.kind === "toolCall" || item.kind === "backgroundTask") {
-      const durationLabel = formatActivityDuration(item.data.durationMs);
-      const exitCode =
-        item.kind === "command" && item.data.exitCode != null && item.data.exitCode !== 0
-          ? item.data.exitCode
-          : null;
-      if (exitCode !== null || durationLabel !== null) {
-        trailing = (
-          <span className="activity-trailing-group mono tabular">
-            {exitCode !== null ? (
-              <span className="activity-exit-badge" data-ok="false">
-                exit {exitCode}
-              </span>
-            ) : null}
-            {durationLabel !== null ? (
-              <span className="activity-duration-badge">{durationLabel}</span>
-            ) : null}
-          </span>
-        );
-      }
+  if (!expanded && (item.kind === "toolCall" || item.kind === "backgroundTask")) {
+    const durationLabel = formatActivityDuration(item.data.durationMs);
+    if (durationLabel !== null) {
+      trailing = (
+        <span className="activity-trailing-group mono tabular">
+          <span className="activity-duration-badge">{durationLabel}</span>
+        </span>
+      );
     }
   }
 
