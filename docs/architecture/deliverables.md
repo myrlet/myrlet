@@ -103,6 +103,7 @@ Rules:
 - Registration is explicit. The Worker never scans the workspace, repository, or Task directory for files.
 - An Artifact is immutable after Hub confirmation. Replacing a file means removing the old Artifact and registering a new one with a new ID.
 - Artifact bytes are not part of the Task JSON projection; Task detail contains metadata and the client downloads the file separately.
+- An Artifact appears in the Deliverable only after the Hub received the whole file and verified its length and SHA-256; there is no partial upload state. Listed metadata does not guarantee the bytes: if the stored file is later missing or fails verification, the metadata stays and the download answers `404`.
 - The Worker stages a private local copy and retains it until the Hub confirms the upload. The Worker/CLI boundary and restart behavior are owned by [Worker protocol](worker-protocol.md); the HTTP upload contract is owned by [Hub API](hub-api.md).
 - The Hub filesystem path, metadata tables, file permissions, limits, and retention are owned by [Storage](storage.md).
 

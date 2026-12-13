@@ -29,7 +29,7 @@ There is **no separate dispatch step**: `submit` authorizes a Task for execution
 
 - A `finished` prerequisite releases its waiting siblings; a `cancelled` prerequisite **keeps them `held`**.
 - Only an explicit authorized action changes a dependency or cancels a dependent. Cancellation never edits the graph or cascades on its own.
-- `submit` and `import` are idempotent under `Idempotency-Key`, scoped to the effective caller (the Admin principal or one Worker). A retry by the same caller with the same key and request replays the originally committed Task(s); reusing that key for a different request body returns `409 IdempotencyConflict`; a different caller reusing that key never receives another caller's cached result and performs its own operation instead.
+- `submit` and `import` are idempotent under `Idempotency-Key`, scoped to the effective caller (the Admin principal or one Worker). A retry by the same caller with the same key and request returns the original receipt(s), even if the Tasks changed since; reusing that key for a different request body returns `409 IdempotencyConflict`; a different caller reusing that key never receives another caller's cached result and performs its own operation instead.
 
 ### Edits to an unclaimed Task
 
@@ -106,8 +106,9 @@ Archived is a lifecycle attribute, not a seventh status; the six `status` values
 
 ## Task Definition
 
-Client-supplied fields may be changed only by the pending edits above. `parentTaskId`, `sourceTaskId`, and `clientRef` are always immutable.
+Client-supplied fields may be changed only by the pending edits above. `kind`, `parentTaskId`, `sourceTaskId`, and `clientRef` are always immutable.
 
+- **Kind**: `kind` (`execution` by default, or `coordination`; see [Coordination-only Parents](#coordination-only-parents)).
 - **Relationships**: `parentTaskId`, `sourceTaskId`, `dependencies`.
 - **Classification**: `spaceId` (stable identifier of an existing [Space](spaces.md), default `"general"`, retrieval/filter and Prompt scope), `tags` (unchanged, independent free-form labels).
 - **Instruction**: `title`, `prompt`, optional `input`, `expectedOutput`, `externalReferences`, `metadata`.

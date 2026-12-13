@@ -100,7 +100,7 @@ Retention deletes only rows that can no longer be observed or replayed; it never
 
 ## Worker Per-Task Directory and `task.json`
 
-The Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` — atomic per-Task JSON, loaded into an in-memory index — for task correlation, the claimed `TaskDefinition` and the first-claim Context snapshot (`claimContextSnapshot`), pending Progress/Finish/cancel/Result intent, pending Deliverable Artifact and Link operations, the outstanding Progress/Result stamps and hashes, confirmed content hashes, the Activity `events.jsonl` read offset, the last uploaded Activity `seq`, and whether the Hub confirmed the Task's compressed stdout archive. Pending Artifact bytes are staged in the same Task directory under `artifacts/{artifactId}` so restart recovery does not depend on the original source path. The Hub owns the acknowledged upload prefix; the Worker can resend staged bytes from offset zero and release the staged copy only after confirmation. There is no separate state, progress, results, or inventory directory.
+The Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` — atomic per-Task JSON, loaded into an in-memory index — for task correlation, the claimed `TaskDefinition` and the first-claim Context snapshot (`claimContextSnapshot`), pending Progress/Finish/cancel/Result intent, pending Deliverable Artifact and Link operations, the outstanding Progress/Result stamps and hashes, confirmed content hashes, the Activity checkpoint (accepted `events.jsonl` byte offset, next free `seq`, open tool-call correlation IDs, and run facts), and whether the Hub confirmed the Task's compressed stdout archive. Pending Artifact bytes are staged in the same Task directory under `artifacts/{artifactId}` so restart recovery does not depend on the original source path. Every upload sends the whole staged object, a failed attempt retries the whole object, and the staged copy is released only after confirmation. There is no separate state, progress, results, or inventory directory.
 
 The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `task.json` and the private `artifacts/` staging directory. The Harness writes its own `progress.json` and `result.md`; its stdout is captured into `events.jsonl` and its stderr into `stderr.log`. The file-ownership and size rules are owned by [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files); Artifact staging and Hub storage are owned by [Deliverables](deliverables.md).
 
@@ -119,9 +119,9 @@ Accepts only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs`. The keys and defa
 
 ## `worker.yaml`
 
-`$MYRLET_HOME/worker/worker.yaml` describes the Worker's Hub connection and its scheduling inventory at the Worker level; it is YAML only and is validated by `myrlet check config` before use. Unknown keys are rejected. It is the sole source of these settings; environment variables never override it.
+`$MYRLET_HOME/worker/worker.yaml` describes the Worker's Hub connection and its scheduling inventory at the Worker level; it is YAML only and is validated by `myrlet check config` before use. The Worker reads it once at [startup](worker-protocol.md#startup-configuration). Unknown keys are rejected. It is the sole source of these settings; environment variables never override it.
 
-- `hub` — the Hub base URL the Worker connects to.
+- `hub` — an HTTP(S) base URL with a host and no embedded credentials, query or fragment. A stored Worker credential is valid only for the paired origin.
 - `hubCaFile` — optional extra CA bundle for mandatory `wss://` TLS verification.
 - `shutdownTimeoutMs` — optional drain bound on `SIGTERM` / `SIGINT` (default 30 s).
 - `slots` — Slot count, `0..=256` (default `0`, so a Worker with no Slots never claims). The Worker derives the Slot IDs `slot-1` … `slot-N`; `slotId` stays on the wire and on the Task.
@@ -170,9 +170,9 @@ Hub and Worker configuration lives only in YAML; environment variables never ove
 | Variable | Used by | Meaning |
 | --- | --- | --- |
 | `MYRLET_HOME` | Hub, Worker, CLI | Absolute data root on a local filesystem, outside any Git checkout. |
-| `MYRLET_ADMIN_TOKEN` | CLI only | Optional non-interactive override containing an ordinary revocable Admin CLI credential. The Hub ignores it; it never grants Local Root authority. Do not set it on a Worker service. |
-| `MYRLET_HUB_URL` | CLI | Hub base URL; the CLI has no YAML (default `http://127.0.0.1:4140`). Set from the Worker's live `hub` for launched Harnesses. |
-| `MYRLET_HUB_CA_FILE` | CLI | Optional additional PEM trust roots; set from the Worker's live `hubCaFile` for launched Harnesses, unset when none is configured. TLS verification remains enabled. |
+| `MYRLET_ADMIN_TOKEN` | CLI only | Optional non-interactive override containing an ordinary revocable Admin CLI credential. The Hub ignores it; it never grants Local Root authority. Do not set it on a Worker service; the Worker removes it from every Harness environment. |
+| `MYRLET_HUB_URL` | CLI | Hub base URL; the CLI has no YAML (default `http://127.0.0.1:4140`). Set from the Worker's configured `hub` for launched Harnesses. |
+| `MYRLET_HUB_CA_FILE` | CLI | Optional additional PEM trust roots; set from the Worker's configured `hubCaFile` for launched Harnesses, unset when none is configured. TLS verification remains enabled. |
 | `MYRLET_WORKER_EXECUTION_BOUNDARY` | Worker | `shared` explicitly accepts a `MYRLET_HOME` that also holds Hub state; unset or empty fails closed on a detected footprint and any other value is a configuration error. This acknowledgement is not configuration and overrides no `worker.yaml` key; the rule is owned by [Authorization — Non-Invasive Harness Boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox). |
 
 ## Fixed Constants
@@ -216,7 +216,7 @@ These bounds are fixed and are not configurable.
 | Task page | 2 MiB | Encoded Task array on a Snapshot, list or tree, with at least one item when available. Continue lists with the last returned key. |
 | Concurrent large JSON reads | 8 | Task projections, fleet, metrics history, statistics and Snapshot. A permit covers preparation (30 s timeout) through body delivery to HTTP. |
 | Concurrent requests | 128 | Maximum concurrent commands (over-limit returns `413` / `408` / `503`). |
-| Concurrent transfers | 4 | Shared between binary uploads and raw archive and Artifact downloads, which may each buffer the fixed 128 MiB bound; over-limit returns `503`. |
+| Concurrent transfers | 4 | Shared between privately staged binary uploads and downloads. A download may buffer up to 128 MiB. Over-limit requests return `503`. |
 | Pairing-code retention | 24 h | Redeemed or expired `enrollment_codes` rows are swept after this age. |
 | Device Authorization lifetime | 10 min | From request creation to expiry; approval does not extend it. |
 | Device Authorization polling interval | 5 s | Minimum interval the CLI waits between poll requests. |
@@ -234,10 +234,10 @@ These bounds are fixed and are not configurable.
 | Progress size | 64 KiB file / 16 KiB compact report | Worker bounds the raw `progress.json` and the compact UTF-8 encoding of its known fields (the ordered step array). The HTTP request body has its own bound above. |
 | Result text size | 64 KiB | Maximum `result.md` text. |
 | Reasoning text | 64 KiB | Maximum `reasoning.text` bytes per Activity item, including its explicit truncation marker; the Worker truncates at a UTF-8 boundary. The raw archive keeps the exact emitted bytes. |
-| Artifacts per Task | 32 | Maximum confirmed or receiving Artifact entries. |
+| Artifacts per Task | 32 | Maximum confirmed or publishing Artifact entries. |
 | Links per Task | 32 | Maximum Links in one Deliverable. |
 | Artifact file size | 128 MiB | Maximum size of one Artifact. |
-| Artifact bytes per Task | 512 MiB | Maximum aggregate size of confirmed and receiving Artifacts. |
+| Artifact bytes per Task | 512 MiB | Maximum aggregate size of confirmed and publishing Artifacts. |
 | Artifact filename | 255 UTF-8 bytes | Maximum stored display filename; never used as a filesystem path. |
 | Link title | 256 characters | Maximum optional display title. |
 | Link URL | 2048 UTF-8 bytes | Maximum absolute HTTP(S) URL. |

@@ -38,7 +38,7 @@ These are the supported native interfaces. Real-provider acceptance is opt-in as
 
 ## Startup Prompt
 
-The Worker passes its live Hub URL and optional absolute CA bundle path to each launched Harness through `MYRLET_HUB_URL` and `MYRLET_HUB_CA_FILE` for Myrlet CLI calls. It does not change provider trust settings or inject credentials. See [configuration](storage.md#environment-variables).
+The Worker passes its configured Hub URL and optional absolute CA bundle path to each launched Harness through `MYRLET_HUB_URL` and `MYRLET_HUB_CA_FILE` for Myrlet CLI calls. It does not change provider trust settings or inject credentials, and it removes `MYRLET_ADMIN_TOKEN` from the inherited environment. See [configuration](storage.md#environment-variables).
 
 All adapters share one startup-prompt builder and pass its byte-stable output unchanged to every Executor kind. It is the only Myrlet-authored instruction injected at launch: exactly one sentence naming the mandatory Context command with the registered Task ID substituted.
 
@@ -224,7 +224,7 @@ The plain `process` Executor is kept for tests, demos (including the all-in-one 
 
 ## Internal Harness abstraction
 
-Harness-specific behavior lives under `crates/worker/src/harness/`; shared execution machinery stays in `adapter/` (process lifecycle, submission, cancellation) and `activity/` (sequencing, checkpointing, reporting). The dependency direction is:
+Harness-specific behavior lives under `crates/worker/src/harness/`; shared execution machinery stays in `adapter/` (process lifecycle, submission, cancellation) and `activity/` (tailing, sequencing, checkpointing); the Worker app uploads the result. The dependency direction is:
 
 ```text
 Worker Runtime -> ExecutorAdapter -> HarnessCliAdapter -> Harness (one value per kind)
