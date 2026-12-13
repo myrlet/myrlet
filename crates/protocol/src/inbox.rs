@@ -61,41 +61,22 @@ impl CreateMessageRequest {
     }
 }
 
-/// `PATCH /v1/inbox/{id}` request: exactly one of replace, append, or read.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct UpdateMessageRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub markdown: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub append: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub read: Option<bool>,
+/// Externally tagged so a PATCH must carry exactly one non-null operation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateMessageRequest {
+    Markdown(String),
+    Append(String),
+    Read(bool),
 }
 
 impl UpdateMessageRequest {
-    /// Validate that exactly one member is present and content is nonblank and bounded.
     pub fn validate(&self) -> Result<(), InboxValidationError> {
-        let present = [
-            self.markdown.is_some(),
-            self.append.is_some(),
-            self.read.is_some(),
-        ];
-        if present.iter().filter(|present| **present).count() != 1 {
-            return Err(InboxValidationError::ExactlyOneField);
+        match self {
+            Self::Markdown(text) => validate_markdown(text, InboxValidationError::EmptyMarkdown),
+            Self::Append(text) => validate_markdown(text, InboxValidationError::EmptyAppend),
+            Self::Read(_) => Ok(()),
         }
-        if let Some(markdown) = &self.markdown {
-            validate_markdown(markdown, InboxValidationError::EmptyMarkdown)?;
-        }
-        if let Some(append) = &self.append {
-            validate_markdown(append, InboxValidationError::EmptyAppend)?;
-        }
-        Ok(())
-    }
-
-    /// Whether this update replaces or appends content rather than managing the marker.
-    pub fn is_content_change(&self) -> bool {
-        self.markdown.is_some() || self.append.is_some()
     }
 }
 
@@ -108,8 +89,6 @@ pub enum InboxValidationError {
     MarkdownTooLong,
     #[error("append must not be blank")]
     EmptyAppend,
-    #[error("a message update must set exactly one of markdown, append, or read")]
-    ExactlyOneField,
     #[error("taskId is not a canonical task identifier")]
     InvalidTaskId,
 }
@@ -145,7 +124,7 @@ pub fn generate_message_id() -> String {
 
 /// The opaque keyset continuation of `GET /v1/inbox`.
 ///
-/// Clients never parse it; the Hub rejects anything it did not issue.
+/// The Hub validates its shape and applies the caller’s visibility on every page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InboxCursor {
     pub created_at_ms: i64,
@@ -195,20 +174,14 @@ mod tests {
     fn update_accepts_exactly_one_member() {
         let replace: UpdateMessageRequest = serde_json::from_str(r#"{"markdown":"new"}"#).unwrap();
         assert_eq!(replace.validate(), Ok(()));
-        assert!(replace.is_content_change());
-        let append: UpdateMessageRequest = serde_json::from_str(r#"{"append":"more"}"#).unwrap();
-        assert_eq!(append.validate(), Ok(()));
-        let read: UpdateMessageRequest = serde_json::from_str(r#"{"read":true}"#).unwrap();
-        assert_eq!(read.validate(), Ok(()));
-        assert!(!read.is_content_change());
-        assert_eq!(
-            UpdateMessageRequest::default().validate(),
-            Err(InboxValidationError::ExactlyOneField)
-        );
-        let both: UpdateMessageRequest =
-            serde_json::from_str(r#"{"markdown":"a","read":false}"#).unwrap();
-        assert_eq!(both.validate(), Err(InboxValidationError::ExactlyOneField));
-        assert!(serde_json::from_str::<UpdateMessageRequest>(r#"{"sender":"x"}"#).is_err());
+        for raw in [r#"{"append":"more"}"#, r#"{"read":false}"#] {
+            let request: UpdateMessageRequest = serde_json::from_str(raw).unwrap();
+            assert_eq!(request.validate(), Ok(()));
+            assert_eq!(serde_json::to_string(&request).unwrap(), raw);
+        }
+        for raw in ["{}", r#"{"markdown":"a","read":false}"#, r#"{"read":true,"append":null}"#, r#"{"sender":"x"}"#] {
+            assert!(serde_json::from_str::<UpdateMessageRequest>(raw).is_err());
+        }
     }
 
     #[test]

@@ -103,10 +103,7 @@ impl Verb {
                     Ok(Command::Update(UpdateCommand::Message {
                         id,
                         idempotency_key,
-                        request: protocol::UpdateMessageRequest {
-                            append: Some(message),
-                            ..Default::default()
-                        },
+                        request: protocol::UpdateMessageRequest::Append(message),
                     }))
                 }
                 Target::Message(_) => {

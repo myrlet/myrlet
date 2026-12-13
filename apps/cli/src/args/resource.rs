@@ -279,10 +279,9 @@ impl UpdateArgs {
                 UpdateCommand::Message {
                     id,
                     idempotency_key: self.idempotency_key,
-                    request: protocol::UpdateMessageRequest {
-                        markdown: self.message,
-                        read: (self.read || self.unread).then_some(self.read),
-                        ..Default::default()
+                    request: match self.message {
+                        Some(markdown) => protocol::UpdateMessageRequest::Markdown(markdown),
+                        None => protocol::UpdateMessageRequest::Read(self.read),
                     },
                 }
             }

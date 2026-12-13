@@ -2,7 +2,7 @@
 //! idempotent replay, invalidations, and persistence.
 
 use protocol::{CreateMessageRequest, PermissionTier, UpdateMessageRequest, WorkerId};
-use store::inbox::InboxCaller;
+use store::access::Coordinator;
 use store::{HubStore, StoreError};
 
 #[path = "common/mod.rs"]
@@ -22,10 +22,7 @@ fn create(markdown: &str, task_id: Option<protocol::TaskId>) -> CreateMessageReq
 }
 
 fn replace(markdown: &str) -> UpdateMessageRequest {
-    UpdateMessageRequest {
-        markdown: Some(markdown.to_owned()),
-        ..Default::default()
-    }
+    UpdateMessageRequest::Markdown(markdown.to_owned())
 }
 
 async fn owner(store: &HubStore) -> (WorkerId, String) {
@@ -57,7 +54,7 @@ async fn claimed_task(store: &HubStore, worker_id: &WorkerId) -> protocol::TaskI
 async fn a_worker_sender_requires_its_own_claimed_task() {
     let store = HubStore::open_in_memory().unwrap();
     let (worker_id, credential) = enrolled(&store).await;
-    let caller = InboxCaller::worker(worker_id.clone(), &credential);
+    let caller = Coordinator::worker(worker_id.clone(), &credential);
 
     assert!(matches!(
         store
@@ -126,14 +123,14 @@ async fn a_worker_sender_requires_its_own_claimed_task() {
 async fn only_the_sender_reads_its_messages_and_owners_need_no_task() {
     let store = HubStore::open_in_memory().unwrap();
     let (owner_id, owner_credential) = owner(&store).await;
-    let owner_caller = InboxCaller::worker(owner_id.clone(), &owner_credential);
+    let owner_caller = Coordinator::worker(owner_id.clone(), &owner_credential);
     let (message, _, _) = store
         .inbox_create("o".into(), owner_caller, create("owner note", None), T0)
         .await
         .unwrap();
 
     let (stranger_id, stranger_credential) = pair_as(&store, other().as_str()).await;
-    let stranger = InboxCaller::worker(stranger_id, &stranger_credential);
+    let stranger = Coordinator::worker(stranger_id, &stranger_credential);
     assert!(matches!(
         store.inbox_get(stranger, message.id.clone()).await,
         Err(StoreError::NotFound)
@@ -141,7 +138,7 @@ async fn only_the_sender_reads_its_messages_and_owners_need_no_task() {
 
     // Admin reads every message regardless of sender or Task reference.
     let page = store
-        .inbox_list(InboxCaller::Admin, 20, None)
+        .inbox_list(Coordinator::Admin, 20, None)
         .await
         .unwrap();
     assert_eq!(page.messages.len(), 1);
@@ -150,7 +147,7 @@ async fn only_the_sender_reads_its_messages_and_owners_need_no_task() {
 
     // An Owner may reference any existing Task but never a missing one.
     let task_id = submit(&store, "owner-task", definition("Any")).await;
-    let owner_caller = InboxCaller::worker(owner_id.clone(), &owner_credential);
+    let owner_caller = Coordinator::worker(owner_id.clone(), &owner_credential);
     store
         .inbox_create(
             "o2".into(),
@@ -177,7 +174,7 @@ async fn only_the_sender_reads_its_messages_and_owners_need_no_task() {
 async fn admin_alone_manages_the_shared_marker_and_never_writes_content() {
     let store = HubStore::open_in_memory().unwrap();
     let (owner_id, credential) = owner(&store).await;
-    let caller = InboxCaller::worker(owner_id.clone(), &credential);
+    let caller = Coordinator::worker(owner_id.clone(), &credential);
     let (message, _, _) = store
         .inbox_create("m".into(), caller.clone(), create("note", None), T0)
         .await
@@ -187,7 +184,7 @@ async fn admin_alone_manages_the_shared_marker_and_never_writes_content() {
         store
             .inbox_create(
                 "admin".into(),
-                InboxCaller::Admin,
+                Coordinator::Admin,
                 create("admin cannot send", None),
                 T0
             )
@@ -200,10 +197,7 @@ async fn admin_alone_manages_the_shared_marker_and_never_writes_content() {
                 "worker-read".into(),
                 caller.clone(),
                 message.id.clone(),
-                UpdateMessageRequest {
-                    read: Some(true),
-                    ..Default::default()
-                },
+                UpdateMessageRequest::Read(true),
                 T0
             )
             .await,
@@ -213,12 +207,9 @@ async fn admin_alone_manages_the_shared_marker_and_never_writes_content() {
     let (marked, event, replay) = store
         .inbox_update(
             "mark".into(),
-            InboxCaller::Admin,
+            Coordinator::Admin,
             message.id.clone(),
-            UpdateMessageRequest {
-                read: Some(true),
-                ..Default::default()
-            },
+            UpdateMessageRequest::Read(true),
             T0 + 1,
         )
         .await
@@ -231,12 +222,9 @@ async fn admin_alone_manages_the_shared_marker_and_never_writes_content() {
     let (same, event, _) = store
         .inbox_update(
             "mark".into(),
-            InboxCaller::Admin,
+            Coordinator::Admin,
             message.id.clone(),
-            UpdateMessageRequest {
-                read: Some(true),
-                ..Default::default()
-            },
+            UpdateMessageRequest::Read(true),
             T0 + 2,
         )
         .await
@@ -263,7 +251,7 @@ async fn admin_alone_manages_the_shared_marker_and_never_writes_content() {
         store
             .inbox_update(
                 "admin-edit".into(),
-                InboxCaller::Admin,
+                Coordinator::Admin,
                 message.id,
                 replace("admin cannot edit"),
                 T0 + 4
@@ -278,7 +266,7 @@ async fn append_is_verbatim_and_replay_keeps_the_original_response() {
     let store = HubStore::open_in_memory().unwrap();
     let (worker_id, credential) = enrolled(&store).await;
     let task_id = claimed_task(&store, &worker_id).await;
-    let caller = InboxCaller::worker(worker_id, &credential);
+    let caller = Coordinator::worker(worker_id, &credential);
     let (message, _, _) = store
         .inbox_create(
             "c".into(),
@@ -289,10 +277,7 @@ async fn append_is_verbatim_and_replay_keeps_the_original_response() {
         .await
         .unwrap();
 
-    let append = UpdateMessageRequest {
-        append: Some("body".into()),
-        ..Default::default()
-    };
+    let append = UpdateMessageRequest::Append("body".into());
     let (appended, _, replay) = store
         .inbox_update(
             "a".into(),
@@ -321,10 +306,7 @@ async fn append_is_verbatim_and_replay_keeps_the_original_response() {
     assert!(event.is_none());
     assert_eq!(replayed, appended);
 
-    let oversized = UpdateMessageRequest {
-        append: Some("x".repeat(protocol::MAX_INBOX_MARKDOWN_BYTES)),
-        ..Default::default()
-    };
+    let oversized = UpdateMessageRequest::Append("x".repeat(protocol::MAX_INBOX_MARKDOWN_BYTES));
     assert!(matches!(
         store
             .inbox_update("big".into(), caller, message.id, oversized, T0 + 3)
@@ -337,14 +319,14 @@ async fn append_is_verbatim_and_replay_keeps_the_original_response() {
 async fn demotion_hides_a_message_that_no_longer_has_task_scope() {
     let store = HubStore::open_in_memory().unwrap();
     let (owner_id, credential) = owner(&store).await;
-    let caller = InboxCaller::worker(owner_id.clone(), &credential);
+    let caller = Coordinator::worker(owner_id.clone(), &credential);
     let (message, _, _) = store
         .inbox_create("d".into(), caller, create("owner note", None), T0)
         .await
         .unwrap();
     assert!(store
         .inbox_get(
-            InboxCaller::worker(owner_id.clone(), &credential),
+            Coordinator::worker(owner_id.clone(), &credential),
             message.id.clone()
         )
         .await
@@ -361,7 +343,7 @@ async fn demotion_hides_a_message_that_no_longer_has_task_scope() {
         )
         .await
         .unwrap();
-    let caller = InboxCaller::worker(owner_id.clone(), &credential);
+    let caller = Coordinator::worker(owner_id.clone(), &credential);
     assert!(matches!(
         store.inbox_get(caller.clone(), message.id).await,
         Err(StoreError::NotFound)
@@ -374,7 +356,7 @@ async fn demotion_hides_a_message_that_no_longer_has_task_scope() {
         .is_empty());
     assert_eq!(
         store
-            .inbox_list(InboxCaller::Admin, 20, None)
+            .inbox_list(Coordinator::Admin, 20, None)
             .await
             .unwrap()
             .messages
@@ -386,11 +368,11 @@ async fn demotion_hides_a_message_that_no_longer_has_task_scope() {
 #[tokio::test]
 async fn messages_are_paged_newest_first_and_survive_a_reopen() {
     let home = tempfile::tempdir().unwrap();
-    let path = home.path().join("hub.sqlite");
+    let path = home.path().join("hub/hub.sqlite");
     let message_id = {
         let store = HubStore::open(&path).unwrap();
         let (owner_id, credential) = owner(&store).await;
-        let caller = InboxCaller::worker(owner_id, &credential);
+        let caller = Coordinator::worker(owner_id, &credential);
         let mut ids = Vec::new();
         for (index, markdown) in ["one", "two", "three"].iter().enumerate() {
             let (message, _, _) = store
@@ -417,7 +399,7 @@ async fn messages_are_paged_newest_first_and_survive_a_reopen() {
 
     let reopened = HubStore::open(&path).unwrap();
     let message = reopened
-        .inbox_get(InboxCaller::Admin, message_id)
+        .inbox_get(Coordinator::Admin, message_id)
         .await
         .unwrap();
     assert_eq!(message.markdown, "three");

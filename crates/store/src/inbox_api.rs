@@ -8,21 +8,21 @@ use protocol::{
     UpdateMessageRequest,
 };
 
-use crate::inbox::{self, InboxCaller};
+use crate::{access::Coordinator, inbox};
 
 pub type InboxMutation = (InboxMessage, Option<HubEventEnvelope>, bool);
 
 store_facade! {
     conn,
-    inbox_get(caller: InboxCaller, id: String) -> InboxMessage {
+    inbox_get(caller: Coordinator, id: String) -> InboxMessage {
         inbox::get_message(conn, &caller, &id)
     }
-    inbox_list(caller: InboxCaller, limit: usize, cursor: Option<InboxCursor>) -> InboxPage {
+    inbox_list(caller: Coordinator, limit: usize, cursor: Option<InboxCursor>) -> InboxPage {
         inbox::list_messages(conn, &caller, limit, cursor)
     }
     inbox_create(
         key: String,
-        caller: InboxCaller,
+        caller: Coordinator,
         request: CreateMessageRequest,
         now_ms: i64,
     ) -> InboxMutation {
@@ -30,7 +30,7 @@ store_facade! {
     }
     inbox_update(
         key: String,
-        caller: InboxCaller,
+        caller: Coordinator,
         id: String,
         request: UpdateMessageRequest,
         now_ms: i64,

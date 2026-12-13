@@ -59,6 +59,10 @@ pub(crate) async fn coordination_credential(
     headers: &HeaderMap,
 ) -> Result<store::access::Coordinator, ApiError> {
     let caller = crate::auth::require_global_reader(state, headers).await?;
+    caller_proof(caller, headers)
+}
+
+fn caller_proof(caller: crate::auth::Caller, headers: &HeaderMap) -> Result<store::access::Coordinator, ApiError> {
     match caller {
         crate::auth::Caller::Admin(_) => Ok(store::access::Coordinator::Admin),
         crate::auth::Caller::Worker { worker_id, .. } => {
@@ -68,7 +72,7 @@ pub(crate) async fn coordination_credential(
     }
 }
 
-pub(crate) fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {
+fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {
     let value = header_text(headers, "idempotency-key");
     if value.len() > MAX_IDEMPOTENCY_KEY_BYTES {
         return Err(header_too_long(IDEMPOTENCY_KEY_HEADER));
@@ -181,7 +185,7 @@ fn serde_field_name(message: &str) -> Option<String> {
 
 /// Limit concurrent large JSON reads through the last body chunk. Store work that is
 /// already running synchronously cannot be interrupted by the preparation timeout.
-pub(crate) async fn read_page(
+async fn read_page(
     state: &HubState,
     read: impl Future<Output = Result<Response, ApiError>>,
 ) -> Result<Response, ApiError> {

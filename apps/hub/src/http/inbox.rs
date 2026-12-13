@@ -11,7 +11,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use protocol::{CreateMessageRequest, UpdateMessageRequest};
-use store::inbox::InboxCaller;
+use store::access::Coordinator;
 
 use crate::auth;
 use crate::config::MAX_BODY_BYTES;
@@ -20,21 +20,8 @@ use crate::http::query;
 use crate::http::{idempotency_key, ids, run_command};
 use crate::state::{now_ms, HubState};
 
-/// The Inbox principal of one request: the Admin principal, or a Worker bound to its bearer.
-fn inbox_caller(caller: &auth::Caller, headers: &HeaderMap) -> Result<InboxCaller, ApiError> {
-    match caller {
-        auth::Caller::Admin(_) => Ok(InboxCaller::Admin),
-        auth::Caller::Worker { worker_id, .. } => {
-            let bearer = auth::extract_bearer(headers).ok_or_else(ApiError::unauthorized)?;
-            Ok(InboxCaller::worker(worker_id.clone(), bearer))
-        }
-    }
-}
-
-/// Authenticate one Inbox caller before its body is read.
-async fn authorize(state: &HubState, headers: &HeaderMap) -> Result<InboxCaller, ApiError> {
-    let caller = auth::authenticate(state, headers).await?;
-    inbox_caller(&caller, headers)
+async fn authorize(state: &HubState, headers: &HeaderMap) -> Result<Coordinator, ApiError> {
+    super::caller_proof(auth::authenticate(state, headers).await?, headers)
 }
 
 /// `GET /v1/inbox`: messages visible to the caller, newest first.
