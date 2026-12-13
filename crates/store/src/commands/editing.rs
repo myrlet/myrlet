@@ -101,6 +101,14 @@ pub fn update_task(
         return Err(StoreError::InvalidTransition);
     }
     let mut def = row.definition()?;
+    let edges_changed = if let Some(next) = &request.dependencies {
+        let current = crate::reads::dependencies(&tx, task_id)?;
+        let mut proposed = next.clone();
+        proposed.sort_unstable();
+        proposed != current
+    } else {
+        false
+    };
     apply_pending_update(&mut def, request);
     if row.status == Some(TaskStatus::Draft) {
         // A draft has not been authorized yet, so it may still lack its prompt.
@@ -110,9 +118,11 @@ pub fn update_task(
     }
     validate_capabilities(&tx, &def)?;
     crate::space::require_space(&tx, &def)?;
-    connect_dependencies(&tx, task_id, &def.parent_task_id, &def.dependencies)?;
+    if edges_changed {
+        connect_dependencies(&tx, task_id, &def.parent_task_id, &def.dependencies)?;
+    }
     tx.execute(
-        "UPDATE tasks SET definition_json = ?1, space_id = ?2, title = ?3, updated_at_ms = ?4 \
+        "UPDATE tasks SET definition_json = json_remove(?1,'$.dependencies'), space_id = ?2, title = ?3, updated_at_ms = ?4 \
          WHERE id = ?5",
         params![
             serde_json::to_string(&def)?,
@@ -122,7 +132,12 @@ pub fn update_task(
             task_id.as_str()
         ],
     )?;
-    let row = recompute_readiness(&tx, &load_task(&tx, task_id)?, now_ms)?;
+    let row = load_task(&tx, task_id)?;
+    let row = if edges_changed {
+        recompute_readiness(&tx, &row, now_ms)?
+    } else {
+        row
+    };
     let events = task_status_events(&tx, task_id, row.status, now_ms)?;
     let record = build_record(&tx, &row)?;
     record_idempotency(
@@ -163,10 +178,32 @@ fn apply_pending_update(def: &mut TaskDefinition, update: &PendingTaskUpdate) {
         def.external_references = value;
     }
     if let Some(value) = update.routing {
-        def.routing = value;
+        if let Some(caps) = value.required_capabilities {
+            def.routing.required_capabilities = caps;
+        }
+        if let Some(worker) = value.preferred_worker_id {
+            def.routing.preferred_worker_id = worker;
+        }
+        if let Some(role) = value.preferred_role {
+            def.routing.preferred_role = role;
+        }
+        if let Some(kind) = value.preferred_executor_kind {
+            def.routing.preferred_executor_kind = kind;
+        }
     }
     if let Some(value) = update.execution {
-        def.execution = value;
+        if let Some(model) = value.preferred_model {
+            def.execution.preferred_model = model;
+        }
+        if let Some(timeout) = value.timeout_seconds {
+            def.execution.timeout_seconds = timeout;
+        }
+        if let Some(policy) = value.completion_policy {
+            def.execution.completion_policy = policy;
+        }
+        if let Some(params) = value.parameters {
+            def.execution.parameters = params;
+        }
     }
     if let Some(value) = update.repeat {
         def.repeat = value;

@@ -31,8 +31,6 @@ pub use command::{
 };
 use locator::*;
 
-pub use tasks::TaskRoutingUpdate;
-
 /// Default Hub base URL when `MYRLET_HUB_URL` is unset.
 pub const DEFAULT_HUB_URL: &str = "http://127.0.0.1:4140";
 

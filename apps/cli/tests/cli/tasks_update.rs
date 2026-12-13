@@ -17,24 +17,16 @@ async fn update_sets_each_routing_field_and_preserves_the_others() {
         body["routing"]["requiredCapabilities"],
         json!(["gpu", "docker"])
     );
-    assert_eq!(body["routing"]["preferredWorkerId"], "00000000000A0000");
-    assert_eq!(body["routing"]["preferredRole"], "builder");
-    assert_eq!(body["routing"]["preferredExecutorKind"], "claude");
     assert!(body.get("title").is_none(), "unrelated fields stay omitted");
 
     let body = update_body(&hub, &url, &["--preferred-worker-id", "00000000000B0000"]).await;
     assert_eq!(body["routing"]["preferredWorkerId"], "00000000000B0000");
-    assert_eq!(body["routing"]["requiredCapabilities"], json!(["docker"]));
-    assert_eq!(body["routing"]["preferredRole"], "builder");
-    assert_eq!(body["routing"]["preferredExecutorKind"], "claude");
 
     let body = update_body(&hub, &url, &["--preferred-role", "gpu"]).await;
     assert_eq!(body["routing"]["preferredRole"], "gpu");
-    assert_eq!(body["routing"]["preferredWorkerId"], "00000000000A0000");
 
     let body = update_body(&hub, &url, &["--preferred-executor-kind", "codex"]).await;
     assert_eq!(body["routing"]["preferredExecutorKind"], "codex");
-    assert_eq!(body["routing"]["preferredRole"], "builder");
 }
 
 #[tokio::test]
@@ -43,22 +35,16 @@ async fn update_clears_each_optional_routing_field() {
     let url = start(hub.clone()).await;
 
     let body = update_body(&hub, &url, &["--clear-preferred-worker"]).await;
-    assert!(body["routing"]["preferredWorkerId"].is_null());
-    assert_eq!(body["routing"]["preferredRole"], "builder");
-    assert_eq!(body["routing"]["preferredExecutorKind"], "claude");
-    assert_eq!(body["routing"]["requiredCapabilities"], json!(["docker"]));
+    assert_eq!(body["routing"], json!({"preferredWorkerId":null}));
 
     let body = update_body(&hub, &url, &["--clear-preferred-role"]).await;
-    assert!(body["routing"]["preferredRole"].is_null());
-    assert_eq!(body["routing"]["preferredWorkerId"], "00000000000A0000");
+    assert_eq!(body["routing"], json!({"preferredRole":null}));
 
     let body = update_body(&hub, &url, &["--clear-preferred-executor-kind"]).await;
-    assert!(body["routing"]["preferredExecutorKind"].is_null());
-    assert_eq!(body["routing"]["preferredRole"], "builder");
+    assert_eq!(body["routing"], json!({"preferredExecutorKind":null}));
 
     let body = update_body(&hub, &url, &["--clear-capabilities"]).await;
     assert_eq!(body["routing"]["requiredCapabilities"], json!([]));
-    assert_eq!(body["routing"]["preferredWorkerId"], "00000000000A0000");
 }
 
 #[tokio::test]
@@ -74,7 +60,6 @@ async fn update_routing_preserves_content_edits_and_the_file_source() {
     .await;
     assert_eq!(body["title"], "Renamed");
     assert_eq!(body["routing"]["preferredRole"], "gpu");
-    assert_eq!(body["routing"]["preferredWorkerId"], "00000000000A0000");
 
     let file = temp_json(
         "update-routing",
@@ -97,7 +82,7 @@ async fn update_routing_preserves_content_edits_and_the_file_source() {
 
     let _ = ok(&["update", "R1DX502S605EFK24", "--title", "Only"], &url).await;
     let request = hub.all().pop().unwrap();
-    assert_eq!(request.method, "POST");
+    assert_eq!(request.method, "PATCH");
     assert!(request.body.get("routing").is_none(), "{}", request.body);
 }
 
@@ -179,6 +164,9 @@ async fn update_rejects_invalid_routing_flags_and_conflicts() {
 async fn update_body(hub: &Hub, url: &str, args: &[&str]) -> Value {
     let mut full = vec!["update", "R1DX502S605EFK24"];
     full.extend_from_slice(args);
+    let before = hub.all().len();
     let _ = ok(&full, url).await;
+    assert_eq!(hub.all().len(), before + 1, "no client read-modify-write");
+    assert_eq!(hub.all().last().unwrap().method, "PATCH");
     hub.all().pop().unwrap().body
 }

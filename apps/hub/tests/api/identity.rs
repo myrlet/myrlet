@@ -131,8 +131,10 @@ async fn pending_update_rejects_a_noncanonical_preferred_worker() {
     };
 
     let rejected = hub
-        .post_admin(
+        .request(
+            "PATCH",
             &format!("/v1/tasks/{task_id}"),
+            Some(ADMIN),
             Some("update-bad"),
             Some(&routing(LEGACY)),
         )
@@ -141,8 +143,10 @@ async fn pending_update_rejects_a_noncanonical_preferred_worker() {
     assert_eq!(rejected.1["error"], "InvalidInput");
 
     let accepted = hub
-        .post_admin(
+        .request(
+            "PATCH",
             &format!("/v1/tasks/{task_id}"),
+            Some(ADMIN),
             Some("update-ok"),
             Some(&routing(UNREGISTERED)),
         )

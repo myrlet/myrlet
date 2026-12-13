@@ -278,7 +278,7 @@ fn concealed<T: Serialize>(value: Option<T>) -> Result<Response, ApiError> {
         .ok_or_else(ApiError::not_found)
 }
 
-/// `POST /v1/tasks/{id}`: edits to an unclaimed Task the caller has authority over.
+/// `PATCH /v1/tasks/{id}`: edits to an unclaimed Task the caller has authority over.
 pub async fn update_task(
     State(state): State<HubState>,
     headers: HeaderMap,

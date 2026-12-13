@@ -194,7 +194,7 @@ async fn submit_show_and_update() {
     )
     .await;
     let update = hub.all().pop().unwrap();
-    assert_eq!(update.method, "POST");
+    assert_eq!(update.method, "PATCH");
     assert_eq!(update.path, "/v1/tasks/R1DX502S605EFK24");
     assert_eq!(update.body["dependencies"], json!(["VDEF9MW1430B91M0"]));
 

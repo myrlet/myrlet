@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::id::{SpaceId, TaskId, WorkerId};
 use crate::snapshot::{SnapshotTaskSummary, SnapshotWorker};
-use crate::task::{RelatedTaskSummary, TaskExecution, TaskRecord, TaskRouting, TaskStatus};
+use crate::task::{RelatedTaskSummary, TaskRecord, TaskStatus};
 use crate::ws::ExecutionState;
 
 /// Maximum accepted JSON request body for Hub HTTP writes.
@@ -128,6 +128,52 @@ pub struct TriggerTaskResponse {
     pub next_draft_id: Option<TaskId>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskRoutingUpdate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_capabilities: Option<Vec<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub preferred_worker_id: Option<Option<WorkerId>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub preferred_role: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub preferred_executor_kind: Option<Option<crate::ExecutorKind>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskExecutionUpdate {
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub preferred_model: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub timeout_seconds: Option<Option<u64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion_policy: Option<crate::CompletionPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameters: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
 /// Fields a principal with authority may still change while a Task is unclaimed: every
 /// `TaskDefinition` field except `parentTaskId`, `sourceTaskId`, and `clientRef`, which are
 /// immutable (`deny_unknown_fields` rejects them). An absent field is left unchanged;
@@ -160,9 +206,9 @@ pub struct PendingTaskUpdate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_references: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub routing: Option<TaskRouting>,
+    pub routing: Option<TaskRoutingUpdate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub execution: Option<TaskExecution>,
+    pub execution: Option<TaskExecutionUpdate>,
     /// Draft-only manual-repeat setting; an absent field leaves the stored value unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeat: Option<bool>,

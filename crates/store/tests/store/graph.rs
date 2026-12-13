@@ -334,3 +334,46 @@ async fn five_level_tree_depth_and_cancel_without_cascade() {
         .skip(1)
         .all(|task| task.state == protocol::TaskState::Execution(TaskStatus::Queued)));
 }
+
+#[tokio::test]
+async fn nested_patches_preserve_unrelated_fields_and_explicit_null_clears() {
+    let store = HubStore::open_in_memory().unwrap();
+    let predecessor = submit(&store, "prereq", definition("first")).await;
+    let mut def = definition("second");
+    def.dependencies.push(predecessor.id.clone());
+    def.execution.timeout_seconds = Some(30);
+    let id = submit(&store, "second", def).await.id;
+    let edits = [
+        serde_json::json!({"routing":{"preferredRole":"write"},"execution":{"preferredModel":"a"}}),
+        serde_json::json!({"routing":{"preferredExecutorKind":"codex"},"execution":{"completionPolicy":"manual"}}),
+        serde_json::json!({"routing":{"preferredRole":null},"execution":{"preferredModel":null}}),
+    ];
+    for (i, edit) in edits.into_iter().enumerate() {
+        let update = serde_json::from_value(edit).unwrap();
+        store
+            .update_task(format!("edit-{i}"), id.clone(), update, None, T0)
+            .await
+            .unwrap();
+        let task = store.get_task(id.clone()).await.unwrap().task;
+        assert_eq!(task.dependencies, std::slice::from_ref(&predecessor.id));
+        assert_eq!(task.execution.timeout_seconds, Some(30));
+        assert_eq!(
+            task.routing.preferred_role.as_deref(),
+            (i < 2).then_some("write")
+        );
+        assert_eq!(
+            task.execution.preferred_model.as_deref(),
+            (i < 2).then_some("a")
+        );
+        if i > 0 {
+            assert_eq!(
+                task.routing.preferred_executor_kind,
+                Some(protocol::ExecutorKind::Codex)
+            );
+            assert_eq!(
+                task.execution.completion_policy,
+                protocol::CompletionPolicy::Manual
+            );
+        }
+    }
+}

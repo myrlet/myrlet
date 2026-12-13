@@ -2,7 +2,7 @@
 
 use protocol::{LocalAdminCommand, LocalCommand, PermissionTier};
 
-use super::TaskRoutingUpdate;
+use protocol::TaskRoutingUpdate;
 
 /// One flat CLI command with its validated options.
 pub enum Command {

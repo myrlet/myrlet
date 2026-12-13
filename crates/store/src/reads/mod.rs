@@ -38,6 +38,12 @@ const CLAIM_SCAN_BATCH: usize = 256;
 /// One Task record assembled from the same batched derived data as every other read.
 pub(crate) use batch::record;
 
+pub(crate) fn dependencies(conn: &Connection, id: &TaskId) -> Result<Vec<TaskId>, StoreError> {
+    Ok(batch::load_dependencies(conn, std::slice::from_ref(id))?
+        .remove(id)
+        .unwrap_or_default())
+}
+
 /// Declared dependencies that are not yet `finished`, from the shared batched projection.
 pub(crate) use batch::blocked_dependencies;
 

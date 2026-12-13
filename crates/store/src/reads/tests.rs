@@ -308,11 +308,9 @@ fn corrupt_task_status_is_an_internal_storage_error() {
     assert!(matches!(error, StoreError::Sqlite(_)), "{error:?}");
 }
 
-/// Full Task records take declared dependencies from their definition, so the Record
-/// projection must skip the `task_deps` declaration query even across a 500-ID chunk
-/// boundary. Summaries still load it, and `blockedBy` stays correct on both projections.
+/// Detail and summary projections must both use the same authoritative edges.
 #[test]
-fn full_record_tree_skips_the_declared_dependency_query_across_a_chunk_boundary() {
+fn records_batch_dependency_edges_across_chunk_boundaries() {
     use protocol::TaskTreeDirection;
 
     let conn = Connection::open_in_memory().unwrap();
@@ -394,10 +392,7 @@ fn full_record_tree_skips_the_declared_dependency_query_across_a_chunk_boundary(
             get_task_tree(conn, &root, TaskTreeDirection::Descendants, 3, 1_000)
         })
         .unwrap();
-    assert_eq!(
-        dep_queries, 0,
-        "full records must skip the dependency query"
-    );
+    assert_eq!(dep_queries, 2, "one edge query per chunk");
     assert_eq!(tree.tasks.len(), 602, "the tree crosses the 500-ID chunk");
     let first_chunk = tree
         .tasks
@@ -418,17 +413,12 @@ fn full_record_tree_skips_the_declared_dependency_query_across_a_chunk_boundary(
         assert_eq!(child.blocked_by[0].status, TaskStatus::Queued);
     }
 
-    // The single-record `get_task` path also projects declared dependencies from
-    // `definition_json` and issues no declaration query.
     let (record, dep_queries) =
         count_statements_containing(&conn, "FROM task_deps WHERE task_id IN", |conn| {
             get_task(conn, &TaskId::new("task_c0000"))
         })
         .unwrap();
-    assert_eq!(
-        dep_queries, 0,
-        "a full record must skip the dependency query"
-    );
+    assert_eq!(dep_queries, 1, "one edge query for one record");
     assert_eq!(record.task.dependencies, vec![dep.clone()]);
     assert_eq!(record.blocked_by.len(), 1);
     assert_eq!(record.blocked_by[0].task_id, dep);

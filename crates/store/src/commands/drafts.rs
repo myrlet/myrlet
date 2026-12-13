@@ -106,7 +106,8 @@ pub fn trigger_task(
     if row.status != Some(TaskStatus::Draft) {
         return Err(StoreError::InvalidTransition);
     }
-    let definition = row.definition()?;
+    let mut definition = row.definition()?;
+    definition.dependencies = crate::reads::dependencies(&tx, task_id)?;
     // Validate the complete executable definition before any write; an incomplete draft is
     // reported as invalid input and stays a draft with no successor.
     validate_definition(&definition)?;

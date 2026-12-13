@@ -2,9 +2,7 @@
 //!
 //! Every read model first loads its Task rows, collects the unique Task IDs, and then
 //! fetches all derived data in a fixed number of statements per ID chunk: blocking
-//! dependencies, latest Progress documents, Activity counts, and subtree counts. Summary
-//! projections also load declared dependency IDs; a full Task record already carries them
-//! in its stored definition, so that query is skipped. Query count therefore stays constant
+//! dependencies, latest Progress documents, Activity counts, and subtree counts. Query count therefore stays constant
 //! as the page grows, apart from explicit parameter chunking at [`PARAM_CHUNK`].
 
 use std::collections::{HashMap, HashSet};
@@ -45,9 +43,6 @@ pub(crate) enum Projection {
 impl Derived {
     /// Fetch every derived field for the unique IDs of `rows`.
     ///
-    /// Declared dependency IDs and Deliverable metadata are loaded only for the projection
-    /// that consumes them: a full Task record reads dependencies from its definition and is
-    /// the only projection that carries Deliverable metadata.
     pub(crate) fn load(
         conn: &Connection,
         rows: &[TaskRow],
@@ -60,10 +55,7 @@ impl Derived {
         let is_record = matches!(projection, Projection::Record);
         Ok(Self {
             groups: coordination_states(conn, rows)?,
-            dependencies: match projection {
-                Projection::Summary => load_dependencies(conn, &ids)?,
-                Projection::Record => HashMap::new(),
-            },
+            dependencies: load_dependencies(conn, &ids)?,
             blocked_by: load_blocked_dependencies(conn, &ids)?,
             documents: load_progress_documents(conn, &ids)?,
             activity_counts: load_activity_counts(conn, &ids)?,
@@ -121,7 +113,10 @@ impl Derived {
             terminal_at_ms: row.terminal_at_ms,
             archived_at_ms: row.archived_at_ms,
             finished_at_ms: row.finished_at_ms,
-            task: row.definition()?,
+            task: protocol::TaskDefinition {
+                dependencies: self.dependencies.remove(id).unwrap_or_default(),
+                ..row.definition()?
+            },
             blocked_by: self.blocked_by.remove(id).unwrap_or_default(),
             claimed_worker_id: row.claimed_worker_id.clone(),
             slot_id: row.slot_id.clone(),
@@ -257,7 +252,7 @@ fn placeholders(count: usize) -> String {
 }
 
 /// Declared dependency IDs per Task, ascending.
-fn load_dependencies(
+pub(super) fn load_dependencies(
     conn: &Connection,
     ids: &[TaskId],
 ) -> Result<HashMap<TaskId, Vec<TaskId>>, StoreError> {

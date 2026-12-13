@@ -75,7 +75,7 @@ pub fn build_router(state: HubState) -> Router {
         "/v1/events" => get(events::events),
         "/v1/tasks" => get(tasks::list_tasks).post(tasks::create_task),
         "/v1/tasks/drafts" => post(tasks::create_draft),
-        "/v1/tasks/:id" => get(tasks::get_task).post(tasks::update_task),
+        "/v1/tasks/:id" => get(tasks::get_task).patch(tasks::update_task),
         "/v1/tasks/:id/tree" => get(tasks::get_task_tree),
         "/v1/tasks/:id/trigger" => post(tasks::trigger_task),
         "/v1/tasks/:id/cancel" => post(tasks::cancel_task),

@@ -2,7 +2,7 @@
 //! `take`, `tree`, `activity`, `eligibility`, and `update <task-id>`.
 
 use protocol::{
-    is_capability_name, ExecutorKind, SpaceId, TaskDefinition, TaskExecution, TaskId, TaskRouting,
+    is_capability_name, SpaceId, TaskDefinition, TaskExecution, TaskId, TaskRouting,
     TaskTreeDirection, WorkerId, MAX_WORKER_CAPABILITIES,
 };
 
@@ -13,52 +13,7 @@ use super::{
     Command, RawArgs, Scanner, TasksCommand, UpdateCommand,
 };
 
-/// A partial edit to one `TaskRouting`, distinguishing "leave unchanged" from "clear".
-///
-/// Each field is `None` when absent from the command line; `Some(None)` clears an optional
-/// preference; `Some(Some(..))` or a capability list replaces the stored value.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct TaskRoutingUpdate {
-    pub required_capabilities: Option<Vec<String>>,
-    pub preferred_worker_id: Option<Option<WorkerId>>,
-    pub preferred_role: Option<Option<String>>,
-    pub preferred_executor_kind: Option<Option<ExecutorKind>>,
-}
-
-impl TaskRoutingUpdate {
-    /// Whether no routing flag was supplied.
-    pub fn is_empty(&self) -> bool {
-        self.required_capabilities.is_none()
-            && self.preferred_worker_id.is_none()
-            && self.preferred_role.is_none()
-            && self.preferred_executor_kind.is_none()
-    }
-
-    /// Apply this partial edit on top of the Task's current routing.
-    ///
-    /// The result is a complete `TaskRouting` because `PendingTaskUpdate.routing` replaces
-    /// the stored routing wholesale; merging here keeps untouched fields unchanged.
-    pub fn apply_to(&self, current: &TaskRouting) -> TaskRouting {
-        TaskRouting {
-            required_capabilities: self
-                .required_capabilities
-                .clone()
-                .unwrap_or_else(|| current.required_capabilities.clone()),
-            preferred_worker_id: match &self.preferred_worker_id {
-                Some(value) => value.clone(),
-                None => current.preferred_worker_id.clone(),
-            },
-            preferred_role: match &self.preferred_role {
-                Some(value) => value.clone(),
-                None => current.preferred_role.clone(),
-            },
-            preferred_executor_kind: match &self.preferred_executor_kind {
-                Some(value) => *value,
-                None => current.preferred_executor_kind,
-            },
-        }
-    }
-}
+use protocol::TaskRoutingUpdate;
 
 /// Consume the bare `<task-id>` target every task-coordination command shares.
 fn task_id(scanner: &mut Scanner, command: &str) -> Result<String, CliError> {
@@ -232,7 +187,7 @@ pub(super) fn parse_update(scanner: &mut Scanner, id: String) -> Result<UpdateCo
         && title.is_none()
         && prompt.is_none()
         && space_id.is_none()
-        && routing.is_empty()
+        && routing == TaskRoutingUpdate::default()
         && completion_policy.is_none()
         && file.is_none()
     {

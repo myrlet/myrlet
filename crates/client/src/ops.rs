@@ -285,7 +285,7 @@ impl Client {
         decode_direct(&self.get(&format!("/v1/tasks/{id}/eligibility")).await?)
     }
 
-    /// Apply edits to an unclaimed Task (`POST /v1/tasks/{id}`); no version fence.
+    /// Apply edits to an unclaimed Task (`PATCH /v1/tasks/{id}`); no version fence.
     pub async fn update_task(
         &self,
         idempotency_key: &str,
@@ -297,7 +297,13 @@ impl Client {
         }
         let path = format!("/v1/tasks/{id}");
         let body = self
-            .post(&path, Some(idempotency_key), encode_json(req))
+            .exchange(
+                "PATCH",
+                &path,
+                true,
+                Some(idempotency_key),
+                Some(encode_json(req)),
+            )
             .await?;
         decode_direct(&body)
     }

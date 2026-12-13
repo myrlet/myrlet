@@ -190,7 +190,7 @@ async fn a_worker_tier_caller_cannot_edit_or_trigger_a_draft() {
 
     let edited = hub
         .request_with(
-            "POST",
+            "PATCH",
             &format!("/v1/tasks/{task_id}"),
             Some(&credential),
             Some("edit"),

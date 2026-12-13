@@ -523,7 +523,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                     Json(read).into_response()
                 }
             })
-            .post(|| async { Json(task("queued", Value::Null)) }),
+            .patch(|| async { Json(task("queued", Value::Null)) }),
         )
         .route(
             "/v1/tasks/:id/deliverable/artifacts/:artifact_id",

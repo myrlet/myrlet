@@ -139,7 +139,7 @@ pub fn insert_task_with_status(
     tx.execute(
         "INSERT INTO tasks (id, parent_task_id, root_task_id, depth, source_task_id, space_id, \
          title, definition_json, status, owner_worker_id, created_at_ms, updated_at_ms, \
-         finished_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, NULL)",
+         finished_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, json_remove(?8,'$.dependencies'), ?9, ?10, ?11, ?11, NULL)",
         params![
             id.as_str(),
             def.parent_task_id.as_ref().map(TaskId::as_str),
