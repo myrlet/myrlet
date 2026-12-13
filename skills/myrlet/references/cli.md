@@ -187,6 +187,8 @@ The tier model is owned by [Authorization — Principals and permission tiers](h
 
 ## Task Ownership
 
+Task writes print a receipt (`id`, execution `status` or null, `ownerWorkerId`). Use `show` for the current definition, claim and evidence. Submit `{"kind":"coordination","title":"Review"}` with `submit --file` for grouping. Read its derived `status` together with `kind`. Only executions support `retry` and explicit sibling dependencies. Updates send a single PATCH. Omitted routing and execution fields stay unchanged.
+
 Ownership authority is owned by [Authorization — Task ownership](https://github.com/myrlet/myrlet/blob/main/docs/architecture/authorization.md#task-ownership): a Worker may manage a Task only if it is the effective owner of that Task or of an ancestor. A Task submitted with a Worker credential is owned by that Worker; an Admin-submitted Task has no owner. Any owner-tier Worker may take ownership with `myrlet take <task-id>` (`POST /v1/tasks/{id}/owner`), which emits `task.owner_changed`. The executing Worker gains no authority from its claim.
 
 ## Worker Trust

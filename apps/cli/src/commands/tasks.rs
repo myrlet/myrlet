@@ -101,7 +101,7 @@ pub(super) async fn update<W: Write>(
         .await
         .map_err(runtime)?;
     render(stdout, &record, json, |out| {
-        output::task_record(out, &record)
+        output::task_receipt(out, &record)
     })
 }
 
@@ -151,7 +151,7 @@ pub(super) async fn create_draft<W: Write>(
         .await
         .map_err(|error| runtime_idempotent(error, &key))?;
     render(stdout, &record, json, |out| {
-        output::task_record(out, &record)
+        output::task_receipt(out, &record)
     })
 }
 
@@ -211,7 +211,7 @@ pub(super) async fn coordinate<W: Write>(
                 .await
                 .map_err(|error| runtime_idempotent(error, &key))?;
             render(stdout, &record, json, |out| {
-                output::task_record(out, &record)
+                output::task_receipt(out, &record)
             })
         }
         TasksCommand::Retry {
@@ -244,7 +244,7 @@ pub(super) async fn coordinate<W: Write>(
                 .await
                 .map_err(|error| runtime_idempotent(error, &key))?;
             render(stdout, &record, json, |out| {
-                output::task_record(out, &record)
+                output::task_receipt(out, &record)
             })
         }
         TasksCommand::Import {
@@ -286,7 +286,7 @@ pub(super) async fn coordinate<W: Write>(
                 .await
                 .map_err(runtime)?;
             render(stdout, &record, json, |out| {
-                output::task_record(out, &record)
+                output::task_receipt(out, &record)
             })
         }
         TasksCommand::Take {
@@ -299,7 +299,7 @@ pub(super) async fn coordinate<W: Write>(
                 .await
                 .map_err(runtime)?;
             render(stdout, &record, json, |out| {
-                output::task_record(out, &record)
+                output::task_receipt(out, &record)
             })
         }
         TasksCommand::Append { id, request } | TasksCommand::Close { id, request } => {

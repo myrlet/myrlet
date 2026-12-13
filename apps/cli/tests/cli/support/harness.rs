@@ -426,7 +426,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                 async move {
                     match *submit_reply.lock().unwrap() {
                         SubmitReply::Ok => Json(json!({
-                            "task": task("queued", Value::Null),
+                            "task": receipt("queued"),
                             "eligible": true,
                         }))
                         .into_response(),
@@ -450,7 +450,7 @@ pub(crate) fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/tasks/drafts",
-            post(|| async { Json(task("draft", Value::Null)) }),
+            post(|| async { Json(receipt("draft")) }),
         )
         .route(
             "/v1/tasks/:id/trigger",
@@ -523,7 +523,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                     Json(read).into_response()
                 }
             })
-            .patch(|| async { Json(task("queued", Value::Null)) }),
+            .patch(|| async { Json(receipt("queued")) }),
         )
         .route(
             "/v1/tasks/:id/deliverable/artifacts/:artifact_id",
@@ -619,7 +619,7 @@ pub(crate) fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/tasks/:id/owner",
-            post(|| async { Json(task("queued", Value::Null)) }),
+            post(|| async { Json(receipt("queued")) }),
         )
         .route(
             "/v1/tasks/:id/cancel",
@@ -627,7 +627,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                 let cancel_reply = Arc::clone(&cancel_reply);
                 async move {
                     match *cancel_reply.lock().unwrap() {
-                        CancelReply::Ok => Json(task("cancelled", Value::Null)).into_response(),
+                        CancelReply::Ok => Json(receipt("cancelled")).into_response(),
                         CancelReply::Forbidden => (
                             StatusCode::FORBIDDEN,
                             Json(json!({
@@ -658,7 +658,7 @@ pub(crate) fn router(hub: Hub) -> Router {
             post(|| async {
                 Json(json!({
                     "clientRefToTaskId": { "a": "R1DX502S605EFK24" },
-                    "tasks": [task("queued", Value::Null)],
+                    "tasks": [receipt("queued")],
                     "eligibleTaskIds": ["R1DX502S605EFK24"],
                 }))
             }),
@@ -764,6 +764,10 @@ pub(crate) fn router(hub: Hub) -> Router {
             ),
         )
         .layer(axum::middleware::from_fn_with_state(hub, capture))
+}
+
+fn receipt(status: &str) -> Value {
+    json!({"id":"R1DX502S605EFK24","status":status,"ownerWorkerId":"0000000000000000"})
 }
 
 pub(crate) async fn start(hub: Hub) -> String {

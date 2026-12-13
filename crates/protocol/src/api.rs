@@ -101,11 +101,20 @@ impl fmt::Debug for PairWorkerRequest {
     }
 }
 
+/// Outcome at commit time. Group state is derived on reads, never frozen in a receipt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskReceipt {
+    pub id: TaskId,
+    pub status: Option<TaskStatus>,
+    pub owner_worker_id: Option<WorkerId>,
+}
+
 /// `POST /v1/tasks` response: the authorized Task and whether it became `queued`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubmitTaskResponse {
-    pub task: TaskRecord,
+    pub task: TaskReceipt,
     /// `true` when every prerequisite was already `finished` and the Task is `queued`.
     pub eligible: bool,
 }

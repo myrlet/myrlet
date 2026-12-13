@@ -2,9 +2,7 @@
 
 use rusqlite::{params, Connection, Transaction};
 
-use protocol::{
-    PendingTaskUpdate, SubmitTaskResponse, TaskDefinition, TaskId, TaskRecord, TaskStatus,
-};
+use protocol::{PendingTaskUpdate, TaskDefinition, TaskId, TaskReceipt, TaskStatus};
 
 use super::{created_event, insert_new_task, queue_event, task_status_events};
 use crate::access::{authenticated_coordinator, CoordinationCredential};
@@ -13,8 +11,7 @@ use crate::error::StoreError;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
 use crate::tasks::{
-    build_record, recompute_readiness, require_authority, validate_definition,
-    validate_draft_definition,
+    recompute_readiness, require_authority, validate_definition, validate_draft_definition,
 };
 use crate::TaskMutation;
 
@@ -41,8 +38,8 @@ pub fn create_task(
         IdempotencyScope::new(OP_CREATE, owner_worker_id, idempotency_key),
         &digest,
     )? {
-        let response: SubmitTaskResponse = serde_json::from_str(&hit.response_json)?;
-        return Ok((response.task, Vec::new(), true));
+        let response: TaskReceipt = serde_json::from_str(&hit.response_json)?;
+        return Ok((response, Vec::new(), true));
     }
     let row = insert_new_task(&tx, def, owner_worker_id, TaskStatus::Held, now_ms)?;
     // Submission itself authorizes execution: the new rows decide `held` vs `queued`.
@@ -51,11 +48,7 @@ pub fn create_task(
     if row.status == Some(TaskStatus::Queued) {
         events.push(queue_event(&tx, &row.id, now_ms)?);
     }
-    let record = build_record(&tx, &row)?;
-    let response = SubmitTaskResponse {
-        task: record,
-        eligible: row.status == Some(TaskStatus::Queued),
-    };
+    let response = row.receipt();
     record_idempotency(
         &tx,
         IdempotencyScope::new(OP_CREATE, owner_worker_id, idempotency_key),
@@ -64,7 +57,7 @@ pub fn create_task(
         now_ms,
     )?;
     tx.commit()?;
-    Ok((response.task, events, false))
+    Ok((response, events, false))
 }
 
 /// Apply pending edits to an unclaimed Task that the caller has authority over.
@@ -90,7 +83,7 @@ pub fn update_task(
         IdempotencyScope::new(OP_UPDATE, caller, idempotency_key),
         &digest,
     )? {
-        let record: TaskRecord = serde_json::from_str(&hit.response_json)?;
+        let record: TaskReceipt = serde_json::from_str(&hit.response_json)?;
         return Ok((record, Vec::new(), true));
     }
     require_authority(&tx, task_id, caller)?;
@@ -139,7 +132,7 @@ pub fn update_task(
         row
     };
     let events = task_status_events(&tx, task_id, row.status, now_ms)?;
-    let record = build_record(&tx, &row)?;
+    let record = row.receipt();
     record_idempotency(
         &tx,
         IdempotencyScope::new(OP_UPDATE, caller, idempotency_key),

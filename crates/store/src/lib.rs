@@ -4,7 +4,7 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
-use protocol::{ensure_private_dir, verify_sqlite_sidecars, PathError, TaskRecord};
+use protocol::{ensure_private_dir, verify_sqlite_sidecars, PathError, TaskReceipt};
 
 /// Generate the pure-forwarding half of the [`HubStore`] async facade.
 ///
@@ -91,7 +91,7 @@ use blocking::BlockingSqlite;
 ///
 /// The Hub publishes exactly this list after the transaction commits, so a live SSE
 /// subscriber observes the same committed event set as replay from the same cursor.
-pub type TaskMutation = (TaskRecord, Vec<protocol::HubEventEnvelope>, bool);
+pub type TaskMutation = (TaskReceipt, Vec<protocol::HubEventEnvelope>, bool);
 
 /// Bundle response, its per-Task events, and the idempotent-replay flag.
 pub type BundleOutcome = (
@@ -102,7 +102,7 @@ pub type BundleOutcome = (
 
 /// Cancelled Task, the Worker that must receive `task.cancel`, the event, and the replay flag.
 pub type CancellationOutcome = (
-    TaskRecord,
+    TaskReceipt,
     Option<protocol::WorkerId>,
     Option<protocol::HubEventEnvelope>,
     bool,

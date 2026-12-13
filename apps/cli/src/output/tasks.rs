@@ -65,6 +65,16 @@ fn related_summary<W: Write>(out: &mut W, summary: &RelatedTaskSummary) -> io::R
     writeln!(out, "Summary: limited one-hop related-Task view")
 }
 
+pub fn task_receipt<W: Write>(out: &mut W, receipt: &protocol::TaskReceipt) -> io::Result<()> {
+    writeln!(out, "Task: {}", receipt.id)?;
+    if let Some(status) = receipt.status {
+        writeln!(out, "Status: {}", status.as_str())?;
+    } else {
+        writeln!(out, "Kind: coordination")?;
+    }
+    writeln!(out, "Owner: {}", optional(receipt.owner_worker_id.as_ref()))
+}
+
 /// Print one authoritative Task record, including its claim, run record, and activity count.
 pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()> {
     writeln!(out, "Task: {}", record.id)?;
@@ -326,7 +336,9 @@ pub fn bundle_import<W: Write>(out: &mut W, response: &TaskBundleImportResponse)
             .tasks
             .iter()
             .find(|task| &task.id == id)
-            .map_or("unknown", |task| task.state.as_str());
+            .map_or("unknown", |task| {
+                task.status.map_or("coordination", |status| status.as_str())
+            });
         writeln!(
             out,
             "  {} -> {id} ({status})",

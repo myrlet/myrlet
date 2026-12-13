@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use rusqlite::Connection;
 
 use protocol::{
-    HubEventEnvelope, TaskDefinition, TaskId, TaskRecord, TaskStatus, TriggerTaskRequest,
+    HubEventEnvelope, TaskDefinition, TaskId, TaskReceipt, TaskStatus, TriggerTaskRequest,
     TriggerTaskResponse,
 };
 
@@ -25,7 +25,7 @@ use crate::error::StoreError;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
 use crate::tasks::{
-    allocate_task_id, build_record, insert_task_with_status, require_authority, transition_task,
+    allocate_task_id, insert_task_with_status, require_authority, transition_task,
     validate_definition, validate_draft_definition, NewTask,
 };
 use crate::{TaskMutation, TriggerOutcome};
@@ -54,12 +54,12 @@ pub fn create_draft(
         IdempotencyScope::new(OP_CREATE, owner_worker_id, idempotency_key),
         &digest,
     )? {
-        let record: TaskRecord = serde_json::from_str(&hit.response_json)?;
+        let record: TaskReceipt = serde_json::from_str(&hit.response_json)?;
         return Ok((record, Vec::new(), true));
     }
     let row = insert_new_task(&tx, def, owner_worker_id, TaskStatus::Draft, now_ms)?;
     let events = vec![created_event(&tx, &row, now_ms)?];
-    let record = build_record(&tx, &row)?;
+    let record = row.receipt();
     record_idempotency(
         &tx,
         IdempotencyScope::new(OP_CREATE, owner_worker_id, idempotency_key),

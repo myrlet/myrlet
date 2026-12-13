@@ -6,7 +6,7 @@ use protocol::{
     ActivityPage, CancelTaskRequest, GlobalSnapshot, HealthResponse, PendingTaskUpdate,
     StatsResponse, TakeOwnershipRequest, TaskArchiveFilter, TaskBundleImportRequest,
     TaskBundleImportResponse, TaskDefinition, TaskEligibility, TaskId, TaskListQuery,
-    TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection, TaskTreeResponse,
+    TaskListResponse, TaskReadResponse, TaskReceipt, TaskTreeDirection, TaskTreeResponse,
     TriggerTaskRequest, TriggerTaskResponse, SNAPSHOT_SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
@@ -125,7 +125,7 @@ impl Client {
         &self,
         idempotency_key: &str,
         def: &TaskDefinition,
-    ) -> Result<TaskRecord, ClientError> {
+    ) -> Result<TaskReceipt, ClientError> {
         let body = self
             .post("/v1/tasks", Some(idempotency_key), encode_json(def))
             .await?;
@@ -139,7 +139,7 @@ impl Client {
         &self,
         idempotency_key: &str,
         def: &TaskDefinition,
-    ) -> Result<TaskRecord, ClientError> {
+    ) -> Result<TaskReceipt, ClientError> {
         let body = self
             .post("/v1/tasks/drafts", Some(idempotency_key), encode_json(def))
             .await?;
@@ -291,7 +291,7 @@ impl Client {
         idempotency_key: &str,
         id: &TaskId,
         req: &PendingTaskUpdate,
-    ) -> Result<TaskRecord, ClientError> {
+    ) -> Result<TaskReceipt, ClientError> {
         if !id.is_canonical() {
             return Err(invalid_id());
         }
@@ -314,7 +314,7 @@ impl Client {
         idempotency_key: &str,
         id: &TaskId,
         req: &CancelTaskRequest,
-    ) -> Result<TaskRecord, ClientError> {
+    ) -> Result<TaskReceipt, ClientError> {
         if !id.is_canonical() {
             return Err(invalid_id());
         }
@@ -330,7 +330,7 @@ impl Client {
         &self,
         idempotency_key: &str,
         id: &TaskId,
-    ) -> Result<TaskRecord, ClientError> {
+    ) -> Result<TaskReceipt, ClientError> {
         if !id.is_canonical() {
             return Err(invalid_id());
         }

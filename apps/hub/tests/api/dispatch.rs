@@ -32,7 +32,10 @@ async fn submit_authorizes_ready_work_and_holds_blocked_work() {
     assert_eq!(blocked.0, 201, "{}", blocked.1);
     assert_eq!(blocked.1["task"]["status"], "held");
     assert_eq!(blocked.1["eligible"], false);
-    assert_eq!(blocked.1["task"]["blockedBy"][0]["taskId"], first_id);
+    assert!(blocked.1["task"].get("blockedBy").is_none());
+    let id = blocked.1["task"]["id"].as_str().unwrap();
+    let shown = hub.get_admin(&format!("/v1/tasks/{id}")).await;
+    assert_eq!(shown.1["task"]["blockedBy"][0]["taskId"], first_id);
 }
 
 #[tokio::test]

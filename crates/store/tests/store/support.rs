@@ -158,7 +158,7 @@ pub(crate) async fn submit_as(
         .create_task(key.into(), definition, owner, T0)
         .await
         .unwrap();
-    record
+    store.get_task(record.id).await.unwrap()
 }
 
 pub(crate) fn claim(task_id: &TaskId) -> ClaimTaskRequest {

@@ -19,7 +19,7 @@ fn task_record() -> TaskRecord {
         "id": "R1DX502S605EFK24",
         "rootTaskId": "R1DX502S605EFK24",
         "depth": 1,
-        "status": "queued",
+        "kind":"execution","status": "queued",
         "ownerWorkerId": null,
         "createdAtMs": 10,
         "updatedAtMs": 10,

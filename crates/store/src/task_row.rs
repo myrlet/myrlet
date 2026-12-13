@@ -72,6 +72,14 @@ pub struct TaskRow {
 }
 
 impl TaskRow {
+    pub(crate) fn receipt(self) -> protocol::TaskReceipt {
+        protocol::TaskReceipt {
+            id: self.id,
+            status: self.status,
+            owner_worker_id: self.owner_worker_id,
+        }
+    }
+
     pub(crate) fn claim_definition(&self, conn: &Connection) -> Result<TaskDefinition, StoreError> {
         Ok(TaskDefinition {
             dependencies: crate::reads::dependencies(conn, &self.id)?,

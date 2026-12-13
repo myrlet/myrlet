@@ -2,7 +2,7 @@
 
 use rusqlite::{params, Connection, Transaction};
 
-use protocol::{CancelTaskRequest, HubEventEnvelope, TaskId, TaskRecord, TaskStatus};
+use protocol::{CancelTaskRequest, HubEventEnvelope, TaskId, TaskReceipt, TaskStatus};
 
 use super::queue_event;
 use crate::access::{authenticated_coordinator, CoordinationCredential};
@@ -11,8 +11,7 @@ use crate::events::insert_event;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
 use crate::tasks::{
-    are_dependencies_satisfied, build_record, require_authority, transition_task,
-    EVENT_TASK_CANCELLED,
+    are_dependencies_satisfied, require_authority, transition_task, EVENT_TASK_CANCELLED,
 };
 use crate::CancellationOutcome;
 
@@ -42,7 +41,7 @@ pub fn cancel_task(
         IdempotencyScope::new(OP_CANCEL, caller, idempotency_key),
         &digest,
     )? {
-        let record: TaskRecord = serde_json::from_str(&hit.response_json)?;
+        let record: TaskReceipt = serde_json::from_str(&hit.response_json)?;
         return Ok((record, None, None, true));
     }
     require_authority(&tx, task_id, caller)?;
@@ -66,7 +65,10 @@ pub fn cancel_task(
         }),
         now_ms,
     )?;
-    let record = build_record(&tx, &load_task(&tx, task_id)?)?;
+    let record = TaskReceipt {
+        status: Some(TaskStatus::Cancelled),
+        ..row.receipt()
+    };
     record_idempotency(
         &tx,
         IdempotencyScope::new(OP_CANCEL, caller, idempotency_key),

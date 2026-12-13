@@ -224,11 +224,7 @@ async fn cancelling_an_unclaimed_task_keeps_the_operator_reason() {
         "the unclaimed Task has no Worker to notify"
     );
     assert_eq!(event.unwrap().kind, "task.cancelled");
-    assert_eq!(
-        cancelled.state,
-        protocol::TaskState::Execution(TaskStatus::Cancelled)
-    );
-    assert_eq!(cancelled.cancel_reason.as_deref(), Some(reason));
+    assert_eq!(cancelled.status, Some(TaskStatus::Cancelled));
 
     let stored = store.get_task(record.id).await.unwrap();
     assert_eq!(
@@ -279,5 +275,13 @@ async fn an_oversized_cancel_reason_is_rejected_before_any_write() {
         .await
         .unwrap();
     assert!(!replay);
-    assert_eq!(cancelled.cancel_reason.as_deref(), Some(at_bound.as_str()));
+    assert_eq!(
+        store
+            .get_task(cancelled.id)
+            .await
+            .unwrap()
+            .cancel_reason
+            .as_deref(),
+        Some(at_bound.as_str())
+    );
 }

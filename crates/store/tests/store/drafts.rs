@@ -19,7 +19,7 @@ async fn create_draft(store: &HubStore, key: &str, definition: TaskDefinition) -
         .create_draft(key.into(), definition, None, T0)
         .await
         .unwrap();
-    record
+    store.get_task(record.id).await.unwrap()
 }
 
 async fn trigger(
@@ -102,8 +102,23 @@ async fn a_title_only_draft_is_visible_editable_and_never_claimed() {
         created.state,
         protocol::TaskState::Execution(TaskStatus::Draft)
     );
-    assert_eq!(created.task.prompt, "");
-    assert!(!created.task.repeat);
+    assert_eq!(
+        store
+            .get_task(created.id.clone())
+            .await
+            .unwrap()
+            .task
+            .prompt,
+        ""
+    );
+    assert!(
+        !store
+            .get_task(created.id.clone())
+            .await
+            .unwrap()
+            .task
+            .repeat
+    );
 
     // A draft is a normal readable Task.
     let read = store.get_task(created.id.clone()).await.unwrap();
@@ -256,7 +271,15 @@ async fn a_repeat_trigger_creates_exactly_one_clean_successor_draft() {
         protocol::TaskState::Execution(TaskStatus::Draft)
     );
     assert_eq!(successor.owner_worker_id, created.owner_worker_id);
-    assert_eq!(successor.task.space_id, created.task.space_id);
+    assert_eq!(
+        successor.task.space_id,
+        store
+            .get_task(created.id.clone())
+            .await
+            .unwrap()
+            .task
+            .space_id
+    );
     assert_eq!(successor.task.title, "repeat me");
     assert_eq!(successor.task.prompt, "carry this prompt");
     assert_eq!(successor.task.tags, vec!["nightly".to_string()]);
@@ -694,7 +717,13 @@ async fn the_completion_policy_survives_repeat_and_pending_edits() {
         .await
         .unwrap();
     assert_eq!(
-        created.task.execution.completion_policy,
+        store
+            .get_task(created.id.clone())
+            .await
+            .unwrap()
+            .task
+            .execution
+            .completion_policy,
         protocol::CompletionPolicy::Manual
     );
     let response = store

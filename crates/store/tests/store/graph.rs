@@ -321,10 +321,7 @@ async fn five_level_tree_depth_and_cancel_without_cascade() {
         .cancel_task("c".into(), root.id.clone(), cancel_request(), None, T0)
         .await
         .unwrap();
-    assert_eq!(
-        cancelled.0.state,
-        protocol::TaskState::Execution(TaskStatus::Cancelled)
-    );
+    assert_eq!(cancelled.0.status, Some(TaskStatus::Cancelled));
     let subtree = store
         .get_task_tree(root.id, TaskTreeDirection::Descendants, 5, 50)
         .await

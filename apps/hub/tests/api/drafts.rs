@@ -15,11 +15,12 @@ async fn a_title_only_draft_is_visible_but_never_claimable() {
         .await;
     assert_eq!(created.0, 201, "{}", created.1);
     assert_eq!(created.1["status"], "draft");
-    assert_eq!(created.1["task"]["prompt"], "");
+    assert!(created.1.get("task").is_none());
     let task_id = created.1["id"].as_str().unwrap().to_string();
 
     let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
     assert_eq!(shown.0, 200, "{}", shown.1);
+    assert_eq!(shown.1["task"]["task"]["prompt"], "");
     assert_eq!(shown.1["task"]["status"], "draft");
 
     // An explicit status filter shows it; the active/queued view does not.
@@ -124,8 +125,11 @@ async fn a_repeat_trigger_creates_one_successor_and_replays_its_receipt() {
         )
         .await;
     assert_eq!(created.0, 201, "{}", created.1);
-    assert_eq!(created.1["task"]["repeat"], true);
     let task_id = created.1["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["task"]["task"]["repeat"],
+        true
+    );
 
     let released = hub
         .post_admin(

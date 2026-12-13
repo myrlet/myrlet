@@ -18,7 +18,7 @@ use crate::error::StoreError;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
 use crate::tasks::{
-    allocate_task_id, build_record, insert_task, recompute_readiness, require_authority, NewTask,
+    allocate_task_id, insert_task, recompute_readiness, require_authority, NewTask,
 };
 use crate::BundleOutcome;
 
@@ -180,6 +180,7 @@ pub fn import_bundle(
 
     let mut events = Vec::with_capacity(ids.len());
     let mut eligible_task_ids = Vec::new();
+    let mut records = Vec::with_capacity(ids.len());
     for id in &ids {
         let row = recompute_readiness(&tx, &load_task(&tx, id)?, now_ms)?;
         if row.status == Some(TaskStatus::Queued) {
@@ -189,11 +190,7 @@ pub fn import_bundle(
         if row.status == Some(TaskStatus::Queued) {
             events.push(queue_event(&tx, id, now_ms)?);
         }
-    }
-
-    let mut records = Vec::with_capacity(ids.len());
-    for id in &ids {
-        records.push(build_record(&tx, &load_task(&tx, id)?)?);
+        records.push(row.receipt());
     }
 
     let response = TaskBundleImportResponse {

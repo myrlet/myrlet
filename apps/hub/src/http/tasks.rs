@@ -40,7 +40,7 @@ pub async fn create_task(
                 .create_task(key, definition, owner, now_ms())
                 .await?;
             state.publish_events(events);
-            let eligible = record.state == protocol::TaskState::Execution(TaskStatus::Queued);
+            let eligible = record.status == Some(TaskStatus::Queued);
             if eligible {
                 spawn_wakeup(&state);
             }
@@ -297,7 +297,7 @@ pub async fn update_task(
                 .update_task(key, task_id, request, caller, now_ms())
                 .await?;
             state.publish_events(events);
-            if record.state == protocol::TaskState::Execution(TaskStatus::Queued) {
+            if record.status == Some(TaskStatus::Queued) {
                 spawn_wakeup(&state);
             }
             Ok(Json(record).into_response())
@@ -319,13 +319,14 @@ pub async fn cancel_task(
         body,
         MAX_BODY_BYTES,
         move |request: CancelTaskRequest| async move {
+            let reason = request.reason.clone();
             let (record, claimed_worker, event, replay) = state
                 .store
                 .cancel_task(key, task_id, request, caller, now_ms())
                 .await?;
             state.publish_event(event);
             if let (Some(worker_id), false) = (claimed_worker, replay) {
-                send_cancel(&state, &record.id, &worker_id, record.cancel_reason.clone());
+                send_cancel(&state, &record.id, &worker_id, reason);
             }
             Ok(Json(record).into_response())
         },

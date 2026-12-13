@@ -141,10 +141,7 @@ async fn finish_without_progress_and_cancel_is_never_overwritten() {
         )
         .await
         .unwrap();
-    assert_eq!(
-        outcome.0.state,
-        protocol::TaskState::Execution(TaskStatus::Cancelled)
-    );
+    assert_eq!(outcome.0.status, Some(TaskStatus::Cancelled));
     assert_eq!(outcome.1, Some(worker()));
     let late = store
         .record_finish(worker(), cancelled.id.clone(), finish(), T0)

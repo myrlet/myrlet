@@ -1,7 +1,7 @@
 //! Atomic Task Bundle import: up to 100 `held` Tasks with bundle-local references.
 
 use crate::id::TaskId;
-use crate::task::{TaskDefinition, TaskRecord, TaskValidationError};
+use crate::task::{TaskDefinition, TaskValidationError};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use thiserror::Error;
@@ -19,12 +19,12 @@ pub struct TaskBundleImportRequest {
     pub tasks: Vec<TaskDefinition>,
 }
 
-/// Bundle import response with resolved local references and created records.
+/// Bundle import response with resolved local references and receipts in input order.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskBundleImportResponse {
     pub client_ref_to_task_id: BTreeMap<String, TaskId>,
-    pub tasks: Vec<TaskRecord>,
+    pub tasks: Vec<crate::TaskReceipt>,
     /// Task IDs that are `queued` and claimable immediately.
     #[serde(default)]
     pub eligible_task_ids: Vec<TaskId>,

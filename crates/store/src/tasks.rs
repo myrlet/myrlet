@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use protocol::{
-    BlockingDependency, TaskDefinition, TaskId, TaskRecord, TaskStatus, TaskValidationError,
-    WorkerId, MAX_TREE_DEPTH,
+    BlockingDependency, TaskDefinition, TaskId, TaskStatus, TaskValidationError, WorkerId,
+    MAX_TREE_DEPTH,
 };
 
 use crate::error::StoreError;
@@ -234,11 +234,6 @@ pub fn transition_task(
         return Err(StoreError::InvalidTransition);
     }
     write_task_state(tx, row, next, now_ms)
-}
-
-/// Build the authoritative Task record from the single assembly path in `reads`.
-pub fn build_record(conn: &Connection, row: &TaskRow) -> Result<TaskRecord, StoreError> {
-    reads::record(conn, row)
 }
 
 /// Declared dependencies whose status is not `finished`, with that status.
