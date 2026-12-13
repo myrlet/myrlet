@@ -1,0 +1,259 @@
+//! Durable Round read models: one contiguous interval of actual work inside a Task.
+//!
+//! A Round is a durable child record of a Task, numbered Task-locally from 1 and never
+//! scheduled separately. At most one Round is open per Task; two Rounds are always
+//! separated by a Worker-observed Idle boundary. Progress is Round-local; the Task Result
+//! stays Task-wide. These types are derived reads, never a second source of truth.
+
+use serde::{Deserialize, Serialize};
+
+use crate::activity::Usage;
+use crate::id::TaskId;
+use crate::progress::ProgressStep;
+
+/// Default page size of `GET /v1/tasks/{id}/rounds`.
+pub const DEFAULT_ROUNDS_LIMIT: usize = 20;
+/// Maximum page size of `GET /v1/tasks/{id}/rounds`.
+pub const MAX_ROUNDS_LIMIT: usize = 100;
+
+/// Why an open Round ended. Every value is a Worker-observed boundary, never a verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RoundEndReason {
+    /// All accepted work drained and the execution became idle.
+    Idle,
+    /// The execution closed (auto settlement or an accepted graceful Close drain).
+    Closed,
+    /// The execution conclusively terminated.
+    Terminated,
+    /// Explicit cancellation ended the execution.
+    Cancelled,
+    /// The whole-execution timeout ended the execution.
+    Timeout,
+}
+
+wire_tokens! {
+    RoundEndReason {
+        Idle => "idle",
+        Closed => "closed",
+        Terminated => "terminated",
+        Cancelled => "cancelled",
+        Timeout => "timeout",
+    }
+}
+
+/// Derived Task-wide Round aggregates carried by Task records and Snapshot summaries.
+///
+/// Nothing here is stored as an independent Task-level value: the counts and totals are
+/// derived from the durable Rounds (and their latest Progress snapshots). Unknown usage
+/// stays `null`; an unsettled Round contributes observed work but no final result.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoundStats {
+    /// The one open Round, or `null` when the Task is between Rounds or not running.
+    pub current: Option<u32>,
+    /// Rounds the Hub has observed, settled or open.
+    pub observed: u32,
+    /// Rounds with an observed end and end reason.
+    pub settled: u32,
+    /// Completed (`done` or `skipped`) steps across every observed Round.
+    pub completed_steps: u64,
+    /// Known steps across every observed Round; unknown future work is not counted.
+    pub known_steps: u64,
+    /// Summed observed Round intervals in milliseconds; unknown is not zero.
+    pub active_ms: u64,
+    /// Normalized usage across attributable Rounds; `null` when none was reported.
+    pub usage: Option<Usage>,
+}
+
+/// One durable Round without its Progress steps or Result text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoundSummary {
+    pub task_id: TaskId,
+    /// Task-local Round number, starting at 1 and monotonic.
+    pub number: u32,
+    pub started_at_ms: i64,
+    /// When the Round settled; `null` while it is the open Round.
+    pub ended_at_ms: Option<i64>,
+    /// Why the Round ended; `null` while it is open.
+    pub reason: Option<RoundEndReason>,
+    /// The accepted idle input that began this Round; `null` for the initial launch.
+    pub request_id: Option<String>,
+    /// Normalized usage attributed to this Round; `null` when unreported.
+    pub usage: Option<Usage>,
+    pub completed_steps: u64,
+    pub known_steps: u64,
+    /// Whether this Round has a canonical final output/Result.
+    pub has_result: bool,
+}
+
+/// One Round with its latest Round-local Progress and optional Result text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoundDetail {
+    #[serde(flatten)]
+    pub summary: RoundSummary,
+    /// Latest accepted Progress snapshot, in step-index order; `null` when unreported.
+    pub progress: Option<Vec<ProgressStep>>,
+    /// The Round's canonical final output as text; `null` when no complete output exists.
+    pub result: Option<String>,
+}
+
+/// One ascending page of Round summaries.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoundPage {
+    pub rounds: Vec<RoundSummary>,
+    /// Pass as `after` for the next page; `null` on the last page.
+    pub next_after: Option<u32>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn usage() -> Usage {
+        Usage {
+            input_tokens: Some(1000),
+            output_tokens: Some(500),
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+            reasoning_tokens: None,
+        }
+    }
+
+    fn summary(number: u32, ended: Option<i64>) -> RoundSummary {
+        RoundSummary {
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS"),
+            number,
+            started_at_ms: 1_797_120_000_000,
+            ended_at_ms: ended,
+            reason: ended.map(|_| RoundEndReason::Idle),
+            request_id: None,
+            usage: ended.map(|_| usage()),
+            completed_steps: 1,
+            known_steps: 3,
+            has_result: ended.is_some(),
+        }
+    }
+
+    #[test]
+    fn round_stats_expose_derived_counts_without_a_percentage() {
+        let stats = RoundStats {
+            current: Some(2),
+            observed: 2,
+            settled: 1,
+            completed_steps: 4,
+            known_steps: 7,
+            active_ms: 900_000,
+            usage: Some(usage()),
+        };
+        let value = serde_json::to_value(&stats).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "current": 2,
+                "observed": 2,
+                "settled": 1,
+                "completedSteps": 4,
+                "knownSteps": 7,
+                "activeMs": 900000u64,
+                "usage": {
+                    "inputTokens": 1000,
+                    "outputTokens": 500,
+                    "cacheReadTokens": null,
+                    "cacheWriteTokens": null,
+                    "reasoningTokens": null
+                }
+            })
+        );
+        assert!(value.get("percentage").is_none());
+        let round_trip: RoundStats = serde_json::from_value(value).unwrap();
+        assert_eq!(round_trip, stats);
+        assert_eq!(
+            serde_json::to_value(RoundStats::default()).unwrap()["current"],
+            serde_json::Value::Null
+        );
+    }
+
+    #[test]
+    fn round_summary_names_the_task_and_keeps_open_fields_null() {
+        let open = summary(2, None);
+        let value = serde_json::to_value(&open).unwrap();
+        assert_eq!(value["taskId"], "ABCDEFGHJKMNPQRS");
+        assert_eq!(value["number"], 2);
+        assert_eq!(value["endedAtMs"], serde_json::Value::Null);
+        assert_eq!(value["reason"], serde_json::Value::Null);
+        assert_eq!(value["usage"], serde_json::Value::Null);
+        assert_eq!(value["hasResult"], false);
+        assert_eq!(serde_json::from_value::<RoundSummary>(value).unwrap(), open);
+    }
+
+    #[test]
+    fn round_detail_flattens_its_summary_beside_progress_and_result() {
+        let detail = RoundDetail {
+            summary: summary(1, Some(1_797_120_300_000)),
+            progress: Some(vec![ProgressStep {
+                index: 1,
+                title: "Build".into(),
+                status: crate::StepStatus::Done,
+                detail: None,
+                estimate_min: 5,
+                started_at_ms: None,
+                ended_at_ms: None,
+            }]),
+            result: Some("# Round one\n".into()),
+        };
+        let value = serde_json::to_value(&detail).unwrap();
+        assert_eq!(value["number"], 1);
+        assert_eq!(value["reason"], "idle");
+        assert_eq!(value["progress"][0]["title"], "Build");
+        assert_eq!(value["result"], "# Round one\n");
+        assert!(value.get("summary").is_none(), "the summary is flattened");
+        assert_eq!(
+            serde_json::from_value::<RoundDetail>(value).unwrap(),
+            detail
+        );
+
+        let absent = RoundDetail {
+            summary: summary(2, None),
+            progress: None,
+            result: None,
+        };
+        let value = serde_json::to_value(&absent).unwrap();
+        assert_eq!(value["progress"], serde_json::Value::Null);
+        assert_eq!(value["result"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn round_page_is_ascending_with_a_null_final_cursor() {
+        let page = RoundPage {
+            rounds: vec![summary(1, Some(1_797_120_300_000)), summary(2, None)],
+            next_after: Some(2),
+        };
+        let value = serde_json::to_value(&page).unwrap();
+        assert_eq!(value["rounds"][0]["number"], 1);
+        assert_eq!(value["nextAfter"], 2);
+        assert_eq!(serde_json::from_value::<RoundPage>(value).unwrap(), page);
+        assert_eq!(
+            serde_json::to_value(RoundPage::default()).unwrap(),
+            serde_json::json!({ "rounds": [], "nextAfter": null })
+        );
+    }
+
+    #[test]
+    fn end_reasons_use_the_documented_tokens() {
+        for reason in [
+            RoundEndReason::Idle,
+            RoundEndReason::Closed,
+            RoundEndReason::Terminated,
+            RoundEndReason::Cancelled,
+            RoundEndReason::Timeout,
+        ] {
+            assert_eq!(RoundEndReason::parse(reason.as_str()), Some(reason));
+        }
+        assert_eq!(RoundEndReason::parse("failed"), None);
+        assert_eq!(RoundEndReason::Idle.as_str(), "idle");
+    }
+}

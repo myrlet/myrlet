@@ -9,7 +9,7 @@
   "spaceId": "general",
   "title": "Cross-check the Web wire fixtures",
   "kind": "execution",
-  "status": "dispatched",
+  "status": "running",
   "createdAtMs": 1764000000000,
   "updatedAtMs": 1764000300000,
   "finishedAtMs": null,
@@ -17,11 +17,18 @@
   "claimedWorkerId": "A1B2C3D4E5F60000",
   "slotId": "slot-1",
   "executorKind": "claude",
+  "claimReleasedAtMs": null,
+  "workerOnline": true,
+  "controlAvailable": true,
   "cancelState": "uncertain",
-  "progressSummary": {
-    "resolvedSteps": 1,
-    "totalSteps": 3,
-    "percentage": 33
+  "rounds": {
+    "current": 2,
+    "observed": 2,
+    "settled": 1,
+    "completedSteps": 1,
+    "knownSteps": 3,
+    "activeMs": 300000,
+    "usage": null
   },
   "activityCount": 12,
   "subtree": {
@@ -29,7 +36,10 @@
     "draft": 0,
     "held": 0,
     "queued": 0,
-    "dispatched": 1,
+    "starting": 0,
+    "running": 1,
+    "idle": 0,
+    "closing": 0,
     "finished": 0,
     "cancelled": 0
   }

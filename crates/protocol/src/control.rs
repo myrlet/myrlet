@@ -83,8 +83,8 @@ pub enum ControlOutcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ControlReason {
-    /// The Task is not `dispatched`.
-    TaskNotDispatched,
+    /// The Task is not in a claimed live state (`starting`, `running`, `idle`, `closing`).
+    TaskNotLive,
     /// The claiming Worker has no current connection, or the frame could not be queued.
     WorkerOffline,
     /// The Worker does not hold a live native execution for this Task.
@@ -98,6 +98,8 @@ pub enum ControlReason {
     /// Final handling started; only cancellation is accepted.
     Closing,
     NoActiveTurn,
+    /// The requested `afterRound` no longer matches the Round the driver will act on.
+    RoundMismatch,
     /// The native write or its response could not be observed.
     NativeDeliveryUnknown,
     /// The Harness answered the native request with an error.
@@ -128,6 +130,10 @@ pub struct TaskControlRequest {
     /// Defaults to `followUp`. Present only for `append`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<AppendDelivery>,
+    /// Optional compare-and-act guard: the driver applies the request only while its
+    /// serialized state still matches this Round. Present only for `append`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_round: Option<u32>,
 }
 
 /// Why a control request is malformed before it is relayed.
@@ -139,8 +145,10 @@ pub enum ControlRequestError {
     BlankMessage,
     #[error("message exceeds {MAX_CONTROL_MESSAGE_BYTES} bytes")]
     MessageTooLarge,
-    #[error("a close request must not carry a message or delivery")]
+    #[error("a close request must not carry a message, delivery, or afterRound")]
     UnexpectedMessage,
+    #[error("afterRound is a positive Round number")]
+    InvalidAfterRound,
 }
 
 /// Whether `id` is a valid Client-chosen control request ID.
@@ -165,12 +173,15 @@ impl TaskControlRequest {
         match self.operation {
             ControlOperation::Close => {
                 // A close names only the Task and its request ID.
-                if self.message.is_some() || self.delivery.is_some() {
+                if self.message.is_some() || self.delivery.is_some() || self.after_round.is_some() {
                     return Err(ControlRequestError::UnexpectedMessage);
                 }
                 Ok(())
             }
             ControlOperation::Append => {
+                if self.after_round == Some(0) {
+                    return Err(ControlRequestError::InvalidAfterRound);
+                }
                 let message = self
                     .message
                     .as_deref()
@@ -194,6 +205,7 @@ impl TaskControlRequest {
             operation: self.operation,
             message: self.message,
             delivery: self.delivery,
+            after_round: self.after_round,
         }
     }
 }
@@ -211,6 +223,10 @@ pub struct TaskControlPayload {
     pub message: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<AppendDelivery>,
+    /// Optional compare-and-act guard, forwarded verbatim; the Worker checks it against its
+    /// serialized driver state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_round: Option<u32>,
 }
 
 /// The identity-free core of a control answer, produced by the Adapter.
@@ -219,6 +235,14 @@ pub struct ControlAnswer {
     pub outcome: ControlOutcome,
     pub delivery: Option<AppendDelivery>,
     pub reason: Option<ControlReason>,
+    /// The Round actually running (or the expected next Round) this answer refers to. For an
+    /// accepted idle input this is the anticipated new Round; the client correlates the
+    /// actual start through the Round's `requestId`.
+    pub round_number: Option<u32>,
+    /// `true` when `round_number` is the anticipated new Round that has not opened yet and
+    /// idle-start correlation therefore requires the exact `requestId`; `false` when the
+    /// Round was already open when the request was applied.
+    pub starts_round: bool,
 }
 
 impl ControlAnswer {
@@ -228,6 +252,8 @@ impl ControlAnswer {
             outcome,
             delivery: None,
             reason: Some(reason),
+            round_number: None,
+            starts_round: false,
         }
     }
 }
@@ -248,6 +274,12 @@ pub struct TaskControlReply {
     pub delivery: Option<AppendDelivery>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<ControlReason>,
+    /// The Round actually running or the expected next Round; `None` when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round_number: Option<u32>,
+    /// `true` when the answer anticipates a new Round whose start must be correlated by the
+    /// exact `requestId`; `false` when the Round was already open.
+    pub starts_round: bool,
 }
 
 impl TaskControlReply {
@@ -260,6 +292,8 @@ impl TaskControlReply {
             outcome: answer.outcome,
             delivery: answer.delivery,
             reason: answer.reason,
+            round_number: answer.round_number,
+            starts_round: answer.starts_round,
         }
     }
 }
@@ -274,6 +308,7 @@ mod tests {
             operation: ControlOperation::Append,
             message: Some("continue".into()),
             delivery: None,
+            after_round: None,
         }
     }
 
@@ -283,6 +318,7 @@ mod tests {
             operation: ControlOperation::Close,
             message: None,
             delivery: None,
+            after_round: None,
         }
     }
 
@@ -315,6 +351,12 @@ mod tests {
             serde_json::json!({"requestId":"req_close","operation":"close"}),
             "a close carries neither a message nor a delivery"
         );
+        let guarded = serde_json::to_value(TaskControlRequest {
+            after_round: Some(2),
+            ..request()
+        })
+        .unwrap();
+        assert_eq!(guarded["afterRound"], 2);
         let decoded: TaskControlRequest =
             serde_json::from_str(r#"{"requestId":"r","operation":"close"}"#).unwrap();
         assert_eq!(decoded.operation, ControlOperation::Close);
@@ -363,6 +405,19 @@ mod tests {
             steering.validate(),
             Err(ControlRequestError::UnexpectedMessage)
         );
+        let mut guarded = close();
+        guarded.after_round = Some(1);
+        assert_eq!(
+            guarded.validate(),
+            Err(ControlRequestError::UnexpectedMessage),
+            "afterRound guards an append only"
+        );
+        let mut zero_round = request();
+        zero_round.after_round = Some(0);
+        assert_eq!(
+            zero_round.validate(),
+            Err(ControlRequestError::InvalidAfterRound)
+        );
     }
 
     #[test]
@@ -374,8 +429,37 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_value(&reply).unwrap(),
-            serde_json::json!({"taskId":"task_1","requestId":"req_1","operation":"append","outcome":"unavailable","reason":"workerOffline"})
+            serde_json::json!({"taskId":"task_1","requestId":"req_1","operation":"append","outcome":"unavailable","reason":"workerOffline","startsRound":false})
         );
+    }
+
+    #[test]
+    fn an_accepted_idle_input_anticipates_a_round() {
+        let payload = request().into_payload(TaskId::new("task_1"));
+        let reply = TaskControlReply::answering(
+            &payload,
+            ControlAnswer {
+                outcome: ControlOutcome::Accepted,
+                delivery: Some(AppendDelivery::FollowUp),
+                reason: None,
+                round_number: Some(3),
+                starts_round: true,
+            },
+        );
+        let value = serde_json::to_value(&reply).unwrap();
+        assert_eq!(value["roundNumber"], 3);
+        assert_eq!(value["startsRound"], true);
+        assert_eq!(
+            serde_json::from_value::<TaskControlReply>(value).unwrap(),
+            reply
+        );
+        // An answer about an already-open Round sets `startsRound: false`.
+        let open = TaskControlReply {
+            round_number: Some(2),
+            starts_round: false,
+            ..reply
+        };
+        assert_eq!(serde_json::to_value(&open).unwrap()["startsRound"], false);
     }
 
     #[test]
@@ -384,6 +468,7 @@ mod tests {
         assert_eq!(payload.message.as_deref(), Some("continue"));
         let value = serde_json::to_value(&payload).unwrap();
         assert_eq!(value["message"], "continue");
+        assert!(value.get("afterRound").is_none());
 
         let decoded: TaskControlPayload = serde_json::from_value(value).unwrap();
         assert_eq!(decoded, payload);
@@ -394,6 +479,7 @@ mod tests {
         let value = serde_json::to_value(&close).unwrap();
         assert!(value.get("message").is_none());
         assert!(value.get("delivery").is_none());
+        assert!(value.get("afterRound").is_none());
         assert_eq!(value["operation"], "close");
         let decoded: TaskControlPayload = serde_json::from_value(value).unwrap();
         assert_eq!(decoded, close);

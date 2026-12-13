@@ -71,6 +71,51 @@ fn unknown_keeps_its_source_and_count() {
 }
 
 #[test]
+fn round_number_is_an_optional_item_member() {
+    let mut message = ActivityItem::new(
+        0,
+        ActivityData::Message(MessageData {
+            role: MessageRole::Assistant,
+            status: ActivityStatus::Completed,
+            text: "hello".into(),
+            is_synthetic: None,
+        }),
+    );
+    let value = serde_json::to_value(&message).unwrap();
+    assert!(
+        value.get("roundNumber").is_none(),
+        "unknown Round is omitted"
+    );
+
+    message.round_number = Some(2);
+    let value = serde_json::to_value(&message).unwrap();
+    assert_eq!(value["roundNumber"], 2);
+    assert_eq!(
+        serde_json::from_value::<ActivityItem>(value).unwrap(),
+        message
+    );
+}
+
+#[test]
+fn output_is_the_canonical_final_output_kind() {
+    let output = ActivityItem::new(
+        8,
+        ActivityData::Output(OutputData {
+            text: "complete final answer".into(),
+        }),
+    );
+    let value = serde_json::to_value(&output).unwrap();
+    assert_eq!(value["kind"], "output");
+    assert_eq!(value["data"]["text"], "complete final answer");
+    assert_eq!(
+        serde_json::from_value::<ActivityItem>(value).unwrap(),
+        output
+    );
+    // It shares the existing Activity text bound.
+    assert_eq!(crate::MAX_OUTPUT_TEXT_BYTES, 64 * 1024);
+}
+
+#[test]
 fn an_oversized_item_placeholder_replaces_data_for_any_kind() {
     let item = ActivityItem::omitted(7, 3_000_000);
     assert!(item.is_omitted());
@@ -211,7 +256,7 @@ fn usage_accumulates_without_turning_unknown_into_zero() {
 }
 
 #[test]
-fn run_record_and_usage_round_trip_with_nullable_tokens() {
+fn run_record_round_trips_without_usage() {
     let run = RunRecord {
         executor_kind: ExecutorKind::Codex,
         model: None,
@@ -219,21 +264,15 @@ fn run_record_and_usage_round_trip_with_nullable_tokens() {
         started_at_ms: Some(1_764_070_000_000),
         ended_at_ms: Some(1_764_070_060_000),
         end_outcome: Some(crate::RunEndOutcome::Failed),
-        usage: Some(Usage {
-            input_tokens: Some(1200),
-            output_tokens: Some(340),
-            cache_read_tokens: Some(0),
-            cache_write_tokens: None,
-            reasoning_tokens: Some(90),
-        }),
     };
     let value = serde_json::to_value(run.clone()).unwrap();
     assert_eq!(value["executorKind"], "codex");
     assert!(value["model"].is_null());
     assert_eq!(value["endOutcome"], "failed");
-    assert_eq!(value["usage"]["inputTokens"], 1200);
-    assert!(value["usage"]["cacheWriteTokens"].is_null());
-    assert!(value["usage"]["reasoningTokens"].is_number());
+    assert!(
+        value.get("usage").is_none(),
+        "Usage is normalized per Round, never on the Task run record"
+    );
     assert_eq!(serde_json::from_value::<RunRecord>(value).unwrap(), run);
     assert!(serde_json::from_str::<Usage>(r#"{"inputTokens":1,"costUsd":0.1}"#).is_err());
 
@@ -248,10 +287,10 @@ fn run_record_and_usage_round_trip_with_nullable_tokens() {
 
 #[test]
 fn upload_body_defaults_items_and_round_trips() {
-    let upload: ActivityUploadRequest = serde_json::from_str(r#"{"summary":"done"}"#).unwrap();
+    let upload: ActivityUploadRequest = serde_json::from_str("{}").unwrap();
     assert!(upload.items.is_empty());
     assert!(upload.run.is_none());
-    assert_eq!(upload.summary.as_deref(), Some("done"));
+    assert!(serde_json::from_str::<ActivityUploadRequest>(r#"{"summary":"done"}"#).is_err());
     assert!(serde_json::from_str::<ActivityUploadRequest>(r#"{"unknownField":"d"}"#).is_err());
 }
 

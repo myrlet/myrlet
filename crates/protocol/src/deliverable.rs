@@ -1,10 +1,11 @@
-//! The one Task-owned Deliverable: Summary, Result, Hub-stored Artifacts, and external
+//! The one Task-owned Deliverable: the Task Result, Hub-stored Artifacts, and external
 //! Links (`deliverables.md`, `hub-api.md`).
 //!
-//! A Deliverable has no independent identity: the Task ID is its identity. Summary and
-//! Result are nullable single values owned by the existing Activity and Result paths;
-//! Artifacts and Links are collections populated only by explicit Worker-mediated writes.
-//! Nothing here models a status, verdict, revision, or whole-Deliverable replacement.
+//! A Deliverable has no independent identity: the Task ID is its identity. Result is the
+//! one actively maintained Markdown value, appendable or replaceable across Rounds; there
+//! is no separate Summary part, because each Round owns its own final output. Artifacts and
+//! Links are collections populated only by explicit Worker-mediated writes. Nothing here
+//! models a status, verdict, revision, or whole-Deliverable replacement.
 
 use std::path::Path;
 
@@ -33,14 +34,13 @@ pub const ARTIFACT_UPLOAD_RETENTION_MS: i64 = 24 * 60 * 60 * 1_000;
 
 /// The Task-level Deliverable projection embedded in a full Task read.
 ///
-/// Summary and Result are nullable single values. Artifact and Link collections contain
-/// only confirmed entries; an unconfirmed upload is never exposed.
+/// Result is the one nullable Task-wide value. Artifact and Link collections contain only
+/// confirmed entries; an unconfirmed upload is never exposed. Per-Round final output is
+/// read from the Round, never duplicated here.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Deliverable {
-    /// Last Assistant text passively captured from Harness output.
-    pub summary: Option<String>,
-    /// Latest Harness-written Markdown Result.
+    /// Latest Harness-written Markdown Task Result.
     pub result: Option<DeliverableResult>,
     #[serde(default)]
     pub artifacts: Vec<ArtifactMetadata>,
@@ -254,9 +254,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deliverable_projection_serializes_all_four_parts() {
+    fn deliverable_projection_serializes_all_three_parts() {
         let deliverable = Deliverable {
-            summary: Some("done".into()),
             result: Some(DeliverableResult {
                 markdown: "# Report".into(),
                 sha256: "a".repeat(64),
@@ -276,7 +275,7 @@ mod tests {
             }],
         };
         let value = serde_json::to_value(&deliverable).unwrap();
-        assert_eq!(value["summary"], "done");
+        assert!(value.get("summary").is_none(), "the Summary part is gone");
         assert_eq!(value["result"]["recordedAtMs"], 7);
         assert_eq!(value["artifacts"][0]["sizeBytes"], 10);
         assert_eq!(value["links"][0]["url"], "https://example.com/pr/1");
@@ -288,7 +287,7 @@ mod tests {
         assert_eq!(
             value,
             serde_json::json!({
-                "summary": null, "result": null, "artifacts": [], "links": []
+                "result": null, "artifacts": [], "links": []
             })
         );
     }

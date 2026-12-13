@@ -4,6 +4,7 @@
     {
       "seq": 0,
       "kind": "lifecycle",
+      "roundNumber": 2,
       "data": { "scope": "session", "phase": "start" },
       "sourceType": "system",
       "sourceSubtype": "init",
@@ -12,6 +13,7 @@
     {
       "seq": 1,
       "kind": "message",
+      "roundNumber": 2,
       "data": {
         "role": "assistant",
         "status": "completed",
@@ -75,10 +77,16 @@
     },
     {
       "seq": 10,
+      "kind": "output",
+      "roundNumber": 2,
+      "data": { "text": "Verification complete." }
+    },
+    {
+      "seq": 11,
       "kind": "omitted",
       "data": { "omittedBytes": 3000000 }
     }
   ],
-  "nextSeq": 10,
+  "nextSeq": 11,
   "truncated": true
 }

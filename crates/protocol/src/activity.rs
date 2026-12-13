@@ -14,17 +14,27 @@ use crate::id::TaskId;
 use crate::inventory::ExecutorKind;
 use serde::{Deserialize, Serialize};
 
+/// Upper bound on the `text` of one final output item (`ActivityData::Output`).
+///
+/// It matches the existing Activity message-text bound, so a captured canonical final
+/// output never exceeds the size an ordinary assistant message already may.
+pub const MAX_OUTPUT_TEXT_BYTES: usize = 64 * 1024;
+
 /// One Activity timeline item. `seq` is assigned in order of first observation.
 ///
 /// The request path identifies the Task. `seq` and `kind` are always present; `data` is the
 /// typed payload selected by `kind`. The remaining fields are optional provenance: absent and
-/// null both mean unknown.
+/// null both mean unknown. `round_number` and `parent_seq` stay optional because Activity is
+/// best effort and may arrive without a resolvable Round or parent.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ActivityItem {
     pub seq: u64,
     #[serde(flatten)]
     pub data: ActivityData,
+    /// The Task-local Round this item belongs to, once known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round_number: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -45,6 +55,7 @@ impl ActivityItem {
         Self {
             seq,
             data,
+            round_number: None,
             source_type: None,
             source_subtype: None,
             source_id: None,
@@ -91,6 +102,10 @@ pub enum ActivityData {
     BackgroundTask(BackgroundTaskData),
     Notification(NotificationData),
     Error(ErrorData),
+    /// The canonical final output of a Round: the complete assistant text or the
+    /// non-Harness Worker's real final output. It is the one Activity kind a Round Result
+    /// may reference; it is never fabricated for a Worker that produced no output.
+    Output(OutputData),
     Unknown(UnknownData),
     /// The bounded placeholder for an individually oversized item.
     Omitted(OmittedData),
@@ -223,6 +238,18 @@ pub struct ErrorData {
     pub code: Option<String>,
 }
 
+/// `output`: the canonical final output of a Round.
+///
+/// For a Harness Worker this is the last complete assistant message of the Round; for a
+/// non-Harness Worker it is that Worker's actual final output. It is captured at the
+/// serialized lifecycle boundary, never resampled from a moving tail, and bounded by
+/// [`MAX_OUTPUT_TEXT_BYTES`]. Only one such item per Round is canonical.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OutputData {
+    pub text: String,
+}
+
 /// `unknown`: a previously unseen native event or content subtype.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -262,8 +289,9 @@ wire_tokens! {
     }
 }
 
-/// One per-Task run record: the Executor kind, observed model and session, timings, the
-/// final native turn outcome, and normalized token usage.
+/// One per-Task run record: the Executor kind, observed model and session, and timings,
+/// plus the final native turn outcome. Usage is normalized per Round, so it is never
+/// repeated here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RunRecord {
@@ -280,7 +308,6 @@ pub struct RunRecord {
     /// observed. Absent is not success. Historical records carry no value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_outcome: Option<RunEndOutcome>,
-    pub usage: Option<Usage>,
 }
 
 /// Normalized token usage; any value a Harness does not emit stays `null`.
@@ -313,16 +340,16 @@ impl Usage {
     }
 }
 
-/// `POST /v1/worker/tasks/{taskId}/activity` request: the run record, Activity items, and
-/// the optional Summary. `items` are upserted by `(taskId, seq)`; `run` merges field by
-/// field; `summary` replaces the stored Summary when present.
+/// `POST /v1/worker/tasks/{taskId}/activity` request: the run record and Activity items.
+///
+/// `items` are upserted by `(taskId, seq)`; `run` merges field by field. Round settlement
+/// and the canonical final output travel on the ordered lifecycle report, not here.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ActivityUploadRequest {
     pub run: Option<RunRecord>,
     #[serde(default)]
     pub items: Vec<ActivityItem>,
-    pub summary: Option<String>,
 }
 
 /// Acknowledgement of one Activity upload.
@@ -332,11 +359,12 @@ pub struct ActivityUploadReceipt {
     pub task_id: TaskId,
     /// Items accepted by this upload (each replacing the row with its `seq`).
     pub stored: u64,
-    /// Whether any stored Activity item row or run field or the Summary changed.
+    /// Whether any stored Activity item row or run field changed.
     pub changed: bool,
 }
 
-/// `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` response: a `seq`-ordered page.
+/// `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>&round=<n>` response: a `seq`-ordered
+/// page, optionally filtered to one Round.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityPage {

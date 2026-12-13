@@ -40,15 +40,26 @@
   "slotId": null,
   "executorKind": null,
   "claimedAtMs": null,
+  "claimReleasedAtMs": null,
+  "workerOnline": false,
+  "controlAvailable": false,
   "cancelState": null,
   "cancelReason": null,
+  "lastRejectedRequestId": null,
   "deliverable": {
-    "summary": null,
     "result": null,
     "artifacts": [],
     "links": []
   },
-  "progress": null,
+  "rounds": {
+    "current": null,
+    "observed": 0,
+    "settled": 0,
+    "completedSteps": 0,
+    "knownSteps": 0,
+    "activeMs": 0,
+    "usage": null
+  },
   "activityCount": 0,
   "run": null,
   "subtree": {
@@ -56,7 +67,10 @@
     "draft": 0,
     "held": 0,
     "queued": 0,
-    "dispatched": 0,
+    "starting": 0,
+    "running": 0,
+    "idle": 0,
+    "closing": 0,
     "finished": 1,
     "cancelled": 1
   }

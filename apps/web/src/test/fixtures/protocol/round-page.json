@@ -1,0 +1,35 @@
+{
+  "rounds": [
+    {
+      "taskId": "ABCDEFGHJKMNPQ02",
+      "number": 1,
+      "startedAtMs": 1797120311000,
+      "endedAtMs": 1797120331000,
+      "reason": "idle",
+      "requestId": null,
+      "usage": {
+        "inputTokens": 1000,
+        "outputTokens": 500,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "reasoningTokens": null
+      },
+      "completedSteps": 1,
+      "knownSteps": 3,
+      "hasResult": true
+    },
+    {
+      "taskId": "ABCDEFGHJKMNPQ02",
+      "number": 2,
+      "startedAtMs": 1797120350000,
+      "endedAtMs": null,
+      "reason": null,
+      "requestId": "req_idle_1",
+      "usage": null,
+      "completedSteps": 0,
+      "knownSteps": 2,
+      "hasResult": false
+    }
+  ],
+  "nextAfter": 2
+}

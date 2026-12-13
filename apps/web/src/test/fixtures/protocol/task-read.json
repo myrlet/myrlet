@@ -5,7 +5,7 @@
       "rootTaskId": "ABCDEFGHJKMNPQ00",
       "depth": 2,
       "kind": "execution",
-      "status": "dispatched",
+      "status": "idle",
       "ownerWorkerId": null,
       "createdAtMs": 1797120000200,
       "updatedAtMs": 1797120310000,
@@ -43,52 +43,43 @@
       "slotId": "slot-1",
       "executorKind": "claude",
       "claimedAtMs": 1797120310000,
+      "claimReleasedAtMs": null,
+      "workerOnline": true,
+      "controlAvailable": true,
       "cancelState": null,
       "cancelReason": null,
+      "lastRejectedRequestId": null,
       "deliverable": {
-        "summary": null,
         "result": null,
         "artifacts": [],
         "links": []
       },
-      "progress": [
-        {
-          "index": 1,
-          "title": "Download artifacts",
-          "status": "done",
-          "estimateMin": 1,
-          "startedAtMs": 1797120320000,
-          "endedAtMs": 1797120350000
-        },
-        {
-          "index": 2,
-          "title": "Check signatures",
-          "status": "running",
-          "estimateMin": 3,
-          "startedAtMs": 1797120350000
-        },
-        {
-          "index": 3,
-          "title": "Smoke test",
-          "status": "pending",
-          "estimateMin": 5
-        }
-      ],
+      "rounds": {
+        "current": 2,
+        "observed": 2,
+        "settled": 1,
+        "completedSteps": 1,
+        "knownSteps": 3,
+        "activeMs": 300000,
+        "usage": null
+      },
       "activityCount": 9,
       "run": {
         "executorKind": "claude",
         "model": "claude-sonnet-5-5",
         "sessionId": "01a24ec8-5108-72c3-b127-dcf5aca3d2ef",
         "startedAtMs": 1797120311000,
-        "endedAtMs": null,
-        "usage": null
+        "endedAtMs": null
       },
       "subtree": {
         "total": 1,
         "draft": 0,
         "held": 0,
         "queued": 0,
-        "dispatched": 1,
+        "starting": 0,
+        "running": 0,
+        "idle": 1,
+        "closing": 0,
         "finished": 0,
         "cancelled": 0
       }
@@ -119,14 +110,13 @@
         "parentTaskId": "ABCDEFGHJKMNPQ00",
         "depth": 2,
         "dependencies": ["ABCDEFGHJKMNPQ02"],
-        "blockedBy": [{ "taskId": "ABCDEFGHJKMNPQ02", "status": "dispatched" }],
+        "blockedBy": [{ "taskId": "ABCDEFGHJKMNPQ02", "status": "idle" }],
         "title": "Publish release notes",
         "kind": "execution",
         "status": "held"
       }
     ],
-    "relatedTruncated": false,
-    "executionState": "idle"
+    "relatedTruncated": false
   },
   {
     "summary": {

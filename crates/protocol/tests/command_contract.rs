@@ -131,6 +131,7 @@ fn request_examples_decode_and_validate() {
 
     let controls: Vec<TaskControlRequest> = round_trip("control", part("control"));
     assert_eq!(controls[0].operation, ControlOperation::Append);
+    assert_eq!(controls[0].after_round, Some(2));
     assert_eq!(controls[1].operation, ControlOperation::Close);
     for control in &controls {
         assert_eq!(control.validate(), Ok(()));
@@ -152,10 +153,29 @@ fn control_replies_use_the_current_vocabulary() {
     }
     assert!(follow_up_accepted);
     assert_eq!(replies[0].reason, Some(ControlReason::NotSupported));
+    // An accepted idle input anticipates a new Round keyed by its exact request ID.
+    let idle_start = replies
+        .iter()
+        .find(|reply| reply.request_id == "req_idle_1")
+        .expect("an accepted idle input");
+    assert_eq!(idle_start.round_number, Some(2));
+    assert!(idle_start.starts_round);
     // The Worker no longer holds or queues Append messages.
-    for removed in [r#""heldByWorker""#, r#""queueFull""#] {
+    for removed in [
+        r#""heldByWorker""#,
+        r#""queueFull""#,
+        r#""taskNotDispatched""#,
+    ] {
         assert!(serde_json::from_str::<ControlReason>(removed).is_err());
     }
+    assert_eq!(
+        serde_json::from_str::<ControlReason>(r#""taskNotLive""#).unwrap(),
+        ControlReason::TaskNotLive
+    );
+    assert_eq!(
+        serde_json::from_str::<ControlReason>(r#""roundMismatch""#).unwrap(),
+        ControlReason::RoundMismatch
+    );
 }
 
 #[test]
@@ -173,4 +193,70 @@ fn error_examples_use_the_stable_body() {
         coordination_seen |= body.message == expected;
     }
     assert!(coordination_seen, "the coordination message drifted");
+}
+
+#[test]
+fn lifecycle_reports_and_receipts_have_one_closed_wire_shape() {
+    use protocol::{
+        ActivityData, ActivityItem, LifecycleEvent, LifecycleReceipt, LifecycleReport,
+        ProgressFileDocument, RoundEndReason, Usage,
+    };
+
+    let mut output = ActivityItem::new(
+        7,
+        ActivityData::Output(protocol::OutputData {
+            text: "final".into(),
+        }),
+    );
+    output.round_number = Some(2);
+    let report = LifecycleReport {
+        seq: 1,
+        observed_at_ms: 1_764_070_000_123,
+        event: LifecycleEvent::Settle {
+            round_number: 2,
+            reason: RoundEndReason::Idle,
+            output: Some(Box::new(output)),
+            usage: Some(Usage {
+                input_tokens: Some(10),
+                output_tokens: Some(2),
+                cache_read_tokens: None,
+                cache_write_tokens: None,
+                reasoning_tokens: None,
+            }),
+            progress: Some(protocol::ProgressReportRequest {
+                observed_at_ms: 1_764_070_000_000,
+                round_number: 2,
+                report: ProgressFileDocument::default(),
+            }),
+        },
+    };
+    assert_eq!(report.validate(), Ok(()));
+    let value = serde_json::to_value(&report).unwrap();
+    assert_eq!(value["event"]["kind"], "settle");
+    assert_eq!(value["event"]["output"]["roundNumber"], 2);
+    assert_eq!(value["event"]["progress"]["roundNumber"], 2);
+    let decoded: LifecycleReport = serde_json::from_value(value).unwrap();
+    assert_eq!(decoded, report);
+    assert_eq!(decoded.digest(), report.digest());
+
+    let receipt = LifecycleReceipt {
+        task_id: TaskId::new("ABCDEFGHJKMNPQRS"),
+        seq: 1,
+        duplicate: true,
+    };
+    assert_eq!(
+        serde_json::to_value(&receipt).unwrap(),
+        serde_json::json!({
+            "taskId": "ABCDEFGHJKMNPQRS",
+            "seq": 1,
+            "duplicate": true
+        })
+    );
+    // The closed event set has no untyped or removed transition.
+    for removed in [
+        r#"{"kind":"finishRound"}"#.to_string(),
+        r#"{"kind":"close"}"#.to_string(),
+    ] {
+        assert!(serde_json::from_str::<LifecycleEvent>(&removed).is_err());
+    }
 }

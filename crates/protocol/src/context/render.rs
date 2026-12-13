@@ -2,20 +2,28 @@
 
 use std::fmt::Write as _;
 
+use super::facts::TaskRuntimeFacts;
 use super::snapshot::{ContextSection, TaskContext};
 
 /// Worker-owned runtime facts of the Task section. Behavioral guidance lives in the three
-/// scoped Prompts; these facts only identify the paths for this execution.
-pub(super) fn task_runtime_facts(
-    task_directory: &str,
-    progress_file: &str,
-    result_file: &str,
-) -> String {
-    format!(
-        "Task directory: {task_directory}\n\
-Progress file: {progress_file}\n\
-Result file: {result_file}\n"
-    )
+/// scoped Prompts; these facts only identify the Round-local layout for this execution.
+pub(super) fn task_runtime_facts(facts: &TaskRuntimeFacts) -> String {
+    let mut out = format!(
+        "Task directory: {}\n\
+Rounds directory: {}\n",
+        facts.task_directory, facts.rounds_directory
+    );
+    match (facts.round_number, &facts.progress_file) {
+        (Some(number), Some(progress_file)) => {
+            let _ = writeln!(out, "Current Round: {number}");
+            let _ = writeln!(out, "Progress file: {progress_file}");
+        }
+        _ => {
+            let _ = writeln!(out, "Current Round: none");
+        }
+    }
+    let _ = writeln!(out, "Result file: {}", facts.result_file);
+    out
 }
 
 /// Render the four fixed sections. Prompt and Task texts appear byte for byte.
@@ -125,9 +133,12 @@ fn fence_for(body: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::context::{ClaimContextSnapshot, TaskContext};
+    use crate::context::{ClaimContextSnapshot, TaskContext, TaskRuntimeFacts};
     use crate::id::{SpaceId, TaskId, WorkerId};
     use crate::task::TaskDefinition;
+
+    /// The relative Task directory plus a synthetic absolute prefix for assertions.
+    const ROOT: &str = "/home/w/tasks/task_1";
 
     fn definition() -> TaskDefinition {
         serde_json::from_value(serde_json::json!({
@@ -161,9 +172,7 @@ mod tests {
             TaskId::new("task_1"),
             &snapshot,
             definition,
-            "/home/w/tasks/task_1".into(),
-            "/home/w/tasks/task_1/progress.json".into(),
-            "/home/w/tasks/task_1/result.md".into(),
+            TaskRuntimeFacts::new(ROOT.to_string(), Some(1)),
         )
     }
 
@@ -203,7 +212,7 @@ mod tests {
             "the fence outgrows inner backticks"
         );
         assert!(rendered.contains("## Execution facts"));
-        assert!(rendered.contains("Progress file: /home/w/tasks/task_1/progress.json"));
+        assert!(rendered.contains("Progress file: /home/w/tasks/task_1/rounds/1/progress.json"));
         assert!(!rendered.contains("myrlet progress"));
         assert!(!rendered.contains("myrlet done"));
         assert!(rendered.contains("- https://example.com/pr/1"));
@@ -215,7 +224,7 @@ mod tests {
         assert!(rendered.contains("_No Hub Prompt is set for hub._"));
         assert!(rendered.contains("_No Space Prompt is set for space:myrlet._"));
         assert!(rendered.contains("_No Worker Prompt is set for worker:0123456789AB0000._"));
-        assert!(rendered.contains("Progress file: /home/w/tasks/task_1/progress.json"));
+        assert!(rendered.contains("Progress file: /home/w/tasks/task_1/rounds/1/progress.json"));
         assert!(rendered.contains("Result file: /home/w/tasks/task_1/result.md"));
         for hidden in [
             "You may report Progress",
@@ -241,7 +250,7 @@ mod tests {
         assert!(value["task"]["runtimeFacts"]
             .as_str()
             .unwrap()
-            .contains("Progress file: /home/w/tasks/task_1/progress.json"));
+            .contains("Progress file: /home/w/tasks/task_1/rounds/1/progress.json"));
         assert!(value["task"].get("instructions").is_none());
         let round: TaskContext = serde_json::from_value(value).expect("round trip");
         assert_eq!(round, context);
