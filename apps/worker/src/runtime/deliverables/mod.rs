@@ -8,10 +8,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use execution::{LocalTaskRecord, PendingArtifact, PendingLink};
-use protocol::{DeliverableOutcome, LinkRegistrationRequest, TaskId};
+use protocol::{ArtifactRegistrationRequest, DeliverableOutcome, LinkRegistrationRequest, TaskId};
 
 use super::{blocking, RuntimeCore};
-use worker_sdk::reporting::{ArtifactUpload, ReportError};
+use worker_sdk::reporting::ReportError;
 
 /// Whether a failed write should keep the intent for a later poll or discard it.
 enum Flow {
@@ -90,17 +90,28 @@ impl RuntimeCore {
             }
             Err(_) => return Flow::Retry,
         }
-        let upload = ArtifactUpload {
-            artifact_id: artifact.artifact_id.clone(),
+        let file = match protocol::open_private_read(staged) {
+            Ok(file) => tokio::fs::File::from_std(file),
+            Err(error) => {
+                tracing::debug!(%task_id, %error, "cannot open staged Artifact");
+                return Flow::Retry;
+            }
+        };
+        let metadata = ArtifactRegistrationRequest {
             name: artifact.name.clone(),
             media_type: artifact.media_type.clone(),
             size_bytes: artifact.size_bytes,
             sha256: artifact.sha256.clone(),
-            staged_path: artifact.staged_path.clone(),
         };
         match self
             .reporter
-            .put_artifact(connection_id, task_id, &upload)
+            .put_artifact(
+                connection_id,
+                task_id,
+                &artifact.artifact_id,
+                &metadata,
+                file.into(),
+            )
             .await
         {
             Ok(receipt)

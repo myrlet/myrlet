@@ -22,7 +22,7 @@ use protocol::WORKER_PROTOCOL_VERSION;
 use serde::Serialize;
 use tokio::time::Interval;
 
-use crate::wss::{self, HubSink, HubSocket, HubSource, WssError};
+use crate::wss::{self, HubSink, HubSource, WssError};
 
 /// A socket that finished the registration handshake and passed welcome validation.
 pub struct Registered {
@@ -54,8 +54,7 @@ pub enum HandshakeError {
 }
 
 impl HandshakeError {
-    /// Whether retrying can never fix this. Only a Hub that names another Worker does that;
-    /// transport, timeout, close, and a malformed welcome are all retryable.
+    /// A mismatched Worker identity must stop the Worker. Other errors permit reconnect.
     pub fn is_fatal(&self) -> bool {
         matches!(self, Self::WorkerMismatch { .. })
     }
@@ -64,13 +63,13 @@ impl HandshakeError {
 /// Connect, send `worker.hello`, and require a valid `hub.welcome` within the lease bound.
 pub async fn connect_and_register(
     hub_url: &str,
-    credential: &str,
+    credentials: &protocol::WorkerCredentials,
     tls: &Arc<rustls::ClientConfig>,
-    worker_id: &WorkerId,
     hello: WorkerHelloPayload,
 ) -> Result<Registered, HandshakeError> {
+    let worker_id = &credentials.worker_id;
     let handshake = async {
-        let socket: HubSocket = wss::connect(hub_url, credential, tls).await?;
+        let socket = wss::connect(hub_url, &credentials.credential, tls).await?;
         let (mut sink, mut source) = socket.split();
         send_frame(
             &mut sink,
@@ -95,7 +94,7 @@ pub async fn connect_and_register(
 }
 
 /// Read frames until `hub.welcome`; a close before it is an error, not a session.
-pub async fn await_welcome(source: &mut HubSource) -> Result<HubWelcomePayload, HandshakeError> {
+async fn await_welcome(source: &mut HubSource) -> Result<HubWelcomePayload, HandshakeError> {
     loop {
         let Some(envelope) = wss::next(source).await? else {
             return Err(HandshakeError::Closed);
@@ -107,7 +106,7 @@ pub async fn await_welcome(source: &mut HubSource) -> Result<HubWelcomePayload, 
 }
 
 /// Reject a welcome that does not name this Worker or carries no connection token.
-pub fn validate_welcome(
+fn validate_welcome(
     worker_id: &WorkerId,
     welcome: &HubWelcomePayload,
 ) -> Result<(), HandshakeError> {

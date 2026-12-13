@@ -38,21 +38,6 @@ pub enum ReportError {
     Unauthorized,
     #[error("task id {0:?} is not a canonical task identifier")]
     InvalidTaskId(String),
-    /// No live Hub session; nothing was sent and the local intent stays pending.
-    #[error("no live Hub connection")]
-    NoConnection,
-    /// The local store no longer records the Task, so there is no path or state to write.
-    #[error("task {0} has no local Task record")]
-    NoLocalTask(String),
-    /// The persisted Result observation stamp is already `i64::MAX`; no newer stamp exists.
-    #[error("task {0} Result observation stamp is exhausted")]
-    ResultStampExhausted(String),
-    /// The local Result file could not be read completely; nothing was sent.
-    #[error("local Result for task {0} could not be read: {1}")]
-    LocalRead(String, String),
-    /// The local Task record could not be saved, so nothing was sent. Not a Hub failure.
-    #[error("local Task record could not be saved: {0}")]
-    Local(String),
     /// The request could not be sent or its response body could not be read.
     #[error("Hub request failed: {0}")]
     Transport(String),
@@ -74,12 +59,12 @@ pub enum ReportError {
 }
 
 impl ReportError {
-    /// Whether retrying later can plausibly succeed (the Task stays pending).
     /// The Hub refused a claim because the Task's complete Context exceeds the budget.
     pub fn is_context_too_large(&self) -> bool {
         matches!(self, Self::Response { code: Some(code), .. } if code == CONTEXT_TOO_LARGE)
     }
 
+    /// Whether the caller can retry this report later.
     pub fn is_retryable(&self) -> bool {
         match self {
             Self::Transport(_) => true,
@@ -121,46 +106,6 @@ mod tests {
             claim_conflict("BXEGG8W34WTZTRM8", br#"{"error":"StaleWrite","message":"m"}"#),
             Err(ReportError::StaleWrite(task)) if task == "BXEGG8W34WTZTRM8"
         ));
-    }
-
-    #[test]
-    fn local_preconditions_are_named_without_claiming_a_save_failure() {
-        let cases = [
-            (ReportError::NoConnection, "no live Hub connection"),
-            (
-                ReportError::NoLocalTask("BXEGG8W34WTZTRM8".into()),
-                "task BXEGG8W34WTZTRM8 has no local Task record",
-            ),
-            (
-                ReportError::ResultStampExhausted("BXEGG8W34WTZTRM8".into()),
-                "task BXEGG8W34WTZTRM8 Result observation stamp is exhausted",
-            ),
-            (
-                ReportError::LocalRead("BXEGG8W34WTZTRM8".into(), "file is incomplete".into()),
-                "local Result for task BXEGG8W34WTZTRM8 could not be read: file is incomplete",
-            ),
-            (
-                ReportError::Local("disk full".into()),
-                "local Task record could not be saved: disk full",
-            ),
-        ];
-        for (error, expected) in cases {
-            let message = error.to_string();
-            assert!(
-                message.contains(expected),
-                "{message:?} did not contain {expected:?}"
-            );
-            assert!(
-                !error.is_retryable(),
-                "a local precondition failure must not be retried: {message}"
-            );
-            if !matches!(&error, ReportError::Local(_)) {
-                assert!(
-                    !message.contains("local Task record could not be saved"),
-                    "only an actual save failure may claim one: {message}"
-                );
-            }
-        }
     }
 
     #[test]

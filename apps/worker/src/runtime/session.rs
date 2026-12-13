@@ -84,13 +84,7 @@ impl RuntimeCore {
             inventory: self.config.inventory(),
             retained_task_ids: self.store.retained_task_ids(),
         };
-        let registered = session::connect_and_register(
-            &hub_url,
-            &self.creds.credential,
-            &self.tls,
-            &self.creds.worker_id,
-            hello,
-        );
+        let registered = session::connect_and_register(&hub_url, &self.creds, &self.tls, hello);
         let registered = tokio::select! {
             _ = shutdown.wait_for(|requested| *requested) => {
                 self.shutting_down.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -306,11 +300,10 @@ impl RuntimeCore {
         sink: &mut HubSink,
         future: impl Future<Output = T>,
     ) -> Result<T, RuntimeError> {
-        let worker_id = self.creds.worker_id.clone();
         session::heartbeat_while(
             ticker,
             sink,
-            &worker_id,
+            &self.creds.worker_id,
             || self.heartbeat_payload(),
             future,
         )

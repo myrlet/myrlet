@@ -28,26 +28,6 @@ pub struct HubReporter {
     http: reqwest::Client,
 }
 
-/// One gzip archive ready to upload: the exact uncompressed facts plus the compressed bytes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArchiveUpload {
-    pub raw_length: u64,
-    pub raw_sha256: String,
-    pub compressed: Vec<u8>,
-}
-
-/// One staged Artifact ready to upload. The SDK owns no local Task record; it only needs
-/// the registration metadata and the staged path.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArtifactUpload {
-    pub artifact_id: String,
-    pub name: String,
-    pub media_type: Option<String>,
-    pub size_bytes: u64,
-    pub sha256: String,
-    pub staged_path: std::path::PathBuf,
-}
-
 /// The Worker write path suffix for one Artifact.
 fn artifact_endpoint(artifact_id: &str) -> String {
     format!("deliverable/artifacts/{artifact_id}")
@@ -281,13 +261,10 @@ impl HubReporter {
         &self,
         connection: &str,
         id: &TaskId,
-        archive: ArchiveUpload,
+        metadata: &ArchiveMetadata,
+        compressed: Vec<u8>,
     ) -> Result<ArchiveReceipt, ReportError> {
-        let meta = ArchiveMetadata {
-            raw_length: archive.raw_length,
-            raw_sha256: archive.raw_sha256,
-        };
-        self.put_bytes(connection, id, "archive", &meta, archive.compressed.into())
+        self.put_bytes(connection, id, "archive", metadata, compressed.into())
             .await
     }
 
@@ -295,22 +272,16 @@ impl HubReporter {
         &self,
         connection: &str,
         id: &TaskId,
-        artifact: &ArtifactUpload,
+        artifact_id: &str,
+        metadata: &ArtifactRegistrationRequest,
+        body: reqwest::Body,
     ) -> Result<ArtifactUploadReceipt, ReportError> {
-        let file = protocol::open_private_read(&artifact.staged_path)
-            .map_err(|e| ReportError::Local(e.to_string()))?;
-        let meta = ArtifactRegistrationRequest {
-            name: artifact.name.clone(),
-            media_type: artifact.media_type.clone(),
-            size_bytes: artifact.size_bytes,
-            sha256: artifact.sha256.clone(),
-        };
         self.put_bytes(
             connection,
             id,
-            &artifact_endpoint(&artifact.artifact_id),
-            &meta,
-            tokio::fs::File::from_std(file).into(),
+            &artifact_endpoint(artifact_id),
+            metadata,
+            body,
         )
         .await
     }

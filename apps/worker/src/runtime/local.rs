@@ -16,6 +16,7 @@ use tokio::net::{UnixListener, UnixStream};
 
 use super::context;
 use super::progress::ProgressOutcome;
+use super::results::ResultSyncError;
 use super::{RuntimeCore, RuntimeError};
 use worker_sdk::reporting::ReportError;
 
@@ -139,7 +140,7 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
                         .into(),
                     ..LocalReply::accepted(&command, "")
                 },
-                Err(ReportError::StaleWrite(_)) => LocalReply::rejected(
+                Err(ResultSyncError::Hub(ReportError::StaleWrite(_))) => LocalReply::rejected(
                     &command,
                     "the Hub refused this connection token; reconnect and retry",
                 ),
@@ -172,7 +173,7 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
                     outcome: "the Hub holds the current local result".into(),
                     ..LocalReply::accepted(&command, "")
                 },
-                Err(ReportError::StaleWrite(_)) => LocalReply::rejected(
+                Err(ResultSyncError::Hub(ReportError::StaleWrite(_))) => LocalReply::rejected(
                     &command,
                     "the Hub refused this connection token; reconnect and retry",
                 ),

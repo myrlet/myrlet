@@ -1,9 +1,9 @@
 //! Each attempt owns one bounded gzip object. No cache across Tasks or retries.
 use super::{blocking, registry::TaskEntry, RuntimeCore};
 use execution::{compress_events, LocalTaskRecord};
-use protocol::TaskId;
+use protocol::{ArchiveMetadata, TaskId};
 use std::sync::{atomic::Ordering, Arc};
-use worker_sdk::reporting::{ArchiveUpload, ReportError};
+use worker_sdk::reporting::ReportError;
 
 impl RuntimeCore {
     // Separate from the control, file reporting and Slot-probe loops.
@@ -47,14 +47,18 @@ impl RuntimeCore {
             }
             _ => return,
         };
-        let upload = ArchiveUpload {
+        let metadata = ArchiveMetadata {
             raw_length: archive.raw_length,
             raw_sha256: archive.raw_sha256,
-            compressed: archive.compressed,
         };
         match self
             .reporter
-            .put_archive(connection_id, &record.task_id, upload)
+            .put_archive(
+                connection_id,
+                &record.task_id,
+                &metadata,
+                archive.compressed,
+            )
             .await
         {
             Ok(receipt) if receipt.confirmed && receipt.task_id == record.task_id => {

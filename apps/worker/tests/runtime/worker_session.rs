@@ -768,3 +768,15 @@ async fn an_oversized_control_request_is_bounded_and_rejected() {
 
     support::stop_worker(worker, shutdown).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disconnect_before_welcome_retries_registration() {
+    let mut hub = support::start().await;
+    let running = support::boot(&hub, &support::process_yaml(&hub.url, 1, &["true"]));
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.disconnect_worker();
+    hub.complete_handshake().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.heartbeat");
+    running.stop().await;
+}
