@@ -142,7 +142,7 @@ These commands run inside a Harness started by a Worker. They take **no Hub cred
 
 ### Global event stream (no targets)
 
-Without a target, subscribe to live hints and print a fresh Snapshot on every connection. In `--json` mode each line contains `type` and the corresponding `snapshot` or `event`. Missed signals are not replayed. `--limit` counts events across connections. Zero prints one Snapshot and exits. Retry transient disconnects with bounded backoff. Stop with Ctrl-C. Exit 0 on reaching the limit, 1 on fatal errors and 2 on invalid usage.
+Without a target, subscribe to live hints and print a fresh Snapshot on every connection. In `--json` mode each line contains `type` and the corresponding `snapshot` or `event`. Missed signals are not replayed. `--limit` counts events across connections. Zero prints one Snapshot and exits. Retry transient disconnects with bounded backoff: a retryable failure opening the stream or reading the Snapshot drops that connection and reconnects, refreshing the Snapshot again; a fatal Hub, network, decode, auth, or IO error stops the command. Stop with Ctrl-C. Exit 0 on reaching the limit, 1 on fatal errors and 2 on invalid usage.
 
 ### Targeted wait (one or more Task IDs)
 
@@ -150,7 +150,7 @@ Without a target, subscribe to live hints and print a fresh Snapshot on every co
 myrlet --json watch ABCDEFGHJKMNPQRS ABCDEFGHJKMNPQRT --timeout 600
 ```
 
-One background call waits until **any** named Task is terminal, then prints exactly one decision object and exits. An execution Task is terminal at `finished` or `cancelled`; a coordination group counts when its derived status is `finished`. A target already terminal on entry returns after the first read. The Owner reviews the returned Tasks with `show` and re-arms with only `remaining`.
+One background call waits until **any** named Task is terminal, then prints exactly one decision object and exits. An execution Task is terminal at `finished` or `cancelled`; a coordination group counts when its derived status is `finished`. A target already terminal on entry returns after the first read. A targeted wait is terminal-only: it never returns on idle, Progress, Activity, or a non-terminal status change. The Owner reviews the returned Tasks with `show` and re-arms with only `remaining`.
 
 - **Output.** Targeted JSON mode is silent while waiting: no Snapshot line and no event line is ever printed. On a normal wake it prints one compact object:
   `{"outcome":"terminal","terminal":[{"id":"ABCDEFGHJKMNPQRS","kind":"execution","status":"finished"}],"remaining":["ABCDEFGHJKMNPQRT"]}`.
@@ -159,6 +159,10 @@ One background call waits until **any** named Task is terminal, then prints exac
 - **Timeout.** `--timeout <seconds>` (1 to 86400) applies to all reads and delays. A confirmed terminal target takes precedence over a timeout on a later target.
 - **Exit codes.** `0` when at least one target is observed terminal (including `cancelled`); `8` when an explicit `--timeout` is reached, with the timeout decision on `stdout`; `1` for a fatal Hub, network, decode, or I/O error; `2` for CLI usage. A timeout is not an error line on `stderr`.
 - **Usage.** At least one bare `<task-id>` selects targeted mode; `--timeout` without a target, `--limit` with one, a repeated target, or a non-Task locator is a usage error. Stopping by signal behaves as in the global stream.
+
+### Observe a live manual execution
+
+`idle`, `running`, and `closing` are ephemeral observations on a full Task read, not Task statuses and not stream events. Neither watch mode reports them. To wait for a live `manual` Task to become idle before `append`, poll `myrlet --json show <task-id>` at a bounded interval and read the optional top-level `executionState`; absent means the claiming Worker currently reports none (unknown), which never proves termination. Use `activity` and the Deliverable to decide, not the state alone. This is an ordinary read: no new status endpoint, state history, or durable stream. The observation and its attribution are owned by [Worker protocol — Live execution observation](https://github.com/myrlet/myrlet/blob/main/docs/architecture/worker-protocol.md#live-execution-observation).
 
 ## Credentials and Tiers
 

@@ -45,7 +45,9 @@ A `held` Task names its blocking dependency IDs and statuses in `blockedBy`. To 
 
 ### 4. Watch
 
-Subscribe with `myrlet --json watch`. Refresh the Snapshot and visible Tasks on every connection. SSE hints may be lost. Read current state over HTTP before acting.
+Subscribe with `myrlet --json watch`. It prints a fresh Snapshot each time a connection opens, then live invalidations; refresh the Snapshot and visible Tasks on every connection. SSE hints may be lost. Read current state over HTTP before acting.
+
+For a known batch, wait with `myrlet --json watch '<task-a>' '<task-b>' --timeout 600`. It prints one decision object when any named Task is `finished` or `cancelled` (a coordination group when derived `finished`), exits `0`, and leaves every unverified ID in `remaining`; reaching the deadline exits `8` with `outcome: "timeout"`. Re-read the terminal Tasks and re-arm with only `remaining`. Exact modes are in the [CLI reference — Watch](../../skills/myrlet/references/cli.md#watch).
 
 ### 5. Let Workers claim
 
@@ -70,6 +72,35 @@ Read the latest Harness-authored Progress, the Task's one Deliverable (`delivera
 - A Worker may manage a Task only if it is the effective owner of that Task or an ancestor. Take ownership with `myrlet take <task-id>`; see [Task ownership](../architecture/authorization.md#task-ownership).
 - Every Task starts a fresh native Session in its own per-Task directory. For multi-step continuation, pass concrete findings, file/branch coordinates, and Deliverable references explicitly in a new `submit --source-task-id <task-id>`; to rerun the exact same definition, use `myrlet retry <task-id>`. Copying or retrying never cancels or overwrites the source Task.
 - Never assume a disconnected Worker stopped executing.
+
+## Run as a background Owner
+
+A background Owner uses the same credential and commands as an interactive one; Myrlet adds no separate principal, Hub-side Agent loop, or trigger. The difference is only how it works while the user is absent: it observes, decides, and acts on its own schedule.
+
+- **Return point.** Keep the `myrlet` CLI and the configured environment (`MYRLET_HOME`, `MYRLET_HUB_URL`) available, and record the Task IDs and the current decision in a durable note (a file in the Owner's own workspace, not a Task prompt). A fresh session can resume from the note plus `myrlet --json show '<task-id>'`.
+- **No push channel.** The global `myrlet --json watch` stream is a best-effort hint: it refreshes a Snapshot on every connection, but no state depends on it and nothing is replayed. Background observation that must not miss work polls authoritative reads instead: `myrlet --json show '<task-id>'` (or `list tasks --status …`) at a bounded interval, and wakes the Owner. Never treat a quiet stream as proof that a Task is still running or has finished.
+- **Terminal-only waits.** A targeted `watch` returns only when a Task is terminal, never on idle, Progress, or Activity changes. For a live `manual` completion Task, `show` reports the run record and the ephemeral `executionState` (`running`, `idle`, `closing`) when the claiming Worker currently reports it; absent means unknown. Idle is availability for a new turn, not completion; decide with `activity` and the Deliverable, and continue with `append`, then `close` when the work is accepted.
+- **Observe, read, decide, act.** Use `show` (status, claim, Progress, Deliverable, run record), `activity`, and `eligibility` before writing. `finished` is not a success verdict, and an offline Worker or missing Progress is not failure. One cycle per wake: observe, read the Deliverable, decide, then take exactly one action — send one `append`, cancel and submit a linked follow-up with `--source-task-id`, take ownership, or return to watching.
+- **Hand back honestly.** When the user is present again, summarize what ran, what remains terminal or blocked, and the options. State what you verified and leave Tasks you did not act on untouched.
+
+A reusable opening prompt for a background Owner session:
+
+```text
+You are a background Myrlet Owner. Use only the `myrlet` CLI and the environment already
+configured (MYRLET_HOME, MYRLET_HUB_URL). You hold no extra authority.
+
+Goal: <goal and Task IDs the user left>.
+Loop: read current state with `myrlet --json show <task-id>` and `myrlet --json activity
+<task-id>`; if nothing changed, wait with a bounded sleep and read again. Notification
+streams are hints only. Never infer success from `finished`, never assume an offline Worker
+stopped, and never fabricate Progress.
+
+Per wake, do one thing: read a Deliverable, send one `append`, cancel and submit a linked
+follow-up with `--source-task-id`, take ownership, or stop. For a live manual Task, wait for
+`executionState: idle` before `append`, then `close` when the work is accepted.
+
+Report to the user when you stop: what ran, what is terminal or blocked, and the options.
+```
 
 ## Conflict and failure handling
 

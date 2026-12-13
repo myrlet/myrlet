@@ -45,7 +45,9 @@ myrlet --json show '<task-id>'
 
 ### 4. 监视
 
-用 `myrlet --json watch` 订阅更新。首次连接和重连后都要刷新 Snapshot 和正在查看的任务。SSE 通知可能丢失，请通过 HTTP 查询确认最新状态。
+用 `myrlet --json watch` 订阅更新。它在每次连接建立时打印一份新的 Snapshot，然后输出实时失效提示；首次连接和重连后都要刷新 Snapshot 和正在查看的任务。SSE 通知可能丢失，请通过 HTTP 查询确认最新状态。
+
+对已知的一批任务，用 `myrlet --json watch '<task-a>' '<task-b>' --timeout 600` 等待。任一命名任务进入 `finished` 或 `cancelled`（协调任务为派生的 `finished`）时，它打印一个决策对象并以 `0` 退出，未确认的 ID 留在 `remaining`；到达截止时间则以 `8` 退出并输出 `outcome: "timeout"`。重新读取已终止的任务，然后只用 `remaining` 再次等待。具体模式见 [CLI 参考 — Watch](../../../skills/myrlet/references/cli.md#watch)。
 
 ### 5. 让 Worker 领取
 
@@ -70,6 +72,34 @@ myrlet --json show '<task-id>'
 - 只有当 Worker 是该任务或某个祖先的有效 owner 时，它才能管理该任务。用 `myrlet take <task-id>` 取得所有权；参见 [任务所有权](../../architecture/authorization.md#task-ownership)。
 - 每个任务都在自己的每任务目录中启动全新的原生 Session。对于多步延续，在新的 `submit --source-task-id <task-id>` 中显式传入具体发现、文件/分支坐标和 Deliverable 引用；要重新运行完全相同的定义，使用 `myrlet retry <task-id>`。复制或重试绝不取消或覆盖源任务。
 - 绝不要假设断开的 Worker 已停止执行。
+
+## 作为后台 Owner 运行
+
+后台 Owner 与交互式 Owner 使用同一凭据和命令；Myrlet 不新增独立主体、Hub 侧 Agent 循环或触发器。区别只在于用户不在场时如何工作：它自行观察、决策和行动。
+
+- **返回点。** 在用户留下任务的工作目录中保持 `myrlet` 可用，并把任务 ID 与当前决策记入一份持久笔记（放在 Owner 自己的工作区，不是任务 Prompt）。新 session 可以靠这份笔记加 `myrlet --json show '<task-id>'` 恢复。
+- **没有推送通道。** 全局 `myrlet --json watch` 流只是尽力而为的提示：每次连接会刷新 Snapshot，但没有任何状态依赖它，也不会重放。必须不漏工作的后台观察应改为轮询权威读取：按有界间隔运行 `myrlet --json show '<task-id>'`（或 `list tasks --status …`）并唤醒 Owner。绝不要把安静的流当成任务仍在运行或已结束的证明。
+- **只等终态。** 定向 `watch` 只在任务进入终态时返回，绝不为 idle、Progress 或 Activity 变化返回。对于 `manual` 结束策略的实时任务，`show` 在领取 Worker 当前上报时会给出运行记录和临时 `executionState`（`running`、`idle`、`closing`）；缺失表示未知。Idle 只是可以接受新一轮输入，不代表完成；应结合 `activity` 和 Deliverable 判断，用 `append` 继续，验收后用 `close` 关闭。
+- **先取事实再行动。** 写入前先读 `show`（状态、claim、Progress、Deliverable、运行记录）、`activity` 和 `eligibility`。`finished` 不是成功判定，Worker 离线或缺少 Progress 也不是失败。每次唤醒只做一个动作：读取 Deliverable、发送一条 `append`、取消并用 `--source-task-id` 提交关联的后续任务、取得所有权，或把控制权交还用户。
+- **如实交还。** 用户回来时，说明运行了什么、哪些任务已终止或被阻塞、有哪些选择。说明你验证了什么，未处理的任务保持原样。
+
+可用于启动后台 Owner session 的提示词：
+
+```text
+你是一个后台 Myrlet Owner。只使用 `myrlet` CLI 和已配置好的环境（MYRLET_HOME、
+MYRLET_HUB_URL）。你没有额外权限。
+
+目标：<用户留下的目标与任务 ID>。
+循环：用 `myrlet --json show <task-id>` 和 `myrlet --json activity <task-id>` 读取当前状态；
+没有变化就有界休眠后再读。通知流只是提示。绝不从 `finished` 推断成功，绝不假设离线
+Worker 已停止，绝不编造 Progress。
+
+每次唤醒只做一件事：读取 Deliverable、发送一条 `append`、取消并用 `--source-task-id`
+提交关联的后续任务、取得所有权，或停止。对实时 manual 任务，等 `executionState: idle`
+后再 `append`，验收后用 `close` 关闭。
+
+停止时向用户报告：运行了什么、哪些任务已终止或被阻塞、有哪些选择。
+```
 
 ## 冲突与失败处理
 
