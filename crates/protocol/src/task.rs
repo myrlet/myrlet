@@ -270,11 +270,7 @@ pub struct TaskDefinition {
     pub routing: TaskRouting,
     #[serde(default)]
     pub execution: TaskExecution,
-    /// Draft-only manual-repeat setting (`task-model.md#draft-trigger-and-repeat`).
-    ///
-    /// A `true` value makes an authorized manual trigger of this draft atomically create one
-    /// successor draft. The Hub consults it only while the Task is a `draft`; `submit` and
-    /// `import` carry it but never act on it.
+    /// A successful manual or scheduled release creates one successor when true.
     #[serde(default, skip_serializing_if = "is_false")]
     pub repeat: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

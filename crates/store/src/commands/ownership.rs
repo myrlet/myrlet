@@ -37,14 +37,15 @@ pub fn take_ownership(
     }
     let row = load_task(&tx, task_id)?;
     let previous = row.owner_worker_id.clone();
-    let changed_owner = previous.as_ref() != caller;
-    if changed_owner {
+    if previous.as_ref() != caller {
         tx.execute(
             "UPDATE tasks SET owner_worker_id = ?1, updated_at_ms = ?2 WHERE id = ?3",
             params![caller.map(WorkerId::as_str), now_ms, task_id.as_str()],
         )?;
         // A standing schedule never transfers with ownership: the new owner re-arms it.
-        crate::commands::scheduling::clear_task_schedule(&tx, task_id, now_ms)?;
+        if row.trigger_at_ms.is_some() {
+            super::scheduling::clear_task_schedule(&tx, task_id, now_ms)?;
+        }
     }
     let event = invalidation(
         EVENT_TASK_OWNER_CHANGED,

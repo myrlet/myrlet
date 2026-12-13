@@ -104,23 +104,21 @@ pub fn update_task(
     } else {
         false
     };
-    let before = def.clone();
-    apply_pending_update(&mut def, request);
-    if def.trigger_at_ms.is_none() {
-        // Clearing the instant clears the interval with it.
-        def.repeat_every_seconds = None;
+    let schedule_patch = request.trigger_at_ms.is_some() || request.repeat_every_seconds.is_some();
+    if schedule_patch && row.status != Some(TaskStatus::Draft) {
+        return Err(StoreError::invalid("only a draft can have a schedule"));
     }
-    if is_cross_principal_edit(&row, credential) {
-        // A definition edit by another principal keeps its content but drops the grant:
-        // a schedule is never handed to a new definition by someone else's hand. An
-        // explicit non-null schedule is refused instead of being silently dropped.
-        if request_sets_schedule(request) {
-            return Err(direct_owner_required());
-        }
+    // authenticate() already verified the current tier, credential and revocation.
+    let direct = caller.is_some() && caller == row.owner_worker_id.as_ref();
+    if !direct && (request.trigger_at_ms.flatten().is_some() || request.repeat_every_seconds.flatten().is_some()) {
+        return Err(StoreError::invalid("only the draft's direct effective owner may arm or retime it. An ownerless draft requires Owner takeover first"));
+    }
+    apply_pending_update(&mut def, request);
+    if !direct {
         def.trigger_at_ms = None;
         def.repeat_every_seconds = None;
-    } else if schedule_changed(&before, &def) && schedule_armed(&def)? {
-        require_direct_owner(&tx, &row, credential)?;
+    } else if request.trigger_at_ms == Some(None) && request.repeat_every_seconds.is_none() {
+        def.repeat_every_seconds = None;
     }
     if row.status == Some(TaskStatus::Draft) {
         // A draft has not been authorized yet, so an unscheduled one may lack its prompt.
@@ -162,58 +160,6 @@ pub fn update_task(
     )?;
     tx.commit()?;
     Ok((record, events, false))
-}
-
-/// Whether `credential` is acting on another principal's definition: the Admin principal
-/// editing an owned draft, or an Owner that is not its stored direct owner.
-fn is_cross_principal_edit(row: &crate::task_row::TaskRow, credential: &Coordinator) -> bool {
-    credential.owner() != row.owner_worker_id.as_ref()
-}
-
-/// Whether the definition carries an armed schedule, mapping protocol bounds to input errors.
-fn schedule_armed(def: &TaskDefinition) -> Result<bool, StoreError> {
-    def.validate_schedule()
-        .map_err(|source| StoreError::invalid(source.to_string()))
-}
-
-/// Whether a patch supplies a non-null schedule field, which only the direct owner may do.
-fn request_sets_schedule(request: &PendingTaskUpdate) -> bool {
-    request.trigger_at_ms.is_some_and(|value| value.is_some())
-        || request
-            .repeat_every_seconds
-            .is_some_and(|value| value.is_some())
-}
-
-/// Whether this patch changes the stored schedule grant in either direction.
-fn schedule_changed(before: &TaskDefinition, after: &TaskDefinition) -> bool {
-    before.trigger_at_ms != after.trigger_at_ms
-        || before.repeat_every_seconds != after.repeat_every_seconds
-}
-
-/// Arm or retime is reserved to the draft's direct effective owner; disarm is ordinary
-/// write authority and never reaches this check.
-fn require_direct_owner(
-    tx: &Transaction<'_>,
-    row: &crate::task_row::TaskRow,
-    credential: &Coordinator,
-) -> Result<(), StoreError> {
-    let Some(caller) = credential.owner() else {
-        return Err(direct_owner_required());
-    };
-    if row.owner_worker_id.as_ref() != Some(caller) {
-        return Err(direct_owner_required());
-    }
-    if !crate::tasks::effective_direct_owner(tx, &row.id, caller)? {
-        return Err(direct_owner_required());
-    }
-    Ok(())
-}
-
-fn direct_owner_required() -> StoreError {
-    StoreError::invalid(
-        "only the draft's direct effective owner may arm or retime its schedule; \
-         an Admin or ancestor owner may disarm it with null schedule fields",
-    )
 }
 
 fn apply_pending_update(def: &mut TaskDefinition, update: &PendingTaskUpdate) {

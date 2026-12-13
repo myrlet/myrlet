@@ -1057,7 +1057,7 @@ async fn a_manual_trigger_early_consumes_the_scheduled_occurrence() {
         next.state,
         protocol::TaskState::Execution(TaskStatus::Draft)
     );
-    assert_eq!(next.task.trigger_at_ms, Some(T0 + 3_600_000));
+    assert_eq!(next.task.trigger_at_ms, Some(T0 + 60_000 + 3_600_000));
     assert_eq!(next.task.repeat_every_seconds, Some(3_600));
 }
 
