@@ -123,6 +123,8 @@ impl InlineTask {
                 completion_policy: self.completion_policy.unwrap_or_default(),
                 parameters: serde_json::Map::new(),
             },
+            trigger_at_ms: None,
+            repeat_every_seconds: None,
             repeat: false,
             metadata: serde_json::Map::new(),
         })

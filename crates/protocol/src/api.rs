@@ -221,6 +221,10 @@ pub struct PendingTaskUpdate {
     /// Draft-only manual-repeat setting; an absent field leaves the stored value unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeat: Option<bool>,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub trigger_at_ms: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub repeat_every_seconds: Option<Option<i64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<serde_json::Map<String, serde_json::Value>>,
 }

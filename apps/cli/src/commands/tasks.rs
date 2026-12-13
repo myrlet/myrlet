@@ -142,6 +142,8 @@ pub(super) async fn create_draft<W: Write>(
         external_references: Vec::new(),
         routing: Default::default(),
         execution: Default::default(),
+        trigger_at_ms: None,
+        repeat_every_seconds: None,
         repeat,
         metadata: serde_json::Map::new(),
     };

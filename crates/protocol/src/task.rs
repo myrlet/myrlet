@@ -277,6 +277,10 @@ pub struct TaskDefinition {
     /// `import` carry it but never act on it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub repeat: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat_every_seconds: Option<i64>,
     #[serde(default)]
     pub metadata: serde_json::Map<String, serde_json::Value>,
 }
@@ -595,6 +599,8 @@ mod tests {
             external_references: Vec::new(),
             routing: TaskRouting::default(),
             execution: TaskExecution::default(),
+            trigger_at_ms: None,
+            repeat_every_seconds: None,
             repeat: true,
             metadata: serde_json::Map::new(),
         };
