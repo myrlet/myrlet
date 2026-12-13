@@ -104,11 +104,30 @@ pub fn update_task(
     } else {
         false
     };
+    let schedule_patch = request.trigger_at_ms.is_some() || request.repeat_every_seconds.is_some();
+    if schedule_patch && row.status != Some(TaskStatus::Draft) {
+        return Err(StoreError::invalid("only a draft can have a schedule"));
+    }
+    // authenticate() already verified the current tier, credential and revocation.
+    let direct = caller.is_some() && caller == row.owner_worker_id.as_ref();
+    if !direct
+        && (request.trigger_at_ms.flatten().is_some()
+            || request.repeat_every_seconds.flatten().is_some())
+    {
+        return Err(StoreError::ScheduleOwnerRequired);
+    }
     apply_pending_update(&mut def, request);
+    if !direct {
+        def.trigger_at_ms = None;
+        def.repeat_every_seconds = None;
+    } else if request.trigger_at_ms == Some(None) && request.repeat_every_seconds.is_none() {
+        def.repeat_every_seconds = None;
+    }
     if row.status == Some(TaskStatus::Draft) {
-        // A draft has not been authorized yet, so it may still lack its prompt.
+        // A draft has not been authorized yet, so an unscheduled one may lack its prompt.
         validate_draft_definition(&def)?;
     } else {
+        // Only a draft may carry a schedule; an unclaimed non-draft keeps none.
         validate_definition(&def)?;
     }
     validate_capabilities(&tx, &def)?;
@@ -202,6 +221,12 @@ fn apply_pending_update(def: &mut TaskDefinition, update: &PendingTaskUpdate) {
     }
     if let Some(value) = update.repeat {
         def.repeat = value;
+    }
+    if let Some(value) = update.trigger_at_ms {
+        def.trigger_at_ms = value;
+    }
+    if let Some(value) = update.repeat_every_seconds {
+        def.repeat_every_seconds = value;
     }
     if let Some(value) = update.metadata {
         def.metadata = value;

@@ -6,8 +6,8 @@ use axum::routing::{delete, get, post, put};
 use axum::Router;
 
 use super::{
-    auth, capabilities, context, control, downloads, events, reports, settings, spaces, stats,
-    tasks, ui, workers,
+    auth, capabilities, context, control, downloads, events, inbox, reports, settings, spaces,
+    stats, tasks, ui, workers,
 };
 use crate::{error::ApiError, state::HubState};
 
@@ -72,6 +72,8 @@ pub fn build_router(state: HubState) -> Router {
         "/v1/snapshot" => get(events::snapshot),
         "/v1/stats" => get(stats::stats),
         "/v1/events" => get(events::events),
+        "/v1/inbox" => get(inbox::list_messages).post(inbox::create_message),
+        "/v1/inbox/:id" => get(inbox::get_message).patch(inbox::update_message),
         "/v1/tasks" => get(tasks::list_tasks).post(tasks::create_task),
         "/v1/tasks/drafts" => post(tasks::create_draft),
         "/v1/tasks/:id" => get(tasks::get_task).patch(tasks::update_task),

@@ -32,6 +32,7 @@ pub const EMITTED_EVENT_KINDS: &[&str] = &[
     crate::admin::EVENT_ADMIN_CREDENTIAL_REVOKED,
     crate::admin::EVENT_ADMIN_WEB_TOKEN_CHANGED,
     crate::capability::EVENT_CAPABILITY_CHANGED,
+    crate::inbox::EVENT_INBOX_CHANGED,
 ];
 
 pub(crate) fn invalidation(kind: &str, payload: Value, created_at_ms: i64) -> HubEventEnvelope {

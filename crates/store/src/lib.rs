@@ -55,6 +55,8 @@ pub mod error;
 pub mod events;
 pub mod fleet;
 pub mod idempotency;
+pub mod inbox;
+pub mod inbox_api;
 pub mod inventory;
 pub mod metrics;
 pub mod progress;

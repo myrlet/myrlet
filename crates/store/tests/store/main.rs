@@ -11,6 +11,7 @@ mod events;
 mod graph;
 mod reports;
 mod result;
+mod scheduled;
 mod submission;
 
 #[path = "../common/mod.rs"]

@@ -3,7 +3,7 @@
 use rusqlite::{Connection, OptionalExtension};
 use subtle::ConstantTimeEq;
 
-use protocol::WorkerId;
+use protocol::{PermissionTier, WorkerId};
 
 use crate::error::StoreError;
 use crate::task_row::TaskRow;
@@ -68,8 +68,23 @@ impl Coordinator {
         }
     }
     pub(crate) fn authenticate(&self, conn: &Connection) -> Result<(), StoreError> {
+        if self
+            .verified_worker(conn)?
+            .is_some_and(|(_, tier)| !tier.is_global())
+        {
+            return Err(StoreError::OwnerTierRequired);
+        }
+        Ok(())
+    }
+
+    /// Recheck the presented credential under the writer before applying the operation's
+    /// tier rules. Only an authenticated Admin has no Worker identity.
+    pub(crate) fn verified_worker(
+        &self,
+        conn: &Connection,
+    ) -> Result<Option<(&WorkerId, PermissionTier)>, StoreError> {
         let Self::Worker(proof) = self else {
-            return Ok(());
+            return Ok(None);
         };
         let (digest, tier): (String, String) = conn
             .query_row(
@@ -82,10 +97,10 @@ impl Coordinator {
         if !bool::from(digest.as_bytes().ct_eq(proof.digest.as_bytes())) {
             return Err(StoreError::Unauthorized);
         }
-        if !crate::workers::parse_permission_tier(&tier)?.is_global() {
-            return Err(StoreError::OwnerTierRequired);
-        }
-        Ok(())
+        Ok(Some((
+            &proof.worker_id,
+            crate::workers::parse_permission_tier(&tier)?,
+        )))
     }
 }
 

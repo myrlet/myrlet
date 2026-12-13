@@ -6,9 +6,10 @@
 //! no version fence; the single writer checks the unclaimed precondition in the transaction.
 //!
 //! The implementations live beside this module, grouped by responsibility: `editing`
-//! (creation and pending edits), `drafts` (draft creation and the explicit manual trigger),
-//! `control` (the write-authority read of a live control request), `lifecycle` (cancel,
-//! dependent promotion), and `ownership` (takeover). This module is the
+//! (creation and pending edits), `drafts` (draft creation and the shared release used by the
+//! manual and scheduled trigger), `scheduling` (the bounded due scan and the automatic
+//! release recheck), `control` (the write-authority read of a live control request),
+//! `lifecycle` (cancel, dependent promotion), and `ownership` (takeover). This module is the
 //! one public surface.
 
 use std::collections::HashSet;
@@ -31,12 +32,14 @@ mod drafts;
 mod editing;
 mod lifecycle;
 mod ownership;
+pub(crate) mod scheduling;
 
 pub use control::{control_target, ControlTarget};
 pub use drafts::{create_draft, trigger_task};
 pub use editing::{create_task, update_task};
 pub use lifecycle::{cancel_task, promote_siblings};
 pub use ownership::take_ownership;
+pub use scheduling::{due_draft_ids, trigger_due_draft};
 
 /// Emit the `task.created` event shared by Task submission and Bundle import.
 pub(crate) fn created_event(row: &TaskRow, now_ms: i64) -> HubEventEnvelope {

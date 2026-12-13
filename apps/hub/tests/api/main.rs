@@ -16,6 +16,7 @@ mod drafts;
 mod errors;
 mod events;
 mod identity;
+mod inbox;
 mod metrics;
 mod reads;
 mod reports;

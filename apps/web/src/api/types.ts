@@ -119,11 +119,10 @@ export interface TaskDefinition {
   externalReferences: string[];
   routing: TaskRoutingHints;
   execution: TaskExecutionHints;
-  /**
-   * Draft-only manual-repeat setting; absent means false. A repeat draft's
-   * authorized manual trigger creates one successor draft.
-   */
+  /** Each authorized release creates one successor when true. */
   repeat?: boolean;
+  triggerAtMs?: number;
+  repeatEverySeconds?: number;
   metadata: Record<string, unknown>;
 }
 
@@ -408,6 +407,8 @@ export type SnapshotTaskSummary = SnapshotTaskSummaryFields & TaskState;
 
 /** Every Snapshot Task summary member except the flattened `kind` and `status` pair. */
 export interface SnapshotTaskSummaryFields {
+  triggerAtMs?: number;
+  repeatEverySeconds?: number;
   id: TaskId;
   parentTaskId: TaskId | null;
   rootTaskId: TaskId;
@@ -743,7 +744,8 @@ export type HubEventKind =
   | "worker.metrics_reported"
   | "settings.security_trust"
   | "admin.credential_revoked"
-  | "admin.web_token_changed";
+  | "admin.web_token_changed"
+  | "inbox.changed";
 
 /** One live invalidation. Refetch the current resource after a hint. */
 export interface HubEventEnvelope {

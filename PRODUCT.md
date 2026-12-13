@@ -31,9 +31,9 @@ This is a CLI-first, not UI-only or UI-optional, product. Agents primarily opera
 
 ## Scope
 
-The `0.1.0` contract covers the Task lifecycle, coordination groups, logical Spaces and scoped Prompts, three permission tiers, Worker enrollment and trust, official Harness execution and Activity capture, the HTTP/SSE Hub API, CLI and embedded Web UI. Drafts are manually triggered today; existing manual-completion control allows supported live Harnesses to accept further authorized input without restoring a native Session. The [architecture contract](docs/architecture/README.md) owns the exact current behavior and Explicit Non-Goals.
+The `0.1.0` contract covers the Task lifecycle, coordination groups, logical Spaces and scoped Prompts, three permission tiers, Worker enrollment and trust, official Harness execution and Activity capture, the HTTP/SSE Hub API, CLI and embedded Web UI. Drafts support manual and time-based release. Workers can report to a persistent operator Inbox. Existing manual-completion control allows supported live Harnesses to accept further authorized input without restoring a native Session. The [architecture contract](docs/architecture/README.md) owns the exact current behavior and Explicit Non-Goals.
 
-Future Worker implementations, a public Worker SDK, automatic Draft triggers and a persistent human-awareness channel are discussed in [#296](https://github.com/myrlet/myrlet/issues/296). They are product directions, not shipped features or implementation authorization. The proposal must not override the current architecture.
+Future Worker implementations and a public Worker SDK are discussed in [#296](https://github.com/myrlet/myrlet/issues/296). They are product directions, not shipped features or implementation authorization. The proposal must not override the current architecture.
 
 ## Portable Task results
 

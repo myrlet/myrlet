@@ -51,6 +51,12 @@ store_facade! {
     {
         commands::trigger_task(conn, &idempotency_key, &task_id, &request, &caller, now_ms)
     }
+    due_draft_ids(now_ms: i64) -> Vec<TaskId> {
+        commands::due_draft_ids(conn, now_ms)
+    }
+    trigger_due_draft(task_id: TaskId, now_ms: i64) -> Vec<HubEventEnvelope> {
+        commands::trigger_due_draft(conn, &task_id, now_ms)
+    }
     update_task(idempotency_key: String, task_id: TaskId, request: PendingTaskUpdate, caller: Coordinator, now_ms: i64)
         -> TaskMutation
     {

@@ -51,7 +51,7 @@ API; Workers still claim queued Tasks, and `preferredWorkerId` remains a soft pr
 
 ### Admin — system administration
 
-The Admin principal can perform all global Task reads and every Task coordination operation, and additionally:
+The Admin principal can perform all global Task reads and ordinary Task coordination operations, subject to the [standing draft authority](#standing-draft-authority) restriction. It can also:
 - Enroll, approve, and revoke Workers through the supported trust operations.
 - Issue, rotate, and revoke Worker credentials.
 - Set a Worker's permission tier to `worker` or `owner`, and set its display `name` and `roles`, through `PATCH /v1/workers/{id}`.
@@ -127,7 +127,15 @@ Ownership is a coordination boundary between Workers; per-Agent identity stays o
 - Any owner-tier Worker may create a Root Task of either kind. Coordination groups inherit the same subtree authority and cannot be claimed, cancelled or finished by command. **Takeover**: any owner-tier Worker may become owner of a Task via `POST /v1/tasks/{id}/owner`. Takeover is unconditional by design: ownership is a coordination boundary that prevents accidental cross-Worker writes, not an isolation boundary against another owner-tier Worker. Takeover invalidates the current Task. No ownership history is stored.
 - **Stored vs effective owner**: `ownerWorkerId` is the stored owner and may point at a revoked or demoted Worker. Authority comes only from an effective owner: the stored owner while it is unrevoked and owner-tier. A revoked or demoted owner keeps the record but loses its write authority; another owner-tier Worker takes over, or the Admin acts.
 - **Denial**: an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields; `requiredTier` / `currentTier` remain for tier denials only.
-- The Admin may perform every Task coordination action. Admin takeover clears `ownerWorkerId` and signals the change; Admin is not a synthetic Worker owner.
+- The Admin may perform every manual Task coordination action. Admin takeover clears `ownerWorkerId` and signals the change; Admin is not a synthetic Worker owner.
+
+### Standing draft authority
+
+Only the draft's direct effective owner may arm or retime a schedule. Admin and ancestor owners keep ordinary manual authority, including disarm. An ownerless draft requires Owner takeover before arming. Takeover, revocation, demotion or a definition edit by another principal clears the grant atomically. Promotion does not restore it. Being offline does not revoke ownership. The Hub verifies the direct owner's current authority in the release transaction without replaying a credential or acting as Admin.
+
+## Inbox authority
+
+A Worker credential supplies the immutable sender Worker ID. Only that sender may create, append or replace content and read its own eligible messages. Ordinary Workers require a Task they claimed. Owner-tier senders may omit the reference or name any fully readable Task. Check current identity, tier and Task visibility on every read and write, including replay. Hide inaccessible records as missing. A message gives no Task access. Admin alone reads the entire Inbox, receives its invalidations and manages the single shared read marker. Admin cannot send or change message content. These are ordinary authenticated client operations, independent of execution reports.
 
 ## Task Read Visibility
 

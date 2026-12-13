@@ -170,3 +170,80 @@ async fn update_body(hub: &Hub, url: &str, args: &[&str]) -> Value {
     assert_eq!(hub.all().last().unwrap().method, "PATCH");
     hub.all().pop().unwrap().body
 }
+
+#[tokio::test]
+async fn schedule_edits_keep_omitted_and_cleared_fields_distinct() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let patch = update_body(
+        &hub,
+        &url,
+        &[
+            "--trigger-at-ms",
+            "8000",
+            "--repeat",
+            "true",
+            "--repeat-every-seconds",
+            "60",
+        ],
+    )
+    .await;
+    assert_eq!(
+        patch,
+        json!({"triggerAtMs":8000,"repeat":true,"repeatEverySeconds":60})
+    );
+    assert_eq!(
+        update_body(&hub, &url, &["--clear-interval"]).await,
+        json!({"repeatEverySeconds":null})
+    );
+    assert_eq!(
+        update_body(&hub, &url, &["--clear-trigger"]).await,
+        json!({"triggerAtMs":null,"repeatEverySeconds":null})
+    );
+}
+
+#[tokio::test]
+async fn message_and_task_flags_never_cross_operation_boundaries() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let message = "message:msg_0123456789abcdef0123456789abcdef";
+    let task = "VDEF9MW1430B91M0";
+    for args in [
+        vec!["append", message, "--message", "more", "--steer"],
+        vec![
+            "append",
+            message,
+            "--message",
+            "more",
+            "--request-id",
+            "req",
+        ],
+        vec![
+            "append",
+            task,
+            "--message",
+            "more",
+            "--idempotency-key",
+            "key",
+        ],
+        vec!["create", "message", "--title", "oops", "--message", "hi"],
+        vec![
+            "create",
+            "task",
+            "--title",
+            "T",
+            "--repeat-every-seconds",
+            "60",
+        ],
+        vec!["update", message, "--read", "--message", "hi"],
+        vec!["update", message, "--read", "--unread"],
+        vec!["update", task, "--read"],
+        vec!["update", task, "--trigger-at-ms", "42", "--clear-trigger"],
+        vec!["show", "message:../tasks"],
+        vec!["list", "messages", "--limit", "51"],
+    ] {
+        let (code, _, err) = ok_err(&args, &url).await;
+        assert_eq!(code, ExitCode::from(2), "{args:?}: {err}");
+    }
+    assert!(hub.all().is_empty());
+}

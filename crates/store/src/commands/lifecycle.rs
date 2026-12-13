@@ -52,6 +52,9 @@ pub fn cancel_task(
     }
     let claimed = row.claimed_worker_id.clone();
     transition_task(&tx, &row, TaskStatus::Cancelled, now_ms)?;
+    if row.trigger_at_ms.is_some() {
+        super::scheduling::clear_task_schedule(&tx, task_id, now_ms)?;
+    }
     tx.execute(
         "UPDATE tasks SET cancel_reason = ?1 WHERE id = ?2",
         params![request.reason, task_id.as_str()],

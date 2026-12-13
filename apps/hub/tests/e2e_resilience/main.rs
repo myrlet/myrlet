@@ -22,4 +22,5 @@ mod owner_loop;
 mod progress;
 mod real_harness;
 mod result_boundary;
+mod scheduled_inbox;
 mod sse_shutdown;

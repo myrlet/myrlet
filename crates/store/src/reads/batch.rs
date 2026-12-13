@@ -85,6 +85,8 @@ impl Derived {
             blocked_by: self.blocked_by.remove(id).unwrap_or_default(),
             space_id: row.space_id.clone(),
             title: row.title.clone(),
+            trigger_at_ms: row.trigger_at_ms,
+            repeat_every_seconds: row.repeat_every_seconds,
             state: state(row, &self.groups),
             created_at_ms: row.created_at_ms,
             updated_at_ms: row.updated_at_ms,

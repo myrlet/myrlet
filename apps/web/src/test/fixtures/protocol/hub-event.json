@@ -155,5 +155,10 @@
     "kind": "admin.web_token_changed",
     "createdAtMs": 1797110010000,
     "payload": {}
+  },
+  {
+    "kind": "inbox.changed",
+    "createdAtMs": 1797110011000,
+    "payload": {}
   }
 ]

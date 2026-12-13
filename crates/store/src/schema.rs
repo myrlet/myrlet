@@ -5,7 +5,7 @@
 
 use rusqlite::Connection;
 
-const FORMAT: i64 = 0x4D59_5201; // MYR, format 1
+const FORMAT: i64 = 0x4D59_5202; // MYR, format 2
 
 use protocol::DEFAULT_HUB_PROMPT;
 
@@ -102,6 +102,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     title                  TEXT NOT NULL,
     definition_json        TEXT NOT NULL,
     status                 TEXT,
+    trigger_at_ms          INTEGER AS (CASE WHEN status='draft' THEN json_extract(definition_json, '$.triggerAtMs') END),
+    repeat_every_seconds   INTEGER AS (CASE WHEN status='draft' THEN json_extract(definition_json, '$.repeatEverySeconds') END),
     owner_worker_id        TEXT,
     claimed_worker_id      TEXT,
     slot_id                TEXT,
@@ -189,6 +191,19 @@ CREATE TABLE IF NOT EXISTS workers (
     created_at_ms    INTEGER NOT NULL,
     rotated_at_ms    INTEGER
 );
+
+CREATE TABLE inbox_messages (
+    id               TEXT PRIMARY KEY NOT NULL,
+    sender_worker_id TEXT NOT NULL REFERENCES workers(worker_id),
+    task_id          TEXT REFERENCES tasks(id),
+    markdown         TEXT NOT NULL,
+    created_at_ms    INTEGER NOT NULL,
+    updated_at_ms    INTEGER NOT NULL,
+    read_at_ms       INTEGER
+);
+CREATE INDEX idx_inbox_created ON inbox_messages(created_at_ms, id);
+CREATE INDEX idx_inbox_sender ON inbox_messages(sender_worker_id, created_at_ms, id);
+CREATE INDEX idx_tasks_due ON tasks(trigger_at_ms, id) WHERE trigger_at_ms IS NOT NULL;
 
 -- Append-only Worker resource history. Every accepted sample is its own row; the latest
 -- projection is `MAX(sample_seq)` per Worker and never overwrites an older sample.
@@ -326,7 +341,7 @@ mod tests {
 
     #[test]
     fn unknown_formats_do_not_touch_operator_data() {
-        for version in [0, 1, FORMAT + 1] {
+        for version in [0, 1, FORMAT - 1, FORMAT + 1] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("hub.sqlite");
             let conn = Connection::open(&path).unwrap();

@@ -56,8 +56,7 @@ pub async fn create_task(
 
 /// `POST /v1/tasks/drafts`: capture a Task without authorizing execution.
 ///
-/// A title suffices; the complete executable definition is required only when an authorized
-/// manual trigger releases the existing Task ID.
+/// A title suffices for an unscheduled draft. Arming requires a complete definition.
 pub async fn create_draft(
     State(state): State<HubState>,
     headers: HeaderMap,
