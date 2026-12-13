@@ -4,13 +4,13 @@
  *
  * The Filter popover owns the All / Active & Blocked perspective, the status
  * multi-select, and the active Worker / lineage tokens. It is only mounted for
- * the Topology projection; Worker Slots has no status narrowing of its own.
+ * the Topology projection; By Worker has no status narrowing of its own.
  *
  * Every value is a Hub fact; nothing here infers health, progress, or a verdict.
  */
 
 import { Kbd } from "./Kbd";
-import { useEffect, useId, useRef, useState } from "react";
+import { DropdownMenu, MenuCheckbox, MenuItem, MenuRadio, MenuRadioGroup } from "../shared/ui/DropdownMenu";
 import type { RefObject } from "react";
 import {
   Cpu,
@@ -32,7 +32,7 @@ import { formatCount } from "../format";
 import type { TaskPerspective } from "../model/taskFilters";
 import { THEMES } from "../state/useAppearance";
 import type { Theme } from "../state/useAppearance";
-import { useEscapeLayer } from "../state/useEscapeLayer";
+import { Popover } from "../shared/ui/Popover";
 import { BrandMark } from "./BrandMark";
 import { StatusMenu } from "./StatusMenu";
 
@@ -81,12 +81,6 @@ export function FilterPopover(props: FilterPopoverProps) {
     isolated,
     onClearIsolation,
   } = props;
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const popoverRef = useRef<HTMLDivElement | null>(null);
-  const popoverId = useId();
-
   /* A non-default filter is either an explicit perspective or one selected
      status. The trigger states how many are applied, never the raw total. */
   const nonDefaultCount = statuses.size + (perspective === "active" ? 1 : 0);
@@ -95,152 +89,108 @@ export function FilterPopover(props: FilterPopoverProps) {
       ? "Filter Tasks"
       : `Filter, ${nonDefaultCount} non-default filter${nonDefaultCount === 1 ? "" : "s"}`;
 
-  useEscapeLayer(open, () => {
-    setOpen(false);
-    triggerRef.current?.focus();
-  });
-
-  useEffect(() => {
-    if (!open) return;
-    const firstControl = popoverRef.current?.querySelector<HTMLElement>(
-      "button:not([disabled])",
-    );
-    firstControl?.focus();
-    const onPointerDown = (event: MouseEvent): void => {
-      const target = event.target;
-      if (!(target instanceof Node)) return;
-      if (rootRef.current?.contains(target) || popoverRef.current?.contains(target)) {
-        return;
-      }
-      /* The status menu is portaled to the body, but it belongs to this
-         popover: choosing a status must not dismiss the whole filter surface. */
-      if (target instanceof Element && target.closest(".filter-status-menu")) {
-        return;
-      }
-      setOpen(false);
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-    };
-  }, [open]);
-
   const clearAll = (): void => {
     if (perspective !== "all") onSelectPerspective("all");
     onClearStatuses();
   };
 
   return (
-    <div className="workspace-filter" ref={rootRef}>
-      <button
-        ref={triggerRef}
-        type="button"
-        className="workspace-filter-trigger workspace-bar-action"
-        data-active={nonDefaultCount > 0 ? "true" : undefined}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls={open ? popoverId : undefined}
-        aria-label={filterLabel}
-        title={filterLabel}
-        onClick={() => setOpen((current) => !current)}
+    <div className="workspace-filter">
+      <Popover
+        label="Filters"
+        className="workspace-filter-popover"
+        trigger={
+          <button
+            type="button"
+            className="workspace-filter-trigger workspace-bar-action"
+            data-active={nonDefaultCount > 0 || undefined}
+            aria-label={filterLabel}
+            title={filterLabel}
+          >
+            <SlidersHorizontal size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span>Filter</span>
+            {nonDefaultCount > 0 ? (
+              <span className="workspace-filter-count tabular" aria-hidden="true">
+                {nonDefaultCount}
+              </span>
+            ) : null}
+          </button>
+        }
       >
-        <SlidersHorizontal size={14} strokeWidth={1.75} aria-hidden="true" />
-        <span>Filter</span>
-        {nonDefaultCount > 0 ? (
-          <span className="workspace-filter-count tabular" aria-hidden="true">
-            {nonDefaultCount}
-          </span>
-        ) : null}
-      </button>
-
-      {open ? (
-        <div
-          ref={popoverRef}
-          id={popoverId}
-          className="workspace-filter-popover"
-          role="dialog"
-          aria-label="Filters"
-        >
-          <section className="workspace-filter-section">
-            <span className="workspace-filter-label">Perspective</span>
-            <div className="perspective-switch" role="group" aria-label="Focus perspective">
-              <button
-                type="button"
-                className="perspective-btn"
-                data-active={perspective === "all" || perspective === "recent"}
-                aria-pressed={perspective === "all" || perspective === "recent"}
-                onClick={() => onSelectPerspective("all")}
-                title={
-                  archivedCount > 0
-                    ? `Every loaded Task, including ${formatCount(archivedCount)} archived`
-                    : "Every loaded Task"
-                }
-              >
-                <span>All</span>
-              </button>
-              <button
-                type="button"
-                className="perspective-btn"
-                data-active={perspective === "active"}
-                aria-pressed={perspective === "active"}
-                onClick={() => onSelectPerspective("active")}
-                title="Dispatched, Held, and Queued Tasks"
-              >
-                <span>Active &amp; Blocked</span>
-                <span className="tabular">{formatCount(activeCount)}</span>
-              </button>
-            </div>
-          </section>
-
-          <section className="workspace-filter-section">
-            <span className="workspace-filter-label">Status</span>
-            <StatusMenu
-              statuses={statuses}
-              counts={statusCounts}
-              onToggle={onToggleStatus}
-              onClear={onClearStatuses}
-            />
-          </section>
-
-          {workerToken === null && !isolated && nonDefaultCount === 0 ? null : (
-            <div className="island-tokens workspace-filter-tokens">
-              {workerToken === null ? null : (
-                <span className="island-token">
-                  <Cpu size={11} strokeWidth={1.75} aria-hidden="true" />
-                  <span className="island-token-label">{workerToken}</span>
-                  <button
-                    type="button"
-                    className="island-token-clear"
-                    aria-label={`Clear ${workerToken}`}
-                    onClick={onClearWorker}
-                  >
-                    <X size={10} strokeWidth={1.75} aria-hidden="true" />
-                  </button>
-                </span>
-              )}
-              {isolated ? (
-                <span className="island-token" data-tone="isolate">
-                  <span className="island-token-label">Lineage isolated</span>
-                  <button
-                    type="button"
-                    className="island-token-clear"
-                    aria-label="Clear lineage isolation"
-                    onClick={onClearIsolation}
-                  >
-                    <X size={10} strokeWidth={1.75} aria-hidden="true" />
-                  </button>
-                </span>
-              ) : null}
-            </div>
-          )}
-
-          {nonDefaultCount > 0 ? (
-            <button type="button" className="workspace-filter-clear" onClick={clearAll}>
-              Clear filters
+        <section className="workspace-filter-section">
+          <span className="workspace-filter-label">Perspective</span>
+          <div className="perspective-switch" role="group" aria-label="Focus perspective">
+            <button
+              type="button"
+              className="perspective-btn"
+              data-active={perspective === "all" || perspective === "recent"}
+              aria-pressed={perspective === "all" || perspective === "recent"}
+              onClick={() => onSelectPerspective("all")}
+              title={
+                archivedCount > 0
+                  ? `Every loaded Task, including ${formatCount(archivedCount)} archived`
+                  : "Every loaded Task"
+              }
+            >
+              <span>All</span>
             </button>
-          ) : null}
-        </div>
-      ) : null}
+            <button
+              type="button"
+              className="perspective-btn"
+              data-active={perspective === "active"}
+              aria-pressed={perspective === "active"}
+              onClick={() => onSelectPerspective("active")}
+              title="Dispatched, Held, and Queued Tasks"
+            >
+              <span>Active &amp; Blocked</span>
+              <span className="tabular">{formatCount(activeCount)}</span>
+            </button>
+          </div>
+        </section>
+
+        <section className="workspace-filter-section">
+          <span className="workspace-filter-label">Status</span>
+          <StatusMenu statuses={statuses} counts={statusCounts} onToggle={onToggleStatus} onClear={onClearStatuses} />
+        </section>
+
+        {workerToken === null && !isolated && nonDefaultCount === 0 ? null : (
+          <div className="island-tokens workspace-filter-tokens">
+            {workerToken === null ? null : (
+              <span className="island-token">
+                <Cpu size={11} strokeWidth={1.75} aria-hidden="true" />
+                <span className="island-token-label">{workerToken}</span>
+                <button
+                  type="button"
+                  className="island-token-clear"
+                  aria-label={`Clear ${workerToken}`}
+                  onClick={onClearWorker}
+                >
+                  <X size={10} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </span>
+            )}
+            {isolated ? (
+              <span className="island-token" data-tone="isolate">
+                <span className="island-token-label">Lineage isolated</span>
+                <button
+                  type="button"
+                  className="island-token-clear"
+                  aria-label="Clear lineage isolation"
+                  onClick={onClearIsolation}
+                >
+                  <X size={10} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </span>
+            ) : null}
+          </div>
+        )}
+
+        {nonDefaultCount > 0 ? (
+          <button type="button" className="workspace-filter-clear" onClick={clearAll}>
+            Clear filters
+          </button>
+        ) : null}
+      </Popover>
     </div>
   );
 }
@@ -278,205 +228,130 @@ export function RightIsland(props: RightIslandProps) {
     onChangeSecurityTrust,
     settingsTriggerRef,
   } = props;
-  const [menuOpen, setMenuOpen] = useState(false);
-  const settingsRef = useRef<HTMLDivElement | null>(null);
-  const localTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const triggerRef = settingsTriggerRef ?? localTriggerRef;
-  const popoverRef = useRef<HTMLDivElement | null>(null);
-
-  useEscapeLayer(menuOpen, () => {
-    setMenuOpen(false);
-    triggerRef.current?.focus();
-  });
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const firstItem = popoverRef.current?.querySelector<HTMLElement>(
-      'button:not([disabled]), [role="menuitem"]:not([disabled]), [role="menuitemradio"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled])',
-    );
-    firstItem?.focus();
-    const onPointerDown = (event: MouseEvent): void => {
-      const target = event.target;
-      if (target instanceof Node && settingsRef.current?.contains(target)) return;
-      setMenuOpen(false);
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-    };
-  }, [menuOpen]);
-
   return (
-    <div className="settings-menu-wrap workspace-settings" ref={settingsRef}>
-      <button
-        ref={triggerRef}
-        type="button"
-        className="icon-button workspace-settings-trigger"
-        aria-label="Settings and theme"
-        aria-haspopup="menu"
-        aria-expanded={menuOpen}
-        title="Settings and theme"
-        onClick={() => setMenuOpen((current) => !current)}
+    <div className="settings-menu-wrap workspace-settings">
+      <DropdownMenu
+        label="Settings"
+        className="settings-popover"
+        trigger={
+          <button
+            ref={settingsTriggerRef}
+            type="button"
+            className="icon-button workspace-settings-trigger"
+            aria-label="Settings and theme"
+            title="Settings and theme"
+          >
+            <Settings size={15} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        }
       >
-        <Settings size={15} strokeWidth={1.75} aria-hidden="true" />
-      </button>
-
-      {menuOpen ? (
-        <div
-          ref={popoverRef}
-          className="settings-popover"
-          role="menu"
-          aria-label="Settings"
-          onKeyDown={(event) => {
-            if (
-              event.key !== "ArrowDown" &&
-              event.key !== "ArrowUp" &&
-              event.key !== "Home" &&
-              event.key !== "End"
-            ) {
-              return;
-            }
-            const items = Array.from(
-              popoverRef.current?.querySelectorAll<HTMLElement>(
-                '[role^="menuitem"]:not([disabled])',
-              ) ?? [],
+        <div className="settings-section-label">Appearance</div>
+        <MenuRadioGroup className="theme-segment" aria-label="Appearance" value={theme} onValueChange={onChangeTheme}>
+          {THEMES.map((option) => {
+            const Icon = THEME_ICONS[option.id];
+            const active = theme === option.id;
+            return (
+              <MenuRadio
+                key={option.id}
+                value={option.id}
+                closeOnClick={false}
+                className="theme-segment-btn"
+                data-active={active}
+              >
+                <Icon size={13} strokeWidth={1.75} aria-hidden="true" />
+                <span>{option.label}</span>
+              </MenuRadio>
             );
-            if (items.length === 0) return;
-            event.preventDefault();
-            const current = items.indexOf(document.activeElement as HTMLElement);
-            const next =
-              event.key === "Home"
-                ? 0
-                : event.key === "End"
-                  ? items.length - 1
-                  : event.key === "ArrowDown"
-                    ? (current + 1) % items.length
-                    : (current - 1 + items.length) % items.length;
-            items[next]?.focus();
+          })}
+        </MenuRadioGroup>
+
+        <div className="settings-divider" role="separator" />
+
+        <div className="settings-section-label">Security &amp; trust</div>
+        <div className="settings-trust" role="group" aria-label="Security and trust">
+          <MenuCheckbox
+            className="settings-menu-item"
+            checked={settings?.requireWorkerApproval ?? false}
+            disabled={settings === null || settingsBusy}
+            onClick={() => {
+              if (settings === null) return;
+              void onChangeSecurityTrust({
+                requireWorkerApproval: !settings.requireWorkerApproval,
+              }).catch(() => undefined);
+            }}
+          >
+            <span className="settings-menu-item-label">Require Worker approval</span>
+            <span className="settings-switch" data-on={settings?.requireWorkerApproval ?? false} aria-hidden="true" />
+          </MenuCheckbox>
+          {settingsError ? (
+            <p className="settings-hint settings-hint-error" role="alert">
+              {settingsError}
+            </p>
+          ) : null}
+        </div>
+
+        <div className="settings-divider" role="separator" />
+
+        <MenuItem
+          className="settings-menu-item"
+          onClick={() => {
+            onOpenWorkers();
           }}
         >
-          <div className="settings-section-label">Appearance</div>
-          <div className="theme-segment" role="group" aria-label="Appearance">
-            {THEMES.map((option) => {
-              const Icon = THEME_ICONS[option.id];
-              const active = theme === option.id;
-              return (
-                <button
-                  key={option.id}
-                  type="button"
-                  className="theme-segment-btn"
-                  role="menuitemradio"
-                  aria-checked={active}
-                  data-active={active}
-                  onClick={() => onChangeTheme(option.id)}
-                >
-                  <Icon size={13} strokeWidth={1.75} aria-hidden="true" />
-                  <span>{option.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          <Layers size={14} aria-hidden="true" />
+          <span className="settings-menu-item-label">Manage workers</span>
+          <ChevronRight size={13} aria-hidden="true" />
+        </MenuItem>
 
-          <div className="settings-divider" role="separator" />
+        <MenuItem
+          className="settings-menu-item"
 
-          <div className="settings-section-label">Security &amp; trust</div>
-          <div className="settings-trust" role="group" aria-label="Security and trust">
-            <button
-              type="button"
-              className="settings-menu-item"
-              role="menuitemcheckbox"
-              aria-checked={settings?.requireWorkerApproval ?? false}
-              disabled={settings === null || settingsBusy}
-              onClick={() => {
-                if (settings === null) return;
-                void onChangeSecurityTrust({
-                  requireWorkerApproval: !settings.requireWorkerApproval,
-                }).catch(() => undefined);
-              }}
-            >
-              <span className="settings-menu-item-label">Require Worker approval</span>
-              <span
-                className="settings-switch"
-                data-on={settings?.requireWorkerApproval ?? false}
-                aria-hidden="true"
-              />
-            </button>
-            {settingsError ? (
-              <p className="settings-hint settings-hint-error" role="alert">
-                {settingsError}
-              </p>
-            ) : null}
-          </div>
+          onClick={() => {
+            onOpenCapabilities();
+          }}
+        >
+          <SlidersHorizontal size={14} strokeWidth={1.75} aria-hidden="true" />
+          <span className="settings-menu-item-label">Capabilities</span>
+          <ChevronRight size={13} aria-hidden="true" />
+        </MenuItem>
 
-          <div className="settings-divider" role="separator" />
+        <MenuItem
+          className="settings-menu-item"
 
-          <button type="button" className="settings-menu-item" role="menuitem" onClick={() => {
-            setMenuOpen(false);
-            onOpenWorkers();
-          }}>
-            <Layers size={14} aria-hidden="true" />
-            <span className="settings-menu-item-label">Manage workers</span>
-            <ChevronRight size={13} aria-hidden="true" />
-          </button>
+          onClick={() => {
+            onOpenAdminAccess();
+          }}
+        >
+          <KeyRound size={14} strokeWidth={1.75} aria-hidden="true" />
+          <span className="settings-menu-item-label">Admin access</span>
+          <ChevronRight size={13} aria-hidden="true" />
+        </MenuItem>
 
-          <button
-            type="button"
-            className="settings-menu-item"
-            role="menuitem"
-            onClick={() => {
-              setMenuOpen(false);
-              onOpenCapabilities();
-            }}
-          >
-            <SlidersHorizontal size={14} strokeWidth={1.75} aria-hidden="true" />
-            <span className="settings-menu-item-label">Capabilities</span>
-            <ChevronRight size={13} aria-hidden="true" />
-          </button>
+        <div className="settings-divider" role="separator" />
 
-          <button
-            type="button"
-            className="settings-menu-item"
-            role="menuitem"
-            onClick={() => {
-              setMenuOpen(false);
-              onOpenAdminAccess();
-            }}
-          >
-            <KeyRound size={14} strokeWidth={1.75} aria-hidden="true" />
-            <span className="settings-menu-item-label">Admin access</span>
-            <ChevronRight size={13} aria-hidden="true" />
-          </button>
+        <MenuItem
+          className="settings-menu-item"
 
-          <div className="settings-divider" role="separator" />
+          onClick={() => {
+            onOpenShortcuts();
+          }}
+        >
+          <Keyboard size={14} strokeWidth={1.75} aria-hidden="true" />
+          <span className="settings-menu-item-label">Keyboard shortcuts</span>
+          <Kbd>?</Kbd>
+        </MenuItem>
+        <MenuItem
+          className="settings-menu-item settings-menu-item-danger"
 
-          <button
-            type="button"
-            className="settings-menu-item"
-            role="menuitem"
-            onClick={() => {
-              setMenuOpen(false);
-              onOpenShortcuts();
-            }}
-          >
-            <Keyboard size={14} strokeWidth={1.75} aria-hidden="true" />
-            <span className="settings-menu-item-label">Keyboard shortcuts</span>
-            <Kbd>?</Kbd>
-          </button>
-          <button
-            type="button"
-            className="settings-menu-item settings-menu-item-danger"
-            role="menuitem"
-            disabled={disconnectPending}
-            onClick={() => {
-              setMenuOpen(false);
-              onDisconnect();
-            }}
-          >
-            <Power size={14} strokeWidth={1.75} aria-hidden="true" />
-            <span className="settings-menu-item-label">Disconnect</span>
-          </button>
-        </div>
-      ) : null}
+          disabled={disconnectPending}
+          onClick={() => {
+            onDisconnect();
+          }}
+        >
+          <Power size={14} strokeWidth={1.75} aria-hidden="true" />
+          <span className="settings-menu-item-label">Disconnect</span>
+        </MenuItem>
+      </DropdownMenu>
     </div>
   );
 }

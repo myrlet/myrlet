@@ -8,7 +8,7 @@
  * never "online"; a preferred Worker is labelled as a preference and never as
  * an assignment.
  *
- * The graph index is the one dependency lookup used by Topology, Worker Slots,
+ * The graph index is the one dependency lookup used by Topology, By Worker,
  * and the Overview relations: parent/child, upstream dependencies, and the
  * downstream Tasks that declare this Task as a dependency, all from the global
  * Snapshot.
@@ -33,6 +33,7 @@ import {
   formatProgressCounts,
   formatRelativeTime,
 } from "../format";
+import { cardFacts, outputsOf, stepPace } from "./triage";
 import { shortId } from "./shortId";
 import { taskDisplayTitle } from "./taskDisplay";
 import { taskParentId, type TaskTreeSource } from "./taskIndex";
@@ -44,6 +45,7 @@ import { isWorkerOnline, workerLabel } from "./workerPresence";
 
 /** One Task as it appears in a relationship list (title and status only). */
 export interface TaskGraphRow {
+  readonly progressSummary?: ProgressSummary | null;
   readonly id: string;
   readonly title: string;
   readonly status: TaskStatus;
@@ -68,9 +70,7 @@ export interface TaskRelationIndex {
 }
 
 export function sourceTitle(task: TaskTreeSource): string {
-  return taskDisplayTitle(
-    "task" in task ? { id: task.id, title: task.task.title } : task,
-  );
+  return taskDisplayTitle("task" in task ? { id: task.id, title: task.task.title } : task);
 }
 
 export function sourceDependencies(task: TaskTreeSource): readonly string[] {
@@ -82,7 +82,7 @@ export function sourceSourceTaskId(task: TaskTreeSource): string | null {
 }
 
 function rowFor(task: TaskTreeSource): TaskGraphRow {
-  return { id: task.id, title: sourceTitle(task), status: task.status };
+  return { id: task.id, title: sourceTitle(task), status: task.status, progressSummary: progressSummaryOf(task) };
 }
 
 /**
@@ -148,10 +148,7 @@ export function buildTaskRelationIndex(
  * and source/retry provenance. Selection focus is a one-hop fact, never a
  * transitive graph walk.
  */
-export function relatedTaskIds(
-  index: TaskRelationIndex,
-  selectedTaskId: string | null,
-): ReadonlySet<string> {
+export function relatedTaskIds(index: TaskRelationIndex, selectedTaskId: string | null): ReadonlySet<string> {
   if (selectedTaskId === null) return new Set();
   const related = new Set<string>([selectedTaskId]);
   const addRows = (rows: readonly TaskGraphRow[] | undefined): void => {
@@ -179,22 +176,14 @@ export function relatedTaskIds(
  * approved, not revoked, reports every required name, and reports no unknown
  * name. A missing inventory satisfies nothing (zero facts are not a match).
  */
-export function workerMeetsCapabilities(
-  worker: WorkerRecord,
-  required: readonly string[],
-): boolean {
+export function workerMeetsCapabilities(worker: WorkerRecord, required: readonly string[]): boolean {
   if (!isWorkerOnline(worker)) return false;
   const reported = worker.inventory?.capabilities ?? [];
   const unknown = new Set(worker.unknownCapabilities);
-  return required.every(
-    (capability) => reported.includes(capability) && !unknown.has(capability),
-  );
+  return required.every((capability) => reported.includes(capability) && !unknown.has(capability));
 }
 
-export function hasEligibleWorker(
-  workers: readonly WorkerRecord[],
-  required: readonly string[],
-): boolean {
+export function hasEligibleWorker(workers: readonly WorkerRecord[], required: readonly string[]): boolean {
   return required.length > 0 && workers.some((worker) => workerMeetsCapabilities(worker, required));
 }
 
@@ -254,20 +243,14 @@ export interface TaskSignal {
 /** Elapsed time only from a recorded end stamp; `updatedAtMs` keeps moving. */
 export function recordedElapsed(task: TaskTreeSource): string | null {
   const finishedAtMs = task.finishedAtMs;
-  if (
-    finishedAtMs === null ||
-    !Number.isFinite(task.createdAtMs) ||
-    !Number.isFinite(finishedAtMs)
-  ) {
+  if (finishedAtMs === null || !Number.isFinite(task.createdAtMs) || !Number.isFinite(finishedAtMs)) {
     return null;
   }
   return formatDuration(task.createdAtMs, finishedAtMs);
 }
 
 export function cancelAnswer(cancelState: CancelState | null): string {
-  return cancelState === null
-    ? "Cancellation answer not recorded"
-    : CANCEL_STATE_LABELS[cancelState];
+  return cancelState === null ? "Cancellation answer not recorded" : CANCEL_STATE_LABELS[cancelState];
 }
 
 function simpleSignal(
@@ -290,8 +273,8 @@ export function progressSummaryOf(task: TaskTreeSource): ProgressSummary | null 
   if ("progressSummary" in task) return task.progressSummary;
   if (!task.progress) return null;
   const totalSteps = task.progress.length;
-  const resolvedSteps = task.progress.filter(step => step.status === "done" || step.status === "skipped").length;
-  return { totalSteps, resolvedSteps, percentage: totalSteps ? Math.round(100 * resolvedSteps / totalSteps) : null };
+  const resolvedSteps = task.progress.filter((step) => step.status === "done" || step.status === "skipped").length;
+  return { totalSteps, resolvedSteps, percentage: totalSteps ? Math.round((100 * resolvedSteps) / totalSteps) : null };
 }
 
 function routingOf(task: TaskTreeSource) {
@@ -301,8 +284,8 @@ function routingOf(task: TaskTreeSource) {
 /** Requirements must coexist on one eligible Worker, even if their union covers all names. */
 export function matchCapabilities(workers: readonly WorkerRecord[], required: readonly string[]) {
   const online = workers.filter(isWorkerOnline);
-  const eligible = online.filter(worker => workerMeetsCapabilities(worker, required));
-  const missing = required.filter(cap => !online.some(worker => workerMeetsCapabilities(worker, [cap])));
+  const eligible = online.filter((worker) => workerMeetsCapabilities(worker, required));
+  const missing = required.filter((cap) => !online.some((worker) => workerMeetsCapabilities(worker, [cap])));
   return { eligible, missing };
 }
 
@@ -317,8 +300,14 @@ function buildSignal(
   if (!blockedFirst && match && required.length && workers.length && !match.eligible.length) {
     const { missing } = match;
     const rest = missing.length > 1 ? ` +${missing.length - 1}` : "";
-    const text = missing.length ? `Missing capability · ${missing[0]}${rest}` : "No Worker matches all required capabilities";
-    return simpleSignal(text, `No online approved Worker reports all required capabilities: ${required.join(", ")}`, "missing-capability");
+    const text = missing.length
+      ? `Missing capability · ${missing[0]}${rest}`
+      : "No Worker matches all required capabilities";
+    return simpleSignal(
+      text,
+      `No online approved Worker reports all required capabilities: ${required.join(", ")}`,
+      "missing-capability",
+    );
   }
 
   switch (task.status) {
@@ -339,9 +328,10 @@ function buildSignal(
 
     case "queued": {
       const eligible = match?.eligible ?? [];
-      const compatible = completionPolicy === "manual"
-        ? eligible.filter(worker => worker.inventory?.executors.some(e => e.kind !== "process"))
-        : eligible;
+      const compatible =
+        completionPolicy === "manual"
+          ? eligible.filter((worker) => worker.inventory?.executors.some((e) => e.kind !== "process"))
+          : eligible;
       if (allEligibleSlotsFull(compatible)) {
         return simpleSignal("Waiting for a free Slot", "Waiting for a free Slot", "slot");
       }
@@ -351,12 +341,10 @@ function buildSignal(
     case "dispatched": {
       const summary = progressSummaryOf(task);
       if (summary === null || summary.totalSteps === 0) {
-        return simpleSignal(
-          "Claimed · no progress reported",
-          "Claimed, no progress reported",
-          "missing-progress",
-          ["Claimed", "no progress reported"],
-        );
+        return simpleSignal("Claimed · no progress reported", "Claimed, no progress reported", "missing-progress", [
+          "Claimed",
+          "no progress reported",
+        ]);
       }
       const text = `${formatProgressCounts(summary)} steps`;
       return {
@@ -371,10 +359,7 @@ function buildSignal(
 
     case "finished": {
       const summary = progressSummaryOf(task);
-      const stepsText =
-        summary !== null && summary.totalSteps > 0
-          ? `${formatProgressCounts(summary)} steps`
-          : null;
+      const stepsText = summary !== null && summary.totalSteps > 0 ? `${formatProgressCounts(summary)} steps` : null;
       const elapsed = recordedElapsed(task);
       const tokens = [stepsText, elapsed].filter((part): part is string => Boolean(part));
       if (tokens.length === 0) {
@@ -388,13 +373,10 @@ function buildSignal(
       const elapsed = recordedElapsed(task);
       const answer = cancelAnswer(task.cancelState);
       const noteworthy =
-        task.cancelState === "uncertain" ||
-        task.cancelState === "failed" ||
-        task.cancelState === "unsupported";
-      const tokens = [
-        noteworthy && task.cancelState !== "uncertain" ? answer : null,
-        elapsed,
-      ].filter((part): part is string => Boolean(part));
+        task.cancelState === "uncertain" || task.cancelState === "failed" || task.cancelState === "unsupported";
+      const tokens = [noteworthy && task.cancelState !== "uncertain" ? answer : null, elapsed].filter(
+        (part): part is string => Boolean(part),
+      );
       const text = tokens.join(" · ");
       return {
         text,
@@ -436,9 +418,7 @@ function workerPresentation(
 
   if (claimedWorkerId !== null) {
     const record = workerById.get(claimedWorkerId);
-    const online =
-      onlineByWorkerId?.get(claimedWorkerId) ??
-      (record === undefined ? null : isWorkerOnline(record));
+    const online = onlineByWorkerId?.get(claimedWorkerId) ?? (record === undefined ? null : isWorkerOnline(record));
     const label = record === undefined ? shortId(claimedWorkerId) : workerLabel(record);
     const status = online === null ? "presence unknown" : online ? "online" : "offline";
     return {
@@ -453,9 +433,7 @@ function workerPresentation(
 
   if (preferredWorkerId !== null) {
     const record = workerById.get(preferredWorkerId);
-    const online =
-      onlineByWorkerId?.get(preferredWorkerId) ??
-      (record === undefined ? null : isWorkerOnline(record));
+    const online = onlineByWorkerId?.get(preferredWorkerId) ?? (record === undefined ? null : isWorkerOnline(record));
     const label = record === undefined ? shortId(preferredWorkerId) : workerLabel(record);
     return {
       kind: "preferred",
@@ -532,10 +510,13 @@ export function progressPresentation(
       ariaText: "Empty plan",
     };
   }
-  const segments: ProgressSegmentState[] = steps?.length === total ? steps.map(step => {
-    if (step.status === "done" || step.status === "skipped") return "filled";
-    return status === "dispatched" && step.status === "running" ? "next" : "pending";
-  }) : Array.from({ length: total }, (_, i) => i < resolved ? "filled" : "pending");
+  const segments: ProgressSegmentState[] =
+    steps?.length === total
+      ? steps.map((step) => {
+          if (step.status === "done" || step.status === "skipped") return "filled";
+          return status === "dispatched" && step.status === "running" ? "next" : "pending";
+        })
+      : Array.from({ length: total }, (_, i) => (i < resolved ? "filled" : "pending"));
   const activeFrontier = segments.includes("next");
   return {
     kind: "steps",
@@ -552,7 +533,17 @@ export function progressPresentation(
 /* --------------------------------------------------------------------- */
 
 export interface TaskPresentationContext {
-  readonly factsById?: ReadonlyMap<string, { readonly updatedAtMs: number; readonly routing: TaskRoutingHints; readonly progress: readonly ProgressStep[] | null; readonly completionPolicy?: ExecutionCompletionPolicy } | null>;
+  readonly graph?: TaskRelationIndex;
+  readonly factsById?: ReadonlyMap<
+    string,
+    | (Partial<ReturnType<typeof cardFacts>> & {
+        readonly updatedAtMs: number;
+        readonly routing: TaskRoutingHints;
+        readonly progress: readonly ProgressStep[] | null;
+        readonly completionPolicy?: ExecutionCompletionPolicy;
+      })
+    | null
+  >;
   readonly workers?: readonly WorkerRecord[];
   /** Presence may be fresher than the loaded Worker record. */
   readonly onlineByWorkerId?: ReadonlyMap<string, boolean>;
@@ -560,7 +551,20 @@ export interface TaskPresentationContext {
   readonly nowMs?: number;
 }
 
-export interface TaskPresentation {
+export interface TaskPresentation extends ReturnType<typeof outputsOf> {
+  readonly promptExcerpt: string;
+  readonly timeout: string | null;
+  readonly tokens: number | null;
+  readonly duration: string | null;
+  readonly activityCount: number;
+  readonly requiredCapabilities: readonly string[];
+  readonly missingCapabilities: readonly string[];
+  readonly satisfiedCapabilities: readonly string[];
+  readonly upstreamTasks: readonly TaskGraphRow[];
+  readonly downstreamTasks: readonly TaskGraphRow[];
+  readonly activeStep: ProgressStep | null;
+  readonly elapsedMin: number | null;
+  readonly isOverrun: boolean;
   readonly id: string;
   readonly title: string;
   readonly status: TaskStatus;
@@ -577,15 +581,10 @@ export interface TaskPresentation {
   readonly archived: boolean;
 }
 
-export function selectTaskPresentation(
-  task: TaskTreeSource,
-  context: TaskPresentationContext = {},
-): TaskPresentation {
+export function selectTaskPresentation(task: TaskTreeSource, context: TaskPresentationContext = {}): TaskPresentation {
   const workers = context.workers ?? [];
-  const workerById =
-    context.workerById ??
-    new Map(workers.map((worker) => [worker.workerId, worker] as const));
-  const extra = context.factsById?.get(task.id);
+  const workerById = context.workerById ?? new Map(workers.map((worker) => [worker.workerId, worker] as const));
+  const extra = "task" in task ? cardFacts(task) : context.factsById?.get(task.id);
   const facts = extra && extra.updatedAtMs >= task.updatedAtMs ? extra : null;
   // A pending unclaimed Task can be edited, so only fresh facts carry its routing.
   // A claimed Task keeps the immutable definition's hints across progress refreshes.
@@ -596,22 +595,59 @@ export function selectTaskPresentation(
     facts?.completionPolicy ??
     (claimed ? extra?.completionPolicy : undefined);
   const preferredWorkerId = routing?.preferredWorkerId ?? null;
-  const routingPending = !routing && extra !== null && context.factsById !== undefined &&
+  const routingPending =
+    !routing &&
+    context.factsById !== undefined &&
     (task.status === "queued" || task.status === "held" || task.status === "draft");
   const pendingText = extra === null ? "Routing unavailable" : "Checking worker availability…";
-  const signal = task.status === "queued" && !routing && context.factsById !== undefined
-    ? simpleSignal(pendingText, pendingText, "checking")
-    : buildSignal(task, workers, routing?.requiredCapabilities ?? [], completionPolicy);
-  const worker = workerPresentation(
-    task,
-    workerById,
-    context.onlineByWorkerId,
-    preferredWorkerId,
+  const signal =
+    task.status === "queued" && !routing && context.factsById !== undefined
+      ? simpleSignal(pendingText, pendingText, "checking")
+      : buildSignal(task, workers, routing?.requiredCapabilities ?? [], completionPolicy);
+  const worker = workerPresentation(task, workerById, context.onlineByWorkerId, preferredWorkerId);
+  const progress = progressPresentation(
+    progressSummaryOf(task),
+    task.status,
+    "task" in task ? task.progress : facts?.progress,
   );
-  const progress = progressPresentation(progressSummaryOf(task), task.status, "task" in task ? task.progress : facts?.progress);
   const nowMs = context.nowMs ?? Date.now();
-
+  const requiredCapabilities = routing?.requiredCapabilities ?? [];
+  const missingCapabilities = requiredCapabilities.length
+    ? matchCapabilities(workers, requiredCapabilities).missing
+    : [];
+  const activeStep =
+    task.status === "dispatched" ? (facts?.progress?.find((step) => step.status === "running") ?? null) : null;
+  const graph = context.graph;
+  const blockers = new Map(task.blockedBy.map((row) => [row.taskId, row.status]));
+  const upstreamTasks = [...new Set([...blockers.keys(), ...sourceDependencies(task)])]
+    .map((id) => {
+      const row = graph?.byId.get(id);
+      const status = blockers.get(id) ?? row?.status;
+      return status ? { id, title: row?.title ?? shortId(id), status, progressSummary: row?.progressSummary } : null;
+    })
+    .filter((row) => row !== null);
   return {
+    resultExcerpt: facts?.resultExcerpt ?? "",
+    links: facts?.links ?? [],
+    imageArtifacts: facts?.imageArtifacts ?? [],
+    documentArtifacts: facts?.documentArtifacts ?? [],
+    totalArtifacts: facts?.totalArtifacts ?? 0,
+    imageCount: facts?.imageCount ?? 0,
+    promptExcerpt: facts?.promptExcerpt ?? "",
+    timeout: facts?.timeout ?? null,
+    tokens: facts?.tokens ?? null,
+    duration:
+      facts?.startedAtMs != null && facts.endedAtMs != null
+        ? formatDuration(facts.startedAtMs, facts.endedAtMs)
+        : recordedElapsed(task),
+    activityCount: task.activityCount,
+    requiredCapabilities,
+    missingCapabilities,
+    satisfiedCapabilities: requiredCapabilities.filter((name) => !missingCapabilities.includes(name)),
+    upstreamTasks,
+    downstreamTasks: graph?.dependedOnBy.get(task.id) ?? [],
+    activeStep,
+    ...(activeStep ? stepPace(activeStep, nowMs) : { elapsedMin: null, isOverrun: false }),
     id: task.id,
     title: sourceTitle(task),
     status: task.status,
@@ -653,9 +689,6 @@ export function presentationForSnapshot(
 }
 
 /** Task Detail helper; a record has routing hints but no derived summary. */
-export function presentationForRecord(
-  task: TaskRecord,
-  context: TaskPresentationContext = {},
-): TaskPresentation {
+export function presentationForRecord(task: TaskRecord, context: TaskPresentationContext = {}): TaskPresentation {
   return selectTaskPresentation(task, context);
 }

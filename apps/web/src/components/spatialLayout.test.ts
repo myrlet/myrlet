@@ -1,6 +1,6 @@
 /**
  * Canvas layout and camera helpers: the width-aware standalone grid, the
- * smallest reveal pan that clears the Inspector, and the readable first frame.
+ * edge clearance, and the readable first frame.
  */
 
 import { describe, expect, it } from "vitest";
@@ -15,7 +15,6 @@ import {
   computeAtlasEdges,
   NODE_HEIGHT,
   NODE_WIDTH,
-  type AtlasView,
 } from "./workAtlasLayout";
 import {
   ATLAS_EDGE_CLEARANCE,
@@ -26,7 +25,6 @@ import {
   clampViewToBounds,
   fitWholeAtlas,
   initialAtlasView,
-  revealTaskInView,
   standaloneColumnsFor,
 } from "./atlas/atlasViewport";
 
@@ -40,7 +38,7 @@ const tasks = (count: number): SnapshotTaskSummary[] =>
 
 describe("standaloneColumnsFor", () => {
   it("uses the desktop width and never exceeds the column cap", () => {
-    // 1440 stage minus overlays fits several 264px cards side by side.
+    // 1440 stage minus overlays fits several 320px cards side by side.
     expect(standaloneColumnsFor(18, 1440)).toBeGreaterThanOrEqual(4);
     expect(standaloneColumnsFor(18, 100000)).toBe(MAX_STANDALONE_COLUMNS);
   });
@@ -168,27 +166,6 @@ describe("buildSpatialLayout relation groups", () => {
   });
 });
 
-const VIEW: AtlasView = { panX: 100, panY: 50, scale: 1 };
-
-describe("revealTaskInView", () => {
-  it("does nothing when the card is already clear of the Inspector", () => {
-    const card = { x: 0, y: 0 };
-    const revealed = revealTaskInView(VIEW, card, { width: 1440, height: 800 }, 480);
-    // Card right edge = 100 + 264, well clear of 1440 - 480 = 960.
-    expect(revealed).toBe(VIEW);
-  });
-
-  it("pans only enough to move an overlapping card clear, keeping zoom", () => {
-    const card = { x: 760, y: 0 }; // right edge 100 + 1024 = 1124 > 960
-    const revealed = revealTaskInView(VIEW, card, { width: 1440, height: 800 }, 480);
-    expect(revealed.scale).toBe(VIEW.scale);
-    const cardRight = revealed.panX + card.x + NODE_WIDTH;
-    expect(cardRight).toBeCloseTo(960, 5);
-    expect(revealed.panY).toBe(VIEW.panY);
-    // The pan is a leftward shift of exactly the overlap.
-    expect(revealed.panX).toBeLessThan(VIEW.panX);
-  });
-});
 
 describe("initialAtlasView readable first frame", () => {
   const bounds = { minX: 0, minY: 0, width: 1080, height: 700 };
@@ -259,8 +236,8 @@ describe("dependency routing between rows", () => {
       ["upper", { x: 600, y: 0 }], ["middle", { x: 300, y: 0 }], ["lower", { x: 0, y: 150 }],
     ]);
     const [edge] = computeAtlasEdges(nodes, positions, { cardWidth: 260, heightFor: () => 130 });
-    expect(edge.sourceY).toBe(reverse ? 150 : 130);
-    expect(edge.targetY).toBe(reverse ? 134 : 146);
+    expect(edge.sourceY).toBe(reverse ? 145 : 135);
+    expect(edge.targetY).toBe(reverse ? 135 : 145);
     expect(edge.labelY).toBe(140);
   });
 });

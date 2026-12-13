@@ -73,12 +73,12 @@ Keep Task, Claim, Execution, and Session distinct. Explain `held` with blocking 
 
 ### 3. Shared Visual and Interaction Rules
 
-These rules make Quiet Precision actionable across the Canvas, List, Inspector, and Workers surfaces. They complement the layout below; they do not change product semantics or introduce new UI capabilities.
+These rules make Quiet Precision actionable across the Canvas, List, workbench, and Workers surfaces. They complement the layout below; they do not change product semantics or introduce new UI capabilities.
 
 #### Information hierarchy and density
 
-- Keep the overview concise: identity, state, and one or two decision-relevant signals belong in the primary surface. Put secondary metadata, full Activity, raw JSON, and long Results in the appropriate Inspector or reader view.
-- Do not repeat the same fact in the Canvas, List, Inspector, and status bar without a clear difference in aggregation or interaction. Each surface should add a distinct level of detail.
+- Keep the overview concise: identity, state, and one or two decision-relevant signals belong in the primary surface. Put secondary metadata, full Activity, raw JSON, and long Results in the appropriate workbench or reader view.
+- Do not repeat the same fact in the Canvas, List, workbench, and status bar without a clear difference in aggregation or interaction. Each surface should add a distinct level of detail.
 - Use aligned columns for repeated records; follow the typography rules below.
 - Prefer readable rows, section headings, and subtle dividers for operational data. Use a card when it represents a meaningful object or independently grouped surface, not as a wrapper around every field. Avoid nested decorative cards.
 - Preserve the compact sizes defined in Tokens and Shared Controls. Density must come from hierarchy and alignment, not unreadably small text or undersized hit targets.
@@ -94,7 +94,7 @@ These rules make Quiet Precision actionable across the Canvas, List, Inspector, 
 #### Iconography
 
 - Reuse the existing icon vocabulary and semantic status glyphs. A familiar action must retain the same icon across surfaces; do not introduce a competing glyph or icon family for novelty.
-- Match size, stroke weight, optical weight, and alignment to adjacent text and neighboring controls. Give each Task status a distinct 16px icon with an accessible English name and visible English label in the Inspector and status filters; compact icons must not imply compact hit targets.
+- Match size, stroke weight, optical weight, and alignment to adjacent text and neighboring controls. Give each Task status a distinct 16px icon with an accessible English name and visible English label in the workbench and status filters; compact icons must not imply compact hit targets.
 - Do not communicate destructive intent solely through a decorative symbol.
 
 #### Surfaces, color, and shape
@@ -128,7 +128,7 @@ Design and review every interactive or data-bearing component across the states 
 - Every meaningful pointer interaction must have a keyboard-accessible equivalent. Keep focus order aligned with visual reading order and preserve visible focus rings.
 - Do not hide critical actions behind hover. A hover-revealed convenience action must also appear on keyboard focus and remain available through an accessible path on touch layouts.
 - Give icon-only controls an accessible name. Pair status icons with visible text wherever the surrounding layout permits; tooltips are supplementary, not the only label.
-- Overlays must define Escape behavior, focus entry, and focus restoration to the actual triggering control. Keep the existing Inspector and Workers overlay interaction contracts.
+- Overlays must define Escape behavior, focus entry, and focus restoration to the actual triggering control. Keep the existing workbench and Workers overlay interaction contracts.
 
 #### Micro-interactions
 
@@ -169,7 +169,7 @@ Design and review every interactive or data-bearing component across the states 
 #### Responsive behavior
 
 - Adapt information hierarchy rather than simply scaling the desktop layout down. Preserve Task identity, status, and the primary navigation path before secondary metadata.
-- Collapse labels or secondary columns only when the same action and information remain accessible through an explicit accessible name, Inspector, or supported compact control.
+- Collapse labels or secondary columns only when the same action and information remain accessible through an explicit accessible name, workbench, or supported compact control.
 - Use the existing surface-width and stage-width behavior documented below. Add a new breakpoint only when a real layout transition requires it, and document the behavior it controls.
 - Verify narrow layouts for overflow, clipped controls, inaccessible hover actions, focus traps, and content that silently disappears.
 
@@ -179,14 +179,14 @@ External products are references for interaction and information-design patterns
 
 ### 4. Space Information Architecture
 
-The top bar switches between Topology and Worker Slots and opens the Task finder. The canvas and its History dock share the left column. The desktop Inspector occupies the right column to the bottom of the viewport.
+The full-width canvas has two layouts, Topology and By Worker. Task and Worker details use the same fullscreen workbench shell. Opening a task leaves the canvas camera and History scroll position in place.
 
-- **Task placement.** Topology groups related Tasks and arranges standalone active Tasks in a responsive grid. Standalone terminal Tasks appear in History. Opening a history row keeps the canvas at normal contrast. The header identifies its source and shows Archived when the Hub records an archive timestamp.
-- **Canvas interaction.** Hover highlights the card under the pointer. Selection adds a focus ring and emphasizes the connected lineage. Edges sit beneath opaque cards and follow available gutters. Low zoom retains the title and status. Returning from a dependency restores the original camera.
-- **Task List Panel (`List` / `⌘K`)**: A centered `aria-modal` tree finder (`role="tree"` / `role="treeitem"`) with an Escape layer and focus return, live search filtering, `Task`, `Worker`, `Steps`, and `Updated` aligned columns on desktop, keyboard navigation (`↑`/`↓`), `Enter` to fly the canvas to a Task, and `Shift+Enter` or the row-end button to open Task Detail directly. The workbench sheet, not this panel, is what marks the background `inert`.
-- **Task Detail.** The side panel opens on Overview and offers Activity as its second tab. Available Results and Artifacts lead the Overview alongside lifecycle-specific facts. The expanded desktop workbench keeps the task context beside an independently scrollable Activity, Result & Artifacts or JSON view. The compact presentation preserves the reading order on smaller screens. See the [panel tests](apps/web/src/components/TaskDetailPanel.test.tsx).
-- **Workers**: Opens a centered master–detail modal overlay with Worker inventory, approval state, and occupied or available Slots. Reported Executor entries show their kind and advisory `models` list read-only; an empty list reads as the Harness default. A unified `useEscapeLayer` stack dismisses `Pair a Worker` → Worker Detail drawer → Workers overlay in strict order, and on desktop the detail drawer sits beside the table rather than overlapping columns. The [authorization contract](docs/architecture/authorization.md) defines who can perform each action.
-- **Keyboard**: Use `⌘K` / `Ctrl+K` for the Task finder and `?` for the shortcut sheet. `Escape` dismisses the topmost active overlay layer before clearing filters or selection.
+- **Topology** groups related tasks and arranges independent active tasks in a grid. Standalone terminal tasks appear in the full-width History dock. Hover reveals Copy ID and Open within fixed slots. After 80 ms, related cards and edges stand out. Below 75% zoom, keep the status and title visible.
+- **By Worker** places drafts, held tasks and queued tasks in Staging. Each worker column shows its reported capacity, latest telemetry, dispatched tasks in slot order and a single free-capacity line. Both layouts share the same 320px cards. Only visible live cards participate in native view transitions. Reduced motion switches layouts immediately.
+- **Task finder** opens with `⌘K` or `Ctrl+K`. Search filters its tree. Use the arrow keys to highlight a row, `Enter` to open it or `Shift+Enter` to locate it on the canvas or in History.
+- **Task workbench** opens directly from cards, History, the finder or active executions. Keep instructions, routing, relationships and reported steps beside Activity, Result & Artifacts and JSON. Start on Result & Artifacts for finished tasks or existing output. Keep the chosen mode during live updates. Render Markdown Results separately from Harness summaries and follow the [artifact safety contract](docs/architecture/authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox). See the [workbench tests](apps/web/src/components/TaskWorkbench.test.tsx).
+- **Workers workbench** opens from the Workers count, settings or a worker header. Keep the inventory rail and selected worker independently scrollable. Group capacity, telemetry, executions, runtime and access facts. Only show administrative controls when [authorization](docs/architecture/authorization.md) is confirmed. Pairing, editing and worker JSON open as nested dialogs.
+- **Keyboard** navigation uses `J` / `K` or `↓` / `↑` within each workbench, outside editable fields. `Escape` closes the top layer and returns focus to its opener. `?` opens shortcuts.
 
 **Additional exclusions** (beyond the Task workspace boundary in Design Intent): graph canvas mutation/workflow editors, Saved Views managers, a raw SSE event browser (the former Events tab), static login topology diagrams, and production-bundled demo fixtures or component galleries (keep fixtures/galleries test-only).
 
@@ -199,9 +199,9 @@ Messages use role-aware text presentation. Adjacent reasoning blocks start colla
 ### 5. Frontend ownership
 
 - `App` composes the authentication gate and authenticated workspace. Its hooks own the Hub session and notifications across workspace mounts. `useHub` owns Snapshot, SSE, and enrollment. `useTaskDetail` owns selection and its reads.
-- The authenticated workspace owns Board/List mode, status filtering, tree expansion and Inspector behavior. The Task Detail panel owns the task view, execution details, and Result Reader interactions. Worker search belongs to Workers, with confirmation state local to each Worker card.
-- The Atlas owns its viewport, pointer gestures and saved positions. Task cards and the Inspector share the presentation of Worker claims, preferences, wait reasons, reported progress and dependency relationships.
-- `styles/app.css` imports feature styles in cascade order. `styles/tokens.css` defines the shared tokens. Tests are colocated with the feature they cover (`*.test.ts` / `*.test.tsx`), with workspace flows covering the integration; see [Frontend test boundary](apps/web/TESTS.md).
+- `useWorkspaceStore` owns session-local UI and navigation state. The workspace resets it on unmount. `shared/ui` owns the Base UI adapters. Keep Hub data and authorization outside the UI store.
+- The Atlas owns its viewport, pointer gestures and saved positions. Task cards and the workbench share the presentation of Worker claims, preferences, wait reasons, reported progress and dependency relationships.
+- `styles/app.css` layers legacy styles below Tailwind utilities. `styles/tailwind.css` maps semantic utilities to theme tokens. `styles/tokens.css` defines the shared tokens. Tests are colocated with the feature they cover (`*.test.ts` / `*.test.tsx`), with workspace flows covering the integration; see [Frontend test boundary](apps/web/TESTS.md).
 
 ### 6. Verification
 

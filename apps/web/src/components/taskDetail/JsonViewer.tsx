@@ -194,11 +194,12 @@ function JsonRow({ node, folded, onToggle }: JsonRowProps) {
 }
 
 export interface JsonViewerProps {
+  readonly label?: string;
   readonly value: unknown;
   readonly onCopyText: (label: string, text: string) => void;
 }
 
-export function JsonViewer({ value, onCopyText }: JsonViewerProps) {
+export function JsonViewer({ value, onCopyText, label = "Task JSON" }: JsonViewerProps) {
   const root = useMemo(() => buildNode(null, value, 0, "root"), [value]);
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
 
@@ -207,13 +208,13 @@ export function JsonViewer({ value, onCopyText }: JsonViewerProps) {
   };
 
   const copy = (): void => {
-    onCopyText("Task JSON", JSON.stringify(value, null, 2));
+    onCopyText(label, JSON.stringify(value, null, 2));
   };
 
   return (
-    <section className="detail-section json-body" aria-label="Task JSON">
+    <section className="detail-section json-body" aria-label={label}>
       <div className="prompt-box-head">
-        <h3 className="detail-section-title">Task JSON</h3>
+        <h3 className="detail-section-title">{label}</h3>
         <span className="header-spacer" />
         <div className="json-controls">
           <button
@@ -236,14 +237,14 @@ export function JsonViewer({ value, onCopyText }: JsonViewerProps) {
             type="button"
             className="button button-sm button-ghost"
             onClick={copy}
-            title="Copy the full Task JSON"
+            title={`Copy the full ${label}`}
           >
             <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
             <span>Copy JSON</span>
           </button>
         </div>
       </div>
-      <div className="json-tree" aria-label="Task JSON tree" tabIndex={0}>
+      <div className="json-tree" aria-label={`${label} tree`} tabIndex={0}>
         <JsonRow node={root} folded={folded} onToggle={toggle} />
       </div>
     </section>

@@ -1,4 +1,4 @@
-.task-detail-overview-panel > .task-diagnostic {
+.task-diagnostic {
   --diagnostic-ink: var(--status-dispatched-fg);
   min-width: 0;
   padding: 14px;

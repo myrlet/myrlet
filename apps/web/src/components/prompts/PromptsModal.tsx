@@ -24,8 +24,7 @@ import type { TaskSpaceSummary } from "../../model/taskSpaces";
 import { PromptPreview } from "./PromptPreview";
 import { PromptScopeTree } from "./PromptScopeTree";
 import type { PromptSelection, ScopeTarget } from "./PromptScopeTree";
-import { useModalFocus } from "../../state/useModalFocus";
-import "./prompts-modal.css";
+import { Dialog } from "../../shared/ui/Dialog";
 
 export interface PromptsModalProps {
   readonly clientRef: RefObject<HubClient | null>;
@@ -117,11 +116,6 @@ export function PromptsModal({
   } | null>(null);
 
   const closeRef = useRef<HTMLButtonElement | null>(null);
-  const { panelRef, onKeyDown: onDialogKeyDown } = useModalFocus<HTMLElement>({
-    open: true,
-    initialFocusRef: closeRef,
-    fallbackRef: returnFocusRef,
-  });
   /** Incremented on every write so a stale detail read cannot overwrite it. */
   const detailTokenRef = useRef(0);
 
@@ -253,19 +247,6 @@ export function PromptsModal({
     }
   }, [confirmDiscardClose]);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        requestClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [requestClose]);
-
   const configured = useMemo(() => summaries, [summaries]);
   const summary = selectedId === null ? null : (configured.get(selectedId) ?? null);
   const actionErrorForSelection =
@@ -364,22 +345,7 @@ export function PromptsModal({
   };
 
   return (
-    <div
-      className="prompts-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) requestClose();
-      }}
-    >
-      <section
-        ref={panelRef}
-        className="prompts-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Prompts"
-        tabIndex={-1}
-        onKeyDown={onDialogKeyDown}
-      >
+    <Dialog label="Prompts" className="prompts-modal" onClose={requestClose} initialFocus={closeRef} returnFocus={returnFocusRef}>
         <header className="prompts-modal-header">
           <div className="prompts-modal-title-group">
             <BookText size={15} strokeWidth={1.75} aria-hidden="true" />
@@ -479,7 +445,6 @@ export function PromptsModal({
             onDismissActionError={() => setActionError(null)}
           />
         </div>
-      </section>
-    </div>
+    </Dialog>
   );
 }

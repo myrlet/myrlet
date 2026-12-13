@@ -1,20 +1,17 @@
-/**
- * Floating Task List Panel — a lightweight, collapsible outline panel that sits
- * alongside the live Canvas without replacing it. Clicking any Task selects it
- * and smoothly flies the Canvas camera to focus that Task's card.
- */
+/** The task finder preserves the filtered display order for workbench stepping. */
 
 import { Fragment, useId, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { ArrowUpRight, ChevronRight, ChevronsUpDown, Search, X } from "lucide-react";
 
 import type { WorkerRecord } from "../../api/types";
-import { formatDuration, formatProgressCounts, formatRelativeTime, TASK_STATUS_META, TASK_STATUSES } from "../../format";
+import { selectTaskPresentation } from "../../model/taskPresentation";
+import { useTaskCardFacts } from "../../state/TaskCardFacts";
+import { formatProgressCounts, TASK_STATUS_META, TASK_STATUSES } from "../../format";
 import { shortId } from "../../model/shortId";
 import type { TreeRow } from "../../model/taskTree";
 import { workerLabel } from "../../model/workerPresence";
-import { useEscapeLayer } from "../../state/useEscapeLayer";
-import { useModalFocus } from "../../state/useModalFocus";
+import { Dialog } from "../../shared/ui/Dialog";
 import { TaskStatusBadge } from "../StatusBadge";
 import { Kbd } from "../Kbd";
 import { HarnessGlyph } from "../workers/WorkerInventory";
@@ -29,9 +26,7 @@ export interface TaskListPanelProps {
   readonly focusWorkerName?: string | null;
   readonly onClearWorkerFilter?: () => void;
   readonly onSelectTask: (taskId: string) => void;
-  /** `focus` is true for the keyboard path (Shift+Enter), which hands focus to
-      the detail panel; a pointer click leaves focus where it is. */
-  readonly onOpenDetail?: (taskId: string, options?: { readonly focus?: boolean }) => void;
+  readonly onOpenDetail?: (taskId: string, order: string[]) => void;
   readonly onToggleExpand: (taskId: string) => void;
   readonly onToggleExpandAll: () => void;
   readonly onClearFilters: () => void;
@@ -60,38 +55,27 @@ export function TaskListPanel({
   const [query, setQuery] = useState("");
   const [focusedTaskId, setFocusedTaskId] = useState<string | null>(selectedTaskId);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const { panelRef, onKeyDown: onPanelKeyDown } = useModalFocus<HTMLElement>({
-    open: true,
-    initialFocusRef: searchInputRef,
-    returnFocusRef,
-  });
   const workerById = useMemo(() => {
     const map = new Map<string, WorkerRecord>();
     for (const worker of workers) map.set(worker.workerId, worker);
     return map;
   }, [workers]);
 
+  const facts = useTaskCardFacts();
   const trimmed = query.trim().toLowerCase();
   const visibleRows = useMemo(() => {
-    const matches = !trimmed ? rows : rows.filter((row) => {
-      const worker = row.task.claimedWorkerId ? workerById.get(row.task.claimedWorkerId) : undefined;
-      const haystack = [
-        row.title,
-        row.id,
-        row.status,
-        worker ? workerLabel(worker) : "",
-      ]
-        .join(" ")
-        .toLowerCase();
-      return haystack.includes(trimmed);
-    });
-    return TASK_STATUSES.flatMap(status => matches.filter(row => row.status === status));
+    const matches = !trimmed
+      ? rows
+      : rows.filter((row) => {
+          const worker = row.task.claimedWorkerId ? workerById.get(row.task.claimedWorkerId) : undefined;
+          const haystack = [row.title, row.id, row.status, worker ? workerLabel(worker) : ""].join(" ").toLowerCase();
+          return haystack.includes(trimmed);
+        });
+    return TASK_STATUSES.flatMap((status) => matches.filter((row) => row.status === status));
   }, [rows, trimmed, workerById]);
 
   const activeTaskId =
-    visibleRows.find((row) => row.id === (focusedTaskId ?? selectedTaskId))?.id ??
-    visibleRows[0]?.id ??
-    null;
+    visibleRows.find((row) => row.id === (focusedTaskId ?? selectedTaskId))?.id ?? visibleRows[0]?.id ?? null;
   const activeDescendantId = activeTaskId ? `${treeId}-row-${activeTaskId}` : undefined;
 
   function highlight(index: number, moveFocus: boolean): void {
@@ -106,16 +90,16 @@ export function TaskListPanel({
   const activateTask = (taskId: string | null, openDetail: boolean): void => {
     if (!taskId) return;
     if (openDetail && onOpenDetail) {
-      onOpenDetail(taskId, { focus: true });
+      onOpenDetail(
+        taskId,
+        visibleRows.map((row) => row.id),
+      );
     } else {
       onSelectTask(taskId);
     }
   };
 
-  useEscapeLayer(true, onClose);
-
   const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLElement>): void => {
-    onPanelKeyDown(event);
     if (event.defaultPrevented || !visibleRows.length || event.nativeEvent.isComposing) return;
     const target = event.target;
     const inSearch = target === searchInputRef.current;
@@ -131,27 +115,19 @@ export function TaskListPanel({
       highlight(event.key === "Home" ? 0 : visibleRows.length - 1, true);
     } else if ((inSearch || row === target) && (event.key === "Enter" || (!inSearch && event.key === " "))) {
       event.preventDefault();
-      activateTask(activeTaskId, event.shiftKey);
+      activateTask(activeTaskId, !event.shiftKey);
     }
   };
 
   return (
-    <div
-      className="workspace-list-backdrop"
-      role="presentation"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
+    <Dialog
+      className="workspace-list-panel"
+      label="Task list"
+      onClose={onClose}
+      returnFocus={returnFocusRef}
+      initialFocus={searchInputRef}
+      onKeyDown={handleDialogKeyDown}
     >
-      <section
-        ref={panelRef}
-        className="workspace-list-panel"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Task list"
-        tabIndex={-1}
-        onKeyDown={handleDialogKeyDown}
-      >
       <header className="list-panel-head">
         <div className="list-panel-title-group">
           <h2 className="list-panel-title">Tasks</h2>
@@ -185,11 +161,7 @@ export function TaskListPanel({
         <div className="list-panel-scope">
           <span className="truncate">Worker: {focusWorkerName}</span>
           {onClearWorkerFilter ? (
-            <button
-              type="button"
-              className="list-panel-scope-clear"
-              onClick={onClearWorkerFilter}
-            >
+            <button type="button" className="list-panel-scope-clear" onClick={onClearWorkerFilter}>
               Clear
             </button>
           ) : null}
@@ -246,122 +218,111 @@ export function TaskListPanel({
             {visibleRows.map((row, index) => {
               const selected = row.id === activeTaskId;
               const isTabStop = row.id === activeTaskId;
-              const progressSummary =
-                "progressSummary" in row.task ? row.task.progressSummary : null;
-              const progress =
-                progressSummary !== null ? formatProgressCounts(progressSummary) : null;
-              const duration =
-                row.task.finishedAtMs !== null &&
-                Number.isFinite(row.task.createdAtMs) &&
-                Number.isFinite(row.task.finishedAtMs)
-                  ? formatDuration(row.task.createdAtMs, row.task.finishedAtMs)
-                  : "";
-              const executorKind = row.task.executorKind;
-              const claimedWorker = row.task.claimedWorkerId
-                ? workerById.get(row.task.claimedWorkerId)
-                : undefined;
-              const workerName = claimedWorker
-                ? workerLabel(claimedWorker)
-                : row.task.claimedWorkerId
-                  ? shortId(row.task.claimedWorkerId)
-                  : "";
+              const progressSummary = "progressSummary" in row.task ? row.task.progressSummary : null;
+              const progress = progressSummary?.totalSteps ? formatProgressCounts(progressSummary) : null;
+              const model = selectTaskPresentation(row.task, { ...facts, workerById });
+              const { duration, executorKind } = model;
+              const workerName = model.routingPending
+                ? ""
+                : model.worker.kind === "preferred"
+                  ? `Pref ${model.worker.label}`
+                  : model.worker.label;
               const indent = trimmed !== "" ? 0 : Math.min(row.depth, 5) * 14;
-              const isArchived =
-                row.task.archivedAtMs != null && Number.isFinite(row.task.archivedAtMs);
+              const isArchived = row.task.archivedAtMs != null && Number.isFinite(row.task.archivedAtMs);
               const focusRow = (): void => {
                 setFocusedTaskId(row.id);
-                onSelectTask(row.id);
+                activateTask(row.id, true);
               };
               return (
                 <Fragment key={row.id}>
-                {visibleRows[index - 1]?.status !== row.status && <li className="list-panel-status-heading" role="presentation">{TASK_STATUS_META[row.status].label}</li>}
-                <li role="none">
-                  <div
-                    id={`${treeId}-row-${row.id}`}
-                    role="treeitem"
-                    aria-selected={selected}
-                    aria-level={row.depth + 1}
-                    aria-expanded={trimmed === "" && row.hasChildren ? row.expanded : undefined}
-                    data-task-id={row.id}
-                    data-selected={selected ? "true" : undefined}
-                    data-muted={filterActive && !row.matchesFilter ? "true" : undefined}
-                    data-archived={isArchived ? "true" : undefined}
-                    className="list-panel-row"
-                    tabIndex={isTabStop ? 0 : -1}
-                    onFocus={() => setFocusedTaskId(row.id)}
-                    onClick={focusRow}
-                  >
-                    <span className="list-panel-task-cell" style={{ paddingInlineStart: indent }}>
-                      {trimmed === "" && row.hasChildren ? (
-                        <button
-                          type="button"
-                          className="list-panel-expand"
-                          aria-expanded={row.expanded}
-                          aria-label={row.expanded ? "Collapse subtasks" : "Expand subtasks"}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            onToggleExpand(row.id);
-                          }}
-                        >
-                          <ChevronRight
-                            size={12}
-                            className="list-panel-chevron"
-                            data-expanded={row.expanded ? "true" : undefined}
-                            aria-hidden="true"
-                          />
-                        </button>
-                      ) : (
-                        <span className="list-panel-expand-spacer" aria-hidden="true" />
-                      )}
+                  {visibleRows[index - 1]?.status !== row.status && (
+                    <li className="list-panel-status-heading" role="presentation">
+                      {TASK_STATUS_META[row.status].label}
+                    </li>
+                  )}
+                  <li role="none">
+                    <div
+                      id={`${treeId}-row-${row.id}`}
+                      role="treeitem"
+                      aria-selected={selected}
+                      aria-level={row.depth + 1}
+                      aria-expanded={trimmed === "" && row.hasChildren ? row.expanded : undefined}
+                      data-task-id={row.id}
+                      data-selected={selected ? "true" : undefined}
+                      data-muted={filterActive && !row.matchesFilter ? "true" : undefined}
+                      data-archived={isArchived ? "true" : undefined}
+                      className="list-panel-row"
+                      tabIndex={isTabStop ? 0 : -1}
+                      onFocus={() => setFocusedTaskId(row.id)}
+                      onClick={focusRow}
+                    >
+                      <span className="list-panel-task-cell" style={{ paddingInlineStart: indent }}>
+                        {trimmed === "" && row.hasChildren ? (
+                          <button
+                            type="button"
+                            className="list-panel-expand"
+                            aria-expanded={row.expanded}
+                            aria-label={row.expanded ? "Collapse subtasks" : "Expand subtasks"}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onToggleExpand(row.id);
+                            }}
+                          >
+                            <ChevronRight
+                              size={12}
+                              className="list-panel-chevron"
+                              data-expanded={row.expanded ? "true" : undefined}
+                              aria-hidden="true"
+                            />
+                          </button>
+                        ) : (
+                          <span className="list-panel-expand-spacer" aria-hidden="true" />
+                        )}
 
-                      <TaskStatusBadge status={row.status} variant="icon" />
+                        <TaskStatusBadge status={row.status} variant="icon" />
 
-                      <span className="list-panel-row-title" title={`${row.title} (${shortId(row.id)})`}>
-                        {row.title}
-                      </span>
-                      {isArchived ? (
-                        <span
-                          className="list-panel-archived-tag"
-                          title={`Archived ${new Date(row.task.archivedAtMs!).toLocaleString()}`}
-                        >
-                          Archived
+                        <span className="list-panel-row-title" title={`${row.title} (${shortId(row.id)})`}>
+                          {row.title}
                         </span>
-                      ) : null}
-                    </span>
-                    <span className="list-panel-row-meta tabular">
-                      <span className="list-panel-slot-worker" title={workerName || undefined}>
-                        {executorKind && <span className="worker-harness-pill-icon" data-kind={executorKind} aria-hidden="true">
-                          <HarnessGlyph kind={executorKind} />
-                        </span>}
-                        <span className="truncate">{workerName || "—"}</span>
+                        {isArchived ? (
+                          <span
+                            className="list-panel-archived-tag"
+                            title={`Archived ${new Date(row.task.archivedAtMs!).toLocaleString()}`}
+                          >
+                            Archived
+                          </span>
+                        ) : null}
                       </span>
-                      <span className="list-panel-slot-steps">
-                        {progress ?? "—"}
+                      <span className="list-panel-row-meta tabular">
+                        <span className="list-panel-slot-worker" title={workerName || undefined}>
+                          {executorKind && (
+                            <span className="worker-harness-pill-icon" data-kind={executorKind} aria-hidden="true">
+                              <HarnessGlyph kind={executorKind} />
+                            </span>
+                          )}
+                          <span className="truncate">{workerName || "—"}</span>
+                        </span>
+                        <span className="list-panel-slot-steps">{progress ?? "—"}</span>
+                        <span className="list-panel-slot-duration">{duration || "—"}</span>
+                        <span className="list-panel-slot-time">{model.relativeTime}</span>
+                        {onOpenDetail ? (
+                          <button
+                            type="button"
+                            className="list-panel-detail-btn"
+                            title="Open Task detail (Enter)"
+                            aria-label={`Open detail for ${row.title}`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setFocusedTaskId(row.id);
+                              activateTask(row.id, true);
+                            }}
+                          >
+                            <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
+                          </button>
+                        ) : null}
                       </span>
-                      <span className="list-panel-slot-duration">
-                        {duration || "—"}
-                      </span>
-                      <span className="list-panel-slot-time">
-                        {formatRelativeTime(row.task.updatedAtMs)}
-                      </span>
-                      {onOpenDetail ? (
-                        <button
-                          type="button"
-                          className="list-panel-detail-btn"
-                          title="Open Task detail (Shift+Enter)"
-                          aria-label={`Open detail for ${row.title}`}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setFocusedTaskId(row.id);
-                            onOpenDetail(row.id);
-                          }}
-                        >
-                          <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
-                        </button>
-                      ) : null}
-                    </span>
-                  </div>
-                </li>
+                    </div>
+                  </li>
                 </Fragment>
               );
             })}
@@ -375,11 +336,11 @@ export function TaskListPanel({
           <span>Navigate</span>
         </span>
         <span className="list-panel-key">
-          <Kbd>Enter</Kbd>
+          <Kbd>Shift+Enter</Kbd>
           <span>Locate on canvas</span>
         </span>
         <span className="list-panel-key">
-          <Kbd>Shift+Enter</Kbd>
+          <Kbd>Enter</Kbd>
           <span>Open details</span>
         </span>
         <span className="list-panel-key">
@@ -387,7 +348,6 @@ export function TaskListPanel({
           <span>Close</span>
         </span>
       </footer>
-      </section>
-    </div>
+    </Dialog>
   );
 }

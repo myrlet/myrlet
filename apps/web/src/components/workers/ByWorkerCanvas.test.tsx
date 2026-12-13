@@ -1,10 +1,14 @@
+import { useWorkspaceStore } from "../../state/useWorkspaceStore";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { makeSnapshot, makeWorker } from "../../test/fixtures";
-import { WorkerSlotsView } from "./WorkerSlotsView";
+import { ByWorkerCanvas } from "./ByWorkerCanvas";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  useWorkspaceStore.getState().resetWorkspaceUi();
+});
 
 const sampled = {
   sampleSeq: 7,
@@ -22,10 +26,9 @@ const sampled = {
   },
 };
 
-describe("WorkerSlotsView", () => {
+describe("ByWorkerCanvas", () => {
   it("renders the Staging rail, two-row Worker header, cluster Slots, and non-draggable cards", () => {
     const onSelectTask = vi.fn();
-    const onSelectWorker = vi.fn();
     const worker = makeWorker("w_mac", {
       name: "mac-studio",
       online: true,
@@ -55,19 +58,17 @@ describe("WorkerSlotsView", () => {
     const queued = makeSnapshot("t_queue", { title: "Wait for a slot", status: "queued" });
 
     const { container } = render(
-      <WorkerSlotsView
+      <ByWorkerCanvas
         tasks={[dispatched, held, queued]}
         workers={[worker]}
         selectedTaskId={null}
-        selectedWorkerId={null}
         onSelectTask={onSelectTask}
-        onSelectWorker={onSelectWorker}
       />,
     );
 
     expect(screen.getByText("Publish artifacts")).toBeTruthy();
     expect(screen.getByText("Run integration suite")).toBeTruthy();
-    expect(screen.getByText("Workers (1)")).toBeTruthy();
+    expect(container.querySelectorAll(".worker-column")).toHaveLength(2);
 
     // Row 1: presence dot and name.
     expect(screen.getByText("mac-studio")).toBeTruthy();
@@ -75,15 +76,9 @@ describe("WorkerSlotsView", () => {
     expect(laneHeader).not.toBeNull();
     const lane = within(laneHeader as HTMLElement);
     expect(lane.getByText("1/2 running")).toBeTruthy();
-    expect(lane.getByText("1 free")).toBeTruthy();
-
-    // Row 2: short ID plus every reported Executor, not a "Host" claim.
+    expect(screen.getByText("1 free slot · Claude · Pi ready")).toBeTruthy();
     expect(lane.getByText("w_mac".slice(-5))).toBeTruthy();
-    expect(container.textContent).not.toContain("Host");
-    expect(lane.getByText("Claude")).toBeTruthy();
-    expect(lane.getByText("claude-sonnet-4")).toBeTruthy();
-    expect(lane.getByText("Pi")).toBeTruthy();
-    expect(lane.getByText("Harness default")).toBeTruthy();
+    expect(screen.getByText("Inspect")).toBeTruthy();
 
     // Cluster summary sits under the lanes bar.
     const cluster = container.querySelector<HTMLElement>(".worker-cluster");
@@ -91,29 +86,13 @@ describe("WorkerSlotsView", () => {
     expect(within(cluster as HTMLElement).getByText("1/2 slots active")).toBeTruthy();
 
     // Only dispatched Tasks become lane cards; held/queued stay in Staging.
-    const laneCards = container.querySelectorAll<HTMLElement>(".slot-task-card-live");
+    const laneCards = container.querySelectorAll<HTMLElement>(".slot-task-card[data-status=dispatched]");
     expect(laneCards.length).toBe(1);
     expect(laneCards[0]?.dataset.taskId).toBe("t_disp");
     expect(screen.queryByText("Slot 2 · Idle")).toBeNull();
 
-    // One small segment per Slot inside the lane header, filled only for the
-    // occupied Slot — the cluster strip is a separate, scoped group.
-    const laneSegments = container.querySelectorAll<HTMLElement>(
-      ".worker-lane-header .worker-slot-segment",
-    );
-    expect(laneSegments.length).toBe(2);
-    expect(Array.from(laneSegments).map((segment) => segment.dataset.state)).toEqual([
-      "busy",
-      "free",
-    ]);
-
-    const clusterSegments = container.querySelectorAll<HTMLElement>(
-      ".worker-cluster .worker-slot-segment",
-    );
-    expect(Array.from(clusterSegments).map((segment) => segment.dataset.kind)).toEqual([
-      "claude",
-      "free",
-    ]);
+    const clusterSegments = container.querySelectorAll<HTMLElement>(".worker-cluster .worker-slot-segment");
+    expect(Array.from(clusterSegments).map((segment) => segment.dataset.kind)).toEqual(["claude", "free"]);
 
     // Strictly non-draggable invariant.
     const cards = container.querySelectorAll<HTMLElement>("[data-task-id]");
@@ -123,13 +102,13 @@ describe("WorkerSlotsView", () => {
     }
 
     fireEvent.click(screen.getByText("Run integration suite"));
-    expect(onSelectTask).toHaveBeenCalledWith("t_disp");
+    expect(onSelectTask).toHaveBeenCalledWith("t_disp", ["t_held", "t_queue", "t_disp"]);
 
     fireEvent.click(screen.getByRole("button", { name: /Inspect Worker mac-studio/i }));
-    expect(onSelectWorker).toHaveBeenCalledWith("w_mac");
+    expect(useWorkspaceStore.getState()).toMatchObject({ selectedWorkerId: "w_mac", workersWorkbenchOpen: true });
   });
 
-  it("collapses empty Staging to a top strip and states zero running as one quiet line", () => {
+  it("keeps an empty staging column and states zero running as one quiet line", () => {
     const worker = makeWorker("w_idle", {
       name: "idle-box",
       online: true,
@@ -138,26 +117,16 @@ describe("WorkerSlotsView", () => {
     });
 
     const { container } = render(
-      <WorkerSlotsView
-        tasks={[]}
-        workers={[worker]}
-        selectedTaskId={null}
-        selectedWorkerId={null}
-        onSelectTask={() => undefined}
-        onSelectWorker={() => undefined}
-        onPairWorker={() => undefined}
-      />,
+      <ByWorkerCanvas tasks={[]} workers={[worker]} selectedTaskId={null} onSelectTask={() => undefined} />,
     );
 
     const view = container.querySelector<HTMLElement>(".worker-slots-view");
     expect(view?.dataset.stagingEmpty).toBe("true");
     expect(screen.getByText("0 held · 0 queued")).toBeTruthy();
-    expect(screen.getByText("All 3 slots idle")).toBeTruthy();
-    expect(container.querySelectorAll(".slot-task-card-live").length).toBe(0);
+    expect(screen.getByText("3 free slots · Pi ready")).toBeTruthy();
+    expect(container.querySelectorAll(".slot-task-card[data-status=dispatched]").length).toBe(0);
 
-    const segments = container.querySelectorAll<HTMLElement>(
-      ".worker-lane-header .worker-slot-segment",
-    );
+    const segments = container.querySelectorAll<HTMLElement>(".worker-cluster .worker-slot-segment");
     expect(segments.length).toBe(3);
     for (const segment of segments) {
       expect(segment.dataset.state).toBe("free");
@@ -173,24 +142,19 @@ describe("WorkerSlotsView", () => {
     });
 
     const { container } = render(
-      <WorkerSlotsView
-        tasks={[]}
-        workers={[worker]}
-        selectedTaskId={null}
-        selectedWorkerId={null}
-        onSelectTask={() => undefined}
-        onSelectWorker={() => undefined}
-      />,
+      <ByWorkerCanvas tasks={[]} workers={[worker]} selectedTaskId={null} onSelectTask={() => undefined} />,
     );
 
     const laneHeader = within(container.querySelector<HTMLElement>(".worker-lane-header") as HTMLElement);
     const cluster = within(container.querySelector<HTMLElement>(".worker-cluster") as HTMLElement);
-    expect(laneHeader.getByText("2/2 running")).toBeTruthy();
-    expect(laneHeader.getByText("0 free")).toBeTruthy();
+    expect(laneHeader.getByText("5/2 running")).toBeTruthy();
+    expect(container.querySelector(".worker-column:nth-child(2) .lane-empty")?.textContent).toContain(
+      "5 active outside this view",
+    );
     expect(cluster.getByText("2/2 slots active")).toBeTruthy();
   });
 
-  it("shows the latest sample with CPU percentage, Memory, Disk, and idle I/O rates", () => {
+  it("shows the latest sample with CPU percentage, Memory, Disk, without invented I/O rates", () => {
     const worker = makeWorker("w_metrics", {
       name: "metrics-box",
       online: true,
@@ -199,24 +163,10 @@ describe("WorkerSlotsView", () => {
       metrics: { latest: sampled, freshness: "fresh" },
     });
 
-    render(
-      <WorkerSlotsView
-        tasks={[]}
-        workers={[worker]}
-        selectedTaskId={null}
-        selectedWorkerId={null}
-        onSelectTask={() => undefined}
-        onSelectWorker={() => undefined}
-      />,
-    );
+    render(<ByWorkerCanvas tasks={[]} workers={[worker]} selectedTaskId={null} onSelectTask={() => undefined} />);
 
     expect(screen.getByText("Container")).toBeTruthy();
-    expect(screen.getByText("25%")).toBeTruthy(); // CPU 2 of 8
-    expect(screen.getByText("2 GiB")).toBeTruthy(); // Memory used
-    expect(screen.getByText("25/100 GiB")).toBeTruthy(); // Disk
-    // Idle lanes add sampled throughput, including an observed zero write.
-    expect(screen.getByText("R 1.5 KiB/s")).toBeTruthy();
-    expect(screen.getByText("W 0 B/s")).toBeTruthy();
+    expect(screen.getByText("CPU 25% · Mem 2 GiB · Disk 25 GiB free")).toBeTruthy();
     expect(screen.queryByText("Stale")).toBeNull();
   });
 
@@ -247,14 +197,7 @@ describe("WorkerSlotsView", () => {
     });
 
     const { container } = render(
-      <WorkerSlotsView
-        tasks={[dispatched]}
-        workers={[worker]}
-        selectedTaskId={null}
-        selectedWorkerId={null}
-        onSelectTask={() => undefined}
-        onSelectWorker={() => undefined}
-      />,
+      <ByWorkerCanvas tasks={[dispatched]} workers={[worker]} selectedTaskId={null} onSelectTask={() => undefined} />,
     );
 
     expect(screen.getByText("Stale")).toBeTruthy();
@@ -277,17 +220,14 @@ describe("WorkerSlotsView", () => {
     );
 
     const { container } = render(
-      <WorkerSlotsView
-        tasks={tasks}
-        workers={[worker]}
-        selectedTaskId={null}
-        selectedWorkerId={null}
-        onSelectTask={() => undefined}
-        onSelectWorker={() => undefined}
-      />,
+      <ByWorkerCanvas tasks={tasks} workers={[worker]} selectedTaskId={null} onSelectTask={() => undefined} />,
     );
 
-    const labels = () => Array.from(container.querySelectorAll(".slot-task-chip"), card => card.textContent);
-    expect(labels()).toEqual([1, 2, 3, 4].map(slot => `Slot ${slot}`));
+    const labels = () =>
+      Array.from(
+        container.querySelectorAll(".slot-task-card[data-status=dispatched] .triage-owner"),
+        (card) => card.textContent,
+      );
+    expect(labels()).toEqual([1, 2, 3, 4].map((slot) => `Slot ${slot}`));
   });
 });

@@ -1,72 +1,7 @@
-/* Result Markdown (read-only, text only) */
-.result-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.result-recorded {
-  font-size: var(--text-2xs);
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Overview preview. Clipping happens after measuring the painted result, so
-   the clip box simply hides anything past the last fully visible block. */
-.result-preview {
-  padding: var(--space-3) 14px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--bg-canvas);
-  overflow: hidden;
-}
-
-.result-preview-clip {
-  overflow: hidden;
-}
-
-.result-preview-fallback,
-.result-reader-fallback {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: 1.55;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.result-read-full {
-  align-self: flex-start;
-}
-
-.result-markdown {
-  padding: var(--space-3) 14px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--bg-canvas);
-  color: var(--text-primary);
-  font-size: var(--text-sm);
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-  max-height: 420px;
-  overflow: auto;
-}
-
-/* Inside the Overview preview and the reader, the outer surface owns the
-   padding and scroll position; the Markdown block is content only. */
-.result-preview .result-markdown,
-.result-reader-body .result-markdown,
-.task-report-scroll .result-markdown,
-.inline-task-desc-body .result-markdown {
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  max-height: none;
-  overflow: visible;
-}
-
+/* Task Results are read in the workbench scroll container. */
+.result-markdown { color: var(--text-primary); overflow-wrap: anywhere; }
+.result-markdown ul { list-style: disc; }
+.result-markdown ol { list-style: decimal; }
 .result-markdown > :first-child { margin-top: 0; }
 .result-markdown > :last-child { margin-bottom: 0; }
 .result-markdown h1,

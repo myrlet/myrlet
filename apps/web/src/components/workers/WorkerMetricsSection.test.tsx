@@ -33,20 +33,11 @@ describe("WorkerMetricsSection (#232)", () => {
       workerId: "worker-1",
       fromMs: SAMPLE.sampledAtMs - 60_000,
       toMs: SAMPLE.sampledAtMs,
-      samples: [
-        { ...SAMPLE, sampleSeq: 41, sampledAtMs: SAMPLE.sampledAtMs - 10_000 },
-        SAMPLE,
-      ],
+      samples: [{ ...SAMPLE, sampleSeq: 41, sampledAtMs: SAMPLE.sampledAtMs - 10_000 }, SAMPLE],
       nextAfterSeq: null,
     });
 
-    render(
-      <WorkerMetricsSection
-        worker={worker}
-        online
-        onFetchMetricsHistory={fetcher}
-      />,
-    );
+    render(<WorkerMetricsSection worker={worker} online onFetchMetricsHistory={fetcher} />);
 
     expect(screen.getByText("Container")).toBeTruthy();
     expect(screen.getByText("1.25c / 2c (63%)")).toBeTruthy();
@@ -87,23 +78,36 @@ describe("WorkerMetricsSection (#232)", () => {
         nextAfterSeq: null,
       });
 
-    render(
-      <WorkerMetricsSection
-        worker={worker}
-        online={false}
-        onFetchMetricsHistory={fetcher}
-      />,
-    );
+    render(<WorkerMetricsSection worker={worker} online={false} onFetchMetricsHistory={fetcher} />);
 
     expect(screen.getByText("Stale")).toBeTruthy();
     expect(screen.getByText(/Worker offline · showing retained history/)).toBeTruthy();
 
-    await waitFor(() =>
-      expect(screen.getByText("Hub history temporarily unavailable")).toBeTruthy(),
-    );
+    await waitFor(() => expect(screen.getByText("Hub history temporarily unavailable")).toBeTruthy());
 
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("img", { name: "CPU usage trend" })).toBeTruthy();
   });
+});
+
+it("renders three loading placeholders until a time range resolves to empty", async () => {
+  const worker = makeWorker("trend", { metrics: { latest: SAMPLE, freshness: "fresh" } });
+  let resolve!: () => void;
+  const fetcher = vi.fn(
+    () =>
+      new Promise<import("../../api/types").WorkerMetricsHistoryResponse>((done) => {
+        resolve = () => done({ workerId: "trend", fromMs: 0, toMs: 1, samples: [], nextAfterSeq: null });
+      }),
+  );
+  const view = render(<WorkerMetricsSection worker={worker} online onFetchMetricsHistory={fetcher} />);
+  expect(view.container.querySelectorAll(".trend-skeleton")).toHaveLength(3);
+  expect(screen.queryByText(/No samples recorded/)).toBeNull();
+  resolve();
+  expect(await screen.findByText("No samples recorded in the last 1h.")).toBeTruthy();
+  fireEvent.click(screen.getByText("6h"));
+  expect(view.container.querySelectorAll(".trend-skeleton")).toHaveLength(3);
+  expect(screen.queryByText(/No samples recorded/)).toBeNull();
+  resolve();
+  expect(await screen.findByText("No samples recorded in the last 6h.")).toBeTruthy();
 });

@@ -24,7 +24,6 @@ import {
 } from "./activityFacts";
 import { ActivityBody } from "./activity/ActivityBody";
 import { RowHeader } from "./activity/rowParts";
-import "./raw-logs.css";
 
 interface ActivityRowProps {
   readonly item: ActivityItem;

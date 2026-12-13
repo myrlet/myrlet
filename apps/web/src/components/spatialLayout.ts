@@ -29,11 +29,11 @@ export const GROUP_HEADER_HEIGHT = 44;
 export const GROUP_PADDING = 16;
 export const GROUP_GAP_X = 32;
 export const GROUP_GAP_Y = 24;
-export const ZONE_GAP_Y = 44;
+export const ZONE_GAP_Y = 18;
 export const STANDALONE_HEADER_HEIGHT = 38;
 /** Gutter between standalone columns and rows. */
 const STANDALONE_GAP_X = 14;
-const STANDALONE_GAP_Y = 24;
+const STANDALONE_GAP_Y = 12;
 /** Vertical gap between cards inside a relation column. */
 const TREE_GAP_Y = 22;
 /** Horizontal gap between relation columns (upstream → downstream). */

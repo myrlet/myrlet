@@ -78,7 +78,9 @@ export function useWorkerMetricsHistory(
 ): WorkerMetricsHistoryState {
   const [windowKey, setWindowKey] = useState<MetricsWindowKey>("1h");
   const [samples, setSamples] = useState<WorkerMetricSampleRecord[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(Boolean(fetcher));
+  const [resolvedWindow, setResolvedWindow] = useState<string | null>(null);
+  const requestKey = `${workerId}/${windowKey}`;
   const [error, setError] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -104,6 +106,7 @@ export function useWorkerMetricsHistory(
     let cancelled = false;
 
     const loadWindow = async (): Promise<void> => {
+      lastSeqRef.current = null;
       setLoading(true);
       setError(null);
       const toMs = Date.now();
@@ -138,13 +141,14 @@ export function useWorkerMetricsHistory(
         setTruncated(hasMore);
       } catch (loadError) {
         if (cancelled || isAbortError(loadError)) return;
+        setSamples([]); setTruncated(false);
         setError(
           loadError instanceof Error
             ? loadError.message
             : "Could not load resource history",
         );
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) { setResolvedWindow(requestKey); setLoading(false); }
       }
     };
 
@@ -153,7 +157,7 @@ export function useWorkerMetricsHistory(
       cancelled = true;
       controller.abort();
     };
-  }, [fetcher, workerId, windowKey, reloadNonce]);
+  }, [fetcher, workerId, windowKey, reloadNonce, requestKey]);
 
   /* Incremental append when a newer sample arrives on the live Snapshot. */
   useEffect(() => {
@@ -206,10 +210,10 @@ export function useWorkerMetricsHistory(
   return {
     windowKey,
     setWindowKey,
-    samples,
-    loading,
-    error,
-    truncated,
+    samples: resolvedWindow === requestKey ? samples : [],
+    loading: Boolean(fetcher) && (loading || resolvedWindow !== requestKey),
+    error: resolvedWindow === requestKey ? error : null,
+    truncated: resolvedWindow === requestKey && truncated,
     retry,
   };
 }

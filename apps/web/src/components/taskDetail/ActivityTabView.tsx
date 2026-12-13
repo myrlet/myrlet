@@ -1,3 +1,4 @@
+import { MenuItem } from "../../shared/ui/DropdownMenu";
 /**
  * Activity: the read-only Harness timeline, ordered by `seq`, under the run
  * telemetry bar and behind a local filter + search row.
@@ -35,6 +36,7 @@ import { useActivityUiCache } from "../../state/ActivityUiCacheContext";
 import { DetailActionMenu } from "./DetailActionMenu";
 import type { TaskActivityState } from "../../state/useTaskActivity";
 import { ActivityRow } from "./ActivityRow";
+import { ActivitySpark } from "./ActivitySpark";
 import { RunTelemetry } from "./RunTelemetry";
 import {
   ACTIVITY_FILTERS,
@@ -83,58 +85,53 @@ function ActivityOverflowMenu({
 }) {
   return (
     <DetailActionMenu label="More Activity actions" triggerRef={triggerRef}>
-      <button
-        type="button"
-        role="menuitem"
+      <MenuItem
+
         className="activity-overflow-item"
         onClick={onSearch}
       >
         <Search size={12} strokeWidth={1.75} aria-hidden="true" />
         <span>Search Activity</span>
-      </button>
+      </MenuItem>
       {onOpenLastMessage === undefined ? null : (
-        <button
-          type="button"
-          role="menuitem"
+        <MenuItem
+
           className="activity-overflow-item"
           onClick={onOpenLastMessage}
         >
           <FileText size={12} strokeWidth={1.75} aria-hidden="true" />
           <span>Last message</span>
-        </button>
+        </MenuItem>
       )}
       {onDownloadArchive === undefined ? null : (
-        <button
-          type="button"
-          role="menuitem"
+        <MenuItem
+
           className="activity-overflow-item"
           disabled={archiveDownloading}
           onClick={onDownloadArchive}
         >
           <Download size={12} strokeWidth={1.75} aria-hidden="true" />
           <span>{archiveDownloading ? "Downloading raw logs…" : "Download raw logs"}</span>
-        </button>
+        </MenuItem>
       )}
       {hasRows ? (
         <>
-          <button
-            type="button"
-            role="menuitem"
+          <MenuItem
+
             className="activity-overflow-item"
             onClick={onTop}
           >
             <ArrowUpToLine size={12} strokeWidth={1.75} aria-hidden="true" />
             <span>Jump to first event</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
+          </MenuItem>
+          <MenuItem
+
             className="activity-overflow-item"
             onClick={onLatest}
           >
             <ArrowDownToLine size={12} strokeWidth={1.75} aria-hidden="true" />
             <span>Jump to latest event</span>
-          </button>
+          </MenuItem>
         </>
       ) : null}
     </DetailActionMenu>
@@ -243,7 +240,7 @@ export function ActivityTabView({
     window.requestAnimationFrame(() => searchTriggerRef.current?.focus());
   }, []);
 
-  // Persist and restore per-Task scroll position across Overview ↔ Activity tab switches (O3).
+  // Keep the reading anchor across workbench tab switches.
   useEffect(() => {
     const container = listRef.current?.closest<HTMLElement>(".detail-body") ?? null;
     if (!container) return;
@@ -710,6 +707,7 @@ export function ActivityTabView({
                       <span>{followLive ? "Following" : "Follow"}</span>
                     </button>
                   ) : null}
+                  {onDownloadArchive && <button type="button" className="icon-button" title="Export raw archive" aria-label="Export raw archive" disabled={archiveDownloading} onClick={onDownloadArchive}><Download size={14}/></button>}
                   {<ActivityOverflowMenu
                       triggerRef={searchTriggerRef}
                       onSearch={() => setSearchOpen(true)}
@@ -731,6 +729,7 @@ export function ActivityTabView({
                     />}
                 </div>
               ) : null}
+              {hideTelemetry && !searchOpen && <button className="activity-search-trigger bench-copy" onClick={() => setSearchOpen(true)}><Search size={13}/>Search</button>}
               {hideTelemetry && searchOpen ? (
                 <label className="activity-search activity-search-full">
                   <Search size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -769,6 +768,14 @@ export function ActivityTabView({
                 </label>
               ) : null}
             </div>
+            <ActivitySpark items={shownItems} onJump={seq => {
+              setFollowLive(false); setJumpToLatest(false);
+              const row = listRef.current?.querySelector<HTMLElement>(`[data-seq="${seq}"]`);
+              const group = row?.closest<HTMLDetailsElement>('details.activity-reasoning-disclosure');
+              if (group) group.open = true;
+              row?.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+              row?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+            }}/>
             {shownItems.length === 0 ? (
               <div className="activity-empty" role="status">
                 <Search size={20} aria-hidden="true" />

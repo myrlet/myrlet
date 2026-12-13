@@ -6,39 +6,23 @@
  */
 
 import { useCallback, useMemo, useState } from "react";
-import type { RefObject } from "react";
 
-import type { HubClient } from "../api/client";
-import type { SnapshotTaskSummary, Space, TaskRecord, WorkerRecord } from "../api/types";
-import { buildTaskContextIndex } from "../model/taskContext";
-import { taskDisplayTitle } from "../model/taskDisplay";
-import { isWorkerOnline } from "../model/workerPresence";
+import type { SnapshotTaskSummary, Space, WorkerRecord } from "../api/types";
 import { useTaskFilters } from "./useTaskFilters";
 import { useTaskSpaces } from "./useTaskSpaces";
-import { useCancelReasons } from "./useCancelReasons";
 import { useWorkspaceOutline } from "./useWorkspaceOutline";
-import type { ConnectionStatus } from "./useHub";
 
 export function useWorkspaceModel({
   tasks,
   workers,
   catalog,
-  selectedTaskId,
-  selectedTask,
-  clientRef,
-  connection,
 }: {
   readonly tasks: readonly SnapshotTaskSummary[];
   readonly workers: readonly WorkerRecord[];
   readonly catalog: readonly Space[] | null;
-  readonly selectedTaskId: string | null;
-  readonly selectedTask?: TaskRecord | null;
-  readonly clientRef: RefObject<HubClient | null>;
-  readonly connection: ConnectionStatus;
 }) {
   const {
     spaces,
-    spaceIdByTaskId,
     currentSpace,
     setSpace,
     scopedTasks,
@@ -100,19 +84,7 @@ export function useWorkspaceModel({
     clearStatuses();
   }, [clearStatuses]);
 
-  /* A Task hidden by the current view can never stay selected. */
-  const visibleTaskIds = useMemo(
-    () => new Set(visibleTasks.map((task) => task.id)),
-    [visibleTasks],
-  );
-
-  /** Snapshot facts for the selected Task, used while its detail read is pending. */
-  const selectedSummary = useMemo(
-    () => tasks.find((task) => task.id === selectedTaskId) ?? null,
-    [selectedTaskId, tasks],
-  );
-
-  /* A Worker's tasks are one quick filter away from the Workers drawer. */
+  /* A Worker's tasks are one quick filter away from the Workers workbench. */
   const focusWorker = useMemo(
     () =>
       focusWorkerId === null
@@ -123,36 +95,10 @@ export function useWorkspaceModel({
   const focusWorkerTaskCount =
     focusWorkerId === null ? 0 : focusFilteredTasks.length;
 
-  const taskLabels = useMemo(
-    () => new Map(tasks.map((task) => [task.id, taskDisplayTitle(task)] as const)),
-    [tasks],
-  );
-  const workerOnline = useMemo(
-    () => new Map(workers.map((worker) => [worker.workerId, isWorkerOnline(worker)] as const)),
-    [workers],
-  );
-  const cancelReasonById = useCancelReasons(tasks, clientRef, connection, selectedTask ?? null);
-  const taskContextById = useMemo(
-    () => buildTaskContextIndex(tasks, cancelReasonById),
-    [cancelReasonById, tasks],
-  );
-  const selectedAncestorIds = useMemo(() => {
-    const result = new Set<string>();
-    if (selectedTaskId === null) return result;
-    const byId = new Map(tasks.map((task) => [task.id, task] as const));
-    let current = byId.get(selectedTaskId)?.parentTaskId ?? null;
-    while (current !== null && !result.has(current)) {
-      result.add(current);
-      current = byId.get(current)?.parentTaskId ?? null;
-    }
-    return result;
-  }, [selectedTaskId, tasks]);
-
   return {
     tasks,
     workers,
     spaces,
-    spaceIdByTaskId,
     currentSpace,
     setSpace,
     scopedTasks,
@@ -182,13 +128,7 @@ export function useWorkspaceModel({
     toggleExpandAll,
     changeSpace,
     clearFilter,
-    visibleTaskIds,
-    selectedSummary,
     focusWorker,
     focusWorkerTaskCount,
-    taskLabels,
-    workerOnline,
-    taskContextById,
-    selectedAncestorIds,
   };
 }

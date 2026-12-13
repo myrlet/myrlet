@@ -16,7 +16,7 @@
 
 .workspace-chrome {
   position: relative;
-  z-index: 80;
+  z-index: var(--z-chrome);
   flex: none;
   height: 48px;
   border-bottom: 1px solid var(--border-subtle);
@@ -120,24 +120,16 @@
   white-space: normal;
 }
 
-.workspace-root:has(.inspector-slot-workbench) .workspace-view-layer * {
+body:has(.bench) .workspace-view-layer * {
   animation-play-state: paused;
 }
 
 .workspace-root[data-hub-offline="true"] .atlas-group-segment[data-status="dispatched"],
 .workspace-root[data-hub-offline="true"] .atlas-edge[data-live="true"],
-.workspace-root[data-hub-offline="true"] .overview-plan-running,
-.workspace-root[data-hub-offline="true"] .overview-stepper-pulse,
-.workspace-root[data-hub-offline="true"] .worker-row-presence[data-state="online"],
-.workspace-root[data-hub-offline="true"] .workers-telemetry-dot,
-.workspace-root[data-hub-offline="true"] .recent-live-dot,
-.workspace-root[data-hub-offline="true"] .exec-live-dot {
+.workspace-root[data-hub-offline="true"] .overview-plan-running {
   animation: none !important;
 }
 
-.workspace-bar .settings-popover {
-  top: calc(100% + 10px);
-}
 
 /* Quiet inline health: only a non-connected Hub is stated in the bar. */
 .workspace-health {
@@ -220,7 +212,7 @@
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  z-index: 90;
+  z-index: var(--z-popover);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -351,7 +343,7 @@
   color: var(--text-primary);
   border-color: var(--border-strong);
 }
-.workspace-filter-slot { visibility: hidden; pointer-events: none; }
+.workspace-filter-slot { opacity: .5; pointer-events: none; }
 
 .workspace-bar .workspace-settings-trigger {
   width: 30px;
@@ -649,16 +641,6 @@
 
 /* --- Centered Task List Popup (over live Canvas) --------------------- */
 
-.workspace-list-backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: 16;
-  display: grid;
-  place-items: center;
-  padding: var(--space-6) var(--space-4);
-  background: var(--bg-overlay);
-}
-
 .workspace-list-panel {
   width: min(760px, calc(100vw - 32px));
   max-width: 100%;
@@ -870,7 +852,7 @@
 .list-panel-col-head {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: var(--z-canvas);
   display: grid;
   grid-template-columns: var(--finder-columns);
   align-items: center;
@@ -961,197 +943,6 @@
 .list-panel-detail-btn:hover {
   background: var(--bg-well);
   color: var(--text-primary);
-}
-
-.task-report-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-overlay);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: clamp(16px, 4vh, 40px) clamp(12px, 3vw, 32px);
-  background: var(--bg-overlay);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-}
-
-.task-report-pane {
-  display: flex;
-  flex-direction: column;
-  width: min(860px, 100%);
-  height: auto;
-  max-height: min(86dvh, 840px);
-  min-width: 0;
-  min-height: 0;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  background: var(--bg-raised);
-  box-shadow: var(--shadow-overlay);
-  overflow: hidden;
-}
-
-.task-report-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: none;
-  min-height: 54px;
-  padding: 10px var(--space-4) 10px var(--space-5);
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-}
-
-.task-report-pane[data-source="summary"] {
-  width: fit-content;
-  min-width: min(340px, 100%);
-  max-width: min(64ch, 100%);
-  align-self: center;
-}
-.task-report-pane[data-source="summary"] .task-report-scroll { flex: 0 1 auto; padding: 14px 18px 18px; }
-.task-report-pane[data-source="summary"] .ra-summary-text { margin: 0; }
-
-.task-report-heading {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.task-report-heading h2 {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: var(--text-lg);
-  font-weight: 650;
-  letter-spacing: -0.015em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.task-report-recorded {
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-}
-
-.task-report-scroll {
-  flex: 1 1 auto;
-  width: 100%;
-  min-width: 0;
-  min-height: 0;
-  padding: var(--space-6) 28px 40px;
-  overflow-y: auto;
-  overflow-x: hidden;
-}
-
-.task-report-scroll .result-markdown {
-  width: 100%;
-  max-width: 760px;
-  margin: 0 auto;
-  font-size: var(--text-lg);
-  line-height: 1.65;
-}
-
-.task-report-scroll .result-markdown h1 {
-  margin: 30px 0 var(--space-3);
-  font-size: var(--text-2xl);
-  line-height: 1.25;
-}
-
-.task-report-scroll .result-markdown h2 {
-  margin: 28px 0 10px;
-  font-size: var(--text-xl);
-  line-height: 1.3;
-}
-
-.task-report-scroll .result-markdown h3 {
-  margin: var(--space-6) 0 var(--space-2);
-  font-size: var(--text-xl);
-  line-height: 1.35;
-}
-
-.task-report-scroll .result-markdown h4 {
-  margin: var(--space-5) 0 7px;
-  font-size: var(--text-lg);
-}
-
-.task-report-scroll .result-markdown p,
-.task-report-scroll .result-markdown li,
-.task-report-scroll .result-markdown blockquote {
-  font-size: var(--text-lg);
-  line-height: 1.6;
-}
-
-.task-report-scroll .result-markdown ul,
-.task-report-scroll .result-markdown ol {
-  padding-left: var(--space-6);
-}
-
-.task-report-scroll .result-markdown li + li {
-  margin-top: 5px;
-}
-
-.task-report-scroll .result-markdown code {
-  font-size: var(--text-md);
-}
-
-.task-report-scroll .result-markdown pre {
-  max-width: 100%;
-  overflow-x: auto;
-}
-
-.task-report-scroll .result-markdown pre code {
-  font-size: var(--text-md);
-  line-height: 1.55;
-}
-
-.resize-handle {
-  position: relative;
-  flex: none;
-  width: 5px;
-  margin-left: -2px;
-  margin-right: -2px;
-  z-index: 4;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: col-resize;
-  touch-action: none;
-}
-
-.resize-handle::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 2px;
-  width: 1px;
-  background: var(--border-subtle);
-  transition: background-color var(--duration-fast) var(--ease-out);
-}
-
-.resize-handle:hover::after,
-.resize-handle:focus-visible::after {
-  background: var(--accent);
-  width: 2px;
-}
-
-.resize-handle:focus-visible {
-  outline: none;
-}
-
-.inspector-slot {
-  display: flex;
-  flex-direction: column;
-  flex: none;
-  min-width: 0;
-  min-height: 0;
-  background: var(--bg-surface);
-  overflow: hidden;
-}
-
-.inspector-slot:focus {
-  outline: none;
 }
 
 .workers-trigger-count {

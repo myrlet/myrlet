@@ -11,10 +11,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Ban, CheckCircle2, ChevronRight, Search, X } from "lucide-react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
-import { CANCEL_STATE_LABELS, formatDuration, formatRelativeTime } from "../../format";
+import { CANCEL_STATE_LABELS, formatDuration } from "../../format";
 import { workerLabel } from "../../model/workerPresence";
 import { shortId } from "../../model/shortId";
-import { taskDisplayTitle } from "../../model/taskDisplay";
+import { selectTaskPresentation } from "../../model/taskPresentation";
+import { useTaskCardFacts } from "../../state/TaskCardFacts";
 
 export interface StandaloneHistoryLedgerProps {
   readonly workers?: readonly WorkerRecord[];
@@ -23,7 +24,7 @@ export interface StandaloneHistoryLedgerProps {
   readonly finished: readonly SnapshotTaskSummary[];
   readonly cancelled: readonly SnapshotTaskSummary[];
   readonly selectedTaskId: string | null;
-  readonly onSelectTask: (taskId: string) => void;
+  readonly onSelectTask: (taskId: string, order: string[]) => void;
   /** Optional controlled open state so the quiet canvas button can expand it. */
   readonly open?: boolean;
   readonly onToggleOpen?: (next: boolean) => void;
@@ -51,6 +52,7 @@ export function StandaloneHistoryLedger({
   open: controlledOpen,
   onToggleOpen,
 }: StandaloneHistoryLedgerProps) {
+  const context = useTaskCardFacts();
   const [internalOpen, setInternalOpen] = useState(false);
   const [cancelledOpen, setCancelledOpen] = useState(false);
 
@@ -104,21 +106,22 @@ export function StandaloneHistoryLedger({
     const cancelled = task.status === "cancelled";
     const Icon = cancelled ? Ban : CheckCircle2;
     const warning = task.cancelState === "failed" || task.cancelState === "uncertain" ? task.cancelState : null;
-    const steps = task.progressSummary;
+    const model = selectTaskPresentation(task, context);
+    const steps = model.progress;
     return <li key={task.id}>
       <button type="button" className="history-ledger-row" data-task-id={task.id} data-selected={task.id === selectedTaskId || undefined}
         onClick={() => {
           savedScroll.current = scrollRef.current?.scrollTop ?? null;
-          onSelectTask(task.id);
+          onSelectTask(task.id, [...finishedRows, ...(term || cancelledOpen ? cancelledRows : [])].map(row => row.id));
         }}>
         <Icon size={13} className="history-ledger-icon" data-tone={task.status} aria-hidden="true" />
         <span className="history-ledger-row-title" data-cancelled={cancelled || undefined}>
-          {taskDisplayTitle(task)} {warning && <small className="history-ledger-warn" title={CANCEL_STATE_LABELS[warning]}>{warning === "uncertain" ? "Uncertain" : "Failed"}</small>}
+          {model.title} {warning && <small className="history-ledger-warn" title={CANCEL_STATE_LABELS[warning]}>{warning === "uncertain" ? "Uncertain" : "Failed"}</small>}
         </span>
-        <span className="history-ledger-worker truncate" title={task.claimedWorkerId ?? undefined}>{workerName(task)}</span>
+        <span className="history-ledger-worker truncate" title={task.claimedWorkerId ?? undefined}>{model.worker.kind === "preferred" ? `Pref ${model.worker.label}` : workerName(task)}</span>
         <span className="history-ledger-meta">{steps?.totalSteps ? `${steps.resolvedSteps}/${steps.totalSteps}` : "—"}</span>
         <span className="history-ledger-meta">{durationText(task) ?? "—"}</span>
-        <span className="history-ledger-meta">{formatRelativeTime(task.updatedAtMs)}</span>
+        <span className="history-ledger-meta">{model.relativeTime}</span>
       </button>
     </li>;
   }

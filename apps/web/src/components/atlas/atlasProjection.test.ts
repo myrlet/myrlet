@@ -10,13 +10,11 @@ import {
   minimapPointFor,
   minimapRectFor,
   minimapScaleFor,
-  revealTaskInView,
   safeAreaCenter,
   scaleAroundPoint,
   visibleWorldRect,
   worldPointFromMinimap,
 } from "./atlasViewport";
-import { NODE_WIDTH } from "../workAtlasLayout";
 
 describe("Atlas viewport anchor, dynamic Fit, and minimap sync", () => {
   it("pins the viewport safe-area anchor point across zoom-out and zoom-in steps with zero drift", () => {
@@ -62,9 +60,7 @@ describe("Atlas viewport anchor, dynamic Fit, and minimap sync", () => {
     expect(zoomedOut.scale).toBeGreaterThanOrEqual(MIN_FIT_SCALE);
   });
 
-  it("frames the measured split-panel stage without subtracting the panel twice", () => {
-    /* The Workbench is a flex sibling, so a 760px stage is already the visible
-       canvas. Fit must keep only the shared 20px clearance. */
+  it("frames the measured stage with one shared clearance", () => {
     const bounds = { minX: 40, minY: 30, width: 900, height: 520 };
     const view = fitWholeAtlas(760, 700, bounds);
     const left = view.panX + bounds.minX * view.scale;
@@ -74,7 +70,7 @@ describe("Atlas viewport anchor, dynamic Fit, and minimap sync", () => {
   });
 
   it("fits above the open History dock and shares the measured safe area with the minimap at 115%", () => {
-    const viewport = { width: 1440 - 420, height: 900 - 48 - 240 };
+    const viewport = { width: 1440, height: 900 - 48 - 240 };
     const bounds = { minX: -100, minY: -200, width: 1600, height: 1400 };
     const fit = fitWholeAtlas(viewport.width, viewport.height, bounds);
     expect(fit.panY + bounds.minY * fit.scale).toBeGreaterThanOrEqual(20);
@@ -97,16 +93,7 @@ describe("Atlas viewport anchor, dynamic Fit, and minimap sync", () => {
   });
 });
 
-describe("reveal and minimap math at high zoom", () => {
-  it("keeps exactly 20px of clearance when revealing a card at 115%", () => {
-    const view = { panX: 40, panY: 50, scale: 1.15 };
-    const card = { x: 700, y: 20 };
-    const revealed = revealTaskInView(view, card, { width: 1000, height: 700 }, ATLAS_EDGE_CLEARANCE);
-    expect(revealed.scale).toBe(view.scale);
-    const cardRight = revealed.panX + card.x * revealed.scale + NODE_WIDTH * revealed.scale;
-    expect(cardRight).toBeCloseTo(1000 - ATLAS_EDGE_CLEARANCE, 5);
-  });
-
+describe("minimap math at high zoom", () => {
   it("projects cards and the viewport into the padded minimap and back", () => {
     const bounds = { minX: -120, minY: 40, width: 1600, height: 900 };
     const scale = minimapScaleFor(bounds);

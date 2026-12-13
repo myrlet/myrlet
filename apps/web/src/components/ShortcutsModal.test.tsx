@@ -3,7 +3,7 @@
  * cannot leave it, and Escape closes exactly this layer.
  */
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ShortcutsModal } from "./ShortcutsModal";
@@ -11,10 +11,10 @@ import { ShortcutsModal } from "./ShortcutsModal";
 afterEach(cleanup);
 
 describe("ShortcutsModal focus containment", () => {
-  it("moves focus into the sheet and wraps Tab inside it", () => {
+  it("moves focus into the sheet and wraps Tab inside it", async () => {
     render(<ShortcutsModal open onClose={vi.fn()} />);
     const dialog = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
-    expect(dialog.contains(document.activeElement)).toBe(true);
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
 
     const focusable = Array.from(
       dialog.querySelectorAll<HTMLElement>("button:not([disabled])"),

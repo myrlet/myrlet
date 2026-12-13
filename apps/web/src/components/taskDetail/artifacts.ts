@@ -1,12 +1,4 @@
-/**
- * Typed projections of a Task's confirmed Artifacts.
- *
- * The Hub returns display metadata only; bytes are fetched separately through
- * the same-origin, authorized `getTaskArtifact` route. Classification decides
- * presentation, never trust: HTML and SVG are never rendered as documents or
- * images, and every preview is decoded as bounded plain text.
- */
-
+/** Classify metadata for display. Artifact bytes are download-only. */
 import type { ArtifactMetadata, TaskRecord } from "../../api/types";
 
 export type ArtifactKind = "markdown" | "code" | "diff" | "image" | "html" | "file";
@@ -65,13 +57,3 @@ export function projectArtifact(artifact: ArtifactMetadata): TaskArtifact {
 export function taskArtifacts(task: TaskRecord): readonly TaskArtifact[] {
   return task.deliverable.artifacts.map(projectArtifact);
 }
-
-/** Kinds whose bytes render safely as bounded plain text in the browser. */
-export function isPreviewableKind(
-  kind: ArtifactKind,
-): kind is "markdown" | "code" {
-  return kind === "markdown" || kind === "code";
-}
-
-/** Hard cap on bytes decoded for an inline preview; larger files download instead. */
-export const ARTIFACT_PREVIEW_MAX_BYTES = 256 * 1024;

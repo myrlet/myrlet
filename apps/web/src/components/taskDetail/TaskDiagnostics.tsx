@@ -6,14 +6,13 @@ import { shortId } from "../../model/shortId";
 import { matchCapabilities, progressSummaryOf } from "../../model/taskPresentation";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { TaskStatusBadge } from "../StatusBadge";
-import "./TaskDiagnostics.css";
 
 export function CapabilityDiagnostic({ required, workers, onInspect }: {
   required: readonly string[];
   workers: readonly WorkerRecord[];
   onInspect?: () => void;
 }) {
-  if (!required.length || !workers.length) return null;
+  if (!required.length) return null;
   const { eligible, missing } = matchCapabilities(workers, required);
   if (eligible.length) return null;
   const title = missing.length ? "Missing capability" : "No matching Worker";

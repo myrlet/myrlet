@@ -1,12 +1,5 @@
-/**
- * Result vs Summary semantics on the Task surface.
- *
- * A Deliverable Summary is the Harness's last assistant text, explicitly not a
- * Result. The Result reader and its "View result" trigger must be driven only by
- * `deliverable.result`; a Summary never masquerades as one.
- */
-
-import { cleanup, render, screen } from "@testing-library/react";
+/** Keep the latest Result and the Harness summary distinct. */
+import { cleanup, render, screen, fireEvent } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { makeDeliverable, makeTaskRecord } from "../../test/fixtures";
@@ -15,9 +8,9 @@ import { ResultAndArtifacts } from "./ResultAndArtifacts";
 afterEach(cleanup);
 
 function renderDeliverables(task: ReturnType<typeof makeTaskRecord>) {
-  return render(
-    <ResultAndArtifacts task={task} outputs={[]} showEmptyState onOpenReport={vi.fn()} />,
-  );
+  const copy = vi.fn();
+  render(<ResultAndArtifacts task={task} onCopyText={copy} />);
+  return copy;
 }
 
 function withResult(markdown: string) {
@@ -27,11 +20,11 @@ function withResult(markdown: string) {
 }
 
 describe("ResultAndArtifacts Result presence", () => {
-  it("offers the reader for a Result-only Task", () => {
-    renderDeliverables(
-      makeTaskRecord("result-only", { deliverable: withResult("# Result") }),
-    );
-    expect(screen.getByRole("button", { name: "View result" })).toBeTruthy();
+  it("renders Markdown and copies the original source", async () => {
+    const copy = renderDeliverables(makeTaskRecord("result-only", { deliverable: withResult("# Result") }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Result" })).toBeTruthy();
+    fireEvent.click(screen.getByText("Copy"));
+    expect(copy).toHaveBeenCalledWith("Result", "# Result");
     expect(screen.queryByText("None yet")).toBeNull();
   });
 
@@ -55,14 +48,29 @@ describe("ResultAndArtifacts Result presence", () => {
         }),
       }),
     );
-    expect(screen.getByRole("button", { name: "View result" })).toBeTruthy();
-    expect(screen.getByText("Hub result")).toBeTruthy();
+    expect(screen.getByText("Harness summary").closest("details")?.open).toBe(false);
     expect(screen.getByText("Harness summary")).toBeTruthy();
   });
 
   it("states the empty case when no part is present", () => {
     renderDeliverables(makeTaskRecord("neither"));
     expect(screen.queryByRole("button", { name: "View result" })).toBeNull();
-    expect(screen.getByText("None yet")).toBeTruthy();
+    expect(screen.getByText("No result or artifacts yet.")).toBeTruthy();
   });
+});
+
+it("keeps attachments download-only, without reading their bytes on render", () => {
+  const client = { getTaskArtifact: vi.fn() } as unknown as import("../../api/client").HubClient;
+  const artifacts = ["first.png", "second.png", "data.json", "paper.pdf"].map((name, i) => ({
+    name,
+    id: String(i),
+    sizeBytes: 5,
+    sha256: "a",
+    mediaType: i < 2 ? "image/png" : i === 2 ? "application/json" : "application/pdf",
+  }));
+  const task = makeTaskRecord("gallery", { deliverable: makeDeliverable({ artifacts }) });
+  const view = render(<ResultAndArtifacts task={task} clientRef={{ current: client }} />);
+  expect(screen.getAllByRole("button", { name: /Download/ })).toHaveLength(4);
+  expect(view.container.querySelector("img,iframe,object")).toBeNull();
+  expect(client.getTaskArtifact).not.toHaveBeenCalled();
 });

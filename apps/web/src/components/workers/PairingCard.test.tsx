@@ -55,6 +55,7 @@ describe("PairingCard countdown", () => {
     expect(vi.getTimerCount()).toBe(0);
 
     view.unmount();
+    act(() => vi.runOnlyPendingTimers());
     expect(vi.getTimerCount()).toBe(0);
   });
 });

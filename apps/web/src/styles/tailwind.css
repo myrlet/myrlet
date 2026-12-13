@@ -1,0 +1,69 @@
+@layer theme, base, legacy, components, utilities;
+@import "tailwindcss";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+@theme inline {
+  --color-canvas: var(--bg-canvas);
+  --color-card: var(--task-surface);
+  --color-surface: var(--bg-surface);
+  --color-raised: var(--bench-raised);
+  --color-well: var(--bg-well);
+  --color-hover: var(--bg-hover);
+  --color-line: var(--border-default);
+  --color-subtle: var(--border-subtle);
+  --color-ink: var(--text-primary);
+  --color-secondary: var(--text-secondary);
+  --color-muted: var(--text-muted);
+  --color-accent: var(--accent);
+  --color-danger: var(--status-cancelled-fg);
+  --radius-card: var(--radius-xl);
+  --radius-control: var(--radius-lg);
+  --font-ui: var(--font-sans);
+  --font-code: var(--font-mono);
+  --ease-quiet: var(--ease-out);
+}
+@utility z-workbench {
+  z-index: var(--z-workbench);
+}
+@utility z-popover {
+  z-index: var(--z-popover);
+}
+@layer components {
+  .ui-popup {
+    position: relative;
+    inset: auto;
+    animation: none;
+  }
+  .ui-popup [role^="menuitem"] {
+    cursor: pointer;
+  }
+  .ui-popup [data-highlighted] {
+    background: var(--bg-hover);
+    outline: none;
+  }
+  .ui-popup [data-disabled] {
+    color: var(--text-muted);
+    cursor: default;
+  }
+  .ui-popup .danger-option {
+    color: var(--status-cancelled-fg);
+  }
+  .run-telemetry-popover {
+    max-height: min(480px, var(--available-height));
+  }
+  .workspace-settings-trigger,
+  .fleet-nav {
+    flex: none;
+  }
+  .bench-bar:has(.fleet-nav) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .fleet-nav {
+    grid-column: 1;
+  }
+  .bench .json-tree {
+    max-height: none;
+  }
+  .worker-tool .json-tree {
+    max-height: 60dvh;
+  }
+}

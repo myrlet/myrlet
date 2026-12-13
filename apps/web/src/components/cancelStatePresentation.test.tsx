@@ -77,7 +77,7 @@ describe("cancellation answer stays visible", () => {
     );
     const signal = node.querySelector(".atlas-cancel-label")?.textContent ?? "";
     expect(signal).toBe("Uncertain");
-    expect(node.getAttribute("aria-label")).toContain("Cancel uncertain");
+    expect(node.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("Cancel uncertain");
   });
 
 });
@@ -87,9 +87,9 @@ describe("terminal Task markers use the neutral icon set", () => {
     const node = renderCard(
       summary({ id: "f1", title: "Ended", status: "finished", cancelState: null }),
     );
-    const icon = node.querySelector(".task-card-status-anchor[data-status=\"finished\"]");
+    const icon = node.querySelector(".task-card-status[data-status=\"finished\"]");
 
-    expect(node.getAttribute("data-compact-card")).toBe("true");
+    expect(node.style.width).toBe("320px");
     expect(icon?.getAttribute("aria-label")).toBe("Finished");
     expect(icon?.querySelector("svg")).not.toBeNull();
   });
@@ -98,9 +98,9 @@ describe("terminal Task markers use the neutral icon set", () => {
     const node = renderCard(
       summary({ id: "c1", title: "Cancelled", status: "cancelled", cancelState: "confirmed" }),
     );
-    const icon = node.querySelector(".task-card-status-anchor[data-status=\"cancelled\"]");
+    const icon = node.querySelector(".task-card-status[data-status=\"cancelled\"]");
 
-    expect(node.getAttribute("data-compact-card")).toBe("true");
+    expect(node.style.width).toBe("320px");
     expect(icon?.getAttribute("aria-label")).toBe("Cancelled");
     expect(icon?.querySelector("svg")).not.toBeNull();
   });

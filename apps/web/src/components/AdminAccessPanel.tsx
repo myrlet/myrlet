@@ -18,8 +18,7 @@ import type {
   AdminDeviceRequestSummary,
 } from "../api/types";
 import { formatTimestamp } from "../format";
-import { useEscapeLayer } from "../state/useEscapeLayer";
-import { useModalFocus } from "../state/useModalFocus";
+import { Dialog } from "../shared/ui/Dialog";
 
 export interface AdminAccessPanelProps {
   readonly open: boolean;
@@ -50,12 +49,6 @@ export function AdminAccessPanel({
 }: AdminAccessPanelProps) {
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement | null>(null);
-  const { panelRef, onKeyDown } = useModalFocus<HTMLDivElement>({
-    open,
-    initialFocusRef: closeRef,
-    fallbackRef: returnFocusRef,
-  });
-  useEscapeLayer(open, onClose);
 
   const [state, setState] = useState<AccessState>(EMPTY);
   const [busy, setBusy] = useState<string | null>(null);
@@ -139,31 +132,7 @@ export function AdminAccessPanel({
   };
 
   return (
-    <div
-      className="backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
-    >
-      <div
-        ref={panelRef}
-        className="dialog-panel"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && !event.defaultPrevented) {
-            event.stopPropagation();
-            event.preventDefault();
-            onClose();
-            return;
-          }
-          onKeyDown(event);
-        }}
-      >
+    <Dialog label="Admin access" onClose={onClose} initialFocus={closeRef} returnFocus={returnFocusRef}>
         <div className="dialog-header">
           <div className="dialog-heading">
             <h2 className="dialog-title" id={titleId}>
@@ -304,7 +273,6 @@ export function AdminAccessPanel({
             Close
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

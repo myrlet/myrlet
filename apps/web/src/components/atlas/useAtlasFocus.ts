@@ -1,12 +1,4 @@
-/**
- * Board focus: hover identity and the selected Task's relationship path.
- *
- * Hover is local feedback only — the card's own border and arrow change and
- * nothing else on the board moves. Selection holds the upstream/downstream
- * lineage that dims unrelated cards and emphasizes its edges.
- */
-
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect } from "react";
 
 import type { AtlasEdge, AtlasSubgraph } from "../workAtlasLayout";
 import { computeConnectedSubgraph } from "../workAtlasLayout";
@@ -23,9 +15,16 @@ export function useAtlasFocus(
   selectedTaskId: string | null,
 ): UseAtlasFocusResult {
   const [hoveredTaskId, setHoveredTaskId] = useState<string | null>(null);
+  const [pending, setPending] = useState<string | null>(null);
+  useEffect(() => {
+    if (!pending) return;
+    const timer = window.setTimeout(() => setHoveredTaskId(pending), 80);
+    return () => window.clearTimeout(timer);
+  }, [pending]);
+  const focused = hoveredTaskId ?? selectedTaskId;
   const subgraph = useMemo(
-    () => (selectedTaskId === null ? null : computeConnectedSubgraph(selectedTaskId, edges)),
-    [edges, selectedTaskId],
+    () => (focused === null ? null : computeConnectedSubgraph(focused, edges)),
+    [edges, focused],
   );
-  return { hoveredTaskId, setHoveredTaskId, subgraph };
+  return { hoveredTaskId, setHoveredTaskId(id) { setPending(id); if (!id) setHoveredTaskId(null); }, subgraph };
 }

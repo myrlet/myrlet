@@ -18,8 +18,7 @@ import { describeHubError } from "../api/errors";
 import type { Capability } from "../api/types";
 import { formatRelativeTime, formatTimestamp } from "../format";
 import type { CapabilitiesState } from "../state/useCapabilities";
-import { useEscapeLayer } from "../state/useEscapeLayer";
-import { useModalFocus } from "../state/useModalFocus";
+import { Dialog } from "../shared/ui/Dialog";
 
 export interface CapabilitiesPanelProps {
   readonly open: boolean;
@@ -58,12 +57,6 @@ export function CapabilitiesPanel({
   const formErrorId = useId();
   const nameHintId = useId();
   const nameRef = useRef<HTMLInputElement | null>(null);
-  const { panelRef, onKeyDown } = useModalFocus<HTMLDivElement>({
-    open,
-    initialFocusRef: nameRef,
-    fallbackRef: returnFocusRef,
-  });
-  useEscapeLayer(open, onClose);
 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -119,31 +112,7 @@ export function CapabilitiesPanel({
   };
 
   return (
-    <div
-      className="backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
-    >
-      <div
-        ref={panelRef}
-        className="dialog-panel"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && !event.defaultPrevented) {
-            event.stopPropagation();
-            event.preventDefault();
-            onClose();
-            return;
-          }
-          onKeyDown(event);
-        }}
-      >
+    <Dialog label="Capabilities" onClose={onClose} initialFocus={nameRef} returnFocus={returnFocusRef}>
         <div className="dialog-header">
           <div className="dialog-heading">
             <h2 className="dialog-title" id={titleId}>
@@ -272,8 +241,7 @@ export function CapabilitiesPanel({
             </ul>
           )}
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 

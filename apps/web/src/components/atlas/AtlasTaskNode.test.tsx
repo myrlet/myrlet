@@ -1,21 +1,9 @@
-/**
- * Canvas card content regression.
- *
- * The card is Snapshot-only: selecting a Task must not swap in Detail content,
- * and a finished Task must state elapsed time since creation (the Snapshot has
- * no claim stamp) instead of Result prose, step names, an ETA, or Activity
- * evidence that belongs to the Inspector.
- *
- * Every visible fact comes from the shared presentation model, so the same
- * assertions hold on the Worker Slot cards.
- */
-
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { SnapshotTaskSummary } from "../../api/types";
 import { formatDuration } from "../../format";
-import { shortId } from "../../model/shortId";
+
 import { makeSnapshot, makeWorker } from "../../test/fixtures";
 import { AtlasTaskNode } from "./AtlasTaskNode";
 
@@ -52,8 +40,8 @@ function textOf(container: HTMLElement, selector: string): string {
 
 function statusName(container: HTMLElement): string {
   return (
-    container.querySelector(".task-card-state")?.textContent ??
-    container.querySelector(".task-card-status-anchor")?.getAttribute("aria-label") ??
+    container.querySelector(".triage-head > span:nth-child(2)")?.textContent ??
+    container.querySelector(".task-card-status")?.getAttribute("aria-label") ??
     ""
   );
 }
@@ -61,8 +49,8 @@ function statusName(container: HTMLElement): string {
 function visibleFacts(container: HTMLElement): readonly string[] {
   return [
     statusName(container),
-    textOf(container, ".task-card-title"),
-    textOf(container, ".task-card-signal"),
+    textOf(container, ".triage-title"),
+    textOf(container, container.querySelector('[data-status="finished"]') ? ".triage-footer > .truncate" : ".triage-body"),
   ];
 }
 
@@ -73,11 +61,11 @@ describe("Atlas Task card information allocation", () => {
       status: "dispatched",
     });
     const { container } = renderCard(task);
-    const state = container.querySelector(".task-card-state");
-    const anchor = container.querySelector(".task-card-status-anchor");
-    const node = container.querySelector(".atlas-node");
+    const state = container.querySelector(".triage-head > span:nth-child(2)");
+    const anchor = container.querySelector(".task-card-status");
+    const node = container.querySelector(".triage-open");
 
-    expect(state?.getAttribute("data-status")).toBe("dispatched");
+    expect(anchor?.getAttribute("data-status")).toBe("dispatched");
     expect(state?.textContent).toBe("Dispatched");
     expect(anchor?.getAttribute("aria-label")).toBe("Dispatched");
     expect(node?.getAttribute("aria-label")).toContain("Dispatched");
@@ -91,14 +79,14 @@ describe("Atlas Task card information allocation", () => {
     const { container } = renderCard(task);
 
     // Draft gets its own captured marker; the Held lock and tooltip never appear.
-    expect(container.querySelector('.task-card-status-anchor[data-status="draft"]')).not.toBeNull();
-    expect(container.querySelector('.task-card-status-anchor[data-status="held"]')).toBeNull();
+    expect(container.querySelector('.task-card-status[data-status="draft"]')).not.toBeNull();
+    expect(container.querySelector('.task-card-status[data-status="held"]')).toBeNull();
     expect(statusName(container)).toBe("Draft");
-    expect(textOf(container, ".task-card-signal")).toBe(
+    expect(textOf(container, ".triage-body")).toBe(
       "Not released for execution",
     );
-    expect(container.querySelector(".task-card-worker")).toBeNull();
-    expect(container.querySelector(".atlas-node")?.getAttribute("aria-label")).toContain(
+    expect(container.querySelector(".triage-owner")?.textContent).toBe("…");
+    expect(container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain(
       "Draft, not released for execution",
     );
   });
@@ -117,16 +105,16 @@ describe("Atlas Task card information allocation", () => {
     const unselectedNode = unselected.container.querySelector<HTMLElement>(".atlas-node");
     const facts = visibleFacts(unselected.container);
     expect(facts).toEqual(["Finished", "Stable card", "2m 5s"]);
-    expect(unselectedNode?.style.width).toBe("264px");
-    expect(unselectedNode?.style.height).toBe("74px");
+    expect(unselectedNode?.style.width).toBe("320px");
+    expect(unselectedNode?.style.height).toBe("208px");
     unselected.unmount();
 
     const selected = renderCard(task, true);
     const selectedNode = selected.container.querySelector<HTMLElement>(".atlas-node");
     expect(selectedNode?.getAttribute("data-selected")).toBe("true");
     expect(visibleFacts(selected.container)).toEqual(facts);
-    expect(selectedNode?.style.width).toBe("264px");
-    expect(selectedNode?.style.height).toBe("74px");
+    expect(selectedNode?.style.width).toBe("320px");
+    expect(selectedNode?.style.height).toBe("208px");
   });
 
   it("moves from Progress counts to compact elapsed archive when the Snapshot finishes", () => {
@@ -144,8 +132,8 @@ describe("Atlas Task card information allocation", () => {
 
     const view = renderCard(dispatched, true);
     expect(visibleFacts(view.container)[2]).toBe("3/5 steps");
-    // The Harness ETA and any step title stay in the Inspector.
-    expect(textOf(view.container, ".task-card-signal")).not.toContain("15m");
+    // A summary alone cannot identify the current step.
+    expect(textOf(view.container, ".triage-body")).not.toContain("15m");
     expect(view.container.querySelector(".atlas-node-document")).toBeNull();
     // A reported plan renders the shared segmented bar, not a percentage.
     expect(view.container.querySelectorAll(".task-card-step")).toHaveLength(5);
@@ -160,7 +148,7 @@ describe("Atlas Task card information allocation", () => {
     view.rerender(cardElement(finished, true));
 
     const node = view.container.querySelector<HTMLElement>(".atlas-node");
-    expect(node?.getAttribute("data-compact-card")).toBe("true");
+    expect(node?.style.height).toBe("208px");
     expect(visibleFacts(view.container)).toEqual([
       "Finished",
       "Long running",
@@ -202,15 +190,15 @@ describe("Atlas Task card information allocation", () => {
       />,
     );
 
-    // Downstream relation titles never appear on the card face.
-    expect(textOf(container, ".task-card-worker-name")).toBe("local");
-    const worker = container.querySelector(".task-card-worker");
+
+    expect(textOf(container, ".triage-owner")).toBe("local · offline");
+    const worker = container.querySelector(".triage-owner");
     expect(worker?.getAttribute("data-kind")).toBe("assigned");
-    expect(worker?.getAttribute("data-online")).toBe("false");
-    // Slot id stays in the accessible label, not a visible chip on Topology.
-    expect(container.querySelector(".atlas-node")?.getAttribute("aria-label")).toContain("Slot 2");
-    // A blocked-by short-id title is never invented from a sibling title.
-    expect(textOf(container, ".task-card-signal")).toBe("Claimed · no progress reported");
+    expect(textOf(container, ".triage-footer")).toContain("113 events");
+
+    expect(container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("Slot 2");
+
+    expect(textOf(container, ".triage-body")).toBe("Worker offline · last observed");
   });
 
   it("never fabricates a cancelled duration and formats a recorded one once", () => {
@@ -225,7 +213,7 @@ describe("Atlas Task card information allocation", () => {
     });
     const noRecord = renderCard(cancelled);
     expect(visibleFacts(noRecord.container)).toEqual(["Cancelled", "Cancelled later", ""]);
-    expect(textOf(noRecord.container, ".task-card-signal")).not.toMatch(/\d/);
+    expect(textOf(noRecord.container, ".triage-body")).not.toMatch(/\d/);
     noRecord.unmount();
 
     // A finished Task has a real end stamp and uses the shared formatter.
@@ -236,10 +224,10 @@ describe("Atlas Task card information allocation", () => {
       finishedAtMs: CREATED_MS + 305_000,
     });
     const withRecord = renderCard(finished);
-    expect(textOf(withRecord.container, ".task-card-signal")).toBe(
+    expect(textOf(withRecord.container, ".triage-footer > .truncate")).toBe(
       formatDuration(CREATED_MS, CREATED_MS + 305_000),
     );
-    expect(textOf(withRecord.container, ".task-card-signal")).toContain("5m 5s");
+    expect(textOf(withRecord.container, ".triage-footer > .truncate")).toContain("5m 5s");
   });
 
   it("shows the executor name beside its glyph without a duplicate space label", () => {
@@ -270,7 +258,7 @@ describe("Atlas Task card information allocation", () => {
       />,
     );
 
-    expect(container.querySelector(".task-card-harness")?.textContent).toBe("Claude");
+    expect(container.querySelector(".triage-executor")?.textContent).toBe("Claude");
     expect(container.querySelector(".task-card-space")).toBeNull();
     // Archived stays a quiet data flag instead of a visible token.
     expect(container.querySelector(".atlas-node")?.getAttribute("data-archived")).toBe("true");
@@ -285,9 +273,9 @@ describe("Atlas Task card information allocation", () => {
       progressSummary: { resolvedSteps: 4, totalSteps: 5, percentage: 80 },
     });
     const view1 = renderCard(withSteps);
-    expect(view1.container.querySelectorAll(".task-card-step")).toHaveLength(5);
-    expect(view1.container.querySelector(".task-card-time")?.textContent).toBeTruthy();
-    expect(view1.container.querySelector(".task-card-harness")).not.toBeNull();
+    expect(textOf(view1.container, ".triage-footer")).toContain("4/5 steps");
+    expect(view1.container.querySelector(".triage-footer .triage-swap")?.textContent).toBeTruthy();
+    expect(view1.container.querySelector(".triage-executor")).not.toBeNull();
     view1.unmount();
 
     const withoutSteps = makeSnapshot("task-micro-no-steps", {
@@ -298,8 +286,8 @@ describe("Atlas Task card information allocation", () => {
     });
     const view2 = renderCard(withoutSteps);
     expect(view2.container.querySelector(".task-card-steps")).toBeNull();
-    expect(view2.container.querySelector(".task-card-harness")).toBeNull();
-    expect(view2.container.querySelector(".task-card-time")?.textContent).toBeTruthy();
+    expect(view2.container.querySelector(".triage-executor")).toBeNull();
+    expect(view2.container.querySelector(".triage-footer .triage-swap")?.textContent).toBeTruthy();
     view2.unmount();
 
     const heldBlocked = makeSnapshot("task-micro-held", {
@@ -308,7 +296,7 @@ describe("Atlas Task card information allocation", () => {
       blockedBy: [{ taskId: "dep-alpha-001", status: "dispatched" }],
     });
     const view3 = renderCard(heldBlocked);
-    expect(view3.container.querySelector(".task-card-signal")?.textContent).toContain("Blocked by");
+    expect(view3.container.querySelector(".triage-body")?.textContent).toContain("Blocked by");
     view3.unmount();
 
     const cancelledWithSteps = makeSnapshot("task-micro-cancelled", {
@@ -342,13 +330,13 @@ describe("Atlas Task card information allocation", () => {
         onSelect={NOOP}
       />,
     );
-    expect(container.querySelector(".task-card-worker")).toBeNull();
-    expect(textOf(container, ".task-card-signal")).toBe("Checking worker availability…");
+    expect(container.querySelector(".triage-owner")?.textContent).toBe("…");
+    expect(textOf(container, ".triage-body")).toBe("Checking worker availability…");
   });
 
   it("keeps short Task identity available through the accessible name", () => {
     const task = makeSnapshot("task-identity", { title: "Identity", status: "queued" });
     const { container } = renderCard(task);
-    expect(container.textContent).not.toContain(shortId(task.id));
+    expect(container.textContent).toContain(`#${task.id.slice(-6)}`);
   });
 });

@@ -136,7 +136,7 @@ export function AtlasCanvas({
             filteredOutIds={filteredOutIds}
             workerByWorkerId={workerById}
             relationTaskIds={relationTaskIds}
-            focusedTaskId={selectedTaskId}
+            focusedTaskId={focus.hoveredTaskId ?? selectedTaskId}
             density={density}
             cardMetrics={cardMetrics}
             onHover={focus.onHover}

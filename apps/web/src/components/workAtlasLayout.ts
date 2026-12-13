@@ -8,13 +8,13 @@
 
 import type { SnapshotTaskSummary, TaskStatus } from "../api/types";
 
-export const NODE_WIDTH = 264;
+export const NODE_WIDTH = 320;
 /** Shared height for active and staging cards. */
-export const NODE_HEIGHT = 164;
-/** Finished compact outcome chip height (inside DAG islands). */
-export const NODE_HEIGHT_COMPACT = 74;
-/** Cancelled slim muted tombstone height (inside DAG islands). */
-export const NODE_HEIGHT_CANCELLED = 62;
+export const NODE_HEIGHT = 208;
+/** Terminal cards have no active-plan row. */
+export const NODE_HEIGHT_COMPACT = 208;
+/** Cancelled and finished cards share a footprint. */
+export const NODE_HEIGHT_CANCELLED = NODE_HEIGHT_COMPACT;
 
 /** Morphological status-driven fixed card height on the Topology canvas. */
 export function nodeHeightFor(status: TaskStatus): number {
@@ -183,21 +183,21 @@ function routeEdge(
 ): RoutedEdge {
   if (Math.abs(source.x - target.x) < 40) {
     if (target.y > source.y && gutterLane === null) {
-      const start = { x: source.x + cardWidth / 2, y: source.y + sourceHeight };
-      const end = { x: target.x + cardWidth / 2, y: target.y - 4 };
+      const start = { x: source.x + cardWidth / 2, y: source.y + sourceHeight + 5 };
+      const end = { x: target.x + cardWidth / 2, y: target.y - 5 };
       const lift = Math.max(24, (end.y - start.y) / 2);
       return cubicRoute(start, { x: start.x, y: start.y + lift }, { x: end.x, y: end.y - lift }, end);
     }
     const lane = gutterLane ?? 0;
-    const start = { x: source.x + cardWidth, y: source.y + sourceHeight / 2 };
-    const end = { x: target.x + cardWidth, y: target.y + targetHeight / 2 };
+    const start = { x: source.x + cardWidth + 5, y: source.y + sourceHeight / 2 };
+    const end = { x: target.x + cardWidth + 5, y: target.y + targetHeight / 2 };
     const bulge = Math.max(36, Math.min(92, 34 + lane * 14 + Math.abs(end.y - start.y) * 0.08));
     return cubicRoute(start, { x: start.x + bulge, y: start.y }, { x: end.x + bulge, y: end.y }, end);
   }
 
   const forward = target.x > source.x;
-  const start = { x: forward ? source.x + cardWidth : source.x, y: source.y + sourceHeight / 2 };
-  const end = { x: forward ? target.x : target.x + cardWidth, y: target.y + targetHeight / 2 };
+  const start = { x: forward ? source.x + cardWidth + 5 : source.x - 5, y: source.y + sourceHeight / 2 };
+  const end = { x: forward ? target.x - 5 : target.x + cardWidth + 5, y: target.y + targetHeight / 2 };
   const reach = Math.max(48, Math.abs(end.x - start.x) * 0.45);
   return cubicRoute(
     start,
@@ -237,7 +237,7 @@ export function computeAtlasEdges(
     target: AtlasPosition,
   ): boolean => {
     const top = source.y + sourceHeight + 4;
-    const bottom = target.y - 4;
+    const bottom = target.y - 5;
     if (bottom <= top) return false;
     for (const [id, pos] of positions) {
       if (id === sourceId || id === targetId) continue;
@@ -274,8 +274,8 @@ export function computeAtlasEdges(
       ceiling = Math.max(ceiling, pos.y + (status ? heightFor(status) : NODE_HEIGHT));
     }
     if (ceiling >= lower.y) return null;
-    const sourceY = down ? upperBottom : lower.y;
-    const targetY = down ? lower.y - 4 : upperBottom + 4;
+    const sourceY = down ? upperBottom + 5 : lower.y - 5;
+    const targetY = down ? lower.y - 5 : upperBottom + 5;
     const labelY = round((ceiling + lower.y) / 2);
     return {
       path: `M ${sourceX} ${sourceY} V ${labelY} H ${targetX} V ${targetY}`,
