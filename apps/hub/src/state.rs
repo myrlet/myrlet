@@ -5,8 +5,8 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use protocol::{
-    ControlAnswer, ControlOutcome, ControlReason, ExecutionState, ExecutionStateSample,
-    TaskControlPayload, TaskId, WorkerId, CONTROL_REPLY_TIMEOUT_MS,
+    ControlAnswer, ControlOutcome, ControlReason, TaskControlPayload, TaskId, WorkerId,
+    CONTROL_REPLY_TIMEOUT_MS,
 };
 use store::HubStore;
 use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Notify, Semaphore};
@@ -19,6 +19,10 @@ use crate::wakeup::WakeupSignals;
 
 /// Outbound frame queue depth of one live Worker session.
 pub const CONNECTION_QUEUE: usize = 256;
+
+/// SSE invalidation hint emitted when a Worker's presence (online/offline) changes. A
+/// replacement connection keeps the Worker online, so it emits no hint.
+pub const EVENT_WORKER_PRESENCE: &str = "worker.presence";
 
 /// Concurrent large downloads (raw archive and Artifact bytes). These responses may hold
 /// up to the fixed 128 MiB artifact/archive bounds in memory each, so they get their own
@@ -96,17 +100,18 @@ pub struct HubState {
     pub(crate) wakeup_notify: Arc<Notify>,
     /// Outstanding live control requests; in memory only, never persisted.
     pub control: Arc<ControlRelay>,
-    /// Latest connection-local execution observation per Worker, bounded and kept as
-    /// reported; never persisted, cleared when the connection is replaced or lost, and
-    /// attributed to a Task only by the full Task read.
-    execution_states: Arc<RwLock<HashMap<WorkerId, ConnectionExecutionStates>>>,
+    /// Latest connection-local set of Task IDs the Worker still holds a usable interactive
+    /// execution for, bounded and kept as reported; never persisted, cleared when the
+    /// connection is replaced or lost. This is freshness data only: it proves a live control
+    /// channel, never a business state.
+    live_presence: Arc<RwLock<HashMap<WorkerId, ConnectionPresence>>>,
 }
 
-/// One connection's execution-state sample, tagged with the connection that supplied it so
-/// a superseded connection's sample can never be read.
-pub struct ConnectionExecutionStates {
+/// One connection's reported live-interactive-execution set, tagged with the connection that
+/// supplied it so a superseded connection's sample can never be read.
+pub struct ConnectionPresence {
     pub connection_id: String,
-    pub states: Vec<ExecutionStateSample>,
+    pub live_task_ids: Vec<TaskId>,
 }
 
 impl HubState {
@@ -131,7 +136,7 @@ impl HubState {
             control: Arc::new(ControlRelay::new(std::time::Duration::from_millis(
                 CONTROL_REPLY_TIMEOUT_MS,
             ))),
-            execution_states: Arc::default(),
+            live_presence: Arc::default(),
         }
     }
 
@@ -152,6 +157,55 @@ impl HubState {
             .keys()
             .cloned()
             .collect()
+    }
+
+    /// Every `(workerId, taskId)` association a *current* connection reports as still holding
+    /// a usable interactive execution. This is freshness data for read projections; it is
+    /// never a status and never drives a business transition. A live ID reported for another
+    /// Worker never makes a foreign Task controllable.
+    pub fn live_controls(&self) -> HashSet<(WorkerId, TaskId)> {
+        let connections = self
+            .connections
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        let presence = self
+            .live_presence
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut live = HashSet::new();
+        for (worker_id, sample) in presence.iter() {
+            let current = connections
+                .get(worker_id)
+                .is_some_and(|live| live.connection_id == sample.connection_id);
+            if current {
+                live.extend(
+                    sample
+                        .live_task_ids
+                        .iter()
+                        .map(|task_id| (worker_id.clone(), task_id.clone())),
+                );
+            }
+        }
+        live
+    }
+
+    /// Whether the Worker's *current* connection proves a live interactive control channel
+    /// for `task_id`. A superseded or removed connection never proves it.
+    pub fn proves_live_control(&self, worker_id: &WorkerId, task_id: &TaskId) -> bool {
+        let connections = self
+            .connections
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        let presence = self
+            .live_presence
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        match (connections.get(worker_id), presence.get(worker_id)) {
+            (Some(live), Some(sample)) if live.connection_id == sample.connection_id => {
+                sample.live_task_ids.contains(task_id)
+            }
+            _ => false,
+        }
     }
 
     /// Whether `worker_id` holds a live connection.
@@ -200,25 +254,26 @@ impl HubState {
         self.install_connection(worker_id, live);
     }
 
-    /// Replace one connection's execution-state sample; `None` drops it (connection lost,
-    /// replaced, or any entry the Worker stopped reporting).
-    pub fn set_execution_states(
+    /// Replace one connection's live-presence set. `None` drops it (connection lost,
+    /// replaced, or a heartbeat the Worker stopped reporting). A `Some` value proves the
+    /// Worker still holds a usable interactive execution for each named Task.
+    pub fn set_live_presence(
         &self,
         worker_id: &WorkerId,
         connection_id: &str,
-        states: Option<Vec<ExecutionStateSample>>,
+        live_task_ids: Option<Vec<TaskId>>,
     ) {
         let mut guard = self
-            .execution_states
+            .live_presence
             .write()
             .unwrap_or_else(PoisonError::into_inner);
-        match states {
-            Some(states) => {
+        match live_task_ids {
+            Some(live_task_ids) => {
                 guard.insert(
                     worker_id.clone(),
-                    ConnectionExecutionStates {
+                    ConnectionPresence {
                         connection_id: connection_id.to_owned(),
-                        states,
+                        live_task_ids,
                     },
                 );
             }
@@ -234,28 +289,20 @@ impl HubState {
         }
     }
 
-    /// The latest observation for `task_id` from the named connection, when it still holds
-    /// one. A superseded connection's sample is never returned.
-    pub fn execution_state(
+    /// Whether the named Task currently has a proven live interactive execution on the
+    /// Worker's current connection. A superseded connection's presence is never returned.
+    pub fn has_live_control(
         &self,
         worker_id: &WorkerId,
         connection_id: &str,
         task_id: &TaskId,
-    ) -> Option<ExecutionState> {
+    ) -> bool {
         let guard = self
-            .execution_states
+            .live_presence
             .read()
             .unwrap_or_else(PoisonError::into_inner);
-        guard.get(worker_id).and_then(|sample| {
-            (sample.connection_id == connection_id)
-                .then(|| {
-                    sample
-                        .states
-                        .iter()
-                        .find(|entry| &entry.task_id == task_id)
-                        .map(|entry| entry.state)
-                })
-                .flatten()
+        guard.get(worker_id).is_some_and(|sample| {
+            sample.connection_id == connection_id && sample.live_task_ids.contains(task_id)
         })
     }
 
@@ -272,11 +319,30 @@ impl HubState {
                 .unwrap_or_else(PoisonError::into_inner);
             guard.insert(worker_id.clone(), live)
         };
+        let registered = replaced.is_none();
         if let Some(replaced) = replaced {
             self.control
                 .connection_ended(&worker_id, &replaced.connection_id);
-            self.set_execution_states(&worker_id, &replaced.connection_id, None);
+            self.set_live_presence(&worker_id, &replaced.connection_id, None);
         }
+        // Presence changed only when this Worker went from offline to online; a replacement
+        // keeps it online, so it does not flood a presence invalidation.
+        if registered {
+            self.publish_presence(&worker_id, true);
+        }
+    }
+
+    /// Publish one presence invalidation. It is a hint to refresh fleet and Task detail; the
+    /// payload carries only connectivity and proves nothing about execution.
+    fn publish_presence(&self, worker_id: &WorkerId, online: bool) {
+        let _ = self.events_tx.send(protocol::HubEventEnvelope {
+            kind: EVENT_WORKER_PRESENCE.to_owned(),
+            created_at_ms: now_ms(),
+            payload: serde_json::json!({
+                "workerId": worker_id.as_str(),
+                "online": online,
+            }),
+        });
     }
 
     /// Run `f` while holding the per-Worker fence and confirming `connection_id` is still
@@ -306,7 +372,7 @@ impl HubState {
     ///
     /// Live control requests queued on that session settle either way: the session ended.
     pub fn unregister_connection(&self, worker_id: &WorkerId, connection_id: &str) {
-        {
+        let removed = {
             let mut guard = self
                 .connections
                 .write()
@@ -315,11 +381,17 @@ impl HubState {
                 .get(worker_id)
                 .is_some_and(|live| live.connection_id == connection_id)
             {
-                drop(guard.remove(worker_id));
+                guard.remove(worker_id)
+            } else {
+                // A replacement owns the Worker now; dropping this departed session's
+                // presence must never publish an offline hint for the live one.
+                return;
             }
-        }
+        };
+        drop(removed);
         self.control.connection_ended(worker_id, connection_id);
-        self.set_execution_states(worker_id, connection_id, None);
+        self.set_live_presence(worker_id, connection_id, None);
+        self.publish_presence(worker_id, false);
     }
 
     /// Drop a Worker's session so its WSS loop closes cleanly.
@@ -334,7 +406,8 @@ impl HubState {
         if let Some(removed) = removed {
             self.control
                 .connection_ended(worker_id, &removed.connection_id);
-            self.set_execution_states(worker_id, &removed.connection_id, None);
+            self.set_live_presence(worker_id, &removed.connection_id, None);
+            self.publish_presence(worker_id, false);
         }
     }
 
@@ -376,7 +449,8 @@ impl HubState {
         if let Some(removed) = removed {
             self.control
                 .connection_ended(worker_id, &removed.connection_id);
-            self.set_execution_states(worker_id, &removed.connection_id, None);
+            self.set_live_presence(worker_id, &removed.connection_id, None);
+            self.publish_presence(worker_id, false);
         }
         false
     }
@@ -454,7 +528,7 @@ mod tests {
     }
 
     #[test]
-    fn unregister_drops_only_the_departing_execution_sample() {
+    fn unregister_drops_only_the_departing_presence_sample() {
         let (_home, state) = state();
         let worker = WorkerId::new("0000000000000000");
         let task = TaskId::new("0000000000000001");
@@ -466,22 +540,49 @@ mod tests {
                 tx,
             },
         );
-        state.set_execution_states(
-            &worker,
-            "current",
-            Some(vec![ExecutionStateSample {
-                task_id: task.clone(),
-                state: ExecutionState::Idle,
-            }]),
-        );
+        state.set_live_presence(&worker, "current", Some(vec![task.clone()]));
         state.unregister_connection(&worker, "previous");
-        assert_eq!(
-            state.execution_state(&worker, "current", &task),
-            Some(ExecutionState::Idle)
-        );
+        assert!(state.proves_live_control(&worker, &task));
         state.unregister_connection(&worker, "current");
         assert!(!state.is_online(&worker));
-        assert_eq!(state.execution_state(&worker, "current", &task), None);
+        assert!(
+            !state.proves_live_control(&worker, &task),
+            "a departed connection proves no live control"
+        );
+    }
+
+    /// A live Task ID is paired with the Worker that reported it: a foreign Worker's live ID
+    /// never makes another Worker's Task controllable, and a superseded connection's sample is
+    /// never read.
+    #[test]
+    fn live_control_is_keyed_by_the_reporting_worker() {
+        let (_home, state) = state();
+        let owner = WorkerId::new("0000000000000000");
+        let stranger = WorkerId::new("0000000000000009");
+        let task = TaskId::new("0000000000000001");
+        for (worker, connection) in [(&owner, "owner_conn"), (&stranger, "stranger_conn")] {
+            let (tx, _rx) = mpsc::channel(CONNECTION_QUEUE);
+            state.install_connection(
+                worker.clone(),
+                LiveWorker {
+                    connection_id: connection.into(),
+                    tx,
+                },
+            );
+        }
+        // Only the stranger reports the Task live.
+        state.set_live_presence(&stranger, "stranger_conn", Some(vec![task.clone()]));
+        assert!(
+            !state.proves_live_control(&owner, &task),
+            "the claiming Worker does not prove live control"
+        );
+        let pairs = state.live_controls();
+        assert!(pairs.contains(&(stranger.clone(), task.clone())));
+        assert!(!pairs.contains(&(owner.clone(), task.clone())));
+
+        // A superseded connection's stale sample never counts even before removal.
+        state.set_live_presence(&stranger, "old_conn", Some(vec![task.clone()]));
+        assert!(!state.proves_live_control(&stranger, &task));
     }
 
     /// A poisoned connection map must still drop the revoked Worker instead of silently
@@ -561,6 +662,7 @@ mod tests {
                     operation: ControlOperation::Append,
                     message: Some("more".into()),
                     delivery: None,
+                    after_round: None,
                 },
                 "msg_control",
             )

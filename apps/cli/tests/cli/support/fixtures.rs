@@ -11,6 +11,7 @@ pub(crate) fn claim() -> Value {
         "slotId": "slot-1",
         "executorKind": "claude",
         "claimedAtMs": 30,
+        "claimReleasedAtMs": null,
         "cancelState": null,
         "cancelReason": null,
     })
@@ -30,6 +31,7 @@ pub(crate) fn task(status: &str, claim: Value) -> Value {
         "id":"R1DX502S605EFK24","rootTaskId":"R1DX502S605EFK24","depth":1,"kind":"execution","status":status,
         "ownerWorkerId":"0000000000000000",
         "createdAtMs":10,"updatedAtMs":20,"finishedAtMs":null,
+        "workerOnline":true,"controlAvailable":false,
         "task":{
             "title":"Verify the build","prompt":"Run the test suite.",
             "routing": routing_value(),
@@ -37,25 +39,22 @@ pub(crate) fn task(status: &str, claim: Value) -> Value {
         },
         "blockedBy":[],
         "deliverable":{
-            "summary":"wrapped up",
             "result":{"markdown":"# Findings\n\n- one","recordedAtMs":45,"sha256":"abc123"},
             "artifacts":[],
             "links":[]
         },
-        "progress":[
-            {"index":1,"title":"Build Worker","status":"done","estimateMin":10,"startedAtMs":1000,"endedAtMs":4000},
-            {"index":2,"title":"Run tests","status":"running","detail":"Checking reconnect",
-             "estimateMin":5,"startedAtMs":4000},
-            {"index":3,"title":"Review results","status":"pending","estimateMin":2}
-        ],
-        "activityCount":3,
-        "run":{
-            "executorKind":"claude","model":"claude-sonnet","sessionId":"sess_1",
-            "startedAtMs":100,"endedAtMs":200,"endOutcome":"completed",
+        "rounds":{
+            "current":2,"observed":2,"settled":1,
+            "completedSteps":1,"knownSteps":3,"activeMs":3000,
             "usage":{"inputTokens":1200,"outputTokens":340,"cacheReadTokens":0,
                      "cacheWriteTokens":null,"reasoningTokens":null}
         },
-        "subtree":{"total":1,"draft":0,"held":1,"queued":0,"dispatched":0,"finished":0,"cancelled":0}
+        "activityCount":3,
+        "run":{
+            "executorKind":"claude","model":"claude-sonnet","sessionId":"sess_1",
+            "startedAtMs":100,"endedAtMs":200,"endOutcome":"completed"
+        },
+        "subtree":{"total":1,"draft":0,"held":1,"queued":0,"starting":0,"running":0,"idle":0,"closing":0,"finished":0,"cancelled":0}
     });
     if let Value::Object(object) = &mut record {
         match claim {
@@ -66,6 +65,7 @@ pub(crate) fn task(status: &str, claim: Value) -> Value {
                     "slotId",
                     "executorKind",
                     "claimedAtMs",
+                    "claimReleasedAtMs",
                     "cancelState",
                     "cancelReason",
                 ] {
@@ -88,14 +88,14 @@ pub(crate) fn routing_value() -> Value {
 }
 
 pub(crate) fn task_read(status: &str, claim: Value) -> Value {
-    json!({ "task": task(status, claim), "summary": null, "related": [] })
+    json!({ "task": task(status, claim), "related": [] })
 }
 
 pub(crate) fn stats_value() -> Value {
     json!({
         "generatedAtMs":100,
         "workers":{"online":1,"offline":0,"pendingApproval":0},
-        "tasks":{"draft":0,"held":0,"queued":1,"dispatched":0,"finished":0,"cancelled":0},
+        "tasks":{"draft":0,"held":0,"queued":1,"starting":0,"running":0,"idle":0,"closing":0,"finished":0,"cancelled":0},
         "totals":{"tasks":1},
         "queued":{"count":1,"oldestQueuedForMs":100,"dependencyReady":1}
     })
@@ -109,10 +109,37 @@ pub(crate) fn task_list() -> Value {
             "title":"Verify the build","kind":"execution","status":"held","createdAtMs":10,
             "updatedAtMs":20,"finishedAtMs":null,
             "claimedWorkerId":null,"slotId":null,"executorKind":null,
-            "progressSummary":{"resolvedSteps":1,"totalSteps":3,"percentage":33},"activityCount":2,
-            "subtree":{"total":1,"draft":0,"held":1,"queued":0,"dispatched":0,"finished":0,"cancelled":0}
+            "rounds":{"current":null,"observed":1,"settled":1,"completedSteps":1,"knownSteps":3,"activeMs":1000,"usage":null},
+            "activityCount":2,
+            "subtree":{"total":1,"draft":0,"held":1,"queued":0,"starting":0,"running":0,"idle":0,"closing":0,"finished":0,"cancelled":0}
         }],
         "totalTasks":1,"truncated":false,"nextCursor":null
+    })
+}
+
+/// One ascending Round page.
+pub(crate) fn round_page() -> Value {
+    json!({
+        "rounds":[
+            {"taskId":"R1DX502S605EFK24","number":1,"startedAtMs":1000,"endedAtMs":2000,
+             "reason":"idle","requestId":null,"usage":null,"completedSteps":1,"knownSteps":3,"hasResult":true},
+            {"taskId":"R1DX502S605EFK24","number":2,"startedAtMs":3000,"endedAtMs":null,
+             "reason":null,"requestId":"req_2","usage":null,"completedSteps":0,"knownSteps":2,"hasResult":false}
+        ],
+        "nextAfter":2
+    })
+}
+
+/// One Round detail, flattening its summary beside Progress and Result.
+pub(crate) fn round_detail() -> Value {
+    json!({
+        "taskId":"R1DX502S605EFK24","number":1,"startedAtMs":1000,"endedAtMs":2000,
+        "reason":"idle","requestId":null,"usage":null,"completedSteps":1,"knownSteps":2,"hasResult":true,
+        "progress":[
+            {"index":1,"title":"Build Worker","status":"done","estimateMin":10,"startedAtMs":1000,"endedAtMs":1500},
+            {"index":2,"title":"Run tests","status":"pending","estimateMin":5}
+        ],
+        "result":"# Round one"
     })
 }
 
@@ -145,7 +172,6 @@ pub(crate) fn worker_detail_value() -> Value {
 
 pub(crate) fn summary_only_read(id: &str) -> Value {
     json!({
-        "task": null,
         "summary": {
             "id": id,
             "parentTaskId": null,
@@ -183,6 +209,7 @@ pub(crate) fn control_reply(
         "requestId": request_id,
         "operation": operation,
         "outcome": outcome,
+        "startsRound": false,
     });
     if let Some(reason) = reason {
         reply["reason"] = json!(reason);
@@ -191,4 +218,34 @@ pub(crate) fn control_reply(
         reply["delivery"] = json!("followUp");
     }
     reply
+}
+
+/// One accepted idle-input `TaskControlReply` anticipating the next Round.
+pub(crate) fn control_reply_anticipating_round(
+    task_id: &str,
+    request_id: &str,
+    round: u32,
+) -> Value {
+    json!({
+        "taskId": task_id,
+        "requestId": request_id,
+        "operation": "append",
+        "outcome": "accepted",
+        "delivery": "followUp",
+        "roundNumber": round,
+        "startsRound": true,
+    })
+}
+
+/// One accepted running-input `TaskControlReply` naming the already open Round.
+pub(crate) fn control_reply_running_round(task_id: &str, request_id: &str, round: u32) -> Value {
+    json!({
+        "taskId": task_id,
+        "requestId": request_id,
+        "operation": "append",
+        "outcome": "accepted",
+        "delivery": "followUp",
+        "roundNumber": round,
+        "startsRound": false,
+    })
 }

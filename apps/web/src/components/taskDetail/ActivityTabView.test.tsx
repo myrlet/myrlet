@@ -415,7 +415,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       },
     ];
     const task = makeTaskRecord("task-reasoning-text", {
-      status: "dispatched",
+      status: "running",
       activityCount: 2,
     });
     const { container } = render(
@@ -564,7 +564,7 @@ describe("ActivityTabView focus idempotency", () => {
 });
 
 it("keeps the reading anchor across incremental batches and counts only subsequent rows", async () => {
-  const task = makeTaskRecord("paged-reader", { status: "dispatched", activityCount: 6 });
+  const task = makeTaskRecord("paged-reader", { status: "running", activityCount: 6 });
   const pane = (count: number) => (
     <div className="detail-body">
       <ActivityTabView
@@ -624,7 +624,7 @@ it("keeps Details available during initial loading and after filtering to zero e
   const task = makeTaskRecord("busy", {
     activityCount: 493,
     status: "finished",
-    run: { executorKind: "codex", sessionId: null, model: null, startedAtMs: 1, endedAtMs: 2, usage: null },
+    run: { executorKind: "codex", sessionId: null, model: null, startedAtMs: 1, endedAtMs: 2 },
   });
   const view = render(
     <ActivityTabView task={task} activity={{ ...makeActivityState([]), loading: true }} onCopyText={vi.fn()} />,

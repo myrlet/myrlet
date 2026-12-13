@@ -75,7 +75,7 @@ export function WorkerMetricsSection({
       {
         id: "cpu",
         values: history.samples.map((sample) => sample.cpu.usageCores),
-        stroke: "var(--status-dispatched-fg)",
+        stroke: "var(--status-running-fg)",
       },
     ],
     [history.samples],

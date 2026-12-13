@@ -1,4 +1,4 @@
-/** Keep the latest Result and the Harness summary distinct. */
+/** Task Result presentation: the active Markdown deliverable only, with no separate Summary. */
 import { cleanup, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -20,43 +20,29 @@ function withResult(markdown: string) {
   });
 }
 
-describe("ResultAndArtifacts Result presence", () => {
-  it("renders Markdown and copies the original source", async () => {
+describe("ResultAndArtifacts Task Result presence", () => {
+  it("renders Markdown under the Task Result heading and copies the original source", async () => {
     const copy = renderDeliverables(makeTaskRecord("result-only", { deliverable: withResult("# Result") }));
     expect(await screen.findByRole("heading", { level: 1, name: "Result" })).toBeTruthy();
+    expect(screen.getByText("Task Result")).toBeTruthy();
     fireEvent.click(screen.getByText("Copy"));
-    expect(copy).toHaveBeenCalledWith("Result", "# Result");
+    expect(copy).toHaveBeenCalledWith("Task Result", "# Result");
     expect(screen.queryByText("None yet")).toBeNull();
   });
 
-  it("shows a Summary-only Task without treating it as a Result", async () => {
-    renderDeliverables(
-      makeTaskRecord("summary-only", {
-        deliverable: makeDeliverable({ summary: "Interim assistant message" }),
-      }),
-    );
-    expect(screen.queryByRole("button", { name: "View result" })).toBeNull();
-    expect(await screen.findByText("Interim assistant message")).toBeTruthy();
-    expect(screen.queryByText("None yet")).toBeNull();
-  });
-
-  it("keeps the duplicate native summary out of the report", () => {
-    renderDeliverables(
-      makeTaskRecord("both", {
-        deliverable: makeDeliverable({
-          summary: "Interim assistant message",
-          result: { markdown: "# Result", sha256: "a".repeat(64), recordedAtMs: 1 },
-        }),
-      }),
-    );
-    expect(screen.queryByText("Harness summary")).toBeNull();
-    expect(screen.queryByText("Interim assistant message")).toBeNull();
-  });
-
-  it("states the empty case when no part is present", () => {
+  it("states the empty case for a Task with no Result and no artifacts", () => {
     renderDeliverables(makeTaskRecord("neither"));
     expect(screen.queryByRole("button", { name: "View result" })).toBeNull();
-    expect(screen.getByText("No result or artifacts yet.")).toBeTruthy();
+    expect(screen.getByText("No Result or artifacts yet.")).toBeTruthy();
+  });
+
+  it("shows an Artifact-only Task without inventing a Result", () => {
+    const artifacts = [
+      { id: "1", name: "report.md", sha256: "b", mediaType: "text/markdown", sizeBytes: 5 },
+    ];
+    renderDeliverables(makeTaskRecord("artifacts-only", { deliverable: makeDeliverable({ artifacts }) }));
+    expect(screen.queryByText("Task Result")).toBeNull();
+    expect(screen.getByRole("list", { name: "Artifacts" })).toBeTruthy();
   });
 });
 
@@ -76,21 +62,17 @@ it("keeps attachments download-only, without reading their bytes on render", () 
   expect(client.getTaskArtifact).not.toHaveBeenCalled();
 });
 
-it("keeps GitHub links distinct from code samples and suppresses duplicate summaries", async () => {
+it("keeps GitHub links distinct from code samples and never duplicates them", async () => {
   const url = "https://github.com/example/demo/issues/29";
   renderDeliverables(
     makeTaskRecord("links", {
-      deliverable: {
-        ...withResult(`[Issue](${url}) ${url} \`https://github.com/example/demo/pull/31\` \`{ status }\``),
-        summary: "## Delivered\n\n**Reviewed**",
-      },
+      deliverable: withResult(`[Issue](${url}) ${url} \`https://github.com/example/demo/pull/31\` \`{ status }\``),
     }),
   );
   const strip = await screen.findByRole("list", { name: "Deliverable links" });
   expect(strip.querySelectorAll("a")).toHaveLength(1);
   expect(strip.querySelector("a")?.href).toBe(url);
   expect(screen.getByText("{ status }").hasAttribute("data-short")).toBe(true);
-  expect(screen.queryByText("Harness summary")).toBeNull();
 });
 
 it("previews the matching Hub result without requesting any artifact bytes", async () => {

@@ -8,10 +8,11 @@ pub(crate) use std::sync::Arc;
 
 pub(crate) use protocol::{
     ActivityData, ActivityItem, ActivityStatus, ActivityUploadRequest, CancelTaskRequest,
-    ClaimTaskRequest, FinishReportRequest, MessageData, MessageRole, PairWorkerRequest,
-    PendingTaskUpdate, PermissionTier, ProgressReportRequest, ResultReportRequest, RunRecord,
-    TaskBundleImportRequest, TaskCancelledPayload, TaskDefinition, TaskId, TaskOwnerChangedPayload,
-    TaskRecord, TaskStatus, TaskTreeDirection, ToolCallData, Usage, WorkerId, WorkerInventory,
+    ClaimTaskRequest, LifecycleEvent, LifecycleReport, MessageData, MessageRole,
+    PairWorkerRequest, PendingTaskUpdate, PermissionTier, ProgressReportRequest,
+    ResultReportRequest, RoundEndReason, RunRecord, TaskBundleImportRequest, TaskCancelledPayload,
+    TaskDefinition, TaskId, TaskOwnerChangedPayload, TaskRecord, TaskStatus, TaskTreeDirection,
+    ToolCallData, WorkerId, WorkerInventory,
 };
 pub(crate) use store::access::Coordinator;
 pub(crate) use store::{HubStore, StoreError};
@@ -38,7 +39,20 @@ pub(crate) fn cancel_request() -> CancelTaskRequest {
 pub(crate) async fn execute(store: &HubStore, id: &TaskId) {
     store.claim_task(worker(), claim(id), T0).await.unwrap();
     store
-        .record_finish(worker(), id.clone(), finish(), T0 + 1)
+        .report_lifecycle(worker(), id.clone(), begin_first(T0), T0)
+        .await
+        .unwrap();
+    settle(store, id, T0 + 1).await;
+}
+
+/// Settle the open Round 1 as idle and then prove Finish, ending handling.
+pub(crate) async fn settle(store: &HubStore, id: &TaskId, now_ms: i64) {
+    store
+        .report_lifecycle(worker(), id.clone(), settle_idle(2, 1, now_ms), now_ms)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(worker(), id.clone(), finish_at(3, now_ms), now_ms)
         .await
         .unwrap();
 }
@@ -47,17 +61,82 @@ pub(crate) fn update_request(dependencies: Vec<TaskId>) -> PendingTaskUpdate {
     serde_json::from_value(serde_json::json!({ "dependencies": dependencies })).unwrap()
 }
 
-/// One step snapshot: `text` is the single step title, with an optional Task estimate.
-pub(crate) fn progress(observed_at_ms: i64, text: &str) -> ProgressReportRequest {
+/// One Round-local step snapshot: `text` is the single step title.
+pub(crate) fn progress_for(observed_at_ms: i64, round_number: u32, text: &str) -> ProgressReportRequest {
     serde_json::from_value(serde_json::json!({
         "observedAtMs": observed_at_ms,
+        "roundNumber": round_number,
         "progress": [{ "index": 1, "title": text, "status": "running", "estimateMin": 1 }],
     }))
     .unwrap()
 }
 
-pub(crate) fn finish() -> FinishReportRequest {
-    serde_json::from_value(serde_json::json!({})).unwrap()
+/// Round-local Progress for Round 1, the common single-Round test case.
+pub(crate) fn progress(observed_at_ms: i64, text: &str) -> ProgressReportRequest {
+    progress_for(observed_at_ms, 1, text)
+}
+
+/// A contiguous lifecycle report at `seq`.
+pub(crate) fn report(seq: u64, now_ms: i64, event: LifecycleEvent) -> LifecycleReport {
+    LifecycleReport {
+        seq,
+        observed_at_ms: now_ms,
+        event,
+    }
+}
+
+/// Begin Round 1 for a Task claimed `starting`.
+pub(crate) fn begin_first(now_ms: i64) -> LifecycleReport {
+    report(
+        1,
+        now_ms,
+        LifecycleEvent::Begin {
+            round_number: 1,
+            request_id: None,
+        },
+    )
+}
+
+/// Settle the named open Round as idle at `seq`.
+pub(crate) fn settle_idle(seq: u64, round_number: u32, now_ms: i64) -> LifecycleReport {
+    report(
+        seq,
+        now_ms,
+        LifecycleEvent::Settle {
+            round_number,
+            reason: RoundEndReason::Idle,
+            output: None,
+            usage: None,
+            progress: None,
+        },
+    )
+}
+
+/// A proven Finish at `seq`.
+pub(crate) fn finish_at(seq: u64, now_ms: i64) -> LifecycleReport {
+    report(seq, now_ms, LifecycleEvent::Finish)
+}
+
+/// A complete assistant output Activity with the given task-global sequence, naming its Round.
+pub(crate) fn output_for(seq: u64, round_number: u32, text: &str) -> ActivityItem {
+    let mut item = ActivityItem::new(
+        seq,
+        ActivityData::Output(protocol::OutputData { text: text.into() }),
+    );
+    item.round_number = Some(round_number);
+    item
+}
+
+/// Round 1's canonical output.
+pub(crate) fn output(seq: u64, text: &str) -> ActivityItem {
+    output_for(seq, 1, text)
+}
+
+/// A completed assistant message carrying an explicit Round association.
+pub(crate) fn prompt_for(seq: u64, round_number: u32, text: &str) -> ActivityItem {
+    let mut item = prompt(seq, text);
+    item.round_number = Some(round_number);
+    item
 }
 
 pub(crate) fn result(observed_at_ms: i64, text: Option<&str>) -> ResultReportRequest {
@@ -176,11 +255,15 @@ pub(crate) fn claim_slot(task_id: &TaskId, slot_id: &str) -> ClaimTaskRequest {
     }
 }
 
-/// Submit one Task and claim it, returning the dispatched record.
+/// Submit one Task, claim it, and begin Round 1, returning the running record.
 pub(crate) async fn claimed(store: &HubStore, definition: TaskDefinition, key: &str) -> TaskRecord {
     let record = submit(store, key, definition).await;
     store
         .claim_task(worker(), claim(&record.id), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(worker(), record.id.clone(), begin_first(T0), T0)
         .await
         .unwrap();
     store.get_task(record.id).await.unwrap()
@@ -207,11 +290,7 @@ pub(crate) fn bundle_request() -> TaskBundleImportRequest {
 // ---------------------------------------------------------------------------
 
 pub(crate) fn activity(items: Vec<ActivityItem>) -> ActivityUploadRequest {
-    ActivityUploadRequest {
-        run: None,
-        items,
-        summary: None,
-    }
+    ActivityUploadRequest { run: None, items }
 }
 
 pub(crate) fn prompt(seq: u64, text: &str) -> ActivityItem {

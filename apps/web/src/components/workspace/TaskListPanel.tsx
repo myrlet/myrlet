@@ -8,7 +8,7 @@ import { ArrowUpRight, ChevronRight, ChevronsUpDown, Search, X } from "lucide-re
 import type { WorkerRecord } from "../../api/types";
 import { selectTaskPresentation } from "../../model/taskPresentation";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
-import { formatProgressCounts, TASK_STATES, taskStateMeta } from "../../format";
+import { formatRoundStepCounts, TASK_STATES, taskStateMeta } from "../../format";
 import { shortId } from "../../model/shortId";
 import { sameTaskState } from "../../model/taskState";
 import type { TreeRow } from "../../model/taskTree";
@@ -226,8 +226,7 @@ export function TaskListPanel({
             {visibleRows.map((row, index) => {
               const selected = row.id === activeTaskId;
               const isTabStop = row.id === activeTaskId;
-              const progressSummary = "progressSummary" in row.task ? row.task.progressSummary : null;
-              const progress = progressSummary?.totalSteps ? formatProgressCounts(progressSummary) : null;
+              const progress = row.task.rounds.knownSteps > 0 ? formatRoundStepCounts(row.task.rounds) : null;
               const model = selectTaskPresentation(row.task, { ...facts, workerById });
               const { duration, executorKind } = model;
               const workerName = model.routingPending

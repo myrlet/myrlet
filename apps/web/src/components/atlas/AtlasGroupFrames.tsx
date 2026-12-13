@@ -17,7 +17,10 @@ import type { SpatialGroup, StandaloneZone } from "../spatialLayout";
 /** One segment colour per state, keyed to the shared status tokens. */
 const SEGMENT_ORDER: readonly TaskStatus[] = [
   "finished",
-  "dispatched",
+  "running",
+  "starting",
+  "idle",
+  "closing",
   "queued",
   "held",
   "draft",
@@ -33,7 +36,10 @@ function segmentCounts(group: SpatialGroup): readonly { status: TaskStatus; coun
 
 function summaryText(counts: Readonly<Record<TaskStatus, number>>): string {
   const parts: string[] = [];
-  if (counts.dispatched > 0) parts.push(`${counts.dispatched} dispatched`);
+  if (counts.running > 0) parts.push(`${counts.running} running`);
+  if (counts.starting > 0) parts.push(`${counts.starting} starting`);
+  if (counts.idle > 0) parts.push(`${counts.idle} idle`);
+  if (counts.closing > 0) parts.push(`${counts.closing} closing`);
   if (counts.queued > 0) parts.push(`${counts.queued} queued`);
   if (counts.held > 0) parts.push(`${counts.held} held`);
   if (counts.draft > 0) parts.push(`${counts.draft} draft`);

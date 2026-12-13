@@ -26,12 +26,15 @@ pub fn stats<W: Write>(out: &mut W, overview: &StatsResponse) -> io::Result<()> 
     )?;
     writeln!(
         out,
-        "Tasks: {} total (draft {} / held {} / queued {} / dispatched {} / finished {} / cancelled {})",
+        "Tasks: {} total (draft {} / held {} / queued {} / starting {} / running {} / idle {} / closing {} / finished {} / cancelled {})",
         overview.totals.tasks,
         overview.tasks.draft,
         overview.tasks.held,
         overview.tasks.queued,
-        overview.tasks.dispatched,
+        overview.tasks.starting,
+        overview.tasks.running,
+        overview.tasks.idle,
+        overview.tasks.closing,
         overview.tasks.finished,
         overview.tasks.cancelled
     )?;

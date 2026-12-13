@@ -14,19 +14,33 @@ use crate::harness::state::{Command, Native, NativeReply, Op};
 /// `--dangerously-bypass-approvals-and-sandbox`.
 const APPROVAL_POLICY: &str = "never";
 const SANDBOX: &str = "danger-full-access";
-/// Settled turn ids remembered to fence delayed responses and duplicate records. Turn ids
-/// are opaque and only compared, so a small bounded window is enough.
+/// Settled turn ids remembered to fence duplicate notifications. Turn ids are opaque and only
+/// compared, so a small bounded window is enough. Delayed *responses* are fenced by a lifetime
+/// monotone request sequence instead, so no window size can resurrect a settled turn.
 const SETTLED_TURNS: usize = 32;
 
 #[derive(Debug, Default)]
 pub struct Codec {
     next_id: i64,
-    pending: HashMap<i64, Op>,
+    pending: HashMap<i64, Pending>,
     thread_id: Option<String>,
     turn_id: Option<String>,
-    /// Native turns that already settled, newest last. A delayed `turn/start` response or a
-    /// duplicate lifecycle record must never make one active again.
+    /// Lifetime monotone sequence of this execution's `turn/start` requests.
+    next_turn_seq: u64,
+    /// The sequence of the request that established the active turn.
+    adopted_seq: Option<u64>,
+    /// The highest request sequence whose turn has already settled.
+    last_settled_seq: u64,
+    /// Native turns that already settled, newest last. A repeated lifecycle notification must
+    /// never make one active again.
     settled: VecDeque<String>,
+}
+
+/// One outstanding request: the [`Op`] it answers and its monotone turn sequence.
+#[derive(Debug, Clone, Copy)]
+struct Pending {
+    op: Op,
+    seq: u64,
 }
 
 impl Codec {
@@ -67,19 +81,27 @@ impl Codec {
 
     pub fn encode(&mut self, op: Op, command: &Command) -> Option<Vec<u8>> {
         let thread = self.thread_id.clone()?;
-        let (method, params) = match command {
-            Command::Prompt(message) => (
-                "turn/start",
-                json!({"threadId": thread, "input": input(message)}),
-            ),
+        // Only a prompt starts a new native turn; it gets the next monotone sequence. Steer
+        // addresses the active turn and carries the last adopted sequence.
+        let (method, params, seq) = match command {
+            Command::Prompt(message) => {
+                self.next_turn_seq += 1;
+                let seq = self.next_turn_seq;
+                (
+                    "turn/start",
+                    json!({"threadId": thread, "input": input(message)}),
+                    seq,
+                )
+            }
             Command::Steer(message) => (
                 "turn/steer",
                 json!({"threadId": thread, "expectedTurnId": self.turn_id.clone()?, "input": input(message)}),
+                self.adopted_seq.unwrap_or(0),
             ),
             Command::FollowUp(_) => return None,
         };
         let (id, bytes) = self.request(method, params);
-        self.pending.insert(id, op);
+        self.pending.insert(id, Pending { op, seq });
         Some(bytes)
     }
 
@@ -98,19 +120,20 @@ impl Codec {
                     return decoded;
                 };
                 match self.pending.remove(&id) {
-                    Some(op) => {
+                    Some(Pending { op, seq }) => {
                         // The correlated answer is always emitted so its own prompt is
                         // reconciled. Turn ownership then follows this response's turn id:
-                        // a response may start that turn only if it has not settled and no
-                        // newer turn owns control, so a delayed or duplicate response can
-                        // never resurrect a settled turn or overwrite a newer active one.
+                        // a response may start that turn only if its request sequence is
+                        // newer than the highest settled one and no newer turn owns control,
+                        // so a delayed response can never resurrect a settled turn whatever
+                        // its turn id's position in any bounded window.
                         let started = result.as_ref().ok().and_then(turn_id).map(str::to_owned);
                         decoded.events.push(Native::Response {
                             op,
                             result: result.map(|_| NativeReply::default()),
                         });
                         if let Some(turn) = started {
-                            if self.adopt(&turn) {
+                            if self.adopt(&turn, seq) {
                                 decoded.events.push(Native::TurnStarted);
                             }
                         }
@@ -125,11 +148,15 @@ impl Codec {
 
     /// Adopt `turn` as the active native turn, or refuse stale/duplicate evidence.
     ///
-    /// A turn that already settled can never become active again, and a different turn
-    /// already holding control is not displaced by a late record: only the turn the server
-    /// most recently established may own `turn_id` (and therefore `turn/steer`).
-    fn adopt(&mut self, turn: &str) -> bool {
-        if self.is_settled(turn) || self.turn_id.as_deref() == Some(turn) {
+    /// A turn whose request sequence is not newer than the highest settled sequence can never
+    /// become active again, however late its response arrives: the lifetime monotone sequence
+    /// — not a bounded id window — fences delayed starts. A different turn already holding
+    /// control is not displaced by a late record either.
+    fn adopt(&mut self, turn: &str, seq: u64) -> bool {
+        if seq <= self.last_settled_seq || self.is_settled(turn) {
+            return false;
+        }
+        if self.turn_id.as_deref() == Some(turn) {
             return false;
         }
         if self.turn_id.is_some() {
@@ -138,6 +165,7 @@ impl Codec {
             return false;
         }
         self.turn_id = Some(turn.to_owned());
+        self.adopted_seq = Some(seq);
         true
     }
 
@@ -147,7 +175,14 @@ impl Codec {
     /// or a turn already cleared) any not-yet-settled turn settles, preserving the legacy
     /// `turn_id.is_none()` case. An already-settled, superseded or foreign turn is stale.
     fn completes(&self, turn: &str) -> bool {
-        !self.is_settled(turn) && self.turn_id.as_deref().is_none_or(|active| active == turn)
+        if self.is_settled(turn) {
+            return false;
+        }
+        match self.turn_id.as_deref() {
+            Some(active) if active != turn => false,
+            Some(_) => true,
+            None => self.adopted_seq.is_none_or(|seq| seq > self.last_settled_seq),
+        }
     }
 
     fn is_settled(&self, turn: &str) -> bool {
@@ -157,6 +192,11 @@ impl Codec {
     fn mark_settled(&mut self, turn: &str) {
         if self.is_settled(turn) {
             return;
+        }
+        // The settled turn's request sequence is the fence: any later response at or below it
+        // belongs to an already-settled turn.
+        if let Some(seq) = self.adopted_seq {
+            self.last_settled_seq = self.last_settled_seq.max(seq);
         }
         if self.settled.len() >= SETTLED_TURNS {
             self.settled.pop_front();
@@ -175,25 +215,31 @@ impl Codec {
         match method {
             "turn/started" => {
                 // A repeated start for the active turn is not new evidence, and a start for a
-                // turn that already settled (a late or replayed notification) must not revive
-                // it or displace the current turn.
+                // turn already settled (a late or replayed notification) must not revive it.
+                // A notification carries no request sequence: it can only adopt the next
+                // sequence, never an older one, so it can never outrank a fenced response.
                 if let Some(turn) = turn_id(params) {
-                    if self.adopt(turn) {
+                    // A notification carries no request sequence; it advances the lifetime
+                    // fence past anything already settled so it can only ever describe the
+                    // next turn, never one that already settled.
+                    let seq = self.next_turn_seq.max(self.last_settled_seq).saturating_add(1);
+                    if self.adopt(turn, seq) {
                         decoded.events.push(Native::TurnStarted);
                     }
                 }
             }
             "turn/completed" => {
-                let completed = turn_id(params);
+                let completed = turn_id(params).map(str::to_owned);
                 // Only the current turn's completion settles it; an already-settled,
                 // superseded or unknown turn's completion is a stale record. A completion
                 // that precedes the start evidence still settles, because the id is the one
                 // the active turn will own.
-                if completed.is_some_and(|turn| self.completes(turn)) {
+                if completed.as_deref().is_some_and(|turn| self.completes(turn)) {
                     if let Some(turn) = completed {
-                        self.mark_settled(turn);
+                        self.mark_settled(&turn);
                     }
                     self.turn_id = None;
+                    self.adopted_seq = None;
                     decoded.events.push(Native::Settled);
                 } else if completed.is_none() && self.turn_id.is_none() {
                     // A completion without a turn id settles an execution whose turn was
@@ -675,11 +721,11 @@ mod tests {
         for event in late.events {
             machine.native(event);
         }
-        assert_eq!(
-            machine.execution_state(),
-            Some(protocol::ExecutionState::Idle),
+        assert!(
+            machine.control_available(),
             "a stale response cannot resurrect the settled turn"
         );
+        assert_eq!(machine.open_round(), None);
         // Close drains the genuinely idle execution.
         let close = protocol::TaskControlPayload {
             task_id: protocol::TaskId::new("N4B7A84A56W85H5E"),
@@ -687,6 +733,7 @@ mod tests {
             operation: ControlOperation::Close,
             message: None,
             delivery: None,
+            after_round: None,
         };
         assert!(machine
             .control(1, &close)

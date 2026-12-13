@@ -65,6 +65,14 @@ async fn graph(store: &HubStore, worker_id: WorkerId) -> Graph {
     }
 }
 
+fn no_launch(now_ms: i64) -> protocol::LifecycleReport {
+    protocol::LifecycleReport {
+        seq: 1,
+        observed_at_ms: now_ms,
+        event: protocol::LifecycleEvent::Finish,
+    }
+}
+
 #[tokio::test]
 async fn one_hop_visibility_covers_all_four_directions() {
     let store = HubStore::open_in_memory().unwrap();
@@ -167,11 +175,10 @@ async fn a_declared_dependency_is_visible_in_both_directions() {
     };
     assert_eq!(summary.id, assigned);
 
-    // A finished claim still authorizes reads.
-    let finish: protocol::FinishReportRequest =
-        serde_json::from_value(serde_json::json!({})).unwrap();
+    // A finished claim still authorizes reads. The dependency was claimed but never began a
+    // Round, so Finish proves a definite no-launch.
     store
-        .record_finish(worker_id.clone(), dependency.clone(), finish, T0)
+        .report_lifecycle(worker_id.clone(), dependency.clone(), no_launch(T0), T0)
         .await
         .unwrap();
     let after_finish = store
@@ -287,14 +294,14 @@ async fn the_production_authorization_queries_use_their_indexes() {
     // dependency; both arms must hit their dedicated indexes.
     let related = store.explain_related_lookup(&graph.assigned).await.unwrap();
     assert_uses_index(&related, "idx_tasks_parent");
-    assert_uses_index(&related, "idx_task_deps_depends_on");
+    assert_uses_index(&related, "idx_task_dependencies_depends_on");
 
     // Claims are filtered by the (Worker, Task) index rather than scanning one Task.
     let assignment = store
         .explain_assignment_lookup(&worker_id, &graph.child)
         .await
         .unwrap();
-    assert_uses_index(&assignment, "idx_tasks_claimed");
+    assert_uses_index(&assignment, "idx_task_claims_worker");
 }
 
 #[tokio::test]
@@ -303,8 +310,6 @@ async fn a_large_claim_history_keeps_the_authorization_boundary_intact() {
     let (worker_id, _credential) = enrolled(&store).await;
 
     // Many historical claims, each already finished.
-    let finish: protocol::FinishReportRequest =
-        serde_json::from_value(serde_json::json!({})).unwrap();
     for index in 0..200 {
         let task = submit(
             &store,
@@ -314,7 +319,7 @@ async fn a_large_claim_history_keeps_the_authorization_boundary_intact() {
         .await;
         claim_as(&store, worker_id.clone(), &task).await;
         store
-            .record_finish(worker_id.clone(), task, finish.clone(), T0)
+            .report_lifecycle(worker_id.clone(), task, no_launch(T0), T0)
             .await
             .unwrap();
     }
@@ -391,10 +396,8 @@ async fn a_worker_read_of_a_finished_task_stays_visible() {
     let (worker_id, _credential) = enrolled(&store).await;
     let task = submit(&store, "done", definition("Done")).await;
     claim_as(&store, worker_id.clone(), &task).await;
-    let finish: protocol::FinishReportRequest =
-        serde_json::from_value(serde_json::json!({})).unwrap();
     store
-        .record_finish(worker_id.clone(), task.clone(), finish, T0)
+        .report_lifecycle(worker_id.clone(), task.clone(), no_launch(T0), T0)
         .await
         .unwrap();
 

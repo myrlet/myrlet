@@ -233,7 +233,10 @@ async fn owner_drives_three_round_review_fix_on_two_manual_live_tasks() {
             "--capability", "review", "--completion-policy", "manual", "--timeout-seconds", "300"]);
         assert_eq!(receipt["ownerWorkerId"], worker_id);
         let id = receipt["id"].as_str().unwrap().to_owned();
-        assert_eq!(owner.watch(&id, &["--until", "idle"], "40")["outcome"], "idle");
+        let (code, result) = owner.try_run(&["watch", &id, "--until", "idle", "--timeout", "15"]);
+        let state = owner.show(&id);
+        assert_eq!(code, 0, "{result}: status={} rounds={} online={} control={}",state["task"]["status"],state["task"]["rounds"],state["task"]["workerOnline"],state["task"]["controlAvailable"]);
+        assert_eq!(result["outcome"], "idle");
         let task = owner.show(&id)["task"].clone();
         assert!(task["claimReleasedAtMs"].is_null());
         assert_eq!(task["controlAvailable"], true);

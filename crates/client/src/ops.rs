@@ -4,10 +4,10 @@ use std::fmt;
 
 use protocol::{
     ActivityPage, CancelTaskRequest, GlobalSnapshot, HealthResponse, PendingTaskUpdate,
-    StatsResponse, TakeOwnershipRequest, TaskArchiveFilter, TaskBundleImportRequest,
-    TaskBundleImportResponse, TaskDefinition, TaskEligibility, TaskId, TaskListQuery,
-    TaskListResponse, TaskReadResponse, TaskReceipt, TaskTreeDirection, TaskTreeResponse,
-    TriggerTaskRequest, TriggerTaskResponse, SNAPSHOT_SCHEMA_VERSION,
+    RoundDetail, RoundPage, StatsResponse, TakeOwnershipRequest, TaskArchiveFilter,
+    TaskBundleImportRequest, TaskBundleImportResponse, TaskDefinition, TaskEligibility, TaskId,
+    TaskListQuery, TaskListResponse, TaskReadResponse, TaskReceipt, TaskTreeDirection,
+    TaskTreeResponse, TriggerTaskRequest, TriggerTaskResponse, SNAPSHOT_SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
 use tokio::io::AsyncWriteExt;
@@ -341,11 +341,15 @@ impl Client {
     }
 
     /// Read one page of a Task's Activity timeline (`GET /v1/tasks/{id}/activity`).
+    ///
+    /// `round` narrows the page to one Round's items; an absent value reads the whole Task
+    /// timeline. `after` is exclusive `seq`, and `limit` is bounded by the Hub.
     pub async fn get_task_activity(
         &self,
         id: &TaskId,
         after: Option<u64>,
         limit: Option<usize>,
+        round: Option<u32>,
     ) -> Result<ActivityPage, ClientError> {
         if !id.is_canonical() {
             return Err(invalid_id());
@@ -358,8 +362,46 @@ impl Client {
         }
         if let Some(limit) = limit {
             path.push_str(&format!("{separator}limit={limit}"));
+            separator = '&';
+        }
+        if let Some(round) = round {
+            path.push_str(&format!("{separator}round={round}"));
         }
         decode_direct(&self.get(&path).await?)
+    }
+
+    /// Read one ascending page of Round summaries (`GET /v1/tasks/{id}/rounds`).
+    ///
+    /// `after` resumes after the last returned Round number; `limit` defaults to the protocol
+    /// default and the Hub clamps it to the maximum page bound.
+    pub async fn rounds(
+        &self,
+        id: &TaskId,
+        after: Option<u32>,
+        limit: Option<u32>,
+    ) -> Result<RoundPage, ClientError> {
+        if !id.is_canonical() {
+            return Err(invalid_id());
+        }
+        let mut path = format!("/v1/tasks/{id}/rounds");
+        let mut separator = '?';
+        if let Some(after) = after {
+            path.push_str(&format!("{separator}after={after}"));
+            separator = '&';
+        }
+        if let Some(limit) = limit {
+            path.push_str(&format!("{separator}limit={limit}"));
+        }
+        decode_direct(&self.get(&path).await?)
+    }
+
+    /// Read one Round with its latest Progress and optional Result
+    /// (`GET /v1/tasks/{id}/rounds/{number}`).
+    pub async fn round(&self, id: &TaskId, number: u32) -> Result<RoundDetail, ClientError> {
+        if !id.is_canonical() {
+            return Err(invalid_id());
+        }
+        decode_direct(&self.get(&format!("/v1/tasks/{id}/rounds/{number}")).await?)
     }
 
     /// Authenticated `GET` returning the raw body on a 2xx status.

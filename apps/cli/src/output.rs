@@ -4,7 +4,7 @@
 
 use std::io::{self, Write};
 
-use protocol::{GlobalSnapshot, HubEventEnvelope, LocalReply, ProgressSummary};
+use protocol::{GlobalSnapshot, HubEventEnvelope, LocalReply};
 use serde::Serialize;
 
 pub(crate) mod auth;
@@ -20,7 +20,9 @@ pub use self::auth::{
     approved_device, denied_device, local_admin_reply, login_complete, login_started, logout,
     revoked_credential, rotated_web_token, status,
 };
-pub use self::control::{control_outcome, task_control};
+pub use self::control::{
+    append_wait, control_outcome, task_control, AppendOutcome, AppendWaitReceipt,
+};
 pub use self::download::{download_receipt, DownloadReceipt};
 pub use self::prompts::{prompt_list, prompt_removed, prompt_saved};
 pub use self::setup::{
@@ -31,10 +33,12 @@ pub use self::workers::{
     approved, enrollment, revoked, rotate, worker_detail, worker_list, worker_updated,
 };
 pub use tasks::{
-    bundle_import, task_activity, task_eligibility, task_list, task_read, task_receipt,
-    task_record, task_tree, task_trigger,
+    bundle_import, round_detail, round_list, task_activity, task_eligibility, task_list, task_read,
+    task_receipt, task_record, task_tree, task_trigger,
 };
-pub use watch::{watch_decision, WatchDecision, WatchOutcome, WatchTerminal};
+pub use watch::{
+    watch_decision, WatchCondition, WatchDecision, WatchOutcome, WatchTerminal,
+};
 
 pub(crate) fn to_json<W: Write, T: Serialize>(out: &mut W, value: &T) -> io::Result<()> {
     serde_json::to_writer(&mut *out, value).map_err(io::Error::other)?;
@@ -90,18 +94,7 @@ pub(crate) fn sanitize_terminal(text: &str) -> String {
         .collect()
 }
 
-/// `resolved/total` and the optional percentage for one Progress summary.
-///
-/// An empty plan has no percentage, and Progress carries no whole-Task estimate.
-pub(super) fn progress_summary(summary: &ProgressSummary) -> String {
-    let percentage = summary
-        .percentage
-        .map_or_else(String::new, |value| format!(" {value}%"));
-    format!(
-        "steps {}/{}{percentage}",
-        summary.resolved_steps, summary.total_steps
-    )
-}
+/// Round Progress is rendered per Round by `output::round_detail`.
 
 /// Print the result of one execution-local command.
 ///

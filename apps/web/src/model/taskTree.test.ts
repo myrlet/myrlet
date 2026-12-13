@@ -70,7 +70,7 @@ describe("buildTaskTreeRows", () => {
   it("keeps an ancestor outside the Active perspective so the child is not a root", () => {
     const tasks = [
       summary({ id: "root", status: "finished" }),
-      summary({ id: "child", parentTaskId: "root", depth: 2, status: "dispatched" }),
+      summary({ id: "child", parentTaskId: "root", depth: 2, status: "running" }),
     ];
 
     const rows = buildTaskTreeRows(tasks, new Set(), { perspective: "active" });

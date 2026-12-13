@@ -24,6 +24,7 @@ import { isAbortError } from "../api/http";
 import type { ActivityItem } from "../api/types";
 import {
   PAGE_SIZE,
+  activityCacheKey,
   cacheActivity,
   mergeItems,
   readLoadedRange,
@@ -66,6 +67,11 @@ export interface ActivityHint {
 interface UseTaskActivityOptions {
   readonly taskId: string | null;
   readonly clientRef: RefObject<HubClient | null>;
+  /**
+   * Narrow the timeline to one Round's items. Absent reads the full Task
+   * timeline; a round-filtered range caches separately from the full one.
+   */
+  readonly round?: number | null;
 }
 
 type LoadMode = "first" | "more" | "refresh";
@@ -73,6 +79,7 @@ type LoadMode = "first" | "more" | "refresh";
 export function useTaskActivity({
   taskId,
   clientRef,
+  round = null,
 }: UseTaskActivityOptions): TaskActivityState {
   const ranges = useActivityRanges();
   const [loaded, setLoaded] = useState<LoadedActivity | null>(null);
@@ -110,14 +117,14 @@ export function useTaskActivity({
     setLoaded(next);
   }, [ranges]);
 
-  /** A cached range, but only when the live session client produced it. */
+  /** A cached range, but only when the live session client and the round filter match. */
   const cachedFor = useCallback(
     (id: string | null): LoadedActivity | null => {
       if (id === null) return null;
-      const entry = ranges?.get(id) ?? null;
+      const entry = ranges?.get(activityCacheKey(id, round)) ?? null;
       return entry !== null && entry.client === clientRef.current ? entry : null;
     },
-    [clientRef, ranges],
+    [clientRef, ranges, round],
   );
 
   const load = useCallback(
@@ -129,7 +136,7 @@ export function useTaskActivity({
         return;
       }
       const previous = loadedRef.current;
-      const usablePrevious = previous !== null && previous.client === client ? previous : null;
+      const usablePrevious = previous !== null && previous.client === client && (previous.round ?? null) === round ? previous : null;
       if (mode === "more" && (usablePrevious === null || usablePrevious.nextAfter === null)) {
         return;
       }
@@ -163,16 +170,18 @@ export function useTaskActivity({
             usablePrevious.nextAfter,
             PAGE_SIZE,
             controller.signal,
+            round,
           );
           next = {
             taskId: requestTaskId,
             client,
+            round,
             items: mergeItems(usablePrevious.items, page.items),
             nextAfter: page.nextSeq,
             hasMore: page.truncated,
           };
         } else {
-          next = await readLoadedRange(client, requestTaskId, usablePrevious, controller.signal);
+          next = await readLoadedRange(client, requestTaskId, usablePrevious, round, controller.signal);
         }
         if (!isCurrent()) {
           return;
@@ -198,24 +207,25 @@ export function useTaskActivity({
         }
       }
     },
-    [clientRef, commit, taskId],
+    [clientRef, commit, taskId, round],
   );
 
   /**
    * A new selection starts empty; the tab body decides when to read it.
    *
-   * The reset runs once per Task id, not once per effect invocation: React's
-   * development double-invoke would otherwise bump `tokenRef` after the first
-   * read had started, invalidating its commit while `useActivityAutoRead`
-   * (which marks the attempt as seen) never retries — the tab then stayed on
-   * "Loading Activity…" forever.
+   * The reset runs once per (Task id, round) pair, not once per effect
+   * invocation: React's development double-invoke would otherwise bump
+   * `tokenRef` after the first read had started, invalidating its commit while
+   * `useActivityAutoRead` (which marks the attempt as seen) never retries — the
+   * tab then stayed on "Loading Activity…" forever.
    */
   const resetForRef = useRef<string | null>(null);
   useEffect(() => {
-    if (resetForRef.current === taskId) {
+    const key = `${taskId ?? "none"}#${round ?? "all"}`;
+    if (resetForRef.current === key) {
       return;
     }
-    resetForRef.current = taskId;
+    resetForRef.current = key;
     abortRef.current?.abort();
     abortRef.current = null;
     tokenRef.current += 1;
@@ -233,7 +243,10 @@ export function useTaskActivity({
   );
 
   const current =
-    loaded !== null && loaded.taskId === taskId && loaded.client === clientRef.current
+    loaded !== null &&
+    loaded.taskId === taskId &&
+    loaded.client === clientRef.current &&
+    (loaded.round ?? null) === round
       ? loaded
       : cachedFor(taskId);
 

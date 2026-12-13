@@ -1,4 +1,4 @@
-import type { ProgressSummary, SnapshotTaskSummary, TaskRecord, TaskStatus } from "../api/types";
+import type { RoundStats, SnapshotTaskSummary, TaskRecord, TaskStatus } from "../api/types";
 
 export type TaskTreeSource = SnapshotTaskSummary | TaskRecord;
 
@@ -7,14 +7,12 @@ export function taskParentId(task: TaskTreeSource): string | null {
 }
 
 /**
- * The derived Progress summary, which only a Snapshot summary carries. A full
- * Task record exposes the ordered steps instead, so a list row built from one
- * states no summary rather than inventing counts from the steps.
+ * The derived Round statistics every Task read carries. A list row built from a
+ * full record and a row built from a Snapshot summary both read the same fields,
+ * so a projection never invents counts from steps.
  */
-export function taskProgressSummary(
-  task: TaskTreeSource,
-): ProgressSummary | null {
-  return "task" in task ? null : task.progressSummary;
+export function taskRoundStats(task: TaskTreeSource): RoundStats {
+  return task.rounds;
 }
 
 export function compareTasks(a: TaskTreeSource, b: TaskTreeSource): number {
@@ -50,7 +48,10 @@ export const countStatuses = (
     draft: 0,
     held: 0,
     queued: 0,
-    dispatched: 0,
+    starting: 0,
+    running: 0,
+    idle: 0,
+    closing: 0,
     finished: 0,
     cancelled: 0,
   };

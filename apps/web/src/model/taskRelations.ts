@@ -1,13 +1,12 @@
-import type { ProgressSummary, TaskState } from "../api/types";
+import type { RoundStats, TaskState } from "../api/types";
 import { taskDisplayTitle } from "./taskDisplay";
 import { taskParentId, type TaskTreeSource } from "./taskIndex";
-import { progressSummaryOf } from "./taskProgress";
 import { shortId } from "./shortId";
 import { taskStateOf } from "./taskState";
 
 /** One Task as it appears in a relationship list, with its served state pair. */
 export type TaskGraphRow = {
-  readonly progressSummary?: ProgressSummary | null;
+  readonly rounds?: RoundStats;
   readonly id: string;
   readonly title: string;
 } & TaskState;
@@ -43,7 +42,7 @@ function sourceSourceTaskId(task: TaskTreeSource): string | null {
 }
 
 function rowFor(task: TaskTreeSource): TaskGraphRow {
-  return { id: task.id, title: sourceTitle(task), ...taskStateOf(task), progressSummary: progressSummaryOf(task) };
+  return { id: task.id, title: sourceTitle(task), ...taskStateOf(task), rounds: task.rounds };
 }
 
 /**
@@ -138,7 +137,7 @@ export function upstreamTasksOf(task: TaskTreeSource, graph?: TaskRelationIndex)
       const state: TaskState | null =
         blocked !== undefined ? { kind: "execution", status: blocked } : row ? taskStateOf(row) : null;
       return state
-        ? { id, title: row?.title ?? shortId(id), ...state, progressSummary: row?.progressSummary }
+        ? { id, title: row?.title ?? shortId(id), ...state, rounds: row?.rounds }
         : null;
     })
     .filter((row) => row !== null);

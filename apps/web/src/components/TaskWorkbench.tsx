@@ -8,9 +8,10 @@ import { TaskActions } from "./taskDetail/TaskActions";
 import { DetailErrorNotice } from "./taskDetail/DetailErrorNotice";
 import { InlineExecutionDetails } from "./taskDetail/InlineExecutionDetails";
 import { ResultAndArtifacts } from "./taskDetail/ResultAndArtifacts";
+import { RoundHistoryView } from "./taskDetail/RoundHistoryView";
 import { TaskContext } from "./taskDetail/TaskContext";
 
-const modes = ["Deliverables", "Activity"] as const;
+const modes = ["Deliverables", "Round history", "Activity"] as const;
 type Mode = (typeof modes)[number];
 interface Props {
   hub: WorkspaceHub;
@@ -25,11 +26,14 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   const { reading, index, step, clearSelection } = nav;
   const id = reading?.id;
   const task = hub.selectedTask?.id === id ? hub.selectedTask : null;
-  // A coordination Task has no Activity and no Deliverable content to read.
+  // A coordination Task has no Activity, Rounds, or Deliverable content to read.
   const coordination = task?.kind === "coordination";
   const [choice, setChoice] = useState<{ id: string; mode: Mode } | null>(null);
   const tabs = useRef<HTMLDivElement>(null);
   // Decide once on first detail, so a late Result cannot interrupt Activity reading.
+  // A Task with a Result or delivered work starts on Deliverables; anything still
+  // claimed or terminal without a Result starts on Activity. A finished Task with
+  // no Result still prefers Deliverables to state the absence plainly.
   useLayoutEffect(() => {
     if (!task || task.kind === "coordination") {
       setChoice(null);
@@ -37,15 +41,14 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     }
     const d = task.deliverable;
     const result =
-      task.status === "finished" ||
       d.result?.markdown.trim() ||
-      d.summary?.trim() ||
       d.links.length ||
       d.artifacts.length;
+    const settles = task.status === "finished" || task.status === "cancelled";
     setChoice((previous) =>
       previous?.id === task.id
         ? previous
-        : { id: task.id, mode: result && task.status !== "dispatched" ? modes[0] : modes[1] },
+        : { id: task.id, mode: result ? modes[0] : settles ? modes[0] : modes[2] },
     );
   }, [task]);
   const mode = choice?.id === id ? choice?.mode : null;
@@ -126,6 +129,9 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
               >
                 {item}
                 {item === "Activity" && task && <span className="tabular text-muted">{task.activityCount}</span>}
+                {item === "Round history" && task && task.rounds.observed > 0 && (
+                  <span className="tabular text-muted">{task.rounds.observed}</span>
+                )}
               </button>
             ))}
           </div>}
@@ -169,6 +175,9 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                   activityHint={hub.activityHint}
                   onCopyText={onCopyText}
                 />
+              )}
+              {mode === "Round history" && (
+                <RoundHistoryView task={task} clientRef={clientRef} onCopyText={onCopyText} />
               )}
               {mode === "Deliverables" && (
                 <ResultAndArtifacts task={task} clientRef={clientRef} onCopyText={onCopyText} />

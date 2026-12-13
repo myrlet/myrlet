@@ -142,12 +142,25 @@
   /* Task status: queued */
   --status-queued-fg: #7a5a13; --status-queued-bg: #fff7e6; --status-queued-border: #edd9a8;
 
-  /* Task status: dispatched */
-  --status-dispatched-fg: #1e5fa8; --status-dispatched-bg: #eaf2fb;
-  --status-dispatched-border: #c9ddf2;
+  /* Task status: starting */
+  --status-starting-fg: #3f5b8c; --status-starting-bg: #eef3fb; --status-starting-border: #d2dff0;
+
+  /* Task status: running */
+  --status-running-fg: #1e5fa8; --status-running-bg: #eaf2fb;
+  --status-running-border: #c9ddf2;
+
+  /* Task status: idle — availability between Rounds, not completion. */
+  --status-idle-fg: #3d6a62; --status-idle-bg: #e9f4f1; --status-idle-border: #c6e2db;
+
+  /* Task status: closing — draining accepted work. */
+  --status-closing-fg: #7a5a13; --status-closing-bg: #fdf6e8; --status-closing-border: #efd9a2;
 
   /* Task status: finished */
   --status-finished-fg: #4b5563; --status-finished-bg: #f2f4f7; --status-finished-border: #dde2e9;
+
+  /* Task status: dispatched is the retired alias for the running tone. */
+  --status-dispatched-fg: var(--status-running-fg); --status-dispatched-bg: var(--status-running-bg);
+  --status-dispatched-border: var(--status-running-border);
 
   /* Task status: cancelled */
   --status-cancelled-fg: #9a3f2e; --status-cancelled-bg: #fcede9;
@@ -199,6 +212,13 @@
     --status-dispatched-fg: #7fb6f0; --status-dispatched-bg: #12202f;
     --status-dispatched-border: #24425f;
 
+    --status-starting-fg: #93a9d6; --status-starting-bg: #141b28; --status-starting-border: #26374f;
+    --status-running-fg: #7fb6f0; --status-running-bg: #12202f; --status-running-border: #24425f;
+    --status-idle-fg: #7fbfae; --status-idle-bg: #11201d; --status-idle-border: #214238;
+    --status-closing-fg: #e4b85e; --status-closing-bg: #211c10; --status-closing-border: #453a1c;
+    --status-dispatched-fg: var(--status-running-fg); --status-dispatched-bg: var(--status-running-bg);
+    --status-dispatched-border: var(--status-running-border);
+
     --status-finished-fg: #aeb8c6; --status-finished-bg: #171b23; --status-finished-border: #2b3342;
 
     --status-cancelled-fg: #f0907e; --status-cancelled-bg: #2a1815;
@@ -246,6 +266,13 @@
 
   --status-dispatched-fg: #7fb6f0; --status-dispatched-bg: #12202f;
   --status-dispatched-border: #24425f;
+
+  --status-starting-fg: #93a9d6; --status-starting-bg: #141b28; --status-starting-border: #26374f;
+  --status-running-fg: #7fb6f0; --status-running-bg: #12202f; --status-running-border: #24425f;
+  --status-idle-fg: #7fbfae; --status-idle-bg: #11201d; --status-idle-border: #214238;
+  --status-closing-fg: #e4b85e; --status-closing-bg: #211c10; --status-closing-border: #453a1c;
+  --status-dispatched-fg: var(--status-running-fg); --status-dispatched-bg: var(--status-running-bg);
+  --status-dispatched-border: var(--status-running-border);
 
   --status-finished-fg: #aeb8c6; --status-finished-bg: #171b23; --status-finished-border: #2b3342;
 

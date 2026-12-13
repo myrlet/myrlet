@@ -34,7 +34,7 @@ pub fn require_claimant(
     worker_id: &WorkerId,
 ) -> Result<(), StoreError> {
     require_active_worker(conn, worker_id)?;
-    if task.claimed_worker_id.as_ref() != Some(worker_id) {
+    if task.claimed_worker_id() != Some(worker_id) {
         return Err(StoreError::Unauthorized);
     }
     Ok(())

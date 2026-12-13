@@ -14,9 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use protocol::{
-    CancelState, ControlAnswer, ExecutionRef, ExecutionState, TaskControlPayload, TaskId,
-};
+use protocol::{CancelState, ControlAnswer, ExecutionRef, TaskControlPayload, TaskId};
 use tokio::sync::mpsc::Sender;
 
 use super::runner::ProcessRunner;
@@ -24,6 +22,13 @@ use super::{AdapterError, ExecutorAdapter, HandlingEnded, SpawnSpec, StdinMode, 
 use crate::harness::control::{NativeLaunch, Opened, Registry};
 use crate::harness::{self, HarnessKind};
 use crate::task_store::TaskPaths;
+
+/// How long `submit` waits for the driver to report whether the Session opened.
+///
+/// The driver publishes its first Round transition through the lifecycle channel before it
+/// reports the open outcome, so a slow durable checkpoint delays this reply but never loses
+/// the transition.
+const OPEN_REPLY_MARGIN: Duration = Duration::from_secs(60);
 
 /// Thin native Adapter over one Harness family; process lifecycle and cancel come from
 /// [`ProcessRunner`], native control from one driver per execution.
@@ -103,12 +108,13 @@ impl ExecutorAdapter for HarnessCliAdapter {
             completion_policy,
             task_dir: req.task_dir,
             runner: self.runner.clone(),
+            lifecycle: Some(req.lifecycle),
         });
-        match opened.await {
-            Ok(Opened::Failed {
+        match tokio::time::timeout(OPEN_REPLY_MARGIN, opened).await {
+            Ok(Ok(Opened::Failed {
                 diagnostic,
                 terminated: true,
-            }) => Err(self.start_error(diagnostic)),
+            })) => Err(self.start_error(diagnostic)),
             // Unconfirmed termination or an ordinary open converge through the ordinary end.
             _ => Ok(execution_ref),
         }
@@ -126,16 +132,13 @@ impl ExecutorAdapter for HarnessCliAdapter {
         self.sessions.control(execution_ref, request).await
     }
 
-    fn execution_states(
-        &self,
-        control_lost: &dyn Fn(&TaskId) -> bool,
-    ) -> Vec<(TaskId, ExecutionState)> {
+    fn live_control_task_ids(&self, control_lost: &dyn Fn(&TaskId) -> bool) -> Vec<TaskId> {
         self.sessions
-            .execution_states()
+            .live_control()
             .into_iter()
-            // A restarted Worker whose native control pipe was lost cannot report the Task
-            // as idle: it is not available for input, and its execution is being ended.
-            .filter(|(task_id, _)| !control_lost(task_id))
+            // A restarted Worker whose native control pipe was lost cannot offer the Task
+            // for input: it is not available, and its execution is being ended.
+            .filter(|task_id| !control_lost(task_id))
             .collect()
     }
 }

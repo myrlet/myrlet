@@ -331,10 +331,14 @@ async fn the_exact_budget_commits_and_one_byte_more_does_not() {
         .await
         .unwrap();
     store
-        .record_finish(
+        .report_lifecycle(
             worker.clone(),
             dep.clone(),
-            protocol::FinishReportRequest {},
+            protocol::LifecycleReport {
+                seq: 1,
+                observed_at_ms: T0,
+                event: protocol::LifecycleEvent::Finish,
+            },
             T0,
         )
         .await
@@ -394,6 +398,20 @@ async fn the_exact_budget_commits_and_one_byte_more_does_not() {
         .0;
     assert_eq!(claimed.task, task);
     assert_eq!(replay.task, task);
+    // Release the first claim so the same Slot is free for the oversize admission check.
+    store
+        .report_lifecycle(
+            worker.clone(),
+            ok_task.clone(),
+            protocol::LifecycleReport {
+                seq: 1,
+                observed_at_ms: T0 + 2,
+                event: protocol::LifecycleEvent::Finish,
+            },
+            T0 + 2,
+        )
+        .await
+        .unwrap();
     let over_task = submit(&store, "over", task).await;
     let error = store
         .claim_task(worker, claim(&over_task), T0 + 2)

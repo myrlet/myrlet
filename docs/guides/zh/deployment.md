@@ -10,10 +10,11 @@ Myrlet 提供三个二进制——`hub`、`worker` 和 `myrlet`——或对应�
 
 | 要查看 | 到哪里找 |
 | --- | --- |
-| 任务、Activity、Progress 和最新 Result | Hub，位于 `hub/hub.sqlite` |
+| 任务、Round、每轮 Progress、Task Result 和 Activity | Hub，位于 `hub/hub.sqlite` |
 | 原始 Harness stdout 和 stderr | 领取该任务的 Worker，位于 `worker/tasks/<taskId>/events.jsonl` 和 `stderr.log` |
+| 每轮 Progress 与 Task Result | 领取该任务的 Worker，位于 `worker/tasks/<taskId>/rounds/<number>/progress.json` 和 `result.md` |
 
-Hub 保存解析后的 Activity，因此即使 Worker 本地的原始日志已被清理，工具调用仍然可读。Worker 会保留任务目录，至少直到 Hub 将该任务标记为已归档（首次观测到终态后 24 小时）并再经过 72 小时，且只有确认 Finish、没有待处理的 Deliverable 写入、暂存 Artifact 文件已删除并确认 stdout 归档后才删除。请按大约 96 小时加清扫间隔来规划；具体门禁由 [Worker 任务目录保留](../../architecture/storage.md#worker-task-directory-retention)定义。
+Hub 保存解析后的 Activity，因此即使 Worker 本地的原始日志已被清理，工具调用仍然可读。Worker 会保留任务目录，至少直到 Hub 将该任务标记为已归档（首次观测到终态后 24 小时）并再经过 72 小时，且只有确认 Finish、没有待发送的生命周期报告或待处理的 Deliverable 写入、暂存 Artifact 文件已删除并确认 stdout 归档后才删除。请按大约 96 小时加清扫间隔来规划；具体门禁由 [Worker 任务目录保留](../../architecture/storage.md#worker-task-directory-retention)定义。
 
 ## 从源码构建
 

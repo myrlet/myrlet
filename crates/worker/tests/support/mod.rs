@@ -35,3 +35,14 @@ pub(crate) fn kill_group_and_reap(child: &mut Child) {
     kill_group(child.id() as i32);
     let _ = child.wait();
 }
+
+/// Supply the same checkpoint handshake as the daemon when testing the driver in isolation.
+pub(crate) fn lifecycle() -> execution::LifecycleSender {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<execution::RoundSignal>();
+    tokio::spawn(async move {
+        while let Some(signal) = rx.recv().await {
+            let _ = signal.persisted.send(());
+        }
+    });
+    tx
+}

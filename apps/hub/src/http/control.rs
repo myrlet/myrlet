@@ -1,9 +1,11 @@
-//! `POST /v1/tasks/{id}/control`: relay one live append request to the claiming Worker
-//! (`hub-api.md#live-task-control`).
+//! `POST /v1/tasks/{id}/control`: relay one live append/close request to the claiming
+//! Worker (`hub-api.md#live-task-control`).
 //!
 //! Authorization and request shape keep their ordinary HTTP errors; every condition after
-//! that is a `200 TaskControlReply`. Nothing is persisted: no event, Task column or
-//! idempotency record is written, because `requestId` is the end-to-end correlation key.
+//! that is a `200 TaskControlReply`. Nothing is persisted here: the Hub forwards an optional
+//! `afterRound` compare-and-act guard, and the Worker's serialized driver enforces it,
+//! correlating the started/settled Round and request ID. `requestId` is the end-to-end
+//! correlation key.
 
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -12,7 +14,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use protocol::{
     ControlAnswer, ControlOutcome, ControlReason, ControlRequestError, ExecutorKind,
-    TaskControlPayload, TaskControlReply, TaskControlRequest, TaskStatus, WorkerId, WorkerWireKind,
+    TaskControlPayload, TaskControlReply, TaskControlRequest, WorkerId, WorkerWireKind,
 };
 use store::commands::ControlTarget;
 
@@ -22,7 +24,7 @@ use crate::http::{coordination_credential, ids, read_bounded_json, run_bounded};
 use crate::state::{now_ms, HubState};
 use crate::ws::{encode_hub_frame, new_message_id};
 
-/// `POST /v1/tasks/{id}/control`: Append Message (Task write authority).
+/// `POST /v1/tasks/{id}/control`: Append Message or Close (Task write authority).
 pub async fn task_control(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -48,6 +50,7 @@ pub async fn task_control(
 fn invalid_request(error: ControlRequestError) -> ApiError {
     let field = match error {
         ControlRequestError::RequestId => "requestId",
+        ControlRequestError::InvalidAfterRound => "afterRound",
         ControlRequestError::BlankMessage
         | ControlRequestError::MessageTooLarge
         | ControlRequestError::UnexpectedMessage => "message",
@@ -73,11 +76,14 @@ async fn answer(
 }
 
 /// The claiming Worker a control request may be relayed to, or the local answer.
+///
+/// Only a claimed live Task (`starting`, `running`, `idle`, `closing`) with an interactive
+/// Executor has a Worker to relay to. The `afterRound` guard is enforced at the Worker's
+/// serialized driver, not here.
 fn relay_target(target: &ControlTarget) -> Result<&WorkerId, ControlAnswer> {
-    let not_dispatched =
-        || ControlAnswer::bare(ControlOutcome::Rejected, ControlReason::TaskNotDispatched);
-    if target.status != TaskStatus::Dispatched {
-        return Err(not_dispatched());
+    let not_live = || ControlAnswer::bare(ControlOutcome::Rejected, ControlReason::TaskNotLive);
+    if !target.status.is_claimed() {
+        return Err(not_live());
     }
     if target.executor_kind == Some(ExecutorKind::Process) {
         return Err(ControlAnswer::bare(
@@ -85,7 +91,7 @@ fn relay_target(target: &ControlTarget) -> Result<&WorkerId, ControlAnswer> {
             ControlReason::NotInteractive,
         ));
     }
-    target.claimed_worker_id.as_ref().ok_or_else(not_dispatched)
+    target.claimed_worker_id.as_ref().ok_or_else(not_live)
 }
 
 /// Queue one `task.control` frame on the claiming Worker's current connection and wait,
@@ -114,6 +120,7 @@ async fn relay(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use protocol::TaskStatus;
 
     fn target(status: TaskStatus, kind: Option<ExecutorKind>) -> ControlTarget {
         ControlTarget {
@@ -124,13 +131,36 @@ mod tests {
     }
 
     #[test]
-    fn only_a_dispatched_interactive_claim_is_relayed() {
+    fn only_a_claimed_live_interactive_task_is_relayed() {
         let rejected = relay_target(&target(TaskStatus::Queued, None)).unwrap_err();
-        assert_eq!(rejected.reason, Some(ControlReason::TaskNotDispatched));
+        assert_eq!(rejected.reason, Some(ControlReason::TaskNotLive));
         let process =
-            relay_target(&target(TaskStatus::Dispatched, Some(ExecutorKind::Process))).unwrap_err();
+            relay_target(&target(TaskStatus::Running, Some(ExecutorKind::Process))).unwrap_err();
         assert_eq!(process.outcome, ControlOutcome::Unsupported);
         assert_eq!(process.reason, Some(ControlReason::NotInteractive));
-        assert!(relay_target(&target(TaskStatus::Dispatched, Some(ExecutorKind::Codex))).is_ok());
+        assert!(relay_target(&target(TaskStatus::Running, Some(ExecutorKind::Codex))).is_ok());
+        for live in [TaskStatus::Starting, TaskStatus::Idle, TaskStatus::Closing] {
+            assert!(relay_target(&target(live, Some(ExecutorKind::Codex))).is_ok());
+        }
+        for dead in [
+            TaskStatus::Draft,
+            TaskStatus::Held,
+            TaskStatus::Finished,
+            TaskStatus::Cancelled,
+        ] {
+            assert_eq!(
+                relay_target(&target(dead, Some(ExecutorKind::Codex)))
+                    .unwrap_err()
+                    .reason,
+                Some(ControlReason::TaskNotLive)
+            );
+        }
+        // A released claim can no longer be relayed even while a status is momentarily live.
+        let mut released = target(TaskStatus::Idle, Some(ExecutorKind::Codex));
+        released.claimed_worker_id = None;
+        assert_eq!(
+            relay_target(&released).unwrap_err().reason,
+            Some(ControlReason::TaskNotLive)
+        );
     }
 }

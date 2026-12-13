@@ -49,7 +49,7 @@ describe("useWorkspaceModel List projection", () => {
   it("keeps the parent visible under the Active perspective", () => {
     const parent = makeSnapshot("parent", { status: "finished", title: "Parent" });
     const child = makeSnapshot("child", {
-      status: "dispatched",
+      status: "running",
       title: "Child",
       parentTaskId: "parent",
       rootTaskId: "parent",

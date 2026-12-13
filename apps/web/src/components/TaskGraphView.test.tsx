@@ -3,8 +3,8 @@ import { act, cleanup, render } from "@testing-library/react";
 import type { MutableRefObject } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { SnapshotTaskSummary } from "../api/types";
-import { makeSnapshot } from "../test/fixtures";
+import type { RoundStats, SnapshotTaskSummary } from "../api/types";
+import { emptyRoundStats, makeSnapshot } from "../test/fixtures";
 import { TaskGraphView } from "./TaskGraphView";
 import type { TaskGraphControls } from "./TaskGraphView";
 
@@ -12,9 +12,14 @@ afterEach(() => { cleanup(); useWorkspaceStore.getState().resetWorkspaceUi(); })
 
 const NOOP = (): void => undefined;
 
+/** Derived Round statistics with a reported step count. */
+function rounds(completedSteps: number, knownSteps: number): RoundStats {
+  return emptyRoundStats({ observed: 1, settled: 1, completedSteps, knownSteps });
+}
+
 const TASKS = [
-  makeSnapshot("task-a", { title: "Task A", status: "dispatched" }),
-  makeSnapshot("task-b", { title: "Task B", status: "dispatched" }),
+  makeSnapshot("task-a", { title: "Task A", status: "running" }),
+  makeSnapshot("task-b", { title: "Task B", status: "running" }),
 ];
 
 function stageSize(stage: HTMLElement): void {
@@ -156,7 +161,7 @@ function nodeXs(container: HTMLElement): number[] {
   });
 }
 
-const PARENT = makeSnapshot("task-root", { title: "Root", status: "dispatched" });
+const PARENT = makeSnapshot("task-root", { title: "Root", status: "running" });
 const CHILD = makeSnapshot("task-child", {
   title: "Child",
   status: "queued",
@@ -258,7 +263,7 @@ describe("TaskGraphView relation groups", () => {
 
 describe("TaskGraphView narrow stage", () => {
   const linked = [
-    makeSnapshot("task-a", { title: "Linked A", status: "dispatched", createdAtMs: 1 }),
+    makeSnapshot("task-a", { title: "Linked A", status: "running", createdAtMs: 1 }),
     makeSnapshot("task-b", {
       title: "Linked B",
       status: "queued",
@@ -369,7 +374,7 @@ describe("TaskGraphView standalone columns", () => {
       makeSnapshot("t_cancelled_steps", {
         title: "Cancelled with reported steps",
         status: "cancelled",
-        progressSummary: { resolvedSteps: 6, totalSteps: 6, percentage: 100 },
+        rounds: rounds(6, 6),
       }),
     ];
     const view = renderGraph(tasksWithCancelledSteps, controlsRef, {

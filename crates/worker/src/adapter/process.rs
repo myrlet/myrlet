@@ -3,6 +3,11 @@
 //! The plain `process` Executor is kept for tests, demos, and custom bridges. It is not a
 //! supported production Harness: it captures no activity and has no session, so its stdout
 //! still lands in `events.jsonl` but nothing parses it.
+//!
+//! A process execution has no native control boundary, so its Round is observed at the two
+//! points the runtime can prove: the Round begins at a successful spawn and settles when the
+//! whole process group is observed gone. Its final output is its real `events.jsonl` content,
+//! read by the runtime at the settlement boundary and reported as the Round's output.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -56,6 +61,8 @@ impl ExecutorAdapter for ProcessAdapter {
             hub_url: req.hub_url.as_deref(),
             hub_ca_file: req.hub_ca_file.as_deref(),
         };
+        // A plain process has no native control boundary. The runtime opens its first Round
+        // at this successful spawn and settles it when the group is observed gone.
         self.runner
             .spawn("process", &req.task_id, spec, on_exit)
             .map(|spawned| spawned.execution_ref)

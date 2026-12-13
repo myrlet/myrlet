@@ -137,7 +137,7 @@ export function ResultAndArtifacts({
   clientRef?: RefObject<HubClient | null>;
   onCopyText?: (label: string, text: string) => void;
 }) {
-  const { result, summary } = task.deliverable;
+  const { result } = task.deliverable;
   const { imageArtifacts, documentArtifacts, links, totalArtifacts } = outputsOf(task.deliverable);
   const [preview, setPreview] = useState<ArtifactMetadata | null>(null);
   const [resultUrls, setResultUrls] = useState<string[]>([]);
@@ -151,15 +151,13 @@ export function ResultAndArtifacts({
   const { download, downloadingId, error, dismissError, isUnavailable } = useArtifactDownload(task.id, clientRef);
 
   const markdown = result && hasResult(task) ? result.markdown : null;
-  if (!markdown && !summary?.trim() && !links.length && !totalArtifacts) {
+  if (!markdown && !links.length && !totalArtifacts) {
     return (
       <p className="reading-empty" role="status">
-        No result or artifacts yet.
+        No Result or artifacts yet.
       </p>
     );
   }
-  const report = markdown ?? summary?.trim();
-  const reportLabel = markdown ? "Result" : "Harness summary";
   return (
     <div className="bench-outputs">
       {!!links.length && (
@@ -226,25 +224,23 @@ export function ResultAndArtifacts({
           </ul>
         </DetailSection>
       )}
-      {report && (
+      {markdown && result && (
         <DetailSection
           className="bench-result"
-          title={reportLabel}
+          title="Task Result"
           actions={
             <>
-              {markdown && result && (
-                <time title={new Date(result.recordedAtMs).toLocaleString()}>
-                  {formatRelativeTime(result.recordedAtMs)}
-                </time>
-              )}
-              <button className="bench-copy" onClick={() => onCopyText?.(reportLabel, markdown ?? summary ?? "")}>
+              <time title={new Date(result.recordedAtMs).toLocaleString()}>
+                {formatRelativeTime(result.recordedAtMs)}
+              </time>
+              <button className="bench-copy" onClick={() => onCopyText?.("Task Result", markdown)}>
                 <Copy size={13} />
                 Copy
               </button>
             </>
           }
         >
-          <MarkdownText markdown={report} onLinks={markdown ? setResultUrls : undefined} />
+          <MarkdownText markdown={markdown} onLinks={setResultUrls} />
         </DetailSection>
       )}
       {preview && markdown && preview.sha256 === result?.sha256 && (
@@ -253,7 +249,7 @@ export function ResultAndArtifacts({
           close={() => setPreview(null)}
           actions={
             <>
-              <button className="bench-copy" onClick={() => onCopyText?.("Result", markdown)}>
+              <button className="bench-copy" onClick={() => onCopyText?.("Task Result", markdown)}>
                 <Copy size={13} />
                 Copy
               </button>

@@ -262,14 +262,28 @@ async fn reporter_fences_progress_and_finish_with_the_connection_token() {
         .await;
     assert!(matches!(denied, Err(ReportError::Unauthorized)));
 
-    reporter.post_finish(CONNECTION_ID, &task_id).await.unwrap();
-    assert_eq!(
+    reporter
+        .post_lifecycle(
+            CONNECTION_ID,
+            &task_id,
+            &protocol::LifecycleReport {
+                seq: 1,
+                observed_at_ms: 1,
+                event: protocol::LifecycleEvent::Finish,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
         hub.next_report().await,
-        Report::Finish {
-            task_id: "Q8DVKZVVB8V065P9".to_owned(),
-            connection_id: Some(CONNECTION_ID.to_owned()),
-        }
-    );
+        Report::Lifecycle {
+            task_id,
+            connection_id: Some(connection),
+            seq: 1,
+            event: protocol::LifecycleEvent::Finish,
+        } if task_id == "Q8DVKZVVB8V065P9" && connection == CONNECTION_ID
+    ));
+    assert!(matches!(hub.next_report().await, Report::Finish { .. }));
 }
 
 #[tokio::test]

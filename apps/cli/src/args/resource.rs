@@ -13,15 +13,17 @@ use super::task::TaskEdit;
 use super::{usage, AuthCommand, CreateCommand, DeleteCommand, ShowCommand, UpdateCommand};
 use crate::CliError;
 
-pub(super) fn show(target: Target) -> Result<ShowCommand, CliError> {
-    Ok(match target {
-        Target::Task(id) => ShowCommand::Task { id },
-        Target::Message(id) => ShowCommand::Message { id },
-        Target::Worker(id) => ShowCommand::Worker { id },
-        Target::Space(id) => ShowCommand::Space { id },
-        Target::Prompt(id) => ShowCommand::Prompt { id },
-        Target::Policy => ShowCommand::Policy,
-        other => {
+pub(super) fn show(target: Target, round: Option<u32>) -> Result<ShowCommand, CliError> {
+    Ok(match (target, round) {
+        (Target::Task(id), Some(number)) => ShowCommand::Round { id, number },
+        (Target::Task(id), None) => ShowCommand::Task { id },
+        (_, Some(_)) => return Err(usage("--round applies only when showing a Task")),
+        (Target::Message(id), None) => ShowCommand::Message { id },
+        (Target::Worker(id), None) => ShowCommand::Worker { id },
+        (Target::Space(id), None) => ShowCommand::Space { id },
+        (Target::Prompt(id), None) => ShowCommand::Prompt { id },
+        (Target::Policy, None) => ShowCommand::Policy,
+        (other, None) => {
             return Err(unsupported(
                 "show",
                 &other,

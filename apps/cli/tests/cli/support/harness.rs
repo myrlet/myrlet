@@ -76,6 +76,12 @@ pub(crate) struct Hub {
     pub(crate) artifact: Arc<Mutex<Option<ArtifactStub>>>,
     /// Number of upcoming `GET /v1/snapshot` reads to answer with a retryable `503`.
     pub(crate) snapshot_failures: Arc<Mutex<usize>>,
+    /// Round numbers per Task that the stub still reports open (`endedAtMs: null`).
+    pub(crate) open_rounds: Arc<Mutex<HashMap<String, HashSet<u32>>>>,
+    /// The `requestId` a Task's Round 3 carries, after an accepted idle input.
+    pub(crate) round_request_ids: Arc<Mutex<HashMap<String, String>>>,
+    /// The durable `lastRejectedRequestId` a Task reports on its full read.
+    pub(crate) rejected_request_ids: Arc<Mutex<HashMap<String, String>>>,
 }
 
 /// A confirmed Artifact the stub advertises and serves.
@@ -187,6 +193,9 @@ pub(crate) fn router(hub: Hub) -> Router {
     let task_read_artifact = Arc::clone(&hub.artifact);
     let download_artifact = Arc::clone(&hub.artifact);
     let snapshot_failures = Arc::clone(&hub.snapshot_failures);
+    let rejected_request_ids = Arc::clone(&hub.rejected_request_ids);
+    let round_open = Arc::clone(&hub.open_rounds);
+    let round_requests = Arc::clone(&hub.round_request_ids);
     Router::new()
         .route(
             "/v1/health",
@@ -376,18 +385,85 @@ pub(crate) fn router(hub: Hub) -> Router {
             axum::routing::post(
                 |axum::extract::Path(id): axum::extract::Path<String>,
                  Json(body): Json<Value>| async move {
-                    let request_id = body["requestId"].as_str().unwrap_or_default().to_owned();
-                    let operation = body["operation"].as_str().unwrap_or_default().to_owned();
-                    // One message value (or a close for a named request) exercises a
-                    // non-accepted outcome.
-                    let rejected = body["message"] == "REJECT"
-                        || (operation == "close" && request_id == "req_reject");
-                    let (outcome, reason) = if rejected {
-                        ("rejected", Some("closing"))
-                    } else {
-                        ("accepted", None)
-                    };
-                    Json(control_reply(&id, &request_id, &operation, outcome, reason))
+                        let request_id = body["requestId"].as_str().unwrap_or_default().to_owned();
+                        let operation = body["operation"].as_str().unwrap_or_default().to_owned();
+                        // A guarded append whose after-round is stale is a Round mismatch.
+                        if body["afterRound"] == 1 {
+                            let reply = control_reply(
+                                &id,
+                                &request_id,
+                                &operation,
+                                "rejected",
+                                Some("roundMismatch"),
+                            );
+                            return Json(reply);
+                        }
+                        // An accepted idle input that anticipates a new Round 3.
+                        if body["message"] == "START_ROUND" {
+                            return Json(control_reply_anticipating_round(&id, &request_id, 3));
+                        }
+                        // An accepted running input whose active Round 2 is already open.
+                        if body["message"] == "RUNNING_APPEND" {
+                            return Json(control_reply_running_round(&id, &request_id, 2));
+                        }
+                        // One message value (or a close for a named request) exercises a
+                        // non-accepted outcome.
+                        let rejected = body["message"] == "REJECT"
+                            || (operation == "close" && request_id == "req_reject");
+                        let (outcome, reason) = if rejected {
+                            ("rejected", Some("closing"))
+                        } else {
+                            ("accepted", None)
+                        };
+                        Json(control_reply(&id, &request_id, &operation, outcome, reason))
+                },
+            ),
+        )
+        .route(
+            "/v1/tasks/:id/rounds",
+            get(
+                |axum::extract::Path(id): axum::extract::Path<String>,
+                 axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| async move {
+                    let mut page = round_page();
+                    page["rounds"][0]["taskId"] = json!(id);
+                    page["rounds"][1]["taskId"] = json!(id);
+                    if query.contains_key("after") {
+                        page["rounds"] = json!([]);
+                        page["nextAfter"] = Value::Null;
+                    }
+                    Json(page)
+                },
+            ),
+        )
+        .route(
+            "/v1/tasks/:id/rounds/:number",
+            get(
+                move |axum::extract::Path((id, number)): axum::extract::Path<(String, u32)>| {
+                    let round_open = Arc::clone(&round_open);
+                    let round_requests = Arc::clone(&round_requests);
+                    async move {
+                        if number > 3 {
+                            // Rounds beyond the stub's three are not yet observed.
+                            return StatusCode::NOT_FOUND.into_response();
+                        }
+                        let observed_request = round_requests.lock().unwrap().get(&id).cloned();
+                        if number == 3 && observed_request.is_none() {
+                            // The anticipated Round 3 has not started yet.
+                            return StatusCode::NOT_FOUND.into_response();
+                        }
+                        let mut detail = round_detail();
+                        detail["taskId"] = json!(id);
+                        detail["number"] = json!(number);
+                        if number == 2 || round_open.lock().unwrap().get(&id).is_some_and(|set| set.contains(&number)) {
+                            detail["endedAtMs"] = Value::Null;
+                            detail["reason"] = Value::Null;
+                            detail["result"] = Value::Null;
+                        }
+                        if number == 3 {
+                            detail["requestId"] = json!(observed_request.unwrap_or_default());
+                        }
+                        Json(detail).into_response()
+                    }
                 },
             ),
         )
@@ -443,6 +519,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                 let task_read_delays = Arc::clone(&task_read_delays);
                 let task_input = Arc::clone(&task_input);
                 let artifact = Arc::clone(&task_read_artifact);
+                let rejected_request_ids = Arc::clone(&rejected_request_ids);
                 async move {
                     let delay = task_read_delays.lock().unwrap().get(&id).copied();
                     if let Some(delay) = delay {
@@ -481,10 +558,15 @@ pub(crate) fn router(hub: Hub) -> Router {
                         .unwrap()
                         .get(&id)
                         .cloned()
-                        .unwrap_or_else(|| "dispatched".to_string());
+                        .unwrap_or_else(|| "running".to_string());
                     let mut read = task_read(&status, claim());
                     read["task"]["id"] = json!(id);
                     read["task"]["rootTaskId"] = json!(id);
+                    // An idle Task in this stub always has a usable live control channel.
+                    read["task"]["controlAvailable"] = json!(status == "idle");
+                    if let Some(request_id) = rejected_request_ids.lock().unwrap().get(&id) {
+                        read["task"]["lastRejectedRequestId"] = json!(request_id);
+                    }
                     if let Some(input) = task_input.lock().unwrap().clone() {
                         read["task"]["task"]["input"] = input;
                     }

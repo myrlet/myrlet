@@ -196,7 +196,7 @@ async fn web_admin(state: &HubState, session: &str) -> Result<Option<AdminCreden
 ///
 /// The Admin principal is a distinct identity, so an Admin token is never accepted here
 /// even if an operator misconfigured it to equal a stored Worker verifier. This keeps WSS,
-/// claims, Progress, Result, and Finish strictly Worker-originated.
+/// claims, Progress, Result, and lifecycle strictly Worker-originated.
 pub async fn require_worker(
     state: &HubState,
     headers: &HeaderMap,

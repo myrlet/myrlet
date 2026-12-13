@@ -22,6 +22,7 @@ use common::T0;
 fn progress(observed_at_ms: i64, text: &str) -> ProgressReportRequest {
     serde_json::from_value(serde_json::json!({
         "observedAtMs": observed_at_ms,
+        "roundNumber": 1,
         "progress": [
             { "index": 1, "title": text, "status": "done", "estimateMin": 1 },
             { "index": 2, "title": "second", "status": "running", "estimateMin": 1 },
@@ -36,11 +37,7 @@ fn result(observed_at_ms: i64, text: Option<&str>) -> ResultReportRequest {
 }
 
 fn activity(items: Vec<ActivityItem>) -> ActivityUploadRequest {
-    ActivityUploadRequest {
-        run: None,
-        items,
-        summary: None,
-    }
+    ActivityUploadRequest { run: None, items }
 }
 
 fn prompt(seq: u64, text: &str) -> ActivityItem {
@@ -77,6 +74,22 @@ async fn build_graph(store: &HubStore) -> Graph {
     let claimed = submit_at(store, "claimed", child("claimed", &root), T0 + 1).await;
     store
         .claim_task(worker.clone(), claim(&claimed), T0 + 2)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker.clone(),
+            claimed.clone(),
+            protocol::LifecycleReport {
+                seq: 1,
+                observed_at_ms: T0 + 2,
+                event: protocol::LifecycleEvent::Begin {
+                    round_number: 1,
+                    request_id: None,
+                },
+            },
+            T0 + 2,
+        )
         .await
         .unwrap();
     store
@@ -131,9 +144,10 @@ async fn snapshot_list_and_tree_derived_fields_are_batched_and_complete() {
         .iter()
         .find(|task| task.id == graph.claimed)
         .expect("claimed Task is on the Snapshot");
-    assert!(
-        claimed.progress_summary.is_some(),
-        "Progress summary is batched onto the row"
+    assert_eq!(
+        (claimed.rounds.current, claimed.rounds.known_steps),
+        (Some(1), 2),
+        "Round aggregates are batched onto the row"
     );
     assert_eq!(claimed.activity_count, 1, "Activity count is batched");
     assert_eq!(
@@ -180,11 +194,11 @@ async fn snapshot_list_and_tree_derived_fields_are_batched_and_complete() {
         .expect("claimed Task is in the tree");
     assert_eq!(record.activity_count, 1);
     assert_eq!(record.subtree.total, 2);
-    let steps = record
-        .progress
-        .as_ref()
-        .expect("Progress steps are batched");
-    assert_eq!(steps.len(), 2);
+    assert_eq!(
+        (record.rounds.current, record.rounds.known_steps),
+        (Some(1), 2),
+        "Round aggregates are batched onto the record"
+    );
     let blocked_record = tree
         .tasks
         .iter()
@@ -391,6 +405,6 @@ async fn identical_result_content_with_a_newer_stamp_advances_the_watermark() {
     );
     assert_eq!(
         detail.state,
-        protocol::TaskState::Execution(TaskStatus::Dispatched)
+        protocol::TaskState::Execution(TaskStatus::Starting)
     );
 }

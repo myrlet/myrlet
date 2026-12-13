@@ -40,7 +40,9 @@ Each kind appears at most once. The `process` kind is for tests, demos, and cust
 
 Once the Worker launches the Harness, it talks to Myrlet only through the execution-local `myrlet` CLI on the Worker's control socket. It never receives Hub credentials and never contacts the Hub directly.
 
-Run `myrlet context <task-id>` once at the start, then use the same Task ID for reporting. The mandatory bootstrap, the three scoped Prompts, Progress and Result reporting, Deliverables, and continuity rules are covered in [Worker Harness Execution](worker-harness-execution.md); exact contracts are owned by [Harness integration](../architecture/harness-integration.md).
+Run `myrlet context <task-id>` once at the start, then use the same Task ID for reporting. The mandatory bootstrap, the three scoped Prompts, per-Round Progress, the Task-wide Result, Artifacts and Links, and continuity rules are covered in [Worker Harness Execution](worker-harness-execution.md); exact contracts are owned by [Harness integration](../architecture/harness-integration.md).
+
+A Task stays live across Rounds, so a Harness should treat each new authorized input after an idle boundary as the next Round in the same native Session. It should keep one Task-wide `result.md` across Rounds and write Progress under the current Round directory (`rounds/<number>/progress.json`). It does not number Rounds, settle them, or Finish itself; the Worker derives those boundaries from the actual serialized execution.
 
 ## Run it in the Worker environment
 
@@ -71,6 +73,7 @@ Do not modify Myrlet source code or treat a Harness installation as part of Work
 - `worker.yaml` names the supported `kind` and, when needed, the executable `path`.
 - `myrlet check config` succeeds without exposing credentials.
 - The chosen Harness produces one real response from the Worker environment.
-- Restarting the Worker preserves the executable and configuration where they are expected to persist.
+- A Task with `completionPolicy: manual` leaves the Harness usable after a settled Round (`idle`), and a further authorized `append` runs another Round in the same native Session.
+- Restarting the Worker preserves the executable and configuration where they are expected to persist. A restarted Worker cannot restore a lost native control channel; a Task it cannot prove reachable reports `controlAvailable: false`.
 
 Authentication, installation methods, package sources, model providers, and credential storage are deployment choices. This guide intentionally does not prescribe them.

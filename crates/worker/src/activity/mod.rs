@@ -36,11 +36,9 @@ pub struct ActivityEvent {
     pub timestamp_ms: Option<i64>,
 }
 
-/// What one parsed line produced: a timeline item or the Harness Summary.
-///
-/// `ActivityEvent` is deliberately not boxed: these values are short-lived per-line results,
-/// and boxing would add one allocation per observation without changing their lifetime.
-#[allow(clippy::large_enum_variant)]
+/// What one parsed line produced: a timeline item, or a trailing summary line the Worker
+/// deliberately does not deliver (`#302` removes the Summary deliverable; the text is kept
+/// only so the existing Harness parsers keep one uniform output type).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Projected {
     Item(ActivityEvent),
@@ -96,13 +94,13 @@ fn event_status(data: &protocol::ActivityData) -> Option<ActivityStatus> {
 pub struct RunFacts {
     pub model: Option<String>,
     pub session_id: Option<String>,
+    /// Running usage total observed from the native stream. It is never a Task-level
+    /// stored value: it is handed to a Round's settle report only.
     pub usage: Usage,
     /// Latest observed native turn, for attributing deltas after restart.
     pub turn_id: Option<String>,
     /// How the final native turn that ran ended; `None` until a turn's terminal record is
-    /// observed (and again when a later turn opens). Persisted so a restarted Worker replays
-    /// the same observation instead of guessing
-    /// (`harness-integration.md#run-record-and-execution-outcome`).
+    /// observed (and again when a later turn opens).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_outcome: Option<RunEndOutcome>,
 }
@@ -289,6 +287,9 @@ pub(crate) fn notification_event(data: protocol::NotificationData) -> ActivityEv
     ActivityEvent::new(protocol::ActivityData::Notification(data))
 }
 
+/// The trailing-summary projection. `#302` removes the Summary deliverable, so the activity
+/// pipeline drops this value at the Round boundary; it stays only because each Harness parser
+/// emits one uniform `Projected` type.
 pub(crate) fn summary(text: impl Into<String>) -> Projected {
     Projected::Summary(text.into())
 }

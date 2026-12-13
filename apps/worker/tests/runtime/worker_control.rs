@@ -89,6 +89,7 @@ async fn append_round_trips_and_a_duplicate_request_is_forwarded_unchanged() {
             (
                 Duration::ZERO,
                 ControlAnswer {
+                    round_number: Some(1), starts_round: false,
                     outcome: ControlOutcome::Accepted,
                     delivery: Some(AppendDelivery::FollowUp),
                     reason: None,

@@ -30,7 +30,10 @@ pub fn stats(
             tasks: tasks.draft
                 + tasks.held
                 + tasks.queued
-                + tasks.dispatched
+                + tasks.starting
+                + tasks.running
+                + tasks.idle
+                + tasks.closing
                 + tasks.finished
                 + tasks.cancelled,
         },
@@ -58,7 +61,10 @@ fn task_status_counts(conn: &Connection) -> Result<TaskStatusCounts, StoreError>
             Some(TaskStatus::Draft) => counts.draft = count,
             Some(TaskStatus::Held) => counts.held = count,
             Some(TaskStatus::Queued) => counts.queued = count,
-            Some(TaskStatus::Dispatched) => counts.dispatched = count,
+            Some(TaskStatus::Starting) => counts.starting = count,
+            Some(TaskStatus::Running) => counts.running = count,
+            Some(TaskStatus::Idle) => counts.idle = count,
+            Some(TaskStatus::Closing) => counts.closing = count,
             Some(TaskStatus::Finished) => counts.finished = count,
             Some(TaskStatus::Cancelled) => counts.cancelled = count,
             None => {
@@ -107,7 +113,7 @@ fn queued_stats(conn: &Connection, now_ms: i64) -> Result<QueuedStats, StoreErro
     let dependency_ready = count_where(
         conn,
         "SELECT COUNT(*) FROM tasks t WHERE t.status = 'queued' AND NOT EXISTS ( \
-             SELECT 1 FROM task_deps d JOIN tasks dep ON dep.id = d.depends_on_task_id \
+             SELECT 1 FROM task_dependencies d JOIN tasks dep ON dep.id = d.depends_on_task_id \
              WHERE d.task_id = t.id AND dep.status != 'finished' \
          )",
     )?;

@@ -110,7 +110,7 @@ async fn start_worker(
         write_progress(
             &home
                 .worker_tasks_dir()
-                .join("CDD5NYYMD1MVK3KK/progress.json"),
+                .join("CDD5NYYMD1MVK3KK/rounds/1/progress.json"),
             r#"{"progress":[{"index":1,"title":"A","status":"running","estimateMin":1}]}"#,
         );
     }
@@ -154,7 +154,7 @@ async fn progress_sync_sends_a_normalized_report_and_confirms_it() {
     write_progress(
         &home
             .worker_tasks_dir()
-            .join("CDD5NYYMD1MVK3KK/progress.json"),
+            .join("CDD5NYYMD1MVK3KK/rounds/1/progress.json"),
         // Out of order, unknown member, and old whole-Task estimate: all normalized on
         // the Worker; only the per-step estimates remain.
         r#"{"progress":[{"index":2,"title":"Test","status":"running","estimateMin":1},{"status":"done","title":"Build","index":1,"estimateMin":10}],"unknown":1,"estimatedRemainingMs":0}"#,
@@ -192,7 +192,7 @@ async fn harness_actual_timestamps_survive_and_are_never_synthesized() {
     let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
     let path = home
         .worker_tasks_dir()
-        .join("CDD5NYYMD1MVK3KK/progress.json");
+        .join("CDD5NYYMD1MVK3KK/rounds/1/progress.json");
 
     // The Harness owns the file and supplies the actual timestamps.
     write_progress(
@@ -235,7 +235,7 @@ async fn an_unchanged_snapshot_confirms_without_a_second_write() {
 
     let path = home
         .worker_tasks_dir()
-        .join("CDD5NYYMD1MVK3KK/progress.json");
+        .join("CDD5NYYMD1MVK3KK/rounds/1/progress.json");
     write_progress(
         &path,
         r#"{"progress":[{"index":1,"title":"A","status":"running","estimateMin":1}]}"#,
@@ -263,7 +263,7 @@ async fn a_progress_value_that_reverts_to_an_older_confirmed_one_is_reported() {
 
     let path = home
         .worker_tasks_dir()
-        .join("CDD5NYYMD1MVK3KK/progress.json");
+        .join("CDD5NYYMD1MVK3KK/rounds/1/progress.json");
     let a = r#"{"progress":[{"index":1,"title":"A","status":"running","estimateMin":1}]}"#;
     let b = r#"{"progress":[{"index":1,"title":"B","status":"running","estimateMin":1}]}"#;
 
@@ -308,7 +308,7 @@ async fn a_lost_progress_acknowledgement_replays_the_same_report_without_reconne
     write_progress(
         &home
             .worker_tasks_dir()
-            .join("CDD5NYYMD1MVK3KK/progress.json"),
+            .join("CDD5NYYMD1MVK3KK/rounds/1/progress.json"),
         r#"{"progress":[{"index":1,"title":"A","status":"running","estimateMin":1}]}"#,
     );
 
@@ -414,7 +414,7 @@ async fn a_local_persistence_failure_sends_nothing_and_reports_it() {
     let task_json = home.worker_tasks_dir().join("CDD5NYYMD1MVK3KK/task.json");
     let progress = home
         .worker_tasks_dir()
-        .join("CDD5NYYMD1MVK3KK/progress.json");
+        .join("CDD5NYYMD1MVK3KK/rounds/1/progress.json");
 
     write_progress(
         &progress,
@@ -445,8 +445,8 @@ async fn a_local_persistence_failure_sends_nothing_and_reports_it() {
         .expect("store")
         .get(&TaskId::new("CDD5NYYMD1MVK3KK"))
         .expect("record");
-    assert!(stored.last_progress_observed_ms.is_some());
-    assert!(stored.progress_pending.is_none());
+    assert!(stored.round_progress(1).unwrap().last_observed_ms.is_some());
+    assert!(stored.progress_pending().is_none());
 
     support::stop_worker(worker, shutdown).await;
 }
@@ -461,7 +461,7 @@ async fn a_failed_ack_save_keeps_the_exact_intent_for_an_idempotent_replay() {
     write_progress(
         &home
             .worker_tasks_dir()
-            .join("CDD5NYYMD1MVK3KK/progress.json"),
+            .join("CDD5NYYMD1MVK3KK/rounds/1/progress.json"),
         r#"{"progress":[{"index":1,"title":"Keep me","status":"running","estimateMin":1}]}"#,
     );
 
@@ -514,8 +514,8 @@ async fn a_failed_ack_save_keeps_the_exact_intent_for_an_idempotent_replay() {
         .expect("store")
         .get(&TaskId::new("CDD5NYYMD1MVK3KK"))
         .expect("record");
-    assert!(stored.progress_pending.is_none());
-    assert!(stored.progress_acked_sha256.is_some());
+    assert!(stored.progress_pending().is_none());
+    assert!(stored.round_progress(1).unwrap().acked_sha256.is_some());
 
     support::stop_worker(worker, shutdown).await;
 }
@@ -527,7 +527,7 @@ async fn a_missing_or_invalid_file_defers_without_touching_the_hub() {
     let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
     let path = home
         .worker_tasks_dir()
-        .join("CDD5NYYMD1MVK3KK/progress.json");
+        .join("CDD5NYYMD1MVK3KK/rounds/1/progress.json");
 
     // Missing: accepted locally, nothing sent.
     let missing = sync(&home, "CDD5NYYMD1MVK3KK");
@@ -562,7 +562,7 @@ async fn an_offline_sync_receipts_locally_and_keeps_the_file_for_the_next_flush(
     write_progress(
         &home
             .worker_tasks_dir()
-            .join("CDD5NYYMD1MVK3KK/progress.json"),
+            .join("CDD5NYYMD1MVK3KK/rounds/1/progress.json"),
         r#"{"progress":[{"index":1,"title":"Offline","status":"running","estimateMin":1}]}"#,
     );
     write_config(
@@ -588,7 +588,7 @@ async fn an_offline_sync_receipts_locally_and_keeps_the_file_for_the_next_flush(
     );
     assert!(
         home.worker_tasks_dir()
-            .join("CDD5NYYMD1MVK3KK/progress.json")
+            .join("CDD5NYYMD1MVK3KK/rounds/1/progress.json")
             .exists(),
         "the Worker never rewrites or removes the Harness-owned file"
     );
@@ -597,7 +597,7 @@ async fn an_offline_sync_receipts_locally_and_keeps_the_file_for_the_next_flush(
         .get(&TaskId::new("CDD5NYYMD1MVK3KK"))
         .expect("record");
     assert!(
-        stored.progress_pending.is_some(),
+        stored.progress_pending().is_some(),
         "a disconnected sync keeps the durable intent for recovery"
     );
 
@@ -635,7 +635,7 @@ async fn a_stopped_worker_recovers_the_latest_progress_file_after_restart() {
     }
     let path = home
         .worker_tasks_dir()
-        .join("CDD5NYYMD1MVK3KK/progress.json");
+        .join("CDD5NYYMD1MVK3KK/rounds/1/progress.json");
     write_progress(
         &path,
         r#"{"progress":[{"index":1,"title":"A","status":"running","estimateMin":1,"startedAtMs":1000}]}"#,
@@ -701,7 +701,7 @@ async fn an_explicit_empty_plan_is_forwarded_like_any_other_snapshot() {
     let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
     let path = home
         .worker_tasks_dir()
-        .join("CDD5NYYMD1MVK3KK/progress.json");
+        .join("CDD5NYYMD1MVK3KK/rounds/1/progress.json");
 
     write_progress(
         &path,
@@ -735,7 +735,7 @@ async fn a_disconnected_live_claim_reports_an_honest_unconfirmed_receipt() {
     // The claim is live with no Task cancel and no Finish, so there is no concurrent write.
     let path = home
         .worker_tasks_dir()
-        .join("CDD5NYYMD1MVK3KK/progress.json");
+        .join("CDD5NYYMD1MVK3KK/rounds/1/progress.json");
     write_progress(
         &path,
         r#"{"progress":[{"index":1,"title":"Offline","status":"running","estimateMin":1}]}"#,
@@ -762,7 +762,7 @@ async fn retention_across_a_restart_replays_the_pending_snapshot() {
     seed_task(&home, "CDD5NYYMD1MVK3KK");
     let path = home
         .worker_tasks_dir()
-        .join("CDD5NYYMD1MVK3KK/progress.json");
+        .join("CDD5NYYMD1MVK3KK/rounds/1/progress.json");
     write_progress(
         &path,
         r#"{"progress":[{"index":1,"title":"Persisted","status":"running","estimateMin":1}]}"#,
@@ -772,12 +772,12 @@ async fn retention_across_a_restart_replays_the_pending_snapshot() {
     let document = protocol::ProgressFileDocument::parse_bounded(&std::fs::read(&path).unwrap())
         .expect("valid");
     let snapshot = execution::ProgressSnapshot::of(&document).expect("digest");
-    let intent = execution::PendingProgress::new(4_000, &snapshot);
+    let intent = execution::PendingProgress::new(1, 4_000, &snapshot);
     execution::TaskStore::open(home.worker_tasks_dir())
         .expect("store")
         .update(&TaskId::new("CDD5NYYMD1MVK3KK"), |record| {
-            record.progress_pending = Some(intent.clone());
-            record.last_progress_observed_ms = Some(4_000);
+            record.round_progress_mut(1).pending = Some(intent.clone());
+            record.round_progress_mut(1).last_observed_ms = Some(4_000);
         })
         .expect("write succeeds")
         .expect("record present");
@@ -869,7 +869,7 @@ async fn an_invalid_file_is_logged_by_the_fallback_poll_without_its_content() {
     write_progress(
         &home
             .worker_tasks_dir()
-            .join("CDD5NYYMD1MVK3KK/progress.json"),
+            .join("CDD5NYYMD1MVK3KK/rounds/1/progress.json"),
         r#"{"progress":[{"index":1,"title":"SECRET-SENTINEL"#,
     );
 
@@ -936,7 +936,7 @@ async fn a_cancel_keeps_heartbeating_while_a_progress_sync_holds_the_reconcile_l
     write_progress(
         &home
             .worker_tasks_dir()
-            .join("CDD5NYYMD1MVK3KK/progress.json"),
+            .join("CDD5NYYMD1MVK3KK/rounds/1/progress.json"),
         r#"{"progress":[{"index":1,"title":"blocked","status":"running","estimateMin":1}]}"#,
     );
     let sync_home = home.clone();

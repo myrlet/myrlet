@@ -25,6 +25,7 @@ const COMMANDS: &[&str] = &[
     "take",
     "tree",
     "activity",
+    "rounds",
     "eligibility",
     "append",
     "close",
@@ -72,7 +73,7 @@ async fn json_flag_anywhere_and_usage_errors() {
     let (code, help, _) = run(&["--help"], None, None).await;
     assert_eq!(code, ExitCode::SUCCESS);
     for example in [
-        "myrlet list tasks --status dispatched",
+        "myrlet list tasks --status idle",
         "myrlet show prompt:hub",
         "myrlet update prompt:space:myrlet --file prompts/spaces/myrlet.md",
         "myrlet context <task-id>",
@@ -471,7 +472,7 @@ fn reference_commands(reference: &str) -> Vec<String> {
         else {
             continue;
         };
-        if !commands.contains(&word) {
+        if COMMANDS.contains(&word.as_str()) && !commands.contains(&word) {
             commands.push(word);
         }
     }

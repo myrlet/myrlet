@@ -50,7 +50,7 @@ pub fn cancel_task(
     if row.status.is_some_and(|s| s.is_terminal()) {
         return Err(StoreError::InvalidTransition);
     }
-    let claimed = row.claimed_worker_id.clone();
+    let claimed = row.claimed_worker_id().cloned();
     transition_task(&tx, &row, TaskStatus::Cancelled, now_ms)?;
     if row.trigger_at_ms.is_some() {
         super::scheduling::clear_task_schedule(&tx, task_id, now_ms)?;
@@ -85,7 +85,7 @@ pub fn cancel_task(
 
 /// Read the `held` Tasks that declare a dependency on one Task, oldest first.
 const PROMOTE_CANDIDATES_SQL: &str =
-    "SELECT d.task_id FROM task_deps d INDEXED BY idx_task_deps_depends_on \
+    "SELECT d.task_id FROM task_dependencies d INDEXED BY idx_task_dependencies_depends_on \
      JOIN tasks t ON t.id = d.task_id \
      WHERE d.depends_on_task_id = ?1 AND t.status = 'held' \
      ORDER BY t.created_at_ms ASC, t.id ASC";
@@ -136,7 +136,7 @@ mod tests {
             .collect();
         let plan = plan.join("\n");
         assert!(
-            plan.contains("idx_task_deps_depends_on"),
+            plan.contains("idx_task_dependencies_depends_on"),
             "promotion must use the reverse dependency index:\n{plan}"
         );
     }

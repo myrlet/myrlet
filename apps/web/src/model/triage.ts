@@ -1,4 +1,4 @@
-import type { Deliverable, LinkMetadata, ProgressStep, TaskRecord, TokenUsage } from "../api/types";
+import type { Deliverable, LinkMetadata, TaskRecord, TokenUsage } from "../api/types";
 
 export function classifyLink(link: LinkMetadata) {
   try {
@@ -35,7 +35,7 @@ export function outputsOf(deliverable?: Deliverable) {
     .replace(/^\s*#{1,6}\s*|[*`~]/gm, "")
     .trim();
   return {
-    resultExcerpt: (first || deliverable?.summary || "").replace(/\s+/g, " ").trim().slice(0, 320),
+    resultExcerpt: (first || "").replace(/\s+/g, " ").trim().slice(0, 320),
     links: (deliverable?.links ?? []).map(classifyLink).filter((link) => link !== null),
     imageArtifacts,
     documentArtifacts: artifacts.filter((file) => !isImage(file)),
@@ -47,12 +47,6 @@ export function outputsOf(deliverable?: Deliverable) {
 export function tokenCount(usage?: TokenUsage | null) {
   if (!usage || (usage.inputTokens == null && usage.outputTokens == null && usage.reasoningTokens == null)) return null;
   return (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) + (usage.reasoningTokens ?? 0);
-}
-
-export function stepPace(step: ProgressStep, now: number) {
-  const elapsedMin =
-    step.startedAtMs == null ? null : Math.max(0, Math.floor(((step.endedAtMs ?? now) - step.startedAtMs) / 60000));
-  return { elapsedMin, isOverrun: elapsedMin !== null && step.estimateMin != null && elapsedMin > step.estimateMin };
 }
 
 export function timeoutText(seconds?: number | null) {
@@ -71,7 +65,7 @@ export function cardFacts(record: TaskRecord) {
     updatedAtMs: record.updatedAtMs,
     routing: record.task.routing,
     completionPolicy: record.task.execution?.completionPolicy,
-    progress: record.progress,
+    rounds: record.rounds,
     promptExcerpt: record.task.prompt.trim().replace(/\s+/g, " ").slice(0, 320),
     timeout: timeoutText(record.task.execution?.timeoutSeconds),
     startedAtMs: record.run?.startedAtMs,

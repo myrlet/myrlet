@@ -691,7 +691,10 @@
 .atlas-group-segment[data-tone="draft"] { background: var(--status-draft-fg); }
 .atlas-group-segment[data-tone="held"] { background: var(--status-held-fg); }
 .atlas-group-segment[data-tone="queued"] { background: var(--status-queued-fg); }
-.atlas-group-segment[data-tone="dispatched"] { background: var(--status-dispatched-fg); }
+.atlas-group-segment[data-tone="starting"] { background: var(--status-starting-fg); }
+.atlas-group-segment[data-tone="running"] { background: var(--status-running-fg); }
+.atlas-group-segment[data-tone="idle"] { background: var(--status-idle-fg); }
+.atlas-group-segment[data-tone="closing"] { background: var(--status-closing-fg); }
 .atlas-group-segment[data-tone="finished"] { background: var(--status-finished-fg); }
 .atlas-group-segment[data-tone="cancelled"] { background: var(--status-cancelled-fg); }
 

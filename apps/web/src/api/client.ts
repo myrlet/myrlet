@@ -21,6 +21,8 @@ import type {
   RemoveCapabilityResponse,
   RemovePromptResponse,
   RotateWorkerResponse,
+  RoundDetail,
+  RoundPage,
   SecurityTrustSettings,
   SpaceListResponse,
   TaskActivityResponse,
@@ -102,7 +104,7 @@ export class HubClient {
     }
   }
 
-  /** Authoritative Task record, its claim, latest Progress, and run record. */
+  /** Authoritative Task record, its claim, derived Round stats, and run record. */
   async getTask(taskId: string, signal?: AbortSignal): Promise<TaskReadResponse> {
     return this.request<TaskReadResponse>(
       "GET",
@@ -112,19 +114,51 @@ export class HubClient {
   }
 
   /**
+   * One ascending page of the Task's Round history. Pass the previous page's
+   * `nextAfter` as `after` to continue.
+   */
+  async getTaskRounds(
+    taskId: string,
+    after?: number | null,
+    limit = 20,
+    signal?: AbortSignal,
+  ): Promise<RoundPage> {
+    return this.request<RoundPage>(
+      "GET",
+      `/v1/tasks/${encodeURIComponent(taskId)}/rounds`,
+      { query: { after, limit }, signal },
+    );
+  }
+
+  /** One Round's summary, latest plan, and final result text. */
+  async getTaskRound(
+    taskId: string,
+    number: number,
+    signal?: AbortSignal,
+  ): Promise<RoundDetail> {
+    return this.request<RoundDetail>(
+      "GET",
+      `/v1/tasks/${encodeURIComponent(taskId)}/rounds/${number}`,
+      { signal },
+    );
+  }
+
+  /**
    * One page of the Task's Activity timeline, ordered by `seq`. Pass the
-   * previous page's `nextSeq` as `after` to continue.
+   * previous page's `nextSeq` as `after` to continue. `round` narrows the page
+   * to one Round's items.
    */
   async getTaskActivity(
     taskId: string,
     after?: number | null,
     limit = 100,
     signal?: AbortSignal,
+    round?: number | null,
   ): Promise<TaskActivityResponse> {
     return this.request<TaskActivityResponse>(
       "GET",
       `/v1/tasks/${encodeURIComponent(taskId)}/activity`,
-      { query: { after, limit }, signal },
+      { query: { after, limit, round }, signal },
     );
   }
 

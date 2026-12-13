@@ -672,9 +672,14 @@ async fn an_event_larger_than_the_read_chunk_is_omitted_then_finish_converges() 
             if data.scope == protocol::LifecycleScope::Turn
                 && data.phase == protocol::LifecyclePhase::End
     ));
-    assert!(reports.iter().any(|report| matches!(
+    // The trailing `result` text is not uploaded as a Summary; the Round's canonical output
+    // travels on the settle lifecycle report instead.
+    assert!(!reports.iter().any(|report| matches!(
         report,
-        Report::Activity { summary: Some(summary), .. } if summary == "final summary"
+        Report::Activity {
+            summary: Some(_),
+            ..
+        }
     )));
     support::stop_worker(worker, shutdown).await;
 }

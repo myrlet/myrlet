@@ -4,7 +4,8 @@
 use std::collections::HashSet;
 
 use protocol::{
-    CancelTaskRequest, FinishReportRequest, TaskArchiveFilter, TaskId, TaskListQuery,
+    CancelTaskRequest, LifecycleEvent, LifecycleReport, TaskArchiveFilter, TaskId,
+    TaskListQuery,
     TASK_ARCHIVE_AFTER_TERMINAL_MS,
 };
 use store::HubStore;
@@ -27,11 +28,16 @@ async fn finished_task(store: &HubStore, worker: &protocol::WorkerId, key: &str)
         .await
         .unwrap();
     let finish_at = T0 + 100;
+    // A claimed Task with no Round proves a definite no-launch Finish.
     store
-        .record_finish(
+        .report_lifecycle(
             worker.clone(),
             task_id.clone(),
-            FinishReportRequest {},
+            LifecycleReport {
+                seq: 1,
+                observed_at_ms: finish_at,
+                event: LifecycleEvent::Finish,
+            },
             finish_at,
         )
         .await

@@ -1,10 +1,12 @@
 # Owner Agent Guide
 
-By the end of this guide, an Owner Agent will be able to authenticate, submit a Task, watch it run, send in-flight guidance or cancel, read the Deliverable, and decide whether to follow up or retry. The Owner Agent keeps the user's conversation, planning, and decisions in its own session (for example a local Claude Code, Codex, or Pi session equipped with the [Myrlet Agent Skill](../../skills/myrlet/SKILL.md)), delegates scoped work to remote Workers over `myrlet`, and evaluates the result. The embedded Web UI stays a read-only Task monitor and Admin console. It never selects a Worker for a claim and never waits for the Hub to declare success or failure.
+By the end of this guide, an Owner Agent will be able to authenticate, submit a Task, follow its Rounds, send in-flight guidance or new idle input, cancel, read Round and Task results, and decide whether to follow up or retry. The Owner Agent keeps the user's conversation, planning, and decisions in its own session (for example a local Claude Code, Codex, or Pi session equipped with the [Myrlet Agent Skill](../../skills/myrlet/SKILL.md)), delegates scoped work to remote Workers over `myrlet`, and evaluates the result. The embedded Web UI stays a read-only Task monitor and Admin console. It never selects a Worker for a claim and never waits for the Hub to declare success or failure.
 
 This guide is about the Owner Agent that submits, observes, steers, and coordinates Tasks. It is not the Worker Harness that executes a claimed Task; that execution-side workflow is covered in [Worker Harness Execution](worker-harness-execution.md).
 
 Use an owner-tier Worker credential or an Admin token. If you still need a paired Worker, start with [Getting started](getting-started.md). Exact commands are in the [CLI reference](../../skills/myrlet/references/cli.md); authorization semantics are owned by [Authorization](../architecture/authorization.md#principals-and-permission-tiers); the wire contract by [Hub API](../architecture/hub-api.md).
+
+**Task is the unit of work; Round is the unit of interaction; Idle separates Rounds.** Keep one Task per ongoing collaboration and let Rounds carry the review/fix or discussion passes. Do not create a new Task for each pass or add cyclic dependency edges between two Tasks.
 
 ## Authenticate
 
@@ -44,7 +46,7 @@ Opening a message leaves its marker alone. Editing or appending makes it unread 
 
 ### 1. Observe
 
-Read the global `GET /v1/snapshot` (or `myrlet --json list tasks` and `myrlet --json list workers`) to inspect Tasks, trees, blockers, Workers, capabilities, active claims, and claimable Task IDs. The Snapshot is a bounded observation, not a reservation or concurrency authority.
+Read the global `GET /v1/snapshot` (or `myrlet --json list tasks` and `myrlet --json list workers`) to inspect Tasks, trees, blockers, Workers, capabilities, active claims, Round statistics, connectivity, and claimable Task IDs. The Snapshot is a bounded observation, not a reservation or concurrency authority.
 
 ### 2. Submit
 
@@ -70,74 +72,97 @@ A `held` Task names its blocking dependency IDs and statuses in `blockedBy`. To 
 
 Subscribe with `myrlet --json watch`. It prints a fresh Snapshot each time a connection opens, then live invalidations. Re-read tracked Tasks on each connection and before acting. SSE hints may be lost.
 
-For a known batch, wait with `myrlet --json watch '<task-a>' '<task-b>' --timeout 600`. It prints one decision object when any named Task is `finished` or `cancelled` (a coordination group when derived `finished`), exits `0`, and leaves every unverified ID in `remaining`. Reaching the deadline exits `8` with `outcome: "timeout"`. Re-read the terminal Tasks and wait again only if `remaining` contains IDs. Exact modes are in the [CLI reference — Watch](../../skills/myrlet/references/cli.md#watch).
+For a known batch, wait with `myrlet --json watch '<task-a>' '<task-b>' --timeout 600`. It prints one decision object when any named Task is `finished` or `cancelled` (a coordination group when derived `finished`), exits `0`, and leaves every unverified ID in `remaining`. Reaching the deadline exits `8` with `outcome: "timeout"`. Exact modes are in the [CLI reference — Watch](../../skills/myrlet/references/cli.md#watch).
+
+For interaction boundaries, wait on the fact you actually need instead of polling an ephemeral state:
+
+```bash
+# Current actionable idle: the current connection proves a usable live control channel.
+myrlet --json watch '<task-id>' --until idle --timeout 600
+
+# A specific Round is durably settled and its Round Result can be read.
+myrlet --json watch '<task-id>' --round 2 --timeout 600
+```
+
+`--until idle` uses only current-connection freshness data (`liveTaskIds`), never a stored execution state or a prior idle sample. `--round <n>` wakes only after that Round settles. Both reread authoritative state after reconnecting.
 
 ### 5. Let Workers claim
 
 A `queued` Task is claimable. The Hub wakes an eligible Worker and exactly one claim wins; you never choose the Worker for a matched claim. Slot choice and `requiredCapabilities` are hard constraints; `preferredWorkerId`, `preferredRole`, and `preferredExecutorKind` are soft preferences and never block a claim. See [Wakeup and claim](../architecture/worker-protocol.md#wakeup-and-claim).
 
-### 6. Steer in flight or cancel to pivot
+A committed claim moves the Task to `starting`; actual execution opens a Round and moves it to `running`. Claim and Slot stay attached across Rounds until a confirmed Finish.
 
-While a Task is `dispatched` on a Harness Executor:
+### 6. Steer in flight, or start the next Round
+
+While a Task is `running` or `idle` on a Harness Executor:
 
 - **Minor course correction**: send one in-flight message with `myrlet --json append '<task-id>' --message '...'` (queued follow-up by default, or `--steer` where active-turn steering is supported). Repeat an `uncertain` request with the same `--request-id`.
-- **Wrong direction or time to rethink**: do not leave remote Slots running or try to park them—run `myrlet --json cancel '<task-id>'`, inspect the already-captured `show` and `activity` output to retain useful discoveries, align on the revised approach locally, and submit a clean Task linked with `--source-task-id '<task-id>'`.
+- **Next interaction after idle**: again `append`; accepted idle input moves the Task to `starting`, and actual work opens the next Round in the same native Session.
+- **Guard against drift**: add `--after-round <n>` to apply the message only if the current or anticipated Round still matches the Round you reviewed. A mismatch returns `RoundMismatch` and applies nothing. `--wait` then correlates the exact request ID with the Round that actually starts; an earlier idle never satisfies it.
+- **Nothing live**: `TaskNotLive` or `controlAvailable: false` means the current connection cannot prove a usable control channel. Do not infer a hidden replay or a reopened stdin.
+- **Wrong direction or time to rethink**: do not leave remote Slots running or try to park them—run `myrlet --json cancel '<task-id>'`, inspect the already-captured Round Results, Task Result, and `activity` output to retain useful discoveries, align on the revised approach locally, and submit a clean Task linked with `--source-task-id '<task-id>'`.
 
 ### 7. Evaluate outside the Hub
 
-A `manual` completion Task retains the original Harness and Slot after settlement for further Append messages, with explicit graceful Close when the work is accepted. See [Task completion policy](../architecture/task-model.md#execution-completion-policy).
+A `manual` completion Task becomes `idle` after each settled Round, keeping the original Harness and Slot for further Append messages, with explicit graceful Close when the work is accepted. `auto` completion settles and closes without exposing `idle`. See [Task completion policy](../architecture/task-model.md#execution-completion-policy).
 
-Read the latest Harness-authored Progress, the Task's one Deliverable (`deliverable` on Task detail: Summary, Result Markdown, Artifact metadata, and Links), the Activity timeline and run record (`myrlet --json activity <task-id>`), and the `finished` status. The run record's optional `endOutcome` reports how the Harness's final native turn ended (`completed`, `failed`, or `interrupted`); absent means unknown and it is never a Task success or quality verdict. The Summary never replaces a Result, and Activity is not a verdict. The Hub never judges success or failure. The models are owned by [Harness integration](../architecture/harness-integration.md) and [Deliverables](../architecture/deliverables.md).
+Read the Rounds and what they produced: `myrlet --json rounds '<task-id>'`, then `myrlet --json show '<task-id>' --round '<number>'` for that Round's Progress steps and Round Result, the Task Result (`result.md`), Artifact metadata, Links, and `myrlet --json activity '<task-id>' --round '<number>'`. The Round Result is the Round's last complete native output and may be absent; the Task Result is the separately maintained Task-wide Markdown. The run record's optional `endOutcome` reports how the Harness's final native turn ended (`completed`, `failed`, or `interrupted`); absent means unknown and it is never a Task success or quality verdict. Activity is not a verdict. The Hub never judges success or failure. The models are owned by [Harness integration](../architecture/harness-integration.md) and [Deliverables](../architecture/deliverables.md).
+
+Use `rounds.current`, `rounds.observed`, `rounds.settled`, `rounds.completedSteps`, `rounds.knownSteps`, `rounds.activeMs`, and `rounds.usage` to summarize progress honestly. `usage: null` means unknown, never zero; unknown future work means there is no whole-Task completion percentage.
 
 ### 8. Follow up or retry
 
 - Submit `{"kind":"coordination","title":"Verify"}` with `myrlet --json submit --file group.json`. A group reflects its children. An execution parent ends through its own Worker report.
 - A Worker may manage a Task only if it is the effective owner of that Task or an ancestor. Take ownership with `myrlet take <task-id>`; see [Task ownership](../architecture/authorization.md#task-ownership).
-- Every Task starts a fresh native Session in its own per-Task directory. For multi-step continuation, pass concrete findings, file/branch coordinates, and Deliverable references explicitly in a new `submit --source-task-id <task-id>`; to rerun the exact same definition, use `myrlet retry <task-id>`. Copying or retrying never cancels or overwrites the source Task.
+- Keep the collaboration in one Task across Rounds when it is the same ongoing work. Use a new `submit --source-task-id <task-id>` only for deliberately separate work with fresh native execution; use `myrlet retry <task-id>` to rerun the exact same definition. Copying or retrying never cancels or overwrites the source Task.
+- After a Task is `finished`, verify `claimReleasedAtMs` before assuming the Slot is reusable. `cancelled` alone retains the claim until the Worker confirms Finish.
 - Never assume a disconnected Worker stopped executing.
 
 ## Run as a background Owner
 
 Run the loop in your existing Harness. Give it a goal, the Task IDs it may manage, a time limit and a clear boundary for decisions that need you. The Hub checks the same permissions as it does for interactive use.
 
-For example, keep a review open while a second Worker checks the findings. Replace the placeholders in this prompt before handing it to your Agent.
+For example, keep a review and its fix Task open across several Rounds. Replace the placeholders in this prompt before handing it to your Agent.
 
 ```text
-Monitor <review-id> and <check-id> until <deadline>. You may ask for a revision
-and close the review once <acceptance criteria> are met. Report conflicting
+Monitor <review-id> and <fix-id> until <deadline>. You may ask for another
+round and close both once <acceptance criteria> are met. Report conflicting
 findings or missing access to me and pause the affected work.
 
 On startup or reconnect, use myrlet --json list workers and myrlet --json show
-for both IDs. Check the Deliverable and activity before acting. Record each
-request ID and observed reply in your own session so you can resume safely.
+for both IDs. Check the Task Result, the latest settled Round, and activity
+before acting. Record each request ID and observed reply in your own session
+so you can resume safely.
 
-Wait for the check with myrlet --json watch <check-id> --timeout 60. On timeout,
-read both Tasks again. On finish, inspect the actual result. If cancelled, report
-it. For the manual review, check show every 10 seconds while dispatched. Look
-for top-level executionState equal to idle. Missing samples mean unknown.
+Wait for the fix Task with myrlet --json watch <fix-id> --round <n> --timeout 600.
+On timeout, read both Tasks again. On settlement, read show <fix-id> --round <n>
+and the Task Result. If cancelled, report it.
 
-If a revision is needed, send the relevant authorized findings once with
-myrlet --json append <review-id> --message '<findings>' --request-id <unique-id>.
-Look for evidence of the new turn before acting again. A previous idle sample
-can still be visible. If delivery is uncertain, investigate before retrying
-with the same ID. Once satisfied, use myrlet --json close <review-id> and wait
-for terminal status. Report the evidence and any remaining uncertainty at the
+When another fix round is needed, read the Round you just reviewed, then send
+the authorized findings once with myrlet --json append <fix-id> --message
+'<findings>' --after-round <n> --wait --request-id <unique-id>. A RoundMismatch
+or TaskNotLive reply means nothing was applied; investigate before trying again.
+A previous idle sample never counts as the new Round. Once satisfied, use
+myrlet --json close <fix-id> and myrlet --json close <review-id>, then wait for
+terminal status. Report the evidence and any remaining uncertainty at the
 deadline or when both Tasks end.
 ```
 
-An idle turn holds its Slot and stays `dispatched`. Its heartbeat sample produces no SSE hint. A targeted wait wakes only on terminal status or timeout. For independent follow-up work, check the current Worker inventory for a suitable preference and use `submit --source-task-id <id>` with a stable idempotency key and only the authorized Context. Add its ID to the next watch.
+An idle Task holds its Slot and stays controllable only while the current connection proves it. A settled Round produces the normal SSE invalidation; a stale idle sample does not. For independent follow-up work, check the current Worker inventory for a suitable preference and use `submit --source-task-id <id>` with a stable idempotency key and only the authorized Context. Add its ID to the next watch.
 
 ## Conflict and failure handling
 
 - **`409 Conflict` / `409 InvalidTransition` on an edit**: the Task was claimed while you were editing. The claim keeps the context it committed with. Re-read the Task before deciding again; see [Edits to an unclaimed Task](../architecture/task-model.md#edits-to-an-unclaimed-task).
 - **Lost owner**: if the owner Worker was revoked or demoted, its writes are rejected. Take ownership or let the Admin act.
 - **Lost response**: repeat the exact request with the **same `Idempotency-Key`**. Never invent a new key because a response timed out.
+- **`RoundMismatch` on append**: the Task moved past the Round you guarded with `--after-round`. Re-read `rounds` and `show --round`, then decide again. Nothing was applied.
+- **`TaskNotLive` on append or close**: the current connection cannot prove a live control channel. Do not treat that as proof the process stopped; inspect connectivity, the last settled Round, and Activity, then wait or submit a separate Task.
 - **Offline Worker or missing Progress**: absence of Progress is not failure or termination. Inspect the Task's `updatedAtMs` and `activityCount` (`myrlet --json show <task-id>`) or read the Activity timeline (`myrlet --json activity <task-id>`), then decide whether to wait, cancel, or create a separate retry Task.
-- **Cancellation**: `cancelled` is terminal and is not proof that a remote process or side effect stopped. It also never becomes `finished` later.
+- **Cancellation**: `cancelled` is terminal for the Task immediately and is not proof that a remote process or side effect stopped. It never becomes `finished` later, and the claim stays until the Worker confirms Finish.
 
 ## Minimal operating rules
 
-- One Task carries one goal in `prompt`; reusable instructions belong to the scoped Prompts and are captured at claim, not copied into every Task. Ask execution Harnesses (in the Hub or Space Prompt) to write exact file coordinates, branch/commit references, and conclusions in `result.md` and register patches or files with `myrlet attach` so follow-up Tasks start fast in a fresh Session. See [Scoped Prompts and Context](../architecture/context.md).
-- Use `spaceId` to group related Tasks; a Space is logical grouping, not a filesystem or execution sandbox. See [Spaces](../architecture/spaces.md).
-- Treat Progress as an observation. Consumers never predict remaining time from step estimates or prior durations.
-- Keep decisions about dependency changes, cancellation, and retries in the Agent, not in the Hub.
+- One Task carries one goal in `prompt`; reusable instructions belong to the scoped Prompts and are captured at claim, not copied into every Task. Ask execution Harnesses (in the Hub or Space Prompt) to write exact file coordinates, branch/commit references, and conclusions in `result.md` and register patches or files with `myrlet attach` so follow-up work starts fast in a fresh Session. See [Scoped Prompts and Context](../architecture/context.md).
+- Keep the same Task and claim across Rounds; do not create a new Task for each review/fix pass or add cyclic dependency edges between cooperating Tasks. Use `spaceId` to group related Tasks; a Space is logical grouping, not a filesystem or execution sandbox. See [Spaces](../architecture/spaces.md).
+- Treat Progress and Activity as observations. Consumers never predict remaining time from step estimates or prior durations, and never infer a Task-wide completion percentage from unknown future work.
+- Keep decisions about dependency changes, cancellation, retries, and Round boundaries in the Agent, not in the Hub.

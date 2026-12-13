@@ -2,6 +2,12 @@
 //! `control` operation authorized by `harness-integration.md#interactive-execution`
 //! (append only). Capability probing, reconciliation, reattach, pause/resume, and native
 //! user-input requests are deliberately absent.
+//!
+//! Every adapter publishes the Round lifecycle it observes through the [`LifecycleSender`]
+//! the runtime hands it. The serialized driver emits each interactive transition; a plain
+//! process execution opens its Round at a successful spawn and settles it when the group is
+//! observed gone. `Finish` is never emitted by an adapter: the runtime owns it once handling
+//! has conclusively ended.
 
 use async_trait::async_trait;
 use protocol::ExecutorKind;
@@ -18,6 +24,7 @@ use tokio::sync::mpsc::Sender;
 
 use crate::config::ExecutorConfig;
 use crate::harness::HarnessKind;
+use crate::harness::RoundSignal;
 use harness::HarnessCliAdapter;
 use process::ProcessAdapter;
 
@@ -35,19 +42,30 @@ pub mod runner;
 /// and producers never block on a consumer that is merely a tick behind.
 pub const EXIT_CHANNEL_CAPACITY: usize = 2 * protocol::MAX_SLOTS as usize;
 
+/// The ordered, unbounded channel an adapter publishes Round lifecycle signals on.
+///
+/// The runtime consumes it in order and durably checkpoints each signal before
+/// acknowledging it through [`RoundSignal::persisted`]; a signal is therefore never lost to a
+/// crash between observation and storage. The channel is unbounded so the serialized driver
+/// never blocks on a slow disk while it owns native control.
+pub type LifecycleSender = tokio::sync::mpsc::UnboundedSender<RoundSignal>;
+
 /// One claimed Task handed to an Adapter, with its private per-Task directory and the exact
 /// startup prompt the adapter passes to the Harness.
 #[derive(Debug, Clone)]
 pub struct SubmitRequest {
     pub task_id: TaskId,
     pub task: TaskDefinition,
-    /// `worker/tasks/<taskId>/`; the Harness writes `progress.json` and `result.md` here.
+    /// `worker/tasks/<taskId>/`; the Harness writes `result.md` here and per-Round files
+    /// under `rounds/<number>/`.
     pub task_dir: PathBuf,
     /// The exact startup prompt passed to the Harness; it is not an Activity item.
     pub startup_prompt: String,
     /// The live Worker connection settings for Myrlet CLI calls in the Harness.
     pub hub_url: Option<String>,
     pub hub_ca_file: Option<PathBuf>,
+    /// Where the adapter publishes the Round lifecycle it observes.
+    pub lifecycle: LifecycleSender,
 }
 
 /// The generic Harness Adapter surface: submit one Task, cancel one execution.
@@ -77,20 +95,20 @@ pub trait ExecutorAdapter: Send + Sync {
         ControlAnswer::bare(ControlOutcome::Unsupported, ControlReason::NotInteractive)
     }
 
-    /// The latest observation of each live manual execution, sampled by the Worker heartbeat.
+    /// The Tasks whose live native control channel is usable right now, sampled by the
+    /// Worker heartbeat.
     ///
-    /// `control_lost` reports Tasks whose native control pipe was lost (a restart), so they
-    /// are never observed as available. An Executor without a native interactive interface
-    /// has no live execution to observe. Sampling must not block on native I/O.
-    fn execution_states(
-        &self,
-        _control_lost: &dyn Fn(&TaskId) -> bool,
-    ) -> Vec<(TaskId, protocol::ExecutionState)> {
+    /// Only a `manual` execution with a reachable control channel can be actionable for new
+    /// input, so only those are returned. `control_lost` reports Tasks whose native control
+    /// pipe was lost (a restart), and they are never reported. Sampling must not block on
+    /// native I/O and never infers a state from Progress, text or process existence.
+    fn live_control_task_ids(&self, _control_lost: &dyn Fn(&TaskId) -> bool) -> Vec<TaskId> {
         Vec::new()
     }
 }
 
-/// Sent when the Adapter observes end of handling, so the Worker can post `/finish`.
+/// Sent when the Adapter observes end of handling, so the Worker can settle the open Round
+/// and report Finish.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandlingEnded {
     pub task_id: TaskId,

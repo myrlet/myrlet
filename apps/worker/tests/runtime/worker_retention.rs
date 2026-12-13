@@ -57,7 +57,8 @@ fn settled_requires_acknowledged_finish_and_no_pending_intent() {
     // An outstanding Progress intent keeps it unsettled.
     store
         .update(&TaskId::new("VNVTTHBDERW3RZQY"), |record| {
-            record.progress_pending = Some(PendingProgress {
+            record.round_progress_mut(1).pending = Some(PendingProgress {
+        round_number: 1,
                 observed_at_ms: 1,
                 sha256: "00".repeat(32),
                 report: Default::default(),
@@ -71,7 +72,7 @@ fn settled_requires_acknowledged_finish_and_no_pending_intent() {
 
     store
         .update(&TaskId::new("VNVTTHBDERW3RZQY"), |record| {
-            record.progress_pending = None;
+            record.round_progress_mut(1).pending = None;
             record.finish = None;
         })
         .expect("update");
@@ -495,7 +496,8 @@ async fn a_pending_reconciliation_defers_archived_cleanup() {
     task.group_observed_gone = true;
     task.terminal_at_ms = Some(1);
     task.archived_at_ms = Some(1);
-    task.progress_pending = Some(PendingProgress {
+    task.round_progress_mut(1).pending = Some(PendingProgress {
+        round_number: 1,
         observed_at_ms: 1,
         sha256: "00".repeat(32),
         report: Default::default(),

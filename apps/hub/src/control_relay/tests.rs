@@ -16,6 +16,7 @@ fn request(task: &str, request_id: &str) -> TaskControlPayload {
         operation: ControlOperation::Append,
         message: Some("more".into()),
         delivery: None,
+        after_round: None,
     }
 }
 
@@ -26,6 +27,8 @@ fn reply(request: &TaskControlPayload, outcome: ControlOutcome) -> TaskControlRe
             outcome,
             delivery: None,
             reason: None,
+            round_number: None,
+            starts_round: false,
         },
     )
 }

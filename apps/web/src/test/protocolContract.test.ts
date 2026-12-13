@@ -1,88 +1,71 @@
 /**
- * Rust <-> Web wire contract fixtures.
+ * Web wire contract for the #302 Task/Round model.
  *
- * The JSON checked in under `fixtures/protocol/` is the shared contract sample:
- * this test proves the Web interfaces accept the Rust wire shape, and
- * `crates/protocol/tests/web_contract.rs` proves each Rust DTO deserializes and
- * re-serializes the same bytes unchanged. Renaming a field on either side, or
- * dropping a required field from a Web interface, breaks one of the two tests.
+ * The protocol team owns `fixtures/protocol/` and updates those shared JSON
+ * samples; until the coordinated cutover lands there, this test checks the same
+ * Web interfaces against canonical inline wire samples in
+ * `roundContractFixtures.ts`. A field the Web interface requires but the sample
+ * omits fails the structural assignment; the exact-key assertions catch an extra
+ * key the structural check alone would allow.
  *
- * `resolveJsonModule` widens JSON strings to `string`, so a raw import cannot be
- * assigned to an interface whose fields are literal unions (`status`, `kind`,
- * ...). `WireShape` keeps every key, optional modifier, nested object, and
- * array element of the target interface while widening only the leaves; a
- * missing or newly required field is therefore a typecheck failure. Exact
- * key-set assertions below catch an extra key the structural assignment cannot.
+ * When the protocol fixtures are recut, swap the imports to those JSON files and
+ * keep the assertions below.
  */
 
 import { describe, expect, it } from "vitest";
 
 import type {
   ActivityKind,
-  TaskActivityResponse,
   CancelState,
+  CoordinationState,
   ExecutorKind,
-  GlobalSnapshot,
   HubEventEnvelope,
   HubEventKind,
   MetricsFreshness,
-  MetricScope,
   PermissionTier,
-  SnapshotTaskSummary,
-  TaskReadResponse,
-  TaskRecord,
-  TaskListResponse,
-  CoordinationState,
+  RoundEndReason,
+  RoundSummary,
   TaskStatus,
   WorkerApprovalStatus,
   WorkerInventory,
 } from "../api/types";
 
-import activityFixture from "./fixtures/protocol/activity-page.json";
-import hubEventFixtures from "./fixtures/protocol/hub-event.json";
-import snapshotFixture from "./fixtures/protocol/snapshot.json";
-import snapshotTaskSummaryFixture from "./fixtures/protocol/snapshot-task-summary.json";
-import taskReadFixtures from "./fixtures/protocol/task-read.json";
-import taskListFixture from "./fixtures/protocol/task-list.json";
-import coordinationFixture from "./fixtures/protocol/task-record-coordination.json";
-import taskRecordFixture from "./fixtures/protocol/task-record.json";
-import workerInventoryFixture from "./fixtures/protocol/worker-inventory.json";
+import {
+  activityPage,
+  coordinationRecord,
+  hubEvents,
+  roundDetail,
+  roundPage,
+  snapshot,
+  snapshotTaskSummary,
+  taskList,
+  taskReads,
+  taskRecord,
+} from "./roundContractFixtures";
 
-/** The target interface with every leaf widened for a JSON import. */
-type WireShape<T> = T extends string
-  ? string
-  : T extends number
-    ? number
-    : T extends boolean
-      ? boolean
-      : T extends readonly (infer Item)[]
-        ? WireShape<Item>[]
-        : T extends object
-          ? { [Key in keyof T]: WireShape<T[Key]> }
-          : T;
+const workerInventory: WorkerInventory = {
+  slots: 2,
+  capabilities: ["shell", "docker"],
+  executors: [
+    { kind: "claude", models: ["claude-sonnet-5-5"] },
+    { kind: "codex", models: [] },
+  ],
+};
 
-// Compile-time assignments: a required Web field missing from the fixture, or a
-// fixture whose nesting no longer matches the interface, fails `tsc`.
-const activityPage: WireShape<TaskActivityResponse> = activityFixture;
-const group: WireShape<TaskRecord> = coordinationFixture;
-const page: WireShape<TaskListResponse> = taskListFixture;
-const taskRecord: WireShape<TaskRecord> = taskRecordFixture;
-const snapshotTaskSummary: WireShape<SnapshotTaskSummary> = snapshotTaskSummaryFixture;
-const snapshot: WireShape<GlobalSnapshot> = snapshotFixture;
-const hubEvents: readonly WireShape<HubEventEnvelope>[] = hubEventFixtures;
-const workerInventory: WireShape<WorkerInventory> = workerInventoryFixture;
-const taskReads: readonly WireShape<TaskReadResponse>[] = taskReadFixtures;
+function keysOf(value: object): string[] {
+  return Object.keys(value).sort();
+}
 
 /**
  * Every Hub event kind the store can publish. The typed record fails
- * typecheck when `HubEventKind` gains or loses a member, and the fixture must
+ * typecheck when `HubEventKind` gains or loses a member, and the sample must
  * carry exactly this set at runtime.
  */
 const HUB_EVENT_KIND_COVERAGE: Record<HubEventKind, true> = {
   "task.created": true,
   "task.queued": true,
   "task.updated": true,
-  "task.dispatched": true,
+  "task.lifecycle": true,
   "task.finished": true,
   "task.cancelled": true,
   "task.cancel_reported": true,
@@ -106,20 +89,19 @@ const HUB_EVENT_KIND_COVERAGE: Record<HubEventKind, true> = {
   "inbox.changed": true,
 };
 
-function keysOf(value: object): string[] {
-  return Object.keys(value).sort();
-}
-
 /**
  * Exhaustive literal unions that cross the wire. `Record<Union, true>` fails typecheck when
  * the union gains or loses a member, so the Web contract cannot silently accept a Rust
- * enum value it does not model. Fixture values are asserted against these sets below.
+ * enum value it does not model. Sample values are asserted against these sets below.
  */
 const TASK_STATUSES: Record<TaskStatus, true> = {
   draft: true,
   held: true,
   queued: true,
-  dispatched: true,
+  starting: true,
+  running: true,
+  idle: true,
+  closing: true,
   finished: true,
   cancelled: true,
 };
@@ -151,16 +133,18 @@ const PERMISSION_TIERS: Record<PermissionTier, true> = {
   owner: true,
 };
 
-const METRIC_SCOPES: Record<MetricScope, true> = {
-  container: true,
-  vm: true,
-  host: true,
-};
-
 const METRICS_FRESHNESS: Record<MetricsFreshness, true> = {
   fresh: true,
   stale: true,
   neverReported: true,
+};
+
+const ROUND_END_REASONS: Record<RoundEndReason, true> = {
+  idle: true,
+  closed: true,
+  terminated: true,
+  cancelled: true,
+  timeout: true,
 };
 
 const ACTIVITY_KINDS: Record<ActivityKind, true> = {
@@ -173,6 +157,7 @@ const ACTIVITY_KINDS: Record<ActivityKind, true> = {
   notification: true,
   error: true,
   unknown: true,
+  output: true,
 };
 
 function expectLiteral<T extends string>(
@@ -183,16 +168,18 @@ function expectLiteral<T extends string>(
   expect(Object.keys(values), `${label} ${value}`).toContain(value);
 }
 
-describe("protocol fixtures match the Web wire interfaces", () => {
-  it("TaskRecord carries the lifecycle stamps and execution preference", () => {
+describe("round contract wire shapes match the Web interfaces", () => {
+  it("TaskRecord carries Round stats, the protected claim, and no Task-level progress or summary", () => {
     expect(keysOf(taskRecord)).toEqual([
       "activityCount",
       "archivedAtMs",
       "blockedBy",
       "cancelReason",
       "cancelState",
+      "claimReleasedAtMs",
       "claimedAtMs",
       "claimedWorkerId",
+      "controlAvailable",
       "createdAtMs",
       "deliverable",
       "depth",
@@ -200,9 +187,10 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "finishedAtMs",
       "id",
       "kind",
+      "lastRejectedRequestId",
       "ownerWorkerId",
-      "progress",
       "rootTaskId",
+      "rounds",
       "run",
       "slotId",
       "status",
@@ -210,92 +198,79 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "task",
       "terminalAtMs",
       "updatedAtMs",
+      "workerOnline",
     ]);
-    expect(keysOf(taskRecord.task)).toEqual([
-      "clientRef",
-      "dependencies",
-      "execution",
-      "expectedOutput",
-      "externalReferences",
-      "input",
-      "kind",
-      "metadata",
-      "parentTaskId",
-      "prompt",
-      "routing",
-      "sourceTaskId",
-      "spaceId",
-      "tags",
-      "title",
+    expect(taskRecord).not.toHaveProperty("progress");
+    expect(keysOf(taskRecord.rounds)).toEqual([
+      "activeMs",
+      "completedSteps",
+      "current",
+      "knownSteps",
+      "observed",
+      "settled",
+      "usage",
     ]);
+    // Task Result is the only Deliverable content; there is no separate Summary.
+    expect(keysOf(taskRecord.deliverable)).toEqual(["artifacts", "links", "result"]);
+    expect(taskRecord.deliverable).not.toHaveProperty("summary");
     expect(keysOf(taskRecord.task.execution)).toEqual([
       "parameters",
       "preferredModel",
       "timeoutSeconds",
     ]);
-    expect(keysOf(taskRecord.deliverable)).toEqual([
-      "artifacts",
-      "links",
-      "result",
-      "summary",
-    ]);
-    expect(taskRecord.terminalAtMs).not.toBeNull();
-    expect(taskRecord.archivedAtMs).not.toBeNull();
+    // RunRecord keeps no usage; usage is normalized per Round.
+    expect(taskRecord.run).not.toBeNull();
+    expect(keysOf(taskRecord.run!)).not.toContain("usage");
+    expect(taskRecord.claimReleasedAtMs).toBeNull();
   });
 
-  it("distinguishes a derived group from a finished execution and preserves paging", () => {
+  it("distinguishes a derived group from an execution and preserves paging", () => {
     expect(taskRecord.kind).toBe("execution");
-    expect(group.kind).toBe("coordination");
-    expect(group.task.kind).toBe(group.kind);
-    expect(group.status).toBe("finished");
-    expect(group.terminalAtMs).toBeNull();
-    expect(group.subtree.cancelled).toBeGreaterThan(0);
+    expect(coordinationRecord.kind).toBe("coordination");
+    expect(coordinationRecord.task.kind).toBe(coordinationRecord.kind);
+    expect(coordinationRecord.status).toBe("finished");
+    expect(coordinationRecord.terminalAtMs).toBeNull();
+    expect(coordinationRecord.subtree.cancelled).toBeGreaterThan(0);
     for (const task of snapshot.tasks) {
       if (task.kind === "coordination") expectLiteral(GROUP_STATES, task.status, "coordination status");
       else expectLiteral(TASK_STATUSES, task.status, "execution status");
     }
-    expect(page.truncated).toBe(true);
-    expect(page.nextCursor).toBeTruthy();
-    expect(keysOf(page)).toEqual(["nextCursor", "tasks", "totalTasks", "truncated"]);
+    expect(taskList.truncated).toBe(false);
+    expect(keysOf(taskList)).toEqual(["nextCursor", "tasks", "totalTasks", "truncated"]);
   });
 
-  it("fixture literal values stay inside the Web wire unions", () => {
+  it("sample literal values stay inside the Web wire unions", () => {
     expectLiteral(TASK_STATUSES, taskRecord.status, "TaskRecord.status");
     if (taskRecord.executorKind !== null) {
       expectLiteral(EXECUTOR_KINDS, taskRecord.executorKind, "TaskRecord.executorKind");
     }
-    if (taskRecord.cancelState !== null) {
-      expectLiteral(CANCEL_STATES, taskRecord.cancelState, "TaskRecord.cancelState");
+    if (snapshotTaskSummary.cancelState !== null) {
+      expectLiteral(CANCEL_STATES, snapshotTaskSummary.cancelState, "SnapshotTaskSummary.cancelState");
     }
     expectLiteral(TASK_STATUSES, snapshotTaskSummary.status, "SnapshotTaskSummary.status");
-    if (snapshotTaskSummary.cancelState !== null) {
-      expectLiteral(
-        CANCEL_STATES,
-        snapshotTaskSummary.cancelState,
-        "SnapshotTaskSummary.cancelState",
-      );
-    }
     const worker = snapshot.workers[0];
     expectLiteral(WORKER_APPROVALS, worker.approval, "SnapshotWorker.approval");
     expectLiteral(PERMISSION_TIERS, worker.permissionTier, "SnapshotWorker.permissionTier");
     expectLiteral(METRICS_FRESHNESS, worker.metrics.freshness, "WorkerMetricsSummary.freshness");
-    if (worker.metrics.latest !== null) {
-      expectLiteral(METRIC_SCOPES, worker.metrics.latest.scope, "WorkerMetricSample.scope");
-    }
     for (const executor of worker.inventory!.executors) {
       expectLiteral(EXECUTOR_KINDS, executor.kind, "ExecutorInventory.kind");
     }
+    for (const round of roundPage.rounds as readonly RoundSummary[]) {
+      if (round.reason !== null) expectLiteral(ROUND_END_REASONS, round.reason, "RoundSummary.reason");
+    }
     // The Activity timeline's closed kind set is part of the same wire contract.
-    expect(activityPage.items.map(({ kind }) => kind).sort()).toEqual(Object.keys(ACTIVITY_KINDS).sort());
+    expect(activityPage.items.map(({ kind }): ActivityKind => kind).sort()).toEqual(Object.keys(ACTIVITY_KINDS).sort());
   });
 
-  it("SnapshotTaskSummary exposes the archive stamp but not the detail-only terminal stamp", () => {
+  it("SnapshotTaskSummary exposes Round stats, connectivity and claim release without detail-only fields", () => {
     expect(keysOf(snapshotTaskSummary)).toEqual([
       "activityCount",
       "archivedAtMs",
       "blockedBy",
       "cancelState",
+      "claimReleasedAtMs",
       "claimedWorkerId",
+      "controlAvailable",
       "createdAtMs",
       "dependencies",
       "depth",
@@ -304,8 +279,8 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "id",
       "kind",
       "parentTaskId",
-      "progressSummary",
       "rootTaskId",
+      "rounds",
       "slotId",
       "sourceTaskId",
       "spaceId",
@@ -313,13 +288,13 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "subtree",
       "title",
       "updatedAtMs",
+      "workerOnline",
     ]);
-    expect(snapshotTaskSummary).toHaveProperty("archivedAtMs");
-    expect(
-      snapshotTaskSummary.archivedAtMs === null ||
-        typeof snapshotTaskSummary.archivedAtMs === "number",
-    ).toBe(true);
     expect(snapshotTaskSummary).not.toHaveProperty("terminalAtMs");
+    // Progress is derived per Round; there is no Task-level progress summary.
+    expect(snapshotTaskSummary).not.toHaveProperty("progressSummary");
+    expect(typeof snapshotTaskSummary.workerOnline).toBe("boolean");
+    expect(typeof snapshotTaskSummary.controlAvailable).toBe("boolean");
   });
 
   it("GlobalSnapshot carries the worker and bounded Task read models", () => {
@@ -345,51 +320,38 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "unknownCapabilities",
       "workerId",
     ]);
-    expect(keysOf(snapshot.workers[0].metrics)).toEqual(["freshness", "latest"]);
-    expect(keysOf(snapshot.workers[0].metrics.latest!)).toEqual([
-      "acceptedAtMs",
-      "cpu",
-      "disk",
-      "intervalMs",
-      "memory",
-      "sampleSeq",
-      "sampledAtMs",
-      "scope",
-    ]);
-    expect(keysOf(snapshot.workers[0].metrics.latest!.cpu)).toEqual([
-      "capacityCores",
-      "usageCores",
-    ]);
-    expect(keysOf(snapshot.workers[0].metrics.latest!.memory)).toEqual([
-      "capacityBytes",
-      "usedBytes",
-    ]);
-    expect(keysOf(snapshot.workers[0].metrics.latest!.disk)).toEqual([
-      "availableBytes",
-      "readBytesPerSecond",
-      "totalBytes",
-      "writeBytesPerSecond",
-    ]);
-    expect(keysOf(snapshot.workers[0].inventory!)).toEqual([
-      "capabilities",
-      "executors",
-      "slots",
-    ]);
     expect(keysOf(snapshot.tasks[0])).toEqual(keysOf(snapshotTaskSummary));
   });
 
-  it("TaskReadResponse models the Rust untagged full/related union", () => {
+  it("TaskReadResponse models the Rust untagged full/related union without executionState", () => {
     const [full, related] = taskReads;
-    expect(keysOf(full)).toEqual(["executionState", "related", "relatedTruncated", "task"]);
+    expect(keysOf(full)).toEqual(["related", "relatedTruncated", "task"]);
     expect(keysOf(related)).toEqual(["summary"]);
-    expect("summary" in full).toBe(false);
-    expect("summary" in related).toBe(true);
     if (!("task" in full)) {
-      throw new Error("the full Task read fixture lost its task");
+      throw new Error("the full Task read sample lost its task");
     }
     expect(keysOf(full.task)).toEqual(keysOf(taskRecord));
-    expect(full.task.task.execution.completionPolicy).toBe("manual");
-    expect(full.executionState).toBe("idle");
+    expect(full).not.toHaveProperty("executionState");
+  });
+
+  it("RoundPage and RoundDetail keep the ascending summary and optional plan/result", () => {
+    expect(keysOf(roundPage)).toEqual(["nextAfter", "rounds"]);
+    expect(keysOf(roundPage.rounds[0])).toEqual([
+      "completedSteps",
+      "endedAtMs",
+      "hasResult",
+      "knownSteps",
+      "number",
+      "reason",
+      "requestId",
+      "startedAtMs",
+      "taskId",
+      "usage",
+    ]);
+    expect(keysOf(roundDetail)).toEqual(
+      keysOf(roundPage.rounds[0]).concat(["progress", "result"]).sort(),
+    );
+    expect(roundPage.rounds.map((round: RoundSummary) => round.number)).toEqual([1, 2]);
   });
 
   it("WorkerInventory keeps its camelCase keys", () => {
@@ -401,16 +363,17 @@ describe("protocol fixtures match the Web wire interfaces", () => {
     expect(keysOf(workerInventory.executors[0])).toEqual(["kind", "models"]);
   });
 
-  it("hub-event fixture covers every HubEventKind exactly once", () => {
-    expect(hubEvents).toHaveLength(Object.keys(HUB_EVENT_KIND_COVERAGE).length);
-    expect(hubEvents.map((event) => event.kind).sort()).toEqual(
+  it("hub-event sample covers every HubEventKind exactly once", () => {
+    const events: readonly HubEventEnvelope[] = hubEvents;
+    expect(events).toHaveLength(Object.keys(HUB_EVENT_KIND_COVERAGE).length);
+    expect(events.map((event) => event.kind).sort()).toEqual(
       Object.keys(HUB_EVENT_KIND_COVERAGE).sort(),
     );
-    for (const event of hubEvents) {
+    for (const event of events) {
       expect(keysOf(event)).toEqual(["createdAtMs", "kind", "payload"]);
     }
-    const kinds = new Set(hubEvents.map((event) => event.kind));
+    const kinds = new Set(events.map((event) => event.kind));
+    expect(kinds.has("task.lifecycle")).toBe(true);
     expect(kinds.has("task.archive")).toBe(true);
-    expect(kinds.has("settings.security_trust")).toBe(true);
   });
 });

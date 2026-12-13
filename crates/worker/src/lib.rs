@@ -20,23 +20,27 @@ mod task_store;
 
 pub mod config;
 
-pub use activity::tail::{ActivityCheckpoint, ActivityTailer, PendingCorrelation};
+pub use activity::tail::{
+    bounded_output, ActivityCheckpoint, ActivityTailer, PendingCorrelation, RoundAssistant,
+    RoundSpan, RoundUsage,
+};
 pub use activity::{ActivityEvent, ActivityParser, Projected, RunFacts};
 pub use adapter::harness::HarnessCliAdapter;
 pub use adapter::process::ProcessAdapter;
 pub use adapter::runner::ProcessRunner;
 pub use adapter::{
-    build_adapters, build_startup_prompt, AdapterError, ExecutorAdapter, HandlingEnded, SpawnSpec,
-    StdinMode, SubmitRequest, EXIT_CHANNEL_CAPACITY,
+    build_adapters, build_startup_prompt, AdapterError, ExecutorAdapter, HandlingEnded,
+    LifecycleSender, SpawnSpec, StdinMode, SubmitRequest, EXIT_CHANNEL_CAPACITY,
 };
 pub use archive::{compress_events, CompressedArchive};
 pub use config::WorkerConfig;
 pub use deliverable::stage_artifact;
-pub use harness::{launch_args, HarnessKind};
+pub use harness::{launch_args, HarnessKind, RoundSignal};
 pub use process_group::{group_alive, probe_identity, Probe, ProcessIdentity, CANCEL_ACK_BOUND};
 pub use progress_watch::{read_local_progress, LocalProgress, ProgressSnapshot};
 pub use result_watch::{read_result, LocalResult, LocalResultError};
 pub use task_store::{
-    CancelReport, LocalTaskRecord, PendingArtifact, PendingLink, PendingProgress, PendingResult,
-    StoreError, TaskStore,
+    CancelReport, LifecycleQueue, LocalRound, LocalTaskRecord, PendingArtifact,
+    PendingLink, PendingProgress, PendingResult, RoundProgress, StoreError,
+    TaskStore, RECORD_VERSION,
 };

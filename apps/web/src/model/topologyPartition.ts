@@ -3,7 +3,8 @@
  * collapsible bottom Standalone History Ledger.
  *
  * Canvas keeps:
- * - Every active, blocked, queued, or draft Task (`dispatched`, `held`, `queued`, `draft`)
+ * - Every active, blocked, queued, claimed, or draft Task (`starting`, `running`,
+ *   `idle`, `closing`, `held`, `queued`, `draft`)
  * - Every terminal Task (`finished`, `cancelled`) that belongs to a connected
  *   non-archived Topology Island (parent/child, dependency, or source edge to any Task in scope).
  *

@@ -19,6 +19,46 @@ export function executionStatusOf(task: TaskState): TaskStatus | null {
   return task.kind === "execution" ? task.status : null;
 }
 
+/**
+ * The claimed execution states. A Worker holds the Task's claim and Slot in
+ * each: `starting` before execution begins, `running` during a Round, `idle`
+ * between Rounds, and `closing` while accepted work drains. They are not
+ * terminal and never imply success.
+ */
+export const CLAIMED_STATUSES: readonly TaskStatus[] = [
+  "starting",
+  "running",
+  "idle",
+  "closing",
+];
+
+/** Whether the Task is claimed; `draft`, `held`, `queued`, and terminals are not. */
+export function isClaimedStatus(status: TaskStatus): boolean {
+  return CLAIMED_STATUSES.includes(status);
+}
+
+/**
+ * Asked of a served `kind` and `status` pair. A coordination group never holds
+ * a claim, so only an execution state can be claimed.
+ */
+export function isClaimedState(task: TaskState): boolean {
+  return task.kind === "execution" && isClaimedStatus(task.status);
+}
+
+/** Whether a served pair describes live execution that may still do work. */
+export function isLiveState(task: TaskState): boolean {
+  return isClaimedState(task);
+}
+
+/**
+ * Whether the reported state describes live execution that may still do work.
+ * `idle` is availability between Rounds, `closing` drains accepted work, and
+ * `starting` may begin; none proves completion. Terminal states never do.
+ */
+export function isLiveStatus(status: TaskStatus): boolean {
+  return isClaimedStatus(status);
+}
+
 /** Whether two projections carry the same served pair. */
 export function sameTaskState(a: TaskState, b: TaskState): boolean {
   return a.kind === b.kind && a.status === b.status;

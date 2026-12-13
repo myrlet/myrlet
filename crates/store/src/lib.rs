@@ -20,7 +20,7 @@ macro_rules! store_facade {
         $conn:ident,
         $(
             $(#[$meta:meta])*
-            $name:ident ( $($arg:ident : $ty:ty),* $(,)? ) -> $ret:ty { $body:expr }
+            $name:ident ( $($arg:ident : $ty:ty),* $(,)? ) -> $ret:ty $body:block
         )*
     ) => {
         impl $crate::HubStore {
@@ -58,6 +58,7 @@ pub mod idempotency;
 pub mod inbox;
 pub mod inbox_api;
 pub mod inventory;
+pub mod lifecycle;
 pub mod metrics;
 pub mod progress;
 #[cfg(any(test, feature = "test-support"))]
@@ -65,6 +66,7 @@ mod query_plan;
 pub mod reads;
 pub mod reports;
 pub mod result;
+pub mod rounds;
 mod schema;
 pub mod scoped;
 pub mod settings;

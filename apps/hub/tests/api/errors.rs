@@ -297,7 +297,7 @@ async fn method_not_allowed_advertises_the_exact_allow_per_registered_route() {
             format!("/v1/worker/tasks/{task_id}/progress"),
             "POST",
         ),
-        ("GET", format!("/v1/worker/tasks/{task_id}/finish"), "POST"),
+        ("GET", format!("/v1/worker/tasks/{task_id}/lifecycle"), "POST"),
         (
             "DELETE",
             format!("/v1/worker/tasks/{task_id}/result"),

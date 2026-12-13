@@ -154,21 +154,23 @@ pub fn update_worker_attributes(
 
 fn active_tasks(conn: &rusqlite::Connection, worker_id: &WorkerId) -> Result<u64, StoreError> {
     let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM tasks WHERE claimed_worker_id = ?1 AND status = 'dispatched'",
+        "SELECT COUNT(*) FROM task_claims c JOIN tasks t ON t.id = c.task_id \
+         WHERE c.worker_id = ?1 AND c.released_at_ms IS NULL AND t.status IN \
+         ('starting','running','idle','closing')",
         params![worker_id.as_str()],
         |row| row.get(0),
     )?;
     Ok(u64::try_from(count).unwrap_or(0))
 }
 
-/// Dispatched Task counts for every Worker in one grouped read.
+/// Active claimed-Task counts for every Worker in one grouped read.
 fn dispatched_task_counts(
     conn: &rusqlite::Connection,
 ) -> Result<HashMap<WorkerId, u64>, StoreError> {
     let mut stmt = conn.prepare(
-        "SELECT claimed_worker_id, COUNT(*) FROM tasks \
-         WHERE status = 'dispatched' AND claimed_worker_id IS NOT NULL \
-         GROUP BY claimed_worker_id",
+        "SELECT c.worker_id, COUNT(*) FROM task_claims c JOIN tasks t ON t.id = c.task_id \
+         WHERE c.released_at_ms IS NULL AND t.status IN ('starting','running','idle','closing') \
+         GROUP BY c.worker_id",
     )?;
     let rows = stmt.query_map([], |row| {
         Ok((

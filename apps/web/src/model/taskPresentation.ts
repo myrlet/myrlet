@@ -3,7 +3,7 @@ import type {
   CancelState,
   ExecutionCompletionPolicy,
   ExecutorKind,
-  ProgressStep,
+  RoundStats,
   TaskRoutingHints,
   TaskState,
   TaskStatus,
@@ -12,15 +12,22 @@ import type {
 import {
   CANCEL_STATE_LABELS,
   formatDuration,
-  formatProgressCounts,
+  formatRoundStepCounts,
   formatRelativeTime,
   taskStateMeta,
 } from "../format";
-import { cardFacts, stepPace, type ClassifiedLink } from "./triage";
+import { cardFacts, type ClassifiedLink } from "./triage";
 import { shortId } from "./shortId";
 import type { TaskTreeSource } from "./taskIndex";
-import { progressPresentation, progressSummaryOf, type TaskProgressPresentation } from "./taskProgress";
+import { progressPresentation, type TaskProgressPresentation } from "./taskProgress";
 import { executionStatusOf, taskStateOf } from "./taskState";
+import {
+  currentRound,
+  formatActiveTime,
+  formatElapsed,
+  roundStateFacts,
+  type RoundStateFacts,
+} from "./taskRounds";
 import { sourceTitle, upstreamTasksOf, type TaskGraphRow, type TaskRelationIndex } from "./taskRelations";
 import {
   allEligibleSlotsFull,
@@ -38,6 +45,9 @@ type TaskSignalTone =
   | "draft"
   | "progress"
   | "missing-progress"
+  | "idle"
+  | "closing"
+  | "stale"
   | "finished"
   | "cancel"
   | "group";
@@ -65,11 +75,18 @@ function simpleSignal(text: string, ariaText: string, tone: TaskSignalTone): Tas
   return { text, ariaText, tone };
 }
 
+/** Per-Task connectivity facts the Hub reported; `null` means not reported. */
+export interface TaskAvailability {
+  readonly workerOnline: boolean | null;
+  readonly controlAvailable: boolean | null;
+}
+
 function buildSignal(
   task: TaskTreeSource,
   match: ReturnType<typeof matchCapabilities> | null,
   required: readonly string[],
   completionPolicy: ExecutionCompletionPolicy | undefined,
+  availability: TaskAvailability,
 ): TaskSignal {
   if (task.kind === "coordination") {
     // The served state and execution counts only; never recomputed from loaded children.
@@ -77,7 +94,7 @@ function buildSignal(
       task.status === "finished"
         ? "Every child Task ended"
         : task.status === "active"
-          ? "Child work dispatched"
+          ? "Child work running"
           : task.subtree.total === 0
             ? "No executions in this group"
             : "Waiting on child Tasks";
@@ -131,25 +148,68 @@ function buildSignal(
       return simpleSignal("Waiting for a Worker to claim", "Waiting for a Worker to claim", "worker");
     }
 
-    case "dispatched": {
-      const summary = progressSummaryOf(task);
-      if (summary === null || summary.totalSteps === 0) {
-        return simpleSignal("Claimed · no progress reported", "Claimed, no progress reported", "missing-progress");
+    case "starting":
+      return simpleSignal(
+        "Claimed · starting",
+        "Claimed, holding a Slot; execution has not begun",
+        "progress",
+      );
+
+    case "running": {
+      if (availability.workerOnline === false) {
+        return simpleSignal(
+          "Running · Worker offline",
+          "Last observed running; the Worker is offline and this does not prove the execution stopped",
+          "stale",
+        );
       }
-      const text = `${formatProgressCounts(summary)} steps`;
+      const steps = formatRoundStepCounts(task.rounds);
+      const text = steps === "—" ? "Running · no steps reported" : `Running · ${steps} steps`;
       return {
         text,
-        ariaText: `Reported progress ${text}`,
-        tone: "progress",
+        ariaText: steps === "—" ? "Running, no steps reported" : `Running, ${steps} reported steps completed`,
+        tone: steps === "—" ? "missing-progress" : "progress",
       };
     }
 
+    case "idle": {
+      const round = currentRound(task.rounds);
+      const roundText = round === null ? "" : ` · Round ${round}`;
+      if (availability.workerOnline === false) {
+        return simpleSignal(
+          `Idle${roundText} · offline`,
+          "Last observed Idle; the Worker is offline and the control channel is not confirmed",
+          "stale",
+        );
+      }
+      if (availability.controlAvailable === false) {
+        return simpleSignal(
+          `Idle${roundText} · control unavailable`,
+          "Idle, but no usable native control channel was confirmed on the current connection",
+          "stale",
+        );
+      }
+      return simpleSignal(
+        `Idle${roundText}`,
+        round === null
+          ? "Idle between Rounds, retaining the claim"
+          : `Idle between Rounds, retaining the claim; Round ${round} settled`,
+        "idle",
+      );
+    }
+
+    case "closing": {
+      const round = currentRound(task.rounds);
+      const text = round === null ? "Closing" : `Closing · Round ${round}`;
+      return simpleSignal(text, `${text}, draining accepted work before Finish`, "closing");
+    }
+
     case "finished": {
-      const summary = progressSummaryOf(task);
-      const stepsText =
-        summary !== null && summary.totalSteps > 0 ? `${formatProgressCounts(summary)} steps` : null;
+      const steps = formatRoundStepCounts(task.rounds);
+      const roundsText = task.rounds.settled > 0 ? `${task.rounds.settled} ${task.rounds.settled === 1 ? "round" : "rounds"}` : null;
+      const stepsText = steps === "—" ? null : `${steps} steps`;
       const elapsed = recordedElapsed(task);
-      const tokens = [stepsText, elapsed].filter((part): part is string => Boolean(part));
+      const tokens = [roundsText, stepsText, elapsed].filter((part): part is string => Boolean(part));
       if (tokens.length === 0) {
         return simpleSignal("End time not recorded", "End time not recorded", "finished");
       }
@@ -162,13 +222,19 @@ function buildSignal(
       const answer = cancelAnswer(task.cancelState);
       const noteworthy =
         task.cancelState === "uncertain" || task.cancelState === "failed" || task.cancelState === "unsupported";
-      const tokens = [noteworthy && task.cancelState !== "uncertain" ? answer : null, elapsed].filter(
-        (part): part is string => Boolean(part),
-      );
+      const protectedClaim =
+        task.claimedWorkerId !== null && task.claimReleasedAtMs === null
+          ? "Claim protected until safe release"
+          : null;
+      const tokens = [
+        noteworthy && task.cancelState !== "uncertain" ? answer : null,
+        protectedClaim,
+        elapsed,
+      ].filter((part): part is string => Boolean(part));
       const text = tokens.join(" · ");
       return {
         text,
-        ariaText: elapsed ? `${answer} · ${elapsed}` : answer,
+        ariaText: protectedClaim ? `${answer} · ${protectedClaim}${elapsed ? ` · ${elapsed}` : ""}` : elapsed ? `${answer} · ${elapsed}` : answer,
         tone: "cancel",
       };
     }
@@ -182,7 +248,7 @@ export interface TaskPresentationContext {
     | (Partial<ReturnType<typeof cardFacts>> & {
         readonly updatedAtMs: number;
         readonly routing: TaskRoutingHints;
-        readonly progress: readonly ProgressStep[] | null;
+        readonly rounds: RoundStats;
         readonly completionPolicy?: ExecutionCompletionPolicy;
       })
     | null
@@ -203,20 +269,23 @@ interface TaskPresentationFields {
   readonly promptExcerpt: string;
   readonly timeout: string | null;
   readonly duration: string | null;
+  /** Wall-clock time since the claim, for live claims only; not active time. */
+  readonly elapsed: string | null;
+  /** Measured execution time across Rounds; distinct from `elapsed`. */
+  readonly activeTime: string;
   readonly requiredCapabilities: readonly string[];
   readonly missingCapabilities: readonly string[];
   readonly satisfiedCapabilities: readonly string[];
   readonly upstreamTasks: readonly TaskGraphRow[];
   readonly downstreamTasks: readonly TaskGraphRow[];
-  readonly activeStep: ProgressStep | null;
-  readonly elapsedMin: number | null;
-  readonly isOverrun: boolean;
   readonly id: string;
   readonly title: string;
   readonly statusLabel: string;
   /** The status token family the state is drawn in. */
   readonly statusTone: TaskStatus;
   readonly signal: TaskSignal;
+  readonly stateFacts: RoundStateFacts | null;
+  readonly roundNumber: number | null;
   readonly routingPending: boolean;
   readonly worker: TaskWorkerPresentation;
   readonly progress: TaskProgressPresentation;
@@ -226,6 +295,18 @@ interface TaskPresentationFields {
   readonly updatedAtMs: number;
   readonly spaceId: string;
   readonly archived: boolean;
+}
+
+/**
+ * The Task's connectivity/control facts. Every read projection carries the
+ * Hub's served booleans; a coordination Task has neither. A missing control
+ * channel stays `false` rather than assumed usable.
+ */
+function availabilityOf(task: TaskTreeSource): TaskAvailability {
+  if (task.kind === "coordination") {
+    return { workerOnline: null, controlAvailable: null };
+  }
+  return { workerOnline: task.workerOnline, controlAvailable: task.controlAvailable };
 }
 
 export function selectTaskPresentation(
@@ -252,20 +333,17 @@ export function selectTaskPresentation(
     requiredCapabilities.length || task.status === "queued"
       ? matchCapabilities(workers, requiredCapabilities)
       : null;
+  const worker = workerPresentation(task, workerById, preferredWorkerId);
+  const availability = availabilityOf(task);
   const signal =
     task.status === "queued" && !routing && context.factsById !== undefined
       ? simpleSignal(pendingText, pendingText, "checking")
-      : buildSignal(task, workers.length ? match : null, requiredCapabilities, completionPolicy);
-  const worker = workerPresentation(task, workerById, preferredWorkerId);
-  const progress = progressPresentation(
-    progressSummaryOf(task),
-    executionStatusOf(task),
-    "task" in task ? task.progress : facts?.progress,
-  );
+      : buildSignal(task, workers.length ? match : null, requiredCapabilities, completionPolicy, availability);
+  const rounds = task.rounds;
+  const progress = progressPresentation(rounds, executionStatusOf(task));
   const nowMs = context.nowMs ?? Date.now();
   const missingCapabilities = match?.missing ?? [];
-  const activeStep =
-    task.status === "dispatched" ? (facts?.progress?.find((step) => step.status === "running") ?? null) : null;
+  const roundNumber = currentRound(rounds);
   const graph = context.graph;
   const upstreamTasks = upstreamTasksOf(task, graph);
   return {
@@ -279,19 +357,25 @@ export function selectTaskPresentation(
       facts?.startedAtMs != null && facts.endedAtMs != null
         ? formatDuration(facts.startedAtMs, facts.endedAtMs)
         : recordedElapsed(task),
+    elapsed: formatElapsed(task, executionStatusOf(task), nowMs),
+    activeTime: formatActiveTime(rounds),
     requiredCapabilities,
     missingCapabilities,
     satisfiedCapabilities: requiredCapabilities.filter((name) => !missingCapabilities.includes(name)),
     upstreamTasks,
     downstreamTasks: graph?.dependedOnBy.get(task.id) ?? [],
-    activeStep,
-    ...(activeStep ? stepPace(activeStep, nowMs) : { elapsedMin: null, isOverrun: false }),
     id: task.id,
     title: sourceTitle(task),
     ...taskStateOf(task),
     statusLabel: taskStateMeta(task).label,
     statusTone: taskStateMeta(task).tone,
     signal,
+    stateFacts: roundStateFacts(task, {
+      workerOnline: availability.workerOnline,
+      controlAvailable: availability.controlAvailable,
+      roundNumber,
+    }),
+    roundNumber,
     routingPending,
     worker,
     progress,

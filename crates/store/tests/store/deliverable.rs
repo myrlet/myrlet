@@ -55,7 +55,6 @@ async fn deliverable_parts_update_and_clear_independently() {
             ActivityUploadRequest {
                 run: None,
                 items: Vec::new(),
-                summary: Some("last assistant text".into()),
             },
             T0 + 1,
         )
@@ -98,10 +97,6 @@ async fn deliverable_parts_update_and_clear_independently() {
 
     let detail = store.get_task(record.id.clone()).await.unwrap();
     assert_eq!(
-        detail.deliverable.summary.as_deref(),
-        Some("last assistant text")
-    );
-    assert_eq!(
         detail
             .deliverable
             .result
@@ -115,14 +110,12 @@ async fn deliverable_parts_update_and_clear_independently() {
     assert_eq!(detail.deliverable.links[0].url, "https://example.com/pr/1");
     assert_eq!(
         detail.state,
-        protocol::TaskState::Execution(TaskStatus::Dispatched),
+        protocol::TaskState::Execution(TaskStatus::Running),
         "Deliverable is not a verdict"
     );
+    let round = store.task_round(record.id.clone(), 1).await.unwrap();
     assert_eq!(
-        detail
-            .progress
-            .as_ref()
-            .map(|steps| steps[0].title.as_str()),
+        round.progress.as_ref().map(|steps| steps[0].title.as_str()),
         Some("Build"),
         "Deliverable writes never change Progress"
     );
@@ -134,7 +127,6 @@ async fn deliverable_parts_update_and_clear_independently() {
         .unwrap();
     let detail = store.get_task(record.id.clone()).await.unwrap();
     assert!(detail.deliverable.result.is_none());
-    assert!(detail.deliverable.summary.is_some());
     assert_eq!(detail.deliverable.artifacts.len(), 1);
     assert_eq!(detail.deliverable.links.len(), 1);
 
@@ -146,7 +138,6 @@ async fn deliverable_parts_update_and_clear_independently() {
     let detail = store.get_task(record.id).await.unwrap();
     assert!(detail.deliverable.links.is_empty());
     assert_eq!(detail.deliverable.artifacts.len(), 1);
-    assert!(detail.deliverable.summary.is_some());
 }
 
 #[tokio::test]

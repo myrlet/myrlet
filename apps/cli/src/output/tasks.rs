@@ -3,12 +3,12 @@
 use std::io::{self, Write};
 
 use protocol::{
-    ActivityItem, ActivityPage, RelatedTaskSummary, RunEndOutcome, TaskBundleImportResponse,
-    TaskEligibility, TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeResponse,
-    TriggerTaskResponse,
+    ActivityItem, ActivityPage, RelatedTaskSummary, RoundDetail, RoundPage, RoundStats,
+    RoundSummary, TaskBundleImportResponse, TaskEligibility, TaskListResponse, TaskReadResponse,
+    TaskRecord, TaskTreeResponse, TriggerTaskResponse,
 };
 
-use super::{label, list, optional, progress_summary, sanitize_terminal, truncate};
+use super::{label, list, optional, sanitize_terminal, truncate};
 
 /// Print the receipt of one manual draft trigger.
 pub fn task_trigger<W: Write>(out: &mut W, response: &TriggerTaskResponse) -> io::Result<()> {
@@ -28,12 +28,8 @@ pub fn task_read<W: Write>(out: &mut W, read: &TaskReadResponse) -> io::Result<(
             task,
             related,
             related_truncated,
-            execution_state,
         } => {
             task_record(out, task)?;
-            if let Some(state) = execution_state {
-                writeln!(out, "ExecutionState: {}", label(state))?;
-            }
             if !related.is_empty() {
                 writeln!(out, "RelatedTasks:")?;
                 for related in related {
@@ -53,6 +49,151 @@ pub fn task_read<W: Write>(out: &mut W, read: &TaskReadResponse) -> io::Result<(
         TaskReadResponse::Related { summary } => related_summary(out, summary)?,
     }
     Ok(())
+}
+
+/// Print one Round page, ascending by number.
+pub fn round_list<W: Write>(out: &mut W, page: &RoundPage) -> io::Result<()> {
+    writeln!(out, "NUMBER | STATE | STARTED-AT-MS | ENDED-AT-MS | STEPS | REQUEST")?;
+    for round in &page.rounds {
+        let state = round
+            .reason
+            .map_or_else(|| "open".to_string(), |reason| label(&reason));
+        writeln!(
+            out,
+            "{:<6} {:<9} {:>14} {:>14} {:>5}  {}",
+            round.number,
+            state,
+            round.started_at_ms,
+            optional(round.ended_at_ms.as_ref()),
+            format!("{}/{}", round.completed_steps, round.known_steps),
+            round
+                .request_id
+                .as_deref()
+                .map_or_else(|| "-".to_string(), sanitize_terminal),
+        )?;
+    }
+    match page.next_after {
+        Some(next) => writeln!(out, "nextAfter: {next}"),
+        None => writeln!(out, "nextAfter: none"),
+    }
+}
+
+/// Print one Round with its latest Progress and optional Result.
+pub fn round_detail<W: Write>(out: &mut W, detail: &RoundDetail) -> io::Result<()> {
+    round_fields(out, &detail.summary)?;
+    write_round_progress(out, detail.progress.as_deref())?;
+    match &detail.result {
+        Some(result) => {
+            writeln!(out, "Result:")?;
+            for line in result.lines() {
+                writeln!(out, "  {}", sanitize_terminal(line))?;
+            }
+        }
+        None => writeln!(out, "Result: none")?,
+    }
+    Ok(())
+}
+
+fn round_fields<W: Write>(out: &mut W, round: &RoundSummary) -> io::Result<()> {
+    writeln!(out, "Task: {}", round.task_id)?;
+    writeln!(out, "Round: {}", round.number)?;
+    writeln!(
+        out,
+        "State: {}",
+        round
+            .reason
+            .map_or_else(|| "open".to_string(), |reason| label(&reason))
+    )?;
+    writeln!(out, "StartedAtMs: {}", round.started_at_ms)?;
+    writeln!(out, "EndedAtMs: {}", optional(round.ended_at_ms.as_ref()))?;
+    writeln!(
+        out,
+        "RequestId: {}",
+        round
+            .request_id
+            .as_deref()
+            .map_or_else(|| "none".to_string(), sanitize_terminal)
+    )?;
+    writeln!(
+        out,
+        "Steps: {}/{}",
+        round.completed_steps, round.known_steps
+    )?;
+    write_usage(out, round.usage.as_ref())
+}
+
+/// Print the latest Round-local Progress snapshot in step-index order.
+///
+/// `none` means no report was accepted for this Round; `(empty plan)` is an explicit `[]`.
+fn write_round_progress<W: Write>(
+    out: &mut W,
+    steps: Option<&[protocol::ProgressStep]>,
+) -> io::Result<()> {
+    let Some(steps) = steps else {
+        writeln!(out, "Progress: none")?;
+        return Ok(());
+    };
+    if steps.is_empty() {
+        writeln!(out, "Progress: (empty plan)")?;
+        return Ok(());
+    }
+    writeln!(out, "Progress:")?;
+    for step in steps {
+        let detail = step
+            .detail
+            .as_deref()
+            .filter(|detail| !detail.is_empty())
+            .map_or_else(String::new, |detail| {
+                format!("  detail: {}", sanitize_terminal(detail))
+            });
+        writeln!(
+            out,
+            "  {} {} [{}]{detail}",
+            step.index,
+            sanitize_terminal(&step.title),
+            label(&step.status)
+        )?;
+        writeln!(out, "    EstimateMin: {}", step.estimate_min)?;
+        if step.started_at_ms.is_some() || step.ended_at_ms.is_some() {
+            writeln!(
+                out,
+                "    StartedAtMs: {}  EndedAtMs: {}",
+                optional(step.started_at_ms.as_ref()),
+                optional(step.ended_at_ms.as_ref())
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn write_usage<W: Write>(out: &mut W, usage: Option<&protocol::Usage>) -> io::Result<()> {
+    let Some(usage) = usage else {
+        return writeln!(out, "Usage: unknown");
+    };
+    writeln!(
+        out,
+        "Usage: input={} output={} cacheRead={} cacheWrite={} reasoning={}",
+        optional(usage.input_tokens.as_ref()),
+        optional(usage.output_tokens.as_ref()),
+        optional(usage.cache_read_tokens.as_ref()),
+        optional(usage.cache_write_tokens.as_ref()),
+        optional(usage.reasoning_tokens.as_ref()),
+    )
+}
+
+/// Print derived Task-wide Round aggregates; unknown usage is not zero.
+fn write_rounds<W: Write>(out: &mut W, rounds: &RoundStats) -> io::Result<()> {
+    writeln!(out, "Rounds:")?;
+    writeln!(out, "  Current: {}", optional(rounds.current.as_ref()))?;
+    writeln!(out, "  Observed: {}", rounds.observed)?;
+    writeln!(out, "  Settled: {}", rounds.settled)?;
+    writeln!(
+        out,
+        "  Steps: {}/{}",
+        rounds.completed_steps, rounds.known_steps
+    )?;
+    writeln!(out, "  ActiveMs: {}", rounds.active_ms)?;
+    write_usage(out, rounds.usage.as_ref())
 }
 
 fn related_summary<W: Write>(out: &mut W, summary: &RelatedTaskSummary) -> io::Result<()> {
@@ -75,7 +216,7 @@ pub fn task_receipt<W: Write>(out: &mut W, receipt: &protocol::TaskReceipt) -> i
     writeln!(out, "Owner: {}", optional(receipt.owner_worker_id.as_ref()))
 }
 
-/// Print one authoritative Task record, including its claim, run record, and activity count.
+/// Print one authoritative Task record, including its claim, Rounds, and activity count.
 pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()> {
     writeln!(out, "Task: {}", record.id)?;
     writeln!(out, "Title: {}", sanitize_terminal(&record.task.title))?;
@@ -108,7 +249,7 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()>
         }
     }
     write_claim(out, record)?;
-    write_progress(out, record)?;
+    write_rounds(out, &record.rounds)?;
     if let Some(result) = &record.deliverable.result {
         writeln!(out, "Result:")?;
         writeln!(out, "  RecordedAtMs: {}", result.recorded_at_ms)?;
@@ -116,9 +257,6 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()>
         for line in result.markdown.lines() {
             writeln!(out, "  {}", sanitize_terminal(line))?;
         }
-    }
-    if let Some(summary) = &record.deliverable.summary {
-        writeln!(out, "HarnessSummary: {}", sanitize_terminal(summary))?;
     }
     if !record.deliverable.artifacts.is_empty() {
         writeln!(out, "Artifacts:")?;
@@ -164,71 +302,15 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()>
         writeln!(out, "  EndedAtMs: {}", optional(run.ended_at_ms.as_ref()))?;
         // The final native turn's outcome; absent is unknown, never a success verdict.
         if let Some(outcome) = run.end_outcome {
-            let label = match outcome {
-                RunEndOutcome::Completed => "completed",
-                RunEndOutcome::Failed => "failed",
-                RunEndOutcome::Interrupted => "interrupted",
-            };
-            writeln!(out, "  EndOutcome: {label}")?;
-        }
-        if let Some(usage) = &run.usage {
-            writeln!(
-                out,
-                "  Usage: input={} output={} cacheRead={} cacheWrite={} reasoning={}",
-                optional(usage.input_tokens.as_ref()),
-                optional(usage.output_tokens.as_ref()),
-                optional(usage.cache_read_tokens.as_ref()),
-                optional(usage.cache_write_tokens.as_ref()),
-                optional(usage.reasoning_tokens.as_ref()),
-            )?;
-        }
-    }
-    Ok(())
-}
-
-/// Print the latest accepted Progress steps in index order.
-///
-/// `none` states that no report was accepted yet; `(empty plan)` states an
-/// explicit `[]`. A step keeps its own status and only its reported times.
-fn write_progress<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()> {
-    let Some(steps) = &record.progress else {
-        writeln!(out, "Progress: none")?;
-        return Ok(());
-    };
-    if steps.is_empty() {
-        writeln!(out, "Progress: (empty plan)")?;
-        return Ok(());
-    }
-    writeln!(out, "Progress:")?;
-    for step in steps {
-        let detail = step
-            .detail
-            .as_deref()
-            .filter(|detail| !detail.is_empty())
-            .map_or_else(String::new, |detail| {
-                format!("  detail: {}", sanitize_terminal(detail))
-            });
-        writeln!(
-            out,
-            "  {} {} [{}]{detail}",
-            step.index,
-            sanitize_terminal(&step.title),
-            label(&step.status)
-        )?;
-        writeln!(out, "    EstimateMin: {}", step.estimate_min)?;
-        if step.started_at_ms.is_some() || step.ended_at_ms.is_some() {
-            writeln!(
-                out,
-                "    StartedAtMs: {}  EndedAtMs: {}",
-                optional(step.started_at_ms.as_ref()),
-                optional(step.ended_at_ms.as_ref())
-            )?;
+            writeln!(out, "  EndOutcome: {}", label(&outcome))?;
         }
     }
     Ok(())
 }
 
 fn write_claim<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()> {
+    writeln!(out, "WorkerOnline: {}", record.worker_online)?;
+    writeln!(out, "ControlAvailable: {}", record.control_available)?;
     match &record.claimed_worker_id {
         None => writeln!(out, "Claim: none"),
         Some(worker_id) => {
@@ -244,6 +326,11 @@ fn write_claim<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()> {
                 "  ClaimedAtMs: {}",
                 optional(record.claimed_at_ms.as_ref())
             )?;
+            writeln!(
+                out,
+                "  ClaimReleasedAtMs: {}",
+                optional(record.claim_released_at_ms.as_ref())
+            )?;
             let cancel_state = record
                 .cancel_state
                 .as_ref()
@@ -256,7 +343,7 @@ fn write_claim<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()> {
 
 /// Print the bounded Task summary page.
 pub fn task_list<W: Write>(out: &mut W, page: &TaskListResponse) -> io::Result<()> {
-    writeln!(out, "ID | STATUS | CLAIM | ACTIVITY | SPACE | TITLE")?;
+    writeln!(out, "ID | STATUS | CLAIM | ROUNDS | ACTIVITY | SPACE | TITLE")?;
     for task in &page.tasks {
         let claim = task
             .claimed_worker_id
@@ -267,22 +354,20 @@ pub fn task_list<W: Write>(out: &mut W, page: &TaskListResponse) -> io::Result<(
         } else {
             format!(" blocked:{}", task.blocked_by.len())
         };
-        let progress = task
-            .progress_summary
-            .as_ref()
-            .map_or_else(String::new, |summary| {
-                format!(" {}", progress_summary(summary))
-            });
+        let rounds = task.rounds.current.map_or_else(
+            || format!("{}", task.rounds.observed),
+            |current| format!("{current}/{}", task.rounds.observed),
+        );
         writeln!(
             out,
-            "{:<36} {:<10} {:<20} {:>8} {:<16}  {:<24}{}{}",
+            "{:<36} {:<10} {:<20} {:>7} {:>8} {:<16}  {:<24}{}",
             task.id,
             task.state.as_str(),
             claim,
+            rounds,
             task.activity_count,
             task.space_id,
             truncate(&sanitize_terminal(&task.title), 24),
-            progress,
             blocked
         )?;
         if let Some(at) = task.trigger_at_ms {
@@ -438,6 +523,11 @@ fn activity_item<W: Write>(out: &mut W, item: &ActivityItem) -> io::Result<()> {
         ActivityData::Error(data) => {
             writeln!(out, "  [{seq}] error {}", sanitize_terminal(&data.text))
         }
+        ActivityData::Output(data) => writeln!(
+            out,
+            "  [{seq}] output {}",
+            sanitize_terminal(&data.text)
+        ),
         ActivityData::Unknown(data) => writeln!(
             out,
             "  [{seq}] unknown {} count={}",

@@ -1,0 +1,231 @@
+/**
+ * Bounded, paginated Round history for one Task, plus one Round's detail.
+ *
+ * Reads are fenced to the selected Task and the live Hub session, so a late page
+ * for an abandoned selection or a replaced session never commits. Rounds are
+ * ascending by `number`; `nextAfter` is the Hub cursor. Nothing polls: the
+ * workbench re-reads when the Task's derived Round statistics change, and the
+ * user opens a Round explicitly to read its detail.
+ */
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { RefObject } from "react";
+
+import type { HubClient } from "../api/client";
+import { isAbortError } from "../api/http";
+import type { RoundDetail, RoundPage, RoundSummary } from "../api/types";
+
+/** One page of Round history as the Hub returned it, tagged with its session. */
+export interface RoundHistory {
+  readonly taskId: string;
+  readonly client: HubClient;
+  readonly rounds: readonly RoundSummary[];
+  readonly nextAfter: number | null;
+  readonly hasMore: boolean;
+}
+
+export interface RoundHistoryState {
+  readonly rounds: readonly RoundSummary[];
+  readonly loading: boolean;
+  readonly loadingMore: boolean;
+  readonly error: string | null;
+  readonly hasMore: boolean;
+  readonly loadMore: () => Promise<void>;
+  readonly retry: () => Promise<void>;
+  /**
+   * The first read is expected to start now: derived from current state so the
+   * panel is honest on the first paint, and false when no read can start.
+   */
+  readonly awaitingFirstPage: boolean;
+}
+
+const PAGE_SIZE = 20;
+
+/** Merge ascending pages, keeping one summary per Round number. */
+export function mergeRoundPages(
+  current: readonly RoundSummary[],
+  incoming: readonly RoundSummary[],
+): RoundSummary[] {
+  const byNumber = new Map<number, RoundSummary>();
+  for (const round of current) byNumber.set(round.number, round);
+  for (const round of incoming) byNumber.set(round.number, round);
+  return [...byNumber.values()].sort((a, b) => a.number - b.number);
+}
+
+export function useRoundHistory({
+  taskId,
+  clientRef,
+  revision,
+}: {
+  readonly taskId: string | null;
+  readonly clientRef: RefObject<HubClient | null>;
+  /** Changes when the Task's derived Round stats change; triggers a fresh read. */
+  readonly revision: number;
+}): RoundHistoryState {
+  const [history, setHistory] = useState<RoundHistory | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const tokenRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+  const currentTaskRef = useRef<string | null>(taskId);
+  currentTaskRef.current = taskId;
+  const historyRef = useRef<RoundHistory | null>(history);
+  useEffect(() => {
+    historyRef.current = history;
+  }, [history]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
+
+  const load = useCallback(
+    async (mode: "first" | "more"): Promise<void> => {
+      const client = clientRef.current;
+      const requestTaskId = taskId;
+      if (client === null || requestTaskId === null) return;
+      const previous = historyRef.current;
+      const usable = previous !== null && previous.client === client && previous.taskId === requestTaskId ? previous : null;
+      const after = mode === "more" ? usable?.nextAfter ?? null : null;
+      if (mode === "more" && (usable === null || usable.nextAfter === null)) return;
+
+      const token = ++tokenRef.current;
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const isCurrent = () =>
+        mountedRef.current &&
+        tokenRef.current === token &&
+        clientRef.current === client &&
+        currentTaskRef.current === requestTaskId;
+
+      if (mode === "more") setLoadingMore(true);
+      else setLoading(true);
+      setError(null);
+      try {
+        const page: RoundPage = await client.getTaskRounds(requestTaskId, after, PAGE_SIZE, controller.signal);
+        if (!isCurrent()) return;
+        const next: RoundHistory = {
+          taskId: requestTaskId,
+          client,
+          rounds: mergeRoundPages(mode === "more" ? usable?.rounds ?? [] : [], page.rounds),
+          nextAfter: page.nextAfter,
+          // The Hub returns an explicit cursor; a null cursor is the last page.
+          hasMore: page.nextAfter !== null,
+        };
+        historyRef.current = next;
+        setHistory(next);
+      } catch (loadError) {
+        if (isAbortError(loadError) || !isCurrent()) return;
+        setError(loadError instanceof Error ? loadError.message : "The Round history could not be loaded.");
+      } finally {
+        if (isCurrent()) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
+      }
+    },
+    [clientRef, taskId],
+  );
+
+  // A new Task, session, or derived-stats revision starts from the head again.
+  const resetRef = useRef<string>("");
+  useEffect(() => {
+    const key = `${taskId ?? "none"}\n${revision}\n${clientRef.current !== null}`;
+    if (resetRef.current === key) return;
+    resetRef.current = key;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    tokenRef.current += 1;
+    setHistory((current) => (current !== null && current.taskId === taskId && current.client === clientRef.current ? current : null));
+    setError(null);
+    if (taskId !== null && clientRef.current !== null) {
+      void load("first");
+    }
+  }, [clientRef, load, revision, taskId]);
+
+  const loadMore = useCallback(() => load("more"), [load]);
+  const retry = useCallback(() => load("first"), [load]);
+
+  const current =
+    history !== null && history.taskId === taskId && history.client === clientRef.current ? history : null;
+
+  return {
+    rounds: current?.rounds ?? [],
+    loading,
+    loadingMore,
+    error,
+    hasMore: current?.hasMore ?? false,
+    loadMore,
+    retry,
+    awaitingFirstPage:
+      current === null &&
+      taskId !== null &&
+      clientRef.current !== null &&
+      !loading &&
+      error === null,
+  };
+}
+
+/** One Round's detail, fenced to the selection, the Round number and the session. */
+export function useRoundDetail({
+  taskId,
+  number,
+  clientRef,
+  revision = 0,
+}: {
+  readonly taskId: string | null;
+  readonly number: number | null;
+  readonly clientRef: RefObject<HubClient | null>;
+  /** Changes when the Task or its derived Round stats change; re-reads the open Round. */
+  readonly revision?: number;
+}): {
+  readonly detail: RoundDetail | null;
+  readonly loading: boolean;
+  readonly error: string | null;
+} {
+  const [detail, setDetail] = useState<RoundDetail | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const tokenRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const client = clientRef.current;
+    if (taskId === null || number === null || client === null) {
+      setDetail(null);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+    const token = ++tokenRef.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setLoading(true);
+    setError(null);
+    void client
+      .getTaskRound(taskId, number, controller.signal)
+      .then((read) => {
+        if (tokenRef.current !== token || controller.signal.aborted) return;
+        setDetail(read);
+      })
+      .catch((loadError: unknown) => {
+        if (tokenRef.current !== token || isAbortError(loadError)) return;
+        setDetail(null);
+        setError(loadError instanceof Error ? loadError.message : "The Round could not be loaded.");
+      })
+      .finally(() => {
+        if (tokenRef.current === token) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [clientRef, number, revision, taskId]);
+
+  return { detail, loading, error };
+}

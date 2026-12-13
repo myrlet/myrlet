@@ -1,9 +1,11 @@
-//! Harness Activity timeline storage: `seq`-ordered upserts, the run record, and reads.
+//! Harness Activity timeline storage: `seq`-ordered upserts, the retained run record, and
+//! reads filtered by Round.
 //!
 //! `POST /v1/worker/tasks/{taskId}/activity` upserts every item by `(task_id, seq)`, so a
 //! replay is never duplicated and an item first uploaded `running` is replaced when it ends.
 //! The Hub stores the canonical wire JSON verbatim and never interprets any Harness format.
-//! The run record merges field by field; the Summary replaces the stored one.
+//! The run record merges field by field on the Task's claim row. Round association and
+//! canonical Round output travel on the ordered lifecycle report, never here.
 
 use rusqlite::{params, Connection};
 
@@ -12,7 +14,6 @@ use protocol::{
     RunRecord, TaskId, WorkerId,
 };
 
-use crate::deliverable::EVENT_DELIVERABLE;
 use crate::error::StoreError;
 use crate::events::invalidation;
 use crate::task_row::{load_task, TaskRow};
@@ -33,6 +34,9 @@ fn payload_json(item: &ActivityItem) -> Result<String, StoreError> {
 }
 
 /// Upsert one item by `(task_id, seq)`; returns whether the stored row changed.
+///
+/// A canonical Round output is frozen once referenced: an upload that tries to rewrite it
+/// is refused rather than silently ignored, so the Round Result never changes.
 fn upsert_item(
     conn: &Connection,
     task_id: &TaskId,
@@ -40,44 +44,66 @@ fn upsert_item(
 ) -> Result<bool, StoreError> {
     let seq = stored_i64(item.seq, "sequence")?;
     let payload = payload_json(item)?;
+    let frozen: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM task_rounds r \
+         WHERE r.task_id = ?1 AND r.result_seq = ?2)",
+        params![task_id.as_str(), seq],
+        |row| row.get(0),
+    )?;
+    if frozen {
+        let stored: String = conn.query_row(
+            "SELECT payload_json FROM task_activity WHERE task_id = ?1 AND seq = ?2",
+            params![task_id.as_str(), seq],
+            |row| row.get(0),
+        )?;
+        if stored == payload {
+            return Ok(false);
+        }
+        return Err(StoreError::LifecycleConflict);
+    }
     let changed = conn.execute(
-        "INSERT INTO task_activity (task_id, seq, payload_json) \
-         VALUES (?1, ?2, ?3) \
+        "INSERT INTO task_activity (task_id, seq, round_number, parent_seq, payload_json) \
+         VALUES (?1, ?2, ?3, ?4, ?5) \
          ON CONFLICT(task_id, seq) DO UPDATE SET \
+         round_number = excluded.round_number, parent_seq = excluded.parent_seq, \
          payload_json = excluded.payload_json \
-         WHERE task_activity.payload_json IS NOT excluded.payload_json",
-        params![task_id.as_str(), seq, payload],
+         WHERE task_activity.payload_json IS NOT excluded.payload_json \
+            OR task_activity.round_number IS NOT excluded.round_number \
+            OR task_activity.parent_seq IS NOT excluded.parent_seq",
+        params![
+            task_id.as_str(),
+            seq,
+            item.round_number.map(i64::from),
+            item.parent_seq
+                .map(|parent| stored_i64(parent, "parent sequence"))
+                .transpose()?,
+            payload
+        ],
     )?;
     Ok(changed > 0)
 }
 
-/// Merge one run record into the Task's stored run columns as known.
+/// Merge one run record into the claim's stored run columns as known.
+///
+/// The run facts survive claim release and are independent of per-Round usage.
 fn merge_run(
     tx: &rusqlite::Transaction<'_>,
     task: &TaskRow,
     run: &RunRecord,
 ) -> Result<bool, StoreError> {
     let mut next = run.clone();
-    if let Some(old) = &task.run {
+    if let Some(old) = task.run() {
         next.model = next.model.or_else(|| old.model.clone());
         next.session_id = next.session_id.or_else(|| old.session_id.clone());
         next.started_at_ms = next.started_at_ms.or(old.started_at_ms);
         next.ended_at_ms = next.ended_at_ms.or(old.ended_at_ms);
         next.end_outcome = next.end_outcome.or(old.end_outcome);
-        if let Some(previous) = old.usage {
-            let usage = next.usage.get_or_insert_default();
-            usage.input_tokens = usage.input_tokens.or(previous.input_tokens);
-            usage.output_tokens = usage.output_tokens.or(previous.output_tokens);
-            usage.cache_read_tokens = usage.cache_read_tokens.or(previous.cache_read_tokens);
-            usage.cache_write_tokens = usage.cache_write_tokens.or(previous.cache_write_tokens);
-            usage.reasoning_tokens = usage.reasoning_tokens.or(previous.reasoning_tokens);
-        }
         if &next == old {
             return Ok(false);
         }
     }
     tx.execute(
-        "UPDATE tasks SET run_json = ?1 WHERE id = ?2",
+        "UPDATE task_claims SET run_json = ?1 WHERE task_id = ?2",
         params![serde_json::to_string(&next)?, task.id.as_str()],
     )?;
     Ok(true)
@@ -86,6 +112,7 @@ fn merge_run(
 /// Store one Activity upload for a Task this Worker claimed.
 ///
 /// Activity never changes Task status; the event is emitted only when something changed.
+/// Accepted results and other draining reports remain writable after a Task is cancelled.
 pub fn record_activity(
     conn: &mut Connection,
     worker_id: &WorkerId,
@@ -100,46 +127,33 @@ pub fn record_activity(
     for item in &request.items {
         activity_changed |= upsert_item(&tx, task_id, item)?;
     }
+    let mut run_changed = false;
     if let Some(run) = &request.run {
-        activity_changed |= merge_run(&tx, &task, run)?;
+        run_changed = merge_run(&tx, &task, run)?;
     }
-    let mut events = Vec::new();
-    if activity_changed {
-        events.push(invalidation(
+    let changed = activity_changed || run_changed;
+    let events = if changed {
+        vec![invalidation(
             EVENT_ACTIVITY,
             serde_json::json!({ "taskId": task_id.as_str() }),
             now_ms,
-        ));
-    }
-    // The Summary is the Deliverable's Summary part, not an Activity item: it emits its own
-    // invalidation kind and leaves the ordered Activity timeline untouched.
-    let mut summary_changed = false;
-    if let Some(summary) = &request.summary {
-        if task.deliverable_summary.as_deref() != Some(summary.as_str()) {
-            tx.execute(
-                "UPDATE tasks SET deliverable_summary = ?1 WHERE id = ?2",
-                params![summary, task_id.as_str()],
-            )?;
-            summary_changed = true;
-            events.push(invalidation(
-                EVENT_DELIVERABLE,
-                serde_json::json!({ "taskId": task_id.as_str() }),
-                now_ms,
-            ));
-        }
-    }
+        )]
+    } else {
+        Vec::new()
+    };
     tx.commit()?;
     Ok((
         ActivityUploadReceipt {
             task_id: task_id.clone(),
             stored: request.items.len() as u64,
-            changed: activity_changed || summary_changed,
+            changed,
         },
         events,
     ))
 }
 
-/// Read a `seq`-ordered activity page after `after`, bounded by `limit`.
+/// Read a `seq`-ordered activity page after `after`, bounded by `limit`, optionally
+/// filtered to one Round.
 ///
 /// `after` is exclusive; `None` starts before the first item (sequence `0`).
 pub fn read_activity(
@@ -147,6 +161,7 @@ pub fn read_activity(
     task_id: &TaskId,
     after: Option<u64>,
     limit: usize,
+    round: Option<u32>,
 ) -> Result<ActivityPage, StoreError> {
     let fetch = limit.saturating_add(1);
     let lower = after
@@ -155,14 +170,17 @@ pub fn read_activity(
         })
         .transpose()?
         .unwrap_or(-1);
+    let round_filter = round.map(i64::from);
     let mut stmt = conn.prepare(
         "SELECT seq, payload_json FROM task_activity \
-         WHERE task_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3",
+         WHERE task_id = ?1 AND seq > ?2 AND (?3 IS NULL OR round_number = ?3) \
+         ORDER BY seq ASC LIMIT ?4",
     )?;
     let rows = stmt.query_map(
         params![
             task_id.as_str(),
             lower,
+            round_filter,
             i64::try_from(fetch).unwrap_or(i64::MAX)
         ],
         |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),

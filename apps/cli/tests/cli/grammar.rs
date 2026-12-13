@@ -33,6 +33,7 @@ fn label(command: &Command) -> &'static str {
         Command::List(ListCommand::Devices { local: false }) => "list devices",
         Command::List(ListCommand::Devices { local: true }) => "list devices --local",
         Command::Show(ShowCommand::Task { .. }) => "show task",
+        Command::Show(ShowCommand::Round { .. }) => "show round",
         Command::Show(ShowCommand::Worker { .. }) => "show worker",
         Command::Show(ShowCommand::Space { .. }) => "show space",
         Command::Show(ShowCommand::Prompt { .. }) => "show prompt",
@@ -59,6 +60,7 @@ fn label(command: &Command) -> &'static str {
         Command::Tasks(TasksCommand::Take { .. }) => "take",
         Command::Tasks(TasksCommand::Tree { .. }) => "tree",
         Command::Tasks(TasksCommand::Activity { .. }) => "activity",
+        Command::Tasks(TasksCommand::Rounds { .. }) => "rounds",
         Command::Tasks(TasksCommand::Eligibility { .. }) => "eligibility",
         Command::Tasks(TasksCommand::Append { request, .. })
         | Command::Tasks(TasksCommand::Close { request, .. }) => request.operation.as_str(),
@@ -227,6 +229,19 @@ fn every_command_parses_to_its_operation() {
             &["activity", "R1DX502S605EFK24", "--after", "4"],
             "activity",
         ),
+        (
+            &["activity", "R1DX502S605EFK24", "--round", "2"],
+            "activity",
+        ),
+        (&["rounds", "R1DX502S605EFK24"], "rounds"),
+        (
+            &["rounds", "R1DX502S605EFK24", "--after", "1", "--limit", "50"],
+            "rounds",
+        ),
+        (
+            &["show", "R1DX502S605EFK24", "--round", "2"],
+            "show round",
+        ),
         (&["eligibility", "R1DX502S605EFK24"], "eligibility"),
         (
             &[
@@ -235,6 +250,17 @@ fn every_command_parses_to_its_operation() {
                 "--message",
                 "also this",
                 "--steer",
+            ],
+            "append",
+        ),
+        (
+            &[
+                "append",
+                "R1DX502S605EFK24",
+                "--message",
+                "after round two",
+                "--after-round",
+                "2",
             ],
             "append",
         ),

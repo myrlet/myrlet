@@ -25,10 +25,13 @@ pub async fn snapshot(
 ) -> Result<Response, ApiError> {
     auth::require_global_reader(&state, &headers).await?;
     crate::http::read_page(&state, async {
-        let snapshot = state
+        let mut snapshot = state
             .store
             .list_snapshot(state.online_map(), SNAPSHOT_MAX_TASKS, now_ms())
             .await?;
+        for task in &mut snapshot.tasks {
+            crate::http::tasks::decorate_summary(&state, task);
+        }
         Ok(Json(snapshot).into_response())
     })
     .await

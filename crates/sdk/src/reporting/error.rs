@@ -1,6 +1,9 @@
 //! Worker reporting failures and the claim-reply conflict classification.
 
-use protocol::{ClaimTaskResponse, ErrorResponse, ProgressValidationError, ResultValidationError};
+use protocol::{
+    ClaimTaskResponse, ErrorResponse, LifecycleValidationError, ProgressValidationError,
+    ResultValidationError,
+};
 
 /// Classify a `409` claim reply by its stable Hub error code.
 ///
@@ -29,7 +32,7 @@ pub(crate) fn claim_conflict(
 /// Stable Hub code for a claim whose complete Context exceeds the budget.
 const CONTEXT_TOO_LARGE: &str = "ContextSnapshotTooLarge";
 
-/// Progress/Finish/Result/Activity reporting failures.
+/// Progress/Lifecycle/Result/Activity reporting failures.
 #[derive(Debug, thiserror::Error)]
 pub enum ReportError {
     #[error("task {0} write was rejected for a superseded connection")]
@@ -54,6 +57,8 @@ pub enum ReportError {
     },
     #[error(transparent)]
     InvalidProgress(#[from] ProgressValidationError),
+    #[error(transparent)]
+    InvalidLifecycle(#[from] LifecycleValidationError),
     #[error(transparent)]
     InvalidResult(#[from] ResultValidationError),
 }

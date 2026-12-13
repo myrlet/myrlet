@@ -1,0 +1,596 @@
+#![allow(unused_imports)]
+
+//! Ordered lifecycle reporting, Round reads, and control fencing (`hub-api.md`,
+//! `worker-protocol.md#lifecycle-reporting`).
+//!
+//! These cases assert the HTTP status and camelCase wire shape each route adds on top of the
+//! Store's state semantics: ordered `seq` acceptance, exact-retry dedupe, `/rounds` reads,
+//! claim authorization of the round list, and the `afterRound` control guard forwarded to the
+//! Worker.
+
+use crate::common::{self, *};
+
+/// POST one lifecycle report and return its status and body.
+async fn lifecycle(
+    hub: &Hub,
+    credential: &str,
+    connection: &str,
+    task_id: &str,
+    report: Value,
+) -> (u16, Value) {
+    hub.post_worker(
+        &format!("/v1/worker/tasks/{task_id}/lifecycle"),
+        credential,
+        connection,
+        &report.to_string(),
+    )
+    .await
+}
+
+fn report(seq: u64, event: Value) -> Value {
+    json!({ "seq": seq, "observedAtMs": 1_000 + seq as i64, "event": event })
+}
+
+/// Enroll one Worker and claim a fresh Task, returning `(worker, credential, socket, task)`.
+async fn claimed(hub: &Hub) -> (String, String, Socket, String) {
+    let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "rounds")
+        .await;
+    (worker_id, credential, socket, task_id)
+}
+
+#[tokio::test]
+async fn ordered_begin_settle_finish_opens_and_closes_rounds() {
+    let hub = start().await;
+    let (_worker_id, credential, _socket, task_id) = claimed(&hub).await;
+    let connection = hub
+        .state()
+        .current_connection(&WorkerId::new(&_worker_id))
+        .expect("live connection");
+
+    // A committed claim enters `starting` with no Round yet.
+    assert_eq!(
+        hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["task"]["status"],
+        "starting"
+    );
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(1, json!({ "kind": "begin", "roundNumber": 1 })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["seq"], 1);
+    assert_eq!(body["duplicate"], false);
+
+    // The open Round appears in the ascending Round page.
+    let rounds = hub.get_admin(&format!("/v1/tasks/{task_id}/rounds")).await;
+    assert_eq!(rounds.0, 200, "{}", rounds.1);
+    assert_eq!(rounds.1["rounds"][0]["number"], 1);
+    assert_eq!(rounds.1["rounds"][0]["taskId"], task_id);
+    assert!(rounds.1["rounds"][0]["endedAtMs"].is_null());
+    assert!(rounds.1["nextAfter"].is_null());
+    let detail = hub.get_admin(&format!("/v1/tasks/{task_id}/rounds/1")).await;
+    assert_eq!(detail.0, 200, "{}", detail.1);
+    assert_eq!(detail.1["number"], 1);
+    assert!(detail.1["progress"].is_null());
+    assert!(detail.1["result"].is_null());
+
+    // Settle Round 1 while the Task becomes `idle`.
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(2, json!({ "kind": "settle", "roundNumber": 1, "reason": "idle" })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["seq"], 2);
+    let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(shown.1["task"]["status"], "idle");
+    assert_eq!(shown.1["task"]["rounds"]["current"], serde_json::Value::Null);
+    assert_eq!(shown.1["task"]["rounds"]["settled"], 1);
+    let settled = hub.get_admin(&format!("/v1/tasks/{task_id}/rounds/1")).await;
+    assert_eq!(settled.1["reason"], "idle");
+    assert!(!settled.1["endedAtMs"].is_null());
+
+    // A second Round only opens after the idle boundary.
+    lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(3, json!({ "kind": "starting", "requestId": "req_1" })),
+    )
+    .await;
+    let (status, _) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(4, json!({ "kind": "begin", "roundNumber": 2, "requestId": "req_1" })),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let rounds = hub.get_admin(&format!("/v1/tasks/{task_id}/rounds?limit=1")).await;
+    assert_eq!(rounds.1["rounds"].as_array().unwrap().len(), 1);
+    assert_eq!(rounds.1["rounds"][0]["number"], 1);
+    assert_eq!(rounds.1["nextAfter"], 1);
+    let next = hub
+        .get_admin(&format!("/v1/tasks/{task_id}/rounds?after=1"))
+        .await;
+    assert_eq!(next.1["rounds"][0]["number"], 2);
+    assert_eq!(next.1["rounds"][0]["requestId"], "req_1");
+    assert!(next.1["nextAfter"].is_null());
+
+    // Finish closes the second Round and releases the claim.
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(5, json!({ "kind": "settle", "roundNumber": 2, "reason": "idle" })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(6, json!({ "kind": "finish" })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["taskStatus"], "finished");
+    let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(shown.1["task"]["status"], "finished");
+    assert_eq!(shown.1["task"]["rounds"]["observed"], 2);
+    assert_eq!(shown.1["task"]["rounds"]["settled"], 2);
+}
+
+#[tokio::test]
+async fn a_stale_gap_or_conflicting_lifecycle_report_is_rejected() {
+    let hub = start().await;
+    let (_worker_id, credential, _socket, task_id) = claimed(&hub).await;
+    let connection = hub
+        .state()
+        .current_connection(&WorkerId::new(&_worker_id))
+        .expect("live connection");
+
+    // A gap (starting at 2) is refused and commits nothing.
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(2, json!({ "kind": "begin", "roundNumber": 1 })),
+    )
+    .await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["error"], "InvalidTransition");
+
+    // Seq 1 begins Round 1.
+    let (status, _) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(1, json!({ "kind": "begin", "roundNumber": 1 })),
+    )
+    .await;
+    assert_eq!(status, 200);
+
+    // An exact retry (same seq, same digest) is an idempotent duplicate.
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(1, json!({ "kind": "begin", "roundNumber": 1 })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["duplicate"], true);
+
+    // Reusing seq 1 with a different event is a conflict.
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(1, json!({ "kind": "finish" })),
+    )
+    .await;
+    assert_eq!(status, 409, "{body}");
+
+    // Finish before an open Round settles is refused: settlement must precede Finish.
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(2, json!({ "kind": "finish" })),
+    )
+    .await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["error"], "InvalidTransition");
+}
+
+/// A non-Harness Worker (the `process` Executor) reports Rounds without any Turn, Session or
+/// usage telemetry: the common Round contract never requires finer native structure.
+#[tokio::test]
+async fn a_non_harness_worker_reports_rounds_without_native_turns() {
+    let hub = start().await;
+    let (worker_id, credential) = hub.pair().await;
+    let inventory = json!({
+        "slots": 1,
+        "capabilities": [],
+        "executors": [{ "kind": "process", "models": [] }],
+    });
+    let (mut socket, connection) = hub
+        .connect_with_inventory(&worker_id, &credential, inventory)
+        .await;
+    hub.approve(&worker_id).await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "process-rounds")
+        .await;
+
+    // A plain output Activity and Round settlement, no Turn/Session/Usage.
+    let activity = json!({
+        "items": [
+            { "seq": 0, "roundNumber": 1, "kind": "output", "data": { "text": "done" } }
+        ]
+    });
+    assert_eq!(
+        hub.post_worker(
+            &format!("/v1/worker/tasks/{task_id}/activity"),
+            &credential,
+            &connection,
+            &activity.to_string(),
+        )
+        .await
+        .0,
+        200
+    );
+    let settle = json!({
+        "seq": 1,
+        "observedAtMs": 2_000,
+        "event": {
+            "kind": "settle",
+            "roundNumber": 1,
+            "reason": "closed",
+            "output": { "seq": 0, "roundNumber": 1, "kind": "output", "data": { "text": "done" } }
+        }
+    });
+    let (status, body) = lifecycle(&hub, &credential, &connection, &task_id, settle).await;
+    assert_eq!(status, 200, "{body}");
+
+    let detail = hub.get_admin(&format!("/v1/tasks/{task_id}/rounds/1")).await;
+    assert_eq!(detail.0, 200, "{}", detail.1);
+    assert_eq!(detail.1["result"], "done", "the Round Result is the real output");
+    assert!(detail.1["usage"].is_null(), "unknown usage is not zero");
+
+    // Round-scoped Activity read returns the same item.
+    let scoped = hub
+        .get_admin(&format!("/v1/tasks/{task_id}/activity?round=1"))
+        .await;
+    assert_eq!(scoped.0, 200, "{}", scoped.1);
+    assert_eq!(scoped.1["items"][0]["kind"], "output");
+    assert_eq!(scoped.1["items"][0]["roundNumber"], 1);
+    // A round with no Activity yields an empty page.
+    let empty = hub
+        .get_admin(&format!("/v1/tasks/{task_id}/activity?round=9"))
+        .await;
+    assert_eq!(empty.0, 200, "{}", empty.1);
+    assert!(empty.1["items"].as_array().unwrap().is_empty());
+}
+
+/// The Round list is claim-authorized: only the claiming Worker reads its own Task's Rounds;
+/// a related-only Task never receives them, and an unrelated Task is concealed.
+#[tokio::test]
+async fn rounds_are_claim_authorized_and_related_only_tasks_never_see_them() {
+    let hub = start().await;
+    let root = queued_task(&hub, "auth-root", "Root").await;
+    let sibling = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("auth-sibling"),
+            Some(
+                &json!({ "title": "Sibling", "prompt": "p", "parentTaskId": root }).to_string(),
+            ),
+        )
+        .await
+        .1["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let claimed_task = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("auth-claimed"),
+            Some(
+                &json!({ "title": "Claimed", "prompt": "p", "parentTaskId": root }).to_string(),
+            ),
+        )
+        .await
+        .1["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let (worker_id, credential) = hub.pair().await;
+    let (_socket, connection) = hub.connect(&worker_id, &credential).await;
+    hub.approve(&worker_id).await;
+    // Drain wakeup hints until the claimed Task's.
+    let claim = hub
+        .post_worker(
+            "/v1/worker/claim",
+            &credential,
+            &connection,
+            &claim_body(&claimed_task),
+        )
+        .await;
+    assert_eq!(claim.0, 200, "{}", claim.1);
+
+    // The claiming Worker may read its own Task's Round list.
+    let own = hub
+        .request(
+            "GET",
+            &format!("/v1/tasks/{claimed_task}/rounds"),
+            Some(&credential),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(own.0, 200, "{}", own.1);
+    assert_eq!(own.1["rounds"], json!([]));
+
+    // A directly related Task is a limited summary with no Rounds: the Worker may not read
+    // its Round list or a single Round.
+    for path in [
+        format!("/v1/tasks/{sibling}/rounds"),
+        format!("/v1/tasks/{root}/rounds"),
+        format!("/v1/tasks/{sibling}/rounds/1"),
+    ] {
+        let hidden = hub
+            .request("GET", &path, Some(&credential), None, None)
+            .await;
+        assert_eq!(hidden.0, 404, "{path}: {}", hidden.1);
+        assert_eq!(hidden.1["error"], "NotFound", "{path}: {}", hidden.1);
+    }
+
+    // A global reader may read any Task's Round list.
+    let global = hub.get_admin(&format!("/v1/tasks/{sibling}/rounds")).await;
+    assert_eq!(global.0, 200, "{}", global.1);
+}
+
+#[tokio::test]
+async fn an_append_after_round_guard_is_forwarded_to_the_worker() {
+    let hub = start().await;
+    let (worker_id, _credential, mut socket, task_id) = claimed(&hub).await;
+    let connection = hub
+        .state()
+        .current_connection(&WorkerId::new(&worker_id))
+        .expect("live connection");
+    lifecycle(
+        &hub,
+        &_credential,
+        &connection,
+        &task_id,
+        report(1, json!({ "kind": "begin", "roundNumber": 1 })),
+    )
+    .await;
+
+    let append = json!({
+        "requestId": "req_after",
+        "operation": "append",
+        "message": "Fix findings",
+        "afterRound": 1,
+    });
+    let path = format!("/v1/tasks/{task_id}/control");
+    let request = spawn_control(&hub, &path, &append.to_string());
+    let frame = next_control(&mut socket).await;
+    assert_eq!(frame["payload"]["operation"], "append");
+    assert_eq!(frame["payload"]["afterRound"], 1);
+    let message_id = frame["messageId"].as_str().unwrap().to_owned();
+    let reply = json!({
+        "taskId": task_id, "requestId": "req_after", "operation": "append",
+        "outcome": "accepted", "roundNumber": 2, "startsRound": true,
+    });
+    send_json(
+        &mut socket,
+        json!({
+            "v": WORKER_PROTOCOL_VERSION, "kind": "task.control_result",
+            "messageId": "msg_reply", "workerId": worker_id, "sentAtMs": 1,
+            "replyTo": message_id, "payload": reply,
+        }),
+    )
+    .await;
+    let (status, body, _) = request.await.unwrap();
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["outcome"], "accepted");
+    assert_eq!(body["roundNumber"], 2);
+    assert_eq!(body["startsRound"], true);
+
+    // A close carrying `afterRound` is malformed.
+    let (status, body) = hub
+        .post_admin(
+            "/v1/tasks/x-noop/control",
+            None,
+            Some(r#"{"requestId":"r","operation":"close","afterRound":1}"#),
+        )
+        .await;
+    assert_eq!(status, 400, "{body}");
+}
+
+/// A Settle report carries its Progress and output together, so the *combined* body must
+/// respect the ingress bound: an oversized combined report is rejected before any commit.
+#[tokio::test]
+async fn an_oversized_combined_settle_report_is_rejected_before_commit() {
+    let hub = start().await;
+    let (_worker_id, credential, _socket, task_id) = claimed(&hub).await;
+    let connection = hub
+        .state()
+        .current_connection(&WorkerId::new(&_worker_id))
+        .expect("live connection");
+    lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(1, json!({ "kind": "begin", "roundNumber": 1 })),
+    )
+    .await;
+
+    // A Settle whose output text alone exceeds the request body bound is `413`.
+    let huge = "x".repeat(protocol::MAX_REQUEST_BODY_BYTES);
+    let settle = json!({
+        "seq": 2,
+        "observedAtMs": 2_000,
+        "event": {
+            "kind": "settle",
+            "roundNumber": 1,
+            "reason": "idle",
+            "output": { "seq": 0, "roundNumber": 1, "kind": "output", "data": { "text": huge } }
+        }
+    });
+    let (status, body) = lifecycle(&hub, &credential, &connection, &task_id, settle).await;
+    assert_eq!(status, 413, "{body}");
+    assert_eq!(body["error"], "PayloadTooLarge");
+    // The rejected oversized report committed nothing: Round 1 is still open.
+    let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(shown.1["task"]["status"], "running");
+    assert_eq!(shown.1["task"]["rounds"]["current"], 1);
+}
+
+/// An oversized `Progress` body is rejected before commit and leaves the Task unchanged.
+#[tokio::test]
+async fn an_oversized_progress_report_is_rejected() {
+    let hub = start().await;
+    let (_worker_id, credential, _socket, task_id) = claimed(&hub).await;
+    let connection = hub
+        .state()
+        .current_connection(&WorkerId::new(&_worker_id))
+        .expect("live connection");
+    lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(1, json!({ "kind": "begin", "roundNumber": 1 })),
+    )
+    .await;
+    let huge = json!({
+        "roundNumber": 1,
+        "observedAtMs": 1_000,
+        "progress": [{ "index": 1, "title": "x".repeat(protocol::MAX_REQUEST_BODY_BYTES), "status": "running", "estimateMin": 1 }],
+    });
+    let (status, body) = hub
+        .post_worker(
+            &format!("/v1/worker/tasks/{task_id}/progress"),
+            &credential,
+            &connection,
+            &huge.to_string(),
+        )
+        .await;
+    assert_eq!(status, 413, "{body}");
+    assert_eq!(body["error"], "PayloadTooLarge");
+}
+
+/// A superseded connection cannot report lifecycle, and a foreign Worker can never report for
+/// a Task it does not claim: neither can drive an old Idle or mutate the claim.
+#[tokio::test]
+async fn lifecycle_is_fenced_to_the_current_claiming_connection() {
+    let hub = start().await;
+    let (worker_id, credential, _socket, task_id) = claimed(&hub).await;
+    let stale_connection = hub
+        .state()
+        .current_connection(&WorkerId::new(&worker_id))
+        .expect("live connection");
+
+    // Reconnect: the original token is superseded.
+    let (_new, new_connection) = hub.connect(&worker_id, &credential).await;
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &stale_connection,
+        &task_id,
+        report(1, json!({ "kind": "begin", "roundNumber": 1 })),
+    )
+    .await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["error"], "StaleWrite");
+    assert_eq!(
+        hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["task"]["status"],
+        "starting"
+    );
+
+    // A foreign Worker, even with a valid credential and its own connection, cannot report
+    // for a Task it does not claim.
+    let (other_worker, other_credential) = hub.pair().await;
+    let (_other_socket, other_connection) = hub.connect(&other_worker, &other_credential).await;
+    hub.approve(&other_worker).await;
+    let (status, body) = lifecycle(
+        &hub,
+        &other_credential,
+        &other_connection,
+        &task_id,
+        report(1, json!({ "kind": "begin", "roundNumber": 1 })),
+    )
+    .await;
+    assert!(
+        status == 401 || status == 403,
+        "a foreign Worker is refused: {status} {body}"
+    );
+
+    // The current connection still commits.
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &new_connection,
+        &task_id,
+        report(1, json!({ "kind": "begin", "roundNumber": 1 })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["task"]["status"],
+        "running"
+    );
+}
+
+fn spawn_control(
+    hub: &Hub,
+    path: &str,
+    body: &str,
+) -> tokio::task::JoinHandle<(u16, Value, std::time::Instant)> {
+    let url = format!("{}{path}", hub.base);
+    let body = body.to_owned();
+    tokio::spawn(async move {
+        let response = reqwest::Client::new()
+            .post(url)
+            .bearer_auth(common::ADMIN)
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        let value = response.json().await.unwrap_or(Value::Null);
+        (status, value, std::time::Instant::now())
+    })
+}
+
+/// Read Hub frames until the next `task.control`, skipping wakeup hints.
+async fn next_control(socket: &mut Socket) -> Value {
+    loop {
+        let frame = read_frame(socket).await;
+        if frame["kind"] == "task.control" {
+            return frame;
+        }
+    }
+}

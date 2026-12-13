@@ -59,11 +59,11 @@ Start with the suite that crosses the boundary you changed. The [local build ste
 | What you need to verify | Where to look |
 | --- | --- |
 | Shared Rust and Web projections | `cargo test -p protocol --test web_contract` and `src/test/protocolContract.test.ts` in the Web suite check the [same wire fixtures](../../apps/web/src/test/fixtures/protocol/). `cargo test -p protocol --test command_contract` checks write requests, receipts and control replies. |
-| The CLI submits a Task, the Hub dispatches it, and the Worker reports Progress and Result | [Cross-process scenarios](../../apps/hub/tests/e2e_resilience/), including [the process fixture](../../apps/hub/tests/e2e_resilience/e2e_process.rs) |
-| Hub HTTP/WSS authorization, connection fencing, Activity, or SSE invalidation | [Hub API tests](../../apps/hub/tests/api/) |
-| A Worker reconnects, recovers after a restart, or retries an unacknowledged report | [Worker runtime tests](../../apps/worker/tests/runtime/) |
-| An adapter interprets Harness output or a local Task record survives recovery | [Worker core](../../crates/worker/src/activity/) and [Worker integration tests](../../crates/worker/tests/) |
-| A state transition or ownership check commits atomically | [Store tests](../../crates/store/tests/) |
+| The CLI submits a Task, a Worker claims it, and the Worker opens Rounds and reports per-Round Progress, the Task Result, and settlement | [Cross-process scenarios](../../apps/hub/tests/e2e_resilience/), including [the process fixture](../../apps/hub/tests/e2e_resilience/e2e_process.rs) |
+| Hub HTTP/WSS authorization, connection fencing, Activity, ordered lifecycle reports, or SSE invalidation | [Hub API tests](../../apps/hub/tests/api/) |
+| A Worker reconnects, recovers after a restart, or retries an unacknowledged lifecycle report | [Worker runtime tests](../../apps/worker/tests/runtime/) |
+| An adapter interprets Harness output or a local Task record and Round progress survive recovery | [Worker core](../../crates/worker/src/activity/) and [Worker integration tests](../../crates/worker/tests/) |
+| A state transition, Round boundary, or ownership check commits atomically | [Store tests](../../crates/store/tests/) |
 | Native Harness interaction, fresh native Session launch, or recovery against the installed Pi, Claude Code, or Codex | [Real-Harness acceptance](#real-harness-acceptance) (opt-in) |
 
 The cross-process suite uses disposable data roots and loopback ports. To run it after building the workspace binaries:
@@ -72,7 +72,7 @@ The cross-process suite uses disposable data roots and loopback ports. To run it
 cargo test -p hub --test e2e_resilience
 ```
 
-The Process fixture exercises dispatch and reporting without an LLM. The default `cargo test --workspace --all-targets` run includes the cross-process E2E suite.
+The Process fixture exercises claim and reporting without an LLM. The default `cargo test --workspace --all-targets` run includes the cross-process E2E suite.
 
 Real-Harness acceptance against installed Claude Code, Codex, and Pi is intentionally opt-in: those tests require real Harness installations and provider credentials, and spend model tokens. They are marked `#[ignore]` so ordinary PR CI does not silently consume those credentials or budgets. Run them explicitly in an isolated Worker environment, using the [Harness setup guide](../guides/harness-setup.md):
 
@@ -96,6 +96,8 @@ MYRLET_REAL_HARNESS=pi,claude,codex cargo test -p hub --test e2e_resilience \
 
 The Worker inherits the caller's environment. Export disposable native stores before running so the suite never writes to your own Harness state, for example `CODEX_HOME` (a `0700` copy holding only the needed `config.toml`), `CLAUDE_CONFIG_DIR`, and `PI_CODING_AGENT_SESSION_DIR`. The suite removes variables that would attach a launched Harness to a parent Claude Code session. Evidence lines start with `[evidence]`. `MYRLET_REAL_KEEP=1` keeps each disposable directory. With `MYRLET_REAL_HOLD=1`, the Web scenario writes `web.json` (`0600`) with the Hub URL and token and waits for a `release` file, so a browser can inspect the read-only Task detail projection.
 
+Round-boundary acceptance needs real Idle evidence, not elapsed time. A passing real-Harness run observes at least one Task with a Round that settles while the execution stays live, a subsequent authorized `append` that actually opens the next Round with the correlated request ID, and a Close that drains with status `closing` before a confirmed Finish releases the claim. Assert the Round Result of each settled Round and that `rounds.usage` is `null` rather than zero when the Harness reports no usage. Do not treat a missing optional observation as a failure of the Round.
+
 ## Cross-process acceptance scenarios
 
 Use these scenarios to review observable behavior across process boundaries when a supported scenario is not fully covered by an automated suite. They describe the implemented contract; the linked architecture documents are authoritative.
@@ -107,6 +109,10 @@ A build has been cancelled and its dependent review Task is still `held`. The Ow
 ### Two Harnesses finishing on one machine
 
 The prompt for execution A supplies `done` with A’s Task ID. A calls it and receives a local acknowledgment while its process is still alive. The Hub can have its Result before the Worker observes process-group end and reports Finish. After Slot reuse, replay A’s command and verify that B’s Result and lifecycle remain untouched. Compare the [local command boundary](../architecture/platform.md#execution-local-cli-commands) with the [Worker’s wakeup and claim](../architecture/worker-protocol.md#wakeup-and-claim).
+
+### One Task across several Rounds
+
+A manual Task settles its first Round and becomes `idle` while the claim and Slot stay attached. A further authorized `append` with `--after-round 1` starts Round 2 in the same native Session; the revised Progress lives under `rounds/2/` and the settled Round 1 Result is unchanged. A repeated `append` carrying a stale `--after-round` returns `RoundMismatch` and applies nothing, and a rejected idle input returns the Task to `idle` with no new Round. Close then moves the Task to `closing`, settles the open Round with reason `Closed`, and releases the claim only after a confirmed Finish.
 
 ### Offline `myrlet context` reads
 
@@ -127,8 +133,9 @@ The capture, reply, and budget rules are owned by [Scoped Prompts and Context �
 | --- | --- |
 | Worker A stays silent. The Hub wakes B, then both claim. | Before either claim the Task is `queued` with no claim. After the race exactly one claim exists. A lost claim acknowledgment recovers the winning assignment. |
 | Sync A times out, local content changes to B, and the Worker reconnects. | After the monotonic `observedAtMs` stamp advances and B is confirmed, delayed A cannot overwrite B. If A committed but its acknowledgment was lost, restart also converges to B. Exercise both cases independently for Progress and Result. |
-| A Harness rewrites `progress.json` and runs `myrlet progress <task-id>` while the Worker socket is down, then the Worker restarts. | The command failed with no local receipt; the durable pending intent and the observation stamp persisted before sending are replayed with the same stamp after reconnect, so the lost acknowledgement recovers without a newer value. A newer valid file is sent with a newer stamp, and an invalid or missing file preserves the last accepted Hub value. |
-| A stored Hub Result exists when the Worker restarts. | Incomplete recovery and read errors preserve it. After recovery, test an empty file and a confirmed deletion separately. Each clears the Hub Result, and repeating the sync leaves it absent. |
+| A Harness rewrites `rounds/<number>/progress.json` and runs `myrlet progress <task-id>` while the Worker socket is down, then the Worker restarts. | The command failed with no local receipt; the durable pending intent and the observation stamp persisted before sending are replayed with the same stamp after reconnect, so the lost acknowledgement recovers without a newer value. A newer valid file is sent with a newer stamp, and an invalid or missing file preserves the last accepted Hub value. A delayed write to an older Round directory is never attributed to the current Round. |
+| A stored Hub Result exists when the Worker restarts. | Incomplete recovery and read errors preserve it. After recovery, test an empty file and a confirmed deletion separately. Each clears the Hub Task Result, and repeating the sync leaves it absent. |
+| A lifecycle report is lost after the Worker persisted it but before the Hub acknowledged it. | The Worker resends the ordered report with the same `seq`; the Hub answers a duplicate receipt without re-applying the event, and a stale or gapped `seq` is rejected rather than applied to the wrong Round. |
 
 ### Boundaries these scenarios pin down
 

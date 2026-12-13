@@ -15,6 +15,7 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { SnapshotTaskSummary, SnapshotTaskSummaryFields, TaskStatus } from "../api/types";
+import { emptyRoundStats } from "../test/fixtures";
 import { AtlasTaskNode } from "./atlas/AtlasTaskNode";
 
 const CREATED_MS = 1_700_000_000_000;
@@ -25,6 +26,7 @@ function summary(
 ): SnapshotTaskSummary {
   const { id, title, status = "cancelled", ...rest } = overrides;
   return {
+    ...rest,
     id,
     parentTaskId: null,
     rootTaskId: id,
@@ -41,13 +43,15 @@ function summary(
     finishedAtMs: null,
     archivedAtMs: null,
     claimedWorkerId: null,
+    claimReleasedAtMs: rest.claimReleasedAtMs ?? null,
     slotId: null,
     executorKind: null,
-    cancelState: null,
-    progressSummary: null,
+    cancelState: rest.cancelState ?? null,
+    rounds: rest.rounds ?? emptyRoundStats(),
+    workerOnline: rest.workerOnline ?? false,
+    controlAvailable: rest.controlAvailable ?? false,
     activityCount: 0,
-    subtree: { total: 1, draft: 0, held: 0, queued: 0, dispatched: 0, finished: 0, cancelled: 1 },
-    ...rest,
+    subtree: { total: 1, draft: 0, held: 0, queued: 0, starting: 0, running: 0, idle: 0, closing: 0, finished: 0, cancelled: 1 },
   };
 }
 

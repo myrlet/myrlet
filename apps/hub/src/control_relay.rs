@@ -144,6 +144,8 @@ impl ControlRelay {
             outcome: reply.outcome,
             delivery: reply.delivery,
             reason: reply.reason,
+            round_number: reply.round_number,
+            starts_round: reply.starts_round,
         });
         true
     }

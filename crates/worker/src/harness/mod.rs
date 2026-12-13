@@ -34,6 +34,24 @@ pub(crate) mod state;
 
 use crate::activity::{Inner, Usage};
 
+/// One Worker-observed lifecycle transition handed from the driver to the runtime, pinned to
+/// the exact `events.jsonl` byte offset that proves it.
+///
+/// The driver emits interactive `Starting`, `Begin`, `Closing`, `Rejected`, and `Settle`
+/// transitions in serialized order; it never emits `Finish`, which the runtime reports only
+/// after the process group is proven gone. For `Begin`, `end_offset` is the byte offset *before*
+/// the native record that proved the work started. For `Settle`, it is the byte offset *after*
+/// the record that drained the work, so the runtime can enrich the settlement with the exact
+/// bytes. `persisted` resolves once the runtime has durably recorded the event; the driver
+/// waits on it boundedly before answering the caller.
+#[derive(Debug)]
+pub struct RoundSignal {
+    pub event: protocol::LifecycleEvent,
+    pub observed_at_ms: i64,
+    pub end_offset: u64,
+    pub persisted: tokio::sync::oneshot::Sender<()>,
+}
+
 /// The Harness families with a native headless bidirectional interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HarnessKind {

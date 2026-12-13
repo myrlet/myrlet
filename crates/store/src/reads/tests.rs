@@ -212,7 +212,7 @@ fn diagnostics_load_one_task_and_ignore_monitoring_tables() {
         crate::eligibility::diagnose(conn, &TaskId::new("task_00000000"), &online, 1)
     };
     let (report, reads) =
-        count_statements_containing(&conn, "FROM tasks WHERE id =", diagnose).unwrap();
+        count_statements_containing(&conn, "FROM tasks t LEFT JOIN task_claims c ON c.task_id = t.id WHERE t.id =", diagnose).unwrap();
     assert_eq!(report.diagnostics.online_eligible_worker_count, 1);
     assert_eq!(reads, 1);
     let (_, metric_reads) =
@@ -284,12 +284,9 @@ fn task_rows_are_read_by_column_name_not_position() {
     schema::initialize(&conn, false).unwrap();
     seed(&conn, 0, 1, 1);
     let id = TaskId::new("task_00000000");
+    let sql = format!("{} WHERE t.id = ?1", crate::task_row::full_select());
     let row = conn
-        .query_row(
-            "SELECT * FROM tasks WHERE id = ?1",
-            [id.as_str()],
-            crate::task_row::task_row,
-        )
+        .query_row(&sql, [id.as_str()], crate::task_row::task_row)
         .unwrap();
     assert_eq!(row.id, id);
     assert_eq!(row.status, Some(TaskStatus::Queued));
@@ -388,7 +385,7 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
 
     // The Record tree fetches one edge set per batch of full records.
     let (tree, dep_queries) =
-        count_statements_containing(&conn, "FROM task_deps WHERE task_id IN", |conn| {
+        count_statements_containing(&conn, "FROM task_dependencies WHERE task_id IN", |conn| {
             get_task_tree(conn, &root, TaskTreeDirection::Descendants, 3, 1_000)
         })
         .unwrap();
@@ -418,7 +415,7 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
     }
 
     let (record, dep_queries) =
-        count_statements_containing(&conn, "FROM task_deps WHERE task_id IN", |conn| {
+        count_statements_containing(&conn, "FROM task_dependencies WHERE task_id IN", |conn| {
             get_task(conn, &TaskId::new("task_c0000"))
         })
         .unwrap();
@@ -430,7 +427,7 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
     // The Summary projection still loads declared dependencies (one statement per chunk)
     // and keeps both dependencies and blockedBy correct on each chunk.
     let (snapshot, dep_queries) =
-        count_statements_containing(&conn, "FROM task_deps WHERE task_id IN", |conn| {
+        count_statements_containing(&conn, "FROM task_dependencies WHERE task_id IN", |conn| {
             list_snapshot(conn, &HashSet::new(), 1_000, 1)
         })
         .unwrap();
@@ -615,7 +612,6 @@ fn summary_reads_select_only_the_narrow_projection() {
         "definition_json",
         "run_json",
         "deliverable_result_markdown",
-        "deliverable_summary",
     ] {
         let (snapshot, count) = count_statements_containing(&conn, needle, |conn| {
             list_snapshot(conn, &HashSet::new(), 1_000, 1)

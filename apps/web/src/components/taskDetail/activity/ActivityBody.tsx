@@ -217,6 +217,26 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
         </div>
       );
     }
+    case "output": {
+      const data = item.data;
+      return (
+        <div className="activity-row-body">
+          <div className="activity-io-head">
+            <span className="activity-io-label">Final output</span>
+            <button
+              type="button"
+              className="button button-sm button-ghost activity-io-copy"
+              onClick={() => onCopyText("Activity output", data.text)}
+              title="Copy output"
+            >
+              <Copy size={11} strokeWidth={1.75} aria-hidden />
+              <span>Copy</span>
+            </button>
+          </div>
+          <pre className="raw-logs-message-text" tabIndex={0}>{data.text}</pre>
+        </div>
+      );
+    }
     case "unknown": {
       const data = item.data;
       return (

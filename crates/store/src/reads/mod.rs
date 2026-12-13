@@ -40,6 +40,30 @@ const CLAIM_SCAN_BATCH: usize = 256;
 /// One Task record assembled from the same batched derived data as every other read.
 pub(crate) use batch::record;
 
+/// Current-connection freshness keyed by identity, never by a bare Task ID.
+///
+/// `live` pairs exactly the `(workerId, taskId)` associations a current connection reported
+/// among its live interactive executions, so a Task is controllable only when the Worker that
+/// actually claims it proves a live control channel for it. A live ID from another Worker is
+/// ignored. This is freshness data only and never selects a business transition.
+#[derive(Debug, Clone, Default)]
+pub struct Freshness {
+    pub online: HashSet<WorkerId>,
+    pub live: HashSet<(WorkerId, TaskId)>,
+}
+
+impl Freshness {
+    pub fn is_online(&self, worker: &WorkerId) -> bool {
+        self.online.contains(worker)
+    }
+
+    /// Whether this exact claiming Worker proves a live control channel for the Task.
+    pub fn is_live(&self, row: &TaskRow) -> bool {
+        row.claimed_worker_id()
+            .is_some_and(|worker| self.live.contains(&(worker.clone(), row.id.clone())))
+    }
+}
+
 pub(crate) fn dependencies(conn: &Connection, id: &TaskId) -> Result<Vec<TaskId>, StoreError> {
     Ok(batch::load_dependencies(conn, std::slice::from_ref(id))?
         .remove(id)
@@ -49,13 +73,16 @@ pub(crate) fn dependencies(conn: &Connection, id: &TaskId) -> Result<Vec<TaskId>
 /// Declared dependencies that are not yet `finished`, from the shared batched projection.
 pub(crate) use batch::blocked_dependencies;
 
+/// `?,?,?` clause builder shared with the Round readers.
+pub(crate) use batch::placeholders;
+
 /// One-hop related summaries for a bounded ID set, batched like every other read.
 pub(crate) use batch::related_summaries;
 
 /// One authoritative Task record with its claim, blocking dependencies, latest Result,
 /// and subtree counts. Snapshot and list reads never attach the Result text.
 pub fn get_task(conn: &Connection, task_id: &TaskId) -> Result<TaskRecord, StoreError> {
-    batch::record(conn, &load_task(conn, task_id)?)
+    batch::record(conn, &load_task(conn, task_id)?, None)
 }
 
 /// Count bytes after JSON escaping, including the array brackets and separators.
@@ -167,7 +194,7 @@ pub fn get_task_tree(
     // small batch at a time, stopping as soon as the page is full.
     let tasks = bounded_page(&ids, RECORD_BATCH, |ids| {
         let rows = batch::load_rows_by_ids(conn, ids, batch::Projection::Record)?;
-        batch::records(conn, &rows)
+        batch::records(conn, &rows, None)
     })?;
     truncated |= tasks.len() < ids.len();
     Ok(TaskTreeResponse {
@@ -189,7 +216,9 @@ pub fn list_snapshot(
     let total: i64 = conn.query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))?;
     let total_tasks = u64::try_from(total).unwrap_or(0);
     let rows = list_task_rows(conn, max_tasks)?;
-    let tasks = bounded_page(&rows, PARAM_CHUNK, |chunk| batch::summaries(conn, chunk))?;
+    let tasks = bounded_page(&rows, PARAM_CHUNK, |chunk| {
+        batch::summaries(conn, chunk, online_map)
+    })?;
     Ok(GlobalSnapshot {
         schema_version: SNAPSHOT_SCHEMA_VERSION.to_string(),
         generated_at_ms: now_ms,
@@ -211,7 +240,8 @@ pub fn list_tasks(
 ) -> Result<TaskListResponse, StoreError> {
     let total_tasks = count_filtered_tasks(conn, query)?;
     let (rows, truncated) = list::list_filtered_task_rows(conn, query)?;
-    let tasks = bounded_page(&rows, PARAM_CHUNK, |chunk| batch::summaries(conn, chunk))?;
+    let tasks =
+        bounded_page(&rows, PARAM_CHUNK, |chunk| batch::summaries(conn, chunk, &HashSet::new()))?;
     let truncated = truncated || tasks.len() < rows.len();
     let next_cursor = tasks.last().filter(|_| truncated).map(|task| {
         TaskCursor {

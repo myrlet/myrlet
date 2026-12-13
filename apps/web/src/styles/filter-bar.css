@@ -203,7 +203,10 @@
 
 .filter-status-icon[data-tone="held"] { color: var(--status-held-fg); }
 .filter-status-icon[data-tone="queued"] { color: var(--status-queued-fg); }
-.filter-status-icon[data-tone="dispatched"] { color: var(--status-dispatched-fg); }
+.filter-status-icon[data-tone="starting"] { color: var(--status-starting-fg); }
+.filter-status-icon[data-tone="running"] { color: var(--status-running-fg); }
+.filter-status-icon[data-tone="idle"] { color: var(--status-idle-fg); }
+.filter-status-icon[data-tone="closing"] { color: var(--status-closing-fg); }
 .filter-status-icon[data-tone="finished"] { color: var(--status-finished-fg); }
 .filter-status-icon[data-tone="cancelled"] { color: var(--status-cancelled-fg); }
 

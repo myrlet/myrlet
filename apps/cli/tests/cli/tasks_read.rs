@@ -10,10 +10,9 @@ async fn list_import_workers_show_and_watch() {
     let (list, _) = ok(&["list", "tasks", "--json"], &url).await;
     let list: Value = serde_json::from_str(&list).unwrap();
     assert_eq!(list["tasks"].as_array().unwrap().len(), 1);
-    assert_eq!(list["tasks"][0]["progressSummary"]["resolvedSteps"], 1);
+    assert_eq!(list["tasks"][0]["rounds"]["observed"], 1);
     let (list, _) = ok(&["list", "tasks"], &url).await;
-    assert!(list.contains("steps 1/3 33%"), "{list}");
-    assert!(!list.contains("eta"), "{list}");
+    assert!(list.contains("ROUNDS"), "{list}");
 
     let file = temp_json("bundle", r#"{"tasks":[{"title":"A","prompt":"P"}]}"#);
     let (bundle_out, _) = ok(
@@ -190,7 +189,6 @@ async fn list_tasks_filters_and_stats_render() {
     assert!(human.contains("Workers: 1 online"), "{human}");
     assert!(human.contains("dependency-ready 1"), "{human}");
 }
-
 #[tokio::test]
 async fn submit_passes_structured_context_flags() {
     let hub = Hub::default();

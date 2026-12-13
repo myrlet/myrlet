@@ -39,9 +39,7 @@ fn context_reply() -> TaskContext {
         TaskId::new("R1DX502S605EFK24"),
         &snapshot,
         definition,
-        "/tmp/R1DX502S605EFK24".into(),
-        "/tmp/R1DX502S605EFK24/progress.json".into(),
-        "/tmp/R1DX502S605EFK24/result.md".into(),
+        protocol::TaskRuntimeFacts::new("/tmp/R1DX502S605EFK24".into(), Some(1)),
     )
 }
 

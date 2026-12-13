@@ -1,26 +1,28 @@
 //! Background reconciliation: Progress polls, Result polls, Activity uploads, and the
-//! exit-driven Finish. Each report is independent, waits for a live connection token, never
-//! writes a Harness-owned file, and never invents a terminal verdict.
+//! ordered lifecycle drain that ends with Finish. Each report is independent, waits for a
+//! live connection token, and never writes a Harness-owned file.
 //!
-//! Per-Task state is reached through the registry: the Activity tracker lives
-//! in the Task's own entry, and only that Task's reconciliation lock is taken.
+//! **Ordering boundary.** The serialized driver checkpoints each lifecycle transition
+//! locally (`lifecycle.rs`) and only then acknowledges it. This module submits those
+//! already-durable reports in order: the head of the queue only, one receipt at a time, so
+//! the Hub can never observe a gap, a stale sequence, or a Finish before its Round settles.
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use execution::LocalTaskRecord;
-use execution::Probe;
+use execution::{LocalTaskRecord, Probe};
 use futures::{stream, StreamExt};
-use protocol::TaskId;
+use protocol::{LifecycleEvent, RoundEndReason, TaskId};
 
 use super::activity::ActivityDisposition;
 use super::blocking;
+use super::lifecycle::{self, Flush};
 use super::registry::TaskEntry;
 use super::{RuntimeCore, PROGRESS_FALLBACK_POLL, REPORT_POLL};
 use worker_sdk::reporting::ReportError;
 
 impl RuntimeCore {
-    /// Record end of handling, then relay the final Activity, Progress, Finish, and Result.
+    /// Record end of handling, settle the open Round, and report Finish.
     pub(super) async fn run_exit_handler(self: Arc<Self>) {
         let receiver = self
             .on_exit_rx
@@ -38,8 +40,8 @@ impl RuntimeCore {
                     let execution_ref = ended.execution_ref.clone();
                     move |record| {
                         record.execution_ref = Some(execution_ref);
-                        record.mark_finish_pending_at(crate::now_ms());
                         record.group_observed_gone = true;
+                        record.mark_finish_pending_at(crate::now_ms());
                     }
                 })
                 .await
@@ -47,6 +49,10 @@ impl RuntimeCore {
                 tracing::warn!(task = %ended.task_id, %error, "end of handling was not saved");
             }
             drop(admission);
+            // The process group is proven gone: settle any Round the driver never settled,
+            // then Finish. Both are durable before a single byte leaves the Worker.
+            self.conclude_handling(&ended.task_id, RoundEndReason::Terminated)
+                .await;
             self.reconcile(&ended.task_id).await;
         }
     }
@@ -74,10 +80,14 @@ impl RuntimeCore {
                     if self.session.connection_id().is_none() {
                         continue;
                     }
-                    // One read per Task per tick inside reconciliation: a durable intent
+                    // One read per live Task per tick inside reconciliation: a durable intent
                     // replays, a changed file sends, and an unchanged one writes nothing.
                     for task_id in self.store.work_ids() {
-                        if self.store.get(&task_id).is_none_or(|r|r.finish_acked() && r.progress_pending.is_none()) {continue;}
+                        if self.store.get(&task_id).is_none_or(|r| {
+                            r.finish_acknowledged_or_owed() || r.open_round().is_none()
+                        }) {
+                            continue;
+                        }
                         let outcome = self.reconcile_progress(&task_id).await;
                         outcome.log(&task_id);
                     }
@@ -116,10 +126,75 @@ impl RuntimeCore {
                     None
                 });
                 if settled.is_some() {
+                    self.conclude_handling(&task_id, RoundEndReason::Terminated)
+                        .await;
                     self.mark_ended(&task_id).await;
                 }
             }
         }
+    }
+
+    /// Durably append the closing lifecycle reports: an explicit Settle for an open Round,
+    /// then Finish. Both are observed facts; neither is invented when the Round already
+    /// settled or never began.
+    pub(super) async fn conclude_handling(&self, task_id: &TaskId, reason: RoundEndReason) {
+        let Some(record) = self.store.get(task_id) else {
+            return;
+        };
+        let open = record.open_round().map(|round| round.number);
+        if open.is_none() && record.lifecycle_is_finishing() {
+            return;
+        }
+        let output = open.and_then(|_| self.final_output(&record));
+        let usage = open.and_then(|_| self.pending_usage(task_id));
+        let now = crate::now_ms();
+        if let Err(error) = blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
+            if record.finish_acknowledged_or_owed() { return; }
+            if let Some(round) = record.rounds.last_mut().filter(|round|round.ended_at_ms.is_none()) {
+                round.ended_at_ms = Some(now);
+                round.usage = usage;
+                round.output_seq = output.as_ref().map(|item|item.seq);
+                record.lifecycle.enqueue(lifecycle::synthesized_settle(round.number,reason,output,usage),now);
+            }
+            record.lifecycle.enqueue(LifecycleEvent::Finish,now);
+        })
+        .await
+        {
+            tracing::warn!(task = %task_id, %error, "closing lifecycle reports were not saved");
+        }
+    }
+
+    /// The real final output of a non-Harness execution, as a canonical Output Activity item.
+    ///
+    /// A Harness Round's canonical output is captured by its serialized driver (the real latest
+    /// complete assistant message); a plain process reports its own actual final output.
+    fn final_output(&self, record: &LocalTaskRecord) -> Option<Box<protocol::ActivityItem>> {
+        if execution::HarnessKind::for_kind(record.executor_kind).is_some() {
+            return None;
+        }
+        let bytes = std::fs::read(record.events_path()).ok()?;
+        let text = lifecycle::process_final_output(&bytes)?;
+        let mut item = protocol::ActivityItem::new(
+            0,
+            protocol::ActivityData::Output(protocol::OutputData { text }),
+        );
+        item.round_number = record.next_round_number().checked_sub(1);
+        Some(Box::new(item))
+    }
+
+    /// The usage the Harness observed since the open Round began.
+    ///
+    /// Usage is never stored as a Task total: a Round reports the running native total it
+    /// observed, and an unreported Round carries none.
+    fn pending_usage(&self, task_id: &TaskId) -> Option<protocol::Usage> {
+        let entry = self.registry.get(task_id)?;
+        let usage = entry.with_activity(|tracker| tracker.facts().usage.clone())?;
+        let reported = usage.input_tokens.is_some()
+            || usage.output_tokens.is_some()
+            || usage.cache_read_tokens.is_some()
+            || usage.cache_write_tokens.is_some()
+            || usage.reasoning_tokens.is_some();
+        reported.then_some(usage)
     }
 
     /// Serialize all reconciliation of one Task behind its own lock, so the poll loop, the
@@ -144,16 +219,17 @@ impl RuntimeCore {
         let Some(record) = self.store.get(task_id) else {
             return;
         };
-        // Keep Finish locally pending through both final file observations. If we
-        // stop after Hub acceptance, an idempotent replay completes the pass.
         if record.settled() {
             return;
         }
-        let finish = record.finish_pending();
+        let ended = record.finish_pending();
+        if ended && !record.finish_acknowledged_or_owed() {
+            self.conclude_handling(task_id, RoundEndReason::Terminated).await;
+        }
         let activity = async {
             // The last bounded window may take multiple uploads. Unavailable
             // telemetry never holds Finish indefinitely or delays Result.
-            for _ in 0..if finish { 4 } else { 1 } {
+            for _ in 0..if ended { 8 } else { 1 } {
                 if self.upload_activity(&entry, &record, &connection_id).await {
                     break;
                 }
@@ -163,41 +239,57 @@ impl RuntimeCore {
             if !record.finish_acked() || record.result_pending.is_some() {
                 self.sync_result(&record, &connection_id).await;
             }
-            if with_progress || finish || record.progress_pending.is_some() {
-                self.reconcile_progress_locked(task_id).await.log(task_id);
+            if with_progress || record.progress_pending().is_some() {
+                if record.open_round().is_some() || record.progress_pending().is_some() {
+                    self.reconcile_progress_locked(task_id).await.log(task_id);
+                }
             }
         };
-        let handling = async {
+        let lifecycle = async {
             let _ = tokio::time::timeout(std::time::Duration::from_secs(2), activity).await;
-            if !finish {
+            if !ended {
+                // A live Task still submits ordered reports (Begin/Settle/Closing) promptly.
+                self.flush_lifecycle(task_id).await;
                 return false;
             }
-            entry.drop_activity();
-            match self.reporter.post_finish(&connection_id, task_id).await {
-                Ok(_) => true,
-                Err(ReportError::StaleWrite(_)) => {
-                    self.stale_write(&connection_id);
-                    false
-                }
-                Err(error) => {
-                    tracing::debug!(%task_id,%error,"Finish deferred");
-                    false
-                }
-            }
+            // Activity first, then the ordered queue: the Hub stores the Round's output and
+            // Activity before Finish commits.
+            self.drain_lifecycle(task_id).await
         };
-        let (acknowledged, ()) = tokio::join!(handling, files);
+        let (acknowledged, ()) = tokio::join!(lifecycle, files);
         if acknowledged {
-            if let Err(error) =
-                blocking::update_record(self.store.clone(), task_id.clone(), |record| {
-                    record.mark_finish_acked();
+            entry.drop_activity();
+            if let Err(error) = blocking::update_record(
+                self.store.clone(),
+                task_id.clone(),
+                |record| {
                     record.terminal_at_ms.get_or_insert_with(crate::now_ms);
-                })
-                .await
+                },
+            )
+            .await
             {
-                tracing::warn!(%task_id,%error,"Finish acknowledgement was not saved");
+                tracing::warn!(%task_id,%error,"terminal stamp was not saved");
             }
         }
         self.sync_deliverables(&record, &connection_id).await;
+    }
+
+    /// Submit the ordered lifecycle queue until it is drained, offline, or deferred.
+    ///
+    /// Returns `true` only when the queue is empty and the reported Finish was acknowledged,
+    /// so the caller can release the Activity tracker.
+    async fn drain_lifecycle(&self, task_id: &TaskId) -> bool {
+        loop {
+            match self.flush_lifecycle(task_id).await {
+                Flush::Drained => break,
+                Flush::Accepted => continue,
+                Flush::Deferred | Flush::Offline | Flush::Stale | Flush::NoTask => return false,
+            }
+        }
+        let Some(record) = self.store.get(task_id) else {
+            return false;
+        };
+        record.settled()
     }
 
     /// One bounded best-effort attempt. Never replay gaps.
@@ -238,7 +330,7 @@ impl RuntimeCore {
             if let Err(error) = blocking::update_record(
                 Arc::clone(&self.store),
                 record.task_id.clone(),
-                move |record| record.activity = checkpoint,
+                move |record| lifecycle::merge_activity(&mut record.activity, checkpoint),
             )
             .await
             {

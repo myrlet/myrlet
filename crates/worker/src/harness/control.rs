@@ -8,14 +8,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use protocol::{
-    CompletionPolicy, ControlAnswer, ControlOutcome, ControlReason, ExecutionRef, ExecutionState,
+    CompletionPolicy, ControlAnswer, ControlOutcome, ControlReason, ExecutionRef,
     TaskControlPayload, TaskId, NATIVE_CONTROL_BOUND_MS,
 };
 use tokio::process::ChildStdin;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::driver;
-use super::Harness;
+use super::{Harness, RoundSignal};
 use crate::adapter::runner::{ExecutionPhase, ProcessRunner};
 
 /// Ended executions remembered to answer `noLiveExecution` rather than `controlChannelLost`.
@@ -41,6 +41,9 @@ pub struct NativeLaunch {
     pub completion_policy: CompletionPolicy,
     pub task_dir: PathBuf,
     pub runner: ProcessRunner,
+    /// Lifecycle transitions the driver observes, in serialized order. Absent for a driver
+    /// built without a runtime that reports Rounds.
+    pub lifecycle: Option<mpsc::UnboundedSender<RoundSignal>>,
 }
 
 /// How the native Session open ended, reported to `submit`.
@@ -83,11 +86,10 @@ struct Live {
     /// after the process group ended but before the driver deregisters, so the phase tells
     /// the registry there is no live execution instead of reporting an unknown delivery.
     phase: watch::Receiver<ExecutionPhase>,
-    /// The claiming Task and whether its policy makes it a manual execution.
+    /// The claiming Task.
     task_id: TaskId,
-    manual: bool,
-    /// The driver's latest published execution observation; `None` once it ended.
-    state: watch::Receiver<Option<ExecutionState>>,
+    /// The driver's latest control availability; `None` once it ended.
+    control: watch::Receiver<Option<bool>>,
 }
 
 impl std::fmt::Debug for ControlMsg {
@@ -104,45 +106,39 @@ impl Registry {
     pub fn start(self: &Arc<Self>, launch: NativeLaunch) -> oneshot::Receiver<Opened> {
         let (opened_tx, opened) = oneshot::channel();
         let (commands_tx, commands) = mpsc::channel(8);
-        let (state_tx, state) = watch::channel(None);
+        let (control_tx, control) = watch::channel(None);
         let execution_ref = launch.execution_ref.clone();
         let task_id = launch.task_id.clone();
-        let manual = launch.completion_policy == CompletionPolicy::Manual;
         lock(&self.state).live.insert(
             execution_ref.clone(),
             Live {
                 commands: commands_tx,
                 phase: launch.phase.clone(),
                 task_id,
-                manual,
-                state,
+                control,
             },
         );
         let registry = Arc::clone(self);
         tokio::spawn(async move {
-            driver::run(launch, commands, opened_tx, state_tx).await;
+            driver::run(launch, commands, opened_tx, control_tx).await;
             registry.finished(&execution_ref);
         });
         opened
     }
 
-    /// The latest execution observation of every live manual execution, for the heartbeat.
+    /// The Task IDs of live executions whose native control channel is currently usable, for
+    /// the heartbeat's actionable-idle freshness sample.
     ///
-    /// A manual execution that ended, or whose control channel was lost, publishes `None`
-    /// and is omitted, so unknown is never reported as `idle`. Sampling acquires in-memory
-    /// locks only and never waits on native I/O.
-    pub fn execution_states(&self) -> Vec<(TaskId, ExecutionState)> {
+    /// Only the driver's serialized `control_available` flag is sampled — never an Execution
+    /// state — and an execution that ended, latched Close or lost its control is omitted, so
+    /// unknown is never reported as actionable.
+    pub fn live_control(&self) -> Vec<TaskId> {
         let state = lock(&self.state);
         state
             .live
             .values()
-            .filter(|live| live.manual)
-            .filter_map(|live| {
-                live.state
-                    .borrow()
-                    .as_ref()
-                    .map(|state| (live.task_id.clone(), *state))
-            })
+            .filter(|live| matches!(*live.phase.borrow(), ExecutionPhase::Running) && *live.control.borrow() == Some(true))
+            .map(|live| live.task_id.clone())
             .collect()
     }
 
@@ -228,6 +224,7 @@ mod tests {
             operation: protocol::ControlOperation::Append,
             message: Some("follow up".into()),
             delivery: None,
+            after_round: None,
         };
         let control = || registry.control(&id, &request);
         let unavailable = |reason| ControlAnswer::bare(ControlOutcome::Unavailable, reason);
@@ -238,15 +235,14 @@ mod tests {
 
         let (commands, mut inbox) = mpsc::channel(1);
         let (phase, observed) = watch::channel(ExecutionPhase::Running);
-        let (_state_tx, state) = watch::channel(Some(ExecutionState::Idle));
+        let (_control_tx, available) = watch::channel(Some(true));
         lock(&registry.state).live.insert(
             id.clone(),
             Live {
                 commands,
                 phase: observed,
                 task_id: TaskId::new("task_1"),
-                manual: true,
-                state,
+                control: available,
             },
         );
         for terminal in [ExecutionPhase::Unresolved, ExecutionPhase::Ended] {
@@ -266,5 +262,40 @@ mod tests {
             control().await,
             unavailable(ControlReason::ControlChannelLost)
         );
+    }
+
+    #[tokio::test]
+    async fn live_control_reports_only_usable_executions() {
+        let registry = Registry::default();
+        let live = ExecutionRef::new("exec_live");
+        let closing = ExecutionRef::new("exec_closing");
+        let (live_tx, live_control) = watch::channel(Some(true));
+        let (_closing_tx, closing_control) = watch::channel(Some(false));
+        let (_sender, phase) = watch::channel(ExecutionPhase::Running);
+        {
+            let mut state = lock(&registry.state);
+            state.live.insert(
+                live.clone(),
+                Live {
+                    commands: mpsc::channel(1).0,
+                    phase: phase.clone(),
+                    task_id: TaskId::new("task_live"),
+                    control: live_control,
+                },
+            );
+            state.live.insert(
+                closing,
+                Live {
+                    commands: mpsc::channel(1).0,
+                    phase,
+                    task_id: TaskId::new("task_closing"),
+                    control: closing_control,
+                },
+            );
+        }
+        assert_eq!(registry.live_control(), vec![TaskId::new("task_live")]);
+        // A driver that loses durability or ends publishes `None` and drops out.
+        live_tx.send_replace(None);
+        assert!(registry.live_control().is_empty());
     }
 }

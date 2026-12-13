@@ -20,6 +20,7 @@ mod inbox;
 mod metrics;
 mod reads;
 mod reports;
+mod rounds;
 mod sessions;
 mod spaces;
 mod trust;

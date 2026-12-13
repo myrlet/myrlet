@@ -154,7 +154,8 @@ async fn a_repeat_trigger_creates_one_successor_and_replays_its_receipt() {
     assert_eq!(shown.1["task"]["rootTaskId"], successor);
     assert_eq!(shown.1["task"]["depth"], 1);
     assert!(shown.1["task"]["claimedWorkerId"].is_null());
-    assert!(shown.1["task"]["progress"].is_null());
+    assert_eq!(shown.1["task"]["rounds"]["current"], serde_json::Value::Null);
+    assert_eq!(shown.1["task"]["rounds"]["observed"], 0);
 
     // A duplicate key replays the same receipt, successor included.
     let replay = hub

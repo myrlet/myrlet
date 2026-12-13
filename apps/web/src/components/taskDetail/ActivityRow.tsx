@@ -29,6 +29,8 @@ interface ActivityRowProps {
   readonly onCopyText: (label: string, text: string) => void;
   readonly onShowContext?: (seq: number) => void;
   readonly onOpenWide?: (seq: number) => void;
+  /** The reported native parent is visible above this row. Indentation only. */
+  readonly nativeChild?: boolean;
 }
 
 function formatActivityDuration(durationMs: number | null | undefined): string | null {
@@ -54,6 +56,8 @@ export function isExpandable(item: ActivityItem): boolean {
       return item.data.text !== "";
     case "error":
       return item.data.text !== "";
+    case "output":
+      return item.data.text !== "";
     default:
       return true;
   }
@@ -66,6 +70,7 @@ export function ActivityRow({
   onCopyText,
   onShowContext,
   onOpenWide,
+  nativeChild = false,
 }: ActivityRowProps) {
   const status = itemStatus(item);
   const statusLabel = activityStatusLabel(item);
@@ -97,6 +102,7 @@ export function ActivityRow({
       data-status={status ?? undefined}
       data-error={isError ? "true" : undefined}
       data-expanded={expanded ? "true" : undefined}
+      data-native-child={nativeChild ? "true" : undefined}
     >
       <RowHeader
         seq={item.seq}

@@ -1,0 +1,175 @@
+/* Round history: a compact ascending list beside the selected Round's reader. */
+
+.round-history {
+  display: grid;
+  gap: var(--space-5);
+  align-items: start;
+}
+
+@media (min-width: 960px) {
+  .round-history {
+    grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+  }
+}
+
+.round-history-list {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.round-history-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: var(--space-2);
+}
+
+.round-history-title {
+  font-size: var(--type-panel-title);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.round-history-count,
+.round-history-active {
+  font-size: var(--type-meta);
+  color: var(--text-muted);
+}
+
+.round-history-active {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+}
+
+.round-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.round-row {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  grid-template-areas:
+    "chevron number outcome"
+    ". steps usage";
+  align-items: center;
+  gap: 2px var(--space-2);
+  width: 100%;
+  min-height: var(--control-default);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-secondary);
+  text-align: start;
+}
+
+.round-row:hover {
+  background: var(--bg-hover);
+}
+
+.round-row:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.round-row[data-selected="true"] {
+  background: var(--bg-selected);
+  border-color: var(--border-default);
+  color: var(--text-primary);
+}
+
+.round-row-chevron {
+  grid-area: chevron;
+  color: var(--text-muted);
+}
+
+.round-row[data-selected="true"] .round-row-chevron {
+  color: var(--accent);
+}
+
+.round-row-number {
+  grid-area: number;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--type-fact);
+  color: var(--text-primary);
+}
+
+.round-row-outcome {
+  grid-area: outcome;
+  font-size: var(--type-meta);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.round-row-steps {
+  grid-area: steps;
+  font-size: var(--type-meta);
+  color: var(--text-muted);
+}
+
+.round-row-time,
+.round-row-usage {
+  font-size: var(--type-meta);
+  color: var(--text-muted);
+}
+
+.round-row-usage {
+  grid-area: usage;
+  text-align: end;
+  white-space: nowrap;
+}
+
+.round-more {
+  align-self: start;
+}
+
+.round-history-detail {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.round-detail {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.round-detail-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.round-detail-facts dt {
+  font-size: var(--type-meta);
+  color: var(--text-muted);
+}
+
+.round-detail-facts dd {
+  margin: 0;
+  font-size: var(--type-fact);
+  color: var(--text-primary);
+}
+
+/* Native parent grouping is indentation only: seq order and counts are untouched. */
+.activity-row[data-native-child="true"] {
+  padding-inline-start: var(--space-5);
+  border-inline-start: 2px solid var(--border-subtle);
+}

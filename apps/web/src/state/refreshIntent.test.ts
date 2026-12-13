@@ -18,10 +18,10 @@ describe("refreshIntentFor", () => {
     }
   });
 
-  it("keeps the Snapshot read for Progress and Activity counts", () => {
-    // Snapshot summaries carry progressSummary/activityCount, so Board and List
-    // rows would stay stale without a Snapshot read.
-    for (const kind of ["task.progress", "task.activity"] as const) {
+  it("keeps the Snapshot read for derived Round stats and Activity counts", () => {
+    // Snapshot summaries carry derived Round stats and activityCount, so Board
+    // and List rows would stay stale without a Snapshot read.
+    for (const kind of ["task.progress", "task.activity", "task.lifecycle"] as const) {
       expect(refreshIntentFor(kind)).toEqual({
         selected: "detail",
         settings: false,
@@ -42,7 +42,6 @@ describe("refreshIntentFor", () => {
     for (const kind of [
       "task.created",
       "task.queued",
-      "task.dispatched",
       "task.finished",
       "task.cancelled",
       "task.cancel_reported",

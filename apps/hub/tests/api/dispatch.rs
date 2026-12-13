@@ -209,15 +209,22 @@ async fn a_finished_prerequisite_releases_only_ready_dependents() {
         .post_worker("/v1/worker/claim", &credential, &connection, &claim)
         .await;
     assert_eq!(claimed.0, 200);
-    let closed = hub
-        .post_worker(
-            &format!("/v1/worker/tasks/{first_id}/finish"),
-            &credential,
-            &connection,
-            "{}",
-        )
-        .await;
-    assert_eq!(closed.0, 200);
+    // A definite no-launch: `Rejected` (no Round) then `Finish` moves the Task to `finished`.
+    for (seq, event) in [
+        (1u64, json!({ "kind": "rejected" })),
+        (2u64, json!({ "kind": "finish" })),
+    ] {
+        let body = json!({ "seq": seq, "observedAtMs": seq as i64, "event": event });
+        let reported = hub
+            .post_worker(
+                &format!("/v1/worker/tasks/{first_id}/lifecycle"),
+                &credential,
+                &connection,
+                &body.to_string(),
+            )
+            .await;
+        assert_eq!(reported.0, 200, "{}", reported.1);
+    }
     let released = hub.get_admin(&format!("/v1/tasks/{second_id}")).await;
     assert_eq!(released.1["task"]["status"], "queued");
     assert_eq!(released.1["task"]["blockedBy"].as_array().unwrap().len(), 0);

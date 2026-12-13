@@ -25,9 +25,10 @@ const TASKS: readonly SnapshotTaskSummary[] = [
   makeSnapshot("queued-1", { title: "Queued one", status: "queued" }),
   makeSnapshot("running", {
     title: "Running build",
-    status: "dispatched",
+    status: "running",
     claimedWorkerId: "5AH1CPQCPSS6EQJX",
   }),
+  makeSnapshot("idle", { title: "Idle between rounds", status: "idle", claimedWorkerId: "5AH1CPQCPSS6EQJX" }),
   makeSnapshot("ended", { title: "Ended one", status: "finished", updatedAtMs: 1_000 }),
   makeSnapshot("cancelled", { title: "Cancelled one", status: "cancelled" }),
 ];
@@ -37,19 +38,30 @@ const ACTIVE: TaskFilterSelection = { perspective: "active", statuses: EMPTY_STA
 
 const ids = (list: readonly SnapshotTaskSummary[]): string[] => list.map((item) => item.id);
 
+/** Derived Round statistics with a reported step count. */
+const steps = (completed: number, known: number) => ({
+  current: null,
+  observed: 1,
+  settled: 1,
+  completedSteps: completed,
+  knownSteps: known,
+  activeMs: 0,
+  usage: null,
+});
+
 describe("task filters", () => {
-  it("keeps the Active perspective to the three moving states", () => {
-    expect(ids(filterTasks(TASKS, ACTIVE))).toEqual(["held-1", "queued-1", "running"]);
-    expect(ids(filterTasks(TASKS, ALL))).toHaveLength(5);
-    expect(ACTIVE_STATUSES).toEqual(["held", "queued", "dispatched"]);
+  it("keeps the Active perspective to the waiting and claimed states, including Idle", () => {
+    expect(ids(filterTasks(TASKS, ACTIVE))).toEqual(["held-1", "queued-1", "running", "idle"]);
+    expect(ids(filterTasks(TASKS, ALL))).toHaveLength(6);
+    expect(ACTIVE_STATUSES).toEqual(["held", "queued", "starting", "running", "idle", "closing"]);
   });
 
   it("narrows within the perspective with a status set, never outside it", () => {
-    const dispatchedAndHeld: TaskFilterSelection = {
+    const runningAndHeld: TaskFilterSelection = {
       perspective: "all",
-      statuses: new Set<TaskStatus>(["dispatched", "held"]),
+      statuses: new Set<TaskStatus>(["running", "idle", "held"]),
     };
-    expect(ids(filterTasks(TASKS, dispatchedAndHeld))).toEqual(["held-1", "running"]);
+    expect(ids(filterTasks(TASKS, runningAndHeld))).toEqual(["held-1", "running", "idle"]);
 
     // A terminal status in the set is still excluded by the Active perspective.
     const guarded: TaskFilterSelection = {
@@ -67,11 +79,28 @@ describe("task filters", () => {
     ];
     const all = [...TASKS, ...groups];
 
-    expect(ids(filterTasks(all, ACTIVE))).toEqual(["held-1", "queued-1", "running", "g-pending", "g-active"]);
+    expect(ids(filterTasks(all, ACTIVE))).toEqual([
+      "held-1",
+      "queued-1",
+      "running",
+      "idle",
+      "g-pending",
+      "g-active",
+    ]);
     const finishedOnly: TaskFilterSelection = { perspective: "all", statuses: new Set<TaskStatus>(["finished"]) };
     expect(ids(filterTasks(all, finishedOnly))).toEqual(["ended"]);
     // Status totals count executions only, like the Hub's.
-    expect(countStatuses(all)).toEqual({ draft: 0, held: 1, queued: 1, dispatched: 1, finished: 1, cancelled: 1 });
+    expect(countStatuses(all)).toEqual({
+      draft: 0,
+      held: 1,
+      queued: 1,
+      starting: 0,
+      running: 1,
+      idle: 1,
+      closing: 0,
+      finished: 1,
+      cancelled: 1,
+    });
   });
 
   it("toggles one status without mutating the current set", () => {
@@ -83,27 +112,21 @@ describe("task filters", () => {
     expect([...toggleStatus(second, "held")]).toEqual(["queued"]);
   });
 
-  it("sorts by attention first, then progress and update time", () => {
+  it("sorts by attention first, then reported Round progress and update time", () => {
     const byStatus = [...TASKS].sort(taskComparator({ key: "status", direction: "asc" }));
-    expect(ids(byStatus)).toEqual(["held-1", "running", "queued-1", "cancelled", "ended"]);
+    expect(ids(byStatus)).toEqual(["held-1", "running", "idle", "queued-1", "cancelled", "ended"]);
 
     const withProgress = [
-      makeSnapshot("p0", {
-        status: "dispatched",
-        progressSummary: { resolvedSteps: 0, totalSteps: 4, percentage: 0 },
-      }),
-      makeSnapshot("p2", {
-        status: "dispatched",
-        progressSummary: { resolvedSteps: 2, totalSteps: 4, percentage: 50 },
-      }),
-      makeSnapshot("none", { status: "dispatched" }),
+      makeSnapshot("p0", { status: "running", rounds: steps(0, 4) }),
+      makeSnapshot("p2", { status: "running", rounds: steps(2, 4) }),
+      makeSnapshot("none", { status: "running" }),
     ];
     expect(
       ids([...withProgress].sort(taskComparator({ key: "progress", direction: "desc" }))),
     ).toEqual(["p2", "p0", "none"]);
 
     const newest = makeSnapshot("fresh", {
-      status: "dispatched",
+      status: "running",
       updatedAtMs: 1_800_000_000_000,
     });
     expect(
@@ -124,8 +147,8 @@ describe("task filters", () => {
   });
 
   it("states membership for one Task without allocating a filtered list", () => {
-    expect(matchesTaskFilters(TASKS[3], ACTIVE)).toBe(false);
-    expect(matchesTaskFilters(TASKS[3], ALL)).toBe(true);
+    expect(matchesTaskFilters(TASKS[4], ACTIVE)).toBe(false);
+    expect(matchesTaskFilters(TASKS[4], ALL)).toBe(true);
   });
 
   it("separates Active, Recent (unarchived), and All (including archived) perspectives", () => {
@@ -138,7 +161,7 @@ describe("task filters", () => {
       archivedAtMs: null,
     });
     const active = makeSnapshot("run-1", {
-      status: "dispatched",
+      status: "running",
       archivedAtMs: null,
     });
 

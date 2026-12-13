@@ -16,11 +16,12 @@
 //! frame was already read therefore performs no heartbeat write, cancellation mutation, or
 //! reply-driven ACK transition (`worker-protocol.md#current-connection`).
 //!
-//! A heartbeat reads nothing from the Store. Its execution-state sample is kept in memory as
-//! reported and is attributed only when a full Task read checks it against the real Task.
-//! Online state is the live connection itself; the stored `last_seen_at_ms` is a display
-//! value written at admission, at most once per [`LAST_SEEN_PERSIST_INTERVAL_MS`] while the
-//! session stays current, and once more when it ends.
+//! A heartbeat reads nothing from the Store. Its `liveTaskIds` freshness sample is kept in
+//! memory as reported and is the only proof of a usable live interactive execution; it never
+//! drives a business transition. Online state is the live connection itself; the stored
+//! `last_seen_at_ms` is a display value written at admission, at most once per
+//! [`LAST_SEEN_PERSIST_INTERVAL_MS`] while the session stays current, and once more when it
+//! ends.
 //!
 //! The mutation is separated from the socket so the fencing decision can be exercised
 //! without a live WebSocket.
@@ -38,9 +39,9 @@ use store::StoreError;
 use super::{build_hub_frame, send_message};
 use crate::state::{now_ms, HubState};
 
-/// The bounded number of execution-state entries one heartbeat may carry; one per Slot at
-/// most, so a larger array is a protocol error.
-const MAX_EXECUTION_STATES_PER_HEARTBEAT: usize = 256;
+/// The bounded number of live Task IDs one heartbeat may carry; one per interactive
+/// execution, so a larger array is a protocol error.
+const MAX_LIVE_TASK_IDS_PER_HEARTBEAT: usize = 256;
 
 /// Minimum interval between stored `last_seen_at_ms` writes while a session stays current.
 const LAST_SEEN_PERSIST_INTERVAL_MS: i64 = 60_000;
@@ -231,14 +232,14 @@ async fn heartbeat(
     now: i64,
     liveness: &mut Liveness,
 ) -> Dispatched {
-    let samples = payload.execution_states;
-    if samples.len() > MAX_EXECUTION_STATES_PER_HEARTBEAT {
+    let live_task_ids = payload.live_task_ids;
+    if live_task_ids.len() > MAX_LIVE_TASK_IDS_PER_HEARTBEAT {
         tracing::warn!(
             %worker_id,
-            reported = samples.len(),
-            "worker.heartbeat carries too many executionStates"
+            reported = live_task_ids.len(),
+            "worker.heartbeat carries too many liveTaskIds"
         );
-        return Dispatched::ProtocolError("worker.heartbeat carries too many executionStates");
+        return Dispatched::ProtocolError("worker.heartbeat carries too many liveTaskIds");
     }
     let persist = liveness.persist_due(now);
     let worker = worker_id.clone();
@@ -247,9 +248,9 @@ async fn heartbeat(
             if persist {
                 state.store.touch_worker_seen(worker, now).await?;
             }
-            // Every heartbeat replaces the sample, so an entry the Worker stopped reporting
-            // is cleared rather than left as a stale `idle`.
-            state.set_execution_states(worker_id, connection_id, Some(samples));
+            // Every heartbeat replaces the sample, so a Task the Worker stopped reporting is
+            // cleared rather than left as a stale actionable `idle`.
+            state.set_live_presence(worker_id, connection_id, Some(live_task_ids));
             Ok::<_, StoreError>(())
         })
         .await;

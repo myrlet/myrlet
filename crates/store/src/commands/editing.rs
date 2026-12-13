@@ -92,7 +92,7 @@ pub fn update_task(
     let row = load_task(&tx, task_id)?;
     // A claimed or terminal Task keeps the execution context it was claimed with, so an
     // edit that races a claim fails here.
-    if row.status.is_some_and(|s| s.is_terminal()) || row.status == Some(TaskStatus::Dispatched) {
+    if row.status.is_some_and(|s| s.is_terminal() || s.is_claimed()) {
         return Err(StoreError::InvalidTransition);
     }
     let mut def = row.definition()?;
@@ -255,12 +255,12 @@ fn connect_dependencies(
         }
     }
     tx.execute(
-        "DELETE FROM task_deps WHERE task_id = ?1",
+        "DELETE FROM task_dependencies WHERE task_id = ?1",
         params![task_id.as_str()],
     )?;
     for dependency in dependencies {
         tx.execute(
-            "INSERT INTO task_deps (task_id, depends_on_task_id) VALUES (?1, ?2)",
+            "INSERT INTO task_dependencies (task_id, depends_on_task_id) VALUES (?1, ?2)",
             params![task_id.as_str(), dependency.as_str()],
         )?;
     }
@@ -273,7 +273,7 @@ fn depends_on(conn: &Connection, from: &TaskId, target: &TaskId) -> Result<bool,
         "WITH RECURSIVE reach(id) AS ( \
              SELECT ?1 \
              UNION \
-             SELECT d.depends_on_task_id FROM task_deps d JOIN reach r ON d.task_id = r.id \
+             SELECT d.depends_on_task_id FROM task_dependencies d JOIN reach r ON d.task_id = r.id \
          ) \
          SELECT COUNT(*) FROM reach WHERE id = ?2",
         params![from.as_str(), target.as_str()],

@@ -5,6 +5,7 @@ import { memo } from "react";
 import { TaskCard, slotLabel, taskCardAriaParts } from "../TaskCard";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { formatCount } from "../../format";
+import { isLiveState } from "../../model/taskState";
 import { useTaskCardFacts, useTaskPresentation } from "../../state/TaskCardFacts";
 
 import { NODE_WIDTH, nodeHeightFor } from "../workAtlasLayout";
@@ -61,11 +62,12 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const presentation = useTaskPresentation(task, worker);
   const { observeCard } = useTaskCardFacts();
   // At low zoom the summary needs only Snapshot fields, except for unclaimed routing.
-  const needsDetail = task.claimedWorkerId === null || (!props.summaryOnly &&
-    (task.status !== "dispatched" || !!task.progressSummary?.totalSteps || task.executorKind == null));
+  const needsDetail =
+    task.claimedWorkerId === null ||
+    (!props.summaryOnly && (!isLiveState(task) || task.rounds.knownSteps > 0 || task.executorKind == null));
   const slot = slotLabel(task.slotId);
   const workerOfflineDispatched =
-    task.status === "dispatched" && task.claimedWorkerId !== null && presentation.worker.online === false;
+    isLiveState(task) && task.claimedWorkerId !== null && presentation.worker.online === false;
 
   // Subtree counts cover executions only: an execution counts itself, a group does not.
   const execution = task.kind === "execution";

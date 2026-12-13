@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use execution::{LocalTaskRecord, StoreError, TaskStore};
 use protocol::ExecutorKind;
 use protocol::{ensure_private_dir, write_private_file_atomic};
-use protocol::{ClaimContextSnapshot, SpaceId, TaskContext, TaskDefinition, WorkerId};
+use protocol::{
+    ClaimContextSnapshot, SpaceId, TaskContext, TaskDefinition, TaskRuntimeFacts, WorkerId,
+};
 use protocol::{SlotId, TaskId};
 
 mod support;
@@ -76,17 +78,19 @@ fn claim_context_snapshot_and_definition_survive_a_worker_restart() {
         task.task_id.clone(),
         task.claim_context_snapshot.as_ref().unwrap(),
         task.task_definition.clone().unwrap(),
-        task.task_dir.display().to_string(),
-        task.progress_path().display().to_string(),
-        task.result_path().display().to_string(),
+        TaskRuntimeFacts::new(
+            task.task_dir.display().to_string(),
+            task.open_round().map(|round| round.number),
+        ),
     );
     let after = TaskContext::new(
         loaded.task_id.clone(),
         loaded.claim_context_snapshot.as_ref().unwrap(),
         loaded.task_definition.clone().unwrap(),
-        loaded.task_dir.display().to_string(),
-        loaded.progress_path().display().to_string(),
-        loaded.result_path().display().to_string(),
+        TaskRuntimeFacts::new(
+            loaded.task_dir.display().to_string(),
+            loaded.open_round().map(|round| round.number),
+        ),
     );
     assert_eq!(before, after);
     assert!(after.to_markdown().contains("SPACE: ops rules."));

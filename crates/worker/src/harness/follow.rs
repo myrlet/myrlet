@@ -3,6 +3,11 @@
 //! The Worker never reads the child's stdout through a pipe: the child writes straight into
 //! the file, so the raw archive survives a Worker crash. The driver reads complete LF-framed
 //! records appended after the execution started; it never writes to the file.
+//!
+//! Every delivered [record](Record) carries its exact byte interval in `events.jsonl`, so a
+//! Round boundary is pinned to observed bytes rather than to a re-serialized JSON size. The
+//! interval counts every source byte, including a CR before the LF and the LF itself; an
+//! oversized frame that is skipped still advances the interval so later records stay exact.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -17,8 +22,20 @@ pub const MAX_RECORD_BYTES: usize = 32 * 1024 * 1024;
 /// Records buffered between the follower and the driver.
 const CHANNEL: usize = 256;
 
+/// One observed byte interval of `events.jsonl`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Record {
+    /// First byte of the native record (inclusive).
+    pub start: u64,
+    /// First byte after the record's LF (exclusive), as written by the Harness.
+    pub end: u64,
+    /// The decoded record payload with its framing removed; `None` when an oversized frame
+    /// was skipped. A skipped frame is still a real byte interval, never native evidence.
+    pub bytes: Option<Vec<u8>>,
+}
+
 /// Start following `path` from byte `offset`; the task stops when the receiver is dropped.
-pub fn follow(path: PathBuf, offset: u64) -> mpsc::Receiver<Vec<u8>> {
+pub fn follow(path: PathBuf, offset: u64) -> mpsc::Receiver<Record> {
     let (tx, rx) = mpsc::channel(CHANNEL);
     tokio::spawn(async move {
         if let Err(error) = run(&path, offset, &tx).await {
@@ -28,10 +45,10 @@ pub fn follow(path: PathBuf, offset: u64) -> mpsc::Receiver<Vec<u8>> {
     rx
 }
 
-async fn run(path: &PathBuf, offset: u64, tx: &mpsc::Sender<Vec<u8>>) -> std::io::Result<()> {
+async fn run(path: &PathBuf, offset: u64, tx: &mpsc::Sender<Record>) -> std::io::Result<()> {
     let mut file = tokio::fs::File::open(path).await?;
     file.seek(std::io::SeekFrom::Start(offset)).await?;
-    let mut framer = Framer::default();
+    let mut framer = Framer::new(offset);
     let mut chunk = vec![0_u8; 64 * 1024];
     loop {
         let read = file.read(&mut chunk).await?;
@@ -50,18 +67,47 @@ async fn run(path: &PathBuf, offset: u64, tx: &mpsc::Sender<Vec<u8>>) -> std::io
     }
 }
 
-/// Strict LF framing (an optional CR before LF is stripped); never splits on Unicode
-/// separators, which are valid inside JSON strings.
-#[derive(Debug, Default)]
+/// Strict LF framing (an optional CR before LF is stripped from the payload only); never
+/// splits on Unicode separators, which are valid inside JSON strings.
+///
+/// The framer tracks the absolute byte position within the file, starting from the offset it
+/// was created with, so each record's interval is exact even across chunk boundaries.
+#[derive(Debug)]
 pub struct Framer {
     pending: Vec<u8>,
     discarding: bool,
+    /// Absolute file position of the next byte to arrive.
+    position: u64,
+    /// Absolute start of the record currently being assembled.
+    record_start: u64,
+    /// A record is being assembled (its first byte has been seen).
+    in_record: bool,
+}
+
+impl Default for Framer {
+    fn default() -> Self {
+        Self::new(0)
+    }
 }
 
 impl Framer {
-    pub fn push(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {
+    pub fn new(offset: u64) -> Self {
+        Self {
+            pending: Vec::new(),
+            discarding: false,
+            position: offset,
+            record_start: offset,
+            in_record: false,
+        }
+    }
+
+    pub fn push(&mut self, bytes: &[u8]) -> Vec<Record> {
         let mut records = Vec::new();
         for piece in bytes.split_inclusive(|byte| *byte == b'\n') {
+            if !self.in_record {
+                self.record_start = self.position;
+                self.in_record = true;
+            }
             let complete = piece.last() == Some(&b'\n');
             if !self.discarding {
                 self.pending.extend_from_slice(piece);
@@ -71,16 +117,29 @@ impl Framer {
                     self.discarding = true;
                 }
             }
+            self.position += piece.len() as u64;
             if complete {
+                let start = self.record_start;
+                let end = self.position;
+                self.in_record = false;
                 if self.discarding {
                     self.discarding = false;
+                    records.push(Record {
+                        start,
+                        end,
+                        bytes: None,
+                    });
                 } else {
                     let mut record = std::mem::take(&mut self.pending);
                     record.pop();
                     if record.last() == Some(&b'\r') {
                         record.pop();
                     }
-                    records.push(record);
+                    records.push(Record {
+                        start,
+                        end,
+                        bytes: Some(record),
+                    });
                 }
             }
         }
@@ -90,7 +149,7 @@ impl Framer {
 
 #[cfg(test)]
 mod tests {
-    use super::Framer;
+    use super::{Framer, Record};
 
     #[test]
     fn frames_split_only_on_lf_and_strip_cr() {
@@ -100,10 +159,77 @@ mod tests {
         assert_eq!(
             records,
             vec![
-                b"{\"a\":1}".to_vec(),
-                "{\"t\":\"x\u{2028}y\"}".as_bytes().to_vec()
+                Record {
+                    start: 0,
+                    end: 9,
+                    bytes: Some(b"{\"a\":1}".to_vec())
+                },
+                Record {
+                    start: 9,
+                    end: 9 + "{\"t\":\"x\u{2028}y\"}\n".len() as u64,
+                    bytes: Some("{\"t\":\"x\u{2028}y\"}".as_bytes().to_vec())
+                }
+            ],
+            "intervals count the exact source bytes, including the CRLF"
+        );
+        assert_eq!(
+            framer.push(b":2}\n"),
+            vec![Record {
+                start: 9 + "{\"t\":\"x\u{2028}y\"}\n".len() as u64,
+                end: 9 + "{\"t\":\"x\u{2028}y\"}\n{\"b\":2}\n".len() as u64,
+                bytes: Some(b"{\"b\":2}".to_vec())
+            }]
+        );
+    }
+
+    #[test]
+    fn offsets_continue_from_the_start_offset() {
+        let mut framer = Framer::new(1_000);
+        let records = framer.push(b"{\"x\":1}\r\n{\"y\":2}\n");
+        assert_eq!(records[0].start, 1_000);
+        assert_eq!(records[0].end, 1_010, "the CR and LF are counted");
+        assert_eq!(records[1].start, 1_010);
+        assert_eq!(records[1].end, 1_018);
+    }
+
+    #[test]
+    fn an_oversized_frame_is_skipped_with_its_exact_interval() {
+        let mut framer = Framer::new(0);
+        let mut huge = vec![b'{'; super::MAX_RECORD_BYTES + 1];
+        // No LF yet: the pending frame is dropped and the rest is discarded.
+        assert!(framer.push(&huge).is_empty());
+        huge.extend_from_slice(b"rest");
+        assert!(framer.push(&huge).is_empty());
+        let skipped = framer.push(b"\n{\"ok\":1}\n");
+        assert_eq!(
+            skipped,
+            vec![
+                Record {
+                    start: 0,
+                    end: 2 * (super::MAX_RECORD_BYTES as u64 + 1) + 4 + 1,
+                    bytes: None,
+                },
+                Record {
+                    start: 2 * (super::MAX_RECORD_BYTES as u64 + 1) + 4 + 1,
+                    end: 2 * (super::MAX_RECORD_BYTES as u64 + 1) + 4 + 1 + 9,
+                    bytes: Some(b"{\"ok\":1}".to_vec()),
+                }
             ]
         );
-        assert_eq!(framer.push(b":2}\n"), vec![b"{\"b\":2}".to_vec()]);
+    }
+
+    #[test]
+    fn a_partial_line_defers_and_keeps_its_start() {
+        let mut framer = Framer::new(5);
+        assert!(framer.push(b"ab").is_empty());
+        let records = framer.push(b"cd\n");
+        assert_eq!(
+            records,
+            vec![Record {
+                start: 5,
+                end: 10,
+                bytes: Some(b"abcd".to_vec())
+            }]
+        );
     }
 }

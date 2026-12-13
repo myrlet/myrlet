@@ -342,7 +342,7 @@ async fn an_oversized_claim_stops_wakeups_until_the_context_fits_again() {
     assert_eq!(accepted.1["taskId"], task_id);
     assert_eq!(
         hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["task"]["status"],
-        "dispatched"
+        "starting"
     );
     assert!(accepted.1["context"]["workerPrompt"].is_null());
 }

@@ -37,10 +37,7 @@ async fn coordination_groups_follow_only_their_immediate_children() {
         store.get_task(root.id.clone()).await.unwrap().state,
         TaskState::Coordination(Active)
     );
-    store
-        .record_finish(worker(), first.id, finish(), T0 + 1)
-        .await
-        .unwrap();
+    execute(&store, &first.id).await;
     assert_eq!(
         store.get_task(root.id.clone()).await.unwrap().state,
         TaskState::Coordination(Finished)

@@ -31,7 +31,7 @@ import {
 const tasks = (count: number): SnapshotTaskSummary[] =>
   Array.from({ length: count }, (_, index) =>
     makeSnapshot(`task-${String(index).padStart(2, "0")}`, {
-      status: "dispatched",
+      status: "running",
       createdAtMs: index,
     }),
   );
@@ -68,8 +68,8 @@ describe("buildSpatialLayout standalone grid", () => {
   });
 
   it("keeps a real tree in its own frame instead of the standalone grid", () => {
-    const parent = makeSnapshot("root", { status: "dispatched" });
-    const child = makeSnapshot("child", { status: "dispatched", parentTaskId: "root", rootTaskId: "root" });
+    const parent = makeSnapshot("root", { status: "running" });
+    const child = makeSnapshot("child", { status: "running", parentTaskId: "root", rootTaskId: "root" });
     const layout = buildSpatialLayout([parent, child, ...tasks(3)], new Set(), 3);
     expect(layout.groups).toHaveLength(1);
     expect(layout.standalone).toHaveLength(3);

@@ -17,6 +17,7 @@ pub const EVENT_TASK_CREATED: &str = "task.created";
 pub const EVENT_TASK_QUEUED: &str = "task.queued";
 pub const EVENT_TASK_UPDATED: &str = "task.updated";
 pub const EVENT_TASK_DISPATCHED: &str = "task.dispatched";
+pub const EVENT_TASK_LIFECYCLE: &str = "task.lifecycle";
 pub const EVENT_TASK_FINISHED: &str = "task.finished";
 pub const EVENT_TASK_CANCELLED: &str = "task.cancelled";
 pub const EVENT_TASK_OWNER_CHANGED: &str = "task.owner_changed";
@@ -151,7 +152,7 @@ pub fn insert_task_with_status(
     )?;
     for dependency in &def.dependencies {
         tx.execute(
-            "INSERT INTO task_deps (task_id, depends_on_task_id) VALUES (?1, ?2)",
+            "INSERT INTO task_dependencies (task_id, depends_on_task_id) VALUES (?1, ?2)",
             params![id.as_str(), dependency.as_str()],
         )?;
     }
@@ -229,6 +230,36 @@ pub fn transition_task(
         return Err(StoreError::InvalidTransition);
     }
     write_task_state(tx, row, next, now_ms)
+}
+
+/// Release the Task's retained claim so its Slot may be used again.
+///
+/// This is the only place a claim becomes inactive. It is called when handling is proven
+/// ended (a `Finish` report) or a start definitely never launched; cancellation alone keeps
+/// the claim because it is not proof of stop.
+pub fn release_claim(
+    tx: &Transaction<'_>,
+    task_id: &TaskId,
+    now_ms: i64,
+) -> Result<(), StoreError> {
+    tx.execute(
+        "UPDATE task_claims SET released_at_ms = ?1 \
+         WHERE task_id = ?2 AND released_at_ms IS NULL",
+        params![now_ms, task_id.as_str()],
+    )?;
+    Ok(())
+}
+
+/// Whether the Task's claim is still occupying its Slot.
+pub fn claim_is_active(conn: &Connection, task_id: &TaskId) -> Result<bool, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM task_claims WHERE task_id = ?1 AND released_at_ms IS NULL)",
+            params![task_id.as_str()],
+            |row| row.get::<_, bool>(0),
+        )
+        .optional()?
+        .unwrap_or(false))
 }
 
 /// Declared dependencies whose status is not `finished`, with that status.

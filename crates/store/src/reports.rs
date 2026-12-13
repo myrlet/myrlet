@@ -38,7 +38,7 @@ pub fn record_cancellation_report(
         Err(StoreError::NotFound) => return Ok((false, None)),
         Err(error) => return Err(error),
     };
-    if task.claimed_worker_id.as_ref() != Some(worker_id) {
+    if task.claimed_worker_id() != Some(worker_id) {
         return Err(StoreError::Unauthorized);
     }
     // An answer is only meaningful for a Task the Hub already holds as `cancelled`. Accepting
@@ -79,9 +79,9 @@ pub fn unacknowledged_cancels(
     retained_task_ids: &[protocol::TaskId],
 ) -> Result<Vec<(protocol::TaskId, Option<String>)>, StoreError> {
     let mut stmt = conn.prepare(
-        "SELECT id, cancel_reason FROM tasks \
-         WHERE claimed_worker_id = ?1 AND status = 'cancelled' AND cancel_state IS NULL \
-         ORDER BY claimed_at_ms ASC, id ASC",
+        "SELECT t.id, t.cancel_reason FROM tasks t JOIN task_claims c ON c.task_id = t.id \
+         WHERE c.worker_id = ?1 AND t.status = 'cancelled' AND t.cancel_state IS NULL \
+         ORDER BY c.claimed_at_ms ASC, t.id ASC",
     )?;
     let rows = stmt.query_map(params![worker_id.as_str()], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))

@@ -22,7 +22,7 @@ afterEach(cleanup);
 const WORKER = makeWorker("4TBQYXS9A7PW3C77", { name: "Builder", activeTasks: 1 });
 
 const TARGET = makeSnapshot("task-target", {
-  status: "dispatched",
+  status: "running",
   title: "Filtered target",
   claimedWorkerId: WORKER.workerId,
   slotId: "slot-1",
@@ -171,7 +171,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
   it("never overlaps two slot cards on the first paint of a repeated view flip", async () => {
     const dispatched = ["slot-3", "slot-1", "slot-4", "slot-2"].map((slotId, index) =>
       makeSnapshot(`task-slot-${index}`, {
-        status: "dispatched",
+        status: "running",
         title: `Slot card ${index}`,
         claimedWorkerId: WORKER.workerId,
         slotId,
@@ -486,9 +486,9 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
     fireEvent.click(screen.getByRole("button", { name: "Status" }));
     const statusMenu = screen.getByRole("menu", { name: "Filter by status" });
     fireEvent.click(
-      within(statusMenu).getByRole("menuitemcheckbox", { name: /Dispatched/ }),
+      within(statusMenu).getByRole("menuitemcheckbox", { name: /Running/ }),
     );
-    expect(screen.getByRole("button", { name: "Dispatched" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Running" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
     const panel = document.querySelector(".worker-slots-view") as HTMLElement;
@@ -496,11 +496,11 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
 
     await waitFor(() => expect(calls).toContain(TARGET.id));
 
-    // TARGET was visible under Active + Dispatched, so neither is cleared.
+    // TARGET was visible under Active + Running, so neither is cleared.
     fireEvent.click(screen.getByRole("button", { name: "Close workbench" }));
     showTopology();
     openFilters();
-    expect(screen.getByRole("button", { name: "Dispatched" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Running" })).toBeTruthy();
     expect(
       within(screen.getByRole("group", { name: "Focus perspective" }))
         .getByRole("button", { name: /Active/ })

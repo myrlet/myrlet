@@ -9,6 +9,8 @@ use crate::CliError;
 
 mod targeted;
 
+pub(crate) use targeted::wait_for_append;
+
 type NativeClient = client::Client;
 
 /// Delay before reopening the stream after it ends; doubles up to the cap.
@@ -44,7 +46,31 @@ impl Backoff {
 pub(super) struct Request {
     pub limit: Option<usize>,
     pub targets: Vec<String>,
+    /// Wait for the current actionable Idle instead of a terminal state.
+    pub until_idle: bool,
+    /// Wait for this Round to be durably settled.
+    pub round: Option<u32>,
     pub timeout_seconds: Option<u64>,
+}
+
+/// How a targeted wait decides that a Task has reached its requested condition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Target {
+    Terminal,
+    Idle,
+    Round(u32),
+}
+
+impl Target {
+    fn from_request(request: &Request) -> Self {
+        if request.until_idle {
+            Self::Idle
+        } else if let Some(round) = request.round {
+            Self::Round(round)
+        } else {
+            Self::Terminal
+        }
+    }
 }
 
 pub(super) async fn watch<W: Write>(
@@ -56,9 +82,11 @@ pub(super) async fn watch<W: Write>(
     if request.targets.is_empty() {
         return stream(client, request.limit, json, stdout).await;
     }
+    let target = Target::from_request(&request);
     targeted::watch(
         client,
         request.targets,
+        target,
         request.timeout_seconds,
         json,
         stdout,

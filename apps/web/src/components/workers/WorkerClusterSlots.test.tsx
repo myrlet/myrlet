@@ -22,9 +22,9 @@ describe("buildClusterSlots", () => {
       }),
     ];
     const tasks = [
-      makeSnapshot("t_claude", { status: "dispatched", claimedWorkerId: "w_online", executorKind: "claude" }),
-      makeSnapshot("t_process", { status: "dispatched", claimedWorkerId: "w_online", executorKind: "process" }),
-      makeSnapshot("t_offline", { status: "dispatched", claimedWorkerId: "w_offline", executorKind: "codex" }),
+      makeSnapshot("t_claude", { status: "running", claimedWorkerId: "w_online", executorKind: "claude" }),
+      makeSnapshot("t_process", { status: "running", claimedWorkerId: "w_online", executorKind: "process" }),
+      makeSnapshot("t_offline", { status: "running", claimedWorkerId: "w_offline", executorKind: "codex" }),
     ];
 
     const summary = buildClusterSlots(workers, tasks);
@@ -37,6 +37,18 @@ describe("buildClusterSlots", () => {
     // The process Task has no fleet hue and stays neutral.
     expect(summary.otherActive).toBe(1);
     expect(summary.segments).toEqual(["claude", "other", "free"]);
+  });
+
+  it("counts Idle claims as occupied Slots and hues them by the claimed Worker", () => {
+    const workers = [
+      makeWorker("w_online", { online: true, activeTasks: 1, inventory: { slots: 2, capabilities: [], executors: [] } }),
+    ];
+    // An Idle Task still holds its claim and Slot; capacity must not read it as free.
+    const tasks = [makeSnapshot("t_idle", { status: "idle", claimedWorkerId: "w_online", executorKind: "claude" })];
+    const summary = buildClusterSlots(workers, tasks);
+    expect(summary.activeSlots).toBe(1);
+    expect(summary.freeSlots).toBe(1);
+    expect(summary.kindCounts).toEqual([{ kind: "claude", count: 1 }]);
   });
 
   it("never invents capacity when no online Worker reported inventory", () => {
@@ -84,8 +96,8 @@ describe("ClusterSlotSummary", () => {
       makeWorker("w_a", { online: true, activeTasks: 2, inventory: { slots: 4, capabilities: [], executors: [] } }),
     ];
     const tasks = [
-      makeSnapshot("t_c", { status: "dispatched", claimedWorkerId: "w_a", executorKind: "claude" }),
-      makeSnapshot("t_x", { status: "dispatched", claimedWorkerId: "w_a", executorKind: "codex" }),
+      makeSnapshot("t_c", { status: "running", claimedWorkerId: "w_a", executorKind: "claude" }),
+      makeSnapshot("t_x", { status: "running", claimedWorkerId: "w_a", executorKind: "codex" }),
     ];
 
     const { container } = render(<ClusterSlotSummary workers={workers} tasks={tasks} />);

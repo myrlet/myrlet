@@ -14,6 +14,7 @@ pub const EMITTED_EVENT_KINDS: &[&str] = &[
     crate::tasks::EVENT_TASK_QUEUED,
     crate::tasks::EVENT_TASK_UPDATED,
     crate::tasks::EVENT_TASK_DISPATCHED,
+    crate::tasks::EVENT_TASK_LIFECYCLE,
     crate::tasks::EVENT_TASK_FINISHED,
     crate::tasks::EVENT_TASK_CANCELLED,
     crate::tasks::EVENT_TASK_OWNER_CHANGED,

@@ -305,6 +305,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
             usage: Default::default(),
             end_outcome: None,
         },
+        ..Default::default()
     };
     TaskStore::open(home.worker_tasks_dir())
         .expect("store")

@@ -13,14 +13,16 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::Mutex;
 
-use protocol::{ActivityItem, ExecutorKind, ProgressFileDocument, RunRecord, TaskRecord};
+use protocol::{
+    ActivityItem, ExecutorKind, LifecycleEvent, ProgressFileDocument, RunRecord, TaskRecord,
+};
 
 use super::archive::{archive_put, ConfirmedArchive};
 use super::auth::initial_connection;
 use super::claim::{claim, ClaimFixture};
 use super::deliverable::{artifact_delete, artifact_put, link_delete, link_put};
 use super::frames::{hub_frame, welcome_frame, welcome_frame_with};
-use super::handlers::{activity, finish, metrics, progress, read_result, result, task_read};
+use super::handlers::{activity, lifecycle, metrics, progress, read_result, result, task_read};
 use super::ws::ws_handler;
 
 /// One HTTP write the Worker posted to the stub Hub.
@@ -35,6 +37,13 @@ pub enum Report {
         task_id: String,
         connection_id: Option<String>,
     },
+    /// One ordered lifecycle report accepted by the stub.
+    Lifecycle {
+        task_id: String,
+        connection_id: Option<String>,
+        seq: u64,
+        event: LifecycleEvent,
+    },
     Result {
         task_id: String,
         connection_id: Option<String>,
@@ -48,6 +57,7 @@ pub enum Report {
         connection_id: Option<String>,
         items: Vec<ActivityItem>,
         run: Option<RunRecord>,
+        /// Retained for older scenarios; a lifecycle stream no longer uploads a Summary.
         summary: Option<String>,
         /// Encoded request-body length, so a test can assert the upload stayed within bounds.
         body_bytes: usize,
@@ -449,7 +459,7 @@ pub(super) async fn launch(options: Options) -> StubHub {
         .route("/v1/worker/claim", post(claim))
         .route("/v1/worker/metrics", post(metrics))
         .route("/v1/worker/tasks/:task_id/progress", post(progress))
-        .route("/v1/worker/tasks/:task_id/finish", post(finish))
+        .route("/v1/worker/tasks/:task_id/lifecycle", post(lifecycle))
         .route("/v1/worker/tasks/:task_id/activity", post(activity))
         .route("/v1/worker/tasks/:task_id/archive", put(archive_put))
         .route(

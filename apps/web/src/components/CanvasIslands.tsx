@@ -140,7 +140,7 @@ export function FilterPopover(props: FilterPopoverProps) {
               data-active={perspective === "active"}
               aria-pressed={perspective === "active"}
               onClick={() => onSelectPerspective("active")}
-              title="Dispatched, Held, and Queued Tasks"
+              title="Claimed (Starting, Running, Idle, Closing), Held, and Queued Tasks"
             >
               <span>Active &amp; Blocked</span>
               <span className="tabular">{formatCount(activeCount)}</span>

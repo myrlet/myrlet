@@ -1,4 +1,4 @@
-//! Worker HTTP reporting: Harness-authored Progress, Result, Finish, and Activity.
+//! Worker HTTP reporting: Harness-authored Progress, Result, ordered lifecycle, and Activity.
 //!
 //! Every write is bound to the claiming Worker credential and to the Worker's current
 //! connection token, so a superseded process cannot report. Authentication and the early
@@ -108,8 +108,11 @@ pub async fn report_progress(
     .await
 }
 
-/// `POST /v1/worker/tasks/{taskId}/finish`: report that handling ended.
-pub async fn report_finish(
+/// `POST /v1/worker/tasks/{taskId}/lifecycle`: the one ordered lifecycle report.
+///
+/// The Worker reports `seq` from 1; the Hub rejects a stale, gap, or conflicting sequence
+/// and ACKs the latest `seq` and digest on the claim.
+pub async fn report_lifecycle(
     State(state): State<HubState>,
     headers: HeaderMap,
     Path(task_id): Path<String>,
@@ -123,7 +126,7 @@ pub async fn report_finish(
         move |store, worker_id, request, now_ms| async move {
             let task_id = ids::task_id(task_id)?;
             Ok(store
-                .record_finish(worker_id, task_id, request, now_ms)
+                .report_lifecycle(worker_id, task_id, request, now_ms)
                 .await?)
         },
     )

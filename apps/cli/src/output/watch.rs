@@ -7,11 +7,14 @@ use serde::Serialize;
 
 use super::{sanitize_terminal, to_json};
 
-/// Whether a targeted wait ended on an observed terminal Task or on its deadline.
+/// Whether a targeted wait ended on a matched condition, an impossible one, or its deadline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WatchOutcome {
     Terminal,
+    Idle,
+    Round,
+    Unavailable,
     Timeout,
 }
 
@@ -19,40 +22,104 @@ impl WatchOutcome {
     fn as_str(self) -> &'static str {
         match self {
             Self::Terminal => "terminal",
+            Self::Idle => "idle",
+            Self::Round => "round",
+            Self::Unavailable => "unavailable",
             Self::Timeout => "timeout",
         }
     }
 }
 
-/// One Task observed terminal by an authoritative read.
-#[derive(Debug, Serialize)]
+/// One Task observed to have reached the requested condition.
+///
+/// A Task match carries its `kind`/`status` from [`TaskState`]; a Round match carries
+/// `round` instead and no state.
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchTerminal {
     pub id: String,
     #[serde(flatten)]
-    pub status: TaskState,
+    pub condition: WatchCondition,
 }
 
-/// The compact decision object a targeted `watch` emits on terminal or timeout.
+/// The condition a matched target reached.
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
+pub enum WatchCondition {
+    /// A full or one-hop Task state, flattened as `kind`/`status`.
+    Task(TaskState),
+    /// A Round whose settlement was observed.
+    Round { round: u32 },
+}
+
+impl WatchTerminal {
+    /// A Task observed in one authoritative state.
+    pub fn task(id: String, state: TaskState) -> Self {
+        Self {
+            id,
+            condition: WatchCondition::Task(state),
+        }
+    }
+
+    /// A Round observed settled.
+    pub fn round(id: String, round: u32) -> Self {
+        Self {
+            id,
+            condition: WatchCondition::Round { round },
+        }
+    }
+
+    /// Human label describing what was observed.
+    fn describe(&self) -> String {
+        match &self.condition {
+            WatchCondition::Task(state) => state.as_str().to_string(),
+            WatchCondition::Round { round } => format!("round {round} settled"),
+        }
+    }
+}
+
+/// The compact decision object a targeted `watch` emits on a match or timeout.
 ///
-/// `terminal` holds only statuses confirmed by an authoritative Task read; every other
-/// requested ID, including one whose state could not be verified, stays in `remaining`
-/// in argument order. `finished` is an observation, never a success verdict.
+/// `terminal` holds only conditions confirmed by an authoritative Hub read; every other
+/// requested ID, including one whose state could not be verified, stays in `remaining` in
+/// argument order. `finished` is an observation, never a success verdict.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchDecision {
     pub outcome: WatchOutcome,
     pub terminal: Vec<WatchTerminal>,
     pub remaining: Vec<String>,
+    /// Why the condition can no longer occur; present only for `unavailable`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 impl WatchDecision {
-    /// A wait that observed at least one terminal target.
-    pub fn terminal(terminal: Vec<WatchTerminal>, remaining: Vec<String>) -> Self {
+    /// A wait that matched at least one target, with the condition that matched it.
+    pub fn matched(terminal: Vec<WatchTerminal>, remaining: Vec<String>) -> Self {
+        let outcome = match &terminal[0].condition {
+            WatchCondition::Task(TaskState::Execution(protocol::TaskStatus::Idle)) => {
+                WatchOutcome::Idle
+            }
+            WatchCondition::Task(_) => WatchOutcome::Terminal,
+            WatchCondition::Round { .. } => WatchOutcome::Round,
+        };
         Self {
-            outcome: WatchOutcome::Terminal,
+            outcome,
             terminal,
             remaining,
+            reason: None,
+        }
+    }
+
+    /// A wait whose requested condition can no longer occur (for example, an unsettled Round
+    /// on a Task that is already terminal).
+    pub fn unavailable(remaining: Vec<String>, reason: String) -> Self {
+        Self {
+            outcome: WatchOutcome::Unavailable,
+            terminal: Vec::new(),
+            remaining,
+            reason: Some(reason),
         }
     }
 
@@ -62,6 +129,7 @@ impl WatchDecision {
             outcome: WatchOutcome::Timeout,
             terminal: Vec::new(),
             remaining,
+            reason: None,
         }
     }
 
@@ -86,11 +154,20 @@ pub fn watch_decision<W: Write>(
         decision
             .terminal
             .iter()
-            .map(|seen| format!("{} {}", sanitize_terminal(&seen.id), seen.status.as_str()))
+            .map(|seen| {
+                format!(
+                    "{} {}",
+                    sanitize_terminal(&seen.id),
+                    seen.describe()
+                )
+            })
             .collect::<Vec<_>>()
             .join(", ")
     };
     writeln!(out, "terminal: {terminal}")?;
+    if let Some(reason) = &decision.reason {
+        writeln!(out, "reason: {}", sanitize_terminal(reason))?;
+    }
     let remaining = if decision.remaining.is_empty() {
         "none".to_string()
     } else {

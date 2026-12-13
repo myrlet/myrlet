@@ -188,7 +188,7 @@ describe("WorkersView one-time credential", () => {
       <WorkersView
         workers={[richWorker, pendingWorker]}
         tasks={[queuedTask, makeSnapshot("running-3", {
-          title: "Render build", status: "dispatched", slotId: "slot-3", claimedWorkerId: richWorker.workerId,
+          title: "Render build", status: "running", slotId: "slot-3", claimedWorkerId: richWorker.workerId,
         })]}
         canManage
         onApproveWorker={async () => undefined}

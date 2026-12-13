@@ -129,7 +129,7 @@ describe("useTaskActivity paging", () => {
     await act(async () => {
       await result.current.retry();
     });
-    expect(client.getTaskActivity).toHaveBeenCalledWith("t1", null, 200, SIGNAL);
+    expect(client.getTaskActivity).toHaveBeenCalledWith("t1", null, 200, SIGNAL, null);
     expect(result.current.items).toHaveLength(1);
     expect(result.current.error).toBeNull();
   });
@@ -166,7 +166,7 @@ describe("useTaskActivity paging", () => {
       await result.current.loadMore();
     });
 
-    expect(client.getTaskActivity).toHaveBeenLastCalledWith("t1", 2, 200, SIGNAL);
+    expect(client.getTaskActivity).toHaveBeenLastCalledWith("t1", 2, 200, SIGNAL, null);
     expect(result.current.items.map((entry) => entry.seq)).toEqual([0, 1, 2]);
     expect(statusOf(result.current.items.find((entry) => entry.seq === 2)!)).toBe("completed");
     expect(result.current.hasMore).toBe(false);
@@ -230,14 +230,14 @@ describe("useTaskActivity paging", () => {
     await act(async () => {
       await result.current.retry();
     });
-    expect(getActivity.mock.calls).toEqual([["t1", null, 200, SIGNAL]]);
+    expect(getActivity.mock.calls).toEqual([["t1", null, 200, SIGNAL, null]]);
     expect(result.current.items).toHaveLength(200);
 
     getActivity.mockClear();
     await act(async () => {
       await result.current.loadMore();
     });
-    expect(getActivity.mock.calls).toEqual([["t1", 199, 200, SIGNAL]]);
+    expect(getActivity.mock.calls).toEqual([["t1", 199, 200, SIGNAL, null]]);
     expect(result.current.items.map((entry) => entry.seq)).toEqual(
       all.slice(0, 400).map(({ seq }) => seq),
     );
@@ -262,7 +262,7 @@ describe("useTaskActivity paging", () => {
     expect(statusOf(result.current.items[3])).toBe("completed");
     expect(result.current.hasMore).toBe(true);
     await act(async () => result.current.loadMore());
-    expect(get).toHaveBeenLastCalledWith("t1", 50, 200, SIGNAL);
+    expect(get).toHaveBeenLastCalledWith("t1", 50, 200, SIGNAL, null);
     expect(result.current.items.at(-1)?.seq).toBe(90);
     expect(result.current.hasMore).toBe(false);
   });
@@ -291,7 +291,7 @@ describe("useTaskActivity paging", () => {
     });
     expect(result.current.error).toBeNull();
     expect(client.getTaskActivity).toHaveBeenCalledTimes(3);
-    expect(client.getTaskActivity).toHaveBeenLastCalledWith("t1", null, 200, SIGNAL);
+    expect(client.getTaskActivity).toHaveBeenLastCalledWith("t1", null, 200, SIGNAL, null);
   });
 
   it("drops a page that resolves after the Hub session is replaced", async () => {
@@ -345,5 +345,40 @@ describe("useTaskActivity paging", () => {
       await read;
     });
     expect(textOf(result.current.items[0])).toBe("new");
+  });
+});
+
+describe("useTaskActivity round filter", () => {
+  it("passes the Round to the read and keeps round-filtered ranges apart from the full timeline", async () => {
+    const client = activityClient({
+      getTaskActivity: vi.fn(async (_task, _after, _limit, _signal, round?: number | null) =>
+        round === 2 ? activityPage([messageItem(40, "round two")]) : activityPage([messageItem(1, "full")]),
+      ),
+    });
+    const clientRef = { current: client };
+    const { result, rerender } = renderHook(
+      ({ round }: { round?: number | null }) => useTaskActivity({ taskId: "t1", clientRef, round }),
+      { initialProps: { round: null as number | null } },
+    );
+
+    await act(async () => {
+      await result.current.retry();
+    });
+    expect(textOf(result.current.items[0])).toBe("full");
+    expect(client.getTaskActivity).toHaveBeenLastCalledWith("t1", null, 200, SIGNAL, null);
+
+    rerender({ round: 2 });
+    await act(async () => {
+      await result.current.retry();
+    });
+    expect(textOf(result.current.items[0])).toBe("round two");
+    expect(client.getTaskActivity).toHaveBeenLastCalledWith("t1", null, 200, SIGNAL, 2);
+
+    // Switching back to the full timeline reads it again, not the round range.
+    rerender({ round: null });
+    await act(async () => {
+      await result.current.retry();
+    });
+    expect(textOf(result.current.items[0])).toBe("full");
   });
 });

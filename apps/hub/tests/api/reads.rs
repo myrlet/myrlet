@@ -196,11 +196,30 @@ async fn task_list_archive_filter_selects_rows_and_agrees_with_total_tasks() {
         .claim_task(worker.clone(), claim, now_ms)
         .await
         .unwrap();
+    // A definite no-launch: a `Rejected` (no Round) then `Finish` releases the claim, so the
+    // Task becomes terminal and eligible for archival.
     hub.store()
-        .record_finish(
+        .report_lifecycle(
+            worker.clone(),
+            protocol::TaskId::new(&terminal_id),
+            protocol::LifecycleReport {
+                seq: 1,
+                observed_at_ms: now_ms,
+                event: protocol::LifecycleEvent::Rejected { request_id: None },
+            },
+            now_ms,
+        )
+        .await
+        .unwrap();
+    hub.store()
+        .report_lifecycle(
             worker,
             protocol::TaskId::new(&terminal_id),
-            protocol::FinishReportRequest {},
+            protocol::LifecycleReport {
+                seq: 2,
+                observed_at_ms: now_ms,
+                event: protocol::LifecycleEvent::Finish,
+            },
             now_ms,
         )
         .await
@@ -371,7 +390,7 @@ async fn a_worker_reads_only_the_task_it_claimed_and_one_hop_relatives() {
     assert!(related_task["claimedWorkerId"].is_null());
     assert!(related_task["deliverable"].is_null());
     assert!(related_task["prompt"].is_null());
-    assert!(related_task["progress"].is_null());
+    assert!(related_task.get("rounds").is_none() || related_task["rounds"].is_null());
     assert!(related_task["progressSummary"].is_null());
 
     // A directly related Task is a limited summary, never a full record.
@@ -387,7 +406,9 @@ async fn a_worker_reads_only_the_task_it_claimed_and_one_hop_relatives() {
     assert_eq!(related.0, 200, "{}", related.1);
     assert!(related.1["task"].is_null());
     assert_eq!(related.1["summary"]["id"], assigned);
-    assert!(related.1["summary"]["progress"].is_null());
+    assert!(
+        related.1["summary"].get("rounds").is_none() || related.1["summary"]["rounds"].is_null()
+    );
     assert!(related.1["summary"]["progressSummary"].is_null());
 
     // Unrelated Tasks stay concealed with a not-found response.

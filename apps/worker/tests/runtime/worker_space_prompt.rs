@@ -146,15 +146,13 @@ async fn context_returns_all_four_sections_from_the_claim_snapshot() {
     assert_eq!(context.task.definition.prompt, TASK_PROMPT);
     assert_eq!(context.task.definition.space_id.as_str(), SPACE_ID);
     assert!(context.task.task_directory.ends_with(TASK_ID));
-    assert!(context.task.progress_file.ends_with("/progress.json"));
-    assert!(context.task.result_file.ends_with("/result.md"));
-    assert_eq!(
-        context.task.runtime_facts,
-        format!(
-            "Task directory: {}\nProgress file: {}\nResult file: {}\n",
-            context.task.task_directory, context.task.progress_file, context.task.result_file
-        )
-    );
+    let dir = &context.task.task_directory;
+    assert_eq!(context.task.result_file,format!("{dir}/result.md"));
+    let round_facts = if let Some(progress) = &context.task.progress_file {
+        assert_eq!(progress, &format!("{dir}/rounds/1/progress.json"));
+        format!("Current Round: 1\nProgress file: {progress}\n")
+    } else { "Current Round: none\n".to_owned() };
+    assert_eq!(context.task.runtime_facts, format!("Task directory: {dir}\nRounds directory: {dir}/rounds\n{round_facts}Result file: {dir}/result.md\n"));
 
     // The Markdown rendering has exactly the four fixed headings in order.
     let markdown = context.to_markdown();

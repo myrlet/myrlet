@@ -227,7 +227,7 @@ async fn admin_cannot_impersonate_worker_execution_operations() {
             .0,
         401
     );
-    for route in ["progress", "result", "finish", "activity"] {
+    for route in ["progress", "result", "lifecycle", "activity"] {
         let path = format!("/v1/worker/tasks/task_x/{route}");
         assert_eq!(
             hub.post_admin(&path, None, Some("{}")).await.0,
@@ -319,7 +319,7 @@ async fn a_colliding_admin_token_never_authenticates_as_a_worker() {
         .0,
         401
     );
-    for route in ["progress", "result", "finish", "activity"] {
+    for route in ["progress", "result", "lifecycle", "activity"] {
         let path = format!("/v1/worker/tasks/task_x/{route}");
         assert_eq!(
             hub.post_worker(&path, COLLIDING_TOKEN, "token", "{}")

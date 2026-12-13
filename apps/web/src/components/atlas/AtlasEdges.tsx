@@ -2,7 +2,7 @@
  * Board relationship rendering for the three real Hub edges, with living
  * status-aware styling and connection port dots on DAG nodes only.
  *
- * - Upstream -> Dispatched: muted blue dashed stroke.
+ * - Upstream -> Running or Starting: muted blue dashed stroke.
  * - Upstream -> Held: crisp amber dashed stroke calling out the block.
  * - Terminal (Finished / Cancelled / Group finished): calm muted gray receding into background.
  * - A coordination group never reads as running or blocked itself.
@@ -19,7 +19,7 @@ type EdgeTone = "running" | "blocked" | "terminal" | "default";
 
 function edgeTone(edge: AtlasEdge): EdgeTone {
   const target = executionStatusOf(edge.targetState);
-  if (target === "dispatched") return "running";
+  if (target === "running" || target === "starting") return "running";
   if (target === "held") return "blocked";
   if (isTaskTerminal(edge.targetState) || executionStatusOf(edge.sourceState) === "cancelled") {
     return "terminal";

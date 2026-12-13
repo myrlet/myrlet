@@ -13,7 +13,7 @@ async fn a_claim_commits_once_and_racing_claims_yield_one_winner() {
         .unwrap();
     assert_eq!(
         store.get_task(first.task_id.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Dispatched)
+        protocol::TaskState::Execution(TaskStatus::Starting)
     );
     assert_eq!(
         store
@@ -63,7 +63,7 @@ async fn a_claim_commits_once_and_racing_claims_yield_one_winner() {
     let detail = store.get_task(record.id).await.unwrap();
     assert_eq!(
         detail.state,
-        protocol::TaskState::Execution(TaskStatus::Dispatched)
+        protocol::TaskState::Execution(TaskStatus::Starting)
     );
     assert_eq!(
         detail.claimed_worker_id,
@@ -72,12 +72,11 @@ async fn a_claim_commits_once_and_racing_claims_yield_one_winner() {
     );
 }
 
-/// Slot busyness is Worker-local state, not a Hub precondition: the Hub checks only that
-/// `slotId` is in range, so a Worker may commit an independent Task on the same Slot while
-/// the previous Task on that Slot is still `dispatched`. Nothing reserves a Slot before a
-/// claim, and removing the occupancy check must not weaken the per-Task single claim.
+/// A Slot runs one Task: an active claim makes the Slot busy, so a second Task on the same
+/// `(worker, slot)` is refused while the first claim is retained. Releasing the first claim
+/// frees the Slot without weakening the per-Task single claim.
 #[tokio::test]
-async fn independent_tasks_may_share_a_slot_without_weakening_the_single_claim() {
+async fn a_busy_slot_refuses_a_second_task_and_release_frees_it() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     // Report two Slots so `slot-2` is a valid range check for the later assertion below.
@@ -99,28 +98,17 @@ async fn independent_tasks_may_share_a_slot_without_weakening_the_single_claim()
             .await
             .unwrap()
             .state,
-        protocol::TaskState::Execution(TaskStatus::Dispatched)
+        protocol::TaskState::Execution(TaskStatus::Starting)
     );
     assert_eq!(dispatched_first.slot_id.as_str(), SLOT);
     assert!(first_event.is_some());
 
-    // The first Task is still `dispatched` on `slot-1`; the Hub must not treat the Slot as
-    // occupied, because which Slots are busy is the Worker's local state.
-    let (dispatched_second, second_event) = store
-        .claim_task(worker(), claim(&second.id), T0)
-        .await
-        .expect("Slot occupancy is not a Hub precondition");
-    assert_eq!(
-        store
-            .get_task(dispatched_second.task_id.clone())
-            .await
-            .unwrap()
-            .state,
-        protocol::TaskState::Execution(TaskStatus::Dispatched)
+    // The first Task still holds `slot-1`, so the Slot is busy at the Hub.
+    let busy = store.claim_task(worker(), claim(&second.id), T0).await;
+    assert!(
+        matches!(busy, Err(StoreError::InvalidTransition)),
+        "one Slot runs one Task: {busy:?}"
     );
-    assert_eq!(dispatched_second.slot_id.as_str(), SLOT);
-    assert!(second_event.is_some());
-    assert_ne!(dispatched_first.task_id, dispatched_second.task_id);
 
     // Each Task still has exactly one committed claim: a replay on the same Slot returns the
     // committed Task without a new claim, and the same Task cannot be recovered through a
@@ -135,6 +123,27 @@ async fn independent_tasks_may_share_a_slot_without_weakening_the_single_claim()
         .claim_task(worker(), claim_slot(&first.id, "slot-2"), T0)
         .await;
     assert!(matches!(other_slot, Err(StoreError::AlreadyClaimed)));
+
+    // Releasing the first claim (proven Finish with no open Round) frees the Slot.
+    store
+        .report_lifecycle(worker(), first.id.clone(), finish_at(1, T0 + 1), T0 + 1)
+        .await
+        .unwrap();
+    let (dispatched_second, second_event) = store
+        .claim_task(worker(), claim(&second.id), T0)
+        .await
+        .expect("a released claim frees the Slot");
+    assert_eq!(
+        store
+            .get_task(dispatched_second.task_id.clone())
+            .await
+            .unwrap()
+            .state,
+        protocol::TaskState::Execution(TaskStatus::Starting)
+    );
+    assert_eq!(dispatched_second.slot_id.as_str(), SLOT);
+    assert!(second_event.is_some());
+    assert_ne!(dispatched_first.task_id, dispatched_second.task_id);
 }
 
 /// The one-permit writer is reached on a multi-thread runtime too: overlapping claims and
@@ -173,12 +182,17 @@ async fn multi_thread_store_calls_serialize_overlapping_claims_and_progress() {
     let dispatched = store.get_task(record.id.clone()).await.unwrap();
     assert_eq!(
         dispatched.state,
-        protocol::TaskState::Execution(TaskStatus::Dispatched)
+        protocol::TaskState::Execution(TaskStatus::Starting)
     );
     let winner = dispatched
         .claimed_worker_id
         .clone()
         .expect("one Worker owns the committed claim");
+    // The winner must open its Round before Progress can be stored against it.
+    store
+        .report_lifecycle(winner.clone(), record.id.clone(), begin_first(T0), T0)
+        .await
+        .unwrap();
     assert!(
         winner == worker() || winner == second,
         "the winner is one of the two racing Workers"
@@ -212,8 +226,11 @@ async fn multi_thread_store_calls_serialize_overlapping_claims_and_progress() {
             );
         }
     }
-    let detail = store.get_task(record.id).await.unwrap();
-    let progress = detail.progress.expect("the Progress report was stored");
+    let round = store
+        .task_round(record.id, 1)
+        .await
+        .unwrap();
+    let progress = round.progress.expect("the Progress report was stored");
     assert_eq!(progress.len(), 1);
     assert_eq!(
         progress[0].title, "newer",

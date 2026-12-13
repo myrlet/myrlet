@@ -36,7 +36,7 @@ async fn a_mutation_returns_every_event_its_transaction_committed_after_commit()
             .await
             .unwrap()
             .state,
-        protocol::TaskState::Execution(TaskStatus::Dispatched)
+        protocol::TaskState::Execution(TaskStatus::Starting)
     );
     let mut dependent_definition = child("dependent", &root.id);
     dependent_definition.dependencies = vec![prerequisite.id.clone()];
@@ -47,14 +47,18 @@ async fn a_mutation_returns_every_event_its_transaction_committed_after_commit()
     );
 
     let (_, finish_events) = store
-        .record_finish(worker(), dispatched.task_id.clone(), finish(), T0)
+        .report_lifecycle(worker(), dispatched.task_id.clone(), finish_at(1, T0), T0)
         .await
         .unwrap();
     let finish_kinds: Vec<&str> = finish_events
         .iter()
         .map(|event| event.kind.as_str())
         .collect();
-    assert_eq!(finish_kinds, ["task.finished", "task.queued"]);
+    assert_eq!(
+        finish_kinds,
+        ["task.finished", "task.queued"],
+        "a completed Finish publishes task.finished, not a redundant lifecycle hint"
+    );
     assert_eq!(
         finish_events[1].payload["taskId"].as_str(),
         Some(dependent.id.as_str()),
@@ -159,7 +163,7 @@ async fn a_cancellation_report_for_a_non_cancelled_task_is_not_recorded() {
     let task = store.get_task(record.id).await.unwrap();
     assert_eq!(
         task.state,
-        protocol::TaskState::Execution(TaskStatus::Dispatched)
+        protocol::TaskState::Execution(TaskStatus::Running)
     );
     assert_eq!(
         task.cancel_state, None,

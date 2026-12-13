@@ -1,0 +1,504 @@
+//! Durable Rounds: the storage of one contiguous work interval, its Round-local Progress
+//! and canonical output, plus the derived read models (`task-model.md`, `round.rs`).
+//!
+//! A Round is a child of its Task, numbered Task-locally from 1, with at most one open
+//! (`ended_at_ms IS NULL`) Round per Task enforced by a unique index. No aggregate counter
+//! is stored: step counts and usage totals derive from the stored snapshots on read.
+
+use std::collections::HashMap;
+
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
+
+use protocol::{
+    ProgressFileDocument, ProgressStep, RoundDetail, RoundEndReason, RoundPage, RoundStats,
+    RoundSummary, TaskId, Usage,
+};
+
+use crate::error::StoreError;
+use crate::reads::PARAM_CHUNK;
+
+/// One stored Round's raw columns, before Progress decoding.
+#[derive(Debug, Clone)]
+pub struct RoundRow {
+    pub task_id: TaskId,
+    pub number: u32,
+    pub started_at_ms: i64,
+    pub ended_at_ms: Option<i64>,
+    pub reason: Option<RoundEndReason>,
+    pub request_id: Option<String>,
+    pub usage: Option<Usage>,
+    pub progress_json: Option<String>,
+    pub has_progress_stamps: bool,
+    pub result_seq: Option<u64>,
+}
+
+impl RoundRow {
+    /// The latest accepted Progress steps in index order, or `None` when unreported.
+    pub fn progress(&self) -> Result<Option<Vec<ProgressStep>>, StoreError> {
+        match &self.progress_json {
+            None => Ok(None),
+            Some(raw) => {
+                let document: ProgressFileDocument = serde_json::from_str(raw).map_err(|error| {
+                    StoreError::corrupt(format!("stored Round progress is unreadable: {error}"))
+                })?;
+                Ok(Some(document.progress))
+            }
+        }
+    }
+
+    /// The wire summary without Progress steps or result text.
+    pub fn summary(&self) -> Result<RoundSummary, StoreError> {
+        let (completed_steps, known_steps) = self.step_counts()?;
+        Ok(RoundSummary {
+            task_id: self.task_id.clone(),
+            number: self.number,
+            started_at_ms: self.started_at_ms,
+            ended_at_ms: self.ended_at_ms,
+            reason: self.reason,
+            request_id: self.request_id.clone(),
+            usage: self.usage,
+            completed_steps,
+            known_steps,
+            has_result: self.result_seq.is_some(),
+        })
+    }
+
+    fn step_counts(&self) -> Result<(u64, u64), StoreError> {
+        let Some(steps) = self.progress()? else {
+            return Ok((0, 0));
+        };
+        let known = steps.len() as u64;
+        let completed = steps
+            .iter()
+            .filter(|step| step.status.is_terminal())
+            .count() as u64;
+        Ok((completed, known))
+    }
+}
+
+const ROUND_COLUMNS: &str = "task_id, number, started_at_ms, ended_at_ms, reason, \
+     request_id, usage_json, progress_json, progress_observed_at_ms, result_seq";
+
+fn parse_reason(raw: Option<String>) -> rusqlite::Result<Option<RoundEndReason>> {
+    raw.map(|value| {
+        RoundEndReason::parse(&value).ok_or_else(|| {
+            rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                Box::new(StoredRoundError(format!("unknown stored Round reason {value}"))),
+            )
+        })
+    })
+    .transpose()
+}
+
+#[derive(Debug)]
+struct StoredRoundError(String);
+impl std::fmt::Display for StoredRoundError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+impl std::error::Error for StoredRoundError {}
+
+fn round_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RoundRow> {
+    let number: i64 = row.get("number")?;
+    let number = u32::try_from(number).map_err(|_| {
+        rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Integer,
+            Box::new(StoredRoundError(format!(
+                "stored Round number {number} is out of range"
+            ))),
+        )
+    })?;
+    let usage: Option<String> = row.get("usage_json")?;
+    let usage = usage
+        .map(|raw| {
+            serde_json::from_str(&raw).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(StoredRoundError(format!("stored Round usage: {error}"))),
+                )
+            })
+        })
+        .transpose()?;
+    let result_seq: Option<i64> = row.get("result_seq")?;
+    let result_seq = result_seq
+        .map(|seq| {
+            u64::try_from(seq).map_err(|_| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Integer,
+                    Box::new(StoredRoundError("stored Round result is negative".into())),
+                )
+            })
+        })
+        .transpose()?;
+    let progress_observed_at_ms: Option<i64> = row.get("progress_observed_at_ms")?;
+    Ok(RoundRow {
+        task_id: TaskId::new(row.get::<_, String>("task_id")?),
+        number,
+        started_at_ms: row.get("started_at_ms")?,
+        ended_at_ms: row.get("ended_at_ms")?,
+        reason: parse_reason(row.get("reason")?)?,
+        request_id: row.get("request_id")?,
+        usage,
+        progress_json: row.get("progress_json")?,
+        has_progress_stamps: progress_observed_at_ms.is_some(),
+        result_seq,
+    })
+}
+
+/// The one open Round of `task_id`, if any.
+pub fn open_round(conn: &Connection, task_id: &TaskId) -> Result<Option<RoundRow>, StoreError> {
+    Ok(conn
+        .query_row(
+            &format!(
+                "SELECT {ROUND_COLUMNS} FROM task_rounds WHERE task_id = ?1 AND ended_at_ms IS NULL"
+            ),
+            params![task_id.as_str()],
+            round_row,
+        )
+        .optional()?)
+}
+
+/// The highest observed Round number of `task_id`; `0` before the first Round.
+pub fn latest_number(conn: &Connection, task_id: &TaskId) -> Result<u32, StoreError> {
+    let max: Option<i64> = conn.query_row(
+        "SELECT MAX(number) FROM task_rounds WHERE task_id = ?1",
+        params![task_id.as_str()],
+        |row| row.get(0),
+    )?;
+    Ok(max
+        .and_then(|number| u32::try_from(number).ok())
+        .unwrap_or(0))
+}
+
+/// Open the next Round. The caller has already enforced the serialized boundary; this
+/// function enforces the durable numbering rule and the one-open-Round constraint.
+pub fn insert_open_round(
+    conn: &Connection,
+    task_id: &TaskId,
+    number: u32,
+    request_id: Option<&str>,
+    started_at_ms: i64,
+) -> Result<(), StoreError> {
+    if number == 0 || number != latest_number(conn, task_id)? + 1 {
+        return Err(StoreError::InvalidTransition);
+    }
+    conn.execute(
+        "INSERT INTO task_rounds (task_id, number, started_at_ms, request_id) \
+         VALUES (?1, ?2, ?3, ?4)",
+        params![
+            task_id.as_str(),
+            i64::from(number),
+            started_at_ms,
+            request_id
+        ],
+    )?;
+    Ok(())
+}
+
+/// The stored Progress ordering stamps of one Round.
+#[derive(Debug, Clone, Copy)]
+pub struct ProgressStamps {
+    pub observed_at_ms: i64,
+}
+
+/// The stored canonical Progress JSON of one Round, when any.
+pub fn progress_json(
+    conn: &Connection,
+    task_id: &TaskId,
+    number: u32,
+) -> Result<Option<String>, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT progress_json FROM task_rounds WHERE task_id = ?1 AND number = ?2",
+            params![task_id.as_str(), i64::from(number)],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
+/// The Hub receipt time of the Round's latest accepted Progress report.
+pub fn received_at_ms(
+    conn: &Connection,
+    task_id: &TaskId,
+    number: u32,
+) -> Result<Option<i64>, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT progress_received_at_ms FROM task_rounds \
+             WHERE task_id = ?1 AND number = ?2",
+            params![task_id.as_str(), i64::from(number)],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
+/// The immutable receipt time of the Round's first accepted Progress report.
+pub fn first_accepted_at_ms(
+    conn: &Connection,
+    task_id: &TaskId,
+    number: u32,
+) -> Result<Option<i64>, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT progress_first_accepted_at_ms FROM task_rounds \
+             WHERE task_id = ?1 AND number = ?2",
+            params![task_id.as_str(), i64::from(number)],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
+/// Read the stored Progress stamps for the stale-write check.
+pub fn progress_stamps(
+    conn: &Connection,
+    task_id: &TaskId,
+    number: u32,
+) -> Result<Option<ProgressStamps>, StoreError> {
+    let row: Option<(Option<i64>, Option<i64>, Option<i64>)> = conn
+        .query_row(
+            "SELECT progress_observed_at_ms, progress_first_accepted_at_ms, progress_received_at_ms \
+             FROM task_rounds WHERE task_id = ?1 AND number = ?2",
+            params![task_id.as_str(), i64::from(number)],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    Ok(row.and_then(|(observed, _, _)| {
+        observed.map(|observed_at_ms| ProgressStamps { observed_at_ms })
+    }))
+}
+
+/// Whether the Round exists and is still open.
+pub fn require_open_round(
+    conn: &Connection,
+    task_id: &TaskId,
+    number: u32,
+) -> Result<RoundRow, StoreError> {
+    let round = load_round(conn, task_id, number)?;
+    if round.ended_at_ms.is_some() {
+        return Err(StoreError::InvalidTransition);
+    }
+    Ok(round)
+}
+
+/// Store the latest Round-local Progress snapshot under its ordering stamps.
+pub fn write_progress(
+    conn: &Connection,
+    task_id: &TaskId,
+    number: u32,
+    document_json: &str,
+    observed_at_ms: i64,
+    now_ms: i64,
+) -> Result<(), StoreError> {
+    conn.execute(
+        "UPDATE task_rounds SET progress_json = ?1, progress_observed_at_ms = ?2, \
+         progress_first_accepted_at_ms = COALESCE(progress_first_accepted_at_ms, ?3), \
+         progress_received_at_ms = ?3 WHERE task_id = ?4 AND number = ?5",
+        params![
+            document_json,
+            observed_at_ms,
+            now_ms,
+            task_id.as_str(),
+            i64::from(number)
+        ],
+    )?;
+    Ok(())
+}
+
+/// Settle one open Round with its observed end reason, optional usage, and canonical
+/// output Activity sequence.
+pub fn close_round(
+    conn: &Connection,
+    task_id: &TaskId,
+    number: u32,
+    reason: RoundEndReason,
+    ended_at_ms: i64,
+    usage: Option<&Usage>,
+    result_seq: Option<u64>,
+) -> Result<(), StoreError> {
+    let usage_json = usage.map(serde_json::to_string).transpose()?;
+    let changed = conn.execute(
+        "UPDATE task_rounds SET ended_at_ms = ?1, reason = ?2, usage_json = ?3, \
+         result_seq = COALESCE(?4, result_seq) \
+         WHERE task_id = ?5 AND number = ?6 AND ended_at_ms IS NULL",
+        params![
+            ended_at_ms,
+            reason.as_str(),
+            usage_json,
+            result_seq.map(|seq| i64::try_from(seq).unwrap_or(i64::MAX)),
+            task_id.as_str(),
+            i64::from(number)
+        ],
+    )?;
+    if changed == 0 {
+        return Err(StoreError::InvalidTransition);
+    }
+    Ok(())
+}
+
+pub fn load_round(
+    conn: &Connection,
+    task_id: &TaskId,
+    number: u32,
+) -> Result<RoundRow, StoreError> {
+    Ok(conn
+        .query_row(
+            &format!(
+                "SELECT {ROUND_COLUMNS} FROM task_rounds WHERE task_id = ?1 AND number = ?2"
+            ),
+            params![task_id.as_str(), i64::from(number)],
+            round_row,
+        )
+        .optional()?
+        .ok_or(StoreError::NotFound)?)
+}
+
+/// One ascending Round page after `after`, bounded by `limit` (1..=100).
+pub fn read_rounds(
+    conn: &Connection,
+    task_id: &TaskId,
+    after: Option<u32>,
+    limit: usize,
+) -> Result<RoundPage, StoreError> {
+    let limit = limit.clamp(1, protocol::MAX_ROUNDS_LIMIT);
+    let after = after.unwrap_or(0);
+    let fetch = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {ROUND_COLUMNS} FROM task_rounds WHERE task_id = ?1 AND number > ?2 \
+         ORDER BY number ASC LIMIT ?3"
+    ))?;
+    let rows = stmt.query_map(
+        params![task_id.as_str(), i64::from(after), fetch],
+        round_row,
+    )?;
+    let mut rounds = Vec::new();
+    let mut more = false;
+    for row in rows {
+        if rounds.len() == limit {
+            more = true;
+            break;
+        }
+        rounds.push(row?);
+    }
+    let mut summaries = Vec::with_capacity(rounds.len());
+    for round in &rounds {
+        summaries.push(round.summary()?);
+    }
+    let next_after = more.then(|| rounds.last().map(|round| round.number)).flatten();
+    Ok(RoundPage {
+        rounds: summaries,
+        next_after,
+    })
+}
+
+/// One Round with its latest Progress and canonical result text.
+pub fn read_round_detail(
+    conn: &Connection,
+    task_id: &TaskId,
+    number: u32,
+) -> Result<RoundDetail, StoreError> {
+    let round = load_round(conn, task_id, number)?;
+    let progress = round.progress()?;
+    let result = match round.result_seq {
+        None => None,
+        Some(seq) => {
+            let payload: String = conn
+                .query_row(
+                    "SELECT payload_json FROM task_activity \
+                     WHERE task_id = ?1 AND round_number = ?2 AND seq = ?3",
+                    params![
+                        task_id.as_str(),
+                        i64::from(number),
+                        i64::try_from(seq).unwrap_or(i64::MAX)
+                    ],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or_else(|| {
+                    StoreError::corrupt("a Round result names a missing Activity item")
+                })?;
+            let item: protocol::ActivityItem = serde_json::from_str(&payload).map_err(|error| {
+                StoreError::corrupt(format!("stored Round result is unreadable: {error}"))
+            })?;
+            crate::rounds::result_text(&item).map(str::to_owned)
+        }
+    };
+    Ok(RoundDetail {
+        summary: round.summary()?,
+        progress,
+        result,
+    })
+}
+
+/// The canonical text of a complete final output Activity, if it is one.
+///
+/// A completed assistant message or the non-Harness actual-output kind qualifies; any other
+/// item is not a Round Result and is never fabricated into one.
+pub fn result_text(item: &protocol::ActivityItem) -> Option<&str> {
+    match &item.data {
+        protocol::ActivityData::Message(message)
+            if message.role == protocol::MessageRole::Assistant
+                && message.status == protocol::ActivityStatus::Completed =>
+        {
+            Some(&message.text)
+        }
+        protocol::ActivityData::Output(output) => Some(&output.text),
+        _ => None,
+    }
+}
+
+/// Derived Round aggregates per Task, fetched in one grouped statement per ID chunk.
+pub(crate) fn load_round_rows(
+    conn: &Connection,
+    ids: &[TaskId],
+) -> Result<HashMap<TaskId, Vec<RoundRow>>, StoreError> {
+    let mut map: HashMap<TaskId, Vec<RoundRow>> = HashMap::new();
+    for chunk in ids.chunks(PARAM_CHUNK) {
+        let sql = format!(
+            "SELECT {ROUND_COLUMNS} FROM task_rounds WHERE task_id IN ({}) \
+             ORDER BY task_id ASC, number ASC",
+            crate::reads::placeholders(chunk.len())
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), round_row)?;
+        for row in rows {
+            let round = row?;
+            map.entry(round.task_id.clone()).or_default().push(round);
+        }
+    }
+    Ok(map)
+}
+
+/// Fold stored Rounds into the derived [`RoundStats`] for one Task.
+pub(crate) fn round_stats(rounds: &[RoundRow]) -> Result<RoundStats, StoreError> {
+    let mut stats = RoundStats {
+        current: None,
+        observed: u32::try_from(rounds.len()).unwrap_or(u32::MAX),
+        ..RoundStats::default()
+    };
+    for round in rounds {
+        let (completed, known) = round.step_counts()?;
+        stats.completed_steps = stats.completed_steps.saturating_add(completed);
+        stats.known_steps = stats.known_steps.saturating_add(known);
+        if let Some(ended) = round.ended_at_ms {
+            stats.settled = stats.settled.saturating_add(1);
+            stats.active_ms = stats
+                .active_ms
+                .saturating_add(u64::try_from(ended.saturating_sub(round.started_at_ms)).unwrap_or(0));
+        } else {
+            stats.current = Some(round.number);
+        }
+        if let Some(usage) = &round.usage {
+            stats.usage.get_or_insert_with(Usage::default).accumulate(usage);
+        }
+    }
+    Ok(stats)
+}

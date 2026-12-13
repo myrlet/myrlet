@@ -5,7 +5,7 @@
 
 use rusqlite::Connection;
 
-const FORMAT: i64 = 0x4D59_5202; // MYR, format 2
+const FORMAT: i64 = 0x4D59_5203; // MYR, format 3
 
 use protocol::DEFAULT_HUB_PROMPT;
 
@@ -97,27 +97,20 @@ CREATE TABLE IF NOT EXISTS tasks (
     parent_task_id         TEXT,
     root_task_id           TEXT NOT NULL,
     depth                  INTEGER NOT NULL,
-    source_task_id         TEXT,
-    space_id           TEXT NOT NULL REFERENCES spaces(id),
+    source_task_id         TEXT REFERENCES tasks(id),
+    space_id               TEXT NOT NULL REFERENCES spaces(id),
     title                  TEXT NOT NULL,
     definition_json        TEXT NOT NULL,
     status                 TEXT,
     trigger_at_ms          INTEGER AS (CASE WHEN status='draft' THEN json_extract(definition_json, '$.triggerAtMs') END),
     repeat_every_seconds   INTEGER AS (CASE WHEN status='draft' THEN json_extract(definition_json, '$.repeatEverySeconds') END),
     owner_worker_id        TEXT,
-    claimed_worker_id      TEXT,
-    slot_id                TEXT,
-    executor_kind          TEXT,
-    claimed_at_ms          INTEGER,
-    claimed_context_json   TEXT,
     cancel_state           TEXT,
     cancel_reason          TEXT,
-    deliverable_summary    TEXT,
     deliverable_result_markdown TEXT,
     deliverable_result_sha256 TEXT,
     deliverable_result_observed_at_ms INTEGER,
     deliverable_result_recorded_at_ms INTEGER,
-    run_json               TEXT,
     created_at_ms          INTEGER NOT NULL,
     updated_at_ms          INTEGER NOT NULL,
     finished_at_ms         INTEGER,
@@ -125,26 +118,110 @@ CREATE TABLE IF NOT EXISTS tasks (
     archived_at_ms         INTEGER
 );
 
-CREATE TABLE IF NOT EXISTS task_deps (
-    task_id            TEXT NOT NULL,
-    depends_on_task_id TEXT NOT NULL,
+-- One claim per Task, retained until the Worker proves execution is gone (Finish) or
+-- definitely never launched. `released_at_ms` frees the Slot; the row stays for history.
+-- `last_rejected_request_id` is the durable correlation fence for an actionable idle start.
+CREATE TABLE IF NOT EXISTS task_claims (
+    task_id                  TEXT PRIMARY KEY NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    worker_id                TEXT NOT NULL REFERENCES workers(worker_id),
+    slot_id                  TEXT NOT NULL,
+    executor_kind            TEXT NOT NULL,
+    claimed_at_ms            INTEGER NOT NULL,
+    claimed_context_json     TEXT NOT NULL,
+    -- Ordered lifecycle report fence: the last contiguous sequence and its digest.
+    lifecycle_seq            INTEGER NOT NULL DEFAULT 0,
+    lifecycle_digest         TEXT,
+    -- The accepted idle input that may open the next Round; cleared on Begin/Rejected.
+    pending_start_request_id TEXT,
+    -- The last request the serialized driver rejected; matches a `starting` wait, never idle.
+    last_rejected_request_id TEXT,
+    -- Retained run facts, independent of per-Round usage and of claim release.
+    run_json                 TEXT,
+    released_at_ms           INTEGER
+);
+
+-- At most one active claim per (worker, slot): Slot exclusivity is a database fact.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_task_claims_active_slot
+    ON task_claims(worker_id, slot_id) WHERE released_at_ms IS NULL;
+-- Worker-scoped reads and Task authorization key on the claim row.
+CREATE INDEX IF NOT EXISTS idx_task_claims_worker ON task_claims(worker_id);
+
+-- Declared dependency edges. A Task row is inserted before its edges, so the immediate
+-- Task FKs are satisfiable in insertion order.
+CREATE TABLE IF NOT EXISTS task_dependencies (
+    task_id            TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    depends_on_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     PRIMARY KEY (task_id, depends_on_task_id)
 );
 
-CREATE TABLE IF NOT EXISTS task_progress (
-    task_id              TEXT PRIMARY KEY NOT NULL,
-    document_json        TEXT NOT NULL,
-    observed_at_ms       INTEGER NOT NULL,
-    first_accepted_at_ms INTEGER NOT NULL,
-    received_at_ms       INTEGER NOT NULL
+-- One row per contiguous interval of actual work. Round numbers are Task-local from 1.
+-- Progress is Round-local; step counts derive from `progress_json`, never a stored counter.
+-- `result_seq` references the canonical final output Activity of the same Task and Round.
+CREATE TABLE IF NOT EXISTS task_rounds (
+    task_id                  TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    number                   INTEGER NOT NULL,
+    started_at_ms            INTEGER NOT NULL,
+    ended_at_ms              INTEGER,
+    reason                   TEXT,
+    request_id               TEXT,
+    usage_json               TEXT,
+    progress_json            TEXT,
+    progress_observed_at_ms  INTEGER,
+    progress_first_accepted_at_ms INTEGER,
+    progress_received_at_ms  INTEGER,
+    result_seq               INTEGER,
+    PRIMARY KEY (task_id, number),
+    CHECK (number > 0),
+    FOREIGN KEY (task_id, number, result_seq)
+        REFERENCES task_activity(task_id, round_number, seq)
+        DEFERRABLE INITIALLY DEFERRED
 );
 
+-- At most one open Round per Task.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_task_rounds_open
+    ON task_rounds(task_id) WHERE ended_at_ms IS NULL;
+
+-- Task-global Activity sequence with an optional Round association. A Round association
+-- must name a real Round of the same Task; an Activity with no Round stays valid.
 CREATE TABLE IF NOT EXISTS task_activity (
-    task_id      TEXT NOT NULL,
+    task_id      TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     seq          INTEGER NOT NULL,
+    round_number INTEGER,
+    parent_seq   INTEGER,
     payload_json TEXT NOT NULL,
-    PRIMARY KEY (task_id, seq)
+    PRIMARY KEY (task_id, seq),
+    FOREIGN KEY (task_id, round_number)
+        REFERENCES task_rounds(task_id, number)
+        DEFERRABLE INITIALLY DEFERRED
 );
+
+-- The parent key for Round -> canonical output and Activity -> Round references.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_task_activity_round_seq
+    ON task_activity(task_id, round_number, seq);
+
+CREATE INDEX IF NOT EXISTS idx_task_activity_round
+    ON task_activity(task_id, round_number, seq);
+
+-- The canonical final output of a Round is frozen once referenced: replay may not rewrite it.
+CREATE TRIGGER IF NOT EXISTS task_activity_result_frozen
+BEFORE UPDATE ON task_activity
+WHEN OLD.payload_json IS NOT NEW.payload_json AND EXISTS (
+    SELECT 1 FROM task_rounds r
+    WHERE r.task_id = OLD.task_id AND r.number = OLD.round_number AND r.result_seq = OLD.seq
+)
+BEGIN
+    SELECT RAISE(ABORT, 'the canonical Round output is immutable');
+END;
+
+CREATE TRIGGER IF NOT EXISTS task_activity_result_frozen_delete
+BEFORE DELETE ON task_activity
+WHEN EXISTS (
+    SELECT 1 FROM task_rounds r
+    WHERE r.task_id = OLD.task_id AND r.number = OLD.round_number AND r.result_seq = OLD.seq
+)
+BEGIN
+    SELECT RAISE(ABORT, 'the canonical Round output is immutable');
+END;
 
 -- Only verified whole archives enter SQLite.
 CREATE TABLE task_archives (
@@ -306,8 +383,6 @@ CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_task_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_root ON tasks(root_task_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_status_created ON tasks(status, created_at_ms);
 CREATE INDEX IF NOT EXISTS idx_tasks_space ON tasks(space_id);
--- Worker-scoped reads and task reads authorize by the committing claim.
-CREATE INDEX IF NOT EXISTS idx_tasks_claimed ON tasks(claimed_worker_id);
 -- The global Task List and Snapshot page read newest first with no filter; this index
 -- supplies their exact `(created_at_ms DESC, id DESC)` order without a temporary B-tree.
 CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at_ms, id);
@@ -317,7 +392,7 @@ CREATE INDEX IF NOT EXISTS idx_tasks_owner ON tasks(owner_worker_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_archive_sweep ON tasks(terminal_at_ms)
     WHERE archived_at_ms IS NULL AND terminal_at_ms IS NOT NULL;
 -- Reverse dependency lookups (a Task's direct dependents) need their own index.
-CREATE INDEX IF NOT EXISTS idx_task_deps_depends_on ON task_deps(depends_on_task_id);
+CREATE INDEX IF NOT EXISTS idx_task_dependencies_depends_on ON task_dependencies(depends_on_task_id);
 -- The retention sweep deletes idempotency keys by age.
 CREATE INDEX IF NOT EXISTS idx_idempotency_keys_created ON idempotency_keys(created_at_ms);
 -- The retention sweep deletes only abandoned receiving Artifacts, by age.
@@ -341,7 +416,7 @@ mod tests {
 
     #[test]
     fn unknown_formats_do_not_touch_operator_data() {
-        for version in [0, 1, FORMAT - 1, FORMAT + 1] {
+        for version in [0, 1, 0x4D59_5202, FORMAT - 1, FORMAT + 1] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("hub.sqlite");
             let conn = Connection::open(&path).unwrap();

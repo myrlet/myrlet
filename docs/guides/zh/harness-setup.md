@@ -40,7 +40,9 @@ executors:
 
 Worker 启动 Harness 后，Harness 只通过 Worker 控制套接字上的执行本地 `myrlet` CLI 与 Myrlet 通信。它从不接收 Hub 凭据，也从不直接与 Hub 通信。
 
-开始时运行一次 `myrlet context <task-id>`，之后所有报告都使用同一个任务 ID。强制的引导流程、三个作用域 Prompt、Progress 与 Result 报告、Deliverable 以及连续性规则由 [Worker Harness 执行（英文）](../worker-harness-execution.md)介绍；具体契约由 [Harness 集成](../../architecture/harness-integration.md)定义。
+开始时运行一次 `myrlet context <task-id>`，之后所有报告都使用同一个任务 ID。强制的引导流程、三个作用域 Prompt、每轮 Progress、Task 级 Result、Artifact 与 Link，以及连续性规则由 [Worker Harness 执行（英文）](../worker-harness-execution.md)介绍；具体契约由 [Harness 集成](../../architecture/harness-integration.md)定义。
+
+任务会跨 Round 持续存活，因此 Harness 应把空闲边界之后收到的每条授权输入视为同一原生 Session 中的下一个 Round。它应跨 Round 维护一份 Task 级 `result.md`，并把 Progress 写入当前 Round 目录（`rounds/<number>/progress.json`）。它不自行编号或结束 Round、也不自行 Finish；Worker 根据实际串行化执行推导这些边界。
 
 ## 在 Worker 环境中运行
 
@@ -71,6 +73,7 @@ Harness 必须在运行 Worker 的同一操作系统账户以及同一容器或 
 - `worker.yaml` 命名了受支持的 `kind`，并在需要时给出可执行文件的 `path`。
 - `myrlet check config` 成功，且不暴露凭据。
 - 所选 Harness 能从 Worker 环境产生一次真实响应。
-- 重启 Worker 后，可执行文件和配置仍保留在预期持久化的位置。
+- 设为 `completionPolicy: manual` 的任务在 Round 结算后（`idle`）仍可继续使用该 Harness，进一步的授权 `append` 会在同一原生 Session 中运行下一个 Round。
+- 重启 Worker 后，可执行文件和配置仍保留在预期持久化的位置。重启后的 Worker 无法恢复已失去的原生控制通道；无法证明可达的任务会报告 `controlAvailable: false`。
 
 认证、安装方式、软件包来源、模型提供商和凭据存储都是部署选择。本指南有意不规定它们。

@@ -13,7 +13,8 @@ import type {
   CancelState,
   CoordinationState,
   ExecutorKind,
-  ProgressSummary,
+  RoundEndReason,
+  RoundStats,
   RunEndOutcome,
   TaskState,
   TaskStatus,
@@ -53,10 +54,28 @@ export const TASK_STATUS_META: Readonly<Record<TaskStatus, TaskStatusMeta>> = {
     description: "Authorized and waiting for a matching Worker to claim it.",
     terminal: false,
   },
-  dispatched: {
-    label: "Dispatched",
-    tone: "dispatched",
-    description: "A Worker has claimed this Task; processing may not have started yet.",
+  starting: {
+    label: "Starting",
+    tone: "starting",
+    description: "A Worker claimed this Task and holds its Slot; execution has not begun yet.",
+    terminal: false,
+  },
+  running: {
+    label: "Running",
+    tone: "running",
+    description: "The Worker reports actual execution in the current Round.",
+    terminal: false,
+  },
+  idle: {
+    label: "Idle",
+    tone: "idle",
+    description: "The Round settled and the Worker holds the claim between Rounds; Idle does not mean the work is complete.",
+    terminal: false,
+  },
+  closing: {
+    label: "Closing",
+    tone: "closing",
+    description: "Close was requested; accepted work drains before the Worker reports Finish.",
     terminal: false,
   },
   finished: {
@@ -82,13 +101,13 @@ export const COORDINATION_STATE_META: Readonly<Record<CoordinationState, TaskSta
   pending: {
     label: "Group pending",
     tone: "queued",
-    description: "Coordination group: no child work is dispatched and the group has not finished; an empty group stays pending. Derived by the Hub from its children.",
+    description: "Coordination group: no child work is running and the group has not finished; an empty group stays pending. Derived by the Hub from its children.",
     terminal: false,
   },
   active: {
     label: "Group active",
-    tone: "dispatched",
-    description: "Coordination group: child work is dispatched. Derived by the Hub from its children; the group itself never runs.",
+    tone: "running",
+    description: "Coordination group: child work is running. Derived by the Hub from its children; the group itself never runs.",
     terminal: false,
   },
   finished: {
@@ -111,7 +130,10 @@ export const TASK_STATUSES: readonly TaskStatus[] = [
   "draft",
   "held",
   "queued",
-  "dispatched",
+  "starting",
+  "running",
+  "idle",
+  "closing",
   "finished",
   "cancelled",
 ];
@@ -147,6 +169,15 @@ export const RUN_END_OUTCOME_LABELS: Readonly<Record<RunEndOutcome, string>> = {
   interrupted: "Interrupted",
 };
 
+/** Why a Round ended; `idle` opens the next Round, the others settle it. */
+export const ROUND_END_REASON_LABELS: Readonly<Record<RoundEndReason, string>> = {
+  idle: "Idle",
+  closed: "Closed",
+  terminated: "Terminated",
+  cancelled: "Cancelled",
+  timeout: "Timeout",
+};
+
 export const ACTIVITY_STATUS_LABELS: Readonly<Record<ActivityStatus, string>> = {
   running: "Running",
   completed: "Completed",
@@ -154,14 +185,19 @@ export const ACTIVITY_STATUS_LABELS: Readonly<Record<ActivityStatus, string>> = 
 };
 
 /**
- * `resolved/total` from the Hub's Progress summary. A `null` summary means the
- * Harness never reported, which is stated as `—`, never as zero.
+ * `completed/known` from the Hub's derived Round statistics. No reported steps
+ * states `—`, never zero. Settled Rounds do not imply every step is done.
  */
-export function formatProgressCounts(summary: ProgressSummary | null | undefined): string {
-  if (summary == null) {
+export function formatRoundStepCounts(rounds: RoundStats | null | undefined): string {
+  if (rounds == null || rounds.knownSteps <= 0) {
     return "—";
   }
-  return `${formatCount(summary.resolvedSteps)}/${formatCount(summary.totalSteps)}`;
+  return `${formatCount(rounds.completedSteps)}/${formatCount(rounds.knownSteps)}`;
+}
+
+/** `completed/known` counts for one Round's own latest report. */
+export function formatRoundCounts(knownSteps: number, completedSteps: number): string {
+  return knownSteps <= 0 ? "—" : `${formatCount(completedSteps)}/${formatCount(knownSteps)}`;
 }
 
 /* --------------------------------------------------------------------- */

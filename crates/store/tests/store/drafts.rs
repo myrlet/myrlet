@@ -329,7 +329,8 @@ async fn a_repeat_trigger_creates_exactly_one_clean_successor_draft() {
     assert!(successor.finished_at_ms.is_none());
     assert!(successor.terminal_at_ms.is_none());
     assert!(successor.archived_at_ms.is_none());
-    assert!(successor.progress.is_none());
+    assert_eq!(successor.rounds.observed, 0);
+    assert!(successor.rounds.current.is_none());
     assert!(successor.run.is_none());
     assert_eq!(successor.activity_count, 0);
     assert_eq!(successor.deliverable, Default::default());

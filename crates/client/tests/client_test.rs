@@ -57,10 +57,15 @@ fn task_record() -> Value {
         "claimedAtMs": null,
         "cancelState": null,
         "cancelReason": null,
-        "deliverable": { "summary": null, "result": null, "artifacts": [], "links": [] },
+        "deliverable": { "result": null, "artifacts": [], "links": [] },
+        "rounds": { "current": null, "observed": 0, "settled": 0,
+                    "completedSteps": 0, "knownSteps": 0, "activeMs": 0, "usage": null },
+        "workerOnline": false,
+        "controlAvailable": false,
         "activityCount": 0,
         "run": null,
-        "subtree": { "total": 1, "draft": 0, "held": 1, "queued": 0, "dispatched": 0, "finished": 0, "cancelled": 0 }
+        "subtree": { "total": 1, "draft": 0, "held": 1, "queued": 0, "starting": 0, "running": 0,
+                     "idle": 0, "closing": 0, "finished": 0, "cancelled": 0 }
     })
 }
 
@@ -696,7 +701,7 @@ async fn ownership_and_activity_use_the_task_scoped_routes() {
     assert_eq!(taken.id, TaskId::new("ABCDEFGHJKMNPQRS"));
 
     let page = client
-        .get_task_activity(&TaskId::new("ABCDEFGHJKMNPQRS"), Some(4), Some(10))
+        .get_task_activity(&TaskId::new("ABCDEFGHJKMNPQRS"), Some(4), Some(10), Some(2))
         .await
         .unwrap();
     assert_eq!(page.task_id, TaskId::new("ABCDEFGHJKMNPQRS"));
@@ -711,7 +716,7 @@ async fn ownership_and_activity_use_the_task_scoped_routes() {
     assert_eq!(requests[1].0, "GET");
     assert_eq!(
         requests[1].1,
-        "/v1/tasks/ABCDEFGHJKMNPQRS/activity?after=4&limit=10"
+        "/v1/tasks/ABCDEFGHJKMNPQRS/activity?after=4&limit=10&round=2"
     );
 }
 
@@ -844,7 +849,8 @@ async fn list_tasks_builds_a_filtered_cursor_query_and_reads_stats() {
                 Json(json!({
                     "generatedAtMs": 1,
                     "workers": { "online": 1, "offline": 0, "pendingApproval": 0 },
-                    "tasks": { "draft": 0, "held": 0, "queued": 1, "dispatched": 0, "finished": 0, "cancelled": 0 },
+                    "tasks": { "draft": 0, "held": 0, "queued": 1, "starting": 0, "running": 0,
+                               "idle": 0, "closing": 0, "finished": 0, "cancelled": 0 },
                     "totals": { "tasks": 1 },
                     "queued": { "count": 1, "oldestQueuedForMs": 100, "dependencyReady": 1 }
                 }))

@@ -71,13 +71,13 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 - 把所有权交给服务账户，并保持目录私有（`0700`）；在需要处，Myrlet 创建的文件为 `0600`。
 - 不要对数据库、凭据、锁、状态目录、`worker.yaml` 或任务目录建立符号链接。
 - 遇到不安全的路径或模式时，Myrlet 会安全失败，而不是更改操作者文件。请自行修复路径或模式；不要绕过检查。
-- Harness 写入的 `progress.json` 和 `result.md` 应以模式 `0600` 创建；可编辑的 Hub Prompt 会告诉 Harness 如何原子地替换它们。
+- Harness 写入的 `rounds/<number>/progress.json` 和 `result.md` 应以模式 `0600` 创建；可编辑的 Hub Prompt 会告诉 Harness 如何原子地替换它们。
 
 路径和锁规则由[传输与文件系统安全](../../architecture/authorization.md#transport-and-filesystem-safety)和[单实例锁](../../architecture/storage.md#single-instance-locks)定义。
 
 ## 把捕获的内容视为敏感数据
 
-Progress、Summary、Activity、工具输入输出和运行记录都是不可信文本，且不会被脱敏。它们遵循任务的读取范围（领取的 Worker、Owner、Admin）。Result Markdown 由 Web UI 渲染，原始 HTML 被禁用，且不加载远程图片。
+每轮 Progress、Round Result、Task Result、Activity、工具输入输出和运行记录都是不可信文本，且不会被脱敏。它们遵循任务的读取范围（领取的 Worker、Owner、Admin）。Task Result Markdown 由 Web UI 渲染，原始 HTML 被禁用，且不加载远程图片。之前各轮的 Result 与 Progress 属于任务历史，对同一读者范围可见。
 
 - 不要把凭据或机密放进任务 Prompt、Hub 中配置的 Prompt，或你预期会被捕获的 Harness 输出。
 - 把 Harness Provider 凭据保存在 `MYRLET_HOME` 之外；Myrlet 从不存储或注入它们。

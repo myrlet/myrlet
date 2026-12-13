@@ -268,14 +268,14 @@ async fn the_worker_heartbeat_observes_the_idle_manual_execution() {
         "the startup prompt reached the native process"
     );
 
-    // The next heartbeat carries exactly this Task's current observation.
+    // The next heartbeat proves fresh usable native control for this Task.
     let observation = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let frame = hub.next_frame_within(Duration::from_secs(3600)).await;
             if frame["kind"] == "worker.heartbeat" {
-                if let Some(states) = frame["payload"]["executionStates"].as_array() {
-                    if let Some(entry) = states.iter().find(|entry| entry["taskId"] == TASK) {
-                        return entry.clone();
+                if let Some(ids) = frame["payload"]["liveTaskIds"].as_array() {
+                    if ids.iter().any(|id| id.as_str() == Some(TASK)) {
+                        return;
                     }
                 }
             }
@@ -284,9 +284,8 @@ async fn the_worker_heartbeat_observes_the_idle_manual_execution() {
     .await;
     assert!(
         observation.is_ok(),
-        "the heartbeat observes the live manual execution"
+        "the heartbeat proves the live manual execution"
     );
-    assert_eq!(observation.unwrap()["state"], "idle");
     running.stop().await;
 }
 
@@ -392,11 +391,8 @@ async fn wait_heartbeat_idle(hub: &mut StubHub) {
         loop {
             let frame = hub.next_frame_within(Duration::from_secs(15)).await;
             if frame["kind"] == "worker.heartbeat" {
-                if let Some(states) = frame["payload"]["executionStates"].as_array() {
-                    if states
-                        .iter()
-                        .any(|entry| entry["taskId"] == TASK && entry["state"] == "idle")
-                    {
+                if let Some(ids) = frame["payload"]["liveTaskIds"].as_array() {
+                    if ids.iter().any(|id| id.as_str() == Some(TASK)) {
                         return;
                     }
                 }
@@ -404,7 +400,7 @@ async fn wait_heartbeat_idle(hub: &mut StubHub) {
         }
     })
     .await
-    .expect("a heartbeat publishes the settled manual execution as idle");
+    .expect("a heartbeat proves the settled manual execution has usable control");
 }
 
 /// The whole-execution timeout is a single wall-clock limit: an idle manual execution is
@@ -561,10 +557,10 @@ async fn a_re_adopted_manual_task_with_lost_control_is_never_observed_as_idle() 
         if let Ok(frame) = tokio::time::timeout(Duration::from_millis(500), hub.next_frame()).await
         {
             if frame["kind"] == "worker.heartbeat" {
-                if let Some(states) = frame["payload"]["executionStates"].as_array() {
+                if let Some(ids) = frame["payload"]["liveTaskIds"].as_array() {
                     assert!(
-                        !states.iter().any(|entry| entry["taskId"] == TASK),
-                        "a lost-control execution must not be observed: {states:?}"
+                        !ids.iter().any(|id| id.as_str() == Some(TASK)),
+                        "a lost-control execution must not be observed: {ids:?}"
                     );
                 }
             }
@@ -619,19 +615,18 @@ async fn a_hub_disconnect_keeps_the_manual_execution_and_observation() {
         loop {
             let frame = hub.next_frame_within(Duration::from_secs(3600)).await;
             if frame["kind"] == "worker.heartbeat" {
-                if let Some(states) = frame["payload"]["executionStates"].as_array() {
-                    if let Some(entry) = states.iter().find(|entry| entry["taskId"] == TASK) {
-                        return entry["state"].as_str().unwrap_or_default().to_owned();
+                if let Some(ids) = frame["payload"]["liveTaskIds"].as_array() {
+                    if ids.iter().any(|id| id.as_str() == Some(TASK)) {
+                        return;
                     }
                 }
             }
         }
     })
     .await;
-    assert_eq!(
-        observed.as_deref(),
-        Ok("idle"),
-        "the execution survived the disconnect"
+    assert!(
+        observed.is_ok(),
+        "the execution survived the disconnect and still offers usable control"
     );
     assert_eq!(
         support::occupied_slots(&running.home),

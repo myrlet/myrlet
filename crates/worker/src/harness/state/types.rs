@@ -2,12 +2,22 @@
 
 use std::time::Duration;
 
-use protocol::ControlAnswer;
+use protocol::{ControlAnswer, LifecycleEvent};
 
 /// A native operation issued by the machine.
 pub type Op = u64;
 /// One control request awaiting its answer.
 pub type Call = u64;
+
+/// The exact byte interval a native record occupied in `events.jsonl`.
+///
+/// A Round begins before the first record that proves actual work and settles after the record
+/// that drains it, so a boundary is pinned to observed bytes and never to a re-serialized size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span {
+    pub start: u64,
+    pub end: u64,
+}
 
 /// A protocol-neutral native command; each Harness codec frames it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,7 +36,7 @@ pub enum Timer {
     CloseGrace,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Native {
         op: Op,
@@ -43,6 +53,12 @@ pub enum Action {
         timer: Timer,
         after: Duration,
     },
+    /// One Worker-observed lifecycle transition, with the exact `events.jsonl` byte offset
+    /// the driver pinned it to. The driver never emits `Finish`.
+    Lifecycle {
+        event: LifecycleEvent,
+        end_offset: u64,
+    },
 }
 
 /// A decoded native observation.
@@ -52,6 +68,9 @@ pub enum Native {
         op: Op,
         result: Result<NativeReply, String>,
     },
+    /// A native record proves actual work without changing turn state (an assistant message).
+    /// It opens the Round before that record's work is attributed.
+    Observed,
     /// A native turn is running (and, for Codex, its turn id is known).
     TurnStarted,
     /// The turn settled: Pi `agent_settled`, Claude `result`, Codex `turn/completed`.
@@ -87,4 +106,13 @@ pub struct Profile {
     pub native_follow_up: bool,
     /// Interrupt and steer need the native turn id (Codex).
     pub turn_id_required: bool,
+}
+
+/// How one control answer correlates with a Round.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Correlation {
+    /// The running Round, or the anticipated next one.
+    pub round_number: Option<u32>,
+    /// `true` when the answer names an anticipated Round whose exact `request_id` must start.
+    pub starts_round: bool,
 }

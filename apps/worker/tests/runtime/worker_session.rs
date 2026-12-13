@@ -20,7 +20,7 @@ async fn runtime_session_claims_wakes_and_reports_progress_finish_activity_and_r
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     let task_dir = home.worker_tasks_dir().join("CDD5NYYMD1MVK3KK");
-    let progress = task_dir.join("progress.json");
+    let progress = task_dir.join("rounds/1/progress.json");
     let result = task_dir.join("result.md");
     let script = format!(
         "umask 077; mkdir -p {}; printf '{{\"progress\":[{{\"index\":1,\"title\":\"step one\",\"status\":\"running\",\"estimateMin\":1}}]}}' > {}; \

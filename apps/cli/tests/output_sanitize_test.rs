@@ -29,8 +29,9 @@ fn task_record() -> TaskRecord {
             "prompt": "Run the test suite."
         },
         "blockedBy": [],
+        "workerOnline": true,
+        "controlAvailable": false,
         "deliverable": {
-            "summary": "summary\u{1b}]0;x\u{7}",
             "result": {
                 "markdown": "line one\nline\ttwo\u{9b}2J",
                 "sha256": "abc123",
@@ -39,15 +40,10 @@ fn task_record() -> TaskRecord {
             "artifacts": [],
             "links": []
         },
-        "progress": [
-            {
-                "index": 1,
-                "title": "step\u{1b}[2K",
-                "status": "running",
-                "estimateMin": 1,
-                "detail": "detail\u{7f}"
-            }
-        ],
+        "rounds": {
+            "current": 1, "observed": 1, "settled": 0,
+            "completedSteps": 0, "knownSteps": 1, "activeMs": 5, "usage": null
+        },
         "activityCount": 0,
         "run": null,
         "subtree": {
@@ -55,7 +51,10 @@ fn task_record() -> TaskRecord {
             "draft": 0,
             "held": 0,
             "queued": 1,
-            "dispatched": 0,
+            "starting": 0,
+            "running": 0,
+            "idle": 0,
+            "closing": 0,
             "finished": 0,
             "cancelled": 0
         }
@@ -88,10 +87,7 @@ fn human_task_output_neutralizes_untrusted_controls_but_keeps_layout() {
             .map(|r| r.markdown.as_str()),
         Some("line one\nline\ttwo\u{9b}2J")
     );
-    assert_eq!(
-        decoded.deliverable.summary.as_deref(),
-        Some("summary\u{1b}]0;x\u{7}")
-    );
+    assert_eq!(decoded.rounds.current, Some(1));
 }
 
 #[test]

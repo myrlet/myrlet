@@ -25,6 +25,7 @@ use super::activity::ActivityTracker;
 
 /// Everything this process holds for one Task.
 pub(super) struct TaskEntry {
+    pub(super) task_id: TaskId,
     /// Incremental Activity state, present only for a Harness Executor.
     activity: Mutex<Option<ActivityTracker>>,
     /// Oversized evidence is retained locally and never recompressed by this process.
@@ -42,8 +43,9 @@ pub(super) struct TaskEntry {
 }
 
 impl TaskEntry {
-    fn new() -> Self {
+    fn new(task_id: TaskId) -> Self {
         Self {
+            task_id,
             activity: Mutex::new(None),
             archive_blocked: AtomicBool::new(false),
             reconcile: Arc::default(),
@@ -53,6 +55,12 @@ impl TaskEntry {
         }
     }
 
+    /// The Task this entry belongs to.
+    pub(super) fn task_id(&self) -> TaskId {
+        self.task_id.clone()
+    }
+
+    /// Record that the native control channel is gone and can never be re-established.
     pub(super) fn mark_control_lost(&self) {
         self.control_lost.store(true, Ordering::SeqCst);
     }
@@ -61,6 +69,7 @@ impl TaskEntry {
         self.control_lost.load(Ordering::SeqCst)
     }
 
+    /// Attach the live Activity tracker for a Task this process is handling.
     pub(super) fn seed_activity(&self, tracker: ActivityTracker) {
         *self.activity.lock().unwrap_or_else(PoisonError::into_inner) = Some(tracker);
     }
@@ -100,7 +109,7 @@ impl ActiveTaskRegistry {
         Arc::clone(
             entries
                 .entry(task_id.clone())
-                .or_insert_with(|| Arc::new(TaskEntry::new())),
+                .or_insert_with(|| Arc::new(TaskEntry::new(task_id.clone()))),
         )
     }
 

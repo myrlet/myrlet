@@ -9,9 +9,11 @@ pub(crate) struct TaskPaths<'a> {
 }
 
 impl<'a> TaskPaths<'a> {
-    /// Harness-authored Progress file; the Worker never writes it.
+    /// Per-Round directory: `rounds/<number>/`.
+    const ROUNDS: &'static str = "rounds";
+    /// Harness-authored Progress file inside one Round directory; the Worker never writes it.
     const PROGRESS: &'static str = "progress.json";
-    /// Harness-authored Markdown Result file; the Worker never writes it.
+    /// Harness-authored Markdown Task Result file; the Worker never writes it.
     const RESULT: &'static str = "result.md";
     /// Captured Harness stdout (structured JSONL).
     const EVENTS: &'static str = "events.jsonl";
@@ -34,8 +36,19 @@ impl<'a> TaskPaths<'a> {
         self.artifacts_dir().join(format!(".staging-{artifact_id}"))
     }
 
-    pub(crate) fn progress_path(self) -> PathBuf {
-        self.task_dir.join(Self::PROGRESS)
+    /// `worker/tasks/<taskId>/rounds/` (`0700`): one directory per Round.
+    pub(crate) fn rounds_dir(self) -> PathBuf {
+        self.task_dir.join(Self::ROUNDS)
+    }
+
+    /// One Round directory. The number is validated by the caller as a positive Round number.
+    pub(crate) fn round_dir(self, number: u32) -> PathBuf {
+        self.rounds_dir().join(number.to_string())
+    }
+
+    /// `<rounds>/<number>/progress.json`: the latest Progress snapshot of that Round.
+    pub(crate) fn round_progress_path(self, number: u32) -> PathBuf {
+        self.round_dir(number).join(Self::PROGRESS)
     }
 
     pub(crate) fn result_path(self) -> PathBuf {

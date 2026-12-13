@@ -170,11 +170,10 @@ async fn submit_show_and_update() {
     );
     assert!(human.contains("Result:"), "{human}");
     assert!(human.contains("  # Findings"), "{human}");
-    assert!(human.contains("HarnessSummary: wrapped up"), "{human}");
-    assert!(human.contains("Progress:"), "{human}");
-    assert!(human.contains("  1 Build Worker [done]"), "{human}");
-    assert!(human.contains("  2 Run tests [running]"), "{human}");
-    assert!(human.contains("  3 Review results [pending]"), "{human}");
+    assert!(human.contains("Rounds:"), "{human}");
+    assert!(human.contains("  Current: 2"), "{human}");
+    assert!(human.contains("  Observed: 2"), "{human}");
+    assert!(human.contains("  Settled: 1"), "{human}");
     assert!(human.contains("ActivityCount: 3"), "{human}");
     let (json_out, _) = ok(&["--json", "show", "R1DX502S605EFK24"], &url).await;
     let show: Value = serde_json::from_str(&json_out).unwrap();
@@ -336,6 +335,8 @@ async fn activity_reads_the_task_scoped_timeline() {
             "4",
             "--limit",
             "10",
+            "--round",
+            "2",
         ],
         &url,
     )
@@ -343,6 +344,60 @@ async fn activity_reads_the_task_scoped_timeline() {
     let paged: Value = serde_json::from_str(&paged).unwrap();
     assert_eq!(paged["nextSeq"], 2);
     assert_eq!(paged["items"][0]["kind"], "message");
+    assert!(
+        hub.all().pop().unwrap().path.contains("round=2"),
+        "an explicit Round narrows the Activity page"
+    );
+}
+
+#[tokio::test]
+async fn rounds_list_and_show_one_round() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+
+    let (human, _) = ok(&["rounds", "R1DX502S605EFK24", "--after", "1"], &url).await;
+    assert!(human.contains("NUMBER | STATE"), "{human}");
+    assert!(human.contains("nextAfter: none"), "{human}");
+    assert_eq!(
+        hub.all().pop().unwrap().path,
+        "/v1/tasks/R1DX502S605EFK24/rounds?after=1"
+    );
+
+    let (raw, _) = ok(
+        &["--json", "rounds", "R1DX502S605EFK24", "--limit", "5"],
+        &url,
+    )
+    .await;
+    let page: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(page["rounds"][1]["number"], 2);
+    assert_eq!(page["rounds"][1]["endedAtMs"], Value::Null);
+    assert_eq!(page["nextAfter"], 2);
+    assert_eq!(
+        hub.all().pop().unwrap().path,
+        "/v1/tasks/R1DX502S605EFK24/rounds?limit=5"
+    );
+
+    let (human, _) = ok(&["show", "R1DX502S605EFK24", "--round", "1"], &url).await;
+    assert!(human.contains("Round: 1"), "{human}");
+    assert!(human.contains("State: idle"), "{human}");
+    assert!(human.contains("  1 Build Worker [done]"), "{human}");
+    assert!(human.contains("  # Round one"), "{human}");
+    let (raw, _) = ok(
+        &["--json", "show", "R1DX502S605EFK24", "--round", "2"],
+        &url,
+    )
+    .await;
+    let detail: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(detail["number"], 2);
+    assert_eq!(detail["result"], Value::Null);
+    assert_eq!(
+        hub.all().pop().unwrap().path,
+        "/v1/tasks/R1DX502S605EFK24/rounds/2"
+    );
+
+    // `--round` needs a Task target.
+    let (code, _, err) = ok_err(&["show", "worker:0000000000000000", "--round", "1"], &url).await;
+    assert_eq!(code, ExitCode::from(2u8), "{err}");
 }
 
 #[tokio::test]

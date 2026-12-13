@@ -35,6 +35,23 @@ pub(super) async fn show<W: Write>(
     render(stdout, &read, json, |out| output::task_read(out, &read))
 }
 
+/// `show <task-id> --round <n>`: one Round with its latest Progress and Result.
+pub(super) async fn show_round<W: Write>(
+    client: &Client,
+    id: String,
+    number: u32,
+    json: bool,
+    stdout: &mut W,
+) -> Result<(), CliError> {
+    let detail = client
+        .round(&TaskId::new(id), number)
+        .await
+        .map_err(runtime)?;
+    render(stdout, &detail, json, |out| {
+        output::round_detail(out, &detail)
+    })
+}
+
 /// `update <task-id>`: partial edits merged onto the Task's current state.
 pub(super) async fn update<W: Write>(
     client: &Client,
@@ -184,12 +201,26 @@ pub(super) async fn coordinate<W: Write>(
                 .map_err(runtime)?;
             render(stdout, &tree, json, |out| output::task_tree(out, &tree))
         }
-        TasksCommand::Activity { id, after, limit } => {
+        TasksCommand::Activity {
+            id,
+            after,
+            limit,
+            round,
+        } => {
             let page = client
-                .get_task_activity(&TaskId::new(id), after, limit)
+                .get_task_activity(&TaskId::new(id), after, limit, round)
                 .await
                 .map_err(runtime)?;
             render(stdout, &page, json, |out| output::task_activity(out, &page))
+        }
+        TasksCommand::Rounds { id, after, limit } => {
+            let page = client
+                .rounds(&TaskId::new(id), after, limit)
+                .await
+                .map_err(runtime)?;
+            render(stdout, &page, json, |out| {
+                output::round_list(out, &page)
+            })
         }
         TasksCommand::Eligibility { id } => {
             let eligibility = client
@@ -311,22 +342,130 @@ pub(super) async fn coordinate<W: Write>(
                 output::task_receipt(out, &record)
             })
         }
-        TasksCommand::Append { id, request } | TasksCommand::Close { id, request } => {
+        TasksCommand::Append {
+            id,
+            request,
+            wait,
+            timeout_seconds,
+        } => {
+            let task_id = TaskId::new(id);
+            let reply = match client.control_task(&task_id, &request).await {
+                Ok(reply) => reply,
+                // With --wait an ambiguous control failure is a machine-readable
+                // `uncertain` outcome: the message may or may not have been applied.
+                Err(error) if wait => {
+                    let receipt = output::AppendWaitReceipt {
+                        task_id: task_id.to_string(),
+                        request_id: request.request_id.clone(),
+                        outcome: output::AppendOutcome::Uncertain,
+                        round: None,
+                        reason: Some(error.to_string()),
+                    };
+                    output::append_wait(stdout, &receipt, json)
+                        .map_err(|error| CliError::Runtime(error.to_string()))?;
+                    return Err(CliError::Runtime(format!(
+                        "the control request outcome is uncertain; repeat it with --request-id {}",
+                        request.request_id
+                    )));
+                }
+                Err(error) => return Err(runtime(error)),
+            };
+            validate_control_reply(&reply, &task_id, &request)?;
+            if wait && reply.outcome == ControlOutcome::Accepted {
+                return append_wait(client, &task_id, &reply, timeout_seconds, json, stdout).await;
+            }
+            render(stdout, &reply, json, |out| {
+                output::task_control(out, &reply)
+            })?;
+            control_exit(&reply, request.after_round, &task_id)
+        }
+        TasksCommand::Close { id, request } => {
             let task_id = TaskId::new(id);
             let reply = client
                 .control_task(&task_id, &request)
                 .await
                 .map_err(runtime)?;
+            validate_control_reply(&reply, &task_id, &request)?;
             render(stdout, &reply, json, |out| {
                 output::task_control(out, &reply)
             })?;
-            control_exit(&reply)
+            control_exit(&reply, None, &task_id)
         }
     }
 }
 
-/// An append that was not `accepted` exits nonzero; the reply is already printed.
-fn control_exit(reply: &TaskControlReply) -> Result<(), CliError> {
+/// `append --wait`: correlate the one accepted input with the Round it actually affects.
+///
+/// A single control call precedes this; the message is never replayed. The result is one
+/// `AppendWaitReceipt` object (or human lines) on `stdout`, and a proven `settled` Round is the
+/// only zero exit.
+async fn append_wait<W: Write>(
+    client: &Client,
+    task_id: &TaskId,
+    reply: &TaskControlReply,
+    timeout_seconds: Option<u64>,
+    json: bool,
+    stdout: &mut W,
+) -> Result<(), CliError> {
+    let result = super::watch::wait_for_append(
+        client,
+        task_id,
+        &reply.request_id,
+        reply.round_number,
+        reply.starts_round,
+        timeout_seconds,
+    )
+    .await?;
+    let receipt = output::AppendWaitReceipt {
+        task_id: task_id.to_string(),
+        request_id: reply.request_id.clone(),
+        outcome: result.outcome,
+        round: result.round_number,
+        reason: result.reason.clone(),
+    };
+    output::append_wait(stdout, &receipt, json)
+        .map_err(|error| CliError::Runtime(error.to_string()))?;
+    if result.outcome.is_ok() {
+        Ok(())
+    } else if result.outcome == output::AppendOutcome::Timeout {
+        // The decision line already carries the timeout; exit 8 without a duplicate error.
+        Err(CliError::Timeout)
+    } else {
+        Err(CliError::Runtime(format!(
+            "the accepted input was never correlated: {} ({})",
+            result.outcome.as_str(),
+            result.reason.as_deref().unwrap_or("no reason reported")
+        )))
+    }
+}
+
+/// Refuse a control answer that does not match the request and Task it answers.
+fn validate_control_reply(
+    reply: &TaskControlReply,
+    task_id: &TaskId,
+    request: &protocol::TaskControlRequest,
+) -> Result<(), CliError> {
+    if &reply.task_id != task_id || reply.request_id != request.request_id
+        || reply.operation != request.operation
+    {
+        return Err(CliError::Runtime(
+            "the Hub reply does not match the request and Task it answers".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// An append/close that was not `accepted` exits nonzero with a correlation-aware message.
+///
+/// A guarded append includes `--after-round`; a `roundMismatch` answer points the operator at
+/// `rounds` rather than suggesting a blind retry. An accepted idle input's `roundNumber` and
+/// `startsRound` are printed by `output::task_control`, so the actual start is correlated
+/// through that Round's `requestId` and never from a previous Idle.
+fn control_exit(
+    reply: &TaskControlReply,
+    after_round: Option<u32>,
+    task_id: &TaskId,
+) -> Result<(), CliError> {
     if reply.outcome == ControlOutcome::Accepted {
         return Ok(());
     }
@@ -335,6 +474,17 @@ fn control_exit(reply: &TaskControlReply) -> Result<(), CliError> {
         reply.operation.as_str(),
         output::control_outcome(reply)
     );
+    if let Some(round) = after_round {
+        message.push_str(&format!(
+            "\nthe --after-round {round} guard did not match the current Round"
+        ));
+    }
+    if reply.reason == Some(protocol::ControlReason::RoundMismatch) {
+        message.push_str(&format!(
+            "\nread the settled Rounds with `myrlet rounds {task_id}` before re-sending"
+        ));
+        return Err(CliError::Runtime(message));
+    }
     if reply.outcome == ControlOutcome::Uncertain {
         message.push_str(&format!(
             "\nthe request may or may not have taken effect; repeat it with --request-id {}",

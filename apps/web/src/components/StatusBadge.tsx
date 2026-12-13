@@ -1,16 +1,18 @@
 /**
  * Shared Task status presentation for every surface.
  *
- * One deliberately drawn 16px inline SVG set carries the six Hub states in
- * `currentColor`: `draft` = a dashed pencil-like square, `held` = two
- * dependency lines converging on a vertical gate, `queued` = three receding
- * stack rows, `dispatched` = a solid rightward chevron, `finished` = a line
- * ending in a hollow square endpoint, and `cancelled` = a diagonal cross. Only
- * `dispatched` is filled; the rest stay outlined. Icons are static: no pulse,
- * glow, or ambient motion. `finished` keeps the neutral tone and an endpoint
- * mark, never a check or a green success verdict.
+ * One deliberately drawn 16px inline SVG set carries the nine Hub states in
+ * `currentColor`: `draft` = a dashed pencil-like square, `held` = two dependency
+ * lines converging on a vertical gate, `queued` = three receding stack rows,
+ * `starting` = a hollow chevron with a stem, `running` = a solid rightward
+ * chevron, `idle` = a paused double bar, `closing` = a downward drain arrow,
+ * `finished` = a line ending in a hollow square endpoint, and `cancelled` = a
+ * diagonal cross. Only `running` is filled; the rest stay outlined. Icons are
+ * static: no pulse, glow, or ambient motion. `finished` keeps the neutral tone
+ * and an endpoint mark, never a check or a green success verdict; `idle` is a
+ * pause mark, never a check.
  *
- * The Canvas and List render `icon` only; the Chinese name stays in
+ * The Canvas and List render `icon` only; the English name stays in
  * `aria-label` and the description in `title`. The Inspector and the status
  * filter menu render `labeled` so operators can learn the icon-to-state
  * mapping from visible text.
@@ -41,11 +43,32 @@ const marks = {
   ),
   /* Solid hollow ring — ready to be claimed. */
   queued: <circle cx={8} cy={8} r={5.75} strokeWidth={1.7} />,
+  /* Hollow ring + leading stem — claimed, execution not begun. */
+  starting: (
+    <>
+      <circle cx={8} cy={8} r={5.75} strokeWidth={1.55} />
+      <path d="M5.5 8h1.6" strokeWidth={1.5} />
+    </>
+  ),
   /* Outer ring + 3/4 progress sector — unmistakably in progress even in grayscale. */
-  dispatched: (
+  running: (
     <>
       <circle cx={8} cy={8} r={5.75} strokeWidth={1.55} />
       <path d="M8 4.25 A3.75 3.75 0 1 1 4.25 8 L8 8 Z" fill="currentColor" stroke="none" />
+    </>
+  ),
+  /* Ring + pause bars — availability between Rounds, not completion. */
+  idle: (
+    <>
+      <circle cx={8} cy={8} r={5.75} strokeWidth={1.55} />
+      <path d="M6.6 6v4M9.4 6v4" strokeWidth={1.5} />
+    </>
+  ),
+  /* Ring + downward-drain arrow — accepted work is closing out. */
+  closing: (
+    <>
+      <circle cx={8} cy={8} r={5.75} strokeWidth={1.55} />
+      <path d="M8 5.4v3.4M6.6 7.6 8 9l1.4-1.4" strokeWidth={1.5} />
     </>
   ),
   /* Soft filled circle + crisp check — neutral slate tone (no green success verdict). */
@@ -109,8 +132,8 @@ export interface TaskStatusBadgeProps {
   /** The served pair; a coordination state reuses its tone's mark with a group label. */
   state: TaskState;
   /**
-   * `labeled` pairs the icon with the visible Chinese label; `icon` renders a
-   * 16px icon whose Chinese name lives in `aria-label` and `title`.
+   * `labeled` pairs the icon with the visible English label; `icon` renders a
+   * 16px icon whose English name lives in `aria-label` and `title`.
    */
   variant?: "labeled" | "icon";
   /** Smaller label for dense relation rows; the icon stays 16px. */

@@ -506,13 +506,13 @@ async fn heartbeats_store_last_seen_at_most_once_per_interval() {
 /// only when a full Task read projects it. An array beyond the bound is a protocol error
 /// and replaces nothing.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_heartbeat_sample_is_kept_as_reported_within_its_bound() {
+async fn a_heartbeat_live_presence_is_kept_as_reported_within_its_bound() {
     let (_home, state, worker_id) = hub_with_worker().await;
     let _conn = install(&state, &worker_id, "conn_live").await;
     let unknown = TaskId::new("0000000000000009");
     let sample = |count: usize| {
         json!({
-            "executionStates": vec![json!({ "taskId": unknown, "state": "idle" }); count],
+            "liveTaskIds": vec![unknown.as_str(); count],
         })
     };
 
@@ -527,28 +527,24 @@ async fn a_heartbeat_sample_is_kept_as_reported_within_its_bound() {
     )
     .await;
     assert!(matches!(outcome, Dispatched::Reply { .. }));
-    assert_eq!(
-        state.execution_state(&worker_id, "conn_live", &unknown),
-        Some(protocol::ExecutionState::Idle)
-    );
+    assert!(state.has_live_control(&worker_id, "conn_live", &unknown));
 
     let outcome = dispatch(
         &state,
         &worker_id,
         "conn_live",
         WorkerWireKind::WorkerHeartbeat,
-        sample(MAX_EXECUTION_STATES_PER_HEARTBEAT + 1),
+        sample(MAX_LIVE_TASK_IDS_PER_HEARTBEAT + 1),
         now_ms(),
         &mut Liveness::new(now_ms()),
     )
     .await;
     assert_eq!(
         outcome,
-        Dispatched::ProtocolError("worker.heartbeat carries too many executionStates")
+        Dispatched::ProtocolError("worker.heartbeat carries too many liveTaskIds")
     );
-    assert_eq!(
-        state.execution_state(&worker_id, "conn_live", &unknown),
-        Some(protocol::ExecutionState::Idle),
+    assert!(
+        state.has_live_control(&worker_id, "conn_live", &unknown),
         "a rejected heartbeat replaces nothing"
     );
 }

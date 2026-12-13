@@ -9,7 +9,8 @@ Use the `myrlet` CLI (built on `client`). Do not build another HTTP client, sche
 Worker loop. Every command is one English word with a typed target; a bare target is a Task
 ID. As the Owner Agent you hold the user's ongoing conversation and decisions; the Web UI is a
 read-only Task monitor and Admin console. A newly claimed Harness-backed Task always starts a
-fresh native Session; a dispatched Task accepts one live `append` message.
+fresh native Session. A Task is the unit of work; each Round is one contiguous interaction,
+and a live `idle`/`running` Task accepts a live `append`.
 
 Exact syntax, flags, and exit behavior: [CLI reference](references/cli.md). Background (not
 required for offline use): [Architecture](https://github.com/myrlet/myrlet/blob/main/docs/architecture/README.md#core-invariants)
@@ -74,21 +75,22 @@ myrlet --json create task --space myrlet --title 'Center the empty canvas'
 myrlet --json update '<task-id>' --prompt 'Center the empty state within the visible canvas'
 myrlet --json trigger '<task-id>' --idempotency-key release-A
 
-myrlet --json list tasks --status dispatched
+myrlet --json list tasks --status idle
 myrlet --json show '<task-id>'
+myrlet --json rounds '<task-id>'
+myrlet --json show '<task-id>' --round 2
 myrlet --json tree '<task-id>'
 myrlet --json eligibility '<task-id>'
-myrlet --json activity '<task-id>'
+myrlet --json activity '<task-id>' --round 2
 myrlet --json show worker:<worker-id>
 ```
 
 A draft keeps its ID when released manually or on schedule. Only its direct effective Owner
 can arm a complete draft with `--trigger-at-ms`. Use `--repeat --repeat-every-seconds <n>`
-for fixed intervals. Runs can overlap. Cancel the remaining draft to stop future releases. `show` includes `blockedBy`, the claim, latest Progress, the one `deliverable`
-object, the run record (an absent `endOutcome` means unknown), and `activityCount`. Download a
+for fixed intervals. Runs can overlap. Cancel the remaining draft to stop future releases. `show` includes `blockedBy`, the claim, derived `rounds` aggregates (current/observed/settled Round, completed/known steps, active time, optional usage), the one `deliverable`
+object, the run record (an absent `endOutcome` means unknown), `workerOnline`, `controlAvailable`, and `activityCount`. Read Round history with `rounds`, one Round (Progress and Round Result) with `show --round <n>`, and one Round's Activity with `activity --round <n>`. Download a
 confirmed Artifact with `download`; it verifies the confirmed byte count and SHA-256 and never
-overwrites an existing file. Progress is an observation, not a countdown, and `finished` is
-never a success verdict. Delivery outputs are registered with `attach` and `link`.
+overwrites an existing file. Round Progress is an observation, not a countdown; a settled Round does not imply all steps are done or correct, and `finished` is never a success verdict. Delivery outputs are registered with `attach` and `link`.
 
 ### Watch as a background Owner
 
@@ -98,20 +100,25 @@ Global `myrlet --json watch` prints a fresh Snapshot on each connection. Use eve
 as hints to read again. Missed events are never replayed.
 
 ```bash
-myrlet --json watch '<task-a>' '<task-b>' --timeout 600
+myrlet --json watch '<task-a>' '<task-b>' --timeout 600   # until any is terminal
+myrlet --json watch '<task-id>' --until idle --timeout 600 # current actionable idle
+myrlet --json watch '<task-id>' --round 2 --timeout 600    # this Round durably settled
 ```
 
-A targeted wait prints one decision when any named Task is terminal. Inspect each entry in
-`terminal` with `show` and re-arm only for nonempty `remaining`. Exit `8` means timeout.
-Recheck current state and your deadline before waiting again.
+A targeted wait prints one decision when any named Task reaches the requested condition, then
+exits. Inspect each entry in `terminal` (a terminal/idle Task state, or `{"id":…,"round":2}`
+for a settled Round) with `show` and re-arm only for nonempty `remaining`. Exit `8` means
+timeout. Recheck current state and your deadline before waiting again. A `--round` wait names
+the exact Round, so a previous Idle can never satisfy waiting for a new Round; `--until idle`
+counts only when the Hub proves a usable live control channel (`controlAvailable`).
 
-A `manual` execution can stay `dispatched` and hold its Slot after a turn. Heartbeat samples
-do not wake either watch. Check the optional top-level `executionState` with
-`myrlet --json show '<task-id>'` periodically, for example every 10 seconds. Missing means unknown. At `idle`,
-review the latest Activity and Deliverable before an authorized `append` or `close`. Wait for
-new evidence before acting again because an idle sample can outlast the turn it describes.
-For independent follow-ups, use `submit --source-task-id` with a stable idempotency key and
-track the new ID. Report blockers and uncertain outcomes to the user within the agreed scope.
+A `manual` execution can become `idle` and hold its Slot after a Round settles. Heartbeat
+samples never wake either watch. `--until idle` is the supported wait; `controlAvailable` is
+freshness data, not a Task status. After an actionable Idle, review the latest Round Activity
+and Task Result before an authorized `append` or `close`. Because follow-ups either continue the
+same live execution or start the next Round, name a concrete goal. For independent follow-ups,
+use `submit --source-task-id` with a stable idempotency key and track the new ID. Report blockers
+and uncertain outcomes to the user within the agreed scope.
 
 ## Change pending work and cancel
 
@@ -123,16 +130,30 @@ myrlet --json update '<task-id>' --depends-on '<other-id>'
 myrlet --json update '<task-id>' --capability gpu --capability docker
 myrlet --json append '<task-id>' --message 'Skip e2e benchmarks; run unit tests only.'
 myrlet --json append '<task-id>' --message 'Stop editing tests and revert them.' --steer
+myrlet --json append '<task-id>' --message 'Fix the findings' --after-round 2
+myrlet --json append '<task-id>' --message 'Fix the findings' --after-round 2 --wait --timeout 600
 myrlet --json cancel '<task-id>'
 myrlet --json submit --file group.json   # {"kind":"coordination","title":"Verify"}
 myrlet --json retry '<task-id>'    # new Task linked by sourceTaskId
 ```
 
-- **Minor in-flight adjustment** (`dispatched` Task): send one message with `append` (next-turn
-  follow-up by default, or `--steer` where the Harness supports active-turn steering).
-  During an active turn only Pi supports native follow-up. Claude and Codex require settled manual idle for the next prompt.
-  Repeat an `uncertain` call with the same `--request-id`. A Task either keeps running or is
-  cancelled; never synthesize a pause/resume loop.
+- **Round-scoped follow-up**: `append --after-round <n>` is a compare-and-act guard enforced at
+  the serialized Worker boundary. It applies only while `<n>` is still the latest settled Round;
+  a mismatch is `rejected (roundMismatch)`. It is not a guarantee that the input starts a new
+  Round. When the reply is accepted for an anticipated new Round it carries `roundNumber` and
+  `startsRound`; correlate the actual start through that Round's `requestId` (e.g.
+  `myrlet show '<task-id>' --round <n>`), never from a previous Idle.
+- **Wait for the Round**: `append --wait` sends the message once and then correlates that exact
+  accepted input: the anticipated Round must carry the same `requestId` and durably settle; a
+  different request that started it, a durable `lastRejectedRequestId` match, or a terminal Task
+  that never settled it is a distinct nonzero outcome (`rejected`/`terminal`/`uncertain`), never a success.
+  A running append waits for the exact returned active Round to settle. The bounded wait prints
+  one object and exits 0 only on `settled`, 8 on `timeout`, 1 otherwise.
+- **Minor in-flight adjustment** (`running`/`idle` Task): send one message with `append`
+  (next-turn follow-up by default, or `--steer` where the Harness supports active-turn
+  steering). During an active turn only Pi supports native follow-up; Claude and Codex require
+  actionable idle for the next prompt. Repeat an `uncertain` call with the same `--request-id`.
+  A Task either keeps running or is cancelled; never synthesize a pause/resume loop.
 - **Major course change or continuation**: `cancel` the running Task if needed, read
   `show '<task-id>'` and `activity '<task-id>'` to preserve what was discovered, and
   `submit --source-task-id '<task-id>'` a clean Task naming concrete findings, repository/branch
@@ -169,7 +190,7 @@ immediately and whenever a step or estimate changes; a short Task may have one s
 ```bash
 myrlet context '<task-id>'                          # the mandatory one-call Context read
 myrlet progress '<task-id>'                         # after each complete progress.json write
-myrlet result '<task-id>'                           # reconcile the Hub Result copy now
+myrlet result '<task-id>'                           # reconcile the Task Result copy now
 myrlet result '<task-id>' --check                   # advisory feedback; never blocks
 myrlet result '<task-id>' --status                  # compare local and Hub copies; never writes
 myrlet attach '<task-id>' ./dist/report.pdf         # register one Artifact
@@ -177,21 +198,32 @@ myrlet link '<task-id>' https://example.com/report  # register one external Link
 myrlet done '<task-id>'                             # requests Result reconciliation
 ```
 
-The reply separates local receipt from Hub confirmation; a local receipt alone does not confirm
-Hub storage. `done` is optional and repeatable: Worker-observed end of the Harness process group
-still triggers the final sync and Finish. Because follow-up Tasks start fresh Sessions, record
-concrete file paths, commit/branch coordinates, and conclusions in `result.md` and register
-generated outputs with `attach`. A missing Progress report is only an observation: never
-fabricate one, and never infer failure from its absence.
+Progress is Round-local. The Worker resolves the current open Round and the Harness writes
+`$MYRLET_HOME/worker/tasks/<task-id>/rounds/<number>/progress.json` for it; a delayed write to
+an old Round's file can never be attributed to a later Round, so never write into another
+Round's directory. The Task Result remains one Task-wide Markdown deliverable in
+`result.md`: append to or replace that file across Rounds, then reconcile it with `myrlet
+result`. The reply separates local receipt from Hub confirmation; a local receipt alone does
+not confirm Hub storage. `done` is optional and repeatable: Worker-observed end of the Harness
+process group still triggers the final sync and Finish. Because follow-up Tasks start fresh
+Sessions, record concrete file paths, commit/branch coordinates, and conclusions in `result.md`
+and register generated outputs with `attach`. A missing Round Progress report is only an
+observation: never fabricate one, and never infer failure from its absence.
 
-For additional instructions within the same execution, keep one cumulative Task Progress: read existing steps, preserve stable indices and completed timestamps, revise unfinished steps as needed, and append steps only for additional work. Never reset or split Progress by message or turn; it is not a lifecycle input.
+Within one Round, keep a single Progress snapshot: read existing steps, preserve stable
+indices and completed timestamps, revise unfinished steps as needed, and append steps only for
+additional work in that Round. Never reset or split a Round's Progress by message or turn, and
+do not carry one Round's step list into the next Round's file; Progress is not a lifecycle
+input.
 
 ## Interpret status and retry honestly
 
-Read the current status from `show`, together with `kind`. The six execution states and legal
+Read the current status from `show`, together with `kind`. The nine execution states (`draft`,
+`held`, `queued`, `starting`, `running`, `idle`, `closing`, `finished`, `cancelled`) and legal
 transitions are owned by [Task model — Lifecycle](https://github.com/myrlet/myrlet/blob/main/docs/architecture/task-model.md#lifecycle);
 a coordination group only displays `pending`, `active`, or `finished`, derived from its children.
-A `draft` is captured but not authorized to run. `finished` is not a success or failure verdict,
+`idle` is a first-class, claim-retaining status between Rounds, not suspension. A `draft` is
+captured but not authorized to run. `finished` is not a success or failure verdict,
 and `cancelled` is terminal but not proof that a remote process or side effect stopped.
 
 - Repeat a lost request with the **same `--idempotency-key`** and unchanged payload.

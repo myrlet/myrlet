@@ -149,7 +149,7 @@ myrlet --json delete prompt:worker:<worker-id>
 - 删除 Hub Prompt 会使其保持为空：重启不会恢复默认值或替换为隐藏文本。现有安装不会与默认值自动合并；它们当前的 Prompt 会保留。
 - Prompt 文本是 UTF-8 Markdown，最大 64 KiB，且不得包含机密；它是 Harness 可读的执行上下文，不是安全边界。这些规则和确切字段边界由[作用域 Prompt 与 Context](../../architecture/context.md#scoped-prompts)定义；本指南不再重述。
 
-首次提交的 claim 会把三个 Prompt 文本与任务定义一起快照并存储在任务上；编辑或删除 Prompt 只影响未来的 claim。claim 随后通过 `myrlet context <task-id>` 返回完整 Context。Hub 不再存储 Skill：请把 Skill（包括随附的 Myrlet Agent Skill）原生安装到每个 Harness 中。参见[作用域 Prompt 与 Context](../../architecture/context.md#removed-catalog-and-skills)。
+首次提交的 claim 会把三个 Prompt 文本与任务定义一起快照并存储在任务上，供该 claim 在全部 Round 之间使用；编辑或删除 Prompt 只影响未来的 claim。claim 随后通过 `myrlet context <task-id>` 返回完整 Context。Hub 不再存储 Skill：请把 Skill（包括随附的 Myrlet Agent Skill）原生安装到每个 Harness 中。参见[作用域 Prompt 与 Context](../../architecture/context.md#removed-catalog-and-skills)。
 
 ## Worker 配置
 

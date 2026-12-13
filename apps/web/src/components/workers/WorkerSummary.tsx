@@ -11,7 +11,7 @@ import type {
   WorkerUpdateRequest,
   WorkerUpdateResponse,
 } from "../../api/types";
-import { formatProgressCounts, formatRelativeTime, formatTimestamp } from "../../format";
+import { formatRelativeTime, formatRoundStepCounts, formatTimestamp } from "../../format";
 import { shortId } from "../../model/shortId";
 import { workerSlots } from "../../model/workerInventory";
 import { workerLabel, isWorkerOnline } from "../../model/workerPresence";
@@ -345,7 +345,7 @@ export function WorkerDetailCanvas({
           ) : (
             <ul className="worker-slot-list worker-active-task-list">
               {assignments.map((task) => {
-                const progress = task.progressSummary?.totalSteps ? formatProgressCounts(task.progressSummary) : null;
+                const progress = task.rounds.knownSteps > 0 ? formatRoundStepCounts(task.rounds) : null;
                 return (
                   <li key={task.id} className="worker-slot-row" data-slot={task.slotId ?? undefined}>
                     <span className="worker-slot-body">
