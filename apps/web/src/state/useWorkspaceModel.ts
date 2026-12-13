@@ -79,7 +79,10 @@ export function useWorkspaceModel({
     for (const task of topology.canvasTasks) counts[task.status]++;
     return counts;
   }, [topology]);
-  const [includeListArchived, setIncludeListArchived] = useState(false);
+  // A space containing only archived tasks should still be readable on first entry.
+  const archiveOnly = archivedCount > 0 && archivedCount === scopedTasks.length;
+  const [listChoice, setListChoice] = useState<boolean | null>(null);
+  const includeListArchived = listChoice ?? archiveOnly;
   const listArchivedCount = focusFilteredTasks.filter(isTaskArchived).length;
   const outlineTasks = useMemo(() => includeListArchived ? focusOutlineTasks : focusOutlineTasks.filter((task) => !isTaskArchived(task)),
     [focusOutlineTasks, includeListArchived]);
@@ -91,6 +94,7 @@ export function useWorkspaceModel({
   const changeSpace = useCallback(
     (space: string) => {
       clearStatuses();
+      setListChoice(null);
       setSpace(space);
     },
     [clearStatuses, setSpace],
@@ -134,7 +138,8 @@ export function useWorkspaceModel({
     canvasCounts,
     listArchivedCount,
     includeListArchived,
-    setIncludeListArchived,
+    archiveOnly,
+    setIncludeListArchived: setListChoice,
     activeCount,
     filterActive,
     focusWorkerId,

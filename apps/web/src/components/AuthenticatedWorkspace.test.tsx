@@ -218,15 +218,29 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     expect(document.querySelector('.atlas-node[data-dimmed="true"], .atlas-node[data-selected="true"]')).toBeNull();
   });
 
+  it("reveals both archived records when switching to an archive-only space and respects manual hiding", () => {
+    const archived = { ...ENDED, archivedAtMs: 100, spaceId: "myrlet" };
+    render(<Harness calls={[]} tasks={[TARGET, archived, { ...archived, id: "second", title: "Second result" }]} />);
+    fireEvent.click(screen.getByRole("button", { name: /Choose Space/ }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /myrlet, 2 tasks/ }));
+    const ledger = within(screen.getByRole("region", { name: "History ledger" }));
+    expect(ledger.getByText("Ended visible")).toBeTruthy();
+    expect(ledger.getByText("Second result")).toBeTruthy();
+    fireEvent.click(ledger.getByText("Include archived (2)"));
+    expect(ledger.queryByText("Second result")).toBeNull();
+    fireEvent.click(ledger.getByText("Include archived (2)"));
+    fireEvent.click(ledger.getByText("Second result"));
+    expect(screen.getByRole("button", { name: "Back to History" })).toBeTruthy();
+  });
+
   it("keeps terminal tasks accessible from By Worker and only offers Locate for canvas rows", () => {
     render(<Harness calls={[]} tasks={[{ ...ENDED, archivedAtMs: 1 }]} />);
     fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
-    fireEvent.click(screen.getByRole("button", { name: /^History/ }));
-    fireEvent.click(screen.getByText("Include archived (1)"));
+    expect(screen.getByRole("button", { name: /^History/ }).getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("Ended visible")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "List" }));
     const list = within(screen.getByRole("dialog", { name: "Task list" }));
-    fireEvent.click(list.getByText("Include archived (1)"));
+    expect(list.getByText("Include archived (1)").getAttribute("aria-pressed")).toBe("true");
     expect(list.getByText("Archived")).toBeTruthy();
     expect(list.queryByText("Locate on canvas")).toBeNull();
     fireEvent.keyDown(list.getByRole("combobox"), { key: "Enter", shiftKey: true });

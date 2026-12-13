@@ -2,7 +2,7 @@
  * Collapsible Bottom History Ledger (outside canvas transform).
  *
  * Shared by both layouts. Terminal rows are newest first, with cancelled
- * tasks grouped in their own disclosure and archived tasks hidden by default.
+ * tasks grouped in their own disclosure. Archive-only spaces start expanded.
  */
 
 import { ArchiveToggle } from "./ArchiveToggle";
@@ -19,6 +19,7 @@ import { useTaskCardFacts } from "../../state/TaskCardFacts";
 
 export interface StandaloneHistoryLedgerProps {
   readonly workers?: readonly WorkerRecord[];
+  readonly archiveOnly?: boolean;
   readonly finished: readonly SnapshotTaskSummary[];
   readonly cancelled: readonly SnapshotTaskSummary[];
   readonly selectedTaskId: string | null;
@@ -43,6 +44,7 @@ export function StandaloneHistoryLedger({
   finished,
   cancelled,
   workers = [],
+  archiveOnly = false,
   selectedTaskId,
   onSelectTask,
   open: controlledOpen,
@@ -50,7 +52,8 @@ export function StandaloneHistoryLedger({
 }: StandaloneHistoryLedgerProps) {
   const context = useTaskCardFacts();
   const [internalOpen, setInternalOpen] = useState(false);
-  const [cancelledOpen, setCancelledOpen] = useState(false);
+  const [cancelledChoice, setCancelledOpen] = useState<boolean | null>(null);
+  const cancelledOpen = cancelledChoice ?? archiveOnly;
 
   const open = controlledOpen ?? internalOpen;
   const toggleOpen = (): void => {
@@ -71,7 +74,8 @@ export function StandaloneHistoryLedger({
   function workerName(task: SnapshotTaskSummary) {
     return task.claimedWorkerId ? workerNames.get(task.claimedWorkerId) ?? shortId(task.claimedWorkerId) : "—";
   }
-  const [included, setIncluded] = useState(false);
+  const [archiveChoice, setIncluded] = useState<boolean | null>(null);
+  const included = archiveChoice ?? archiveOnly;
   const archivedCount = finished.filter(isTaskArchived).length + cancelled.filter(isTaskArchived).length;
   const matches = (task: SnapshotTaskSummary) => (included || !isTaskArchived(task)) && (!term || [task.title, task.id, task.status, workerName(task)].some(value => value.toLowerCase().includes(term)));
   const finishedRows = finished.filter(matches);

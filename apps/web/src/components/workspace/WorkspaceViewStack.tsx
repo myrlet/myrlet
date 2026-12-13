@@ -60,7 +60,9 @@ export function WorkspaceViewStack({
   const activeStatusLabel =
     tasksStatuses.length === 0 ? null : tasksStatuses.map((status) => TASK_STATUS_META[status].label).join(", ");
 
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyChoice, setHistoryChoice] = useState<{ space: string | null; open: boolean }>();
+  const historyOpen = historyChoice?.space === currentSpace ? historyChoice.open : model.archiveOnly;
+  const setHistoryOpen = (open: boolean) => setHistoryChoice({ space: currentSpace, open });
   const history = useMemo(
     () => (projection === "workers" ? partitionTopologyTasks(scopedTasks, "workers") : topology),
     [projection, scopedTasks, topology],
@@ -123,7 +125,7 @@ export function WorkspaceViewStack({
                     onFlightHandled={() => nav.setFlyToTaskId(null)}
                     controlsRef={atlasRef}
                     standaloneHistoryCount={standaloneHistoryCount}
-                    onOpenHistory={() => setHistoryOpen(true)}
+                    onOpenHistory={historyOpen ? undefined : () => setHistoryOpen(true)}
                   />
                 ) : (
                   <ByWorkerCanvas
@@ -136,6 +138,8 @@ export function WorkspaceViewStack({
                 )}
               </div>
               <StandaloneHistoryLedger
+                key={currentSpace}
+                archiveOnly={model.archiveOnly}
                 workers={workers}
                 finished={history.standaloneFinished}
                 cancelled={history.standaloneCancelled}
