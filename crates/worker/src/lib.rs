@@ -24,8 +24,8 @@ pub use adapter::harness::HarnessCliAdapter;
 pub use adapter::process::ProcessAdapter;
 pub use adapter::runner::{ExecutionPhase, ProcessRunner, Spawned};
 pub use adapter::{
-    build_startup_prompt, AdapterError, ExecutorAdapter, HandlingEnded, SpawnSpec, StdinMode,
-    SubmitRequest, EXIT_CHANNEL_CAPACITY,
+    build_adapters, build_startup_prompt, AdapterError, ExecutorAdapter, HandlingEnded,
+    SpawnSpec, StdinMode, SubmitRequest, EXIT_CHANNEL_CAPACITY,
 };
 pub use archive::{compress_events, CompressedArchive};
 pub use config::{ConfigError, ExecutorConfig, WorkerConfig};

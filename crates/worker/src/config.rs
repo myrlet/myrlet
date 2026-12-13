@@ -8,9 +8,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use crate::{ExecutorAdapter, HarnessCliAdapter, HarnessKind, ProcessAdapter};
 use protocol::open_private_read;
 use protocol::{
     is_capability_name, ExecutorInventory, ExecutorKind, InventoryValidationError, WorkerInventory,
@@ -189,45 +187,10 @@ impl WorkerConfig {
             .collect()
     }
 
-    /// Enabled adapters keyed by Executor kind.
-    pub fn build_adapters(&self) -> Vec<(ExecutorKind, Arc<dyn ExecutorAdapter>)> {
-        self.executors
-            .iter()
-            .map(|executor| (executor.kind, executor.build()))
-            .collect()
-    }
-
-    /// The Executor selected when a claim omits a kind: the Task's preference when this
-    /// Worker configures it, else the first configured Executor.
-    pub fn resolve_kind(&self, preferred: Option<ExecutorKind>) -> Option<ExecutorKind> {
-        preferred
-            .filter(|kind| self.executors.iter().any(|executor| executor.kind == *kind))
-            .or_else(|| self.executors.first().map(|executor| executor.kind))
-    }
-
     /// Graceful shutdown drain bound in milliseconds (default 30 s).
     pub fn shutdown_timeout_ms(&self) -> u64 {
         self.shutdown_timeout_ms
             .unwrap_or(DEFAULT_SHUTDOWN_TIMEOUT_MS)
-    }
-}
-
-impl ExecutorConfig {
-    /// Instantiate the adapter for this Executor.
-    pub fn build(&self) -> Arc<dyn ExecutorAdapter> {
-        let harness = match self.kind {
-            ExecutorKind::Claude => Some(HarnessKind::Claude),
-            ExecutorKind::Codex => Some(HarnessKind::Codex),
-            ExecutorKind::Pi => Some(HarnessKind::Pi),
-            ExecutorKind::Process => None,
-        };
-        match harness {
-            Some(kind) => Arc::new(HarnessCliAdapter::new(kind, self.path.clone())),
-            None => Arc::new(ProcessAdapter::new(
-                self.path.clone(),
-                self.args.clone().unwrap_or_default(),
-            )),
-        }
     }
 }
 

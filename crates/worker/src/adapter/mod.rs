@@ -9,10 +9,17 @@ use protocol::{
     CancelState, ControlAnswer, ControlOutcome, ControlReason, TaskControlPayload, TaskDefinition,
 };
 use protocol::{ExecutionRef, TaskId};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::mpsc::Sender;
+
+use crate::config::ExecutorConfig;
+use crate::harness::HarnessKind;
+use harness::HarnessCliAdapter;
+use process::ProcessAdapter;
 
 pub mod harness;
 pub mod process;
@@ -36,7 +43,6 @@ pub struct SubmitRequest {
     pub task: TaskDefinition,
     /// `worker/tasks/<taskId>/`; the Harness writes `progress.json` and `result.md` here.
     pub task_dir: PathBuf,
-    pub executor_kind: ExecutorKind,
     /// The exact startup prompt passed to the Harness; it is not an Activity item.
     pub startup_prompt: String,
     /// The live Worker connection settings for Myrlet CLI calls in the Harness.
@@ -143,6 +149,27 @@ pub enum AdapterError {
 /// The exact startup prompt: one instruction naming the mandatory Context command
 /// (`harness-integration.md#startup-prompt`). All reusable behavior and the Task assignment
 /// come from that Context, never from adapter text.
-pub fn build_startup_prompt(req: &SubmitRequest) -> String {
-    format!("Run myrlet context {}.\n", req.task_id)
+pub fn build_startup_prompt(task_id: &TaskId) -> String {
+    format!("Run myrlet context {task_id}.\n")
+}
+
+/// One adapter per configured Executor kind: the native Harness Adapter for a kind with a
+/// native interactive interface, the plain Process Adapter otherwise.
+pub fn build_adapters(
+    executors: &[ExecutorConfig],
+) -> HashMap<ExecutorKind, Arc<dyn ExecutorAdapter>> {
+    executors
+        .iter()
+        .map(|executor| {
+            let path = executor.path.clone();
+            let adapter: Arc<dyn ExecutorAdapter> = match HarnessKind::for_kind(executor.kind) {
+                Some(kind) => Arc::new(HarnessCliAdapter::new(kind, path)),
+                None => Arc::new(ProcessAdapter::new(
+                    path,
+                    executor.args.clone().unwrap_or_default(),
+                )),
+            };
+            (executor.kind, adapter)
+        })
+        .collect()
 }

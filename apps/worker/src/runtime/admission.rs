@@ -77,17 +77,11 @@ impl RuntimeCore {
             task_id: task_id.clone(),
             task,
             task_dir,
-            executor_kind: kind,
-            startup_prompt: String::new(),
+            // Compose the one byte-stable bootstrap exactly once, so every Harness receives
+            // the same minimal prompt with this Task's registered ID.
+            startup_prompt: build_startup_prompt(&task_id),
             hub_url: Some(self.config.hub.clone()),
             hub_ca_file: self.config.hub_ca_file.clone(),
-        };
-        // Compose the one byte-stable bootstrap exactly once, so every Harness receives the
-        // same minimal prompt with this Task's registered ID.
-        let startup_prompt = build_startup_prompt(&request);
-        let request = SubmitRequest {
-            startup_prompt,
-            ..request
         };
         match adapter.submit(request, self.on_exit.clone()).await {
             Ok(execution_ref) => {

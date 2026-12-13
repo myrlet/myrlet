@@ -64,7 +64,7 @@ impl ExecutorAdapter for HarnessCliAdapter {
         let harness = self.kind.harness();
         let model = req.task.execution.preferred_model.clone();
         let completion_policy = req.task.execution.completion_policy;
-        let args = harness::launch_args_for(&harness, model.as_deref());
+        let args = harness::launch_args(self.kind, model.as_deref());
         let paths = TaskPaths::new(&req.task_dir);
         let events = paths.events_path();
         let stderr = paths.stderr_path();

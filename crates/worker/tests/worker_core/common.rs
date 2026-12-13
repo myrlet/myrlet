@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use execution::SubmitRequest;
-use protocol::{ExecutorKind, TaskDefinition, TaskId};
+use protocol::{TaskDefinition, TaskId};
 
 pub(super) fn submit_request(task_dir: &Path) -> SubmitRequest {
     submit_request_with(task_dir, "R1DX502S605EFK24")
@@ -16,7 +16,6 @@ pub(super) fn submit_request_with(task_dir: &Path, task_id: &str) -> SubmitReque
         task_id: TaskId::new(task_id),
         task,
         task_dir: task_dir.to_path_buf(),
-        executor_kind: ExecutorKind::Process,
         startup_prompt: String::new(),
         hub_url: None,
         hub_ca_file: None,

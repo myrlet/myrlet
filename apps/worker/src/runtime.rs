@@ -119,7 +119,7 @@ impl WorkerRuntime {
         ensure_private_dir(&home.worker_dir())?;
         let store = TaskStore::open(home.worker_tasks_dir())?;
         store.reconcile_deliverables()?;
-        let adapters = config.build_adapters().into_iter().collect();
+        let adapters = execution::build_adapters(&config.executors);
         tls::warn_plaintext_hub(&config.hub);
         let ca_file = config.hub_ca_file.clone();
         let reporter = HubReporter::new(

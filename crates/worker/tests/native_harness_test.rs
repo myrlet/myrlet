@@ -69,7 +69,6 @@ fn request(task_dir: &Path, prompt: &str, policy: protocol::CompletionPolicy) ->
         task_id: TaskId::new("N4B7A84A56W85H5E"),
         task,
         task_dir: task_dir.to_path_buf(),
-        executor_kind: HarnessKind::Pi.executor_kind(),
         startup_prompt: prompt.to_owned(),
         hub_url: None,
         hub_ca_file: None,

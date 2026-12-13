@@ -134,17 +134,18 @@ async fn open_session(
     startup_prompt: String,
 ) -> Result<(), open::OpenFailure> {
     match harness.launch.handshake {
+        crate::harness::Handshake::None => {}
         // Codex opens its thread through the App Server handshake.
         crate::harness::Handshake::AppServer => open::codex(driver, task_dir, model).await?,
-        crate::harness::Handshake::None => {}
-    }
-    // The run record's Session ID and model come from Pi's `get_state` reply.
-    if harness.launch.query_state
-        && !driver
-            .write(&crate::harness::pi::codec::Codec::get_state())
-            .await
-    {
-        return Err(open::OpenFailure::Undelivered);
+        // The run record's Session ID and model come from Pi's `get_state` reply.
+        crate::harness::Handshake::QueryState => {
+            if !driver
+                .write(&crate::harness::pi::codec::Codec::get_state())
+                .await
+            {
+                return Err(open::OpenFailure::Undelivered);
+            }
+        }
     }
     let actions = driver.machine.start(startup_prompt);
     driver.perform(actions).await;

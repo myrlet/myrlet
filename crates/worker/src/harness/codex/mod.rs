@@ -5,11 +5,10 @@ pub(crate) mod codec;
 
 use crate::activity::Inner;
 
-use super::{Events, Handshake, Harness, HarnessKind, Launch, ModelArg};
+use super::{Events, Handshake, Harness, Launch, ModelArg};
 
 pub(super) fn harness() -> Harness {
     Harness {
-        kind: HarnessKind::Codex,
         launch: &LAUNCH,
         profile: super::state::Profile {
             steer: true,
@@ -27,6 +26,5 @@ pub(super) fn harness() -> Harness {
 static LAUNCH: Launch = Launch {
     args: &["app-server"],
     model: ModelArg::SessionOpen,
-    query_state: false,
     handshake: Handshake::AppServer,
 };

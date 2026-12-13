@@ -18,8 +18,7 @@ use std::path::Path;
 
 use protocol::{ActivityItem, ActivityStatus};
 
-use super::{message_event, ActivityEvent, Projected, RunFacts};
-use crate::harness::ActivityParser;
+use super::{message_event, ActivityEvent, ActivityParser, Projected, RunFacts};
 use crate::HarnessKind;
 
 /// One poll's worth of newly observed Activity plus the state to persist after upload.

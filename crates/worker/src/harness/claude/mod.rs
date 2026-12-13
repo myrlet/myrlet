@@ -6,11 +6,10 @@ pub(crate) mod codec;
 
 use crate::activity::Inner;
 
-use super::{Events, Handshake, Harness, HarnessKind, Launch, ModelArg};
+use super::{Events, Handshake, Harness, Launch, ModelArg};
 
 pub(super) fn harness() -> Harness {
     Harness {
-        kind: HarnessKind::Claude,
         launch: &LAUNCH,
         profile: super::state::Profile {
             steer: false,
@@ -37,6 +36,5 @@ static LAUNCH: Launch = Launch {
         "--replay-user-messages",
     ],
     model: ModelArg::Cli,
-    query_state: false,
     handshake: Handshake::None,
 };

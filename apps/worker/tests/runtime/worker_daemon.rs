@@ -66,7 +66,7 @@ fn flat_worker_yaml_derives_slots_and_inventory() {
     assert!(inventory
         .models_for(protocol::ExecutorKind::Process)
         .is_empty());
-    assert_eq!(config.build_adapters().len(), 3);
+    assert_eq!(execution::build_adapters(&config.executors).len(), 3);
 }
 
 #[test]
