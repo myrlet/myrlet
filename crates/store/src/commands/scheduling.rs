@@ -6,8 +6,8 @@
 //! the manual release transaction. The contract is owned by
 //! `docs/architecture/task-model.md#draft-capture-trigger-and-repeat`.
 
-use rusqlite::{params, Connection, Transaction};
 use protocol::{HubEventEnvelope, TaskId, TaskStatus, WorkerId};
+use rusqlite::{params, Connection, Transaction};
 
 use super::drafts::{prepare_release, release_draft};
 use crate::error::StoreError;
@@ -52,11 +52,19 @@ pub fn trigger_due_draft(
     let events = match outcome {
         Ok(successor) => release_draft(&tx, &row, successor, now_ms)?.1,
         Err(error @ (StoreError::NotTaskOwner | StoreError::InvalidInput(_))) => {
-            let reason = if matches!(error, StoreError::NotTaskOwner) { "owner_invalid" } else { "definition_invalid" };
+            let reason = if matches!(error, StoreError::NotTaskOwner) {
+                "owner_invalid"
+            } else {
+                "definition_invalid"
+            };
             clear_task_schedule(&tx, task_id, now_ms)?;
-            vec![invalidation(EVENT_TASK_UPDATED, serde_json::json!({
-                "taskId": task_id, "status": TaskStatus::Draft, "scheduleDisarmed": true, "reason": reason,
-            }), now_ms)]
+            vec![invalidation(
+                EVENT_TASK_UPDATED,
+                serde_json::json!({
+                    "taskId": task_id, "status": TaskStatus::Draft, "scheduleDisarmed": true, "reason": reason,
+                }),
+                now_ms,
+            )]
         }
         Err(error) => return Err(error),
     };
@@ -64,7 +72,11 @@ pub fn trigger_due_draft(
     Ok(events)
 }
 
-pub(crate) fn clear_task_schedule(tx: &Transaction<'_>, id: &TaskId, now_ms: i64) -> Result<(), StoreError> {
+pub(crate) fn clear_task_schedule(
+    tx: &Transaction<'_>,
+    id: &TaskId,
+    now_ms: i64,
+) -> Result<(), StoreError> {
     tx.execute(
         "UPDATE tasks SET updated_at_ms = ?2, definition_json = json_remove(definition_json, '$.triggerAtMs', '$.repeatEverySeconds') WHERE id = ?1",
         params![id.as_str(), now_ms],
@@ -73,7 +85,11 @@ pub(crate) fn clear_task_schedule(tx: &Transaction<'_>, id: &TaskId, now_ms: i64
 }
 
 /// The Worker invalidation refreshes the Snapshot after this same transaction commits.
-pub(crate) fn clear_owned_schedules(tx: &Transaction<'_>, id: &WorkerId, now_ms: i64) -> Result<(), StoreError> {
+pub(crate) fn clear_owned_schedules(
+    tx: &Transaction<'_>,
+    id: &WorkerId,
+    now_ms: i64,
+) -> Result<(), StoreError> {
     tx.execute(
         "UPDATE tasks SET updated_at_ms = ?2, definition_json = json_remove(definition_json, '$.triggerAtMs', '$.repeatEverySeconds') \
          WHERE owner_worker_id = ?1 AND trigger_at_ms IS NOT NULL",

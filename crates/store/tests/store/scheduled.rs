@@ -1,6 +1,12 @@
 //! Time-based draft release, standing authority and recurrence.
 use crate::support::*;
 
+async fn direct_owner(store: &HubStore) -> Coordinator {
+    let (id, token) = enrolled(store).await;
+    promote(store, id.clone()).await;
+    Coordinator::worker(id, &token)
+}
+
 /// A complete draft armed at `at` with an optional interval, all scheduled instants
 /// measured from the shared fixture clock `T0`.
 fn scheduled_draft(title: &str, at: i64, repeat: bool, every: Option<i64>) -> TaskDefinition {
@@ -48,9 +54,19 @@ async fn submission_and_import_reject_a_schedule() {
         )
         .await;
     assert!(matches!(refused, Err(StoreError::InvalidInput(_))));
-    let bundle = TaskBundleImportRequest {tasks: vec![scheduled_draft("bundle", T0, false, None)]};
-    assert!(matches!(store.import_bundle("bundle".into(), bundle, Coordinator::Admin, T0).await, Err(StoreError::InvalidInput(_))));
-    assert_eq!(store.list_tasks(list_limit(1)).await.unwrap().total_tasks, 0);
+    let bundle = TaskBundleImportRequest {
+        tasks: vec![scheduled_draft("bundle", T0, false, None)],
+    };
+    assert!(matches!(
+        store
+            .import_bundle("bundle".into(), bundle, Coordinator::Admin, T0)
+            .await,
+        Err(StoreError::InvalidInput(_))
+    ));
+    assert_eq!(
+        store.list_tasks(list_limit(1)).await.unwrap().total_tasks,
+        0
+    );
 }
 
 /// Only the direct effective owner may arm; Admin may not arm an ownerless draft and an
@@ -58,9 +74,7 @@ async fn submission_and_import_reject_a_schedule() {
 #[tokio::test]
 async fn arming_is_reserved_to_the_direct_effective_owner() {
     let store = HubStore::open_in_memory().unwrap();
-    let (_, token) = enrolled(&store).await;
-    promote(&store, worker()).await;
-    let owner = Coordinator::worker(worker(), &token);
+    let owner = direct_owner(&store).await;
     let admin = Coordinator::Admin;
 
     // An Admin-created draft is ownerless and cannot arrive armed.
@@ -72,10 +86,18 @@ async fn arming_is_reserved_to_the_direct_effective_owner() {
             T0,
         )
         .await;
-    assert!(matches!(ownerless, Err(StoreError::InvalidInput(_))));
+    assert!(matches!(ownerless, Err(StoreError::ScheduleOwnerRequired)));
 
     // A taken-over draft is armed by its new direct owner.
-    let (taken, _, _) = store.create_draft("plain".into(), definition("take me"), Coordinator::Admin, T0).await.unwrap();
+    let (taken, _, _) = store
+        .create_draft(
+            "plain".into(),
+            definition("take me"),
+            Coordinator::Admin,
+            T0,
+        )
+        .await
+        .unwrap();
     store
         .take_ownership("take".into(), taken.id.clone(), owner.clone(), T0)
         .await
@@ -109,7 +131,7 @@ async fn arming_is_reserved_to_the_direct_effective_owner() {
             admin.clone(),
         )
         .await,
-        Err(StoreError::InvalidInput(_))
+        Err(StoreError::ScheduleOwnerRequired)
     ));
     edit(
         &store,
@@ -129,9 +151,7 @@ async fn arming_is_reserved_to_the_direct_effective_owner() {
 #[tokio::test]
 async fn a_due_draft_releases_once_and_blocks_a_later_manual_trigger() {
     let store = HubStore::open_in_memory().unwrap();
-    let (_, token) = enrolled(&store).await;
-    promote(&store, worker()).await;
-    let owner = Coordinator::worker(worker(), &token);
+    let owner = direct_owner(&store).await;
     let (created, _, _) = store
         .create_draft(
             "scheduled".into(),
@@ -190,9 +210,7 @@ async fn a_due_draft_releases_once_and_blocks_a_later_manual_trigger() {
 #[tokio::test]
 async fn a_manual_trigger_early_consumes_the_scheduled_occurrence() {
     let store = HubStore::open_in_memory().unwrap();
-    let (_, token) = enrolled(&store).await;
-    promote(&store, worker()).await;
-    let owner = Coordinator::worker(worker(), &token);
+    let owner = direct_owner(&store).await;
     let (created, _, _) = store
         .create_draft(
             "scheduled-repeat".into(),
@@ -230,9 +248,7 @@ async fn a_manual_trigger_early_consumes_the_scheduled_occurrence() {
 #[tokio::test]
 async fn a_repeating_release_coalesces_downtime_into_one_successor() {
     let store = HubStore::open_in_memory().unwrap();
-    let (_, token) = enrolled(&store).await;
-    promote(&store, worker()).await;
-    let owner = Coordinator::worker(worker(), &token);
+    let owner = direct_owner(&store).await;
     let at = T0;
     let (created, _, _) = store
         .create_draft(
@@ -271,9 +287,7 @@ async fn a_repeating_release_coalesces_downtime_into_one_successor() {
 #[tokio::test]
 async fn an_invalid_due_definition_disarms_without_releasing() {
     let store = HubStore::open_in_memory().unwrap();
-    let (_, token) = enrolled(&store).await;
-    promote(&store, worker()).await;
-    let owner = Coordinator::worker(worker(), &token);
+    let owner = direct_owner(&store).await;
     store
         .add_capability(
             protocol::CreateCapabilityRequest {
@@ -319,9 +333,7 @@ async fn an_invalid_due_definition_disarms_without_releasing() {
 #[tokio::test]
 async fn a_failed_scheduled_successor_rolls_back_the_release() {
     let store = HubStore::open_in_memory().unwrap();
-    let (_, token) = enrolled(&store).await;
-    promote(&store, worker()).await;
-    let owner = Coordinator::worker(worker(), &token);
+    let owner = direct_owner(&store).await;
     let (created, _, _) = store
         .create_draft(
             "atomic".into(),
@@ -366,9 +378,7 @@ async fn a_failed_scheduled_successor_rolls_back_the_release() {
 #[tokio::test]
 async fn losing_or_changing_ownership_clears_the_grant() {
     let store = HubStore::open_in_memory().unwrap();
-    let (_, token) = enrolled(&store).await;
-    promote(&store, worker()).await;
-    let owner = Coordinator::worker(worker(), &token);
+    let owner = direct_owner(&store).await;
     let (created, _, _) = store
         .create_draft(
             "owned".into(),
@@ -417,7 +427,7 @@ async fn losing_or_changing_ownership_clears_the_grant() {
         "rearm",
         &created.id,
         schedule_update(Some(Some(T0 + 60_000)), None),
-        owner,
+        owner.clone(),
     )
     .await
     .unwrap();
@@ -440,7 +450,7 @@ async fn losing_or_changing_ownership_clears_the_grant() {
         .create_draft(
             "revoked".into(),
             scheduled_draft("revoked", T0 + 60_000, false, None),
-            Coordinator::worker(worker(), &token),
+            owner,
             T0,
         )
         .await
@@ -456,9 +466,7 @@ async fn losing_or_changing_ownership_clears_the_grant() {
 #[tokio::test]
 async fn cancelling_a_scheduled_draft_clears_its_grant() {
     let store = HubStore::open_in_memory().unwrap();
-    let (_, token) = enrolled(&store).await;
-    promote(&store, worker()).await;
-    let owner = Coordinator::worker(worker(), &token);
+    let owner = direct_owner(&store).await;
     let (created, _, _) = store
         .create_draft(
             "stop".into(),
@@ -495,13 +503,14 @@ async fn cancelling_a_scheduled_draft_clears_its_grant() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn automatic_and_manual_release_race_for_one_held_repeat() {
     let store = Arc::new(HubStore::open_in_memory().unwrap());
-    let (worker, token) = enrolled(&store).await;
-    promote(&store, worker.clone()).await;
-    let owner = Coordinator::worker(worker, &token);
+    let owner = direct_owner(&store).await;
     let dependency = submit(&store, "dep", definition("unfinished")).await;
     let mut draft = scheduled_draft("held", T0, true, None);
     draft.dependencies.push(dependency.id.clone());
-    let (receipt, _, _) = store.create_draft("arm".into(), draft, owner, T0).await.unwrap();
+    let (receipt, _, _) = store
+        .create_draft("arm".into(), draft, owner, T0)
+        .await
+        .unwrap();
     let id = receipt.id;
     let ready = Arc::new(tokio::sync::Barrier::new(2));
     let auto = tokio::spawn({
@@ -514,19 +523,34 @@ async fn automatic_and_manual_release_race_for_one_held_repeat() {
         }
     });
     ready.wait().await;
-    let manual = store.trigger_task("manual".into(), id.clone(), protocol::TriggerTaskRequest {}, Coordinator::Admin, T0).await;
+    let manual = store
+        .trigger_task(
+            "manual".into(),
+            id.clone(),
+            protocol::TriggerTaskRequest {},
+            Coordinator::Admin,
+            T0,
+        )
+        .await;
     let events = auto.await.unwrap();
     match manual {
         Ok((receipt, _, _)) => {
             assert!(events.is_empty());
             assert!(receipt.next_draft_id.is_some());
         }
-        Err(StoreError::InvalidTransition) => assert_eq!(events.iter().filter(|e| e.kind == "task.created").count(), 1),
+        Err(StoreError::InvalidTransition) => assert_eq!(
+            events.iter().filter(|e| e.kind == "task.created").count(),
+            1
+        ),
         _ => panic!("unexpected manual trigger outcome"),
     }
     let page = store.list_tasks(list_limit(4)).await.unwrap();
     assert_eq!(page.total_tasks, 3);
-    let next = page.tasks.iter().find(|task| task.state.as_str() == "draft").unwrap();
+    let next = page
+        .tasks
+        .iter()
+        .find(|task| task.state.as_str() == "draft")
+        .unwrap();
     assert_eq!(next.trigger_at_ms, None);
     assert_eq!(next.dependencies, vec![dependency.id]);
     assert_eq!(store.get_task(id).await.unwrap().state.as_str(), "held");
@@ -535,19 +559,54 @@ async fn automatic_and_manual_release_race_for_one_held_repeat() {
 #[tokio::test]
 async fn edits_fence_an_already_selected_candidate() {
     let store = HubStore::open_in_memory().unwrap();
-    let (worker, token) = enrolled(&store).await;
-    promote(&store, worker.clone()).await;
-    let owner = Coordinator::worker(worker, &token);
-    let (receipt, _, _) = store.create_draft("arm".into(), scheduled_draft("later", T0, true, Some(60)), owner.clone(), T0).await.unwrap();
+    let owner = direct_owner(&store).await;
+    let (receipt, _, _) = store
+        .create_draft(
+            "arm".into(),
+            scheduled_draft("later", T0, true, Some(60)),
+            owner.clone(),
+            T0,
+        )
+        .await
+        .unwrap();
     let id = store.due_draft_ids(T0).await.unwrap().pop().unwrap();
     assert_eq!(receipt.id, id);
-    edit(&store, "later", &id, schedule_update(Some(Some(T0+1000)), None), owner.clone()).await.unwrap();
-    assert!(store.trigger_due_draft(id.clone(), T0).await.unwrap().is_empty());
-    let change = PendingTaskUpdate { title: Some("new work".into()), ..Default::default() };
-    edit(&store, "changed", &id, change, Coordinator::Admin).await.unwrap();
-    assert!(store.trigger_due_draft(id.clone(), T0+1000).await.unwrap().is_empty());
+    edit(
+        &store,
+        "later",
+        &id,
+        schedule_update(Some(Some(T0 + 1000)), None),
+        owner.clone(),
+    )
+    .await
+    .unwrap();
+    assert!(store
+        .trigger_due_draft(id.clone(), T0)
+        .await
+        .unwrap()
+        .is_empty());
+    let change = PendingTaskUpdate {
+        title: Some("new work".into()),
+        ..Default::default()
+    };
+    edit(&store, "changed", &id, change, Coordinator::Admin)
+        .await
+        .unwrap();
+    assert!(store
+        .trigger_due_draft(id.clone(), T0 + 1000)
+        .await
+        .unwrap()
+        .is_empty());
     let draft = store.get_task(id.clone()).await.unwrap();
     assert_eq!(draft.task.trigger_at_ms, None);
     assert_eq!(draft.task.repeat_every_seconds, None);
-    assert!(edit(&store, "invalid", &id, schedule_update(None, Some(Some(60))), owner).await.is_err());
+    assert!(edit(
+        &store,
+        "invalid",
+        &id,
+        schedule_update(None, Some(Some(60))),
+        owner
+    )
+    .await
+    .is_err());
 }

@@ -102,9 +102,8 @@ fn event_stream(
                 break;
             }
             if let Some(event) = next {
-                // Inbox content is Admin-only, so its invalidation never reaches an Owner
-                // stream even though the stream itself is authorized for global reads.
-                if !delivered_to(&auth, &event) {
+                // An Owner can read sent messages but must never see global Inbox activity.
+                if event.kind == store::inbox::EVENT_INBOX_CHANGED && !matches!(auth, StreamAuth::Admin(_)) {
                     continue;
                 }
                 let Ok(frame) = Event::default().event(&event.kind).json_data(&event) else { break };
@@ -112,11 +111,6 @@ fn event_stream(
             }
         }
     }
-}
-
-/// Whether the event's resource belongs to this subscriber's authority.
-fn delivered_to(auth: &StreamAuth, event: &protocol::HubEventEnvelope) -> bool {
-    event.kind != store::inbox::EVENT_INBOX_CHANGED || matches!(auth, StreamAuth::Admin(_))
 }
 
 /// One stream's original credential, retained only for revalidation.

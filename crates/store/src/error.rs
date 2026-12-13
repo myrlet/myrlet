@@ -19,6 +19,8 @@ pub enum StoreError {
     OwnerTierRequired,
     #[error("the worker is not the effective owner of this task or an ancestor")]
     NotTaskOwner,
+    #[error("only the direct effective Owner may schedule a draft. An ownerless draft requires Owner takeover first")]
+    ScheduleOwnerRequired,
     #[error("a capability with this name already exists")]
     CapabilityExists,
     #[error("a live task still requires this capability")]

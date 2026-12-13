@@ -246,3 +246,20 @@ async fn direct_submit_keeps_authorizing_execution() {
     let stats = hub.get_admin("/v1/stats").await;
     assert_eq!(stats.1["tasks"]["draft"], 0);
 }
+
+#[tokio::test]
+async fn admin_can_trigger_but_cannot_grant_a_schedule() {
+    let hub = start().await;
+    let body = json!({"title":"audit", "prompt":"report", "triggerAtMs":protocol::now_ms() + 60_000}).to_string();
+    let (status, error) = hub.post_admin("/v1/tasks/drafts", Some("admin"), Some(&body)).await;
+    assert_eq!(status, 403);
+    assert!(error["message"].as_str().unwrap().contains("direct effective Owner"));
+    let (id, token) = hub.pair().await;
+    hub.set_tier(&id, "owner").await;
+    let (status, receipt) = hub.request("POST", "/v1/tasks/drafts", Some(&token), Some("owner"), Some(&body)).await;
+    assert_eq!(status, 201, "{receipt}");
+    let task = receipt["id"].as_str().unwrap();
+    let (status, response) = hub.post_admin(&format!("/v1/tasks/{task}/trigger"), Some("manual"), Some("{}")).await;
+    assert_eq!(status, 200, "{response}");
+    assert_eq!(response["taskId"], task);
+}

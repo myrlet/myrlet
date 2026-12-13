@@ -110,8 +110,11 @@ pub fn update_task(
     }
     // authenticate() already verified the current tier, credential and revocation.
     let direct = caller.is_some() && caller == row.owner_worker_id.as_ref();
-    if !direct && (request.trigger_at_ms.flatten().is_some() || request.repeat_every_seconds.flatten().is_some()) {
-        return Err(StoreError::invalid("only the draft's direct effective owner may arm or retime it. An ownerless draft requires Owner takeover first"));
+    if !direct
+        && (request.trigger_at_ms.flatten().is_some()
+            || request.repeat_every_seconds.flatten().is_some())
+    {
+        return Err(StoreError::ScheduleOwnerRequired);
     }
     apply_pending_update(&mut def, request);
     if !direct {

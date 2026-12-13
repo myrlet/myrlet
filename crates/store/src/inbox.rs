@@ -31,26 +31,36 @@ fn map_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<InboxMessage> {
 }
 
 /// Apply identical visibility to individual reads, edits and pages before LIMIT.
-fn visible_messages(conn: &Connection, caller: &Coordinator) -> Result<(String, Vec<Value>), StoreError> {
+fn visible_messages(
+    conn: &Connection,
+    caller: &Coordinator,
+) -> Result<(String, Vec<Value>), StoreError> {
     let mut sql = format!("{SELECT} WHERE 1=1");
     let mut values = Vec::new();
     if let Some((sender, tier)) = caller.verified_worker(conn)? {
         sql.push_str(" AND m.sender_worker_id = ?");
         values.push(Value::Text(sender.as_str().to_owned()));
         if tier == PermissionTier::Worker {
-            sql.push_str(" AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = m.task_id \
-                          AND t.claimed_worker_id = m.sender_worker_id)");
+            sql.push_str(
+                " AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = m.task_id \
+                          AND t.claimed_worker_id = m.sender_worker_id)",
+            );
         }
     }
     Ok((sql, values))
 }
 
-pub(crate) fn get_message(conn: &Connection, caller: &Coordinator, id: &str) -> Result<InboxMessage, StoreError> {
+pub(crate) fn get_message(
+    conn: &Connection,
+    caller: &Coordinator,
+    id: &str,
+) -> Result<InboxMessage, StoreError> {
     let (mut sql, mut values) = visible_messages(conn, caller)?;
     sql.push_str(" AND m.id = ?");
     values.push(Value::Text(id.to_owned()));
     conn.query_row(&sql, params_from_iter(values), map_message)
-        .optional()?.ok_or(StoreError::NotFound)
+        .optional()?
+        .ok_or(StoreError::NotFound)
 }
 
 pub(crate) fn list_messages(
@@ -71,18 +81,36 @@ pub(crate) fn list_messages(
     sql.push_str(" ORDER BY m.created_at_ms DESC, m.id DESC LIMIT ?");
     values.push(Value::Integer((limit + 1) as i64));
     let mut stmt = conn.prepare(&sql)?;
-    let mut messages = stmt.query_map(params_from_iter(values), map_message)?
-        .collect::<Result<Vec<_>, _>>()?;
-    let next_cursor = if messages.len() > limit {
-        messages.pop();
-        messages.last().map(|message| InboxCursor {
-            created_at_ms: message.created_at_ms,
-            id: message.id.clone(),
-        }.encode())
+    let mut messages = Vec::new();
+    let mut used = 2;
+    let mut encoded = Vec::new();
+    let mut truncated = false;
+    for row in stmt.query_map(params_from_iter(values), map_message)? {
+        let item = row?;
+        encoded.clear();
+        serde_json::to_writer(&mut encoded, &item)?;
+        used += encoded.len() + usize::from(!messages.is_empty());
+        if messages.len() == limit || used > crate::reads::PAGE_BYTES {
+            truncated = true;
+            break;
+        }
+        messages.push(item);
+    }
+    let next_cursor = if truncated {
+        messages.last().map(|message| {
+            InboxCursor {
+                created_at_ms: message.created_at_ms,
+                id: message.id.clone(),
+            }
+            .encode()
+        })
     } else {
         None
     };
-    Ok(InboxPage { messages, next_cursor })
+    Ok(InboxPage {
+        messages,
+        next_cursor,
+    })
 }
 
 fn changed_event(now_ms: i64) -> HubEventEnvelope {
@@ -96,20 +124,30 @@ pub(crate) fn create_message(
     request: &CreateMessageRequest,
     now_ms: i64,
 ) -> Result<InboxMutation, StoreError> {
-    request.validate().map_err(|e| StoreError::invalid(e.to_string()))?;
+    request
+        .validate()
+        .map_err(|e| StoreError::invalid(e.to_string()))?;
     let digest = digest_request(request)?;
     let tx = conn.transaction()?;
     let (sender, tier) = caller.verified_worker(&tx)?.ok_or(StoreError::Forbidden)?;
     match (&request.task_id, tier) {
-        (None, PermissionTier::Worker) => return Err(StoreError::invalid(
-            "a worker-tier sender must reference a Task it claimed",
-        )),
+        (None, PermissionTier::Worker) => {
+            return Err(StoreError::invalid(
+                "a worker-tier sender must reference a Task it claimed",
+            ))
+        }
         (Some(id), PermissionTier::Worker) if !crate::scoped::worker_claimed(&tx, sender, id)? => {
             return Err(StoreError::NotFound);
         }
         (Some(id), PermissionTier::Owner) => {
-            let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)", [id.as_str()], |row| row.get(0))?;
-            if !exists { return Err(StoreError::NotFound); }
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)",
+                [id.as_str()],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                return Err(StoreError::NotFound);
+            }
         }
         _ => {}
     }
@@ -129,9 +167,21 @@ pub(crate) fn create_message(
     tx.execute(
         "INSERT INTO inbox_messages (id, sender_worker_id, task_id, markdown, \
          created_at_ms, updated_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-        params![message.id, sender.as_str(), message.task_id.as_ref().map(TaskId::as_str), message.markdown, now_ms],
+        params![
+            message.id,
+            sender.as_str(),
+            message.task_id.as_ref().map(TaskId::as_str),
+            message.markdown,
+            now_ms
+        ],
     )?;
-    record_idempotency(&tx, scope, &digest, &serde_json::to_string(&message)?, now_ms)?;
+    record_idempotency(
+        &tx,
+        scope,
+        &digest,
+        &serde_json::to_string(&message)?,
+        now_ms,
+    )?;
     tx.commit()?;
     Ok((message, Some(changed_event(now_ms)), false))
 }
@@ -144,7 +194,9 @@ pub(crate) fn update_message(
     request: &UpdateMessageRequest,
     now_ms: i64,
 ) -> Result<InboxMutation, StoreError> {
-    request.validate().map_err(|e| StoreError::invalid(e.to_string()))?;
+    request
+        .validate()
+        .map_err(|e| StoreError::invalid(e.to_string()))?;
     let digest = digest_request(&(id, request))?;
     let tx = conn.transaction()?;
     let mut message = get_message(&tx, caller, id)?;
@@ -160,7 +212,10 @@ pub(crate) fn update_message(
             let changed = *read != message.read_at_ms.is_some();
             if changed {
                 message.read_at_ms = read.then_some(now_ms);
-                tx.execute("UPDATE inbox_messages SET read_at_ms=?1 WHERE id=?2", params![message.read_at_ms, id])?;
+                tx.execute(
+                    "UPDATE inbox_messages SET read_at_ms=?1 WHERE id=?2",
+                    params![message.read_at_ms, id],
+                )?;
             }
             changed
         }
@@ -182,7 +237,13 @@ pub(crate) fn update_message(
             true
         }
     };
-    record_idempotency(&tx, scope, &digest, &serde_json::to_string(&message)?, now_ms)?;
+    record_idempotency(
+        &tx,
+        scope,
+        &digest,
+        &serde_json::to_string(&message)?,
+        now_ms,
+    )?;
     tx.commit()?;
     Ok((message, changed.then(|| changed_event(now_ms)), false))
 }

@@ -68,7 +68,10 @@ impl Coordinator {
         }
     }
     pub(crate) fn authenticate(&self, conn: &Connection) -> Result<(), StoreError> {
-        if self.verified_worker(conn)?.is_some_and(|(_, tier)| !tier.is_global()) {
+        if self
+            .verified_worker(conn)?
+            .is_some_and(|(_, tier)| !tier.is_global())
+        {
             return Err(StoreError::OwnerTierRequired);
         }
         Ok(())
@@ -76,7 +79,10 @@ impl Coordinator {
 
     /// Recheck the presented credential under the writer before applying the operation's
     /// tier rules. Only an authenticated Admin has no Worker identity.
-    pub(crate) fn verified_worker(&self, conn: &Connection) -> Result<Option<(&WorkerId, PermissionTier)>, StoreError> {
+    pub(crate) fn verified_worker(
+        &self,
+        conn: &Connection,
+    ) -> Result<Option<(&WorkerId, PermissionTier)>, StoreError> {
         let Self::Worker(proof) = self else {
             return Ok(None);
         };
@@ -91,7 +97,10 @@ impl Coordinator {
         if !bool::from(digest.as_bytes().ct_eq(proof.digest.as_bytes())) {
             return Err(StoreError::Unauthorized);
         }
-        Ok(Some((&proof.worker_id, crate::workers::parse_permission_tier(&tier)?)))
+        Ok(Some((
+            &proof.worker_id,
+            crate::workers::parse_permission_tier(&tier)?,
+        )))
     }
 }
 

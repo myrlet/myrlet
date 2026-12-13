@@ -260,7 +260,12 @@ async fn listing_is_bounded_newest_first_and_rejects_bad_queries() {
     let messages = page.1["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 2);
     // Submissions can share the same clock tick. The opaque ID breaks ties.
-    let key = |message: &Value| (message["createdAtMs"].as_i64().unwrap(), message["id"].as_str().unwrap().to_owned());
+    let key = |message: &Value| {
+        (
+            message["createdAtMs"].as_i64().unwrap(),
+            message["id"].as_str().unwrap().to_owned(),
+        )
+    };
     assert!(key(&messages[0]) > key(&messages[1]));
     let cursor = page.1["nextCursor"].as_str().unwrap().to_owned();
     let second = hub

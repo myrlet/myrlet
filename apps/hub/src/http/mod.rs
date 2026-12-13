@@ -62,7 +62,10 @@ pub(crate) async fn coordination_credential(
     caller_proof(caller, headers)
 }
 
-fn caller_proof(caller: crate::auth::Caller, headers: &HeaderMap) -> Result<store::access::Coordinator, ApiError> {
+fn caller_proof(
+    caller: crate::auth::Caller,
+    headers: &HeaderMap,
+) -> Result<store::access::Coordinator, ApiError> {
     match caller {
         crate::auth::Caller::Admin(_) => Ok(store::access::Coordinator::Admin),
         crate::auth::Caller::Worker { worker_id, .. } => {

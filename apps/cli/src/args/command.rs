@@ -53,7 +53,9 @@ impl Command {
             Self::Create(CreateCommand::Password) => false,
             Self::Create(_) => true,
             Self::Update(UpdateCommand::Task { .. }) => false,
-            Self::Update(UpdateCommand::Message { request, .. }) => matches!(request, protocol::UpdateMessageRequest::Read(_)),
+            Self::Update(UpdateCommand::Message { request, .. }) => {
+                matches!(request, protocol::UpdateMessageRequest::Read(_))
+            }
             Self::Update(_) | Self::Delete(_) => true,
             Self::Tasks(_) => false,
             Self::Auth(command) => command.requires_admin(),

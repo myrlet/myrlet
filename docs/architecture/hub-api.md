@@ -186,7 +186,7 @@ Local Root has no HTTP route. `myrlet --local ...` connects to `$MYRLET_HOME/hub
 
 This tier exposes the Task coordination operations already defined by the [Task model](task-model.md). It does not introduce a separate dispatch or assignment API; Workers still claim queued Tasks, and `preferredWorkerId` remains a soft preference. Draft creation, editing, cancellation, and manual trigger use the same Task write authority and caller-scoped idempotency as the other coordination writes.
 
-Draft creation and PATCH accept `triggerAtMs` and `repeatEverySeconds` under the [Task model](task-model.md#draft-capture-trigger-and-repeat). Read the schedule on the Task definition and Task summaries. Only the [direct effective owner](authorization.md#standing-draft-authority) may arm it.
+Draft creation and PATCH accept `triggerAtMs` and `repeatEverySeconds` under the [Task model](task-model.md#draft-capture-trigger-and-repeat). Read the schedule on the Task definition and Task summaries. Only the [direct effective owner](authorization.md#standing-draft-authority) may arm it. An Admin or ancestor attempting to arm it receives `403 Forbidden`.
 
 A manual trigger returns:
 
@@ -485,7 +485,7 @@ Snapshot is purely observational and never reserves capacity.
 
 [Inbox authority](authorization.md#inbox-authority) applies to all routes. `POST /v1/inbox` accepts `{ markdown, taskId? }`. `PATCH /v1/inbox/{id}` takes exactly one of `{ markdown }` (replace), `{ append }` (concatenate verbatim), or `{ read }` (boolean). Each write requires `Idempotency-Key` and returns the committed message. Replaying an authorized write returns its original response without changing content or the marker. New content clears `readAtMs`. Content and the combined append result must be nonblank and at most 64 KiB UTF-8.
 
-`GET /v1/inbox/{id}` returns `{ id, senderWorkerId, taskId, markdown, createdAtMs, updatedAtMs, readAtMs }`. `taskId` and `readAtMs` are nullable. `GET /v1/inbox` accepts `limit` (1–50, default 20) and opaque `cursor`, returning `{ messages, nextCursor }` in descending `(createdAtMs, id)` order with a null final cursor. Reads do not mark messages. Re-fetch visible pages on connection or Admin-only `inbox.changed` with empty payload after commit. The Snapshot contains no messages. Render Markdown as untrusted input and resolve Task references with separate authorized reads.
+`GET /v1/inbox/{id}` returns `{ id, senderWorkerId, taskId, markdown, createdAtMs, updatedAtMs, readAtMs }`. `taskId` and `readAtMs` are nullable. `GET /v1/inbox` accepts `limit` (1–50, default 20) and opaque `cursor`, returning `{ messages, nextCursor }` in descending `(createdAtMs, id)` order with a null final cursor. The [encoded page bound](storage.md#fixed-constants) can shorten a page. Reads do not mark messages. Re-fetch visible pages on connection or Admin-only `inbox.changed` with empty payload after commit. The Snapshot contains no messages. Render Markdown as untrusted input and resolve Task references with separate authorized reads.
 
 ## Live invalidation
 

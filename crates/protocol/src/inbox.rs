@@ -179,7 +179,12 @@ mod tests {
             assert_eq!(request.validate(), Ok(()));
             assert_eq!(serde_json::to_string(&request).unwrap(), raw);
         }
-        for raw in ["{}", r#"{"markdown":"a","read":false}"#, r#"{"read":true,"append":null}"#, r#"{"sender":"x"}"#] {
+        for raw in [
+            "{}",
+            r#"{"markdown":"a","read":false}"#,
+            r#"{"read":true,"append":null}"#,
+            r#"{"sender":"x"}"#,
+        ] {
             assert!(serde_json::from_str::<UpdateMessageRequest>(raw).is_err());
         }
     }

@@ -50,7 +50,7 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 | `myrlet show space:<id>` | Owner or Admin | One Space |
 | `myrlet show prompt:<scope>` | Owner or Admin | One Prompt; prints its Markdown text, or the full record including `isDefault` with `--json` |
 | `myrlet show policy` | Owner or Admin | The Worker approval policy |
-| `myrlet list messages [--limit <n>] [--cursor <c>]` | Worker, Owner or Admin | Newest first. Default 20, maximum 50. Follow `nextCursor` until null. Admin sees all, senders see only their currently authorized messages. |
+| `myrlet list messages [--limit <n>] [--cursor <c>]` | Worker, Owner or Admin | Newest first. Default 20, maximum 50. The 2 MiB page bound can return fewer messages. Follow `nextCursor` until null. Admin sees all, senders see only their currently authorized messages. |
 | `myrlet show message:<id>` | Sender or Admin | Read one message without changing the shared marker. |
 | `myrlet create message --message <text> [--task-id <id>] [--idempotency-key <key>]` | Worker or Owner | Send nonblank Markdown up to 64 KiB. Ordinary Workers must name their own claimed Task. Owners may omit the Task. |
 | `myrlet append message:<id> --message <text> [--idempotency-key <key>]` | Sender | Append verbatim within the same byte limit and clear the read marker. |

@@ -44,9 +44,7 @@ pub fn create_draft(
 ) -> Result<TaskMutation, StoreError> {
     validate_draft_definition(def)?;
     if def.trigger_at_ms.is_some() && credential.owner().is_none() {
-        return Err(StoreError::invalid(
-            "only the direct Owner can schedule a draft. Create it without a schedule, then take ownership with an Owner credential",
-        ));
+        return Err(StoreError::ScheduleOwnerRequired);
     }
     let digest = digest_request(def)?;
     let tx = conn.transaction()?;
@@ -131,7 +129,9 @@ pub(super) fn prepare_release(
     now_ms: i64,
 ) -> Result<Option<TaskDefinition>, StoreError> {
     let mut definition = row.claim_definition(tx)?;
-    definition.validate_schedule().map_err(|e| StoreError::invalid(e.to_string()))?;
+    definition
+        .validate_schedule()
+        .map_err(|e| StoreError::invalid(e.to_string()))?;
     let at = definition.trigger_at_ms.take();
     let interval = definition.repeat_every_seconds.take();
     validate_definition(&definition)?;
@@ -149,10 +149,14 @@ pub(super) fn prepare_release(
         let period = seconds * 1_000;
         let floor = now_ms.max(at);
         let delta = period - (floor - at) % period;
-        let next = floor.checked_add(delta).ok_or_else(|| StoreError::invalid("repeat instant overflow"))?;
+        let next = floor
+            .checked_add(delta)
+            .ok_or_else(|| StoreError::invalid("repeat instant overflow"))?;
         definition.trigger_at_ms = Some(next);
         definition.repeat_every_seconds = Some(seconds);
-        definition.validate_schedule().map_err(|e| StoreError::invalid(e.to_string()))?;
+        definition
+            .validate_schedule()
+            .map_err(|e| StoreError::invalid(e.to_string()))?;
     }
     Ok(Some(definition))
 }
@@ -169,10 +173,17 @@ pub(super) fn release_draft(
         clear_task_schedule(tx, &row.id, now_ms)?;
     }
     let mut events = task_status_events(&row.id, Some(status), now_ms);
-    let next_draft_id = successor.map(|definition| {
-        create_successor_draft(tx, row, &definition, now_ms, &mut events)
-    }).transpose()?;
-    Ok((TriggerTaskResponse {task_id: row.id.clone(), status, next_draft_id}, events))
+    let next_draft_id = successor
+        .map(|definition| create_successor_draft(tx, row, &definition, now_ms, &mut events))
+        .transpose()?;
+    Ok((
+        TriggerTaskResponse {
+            task_id: row.id.clone(),
+            status,
+            next_draft_id,
+        },
+        events,
+    ))
 }
 
 fn create_successor_draft(
