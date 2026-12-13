@@ -107,7 +107,7 @@ function draftGroup(
   if (collapsedGroups.has(rootId)) {
     // A collapsed group is one summary card, so its frame is the card plus the
     // header band and padding: every other zone keeps its position.
-    const anchorHeight = nodeHeightFor(anchor.status);
+    const anchorHeight = nodeHeightFor(anchor);
     return {
       rootId: anchor.id,
       root: anchor,
@@ -130,7 +130,7 @@ function draftGroup(
     const x = GROUP_PADDING + column * (NODE_WIDTH + TREE_GAP_X);
     let y = 0;
     for (const task of layer) {
-      const height = nodeHeightFor(task.status);
+      const height = nodeHeightFor(task);
       nodes.push({
         task,
         x,
@@ -290,7 +290,7 @@ export function buildSpatialLayout(
         };
         nodes.push(placed);
         positions.set(task.id, { x: placed.x, y: placed.y });
-        rowHeight = Math.max(rowHeight, nodeHeightFor(task.status));
+        rowHeight = Math.max(rowHeight, nodeHeightFor(task));
       });
       rowY += rowHeight + STANDALONE_GAP_Y;
     }

@@ -30,7 +30,7 @@ import {
 import type { AtlasLod } from "./atlas/atlasViewport";
 import { AtlasCompactList } from "./atlas/AtlasCompactList";
 import { projectSpatialFrames } from "./atlas/atlasProjection";
-import { computeConnectedSubgraph, NODE_HEIGHT, NODE_WIDTH, nodeHeightFor, type AtlasView } from "./workAtlasLayout";
+import { computeConnectedSubgraph, NODE_HEIGHT, NODE_HEIGHT_COMPACT, NODE_WIDTH, type AtlasView } from "./workAtlasLayout";
 import { useAtlasFocus } from "./atlas/useAtlasFocus";
 import { useAtlasOffsets } from "./atlas/useAtlasOffsets";
 import { useAtlasPointer } from "./atlas/useAtlasPointer";
@@ -163,7 +163,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
         positions,
         {
           width: NODE_WIDTH,
-          compactHeight: nodeHeightFor("finished"),
+          compactHeight: NODE_HEIGHT_COMPACT,
           standardHeight: NODE_HEIGHT,
         },
       ),

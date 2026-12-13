@@ -8,8 +8,9 @@ import { ArrowUpRight, ChevronRight, ChevronsUpDown, Search, X } from "lucide-re
 import type { WorkerRecord } from "../../api/types";
 import { selectTaskPresentation } from "../../model/taskPresentation";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
-import { formatProgressCounts, TASK_STATUS_META, TASK_STATUSES } from "../../format";
+import { formatProgressCounts, TASK_STATES, taskStateMeta } from "../../format";
 import { shortId } from "../../model/shortId";
+import { sameTaskState } from "../../model/taskState";
 import type { TreeRow } from "../../model/taskTree";
 import { workerLabel } from "../../model/workerPresence";
 import { Dialog } from "../../shared/ui/Dialog";
@@ -73,10 +74,10 @@ export function TaskListPanel({
       ? rows
       : rows.filter((row) => {
           const worker = row.task.claimedWorkerId ? workerById.get(row.task.claimedWorkerId) : undefined;
-          const haystack = [row.title, row.id, row.status, worker ? workerLabel(worker) : ""].join(" ").toLowerCase();
+          const haystack = [row.title, row.id, taskStateMeta(row).label, worker ? workerLabel(worker) : ""].join(" ").toLowerCase();
           return haystack.includes(trimmed);
         });
-    return TASK_STATUSES.flatMap((status) => matches.filter((row) => row.status === status));
+    return TASK_STATES.flatMap((state) => matches.filter((row) => sameTaskState(row, state)));
   }, [rows, trimmed, workerById]);
 
   const activeTaskId =
@@ -242,9 +243,9 @@ export function TaskListPanel({
               };
               return (
                 <Fragment key={row.id}>
-                  {visibleRows[index - 1]?.status !== row.status && (
+                  {(index === 0 || !sameTaskState(visibleRows[index - 1], row)) && (
                     <li className="list-panel-status-heading" role="presentation">
-                      {TASK_STATUS_META[row.status].label}
+                      {taskStateMeta(row).label}
                     </li>
                   )}
                   <li role="none">
@@ -287,7 +288,7 @@ export function TaskListPanel({
                           <span className="list-panel-expand-spacer" aria-hidden="true" />
                         )}
 
-                        <TaskStatusBadge status={row.status} variant="icon" />
+                        <TaskStatusBadge state={row} variant="icon" />
 
                         <span className="list-panel-row-title" title={`${row.title} (${shortId(row.id)})`}>
                           {row.title}

@@ -31,6 +31,8 @@ import type {
   SnapshotTaskSummary,
   TaskReadResponse,
   TaskRecord,
+  TaskListResponse,
+  CoordinationState,
   TaskStatus,
   WorkerApprovalStatus,
   WorkerInventory,
@@ -41,6 +43,8 @@ import hubEventFixtures from "./fixtures/protocol/hub-event.json";
 import snapshotFixture from "./fixtures/protocol/snapshot.json";
 import snapshotTaskSummaryFixture from "./fixtures/protocol/snapshot-task-summary.json";
 import taskReadFixtures from "./fixtures/protocol/task-read.json";
+import taskListFixture from "./fixtures/protocol/task-list.json";
+import coordinationFixture from "./fixtures/protocol/task-record-coordination.json";
 import taskRecordFixture from "./fixtures/protocol/task-record.json";
 import workerInventoryFixture from "./fixtures/protocol/worker-inventory.json";
 
@@ -60,6 +64,8 @@ type WireShape<T> = T extends string
 // Compile-time assignments: a required Web field missing from the fixture, or a
 // fixture whose nesting no longer matches the interface, fails `tsc`.
 const activityPage: WireShape<TaskActivityResponse> = activityFixture;
+const group: WireShape<TaskRecord> = coordinationFixture;
+const page: WireShape<TaskListResponse> = taskListFixture;
 const taskRecord: WireShape<TaskRecord> = taskRecordFixture;
 const snapshotTaskSummary: WireShape<SnapshotTaskSummary> = snapshotTaskSummaryFixture;
 const snapshot: WireShape<GlobalSnapshot> = snapshotFixture;
@@ -116,6 +122,8 @@ const TASK_STATUSES: Record<TaskStatus, true> = {
   finished: true,
   cancelled: true,
 };
+
+const GROUP_STATES: Record<CoordinationState, true> = { pending: true, active: true, finished: true };
 
 const CANCEL_STATES: Record<CancelState, true> = {
   confirmed: true,
@@ -190,6 +198,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "executorKind",
       "finishedAtMs",
       "id",
+      "kind",
       "ownerWorkerId",
       "progress",
       "rootTaskId",
@@ -208,6 +217,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "expectedOutput",
       "externalReferences",
       "input",
+      "kind",
       "metadata",
       "parentTaskId",
       "prompt",
@@ -218,7 +228,6 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "title",
     ]);
     expect(keysOf(taskRecord.task.execution)).toEqual([
-      "completionPolicy",
       "parameters",
       "preferredModel",
       "timeoutSeconds",
@@ -231,6 +240,22 @@ describe("protocol fixtures match the Web wire interfaces", () => {
     ]);
     expect(taskRecord.terminalAtMs).not.toBeNull();
     expect(taskRecord.archivedAtMs).not.toBeNull();
+  });
+
+  it("distinguishes a derived group from a finished execution and preserves paging", () => {
+    expect(taskRecord.kind).toBe("execution");
+    expect(group.kind).toBe("coordination");
+    expect(group.task.kind).toBe(group.kind);
+    expect(group.status).toBe("finished");
+    expect(group.terminalAtMs).toBeNull();
+    expect(group.subtree.cancelled).toBeGreaterThan(0);
+    for (const task of snapshot.tasks) {
+      if (task.kind === "coordination") expectLiteral(GROUP_STATES, task.status, "coordination status");
+      else expectLiteral(TASK_STATUSES, task.status, "execution status");
+    }
+    expect(page.truncated).toBe(true);
+    expect(page.nextCursor).toBeTruthy();
+    expect(keysOf(page)).toEqual(["nextCursor", "tasks", "totalTasks", "truncated"]);
   });
 
   it("fixture literal values stay inside the Web wire unions", () => {
@@ -276,6 +301,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "executorKind",
       "finishedAtMs",
       "id",
+      "kind",
       "parentTaskId",
       "progressSummary",
       "rootTaskId",
@@ -353,7 +379,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
 
   it("TaskReadResponse models the Rust untagged full/related union", () => {
     const [full, related] = taskReads;
-    expect(keysOf(full)).toEqual(["related", "relatedTruncated", "task"]);
+    expect(keysOf(full)).toEqual(["executionState", "related", "relatedTruncated", "task"]);
     expect(keysOf(related)).toEqual(["summary"]);
     expect("summary" in full).toBe(false);
     expect("summary" in related).toBe(true);
@@ -361,6 +387,8 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       throw new Error("the full Task read fixture lost its task");
     }
     expect(keysOf(full.task)).toEqual(keysOf(taskRecord));
+    expect(full.task.task.execution.completionPolicy).toBe("manual");
+    expect(full.executionState).toBe("idle");
   });
 
   it("WorkerInventory keeps its camelCase keys", () => {

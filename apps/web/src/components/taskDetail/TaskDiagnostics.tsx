@@ -79,7 +79,7 @@ export function BlockerDiagnostic({ task, tree, snapshots, labels, onSelect, con
         return <button className="blocker-link" type="button" key={id} title={id}
           disabled={!onSelect} onClick={() => onSelect?.(id)}>
           <span className="blocker-main">
-            <TaskStatusBadge status={status} compact />
+            <TaskStatusBadge state={{ kind: "execution", status }} compact />
             <span className="truncate">{name || shortId(id)}</span>
             {(hasSteps || time) && <span className="blocker-progress">
               {[hasSteps && `${formatProgressCounts(progress)} steps`, time].filter(Boolean).join(" · ")}

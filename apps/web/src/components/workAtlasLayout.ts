@@ -6,7 +6,8 @@
  * parent, dependencies, and source.
  */
 
-import type { SnapshotTaskSummary, TaskStatus } from "../api/types";
+import type { SnapshotTaskSummary, TaskState } from "../api/types";
+import { isTaskTerminal, taskStateOf } from "../model/taskState";
 
 export const NODE_WIDTH = 320;
 /** Shared height for active and staging cards. */
@@ -17,15 +18,9 @@ export const NODE_HEIGHT_COMPACT = 208;
 export const NODE_HEIGHT_CANCELLED = NODE_HEIGHT_COMPACT;
 
 /** Morphological status-driven fixed card height on the Topology canvas. */
-export function nodeHeightFor(status: TaskStatus): number {
-  switch (status) {
-    case "finished":
-      return NODE_HEIGHT_COMPACT;
-    case "cancelled":
-      return NODE_HEIGHT_CANCELLED;
-    default:
-      return NODE_HEIGHT;
-  }
+export function nodeHeightFor(state: TaskState): number {
+  if (state.kind === "execution" && state.status === "cancelled") return NODE_HEIGHT_CANCELLED;
+  return isTaskTerminal(state) ? NODE_HEIGHT_COMPACT : NODE_HEIGHT;
 }
 
 export type AtlasEdgeKind = "parent" | "dependency" | "source";
@@ -52,8 +47,8 @@ export interface AtlasEdge {
   kind: AtlasEdgeKind;
   sourceId: string;
   targetId: string;
-  sourceStatus: TaskStatus;
-  targetStatus: TaskStatus;
+  sourceState: TaskState;
+  targetState: TaskState;
   path: string;
   labelX: number;
   labelY: number;
@@ -211,7 +206,7 @@ const EDGE_ORDER: Readonly<Record<AtlasEdgeKind, number>> = { source: 0, depende
 
 export interface ComputeAtlasEdgesOptions {
   readonly cardWidth?: number;
-  readonly heightFor?: (status: TaskStatus) => number;
+  readonly heightFor?: (state: TaskState) => number;
 }
 
 /** Real relationship edges only: both endpoints visible and the relation recorded. */
@@ -224,9 +219,9 @@ export function computeAtlasEdges(
   const heightFor = options?.heightFor ?? nodeHeightFor;
   const edges: AtlasEdge[] = [];
   const seen = new Set<string>();
-  const statusById = new Map<string, TaskStatus>();
+  const stateById = new Map<string, TaskState>();
   for (const task of tasks) {
-    statusById.set(task.id, task.status);
+    stateById.set(task.id, taskStateOf(task));
   }
 
   const hasInterveningCard = (
@@ -242,8 +237,8 @@ export function computeAtlasEdges(
     for (const [id, pos] of positions) {
       if (id === sourceId || id === targetId) continue;
       if (Math.abs(pos.x - source.x) >= cardWidth * 0.8) continue;
-      const status = statusById.get(id);
-      const height = status ? heightFor(status) : NODE_HEIGHT;
+      const state = stateById.get(id);
+      const height = state ? heightFor(state) : NODE_HEIGHT;
       if (pos.y + height > top && pos.y < bottom) {
         return true;
       }
@@ -270,8 +265,8 @@ export function computeAtlasEdges(
       if (pos.x >= right || pos.x + cardWidth <= left || pos.y >= lower.y) continue;
       // An intervening row or manually offset card interrupts this corridor.
       if (pos.y > upper.y) return null;
-      const status = statusById.get(id);
-      ceiling = Math.max(ceiling, pos.y + (status ? heightFor(status) : NODE_HEIGHT));
+      const state = stateById.get(id);
+      ceiling = Math.max(ceiling, pos.y + (state ? heightFor(state) : NODE_HEIGHT));
     }
     if (ceiling >= lower.y) return null;
     const sourceY = down ? upperBottom + 5 : lower.y - 5;
@@ -292,14 +287,14 @@ export function computeAtlasEdges(
     const key = `${kind}:${sourceId}->${targetId}`;
     const source = positions.get(sourceId);
     const target = positions.get(targetId);
-    const sourceStatus = statusById.get(sourceId);
-    const targetStatus = statusById.get(targetId);
-    if (seen.has(key) || !source || !target || !sourceStatus || !targetStatus) {
+    const sourceState = stateById.get(sourceId);
+    const targetState = stateById.get(targetId);
+    if (seen.has(key) || !source || !target || !sourceState || !targetState) {
       return;
     }
     seen.add(key);
-    const sourceHeight = heightFor(sourceStatus);
-    const targetHeight = heightFor(targetStatus);
+    const sourceHeight = heightFor(sourceState);
+    const targetHeight = heightFor(targetState);
     const needsGutter =
       Math.abs(source.x - target.x) < 40 &&
       (target.y <= source.y || hasInterveningCard(sourceId, targetId, source, sourceHeight, target));
@@ -309,8 +304,8 @@ export function computeAtlasEdges(
       kind,
       sourceId,
       targetId,
-      sourceStatus,
-      targetStatus,
+      sourceState,
+      targetState,
       ...((kind === "dependency" ? rowGutter(source, target, sourceHeight, targetHeight) : null)
         ?? routeEdge(source, target, sourceHeight, targetHeight, gutterLane, cardWidth)),
     });

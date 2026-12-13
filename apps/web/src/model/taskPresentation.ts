@@ -5,20 +5,22 @@ import type {
   ExecutorKind,
   ProgressStep,
   TaskRoutingHints,
+  TaskState,
   TaskStatus,
   WorkerRecord,
 } from "../api/types";
 import {
   CANCEL_STATE_LABELS,
-  TASK_STATUS_META,
   formatDuration,
   formatProgressCounts,
   formatRelativeTime,
+  taskStateMeta,
 } from "../format";
 import { cardFacts, stepPace, type ClassifiedLink } from "./triage";
 import { shortId } from "./shortId";
 import type { TaskTreeSource } from "./taskIndex";
 import { progressPresentation, progressSummaryOf, type TaskProgressPresentation } from "./taskProgress";
+import { executionStatusOf, taskStateOf } from "./taskState";
 import { sourceTitle, upstreamTasksOf, type TaskGraphRow, type TaskRelationIndex } from "./taskRelations";
 import {
   allEligibleSlotsFull,
@@ -37,7 +39,8 @@ type TaskSignalTone =
   | "progress"
   | "missing-progress"
   | "finished"
-  | "cancel";
+  | "cancel"
+  | "group";
 
 interface TaskSignal {
   readonly text: string;
@@ -68,6 +71,18 @@ function buildSignal(
   required: readonly string[],
   completionPolicy: ExecutionCompletionPolicy | undefined,
 ): TaskSignal {
+  if (task.kind === "coordination") {
+    // The served state and execution counts only; never recomputed from loaded children.
+    const text =
+      task.status === "finished"
+        ? "Every child Task ended"
+        : task.status === "active"
+          ? "Child work dispatched"
+          : task.subtree.total === 0
+            ? "No executions in this group"
+            : "Waiting on child Tasks";
+    return simpleSignal(text, text, "group");
+  }
   const blockedFirst = task.status === "held" && task.blockedBy.length > 0;
   if (
     !blockedFirst &&
@@ -177,7 +192,10 @@ export interface TaskPresentationContext {
   readonly nowMs?: number;
 }
 
-export interface TaskPresentation {
+/** Card, list and workbench facts with the Task's served `kind` and `status` pair. */
+export type TaskPresentation = TaskPresentationFields & TaskState;
+
+interface TaskPresentationFields {
   readonly links: readonly ClassifiedLink[];
   readonly resultExcerpt: string;
   readonly imageCount: number;
@@ -195,8 +213,9 @@ export interface TaskPresentation {
   readonly isOverrun: boolean;
   readonly id: string;
   readonly title: string;
-  readonly status: TaskStatus;
   readonly statusLabel: string;
+  /** The status token family the state is drawn in. */
+  readonly statusTone: TaskStatus;
   readonly signal: TaskSignal;
   readonly routingPending: boolean;
   readonly worker: TaskWorkerPresentation;
@@ -240,7 +259,7 @@ export function selectTaskPresentation(
   const worker = workerPresentation(task, workerById, preferredWorkerId);
   const progress = progressPresentation(
     progressSummaryOf(task),
-    task.status,
+    executionStatusOf(task),
     "task" in task ? task.progress : facts?.progress,
   );
   const nowMs = context.nowMs ?? Date.now();
@@ -269,8 +288,9 @@ export function selectTaskPresentation(
     ...(activeStep ? stepPace(activeStep, nowMs) : { elapsedMin: null, isOverrun: false }),
     id: task.id,
     title: sourceTitle(task),
-    status: task.status,
-    statusLabel: TASK_STATUS_META[task.status].label,
+    ...taskStateOf(task),
+    statusLabel: taskStateMeta(task).label,
+    statusTone: taskStateMeta(task).tone,
     signal,
     routingPending,
     worker,

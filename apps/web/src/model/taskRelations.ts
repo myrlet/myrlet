@@ -1,16 +1,16 @@
-import type { ProgressSummary, TaskStatus } from "../api/types";
+import type { ProgressSummary, TaskState } from "../api/types";
 import { taskDisplayTitle } from "./taskDisplay";
 import { taskParentId, type TaskTreeSource } from "./taskIndex";
 import { progressSummaryOf } from "./taskProgress";
 import { shortId } from "./shortId";
+import { taskStateOf } from "./taskState";
 
-/** One Task as it appears in a relationship list. */
-export interface TaskGraphRow {
+/** One Task as it appears in a relationship list, with its served state pair. */
+export type TaskGraphRow = {
   readonly progressSummary?: ProgressSummary | null;
   readonly id: string;
   readonly title: string;
-  readonly status: TaskStatus;
-}
+} & TaskState;
 
 /**
  * Bidirectional index over the loaded Snapshot (plus any bounded tree rows).
@@ -43,7 +43,7 @@ function sourceSourceTaskId(task: TaskTreeSource): string | null {
 }
 
 function rowFor(task: TaskTreeSource): TaskGraphRow {
-  return { id: task.id, title: sourceTitle(task), status: task.status, progressSummary: progressSummaryOf(task) };
+  return { id: task.id, title: sourceTitle(task), ...taskStateOf(task), progressSummary: progressSummaryOf(task) };
 }
 
 /**
@@ -52,7 +52,7 @@ function rowFor(task: TaskTreeSource): TaskGraphRow {
  */
 export function buildTaskRelationIndex(
   tasks: readonly TaskTreeSource[],
-  relatedRows: readonly { readonly id: string; readonly title: string; readonly status: TaskStatus }[] = [],
+  relatedRows: readonly ({ readonly id: string; readonly title: string } & TaskState)[] = [],
 ): TaskRelationIndex {
   const byId = new Map<string, TaskGraphRow>();
   const childrenByParent = new Map<string, TaskGraphRow[]>();
@@ -97,7 +97,7 @@ export function buildTaskRelationIndex(
   }
 
   for (const related of relatedRows) {
-    addRow({ id: related.id, title: taskDisplayTitle(related), status: related.status });
+    addRow({ id: related.id, title: taskDisplayTitle(related), ...taskStateOf(related) });
   }
 
   return { byId, childrenByParent, dependedOnBy, dependenciesById, parentOf, sourceOf, sourcedBy };
@@ -128,14 +128,17 @@ export function relatedTaskIds(index: TaskRelationIndex, selectedTaskId: string 
   return related;
 }
 
-export function upstreamTasksOf(task: TaskTreeSource, graph?: TaskRelationIndex) {
+/** Dependencies only ever name executions, so a blocking status is an execution state. */
+export function upstreamTasksOf(task: TaskTreeSource, graph?: TaskRelationIndex): TaskGraphRow[] {
   const blockers = new Map(task.blockedBy.map((row) => [row.taskId, row.status]));
   return [...new Set([...blockers.keys(), ...sourceDependencies(task)])]
-    .map((id) => {
+    .map((id): TaskGraphRow | null => {
       const row = graph?.byId.get(id);
-      const status = blockers.get(id) ?? row?.status;
-      return status
-        ? { id, title: row?.title ?? shortId(id), status, progressSummary: row?.progressSummary }
+      const blocked = blockers.get(id);
+      const state: TaskState | null =
+        blocked !== undefined ? { kind: "execution", status: blocked } : row ? taskStateOf(row) : null;
+      return state
+        ? { id, title: row?.title ?? shortId(id), ...state, progressSummary: row?.progressSummary }
         : null;
     })
     .filter((row) => row !== null);

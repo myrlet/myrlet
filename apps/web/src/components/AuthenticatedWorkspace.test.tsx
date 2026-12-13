@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { makeSnapshot, makeTaskRecord, makeWorker, workerDetail } from "../test/fixtures";
+import { taskStateOf } from "../model/taskState";
 import { AuthenticatedWorkspace } from "./AuthenticatedWorkspace";
 
 afterEach(cleanup);
@@ -61,6 +62,7 @@ function Harness({
     [calls],
   );
 
+  const selection = tasks.find((task) => task.id === selectedTaskId);
   const hub = {
     setMetricsVisible,
     connection: "connected",
@@ -72,9 +74,9 @@ function Harness({
     tasks,
     workers: [WORKER] as readonly WorkerRecord[],
     spaces: [{ id: "general", name: "General", createdAtMs: 1, updatedAtMs: 1 }],
-    selectedTask: selectedTaskId ? makeTaskRecord(selectedTaskId, {
-      status: tasks.find(t => t.id === selectedTaskId)?.status,
-      archivedAtMs: tasks.find(t => t.id === selectedTaskId)?.archivedAtMs,
+    selectedTask: selectedTaskId ? makeTaskRecord(selectedTaskId, selection && {
+      ...taskStateOf(selection),
+      archivedAtMs: selection.archivedAtMs,
     }) : null,
     selectedTree: null,
     detailLoading: false,

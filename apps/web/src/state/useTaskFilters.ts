@@ -6,7 +6,8 @@
  * `model/taskFilters`, so the board, list, and Filter popover all read the same set.
  *
  * The perspective is the primary switch: `all` is the default so a first visit
- * states the full loaded set; `active` narrows to the three moving states.
+ * states the full loaded set; `active` narrows to the three moving execution
+ * states and unfinished coordination groups.
  * Every change is explicit; nothing is inferred from Task outcomes.
  */
 
@@ -17,6 +18,7 @@ import {
   ACTIVE_STATUSES,
   EMPTY_STATUSES,
   filterTasks,
+  isTaskActive,
   isTaskArchived,
   toggleStatus,
   type TaskFilterSelection,
@@ -68,7 +70,7 @@ export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
   );
 
   const activeCount = useMemo(
-    () => tasks.filter((task) => ACTIVE_STATUSES.includes(task.status)).length,
+    () => tasks.filter(isTaskActive).length,
     [tasks],
   );
 

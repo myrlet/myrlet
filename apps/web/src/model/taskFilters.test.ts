@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import type { SnapshotTaskSummary, TaskStatus } from "../api/types";
 import { makeSnapshot } from "../test/fixtures";
+import { countStatuses } from "./taskIndex";
 import {
   ACTIVE_STATUSES,
   EMPTY_STATUSES,
@@ -56,6 +57,21 @@ describe("task filters", () => {
       statuses: new Set<TaskStatus>(["finished", "held"]),
     };
     expect(ids(filterTasks(TASKS, guarded))).toEqual(["held-1"]);
+  });
+
+  it("reads a group's served state, never as an execution status", () => {
+    const groups = [
+      makeSnapshot("g-pending", { kind: "coordination", status: "pending" }),
+      makeSnapshot("g-active", { kind: "coordination", status: "active" }),
+      makeSnapshot("g-finished", { kind: "coordination", status: "finished" }),
+    ];
+    const all = [...TASKS, ...groups];
+
+    expect(ids(filterTasks(all, ACTIVE))).toEqual(["held-1", "queued-1", "running", "g-pending", "g-active"]);
+    const finishedOnly: TaskFilterSelection = { perspective: "all", statuses: new Set<TaskStatus>(["finished"]) };
+    expect(ids(filterTasks(all, finishedOnly))).toEqual(["ended"]);
+    // Status totals count executions only, like the Hub's.
+    expect(countStatuses(all)).toEqual({ draft: 0, held: 1, queued: 1, dispatched: 1, finished: 1, cancelled: 1 });
   });
 
   it("toggles one status without mutating the current set", () => {

@@ -45,6 +45,23 @@ it("expands and collapses a subtree from the row control", () => {
   expect(toggle).toHaveBeenCalledWith(parent.id);
 });
 
+it("lists a finished group under its own heading, apart from finished executions", () => {
+  const groupRows = buildTaskTreeRows(
+    [
+      makeSnapshot("done", { status: "finished", title: "Done execution" }),
+      makeSnapshot("group", { kind: "coordination", status: "finished", title: "Done group" }),
+    ],
+    new Set(),
+  );
+  render(<TaskListPanel rows={groupRows} workers={[]} selectedTaskId={null} allExpanded={false}
+    hasTreeRows={false} filterActive={false} onSelectTask={vi.fn()} onToggleExpand={vi.fn()}
+    onToggleExpandAll={vi.fn()} onClearFilters={vi.fn()} onClose={vi.fn()} />);
+  const headings = Array.from(document.querySelectorAll(".list-panel-status-heading"), (node) => node.textContent);
+  expect(headings).toEqual(["Finished", "Group finished"]);
+  expect(screen.getAllByRole("treeitem").map((row) => row.getAttribute("data-task-id"))).toEqual(["done", "group"]);
+  expect(screen.getByRole("img", { name: "Group finished" })).toBeTruthy();
+});
+
 it("names Shift+Enter as Locate and Enter as Details in the footer", () => {
   render(<TaskListPanel rows={rows} workers={[]} selectedTaskId={null} allExpanded={false}
     hasTreeRows={false} filterActive={false} onSelectTask={vi.fn()} onOpenDetail={vi.fn()}

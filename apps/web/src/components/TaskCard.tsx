@@ -43,7 +43,7 @@ export function taskCardAriaParts(
     parts.push(presentation.worker.title);
   } else if (presentation.worker.kind === "preferred") {
     parts.push(`Preferred Worker ${presentation.worker.label}, not assigned`);
-  } else if (!presentation.routingPending) {
+  } else if (presentation.worker.kind === "unclaimed" && !presentation.routingPending) {
     parts.push("Unclaimed");
   }
   if (extras.slotLabel) {
@@ -129,7 +129,9 @@ function compactMinutes(minutes: number) {
 }
 
 function TriageBody({ model: m }: { model: TaskPresentation }) {
-  const { status, progress, activeStep, downstreamTasks, upstreamTasks, signal } = m;
+  const { progress, activeStep, downstreamTasks, upstreamTasks, signal } = m;
+  // A group finished state is derived from children, so it never shows execution output.
+  const status = m.kind === "execution" ? m.status : null;
   if (status === "dispatched")
     return (
       <div className="triage-plan">
@@ -204,14 +206,20 @@ export const TaskCard = memo(function TaskCard({
   slot,
   density,
 }: TaskCardProps) {
-  const { worker, status, executorKind } = m;
+  const { worker, executorKind } = m;
+  const status = m.kind === "execution" ? m.status : null;
   const facts = status === "finished"
     ? [m.progress.totalSteps > 0 && `${m.progress.resolvedSteps}/${m.progress.totalSteps} steps`, m.duration].filter(Boolean).join(" · ")
     : status === "held" ? m.requiredCapabilities[0] : null;
   return (
-    <div className="triage flex min-w-0 flex-1 flex-col text-secondary" data-density={density} data-status={status}>
+    <div
+      className="triage flex min-w-0 flex-1 flex-col text-secondary"
+      data-density={density}
+      data-status={m.status}
+      data-kind={m.kind}
+    >
       <div className="triage-head">
-        <TaskCardStatus status={status} />
+        <TaskCardStatus state={m} />
         <span>{m.statusLabel}</span>
         <span className="triage-owner truncate" title={worker.title} data-kind={worker.kind}>
           {slot ?? (m.routingPending ? "…" : worker.kind === "preferred" ? `Pref ${worker.label}` : worker.label)}

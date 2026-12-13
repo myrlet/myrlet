@@ -77,10 +77,12 @@ export function TaskActions({
             Harness summary
           </MenuItem>
         )}
-        <MenuItem className="activity-overflow-item" disabled={busy || !clientRef.current} onClick={download}>
-          <Download size={14} />
-          {busy ? "Downloading…" : "Download archive"}
-        </MenuItem>
+        {task.kind === "execution" && (
+          <MenuItem className="activity-overflow-item" disabled={busy || !clientRef.current} onClick={download}>
+            <Download size={14} />
+            {busy ? "Downloading…" : "Download archive"}
+          </MenuItem>
+        )}
       </DetailActionMenu>
       {sheet === "json" && (
         <TaskSheet title="Raw JSON" close={close}>

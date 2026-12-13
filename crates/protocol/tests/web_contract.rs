@@ -8,9 +8,10 @@
 use std::path::PathBuf;
 
 use protocol::{
-    CancelState, ExecutorKind, GlobalSnapshot, HubEventEnvelope, PermissionTier, RunEndOutcome,
-    SnapshotTaskSummary, TaskReadResponse, TaskRecord, TaskStatus, WorkerApprovalStatus,
-    WorkerInventory, SNAPSHOT_SCHEMA_VERSION,
+    ActivityItem, ActivityPage, CancelState, CoordinationState, ExecutionState, ExecutorKind,
+    GlobalSnapshot, HubEventEnvelope, PermissionTier, RunEndOutcome, SnapshotTaskSummary,
+    TaskCursor, TaskKind, TaskListResponse, TaskReadResponse, TaskRecord, TaskState, TaskStatus,
+    WorkerApprovalStatus, WorkerInventory, SNAPSHOT_SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -46,6 +47,7 @@ where
 #[test]
 fn task_record_fixture_matches_the_rust_wire_shape() {
     let record: TaskRecord = assert_round_trip("task-record.json");
+    assert_eq!(record.task.kind, TaskKind::Execution);
     assert!(record.terminal_at_ms.is_some());
     assert!(record.archived_at_ms.is_some());
     assert_eq!(
@@ -79,7 +81,24 @@ fn snapshot_fixtures_match_the_rust_wire_shape() {
     );
     let snapshot: GlobalSnapshot = assert_round_trip("snapshot.json");
     assert_eq!(snapshot.schema_version, SNAPSHOT_SCHEMA_VERSION);
-    assert_eq!(snapshot.tasks.len(), 1);
+    assert_eq!(snapshot.tasks.len(), 4);
+    assert_eq!(snapshot.tasks.len() as u64, snapshot.total_tasks);
+    let group = snapshot
+        .tasks
+        .iter()
+        .find(|t| t.state == TaskState::Coordination(CoordinationState::Active))
+        .unwrap();
+    assert_eq!(group.subtree.total, 3);
+    assert_eq!(group.claimed_worker_id, None);
+    assert_eq!(group.finished_at_ms, None);
+    assert_eq!(
+        snapshot
+            .tasks
+            .iter()
+            .filter(|t| t.state == TaskState::Execution(TaskStatus::Dispatched))
+            .count(),
+        1
+    );
     assert_eq!(snapshot.workers.len(), 1);
     let worker = &snapshot.workers[0];
     assert_eq!(worker.approval, WorkerApprovalStatus::Approved);
@@ -99,8 +118,23 @@ fn snapshot_fixtures_match_the_rust_wire_shape() {
 fn task_read_fixtures_match_the_untagged_union() {
     let reads: Vec<TaskReadResponse> = assert_round_trip("task-read.json");
     assert_eq!(reads.len(), 2);
-    assert!(matches!(reads[0], TaskReadResponse::Full { .. }));
-    assert!(matches!(reads[1], TaskReadResponse::Related { .. }));
+    let active = TaskState::Coordination(CoordinationState::Active);
+    let TaskReadResponse::Full {
+        task,
+        related,
+        execution_state,
+        ..
+    } = &reads[0]
+    else {
+        panic!("expected full Task")
+    };
+    assert_eq!(task.state, TaskState::Execution(TaskStatus::Dispatched));
+    assert_eq!(*execution_state, Some(ExecutionState::Idle));
+    assert_eq!(related[0].state, active);
+    let TaskReadResponse::Related { summary } = &reads[1] else {
+        panic!("expected related Task")
+    };
+    assert_eq!(summary.state, active);
 }
 
 #[test]
@@ -113,6 +147,13 @@ fn inventory_fixture_matches_the_rust_wire_shape() {
 #[test]
 fn hub_event_fixture_round_trips_and_is_unique() {
     let events: Vec<HubEventEnvelope> = assert_round_trip("hub-event.json");
+    for event in &events {
+        match event.kind.split_once('.').unwrap().0 {
+            "worker" => assert!(event.payload["workerId"].is_string()),
+            "task" => assert!(event.payload["taskId"].is_string()),
+            _ => {}
+        }
+    }
     let mut kinds: Vec<&str> = events.iter().map(|event| event.kind.as_str()).collect();
     kinds.sort_unstable();
     let mut unique = kinds.clone();
@@ -127,5 +168,77 @@ fn hub_event_fixture_round_trips_and_is_unique() {
         "task.cancel_reported",
     ] {
         assert!(kinds.contains(&kind), "fixture is missing {kind}");
+    }
+}
+
+#[test]
+fn a_finished_group_has_no_execution_or_archival_stamp() {
+    let group: TaskRecord = assert_round_trip("task-record-coordination.json");
+    assert_eq!(
+        group.state,
+        TaskState::Coordination(CoordinationState::Finished)
+    );
+    assert_eq!(group.task.kind, TaskKind::Coordination);
+    assert_eq!(group.task.validate(), Ok(()));
+    // A group has no claim, report, or stored lifecycle stamp, even when it displays finished.
+    assert_eq!(group.claimed_worker_id, None);
+    assert_eq!(group.slot_id, None);
+    assert_eq!(group.executor_kind, None);
+    assert_eq!(group.terminal_at_ms, None);
+    assert_eq!(group.finished_at_ms, None);
+    assert_eq!(group.archived_at_ms, None);
+    assert!(group.run.is_none());
+    assert!(group.progress.is_none());
+    // Cancelled children are terminal and stay visible in the counts.
+    let counts = &group.subtree;
+    assert!(counts.cancelled > 0);
+    assert_eq!(counts.finished + counts.cancelled, counts.total);
+}
+
+#[test]
+fn task_list_continues_from_the_last_summary() {
+    let list: TaskListResponse = assert_round_trip("task-list.json");
+    assert!(list.truncated);
+    let last = list.tasks.last().expect("a listed task");
+    let next = list.next_cursor.as_deref().expect("a next cursor");
+    let cursor = TaskCursor::decode(next).expect("the cursor decodes");
+    assert_eq!(cursor.id, last.id);
+    assert_eq!(cursor.created_at_ms, last.created_at_ms);
+}
+
+#[test]
+fn activity_page_covers_every_kind_once() {
+    let raw = fixture("activity-page.json");
+    let mut kinds = Vec::new();
+    for item in raw["items"].as_array().expect("an items array") {
+        kinds.push(item["kind"].as_str().expect("a kind"));
+    }
+    let expected = [
+        "lifecycle",
+        "message",
+        "reasoning",
+        "toolCall",
+        "backgroundTask",
+        "notification",
+        "error",
+        "unknown",
+        "omitted",
+    ];
+    assert_eq!(kinds, expected);
+
+    let page: ActivityPage = assert_round_trip("activity-page.json");
+    let last = page.items.last().expect("an item");
+    assert!(last.is_omitted());
+    assert!(page.truncated);
+    assert_eq!(page.next_seq, Some(last.seq));
+    // `seq` orders the items but is not contiguous.
+    let seqs: Vec<u64> = page.items.iter().map(|item| item.seq).collect();
+    assert!(seqs.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(seqs.windows(2).any(|pair| pair[1] - pair[0] > 1));
+
+    // The specialized tool kinds are gone; such items are `toolCall` now.
+    for kind in ["command", "fileRead", "fileChange"] {
+        let item = format!(r#"{{"seq":1,"kind":"{kind}","data":{{}}}}"#);
+        assert!(serde_json::from_str::<ActivityItem>(&item).is_err());
     }
 }

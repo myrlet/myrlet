@@ -11,9 +11,11 @@
 import type {
   ActivityStatus,
   CancelState,
+  CoordinationState,
   ExecutorKind,
   ProgressSummary,
   RunEndOutcome,
+  TaskState,
   TaskStatus,
 } from "./api/types";
 
@@ -71,7 +73,40 @@ export const TASK_STATUS_META: Readonly<Record<TaskStatus, TaskStatusMeta>> = {
   },
 };
 
-/** Canonical status order for filters and summaries. */
+/**
+ * Coordination states, derived by the Hub from a group's children. Each label
+ * names the group so a finished group never reads as a finished execution. The
+ * tone reuses an execution token family; the label and description carry the meaning.
+ */
+export const COORDINATION_STATE_META: Readonly<Record<CoordinationState, TaskStatusMeta>> = {
+  pending: {
+    label: "Group pending",
+    tone: "queued",
+    description: "Coordination group: no child work is dispatched and the group has not finished; an empty group stays pending. Derived by the Hub from its children.",
+    terminal: false,
+  },
+  active: {
+    label: "Group active",
+    tone: "dispatched",
+    description: "Coordination group: child work is dispatched. Derived by the Hub from its children; the group itself never runs.",
+    terminal: false,
+  },
+  finished: {
+    label: "Group finished",
+    tone: "finished",
+    description: "Coordination group: every child Task has ended. Derived by the Hub from its children; this is not a result and changes if a new child is added.",
+    terminal: true,
+  },
+};
+
+/** The wording for one served `kind` and `status` pair. */
+export function taskStateMeta(state: TaskState): TaskStatusMeta {
+  return state.kind === "coordination"
+    ? COORDINATION_STATE_META[state.status]
+    : TASK_STATUS_META[state.status];
+}
+
+/** Canonical execution status order for filters and summaries. */
 export const TASK_STATUSES: readonly TaskStatus[] = [
   "draft",
   "held",
@@ -79,6 +114,12 @@ export const TASK_STATUSES: readonly TaskStatus[] = [
   "dispatched",
   "finished",
   "cancelled",
+];
+
+/** Canonical order of every served pair: executions first, then coordination groups. */
+export const TASK_STATES: readonly TaskState[] = [
+  ...TASK_STATUSES.map((status): TaskState => ({ kind: "execution", status })),
+  ...(["pending", "active", "finished"] as const).map((status): TaskState => ({ kind: "coordination", status })),
 ];
 
 /* --------------------------------------------------------------------- */

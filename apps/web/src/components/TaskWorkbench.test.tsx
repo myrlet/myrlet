@@ -5,6 +5,7 @@ import type { TaskRecord } from "../api/types";
 import type { WorkspaceHub } from "../state/workspaceHub";
 import { useWorkspaceStore } from "../state/useWorkspaceStore";
 import { useWorkspaceNavigation } from "../state/useWorkspaceNavigation";
+import { taskStateOf } from "../model/taskState";
 import { makeDeliverable, makeSnapshot, makeTaskRecord, makeWorker } from "../test/fixtures";
 import { TaskWorkbench } from "./TaskWorkbench";
 
@@ -18,7 +19,7 @@ function Harness({ tasks }: { tasks: TaskRecord[] }) {
     connection: "connected",
     selectedTask: tasks.find((t) => t.id === id),
     tasks: tasks.map((t) =>
-      makeSnapshot(t.id, { title: t.task.title, status: t.status, dependencies: t.task.dependencies }),
+      makeSnapshot(t.id, { title: t.task.title, ...taskStateOf(t), dependencies: t.task.dependencies }),
     ),
     workers: [makeWorker("online", { inventory: { slots: 2, capabilities: ["cpu"], executors: [] } })],
     selectedTree: null,
@@ -112,6 +113,24 @@ describe("Floating workbench", () => {
     fireEvent.click(screen.getByText("Copy"));
     expect(copy).toHaveBeenCalledWith("Task instructions", "A complete prompt");
     expect(screen.queryByText("Execution plan")).toBeNull();
+  });
+  it("reads a finished coordination group without execution views", () => {
+    open(
+      makeTaskRecord("group", {
+        kind: "coordination",
+        status: "finished",
+        task: { title: "Release group" },
+        subtree: { total: 2, draft: 0, held: 0, queued: 0, dispatched: 0, finished: 1, cancelled: 1 },
+      }),
+    );
+    expect(screen.getByRole("heading", { name: "Release group" })).toBeTruthy();
+    expect(screen.getByText("Group finished")).toBeTruthy();
+    expect(screen.getByText("2 execution tasks · 1 finished · 1 cancelled")).toBeTruthy();
+    expect(screen.queryByRole("tablist", { name: "Workbench views" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Coordination group" })).toBeTruthy();
+    expect(screen.queryByText("Worker")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
+    expect(screen.queryByRole("menuitem", { name: "Download archive" })).toBeNull();
   });
   it.each(["finished", "cancelled"] as const)("never animates a historical running step for %s", async (status) => {
     const dialog = open(

@@ -41,7 +41,8 @@ export function matchCapabilities(workers: readonly WorkerRecord[], required: re
   return { eligible, missing };
 }
 
-export type TaskWorkerKind = "assigned" | "preferred" | "unclaimed";
+/** `none` is a coordination Task, which is never claimed and has no routing. */
+export type TaskWorkerKind = "assigned" | "preferred" | "unclaimed" | "none";
 
 export interface TaskWorkerPresentation {
   readonly kind: TaskWorkerKind;
@@ -61,6 +62,17 @@ export function workerPresentation(
 ): TaskWorkerPresentation {
   const claimedWorkerId = task.claimedWorkerId;
   const slotId = task.slotId;
+
+  if (task.kind === "coordination") {
+    return {
+      kind: "none",
+      workerId: null,
+      label: "",
+      online: null,
+      slotId: null,
+      title: "Coordination group; it is never claimed by a Worker",
+    };
+  }
 
   if (claimedWorkerId !== null) {
     const record = workerById.get(claimedWorkerId);
