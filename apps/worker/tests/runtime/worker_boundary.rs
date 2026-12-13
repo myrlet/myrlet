@@ -33,15 +33,16 @@ fn run_worker(home: &Path, args: &[&str], boundary: Option<&str>) -> Output {
 
 /// Write the stored credential a Worker needs to reach a normal daemon start, so the
 /// start-path tests observe the guard rather than a missing credential.
-fn write_startable_home(home: &MyrletHome) {
+fn write_startable_home(home: &MyrletHome, hub: &str) {
     ensure_private_dir(&home.worker_dir()).expect("worker dir");
-    let credentials = format!(
-        r#"{{"workerId":"{}","credential":"{}"}}"#,
-        support::WORKER_ID,
-        support::CREDENTIAL
-    );
-    write_private_file_atomic(&home.worker_credentials(), credentials.as_bytes())
-        .expect("credentials.json");
+    execution::credentials::save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+        hub,
+    )
+    .expect("credentials.json");
+    write_private_file_atomic(&home.worker_config(), config_for(hub).as_bytes())
+        .expect("worker.yaml");
 }
 
 /// Create one canonical Hub-owned marker under the Worker's data root.
@@ -159,9 +160,7 @@ async fn paired_home(hub: &support::StubHub) -> (tempfile::TempDir, MyrletHome) 
     let directory = tempfile::tempdir().expect("temp dir");
     let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
     ensure_private_dir(&home.worker_dir()).expect("worker dir");
-    write_startable_home(&home);
-    write_private_file_atomic(&home.worker_config(), config_for(&hub.url).as_bytes())
-        .expect("worker.yaml");
+    write_startable_home(&home, &hub.url);
     (directory, home)
 }
 
@@ -209,12 +208,7 @@ async fn a_standalone_worker_with_an_explicit_shared_value_still_warns_about_not
 fn a_shared_data_root_is_refused_without_the_opt_in() {
     let directory = tempfile::tempdir().expect("temp dir");
     let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
-    write_startable_home(&home);
-    write_private_file_atomic(
-        &home.worker_config(),
-        config_for("http://127.0.0.1:1").as_bytes(),
-    )
-    .expect("worker.yaml");
+    write_startable_home(&home, "http://127.0.0.1:1");
     seed_hub_marker(&home, MyrletHome::hub_database);
 
     let output = run_worker(directory.path(), &[], None);
@@ -238,12 +232,7 @@ fn a_shared_data_root_is_refused_without_the_opt_in() {
 fn an_empty_value_is_refused_like_unset() {
     let directory = tempfile::tempdir().expect("temp dir");
     let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
-    write_startable_home(&home);
-    write_private_file_atomic(
-        &home.worker_config(),
-        config_for("http://127.0.0.1:1").as_bytes(),
-    )
-    .expect("worker.yaml");
+    write_startable_home(&home, "http://127.0.0.1:1");
     seed_hub_marker(&home, MyrletHome::hub_artifacts_dir);
 
     let output = run_worker(directory.path(), &[], Some(""));
@@ -280,12 +269,7 @@ async fn a_shared_opt_in_starts_and_warns() {
 fn an_unsupported_value_is_a_configuration_error() {
     let directory = tempfile::tempdir().expect("temp dir");
     let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
-    write_startable_home(&home);
-    write_private_file_atomic(
-        &home.worker_config(),
-        config_for("http://127.0.0.1:1").as_bytes(),
-    )
-    .expect("worker.yaml");
+    write_startable_home(&home, "http://127.0.0.1:1");
 
     for value in ["isolated", "Shared", "yes"] {
         let output = run_worker(directory.path(), &[], Some(value));
@@ -360,12 +344,7 @@ async fn a_hub_footprint_that_appears_during_startup_refuses_the_session() {
 async fn an_unavailable_hub_keeps_the_worker_running() {
     let directory = tempfile::tempdir().expect("temp dir");
     let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
-    write_startable_home(&home);
-    write_private_file_atomic(
-        &home.worker_config(),
-        config_for("http://127.0.0.1:1").as_bytes(),
-    )
-    .expect("worker.yaml");
+    write_startable_home(&home, "http://127.0.0.1:1");
 
     let mut daemon = Daemon::spawn(directory.path(), &directory.path().join("stderr.log"), None);
     assert!(

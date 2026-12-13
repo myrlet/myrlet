@@ -598,6 +598,15 @@ async fn a_hub_disconnect_keeps_the_manual_execution_and_observation() {
         support::eventually(|| turns_received(&dir) >= 1, Duration::from_secs(15)).await,
         "the startup prompt reached the native process"
     );
+    // The Harness can read stdin before the Worker has persisted its process identity.
+    assert!(
+        support::eventually(
+            || support::stored_record(&running.home, TASK)
+                .is_some_and(|record| record.execution_ref.is_some()),
+            Duration::from_secs(10)
+        )
+        .await
+    );
     let first_pid = support::stored_record(&running.home, TASK)
         .and_then(|record| record.execution_ref)
         .map(|reference| reference.to_string());

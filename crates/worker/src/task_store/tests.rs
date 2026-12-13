@@ -297,7 +297,7 @@ fn prune_refuses_a_symlinked_artifact_staging_directory() {
 fn settled_history_leaves_work_selection_and_pending_writes_reenter() {
     let tmp = tempfile::tempdir().unwrap();
     let (store, id, dir) = store(&tmp);
-    assert_eq!(store.work_ids(), [id.clone()]);
+    assert_eq!(store.work_ids(), std::slice::from_ref(&id));
     store.update(&id, |r| r.mark_finish_acked()).unwrap();
     assert!(store.work_ids().is_empty());
     let store = TaskStore::open(dir.parent().unwrap().into()).unwrap();
@@ -313,7 +313,7 @@ fn settled_history_leaves_work_selection_and_pending_writes_reenter() {
         })
         .unwrap();
     assert_eq!(store.pending_cancel(Some(&id)).unwrap().0, id);
-    assert_eq!(store.work_ids(), [id.clone()]);
+    assert_eq!(store.work_ids(), std::slice::from_ref(&id));
     store
         .update(&id, |r| r.cancel.as_mut().unwrap().acked = true)
         .unwrap();

@@ -369,8 +369,6 @@ pub(crate) fn router(hub: Hub) -> Router {
                         || (operation == "close" && request_id == "req_reject");
                     let (outcome, reason) = if rejected {
                         ("rejected", Some("closing"))
-                    } else if operation == "close" {
-                        ("accepted", None)
                     } else {
                         ("accepted", None)
                     };
@@ -566,8 +564,8 @@ pub(crate) fn router(hub: Hub) -> Router {
                               "data": { "role": "assistant", "status": "completed", "text": "do the thing" } },
                             { "seq": 1, "kind": "toolCall",
                               "data": { "status": "completed", "name": "Read" } },
-                            { "seq": 2, "kind": "command",
-                              "data": { "status": "completed", "command": "cargo test", "exitCode": 1, "isError": true } },
+                            { "seq": 2, "kind": "toolCall",
+                              "data": { "status": "completed", "name": "Bash", "input": { "command": "cargo test" }, "isError": true } },
                             { "seq": 3, "kind": "error", "data": { "text": "the model call failed" } },
                             { "seq": 4, "kind": "notification", "data": { "text": "background task completed" } }
                         ],

@@ -218,7 +218,7 @@ async fn the_explicit_override_wins_and_is_not_forwarded_to_another_origin() {
 #[tokio::test]
 async fn logout_clears_the_local_admin_credential_only() {
     let url = "http://127.0.0.1:1";
-    let home = short_worker_home("worker-bearer", &url);
+    let home = short_worker_home("worker-bearer", url);
     save_admin(home.path(), url, "{{SECRET_hxhw2ihd}}");
     assert!(home.path().join("credentials.json").exists());
 
