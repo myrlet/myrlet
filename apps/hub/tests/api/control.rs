@@ -211,7 +211,7 @@ async fn a_correlated_reply_round_trips_and_nothing_is_persisted() {
     let message_id = frame["messageId"].as_str().unwrap().to_owned();
     let reply = json!({
         "taskId": task_id, "requestId": "req_append", "operation": "append",
-        "outcome": "accepted", "delivery": "followUp", "reason": "heldByWorker",
+        "outcome": "accepted", "delivery": "followUp", "reason": null,
     });
     send_json(
         &mut socket,
@@ -222,7 +222,7 @@ async fn a_correlated_reply_round_trips_and_nothing_is_persisted() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["outcome"], "accepted");
     assert_eq!(body["delivery"], "followUp");
-    assert_eq!(body["reason"], "heldByWorker");
+    assert!(body["reason"].is_null());
     assert!(body.get("state").is_none(), "append carries no live state");
 
     assert!(matches!(

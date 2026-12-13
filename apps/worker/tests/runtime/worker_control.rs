@@ -91,7 +91,7 @@ async fn append_round_trips_and_a_duplicate_request_is_forwarded_unchanged() {
                 ControlAnswer {
                     outcome: ControlOutcome::Accepted,
                     delivery: Some(AppendDelivery::FollowUp),
-                    reason: Some(ControlReason::HeldByWorker),
+                    reason: None,
                 },
             )
         }),
@@ -109,7 +109,7 @@ async fn append_round_trips_and_a_duplicate_request_is_forwarded_unchanged() {
     assert_eq!(reply["payload"]["operation"], "append");
     assert_eq!(reply["payload"]["outcome"], "accepted");
     assert_eq!(reply["payload"]["delivery"], "followUp");
-    assert_eq!(reply["payload"]["reason"], "heldByWorker");
+    assert!(reply["payload"]["reason"].is_null());
     assert!(
         reply["payload"].get("state").is_none(),
         "append has no live-status state"

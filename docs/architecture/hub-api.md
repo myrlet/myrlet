@@ -248,7 +248,7 @@ The Admin principal is not accepted on Worker Control & Reporting routes.
 - Returns `200 TaskControlReply`:
 
 ```json
-{ "taskId": "ABCDEFGHJKMNPQRS", "requestId": "req_7f3c", "operation": "append", "outcome": "accepted", "delivery": "followUp", "reason": "heldByWorker" }
+{ "taskId": "ABCDEFGHJKMNPQRS", "requestId": "req_7f3c", "operation": "append", "outcome": "accepted", "delivery": "followUp" }
 ```
 
 Close replies use the same envelope without `delivery`; `accepted` acknowledges the graceful drain request, never Finish. Close applies to live interactive executions under either policy. Cancel requests immediate termination.

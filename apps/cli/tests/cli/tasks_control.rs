@@ -21,7 +21,6 @@ async fn append_sends_one_request_with_a_generated_or_explicit_request_id() {
     )
     .await;
     assert!(human.contains("Outcome: accepted"), "{human}");
-    assert!(human.contains("Reason: heldByWorker"), "{human}");
     assert!(human.contains("Delivery: followUp"), "{human}");
     let request = last(&hub);
     assert_eq!(request.method, "POST");

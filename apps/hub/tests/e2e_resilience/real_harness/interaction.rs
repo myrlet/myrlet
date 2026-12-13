@@ -61,15 +61,12 @@ async fn append_steer_and_follow_up(kind: &'static str) {
         "--message",
         "Then reply with only the word FOLLOWUP-OK.",
     ]);
-    assert_eq!(
-        (outcome(&follow).0, follow["delivery"].as_str()),
-        ("accepted", Some("followUp")),
-        "follow-up: {follow}"
-    );
-    assert!(
-        matches!(outcome(&follow).1, "-" | "heldByWorker"),
-        "follow-up is native or held by the Worker: {follow}"
-    );
+    if kind == "pi" {
+        assert_eq!(outcome(&follow).0, "accepted");
+        assert_eq!(follow["delivery"], "followUp");
+    } else {
+        assert_eq!(outcome(&follow), ("unsupported", "notSupported"));
+    }
     let same = env.control(&[
         "append",
         &id,
@@ -151,6 +148,7 @@ async fn near_completion(kind: &'static str) {
             outcome(reply)
         );
         match outcome(reply).0 {
+            "unsupported" => assert_ne!(kind, "pi"),
             "accepted" => assert!(delivered, "accepted {word} was delivered"),
             "rejected" => assert!(
                 matches!(outcome(reply).1, "closing" | "taskNotDispatched"),

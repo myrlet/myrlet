@@ -46,16 +46,16 @@ impl Machine {
                 );
                 return;
             }
-            // A settled manual execution starts the next turn directly. While the execution
-            // is not yet genuinely idle (a natively queued message or a pending recovery),
-            // hold the message and let `advance` drain that work first, preserving the
-            // existing queue/recovery ordering for both policies.
             if self.is_usable_idle() {
                 self.start_idle_append(call, text);
                 self.advance();
             } else {
-                self.hold(call, text);
-                self.advance();
+                self.reply(
+                    call,
+                    ControlOutcome::Rejected,
+                    None,
+                    Some(ControlReason::ControlBusy),
+                );
             }
             return;
         }
@@ -71,13 +71,14 @@ impl Machine {
         if steer {
             self.issue(Purpose::Steer { call }, Command::Steer(text));
         } else if self.profile.native_follow_up {
-            let purpose = Purpose::FollowUp {
-                call,
-                text: text.clone(),
-            };
-            self.issue(purpose, Command::FollowUp(text));
+            self.issue(Purpose::FollowUp { call }, Command::FollowUp(text));
         } else {
-            self.hold(call, text);
+            self.reply(
+                call,
+                ControlOutcome::Unsupported,
+                None,
+                Some(ControlReason::NotSupported),
+            );
         }
     }
 

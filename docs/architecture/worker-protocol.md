@@ -117,9 +117,9 @@ CLI live Append and Close requests are authorized by the Hub using existing Task
 
 | Outcome | Meaning |
 | --- | --- |
-| `accepted` | The Worker or native Harness took the Append, or the Worker latched graceful Close (no `delivery`, not evidence of Finish). `delivery` states native `steer` or a queued `followUp`; reason `heldByWorker` marks a follow-up the Worker holds in memory for the next turn of this active execution (lost if the Worker restarts), and accepted never means consumed. |
-| `rejected` | Invalid for the current condition (`taskNotDispatched`, `closing`, `noActiveTurn`, `queueFull`, `controlBusy`, `requestIdReused`); nothing was sent natively. |
-| `unsupported` | The Executor or Harness does not offer the operation or the requested `steer` delivery (`notInteractive`, `notSupported`). |
+| `accepted` | The Harness accepted input or the Worker latched graceful Close. Input acceptance does not prove consumption. |
+| `rejected` | Invalid for the current condition (`taskNotDispatched`, `closing`, `noActiveTurn`, `controlBusy`, `requestIdReused`) or the native queue refused a follow-up (`nativeRejected`). |
+| `unsupported` | The Executor or Harness does not offer the operation or the requested delivery (`notInteractive`, `notSupported`). |
 | `unavailable` | No live native control channel is reachable (`workerOffline`, `noLiveExecution`, `controlChannelLost`); nothing was sent natively. |
 | `uncertain` | The request may or may not have taken effect (`replyTimeout`, `connectionChanged`, `nativeDeliveryUnknown`, `requestInFlight`) or the Harness refused it after delivery (`nativeRejected`). It is never retried automatically. |
 

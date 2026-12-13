@@ -1,14 +1,11 @@
-//! Turn flow of [`Machine`]: starting turns, the end-of-turn decision, holding messages
+//! Turn flow of [`Machine`]: starting turns, the end-of-turn decision
 //! and closing.
 
 use std::time::Duration;
 
-use protocol::{AppendDelivery, CompletionPolicy, ControlOutcome, ControlReason};
+use protocol::CompletionPolicy;
 
-use super::{
-    Action, Call, Command, InFlight, Machine, Purpose, Timer, CLOSE_GRACE, MAX_HELD_MESSAGES,
-    SETTLE_RECHECK,
-};
+use super::{Action, Call, Command, InFlight, Machine, Purpose, Timer, CLOSE_GRACE};
 
 impl Machine {
     /// Issue a prompt that starts a new turn.
@@ -47,7 +44,7 @@ impl Machine {
         self.arm(Timer::CloseGrace, CLOSE_GRACE);
     }
 
-    /// End-of-turn bookkeeping: start the next held message, wait for Pi's queue, or close.
+    /// End-of-turn bookkeeping: wait for Pi's queue, or close.
     ///
     /// Under `auto` (or once a graceful Close is latched) a settled execution with no accepted
     /// work begins closing. Under `manual` it instead remains live and idle for the next
@@ -64,45 +61,23 @@ impl Machine {
         if busy {
             return;
         }
-        if let Some(text) = self.held.pop_front() {
-            self.begin_turn(Purpose::Prompt, text);
-        } else if self.native_queued > 0 {
-            self.arm(Timer::SettleRecheck, SETTLE_RECHECK);
-        } else if self.close_requested || self.completion_policy == CompletionPolicy::Auto {
+        if self.native_queued == 0
+            && (self.close_requested || self.completion_policy == CompletionPolicy::Auto)
+        {
             self.start_closing();
         }
         // Manual and not closed: the settled execution stays idle and available.
     }
 
-    /// Hold an accepted follow-up for a later turn.
-    pub(super) fn hold(&mut self, call: Call, text: String) {
-        if self.held.len() >= MAX_HELD_MESSAGES {
-            self.reply(
-                call,
-                ControlOutcome::Rejected,
-                None,
-                Some(ControlReason::QueueFull),
-            );
-            return;
-        }
-        self.held.push_back(text);
-        self.reply(
-            call,
-            ControlOutcome::Accepted,
-            Some(AppendDelivery::FollowUp),
-            Some(ControlReason::HeldByWorker),
-        );
-    }
-
     /// Whether the execution is genuinely settled and available for a new turn: no active
-    /// turn, no natively queued or Worker-held message, and no in-flight operation that may
+    /// turn, no natively queued message, and no in-flight operation that may
     /// still add work. A merely inactive turn is not enough; `advance` is the single place
     /// that drains that state first.
     pub(super) fn is_usable_idle(&self) -> bool {
         if !self.started || self.closing || self.close_requested || self.ended || self.turn_active {
             return false;
         }
-        if !self.held.is_empty() || self.native_queued > 0 {
+        if self.native_queued > 0 {
             return false;
         }
         !self

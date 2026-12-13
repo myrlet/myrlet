@@ -174,7 +174,7 @@ myrlet --json append '<task-id>' --message 'Stop editing integration tests and f
 
 `append` prints an `outcome`, plus optional `delivery` and `reason`, and exits `1` unless the outcome is `accepted`:
 
-- `accepted` means the Harness or Worker took the message, not that the Harness has already consumed it. `heldByWorker` marks a follow-up held in Worker memory until the active turn ends; it is lost (never resubmitted) if the Worker restarts.
+- During an active turn only Pi supports native follow-up. For Claude and Codex, wait for a manual execution to become idle. Acceptance does not establish consumption.
 - `rejected`, `unsupported`, and `unavailable` mean nothing was sent to the Harness (for example `--steer` on a Harness that does not support active-turn steering, a Task that is already closing, or an offline Worker).
 - `uncertain` means delivery could not be confirmed before timeout or disconnect, and Myrlet never retries automatically. Repeat the command with the same `--request-id` so the Worker returns any recorded answer without applying the message twice.
 

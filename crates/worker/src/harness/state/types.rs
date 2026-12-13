@@ -16,8 +16,6 @@ pub enum Command {
     Prompt(String),
     Steer(String),
     FollowUp(String),
-    /// Remove natively queued messages and return their texts (Pi).
-    ClearQueue,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,7 +24,6 @@ pub enum Timer {
     /// A prompt response timed out with no native evidence; see `RECONCILE_BOUND`.
     Reconcile(Op),
     CloseGrace,
-    SettleRecheck,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,8 +65,6 @@ pub enum Native {
 pub struct NativeReply {
     /// Pi `disposition: handled`: no run started.
     pub handled: bool,
-    /// Pi `clear_queue` texts, steering first.
-    pub cleared: Vec<String>,
 }
 
 /// The result of writing one command to the native stdin.
@@ -88,7 +83,7 @@ pub struct Profile {
     pub steer: bool,
     /// Prompts receive a native response (Pi, Codex); Claude user messages do not.
     pub acks_prompt: bool,
-    /// Follow-ups go natively while a turn is active (Pi); otherwise the Worker holds them.
+    /// Follow-ups go natively while a turn is active (Pi).
     pub native_follow_up: bool,
     /// Interrupt and steer need the native turn id (Codex).
     pub turn_id_required: bool,

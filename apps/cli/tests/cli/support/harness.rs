@@ -372,7 +372,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                     } else if operation == "close" {
                         ("accepted", None)
                     } else {
-                        ("accepted", Some("heldByWorker"))
+                        ("accepted", None)
                     };
                     Json(control_reply(&id, &request_id, &operation, outcome, reason))
                 },

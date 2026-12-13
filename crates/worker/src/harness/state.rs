@@ -5,7 +5,7 @@
 //! driver to perform. Nothing here does I/O or reads a clock, so append acceptance,
 //! settlement and closing are ordered exactly as they are fed in.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::time::Duration;
 
 use protocol::{
@@ -25,11 +25,6 @@ pub const RESPONSE_BOUND: Duration = Duration::from_secs(5);
 pub const RECONCILE_BOUND: Duration = Duration::from_secs(60);
 /// Grace for the group to exit after stdin closes on settlement.
 pub const CLOSE_GRACE: Duration = Duration::from_secs(10);
-/// Re-check of a settled Pi run that still reports natively queued messages.
-pub const SETTLE_RECHECK: Duration = Duration::from_secs(2);
-/// Accepted messages the Worker holds for a later turn.
-pub const MAX_HELD_MESSAGES: usize = 32;
-
 const _: () = assert!(RESPONSE_BOUND.as_millis() < NATIVE_CONTROL_BOUND_MS as u128);
 
 mod types;
@@ -38,7 +33,7 @@ pub use types::{Action, Call, Command, Native, NativeReply, Op, Profile, Timer, 
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Purpose {
-    /// The startup prompt or a Worker-held follow-up; no control request awaits it.
+    /// No control request awaits the startup prompt.
     Prompt,
     /// An Append from settled manual idle that starts the next native turn. Its control
     /// request is answered from the native prompt outcome.
@@ -50,9 +45,7 @@ enum Purpose {
     },
     FollowUp {
         call: Call,
-        text: String,
     },
-    ClearForRecovery,
 }
 
 impl Purpose {
@@ -82,7 +75,6 @@ pub struct Machine {
     /// turn-start record or settlement has reconciled yet. A late response may only release
     /// the turn it still owns; it never touches a newer turn's state.
     optimistic_prompt: Option<Op>,
-    held: VecDeque<String>,
     native_queued: u32,
     /// A graceful Close was accepted; no new native closing may start until accepted work
     /// has drained, and every later Append is rejected.
@@ -110,7 +102,6 @@ impl Machine {
             turn_active: false,
             turn_ready: false,
             optimistic_prompt: None,
-            held: VecDeque::new(),
             native_queued: 0,
             close_requested: false,
             closing: false,
@@ -184,7 +175,10 @@ impl Machine {
                 Native::Response { op, result } => self.on_response(op, result),
                 Native::TurnStarted => self.on_turn_started(),
                 Native::Settled => self.on_settled(),
-                Native::QueueChanged(count) => self.native_queued = count,
+                Native::QueueChanged(count) => {
+                    self.native_queued = count;
+                    self.advance();
+                }
             }
         }
         self.take()
@@ -228,12 +222,6 @@ impl Machine {
         self.closing = true;
         self.turn_active = false;
         self.inflight.clear();
-        if !self.held.is_empty() {
-            tracing::warn!(
-                held = self.held.len(),
-                "handling ended with Worker-held messages that were never delivered"
-            );
-        }
         // An Append still waiting for its native answer may or may not have landed.
         let calls: Vec<Call> = self.calls.keys().copied().collect();
         for call in calls {
@@ -270,7 +258,7 @@ impl Machine {
             .inflight
             .values()
             .any(|flight| !flight.timed_out && flight.purpose.may_add_work());
-        if !self.held.is_empty() || self.native_queued > 0 || busy {
+        if self.native_queued > 0 || busy {
             Some(ExecutionState::Running)
         } else {
             Some(ExecutionState::Idle)

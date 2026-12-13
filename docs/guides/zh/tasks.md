@@ -174,7 +174,7 @@ myrlet --json append '<task-id>' --message 'Stop editing integration tests and f
 
 `append` 打印 `outcome`，以及可选的 `delivery` 和 `reason`，除非 outcome 为 `accepted`，否则以 `1` 退出：
 
-- `accepted` 表示 Harness 或 Worker 接收了消息，不表示 Harness 已经消费它。`heldByWorker` 表示后续消息保存在 Worker 内存中，直到活动轮次结束；如果 Worker 重启，它会丢失（绝不重新提交）。
+- 执行中仅 Pi 支持原生后续消息。Claude 和 Codex 可在手动执行空闲时接收下一轮输入。`accepted` 表示已接收，不能证明消息已被处理。
 - `rejected`、`unsupported` 和 `unavailable` 表示没有向 Harness 发送任何内容（例如在不支持活动轮次转向的 Harness 上使用 `--steer`、任务已在关闭，或 Worker 离线）。
 - `uncertain` 表示在超时或断开前无法确认投递，Myrlet 绝不会自动重试。用相同的 `--request-id` 重复命令，以便 Worker 返回任何已记录的答案，而不会把消息应用两次。
 

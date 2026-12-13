@@ -108,7 +108,7 @@ myrlet --json retry '<task-id>'    # new Task linked by sourceTaskId
 
 - **Minor in-flight adjustment** (`dispatched` Task): send one message with `append` (next-turn
   follow-up by default, or `--steer` where the Harness supports active-turn steering).
-  `heldByWorker` means the Worker holds it until the active turn ends and loses it on restart.
+  During an active turn only Pi supports native follow-up. Claude and Codex require settled manual idle for the next prompt.
   Repeat an `uncertain` call with the same `--request-id`. A Task either keeps running or is
   cancelled; never synthesize a pause/resume loop.
 - **Major course change or continuation**: `cancel` the running Task if needed, read
