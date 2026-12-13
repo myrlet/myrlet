@@ -53,13 +53,20 @@ async fn worker_killed_running(kind: &'static str) {
         task["finishedAtMs"]
     );
     // We waited for the Task to reach a terminal state on the Hub, so the local answer is
-    // deterministic: the Hub refuses control for anything that is not `dispatched`. Asserting
-    // that exact reason (rather than also accepting a live-channel `unavailable`) proves the
-    // append hit the terminal Task, not a stale relay.
+    // deterministic: the Hub refuses control for anything not in a claimed live state.
+    // Asserting that exact reason (rather than also accepting a live-channel `unavailable`)
+    // proves the append hit the terminal Task, not a stale relay.
     assert_eq!(
         (append_outcome, append_reason),
-        ("rejected", "taskNotDispatched"),
+        ("rejected", "taskNotLive"),
         "a terminal Task must refuse the append deterministically: {append}"
+    );
+    // A settled manual execution would be `idle`; a terminal Task has released its claim only
+    // after confirmed termination and Finish.
+    assert!(
+        env.task(&id)["claimReleasedAtMs"].is_number(),
+        "the terminal claim is released: {}",
+        env.task(&id)
     );
     assert!(!group_alive(pgid), "the recovered group is gone");
     assert!(

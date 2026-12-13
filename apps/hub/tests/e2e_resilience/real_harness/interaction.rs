@@ -153,9 +153,18 @@ async fn near_completion(kind: &'static str) {
         );
         match outcome(reply).0 {
             "unsupported" => assert_ne!(kind, "pi"),
-            "accepted" => assert!(delivered, "accepted {word} was delivered"),
+            "accepted" => {
+                assert!(delivered, "accepted {word} was delivered");
+                // An accepted idle input that actually ran is a new Round it started.
+                if reply["startsRound"] == true {
+                    assert!(
+                        reply["roundNumber"].as_u64().is_some_and(|n| n >= 2),
+                        "a starting input names the anticipated Round: {reply}"
+                    );
+                }
+            }
             "rejected" => assert!(
-                matches!(outcome(reply).1, "closing" | "taskNotDispatched"),
+                matches!(outcome(reply).1, "closing" | "taskNotLive"),
                 "refused only because handling ended: {reply}"
             ),
             "unavailable" => assert!(

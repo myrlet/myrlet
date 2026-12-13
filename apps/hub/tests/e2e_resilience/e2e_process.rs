@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::fixtures::{
-    clear_trust_gates, show_status, status, submit_task, submit_task_preferring,
+    clear_trust_gates, show, show_status, status, submit_task, submit_task_preferring,
 };
 use crate::harness::{
     binaries, cli, enroll_and_pair, poll, register_capability, run_cli_once, shutdown,
@@ -126,18 +126,25 @@ async fn cross_process_hub_worker_cli_end_to_end() {
     );
     let shown = poll(
         "the submitted task to finish and report Progress",
-        Duration::from_secs(10),
+        Duration::from_secs(20),
         || {
-            let shown = cli.run(&["--json", "show", &first]);
-            (show_status(&shown) == "finished"
-                && shown["task"]["progress"][0]["title"] == json!("e2e progress ok")
-                && shown["task"]["progress"][0]["status"] == json!("done"))
-            .then_some(shown)
+            if show_status(&show(&cli, &first)) != "finished" {
+                return None;
+            }
+            let detail = cli.run(&["--json", "show", &first, "--round", "1"]);
+            let reported = detail["progress"][0]["title"] == json!("e2e progress ok")
+                && detail["progress"][0]["status"] == json!("done");
+            reported.then_some(detail)
         },
     );
-    let record = shown["task"].clone();
-    assert_eq!(record["status"], "finished", "task: {record}");
-    assert_eq!(record["slotId"], "slot-1");
+    let record = shown.clone();
+    assert_eq!(
+        show_status(&show(&cli, &first)),
+        "finished",
+        "an auto Task closes on settlement"
+    );
+    let task = show(&cli, &first);
+    assert_eq!(task["task"]["slotId"], "slot-1");
     // The Harness resolved every path through the one-call Context, whose four sections
     // are the complete claim-captured view.
     let context = std::fs::read_to_string(&context_path).expect("the Harness saved its Context");
@@ -149,9 +156,11 @@ async fn cross_process_hub_worker_cli_end_to_end() {
     }
     assert_eq!(
         record["progress"][0]["title"], "e2e progress ok",
-        "the full detail carries the ordered steps: {record}"
+        "the Round detail carries the ordered steps: {record}"
     );
     assert_eq!(record["progress"][0]["status"], "done");
+    assert_eq!(record["number"], 1);
+    assert_eq!(record["reason"], "closed");
     let summary = cli.run(&["--json", "list", "tasks"]);
     let listed = summary["tasks"]
         .as_array()
@@ -160,12 +169,13 @@ async fn cross_process_hub_worker_cli_end_to_end() {
         .find(|task| task["id"] == first.as_str())
         .expect("the finished task summary");
     assert!(
-        listed.get("progress").is_none(),
-        "a list summary carries only progressSummary: {listed}"
+        listed.get("progress").is_none() && listed.get("progressSummary").is_none(),
+        "a summary derives only the Round aggregate: {listed}"
     );
-    assert_eq!(listed["progressSummary"]["resolvedSteps"], 1);
-    assert_eq!(listed["progressSummary"]["totalSteps"], 1);
-    assert_eq!(listed["progressSummary"]["percentage"], 100);
+    assert_eq!(listed["rounds"]["observed"], 1);
+    assert_eq!(listed["rounds"]["settled"], 1);
+    assert_eq!(listed["rounds"]["completedSteps"], 1);
+    assert_eq!(listed["rounds"]["knownSteps"], 1);
 
     // 7. Submit -> claim -> cancel while the Harness sleeps.
     let second = submit_task_preferring(&cli, "e2e-2", "E2E cancel", "shell", "pi");
@@ -174,14 +184,27 @@ async fn cross_process_hub_worker_cli_end_to_end() {
         Duration::from_secs(10),
         || started.exists().then_some(()),
     );
-    let running = cli.run(&["--json", "show", &second]);
-    assert_eq!(show_status(&running), "dispatched");
+    // The Task is claimed and its Round is open before the cancel lands.
+    poll("the second task to start", Duration::from_secs(10), || {
+        let shown = show(&cli, &second);
+        (show_status(&shown) == "running").then_some(shown)
+    });
+    let running = show(&cli, &second);
     assert_eq!(running["task"]["executorKind"], "pi");
+    assert_eq!(running["task"]["rounds"]["current"], 1, "{running}");
     let cancel = ["--json", "cancel", &second, "--reason", "stop e2e"];
     let cancelled = cli.run(&cancel);
     assert_eq!(status(&cancelled), "cancelled", "cancel: {cancelled}");
     let shown = cli.run(&["--json", "show", &second]);
     assert_eq!(show_status(&shown), "cancelled", "show 2: {shown}");
+    // Cancellation is terminal immediately but the live work still holds its claim until
+    // the Worker confirms real termination and reports Finish.
+    poll("the cancelled execution's claim to release", Duration::from_secs(10), || {
+        let task = &show(&cli, &second)["task"];
+        (!crate::fixtures::is_claimed_status(task["status"].as_str().unwrap_or(""))
+            && task["claimReleasedAtMs"].is_number())
+        .then_some(())
+    });
 
     // Once the Hub has the result, reading it requires no connection to the producer.
     poll("Markdown result to sync", Duration::from_secs(10), || {
@@ -264,7 +287,7 @@ async fn a_harness_can_call_done_and_clear_its_result_after_finish() {
         None,
     );
     // `done` syncs the Result independently of Finish, so the Result can arrive while
-    // the Task is still `dispatched`; wait for the Worker-observed exit separately.
+    // the Task is still running; wait for the Worker-observed exit separately.
     poll(
         "the harness result to reach the Hub",
         Duration::from_secs(10),

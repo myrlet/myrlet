@@ -1,5 +1,5 @@
 //! Live Claude Activity: a synthetic Stream JSON fixture emits non-redacted thinking while its
-//! Task is still dispatched. The Hub must return that text through the normal Activity read and
+//! Round is still running. The Hub must return that text through the normal Activity read and
 //! must not expose signatures, encrypted blocks, or an archive before handling ends.
 
 use std::time::Duration;
@@ -97,7 +97,7 @@ async fn live_claude_thinking_reaches_activity_before_finish_and_archive() {
 
     // The sentinel is visible while the Task is still handling, before Finish or any archive.
     let shown = show(&cli, &task);
-    assert_eq!(show_status(&shown), "dispatched", "task: {}", shown["task"]);
+    assert_eq!(show_status(&shown), "running", "task: {}", shown["task"]);
     assert!(shown["task"]["deliverable"]["result"].is_null());
     let archive = reqwest::Client::new()
         .get(format!("{hub_url}/v1/tasks/{task}/archive"))
