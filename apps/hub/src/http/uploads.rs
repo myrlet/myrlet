@@ -1,5 +1,9 @@
 //! Whole-object binary writes. The connection fence covers publication only.
-use super::{fenced_write, ids, reports::authorized_write, run_download_with_limit};
+use super::{
+    fenced_write, ids,
+    reports::{authorized_write, Authorized},
+    run_download_with_limit,
+};
 use crate::{
     error::ApiError,
     state::{now_ms, HubState},
@@ -14,7 +18,7 @@ use axum::{
 use futures::StreamExt;
 use protocol::{
     ArchiveMetadata, ArtifactRegistrationRequest, TaskId, MAX_ARCHIVE_COMPRESSED_BYTES,
-    MAX_ARTIFACT_BYTES,
+    MAX_ARCHIVE_UNCOMPRESSED_BYTES, MAX_ARTIFACT_BYTES,
 };
 use store::{archive::VerifiedArchive, deliverable::VerifiedArtifact};
 use tokio::io::AsyncWriteExt;
@@ -38,6 +42,15 @@ enum Upload {
     Artifact(String, ArtifactRegistrationRequest),
 }
 
+impl Upload {
+    fn over_limit(&self) -> ApiError {
+        match self {
+            Self::Archive(_) => store::StoreError::ArchiveTooLarge.into(),
+            Self::Artifact(..) => store::StoreError::ArtifactVerificationFailed.into(),
+        }
+    }
+}
+
 pub(super) async fn archive(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -45,9 +58,11 @@ pub(super) async fn archive(
     query: Result<Query<ArchiveMetadata>, axum::extract::rejection::QueryRejection>,
     body: Body,
 ) -> Result<Response, ApiError> {
+    let auth = authorized_write(&state, &headers).await?;
     let Query(metadata) = query.map_err(|_| ApiError::bad_request("invalid archive metadata"))?;
     receive(
         state,
+        auth,
         headers,
         ids::task_id(task)?,
         Upload::Archive(metadata),
@@ -63,9 +78,11 @@ pub(super) async fn artifact(
     query: Result<Query<ArtifactRegistrationRequest>, axum::extract::rejection::QueryRejection>,
     body: Body,
 ) -> Result<Response, ApiError> {
+    let auth = authorized_write(&state, &headers).await?;
     let Query(metadata) = query.map_err(|_| ApiError::bad_request("invalid artifact metadata"))?;
     receive(
         state,
+        auth,
         headers,
         ids::task_id(task)?,
         Upload::Artifact(ids::artifact_id(id)?, metadata),
@@ -76,13 +93,17 @@ pub(super) async fn artifact(
 
 async fn receive(
     state: HubState,
+    auth: Authorized,
     headers: HeaderMap,
     task: TaskId,
     upload: Upload,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let auth = authorized_write(&state, &headers).await?;
     let worker = auth.worker_id;
+    state
+        .store
+        .require_upload(worker.clone(), task.clone())
+        .await?;
     let reservation = if let Upload::Artifact(id, _) = &upload {
         let key = (task.clone(), id.clone());
         if !state
@@ -100,15 +121,16 @@ async fn receive(
     } else {
         None
     };
-    state
-        .store
-        .require_upload(worker.clone(), task.clone())
-        .await?;
     let limit = match &upload {
-        Upload::Archive(_) => MAX_ARCHIVE_COMPRESSED_BYTES,
+        Upload::Archive(meta) => {
+            if meta.raw_length > MAX_ARCHIVE_UNCOMPRESSED_BYTES {
+                return Err(store::StoreError::ArchiveTooLarge.into());
+            }
+            MAX_ARCHIVE_COMPRESSED_BYTES
+        }
         Upload::Artifact(_, meta) => {
             if meta.size_bytes > MAX_ARTIFACT_BYTES {
-                return Err(ApiError::payload_too_large());
+                return Err(store::StoreError::ArtifactTooLarge.into());
             }
             meta.validate().map_err(|e| {
                 ApiError::invalid_field(
@@ -132,7 +154,7 @@ async fn receive(
         .and_then(|h| h.to_str().ok()?.parse::<u64>().ok())
         .is_some_and(|len| len > limit)
     {
-        return Err(ApiError::payload_too_large());
+        return Err(upload.over_limit());
     }
     let (response, _permit) =
         run_download_with_limit(state.clone(), protocol::UPLOAD_TIMEOUT, async move {
@@ -159,7 +181,7 @@ async fn receive(
                     let chunk = chunk.map_err(|_| ApiError::bad_request("incomplete upload"))?;
                     received += chunk.len() as u64;
                     if received > limit {
-                        return Err(ApiError::payload_too_large());
+                        return Err(upload.over_limit());
                     }
                     staged
                         .write_all(&chunk)

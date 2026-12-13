@@ -92,7 +92,7 @@ impl From<StoreError> for ApiError {
             StoreError::ArchiveConflict => (
                 StatusCode::CONFLICT,
                 "ArchiveConflict",
-                "the archive chunk conflicts with already accepted bytes",
+                "the archive conflicts with already confirmed content",
             ),
             StoreError::ArchiveTooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
@@ -122,7 +122,7 @@ impl From<StoreError> for ApiError {
             StoreError::ArtifactTooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "ArtifactTooLarge",
-                "the Artifact or chunk exceeds a fixed size bound",
+                "the Artifact or aggregate Task total exceeds a fixed size bound",
             ),
             StoreError::LinkConflict => (
                 StatusCode::CONFLICT,

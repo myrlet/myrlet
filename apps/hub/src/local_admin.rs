@@ -147,6 +147,27 @@ mod tests {
     use super::*;
     use protocol::MyrletHome;
 
+    #[tokio::test]
+    async fn an_incomplete_request_releases_the_recovery_socket() {
+        let home = tempfile::tempdir().unwrap();
+        let config = crate::HubConfig::load(Some(home.path())).unwrap();
+        let state = HubState::new(
+            config,
+            std::sync::Arc::new(store::HubStore::open_in_memory().unwrap()),
+        );
+        let (mut peer, server) = UnixStream::pair().unwrap();
+        peer.write_all(b"{").await.unwrap();
+        let error = tokio::time::timeout(IO_BOUND * 2, handle_connection(server, &state))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert_eq!(
+            peer.read_u8().await.unwrap_err().kind(),
+            std::io::ErrorKind::UnexpectedEof
+        );
+    }
+
     /// A Local Root socket rejects an unprivileged peer without reading a request.
     ///
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

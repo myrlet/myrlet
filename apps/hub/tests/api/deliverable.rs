@@ -279,3 +279,67 @@ async fn zero_byte_artifact_publishes_and_downloads_empty_bytes() {
         "the empty byte sequence is verified"
     );
 }
+
+#[tokio::test]
+async fn interrupted_publication_fences_delete_and_releases_its_private_staging_file() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let hub = start().await;
+    let (_, credential, mut socket, connection) = hub.enrolled().await;
+    let task = hub
+        .claim_one(&mut socket, &credential, &connection, "disconnect")
+        .await;
+    let path = format!("/v1/worker/tasks/{task}/deliverable/artifacts/art_interrupted");
+    let mut stream = tokio::net::TcpStream::connect(hub.base.trim_start_matches("http://"))
+        .await
+        .unwrap();
+    let request = format!("PUT {path}?name=test.txt&sizeBytes={}&sha256={} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {credential}\r\n{CONNECTION_HEADER}: {connection}\r\nContent-Type: application/octet-stream\r\nExpect: 100-continue\r\nContent-Length: {}\r\n\r\n", BYTES.len(), protocol::sha256_hex(BYTES), BYTES.len());
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut response = [0; 12];
+    tokio::time::timeout(Duration::from_secs(3), stream.read_exact(&mut response))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&response, b"HTTP/1.1 100");
+    stream.write_all(&BYTES[..3]).await.unwrap();
+    let delete = hub
+        .request_with(
+            "DELETE",
+            &path,
+            Some(&credential),
+            None,
+            None,
+            Some(&connection),
+        )
+        .await;
+    assert_eq!(delete.0, 503);
+    assert_eq!(download(&hub, &task, "art_interrupted", ADMIN).await.0, 404);
+    drop(stream);
+    let root = hub.state.as_ref().unwrap().config.home.hub_artifacts_dir();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while std::fs::read_dir(&root).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".myrlet-upload-")
+        }) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("partial staging cleaned up");
+    let retry = put_artifact(
+        &hub,
+        &credential,
+        &connection,
+        &task,
+        "art_interrupted",
+        &metadata("test.txt", BYTES),
+    )
+    .await;
+    assert_eq!(retry.0, 200);
+    assert_eq!(
+        download(&hub, &task, "art_interrupted", ADMIN).await.1,
+        BYTES
+    );
+}

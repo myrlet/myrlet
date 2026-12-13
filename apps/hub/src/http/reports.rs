@@ -206,6 +206,8 @@ pub async fn delete_artifact(
             .expect("active uploads")
             .contains(&(task_id.clone(), artifact_id.clone()))
         {
+            // A foreign Worker must not be able to probe another Task's uploads.
+            store.require_upload(worker_id, task_id).await?;
             return Err(ApiError::service_unavailable());
         }
         Ok(store
