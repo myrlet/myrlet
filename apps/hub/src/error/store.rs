@@ -136,6 +136,11 @@ impl From<StoreError> for ApiError {
             ),
             StoreError::InvalidInput(_) => unreachable!("handled before the fixed-message match"),
             StoreError::Unauthorized => (StatusCode::UNAUTHORIZED, "Unauthorized", UNAUTHORIZED),
+            StoreError::Forbidden => (
+                StatusCode::FORBIDDEN,
+                "Forbidden",
+                "this operation is not available to the authenticated principal",
+            ),
             StoreError::DeviceDenied => (
                 StatusCode::FORBIDDEN,
                 "DeviceAuthorizationDenied",

@@ -55,6 +55,8 @@ pub enum StoreError {
     Internal(String),
     #[error("unauthorized")]
     Unauthorized,
+    #[error("the operation is not available to this principal")]
+    Forbidden,
     #[error("device authorization was denied")]
     DeviceDenied,
     #[error("device authorization expired")]

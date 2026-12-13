@@ -21,6 +21,7 @@ pub mod control;
 pub mod downloads;
 pub mod events;
 pub mod ids;
+pub mod inbox;
 pub mod query;
 pub mod reports;
 mod routes;
@@ -67,7 +68,7 @@ pub(crate) async fn coordination_credential(
     }
 }
 
-fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {
+pub(crate) fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {
     let value = header_text(headers, "idempotency-key");
     if value.len() > MAX_IDEMPOTENCY_KEY_BYTES {
         return Err(header_too_long(IDEMPOTENCY_KEY_HEADER));
@@ -180,7 +181,7 @@ fn serde_field_name(message: &str) -> Option<String> {
 
 /// Limit concurrent large JSON reads through the last body chunk. Store work that is
 /// already running synchronously cannot be interrupted by the preparation timeout.
-async fn read_page(
+pub(crate) async fn read_page(
     state: &HubState,
     read: impl Future<Output = Result<Response, ApiError>>,
 ) -> Result<Response, ApiError> {
