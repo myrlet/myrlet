@@ -19,6 +19,15 @@ pub(crate) fn outcome(reply: &Value) -> (&str, &str) {
     )
 }
 
+/// An active turn can only accept native follow-ups on Pi.
+pub(crate) fn active_follow_up(kind: &str, reply: &Value) -> bool {
+    if kind == "pi" {
+        outcome(reply).0 == "accepted" && reply["delivery"] == "followUp"
+    } else {
+        outcome(reply) == ("unsupported", "notSupported")
+    }
+}
+
 /// Steer and a follow-up while the model streams; duplicate request IDs are answered, and a
 /// changed payload under the same ID is refused.
 async fn append_steer_and_follow_up(kind: &'static str) {
@@ -57,21 +66,16 @@ async fn append_steer_and_follow_up(kind: &'static str) {
         "append",
         &id,
         "--request-id",
-        "a-held-1",
+        "a-follow-1",
         "--message",
         "Then reply with only the word FOLLOWUP-OK.",
     ]);
-    if kind == "pi" {
-        assert_eq!(outcome(&follow).0, "accepted");
-        assert_eq!(follow["delivery"], "followUp");
-    } else {
-        assert_eq!(outcome(&follow), ("unsupported", "notSupported"));
-    }
+    assert!(active_follow_up(kind, &follow), "follow-up: {follow}");
     let same = env.control(&[
         "append",
         &id,
         "--request-id",
-        "a-held-1",
+        "a-follow-1",
         "--message",
         "Then reply with only the word FOLLOWUP-OK.",
     ]);
@@ -80,7 +84,7 @@ async fn append_steer_and_follow_up(kind: &'static str) {
         "append",
         &id,
         "--request-id",
-        "a-held-1",
+        "a-follow-1",
         "--message",
         "a different message",
     ]);
