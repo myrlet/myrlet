@@ -14,7 +14,6 @@ mod task_store;
 
 pub mod config;
 pub mod credentials;
-pub mod native_session;
 pub mod tls;
 
 pub use activity::tail::{ActivityBatch, ActivityCheckpoint, ActivityTailer, PendingCorrelation};

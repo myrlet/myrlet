@@ -5,7 +5,7 @@ pub(crate) mod codec;
 
 use crate::activity::Inner;
 
-use super::{Events, Handshake, Harness, HarnessKind, Launch, Layout, ModelArg};
+use super::{Events, Handshake, Harness, HarnessKind, Launch, ModelArg};
 
 pub(super) fn harness() -> Harness {
     Harness {
@@ -21,7 +21,6 @@ pub(super) fn harness() -> Harness {
             codec: || super::codec::Codec::Codex(codec::Codec::default()),
             parser: |usage| Inner::Codex(activity::CodexParser::new(usage)),
         },
-        session_layout: Layout::Codex,
     }
 }
 
