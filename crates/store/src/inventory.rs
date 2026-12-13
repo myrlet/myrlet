@@ -103,6 +103,7 @@ pub fn update_worker_attributes(
         .clone()
         .unwrap_or_else(|| worker.roles.clone());
     let mut changed_fields = Vec::new();
+    let demoted = worker.permission_tier.is_global() && !permission_tier.is_global();
     if permission_tier != worker.permission_tier {
         changed_fields.push("permissionTier".to_string());
     }
@@ -122,6 +123,10 @@ pub fn update_worker_attributes(
                 worker_id.as_str()
             ],
         )?;
+    }
+    if demoted {
+        // A standing draft grant never outlives the owner-tier authority that armed it.
+        crate::commands::scheduling::clear_owned_schedules(&tx, worker_id, now_ms)?;
     }
     let event = if changed_fields.is_empty() {
         None

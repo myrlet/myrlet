@@ -295,10 +295,16 @@ impl TaskDefinition {
         if self.kind == TaskKind::Coordination
             && (!self.dependencies.is_empty()
                 || self.repeat
+                || self.trigger_at_ms.is_some()
+                || self.repeat_every_seconds.is_some()
                 || self.execution != TaskExecution::default()
                 || self.routing != TaskRouting::default())
         {
             return Err(TaskValidationError::InvalidCoordination);
+        }
+        // A schedule is a draft-only grant: submission and import authorize immediately.
+        if self.trigger_at_ms.is_some() || self.repeat_every_seconds.is_some() {
+            return Err(TaskValidationError::ScheduleNotAllowed);
         }
         self.validate_common(self.kind == TaskKind::Execution)
     }
@@ -314,13 +320,42 @@ impl TaskDefinition {
                 .is_supported_by(inventory, self.execution.completion_policy)
     }
 
-    /// Validate a draft definition: every bound applies, but a blank prompt is allowed
-    /// until the Task is triggered.
+    /// Validate a draft definition: every bound applies, but only an unscheduled draft may
+    /// keep a blank prompt. An armed schedule requires the complete executable definition.
     pub fn validate_draft(&self) -> Result<(), TaskValidationError> {
         if self.kind == TaskKind::Coordination {
             return Err(TaskValidationError::InvalidCoordination);
         }
-        self.validate_common(false)
+        let scheduled = self.validate_schedule()?;
+        self.validate_common(scheduled)
+    }
+
+    /// Validate the optional `triggerAtMs` / `repeatEverySeconds` grant, reporting whether
+    /// an instant is armed. The interval is a positive whole number of seconds present only
+    /// with `repeat` and an instant; the instant is a nonnegative UTC Unix millisecond value.
+    pub fn validate_schedule(&self) -> Result<bool, TaskValidationError> {
+        let Some(at) = self.trigger_at_ms else {
+            if self.repeat_every_seconds.is_some() {
+                return Err(TaskValidationError::InvalidSchedule);
+            }
+            return Ok(false);
+        };
+        if at < 0 {
+            return Err(TaskValidationError::InvalidSchedule);
+        }
+        if let Some(seconds) = self.repeat_every_seconds {
+            if !self.repeat || seconds <= 0 {
+                return Err(TaskValidationError::InvalidSchedule);
+            }
+            // The first interval after the instant must be representable: arming rejects an
+            // overflow instead of leaving a schedule that can never release.
+            let interval_ms = seconds
+                .checked_mul(1_000)
+                .ok_or(TaskValidationError::InvalidSchedule)?;
+            at.checked_add(interval_ms)
+                .ok_or(TaskValidationError::InvalidSchedule)?;
+        }
+        Ok(true)
     }
 
     fn validate_common(&self, require_prompt: bool) -> Result<(), TaskValidationError> {
@@ -443,6 +478,13 @@ pub enum TaskValidationError {
     InvalidPreferredWorkerId,
     #[error("execution.preferredModel exceeds the maximum size")]
     PreferredModelTooLong,
+    #[error("a trigger schedule is draft-only and cannot be submitted or imported")]
+    ScheduleNotAllowed,
+    #[error(
+        "triggerAtMs must be a nonnegative UTC Unix millisecond instant and \
+         repeatEverySeconds a positive whole number of seconds present only with repeat"
+    )]
+    InvalidSchedule,
 }
 
 /// Derived per-status counts for a Task subtree; never changes the Parent's status.
@@ -618,6 +660,58 @@ mod tests {
             ..decoded
         };
         assert_eq!(blank.validate_draft(), Err(TaskValidationError::EmptyTitle));
+    }
+
+    #[test]
+    fn schedules_are_draft_only_and_checked_at_arming() {
+        let mut draft = definition();
+        // A schedule on a submitted definition is refused outright.
+        draft.trigger_at_ms = Some(1_000);
+        assert_eq!(
+            draft.validate(),
+            Err(TaskValidationError::ScheduleNotAllowed)
+        );
+        assert!(draft.validate_draft().is_ok());
+
+        // An interval requires an instant, `repeat` and a positive whole number.
+        let mut interval_only = definition();
+        interval_only.repeat = true;
+        interval_only.repeat_every_seconds = Some(60);
+        assert_eq!(
+            interval_only.validate_schedule(),
+            Err(TaskValidationError::InvalidSchedule)
+        );
+        interval_only.trigger_at_ms = Some(1_000);
+        assert_eq!(interval_only.validate_schedule(), Ok(true));
+        interval_only.repeat = false;
+        assert_eq!(
+            interval_only.validate_schedule(),
+            Err(TaskValidationError::InvalidSchedule)
+        );
+
+        // Arithmetic is checked at arming; there is no silent downgrade.
+        let mut overflow = definition();
+        overflow.trigger_at_ms = Some(i64::MAX - 1);
+        overflow.repeat_every_seconds = Some(1_000_000);
+        assert_eq!(
+            overflow.validate_schedule(),
+            Err(TaskValidationError::InvalidSchedule)
+        );
+        let mut negative = definition();
+        negative.trigger_at_ms = Some(-1);
+        assert_eq!(
+            negative.validate_schedule(),
+            Err(TaskValidationError::InvalidSchedule)
+        );
+
+        // Clearing the instant must clear the interval (an interval alone is invalid).
+        let mut cleared = interval_only.clone();
+        cleared.trigger_at_ms = None;
+        cleared.repeat = true;
+        assert_eq!(
+            cleared.validate_schedule(),
+            Err(TaskValidationError::InvalidSchedule)
+        );
     }
 
     #[test]

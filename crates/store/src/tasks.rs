@@ -324,21 +324,45 @@ pub fn effective_owner(
     task_id: &TaskId,
     worker_id: &WorkerId,
 ) -> Result<bool, StoreError> {
+    // The statement is shared with the direct-owner check so a stored ownership rule cannot
+    // drift between authority inheritance and the standing schedule grant.
     let owned: i64 = conn.query_row(
-        "WITH RECURSIVE ancestors(id, parent_task_id, owner_worker_id) AS ( \
-             SELECT id, parent_task_id, owner_worker_id FROM tasks WHERE id = ?1 \
-             UNION ALL \
-             SELECT t.id, t.parent_task_id, t.owner_worker_id \
-             FROM tasks t JOIN ancestors a ON t.id = a.parent_task_id \
-         ) \
-         SELECT COUNT(*) FROM ancestors a \
-         JOIN workers w ON w.worker_id = a.owner_worker_id \
-         WHERE a.owner_worker_id = ?2 AND w.revoked = 0 AND w.permission_tier = 'owner'",
+        OWNER_LOOKUP_SQL,
         params![task_id.as_str(), worker_id.as_str()],
         |row| row.get(0),
     )?;
     Ok(owned > 0)
 }
+
+/// Whether `worker_id` is the Task's own recorded owner and still an unrevoked owner-tier
+/// Worker, without inheriting authority from an ancestor. The standing draft grant uses
+/// this: only the direct effective owner may arm or retime a schedule.
+pub fn effective_direct_owner(
+    conn: &Connection,
+    task_id: &TaskId,
+    worker_id: &WorkerId,
+) -> Result<bool, StoreError> {
+    let owned: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM tasks t JOIN workers w ON w.worker_id = t.owner_worker_id \
+         WHERE t.id = ?1 AND t.owner_worker_id = ?2 AND w.revoked = 0 \
+         AND w.permission_tier = 'owner'",
+        params![task_id.as_str(), worker_id.as_str()],
+        |row| row.get(0),
+    )?;
+    Ok(owned > 0)
+}
+
+/// A Task's effective owner or an effective owner of one of its ancestors.
+const OWNER_LOOKUP_SQL: &str =
+    "WITH RECURSIVE ancestors(id, parent_task_id, owner_worker_id) AS ( \
+         SELECT id, parent_task_id, owner_worker_id FROM tasks WHERE id = ?1 \
+         UNION ALL \
+         SELECT t.id, t.parent_task_id, t.owner_worker_id \
+         FROM tasks t JOIN ancestors a ON t.id = a.parent_task_id \
+     ) \
+     SELECT COUNT(*) FROM ancestors a \
+     JOIN workers w ON w.worker_id = a.owner_worker_id \
+     WHERE a.owner_worker_id = ?2 AND w.revoked = 0 AND w.permission_tier = 'owner'";
 
 /// Enforce Task authority for one coordination action.
 pub fn require_authority(
