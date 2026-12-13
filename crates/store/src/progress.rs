@@ -185,7 +185,7 @@ pub fn record_finish(
 ) -> Result<(FinishReceipt, Vec<HubEventEnvelope>), StoreError> {
     let tx = conn.transaction()?;
     let task = claimed_task(&tx, worker_id, task_id)?;
-    if task.status == TaskStatus::Cancelled {
+    if task.status == Some(TaskStatus::Cancelled) {
         return Ok((
             FinishReceipt {
                 task_id: task.id,
@@ -195,17 +195,17 @@ pub fn record_finish(
             Vec::new(),
         ));
     }
-    if task.status == TaskStatus::Finished {
+    if task.status == Some(TaskStatus::Finished) {
         return Ok((
             FinishReceipt {
                 task_id: task.id,
-                task_status: task.status,
+                task_status: TaskStatus::Finished,
                 changed: false,
             },
             Vec::new(),
         ));
     }
-    if task.status != TaskStatus::Dispatched {
+    if task.status != Some(TaskStatus::Dispatched) {
         return Err(StoreError::InvalidTransition);
     }
     tasks::transition_task(&tx, &task, TaskStatus::Finished, now_ms)?;

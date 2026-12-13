@@ -98,13 +98,19 @@ async fn a_title_only_draft_is_visible_editable_and_never_claimed() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let created = create_draft(&store, "draft", draft("Center the empty canvas")).await;
-    assert_eq!(created.status, TaskStatus::Draft);
+    assert_eq!(
+        created.state,
+        protocol::TaskState::Execution(TaskStatus::Draft)
+    );
     assert_eq!(created.task.prompt, "");
     assert!(!created.task.repeat);
 
     // A draft is a normal readable Task.
     let read = store.get_task(created.id.clone()).await.unwrap();
-    assert_eq!(read.status, TaskStatus::Draft);
+    assert_eq!(
+        read.state,
+        protocol::TaskState::Execution(TaskStatus::Draft)
+    );
 
     // The normal edit path works while the missing prompt would block submission.
     let request: PendingTaskUpdate = serde_json::from_value(serde_json::json!({
@@ -116,7 +122,11 @@ async fn a_title_only_draft_is_visible_editable_and_never_claimed() {
         .await
         .unwrap();
     let edited = store.get_task(created.id.clone()).await.unwrap();
-    assert_eq!(edited.status, TaskStatus::Draft, "an edit never releases");
+    assert_eq!(
+        edited.state,
+        protocol::TaskState::Execution(TaskStatus::Draft),
+        "an edit never releases"
+    );
     assert_eq!(
         edited.task.prompt,
         "Center the empty state within the visible canvas"
@@ -151,7 +161,10 @@ async fn triggering_an_ordinary_draft_keeps_its_id_and_creates_no_copy() {
     assert_eq!(response.next_draft_id, None);
 
     let released = store.get_task(created.id.clone()).await.unwrap();
-    assert_eq!(released.status, TaskStatus::Queued);
+    assert_eq!(
+        released.state,
+        protocol::TaskState::Execution(TaskStatus::Queued)
+    );
     assert_eq!(total_tasks(&store).await, 1);
 }
 
@@ -162,13 +175,17 @@ async fn triggering_an_incomplete_draft_reports_invalid_input_and_preserves_it()
     let refused = trigger(&store, "release", &created.id).await;
     assert!(matches!(refused, Err(StoreError::InvalidInput(_))));
     let read = store.get_task(created.id.clone()).await.unwrap();
-    assert_eq!(read.status, TaskStatus::Draft);
+    assert_eq!(
+        read.state,
+        protocol::TaskState::Execution(TaskStatus::Draft)
+    );
     assert_eq!(total_tasks(&store).await, 1);
 }
 
 #[tokio::test]
 async fn trigger_uses_the_existing_dependency_readiness_rule() {
     let store = HubStore::open_in_memory().unwrap();
+    enrolled(&store).await;
     let parent = submit(&store, "parent", definition("parent")).await;
     let blocker = submit(&store, "blocker", child("blocker", &parent.id)).await;
 
@@ -182,20 +199,11 @@ async fn trigger_uses_the_existing_dependency_readiness_rule() {
     assert_eq!(response.status, TaskStatus::Held);
     assert_eq!(response.next_draft_id, None);
     let held = store.get_task(waiting.id.clone()).await.unwrap();
-    assert_eq!(held.status, TaskStatus::Held);
+    assert_eq!(held.state, protocol::TaskState::Execution(TaskStatus::Held));
     assert_eq!(held.blocked_by[0].task_id, blocker.id);
 
     // A satisfied sibling dependency releases a new draft straight to queued.
-    store
-        .finish_coordination_task(
-            "finish-blocker".into(),
-            blocker.id.clone(),
-            finish_request(),
-            None,
-            T0,
-        )
-        .await
-        .unwrap();
+    execute(&store, &blocker.id).await;
     let mut ready = complete_draft("ready");
     ready.parent_task_id = Some(parent.id.clone());
     ready.dependencies = vec![blocker.id.clone()];
@@ -243,7 +251,10 @@ async fn a_repeat_trigger_creates_exactly_one_clean_successor_draft() {
     assert_ne!(successor_id, created.id);
 
     let successor = store.get_task(successor_id.clone()).await.unwrap();
-    assert_eq!(successor.status, TaskStatus::Draft);
+    assert_eq!(
+        successor.state,
+        protocol::TaskState::Execution(TaskStatus::Draft)
+    );
     assert_eq!(successor.owner_worker_id, created.owner_worker_id);
     assert_eq!(successor.task.space_id, created.task.space_id);
     assert_eq!(successor.task.title, "repeat me");
@@ -312,7 +323,10 @@ async fn a_root_successor_becomes_its_own_tree_root() {
         .next_draft_id
         .expect("a successor draft");
     let successor = store.get_task(successor_id.clone()).await.unwrap();
-    assert_eq!(successor.status, TaskStatus::Draft);
+    assert_eq!(
+        successor.state,
+        protocol::TaskState::Execution(TaskStatus::Draft)
+    );
     assert_eq!(
         successor.depth, 1,
         "the successor of a root is itself a root"
@@ -377,8 +391,8 @@ async fn two_concurrent_distinct_trigger_keys_release_at_most_once() {
     assert_eq!(released.status, TaskStatus::Queued);
     let successor = released.next_draft_id.expect("exactly one successor");
     assert_eq!(
-        store.get_task(successor).await.unwrap().status,
-        TaskStatus::Draft
+        store.get_task(successor).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Draft)
     );
     assert_eq!(
         total_tasks(&store).await,
@@ -398,22 +412,19 @@ async fn a_draft_blocked_by_a_finished_dependency_stays_draft_until_triggered() 
     waiting.parent_task_id = Some(parent.id.clone());
     waiting.dependencies = vec![blocker.id.clone()];
     let waiting = create_draft(&store, "draft", waiting).await;
-    assert_eq!(waiting.status, TaskStatus::Draft);
+    assert_eq!(
+        waiting.state,
+        protocol::TaskState::Execution(TaskStatus::Draft)
+    );
 
     // Completing the dependency satisfies readiness, but readiness alone never releases a
     // draft: it stays non-claimable until the explicit trigger.
-    store
-        .finish_coordination_task(
-            "finish-blocker".into(),
-            blocker.id.clone(),
-            finish_request(),
-            None,
-            T0,
-        )
-        .await
-        .unwrap();
+    execute(&store, &blocker.id).await;
     let still_draft = store.get_task(waiting.id.clone()).await.unwrap();
-    assert_eq!(still_draft.status, TaskStatus::Draft);
+    assert_eq!(
+        still_draft.state,
+        protocol::TaskState::Execution(TaskStatus::Draft)
+    );
     assert!(
         still_draft.blocked_by.is_empty(),
         "the finished dependency no longer blocks"
@@ -473,7 +484,11 @@ async fn a_failed_successor_insert_rolls_back_the_release() {
         .unwrap();
     assert!(trigger(&store, "release", &created.id).await.is_err());
     let read = store.get_task(created.id.clone()).await.unwrap();
-    assert_eq!(read.status, TaskStatus::Draft, "release rolled back");
+    assert_eq!(
+        read.state,
+        protocol::TaskState::Execution(TaskStatus::Draft),
+        "release rolled back"
+    );
     assert_eq!(total_tasks(&store).await, 1, "no partial successor");
 
     store
@@ -514,13 +529,13 @@ async fn a_successor_can_be_edited_and_triggered_independently() {
     assert_ne!(third, second);
     assert_eq!(total_tasks(&store).await, 3);
     let b = store.get_task(second).await.unwrap();
-    assert_eq!(b.status, TaskStatus::Queued);
+    assert_eq!(b.state, protocol::TaskState::Execution(TaskStatus::Queued));
     assert_eq!(b.task.prompt, "edited successor");
     let c = store.get_task(third).await.unwrap();
-    assert_eq!(c.status, TaskStatus::Draft);
+    assert_eq!(c.state, protocol::TaskState::Execution(TaskStatus::Draft));
     assert_eq!(c.task.prompt, "edited successor");
     let a = store.get_task(first.id).await.unwrap();
-    assert_eq!(a.status, TaskStatus::Queued);
+    assert_eq!(a.state, protocol::TaskState::Execution(TaskStatus::Queued));
     assert_eq!(a.task.prompt, "do the drafted thing");
 }
 
@@ -540,7 +555,10 @@ async fn cancelling_an_untriggered_successor_creates_no_replacement() {
         .await
         .unwrap();
     let successor = store.get_task(second).await.unwrap();
-    assert_eq!(successor.status, TaskStatus::Cancelled);
+    assert_eq!(
+        successor.state,
+        protocol::TaskState::Execution(TaskStatus::Cancelled)
+    );
     assert_eq!(successor.terminal_at_ms, Some(T0));
     assert_eq!(total_tasks(&store).await, 2, "no replacement draft");
 }
@@ -635,14 +653,20 @@ async fn a_cancelled_draft_is_terminal_and_cannot_be_triggered() {
         Err(StoreError::InvalidTransition)
     ));
     let read = store.get_task(created.id).await.unwrap();
-    assert_eq!(read.status, TaskStatus::Cancelled);
+    assert_eq!(
+        read.state,
+        protocol::TaskState::Execution(TaskStatus::Cancelled)
+    );
 }
 
 #[tokio::test]
 async fn direct_submit_still_authorizes_execution_and_never_creates_a_draft() {
     let store = HubStore::open_in_memory().unwrap();
     let submitted = submit(&store, "submit", complete_draft("ordinary submit")).await;
-    assert_eq!(submitted.status, TaskStatus::Queued);
+    assert_eq!(
+        submitted.state,
+        protocol::TaskState::Execution(TaskStatus::Queued)
+    );
     assert_eq!(total_tasks(&store).await, 1);
     let stats = store.stats(HashSet::new(), T0).await.unwrap();
     assert_eq!(stats.tasks.draft, 0);

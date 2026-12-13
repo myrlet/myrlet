@@ -136,8 +136,8 @@ async fn deliverable_parts_update_and_clear_independently() {
     assert_eq!(detail.deliverable.links.len(), 1);
     assert_eq!(detail.deliverable.links[0].url, "https://example.com/pr/1");
     assert_eq!(
-        detail.status,
-        TaskStatus::Dispatched,
+        detail.state,
+        protocol::TaskState::Execution(TaskStatus::Dispatched),
         "Deliverable is not a verdict"
     );
     assert_eq!(

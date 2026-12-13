@@ -41,7 +41,7 @@ fn task_record() -> Value {
         "id": "ABCDEFGHJKMNPQRS",
         "rootTaskId": "ABCDEFGHJKMNPQRS",
         "depth": 1,
-        "status": "held",
+        "kind":"execution", "status": "held",
         "ownerWorkerId": null,
         "createdAtMs": 10,
         "updatedAtMs": 10,

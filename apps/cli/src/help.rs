@@ -37,7 +37,6 @@ TASK COORDINATION
   trigger     Manually release an existing draft Task under the same ID
   cancel      Cancel a non-terminal Task
   retry       Submit a new Task with the same definition and sourceTaskId
-  finish      Finish a coordination-only Task that was never claimed
   take        Take ownership of a Task
   tree        Bounded ancestors or descendants of a Task
   activity    The Task's ordered Activity timeline
@@ -203,12 +202,6 @@ pub(crate) const CANCEL: &str = "\
 myrlet cancel <task-id> [--reason <text>] [--idempotency-key <key>]
 
 Cancel a non-terminal Task.
-Credential: Owner or Admin.
-";
-pub(crate) const FINISH: &str = "\
-myrlet finish <task-id> [--idempotency-key <key>]
-
-Finish a coordination-only Task that was never claimed.
 Credential: Owner or Admin.
 ";
 pub(crate) const TAKE: &str = "\

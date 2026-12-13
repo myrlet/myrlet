@@ -654,10 +654,6 @@ pub(crate) fn router(hub: Hub) -> Router {
             }),
         )
         .route(
-            "/v1/tasks/:id/finish",
-            post(|| async { Json(task("finished", Value::Null)) }),
-        )
-        .route(
             "/v1/task-bundles/import",
             post(|| async {
                 Json(json!({

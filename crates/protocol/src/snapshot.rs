@@ -8,7 +8,7 @@ use crate::inventory::ExecutorKind;
 use crate::inventory::WorkerInventory;
 use crate::metrics::WorkerMetricsSummary;
 use crate::progress::ProgressSummary;
-use crate::task::{BlockingDependency, CancelState, SubtreeCounts, TaskStatus};
+use crate::task::{BlockingDependency, CancelState, SubtreeCounts};
 use crate::trust::{PermissionTier, WorkerApprovalStatus};
 
 /// One Worker as it appears in the Global Snapshot and the Worker list.
@@ -71,7 +71,8 @@ pub struct SnapshotTaskSummary {
     pub blocked_by: Vec<BlockingDependency>,
     pub space_id: SpaceId,
     pub title: String,
-    pub status: TaskStatus,
+    #[serde(flatten)]
+    pub state: crate::TaskState,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     pub finished_at_ms: Option<i64>,
@@ -177,7 +178,7 @@ mod tests {
             blocked_by: Vec::new(),
             space_id: SpaceId::new("general"),
             title: "t".into(),
-            status: TaskStatus::Dispatched,
+            state: crate::TaskState::Execution(crate::TaskStatus::Dispatched),
             created_at_ms: 1,
             updated_at_ms: 2,
             finished_at_ms: None,

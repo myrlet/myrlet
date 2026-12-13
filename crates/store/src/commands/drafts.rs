@@ -103,7 +103,7 @@ pub fn trigger_task(
     let row = load_task(&tx, task_id)?;
     // Terminal and already released Tasks cannot be triggered again. The single writer
     // makes a concurrent distinct trigger lose here after the winner commits.
-    if row.status != TaskStatus::Draft {
+    if row.status != Some(TaskStatus::Draft) {
         return Err(StoreError::InvalidTransition);
     }
     let definition = row.definition()?;
@@ -116,7 +116,7 @@ pub fn trigger_task(
     let status = crate::tasks::released_status(&tx, task_id)?;
     transition_task(&tx, &row, status, now_ms)?;
 
-    let mut events = task_status_events(&tx, task_id, status, now_ms)?;
+    let mut events = task_status_events(&tx, task_id, Some(status), now_ms)?;
 
     let next_draft_id = if definition.repeat {
         Some(create_successor_draft(

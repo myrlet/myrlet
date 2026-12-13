@@ -11,7 +11,10 @@ async fn a_claim_commits_once_and_racing_claims_yield_one_winner() {
         .claim_task(worker(), claim(&record.id), T0)
         .await
         .unwrap();
-    assert_eq!(first.task.status, TaskStatus::Dispatched);
+    assert_eq!(
+        first.task.state,
+        protocol::TaskState::Execution(TaskStatus::Dispatched)
+    );
     assert_eq!(first.task.claimed_worker_id, Some(worker()));
     assert_eq!(first.task.slot_id.as_ref().unwrap().as_str(), SLOT);
     assert_eq!(
@@ -47,7 +50,10 @@ async fn a_claim_commits_once_and_racing_claims_yield_one_winner() {
     let second = store.claim_task(other(), claim(&record.id), T0).await;
     assert!(matches!(second, Err(StoreError::AlreadyClaimed)));
     let detail = store.get_task(record.id).await.unwrap();
-    assert_eq!(detail.status, TaskStatus::Dispatched);
+    assert_eq!(
+        detail.state,
+        protocol::TaskState::Execution(TaskStatus::Dispatched)
+    );
     assert_eq!(
         detail.claimed_worker_id,
         Some(worker()),
@@ -76,7 +82,10 @@ async fn independent_tasks_may_share_a_slot_without_weakening_the_single_claim()
         .claim_task(worker(), claim(&first.id), T0)
         .await
         .unwrap();
-    assert_eq!(dispatched_first.task.status, TaskStatus::Dispatched);
+    assert_eq!(
+        dispatched_first.task.state,
+        protocol::TaskState::Execution(TaskStatus::Dispatched)
+    );
     assert_eq!(
         dispatched_first.task.slot_id.as_ref().unwrap().as_str(),
         SLOT
@@ -89,7 +98,10 @@ async fn independent_tasks_may_share_a_slot_without_weakening_the_single_claim()
         .claim_task(worker(), claim(&second.id), T0)
         .await
         .expect("Slot occupancy is not a Hub precondition");
-    assert_eq!(dispatched_second.task.status, TaskStatus::Dispatched);
+    assert_eq!(
+        dispatched_second.task.state,
+        protocol::TaskState::Execution(TaskStatus::Dispatched)
+    );
     assert_eq!(
         dispatched_second.task.slot_id.as_ref().unwrap().as_str(),
         SLOT
@@ -146,7 +158,10 @@ async fn multi_thread_store_calls_serialize_overlapping_claims_and_progress() {
         .count();
     assert_eq!(winners, 1, "exactly one concurrent claim commits");
     let dispatched = store.get_task(record.id.clone()).await.unwrap();
-    assert_eq!(dispatched.status, TaskStatus::Dispatched);
+    assert_eq!(
+        dispatched.state,
+        protocol::TaskState::Execution(TaskStatus::Dispatched)
+    );
     let winner = dispatched
         .claimed_worker_id
         .clone()
@@ -219,8 +234,8 @@ async fn claim_requires_slot_range_and_a_configured_executor_kind() {
     let refused = store.claim_task(worker(), absent, T0).await;
     assert!(matches!(refused, Err(StoreError::InvalidTransition)));
     assert_eq!(
-        store.get_task(record.id).await.unwrap().status,
-        TaskStatus::Queued,
+        store.get_task(record.id).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Queued),
         "an ineligible claim leaves the Task queued"
     );
 }
@@ -432,8 +447,8 @@ async fn manual_completion_requires_a_compatible_executor_kind() {
         "a process-only Worker cannot claim a manual Task: {approval:?}"
     );
     assert_eq!(
-        store.get_task(manual.id.clone()).await.unwrap().status,
-        TaskStatus::Queued
+        store.get_task(manual.id.clone()).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Queued)
     );
 
     // A mixed inventory becomes eligible through its Pi kind.
@@ -467,8 +482,8 @@ async fn manual_completion_requires_a_compatible_executor_kind() {
         "{refused:?}"
     );
     assert_eq!(
-        store.get_task(explicit.id).await.unwrap().status,
-        TaskStatus::Queued
+        store.get_task(explicit.id).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Queued)
     );
 }
 

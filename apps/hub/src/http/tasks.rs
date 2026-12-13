@@ -7,10 +7,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use protocol::{
-    CancelTaskRequest, FinishTaskRequest, PendingTaskUpdate, SubmitTaskResponse,
-    TakeOwnershipRequest, TaskBundleImportRequest, TaskCancelPayload, TaskDefinition,
-    TaskEligibility, TaskId, TaskReadResponse, TaskStatus, TriggerTaskRequest, WorkerId,
-    WorkerWireKind, MAX_WS_FRAME_BYTES,
+    CancelTaskRequest, PendingTaskUpdate, SubmitTaskResponse, TakeOwnershipRequest,
+    TaskBundleImportRequest, TaskCancelPayload, TaskDefinition, TaskEligibility, TaskId,
+    TaskReadResponse, TaskStatus, TriggerTaskRequest, WorkerId, WorkerWireKind, MAX_WS_FRAME_BYTES,
 };
 use serde::Serialize;
 
@@ -41,7 +40,7 @@ pub async fn create_task(
                 .create_task(key, definition, owner, now_ms())
                 .await?;
             state.publish_events(events);
-            let eligible = record.status == TaskStatus::Queued;
+            let eligible = record.state == protocol::TaskState::Execution(TaskStatus::Queued);
             if eligible {
                 spawn_wakeup(&state);
             }
@@ -181,7 +180,7 @@ pub async fn get_task(
         ..
     }) = &mut read
     {
-        if task.status == TaskStatus::Dispatched
+        if task.state == protocol::TaskState::Execution(TaskStatus::Dispatched)
             && task.task.execution.completion_policy == protocol::CompletionPolicy::Manual
         {
             *execution_state = task.claimed_worker_id.as_ref().and_then(|worker| {
@@ -298,7 +297,7 @@ pub async fn update_task(
                 .update_task(key, task_id, request, caller, now_ms())
                 .await?;
             state.publish_events(events);
-            if record.status == TaskStatus::Queued {
+            if record.state == protocol::TaskState::Execution(TaskStatus::Queued) {
                 spawn_wakeup(&state);
             }
             Ok(Json(record).into_response())
@@ -328,31 +327,6 @@ pub async fn cancel_task(
             if let (Some(worker_id), false) = (claimed_worker, replay) {
                 send_cancel(&state, &record.id, &worker_id, record.cancel_reason.clone());
             }
-            Ok(Json(record).into_response())
-        },
-    )
-    .await
-}
-
-pub async fn finish_task(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    Path(task_id): Path<String>,
-    body: Body,
-) -> Result<Response, ApiError> {
-    let (key, caller) = authorize_command(&state, &headers).await?;
-    let task_id = ids::task_id(task_id)?;
-    run_command(
-        state.clone(),
-        body,
-        MAX_BODY_BYTES,
-        move |request: FinishTaskRequest| async move {
-            let (record, events, _) = state
-                .store
-                .finish_coordination_task(key, task_id, request, caller, now_ms())
-                .await?;
-            state.publish_events(events);
-            spawn_wakeup(&state);
             Ok(Json(record).into_response())
         },
     )

@@ -182,7 +182,10 @@ async fn a_declared_dependency_is_visible_in_both_directions() {
     let TaskReadResponse::Full { task, .. } = after_finish else {
         panic!("a finished claim still reads in full");
     };
-    assert_eq!(task.status, protocol::TaskStatus::Finished);
+    assert_eq!(
+        task.state,
+        protocol::TaskState::Execution(protocol::TaskStatus::Finished)
+    );
 }
 
 #[tokio::test]

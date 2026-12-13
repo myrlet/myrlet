@@ -4,9 +4,8 @@ use std::io::Write;
 
 use client::Client;
 use protocol::{
-    CancelTaskRequest, ControlOutcome, FinishTaskRequest, PendingTaskUpdate,
-    TaskBundleImportRequest, TaskControlReply, TaskDefinition, TaskId, TaskListQuery,
-    TaskReadResponse, TriggerTaskRequest,
+    CancelTaskRequest, ControlOutcome, PendingTaskUpdate, TaskBundleImportRequest,
+    TaskControlReply, TaskDefinition, TaskId, TaskListQuery, TaskReadResponse, TriggerTaskRequest,
 };
 
 use super::{new_key, read_json, render, runtime, runtime_idempotent};
@@ -136,6 +135,7 @@ pub(super) async fn create_draft<W: Write>(
         ));
     };
     let definition = TaskDefinition {
+        kind: Default::default(),
         client_ref: None,
         parent_task_id: None,
         source_task_id: None,
@@ -287,19 +287,6 @@ pub(super) async fn coordinate<W: Write>(
             let request = CancelTaskRequest { reason };
             let record = client
                 .cancel_task(&key, &TaskId::new(id), &request)
-                .await
-                .map_err(runtime)?;
-            render(stdout, &record, json, |out| {
-                output::task_record(out, &record)
-            })
-        }
-        TasksCommand::Finish {
-            id,
-            idempotency_key,
-        } => {
-            let key = idempotency_key.unwrap_or_else(new_key);
-            let record = client
-                .finish_task(&key, &TaskId::new(id), &FinishTaskRequest {})
                 .await
                 .map_err(runtime)?;
             render(stdout, &record, json, |out| {

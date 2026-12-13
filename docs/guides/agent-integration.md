@@ -66,7 +66,7 @@ Read the latest Harness-authored Progress, the Task's one Deliverable (`delivera
 
 ### 8. Follow up or retry
 
-- A claimed Parent ends via its Worker's `finished` report. A coordination-only Parent that was never claimed can be closed with `myrlet finish <task-id>`.
+- Submit `{"kind":"coordination","title":"Verify"}` with `myrlet --json submit --file group.json`. A group reflects its children. An execution parent ends through its own Worker report.
 - A Worker may manage a Task only if it is the effective owner of that Task or an ancestor. Take ownership with `myrlet take <task-id>`; see [Task ownership](../architecture/authorization.md#task-ownership).
 - Every Task starts a fresh native Session in its own per-Task directory. For multi-step continuation, pass concrete findings, file/branch coordinates, and Deliverable references explicitly in a new `submit --source-task-id <task-id>`; to rerun the exact same definition, use `myrlet retry <task-id>`. Copying or retrying never cancels or overwrites the source Task.
 - Never assume a disconnected Worker stopped executing.

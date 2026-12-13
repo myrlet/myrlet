@@ -144,21 +144,18 @@ Omitted fields stay unchanged. `parentTaskId`, `sourceTaskId`, and `clientRef` a
 
 ## Cancel, finish, and retry
 
-**Goal:** stop work, close a coordination-only parent, or start a linked replacement.
+**Goal:** stop work, or start a linked replacement.
 
 ```bash
 # Cancel any non-terminal Task
 myrlet --json cancel '<task-id>' --reason 'superseded'
-
-# Close a coordination-only parent that was never claimed
-myrlet --json finish '<task-id>'
 
 # Create a new Task from an existing definition, linked by sourceTaskId
 myrlet --json retry '<task-id>'
 ```
 
 - `cancelled` is terminal. A later Worker finish report never overwrites it, and cancellation is not proof that a remote process stopped.
-- A claimed Parent ends through its Worker's finish report. Creating Subtasks never finishes a Parent; a coordination-only Parent is closed explicitly.
+- Submit `{"kind":"coordination","title":"Verify"}` with `myrlet --json submit --file group.json`. A group reflects its children. An execution parent ends through its own Worker report.
 - A retry creates a new Task and never cancels or replaces the source. See [Business retry](../architecture/task-model.md#business-retry).
 
 ## Message a running Task (or cancel and pivot)

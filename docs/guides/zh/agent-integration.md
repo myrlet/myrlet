@@ -66,7 +66,7 @@ myrlet --json show '<task-id>'
 
 ### 8. 跟进或重试
 
-- 已领取的父任务通过其 Worker 的 `finished` 报告结束。从未被领取的仅协调父任务可以用 `myrlet finish <task-id>` 关闭。
+- 用 `myrlet --json submit --file group.json` 提交 `{"kind":"coordination","title":"验证"}`。协调任务的状态由子任务决定，执行任务由领取它的 Worker 报告结束。
 - 只有当 Worker 是该任务或某个祖先的有效 owner 时，它才能管理该任务。用 `myrlet take <task-id>` 取得所有权；参见 [任务所有权](../../architecture/authorization.md#task-ownership)。
 - 每个任务都在自己的每任务目录中启动全新的原生 Session。对于多步延续，在新的 `submit --source-task-id <task-id>` 中显式传入具体发现、文件/分支坐标和 Deliverable 引用；要重新运行完全相同的定义，使用 `myrlet retry <task-id>`。复制或重试绝不取消或覆盖源任务。
 - 绝不要假设断开的 Worker 已停止执行。

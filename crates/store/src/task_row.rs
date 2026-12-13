@@ -46,7 +46,8 @@ pub struct TaskRow {
     pub space_id: SpaceId,
     pub title: String,
     pub definition_json: Option<String>,
-    pub status: TaskStatus,
+    /// NULL denotes the coordination kind. Its display state only exists on reads.
+    pub status: Option<TaskStatus>,
     pub owner_worker_id: Option<WorkerId>,
     pub claimed_worker_id: Option<WorkerId>,
     pub slot_id: Option<SlotId>,
@@ -98,9 +99,13 @@ fn read_row(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<TaskRow> {
     let depth: i64 = row.get("depth")?;
     let depth = u8::try_from(depth)
         .map_err(|_| corrupt("depth", format!("stored depth {depth} is out of range")))?;
-    let status: String = row.get("status")?;
-    let status = TaskStatus::parse(&status)
-        .ok_or_else(|| corrupt("status", format!("unknown task status {status}")))?;
+    let status = row
+        .get::<_, Option<String>>("status")?
+        .map(|s| {
+            TaskStatus::parse(&s)
+                .ok_or_else(|| corrupt("status", format!("unknown task status {s}")))
+        })
+        .transpose()?;
     let cancel_state: Option<String> = row.get("cancel_state")?;
     let cancel_state = cancel_state
         .as_deref()

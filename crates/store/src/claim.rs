@@ -69,7 +69,7 @@ pub fn claim_task(
     if let Some(claimed_worker_id) = &row.claimed_worker_id {
         // A lost claim acknowledgement is recovered by replaying the same claim: the
         // owning Worker gets its committed Task and byte-identical context back.
-        let replay = row.status == TaskStatus::Dispatched
+        let replay = row.status == Some(TaskStatus::Dispatched)
             && claimed_worker_id == worker_id
             && row.slot_id.as_ref() == Some(&request.slot_id);
         if replay {
@@ -82,7 +82,8 @@ pub fn claim_task(
     if !worker.may_claim() {
         return Err(StoreError::InvalidTransition);
     }
-    if row.status != TaskStatus::Queued || !are_dependencies_satisfied(&tx, &request.task_id)? {
+    if row.status != Some(TaskStatus::Queued) || !are_dependencies_satisfied(&tx, &request.task_id)?
+    {
         return Err(StoreError::InvalidTransition);
     }
     let inventory = worker.inventory()?.ok_or(StoreError::InvalidTransition)?;

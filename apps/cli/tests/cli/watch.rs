@@ -72,7 +72,7 @@ async fn an_already_terminal_target_returns_without_opening_the_stream() {
     assert_eq!(decision["outcome"], "terminal");
     assert_eq!(
         decision["terminal"],
-        json!([{ "id": "VDEF9MW1430B91M0", "status": "finished" }])
+        json!([{ "kind":"execution", "id": "VDEF9MW1430B91M0", "status": "finished" }])
     );
     assert_eq!(decision["remaining"], json!(["B1HVFTVC1MGC2PSK"]));
 
@@ -105,7 +105,7 @@ async fn a_target_finishing_between_the_initial_read_and_subscription_wakes_the_
     assert_eq!(decision["outcome"], "terminal");
     assert_eq!(
         decision["terminal"],
-        json!([{ "id": "VDEF9MW1430B91M0", "status": "finished" }])
+        json!([{ "kind":"execution", "id": "VDEF9MW1430B91M0", "status": "finished" }])
     );
     assert_eq!(decision["remaining"], json!([]));
     assert_eq!(event_requests(&hub), 1);
@@ -133,7 +133,7 @@ async fn unrelated_events_do_not_wake_and_any_terminal_target_is_reported() {
     assert_eq!(decision["outcome"], "terminal");
     assert_eq!(
         decision["terminal"],
-        json!([{ "id": "B1HVFTVC1MGC2PSK", "status": "cancelled" }])
+        json!([{ "kind":"execution", "id": "B1HVFTVC1MGC2PSK", "status": "cancelled" }])
     );
     assert_eq!(decision["remaining"], json!(["VDEF9MW1430B91M0"]));
     // The first stream carried only an unrelated Task's event; the watch kept waiting.
@@ -234,7 +234,7 @@ async fn a_later_read_timeout_keeps_an_already_confirmed_terminal_target() {
     assert_eq!(decision["outcome"], "terminal");
     assert_eq!(
         decision["terminal"],
-        json!([{ "id": "VDEF9MW1430B91M0", "status": "finished" }])
+        json!([{ "kind":"execution", "id": "VDEF9MW1430B91M0", "status": "finished" }])
     );
     // The unread target stays outstanding and the unfabricated order is preserved.
     assert_eq!(decision["remaining"], json!(["B1HVFTVC1MGC2PSK"]));
@@ -337,7 +337,7 @@ async fn an_expired_cursor_reanchors_then_rereads_authoritative_state() {
     assert_eq!(decision["outcome"], "terminal");
     assert_eq!(
         decision["terminal"],
-        json!([{ "id": "VDEF9MW1430B91M0", "status": "finished" }])
+        json!([{ "kind":"execution", "id": "VDEF9MW1430B91M0", "status": "finished" }])
     );
     assert_eq!(decision["remaining"], json!([]));
 
@@ -378,7 +378,7 @@ async fn a_transient_stream_failure_reconnects_from_the_last_cursor_and_rereads(
     assert_eq!(decision["outcome"], "terminal");
     assert_eq!(
         decision["terminal"],
-        json!([{ "id": "VDEF9MW1430B91M0", "status": "finished" }])
+        json!([{ "kind":"execution", "id": "VDEF9MW1430B91M0", "status": "finished" }])
     );
     assert_eq!(decision["remaining"], json!([]));
 

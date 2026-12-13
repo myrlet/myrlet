@@ -19,7 +19,6 @@ const COMMANDS: &[&str] = &[
     "trigger",
     "cancel",
     "retry",
-    "finish",
     "take",
     "tree",
     "activity",

@@ -1,5 +1,5 @@
 //! Task commands: submission, pending edits, draft creation and manual trigger,
-//! cancellation, coordination-only finish, and ownership takeover.
+//! cancellation, and ownership takeover.
 //!
 //! Every coordination write first authenticates the writer's Task authority: the Admin
 //! principal (`None`) or the effective owner of the Task or one of its ancestors. There is
@@ -8,7 +8,7 @@
 //! The implementations live beside this module, grouped by responsibility: `editing`
 //! (creation and pending edits), `drafts` (draft creation and the explicit manual trigger),
 //! `control` (the write-authority read of a live control request), `lifecycle` (cancel,
-//! coordination finish, dependent promotion), and `ownership` (takeover). This module is the
+//! dependent promotion), and `ownership` (takeover). This module is the
 //! one public surface.
 
 use std::collections::HashSet;
@@ -35,7 +35,7 @@ mod ownership;
 pub use control::{control_target, ControlTarget};
 pub use drafts::{create_draft, trigger_task};
 pub use editing::{create_task, update_task};
-pub use lifecycle::{cancel_task, finish_coordination_task, promote_siblings};
+pub use lifecycle::{cancel_task, promote_siblings};
 pub use ownership::take_ownership;
 
 /// Emit the `task.created` event shared by Task submission and Bundle import.
@@ -52,7 +52,7 @@ pub(crate) fn created_event(
             "parentTaskId": row.parent_task_id.as_ref().map(TaskId::as_str),
             "rootTaskId": row.root_task_id.as_str(),
             "ownerWorkerId": row.owner_worker_id.as_ref().map(protocol::WorkerId::as_str),
-            "status": row.status.as_str(),
+            "status": row.status,
         }),
         now_ms,
     )
@@ -109,7 +109,7 @@ fn insert_new_task(
 fn task_status_events(
     tx: &Transaction<'_>,
     task_id: &TaskId,
-    status: TaskStatus,
+    status: Option<TaskStatus>,
     now_ms: i64,
 ) -> Result<Vec<HubEventEnvelope>, StoreError> {
     let mut events = vec![insert_event(
@@ -117,11 +117,11 @@ fn task_status_events(
         EVENT_TASK_UPDATED,
         &serde_json::json!({
             "taskId": task_id.as_str(),
-            "status": status.as_str(),
+            "status": status,
         }),
         now_ms,
     )?];
-    if status == TaskStatus::Queued {
+    if status == Some(TaskStatus::Queued) {
         events.push(queue_event(tx, task_id, now_ms)?);
     }
     Ok(events)

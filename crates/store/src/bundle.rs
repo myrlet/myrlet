@@ -146,13 +146,18 @@ pub fn import_bundle(
     // External dependencies must exist and stay siblings of the resolved Task.
     for def in &resolved {
         for dependency in &def.dependencies {
-            if internal.contains_key(dependency) {
+            if let Some(&index) = internal.get(dependency) {
+                if resolved[index].kind == protocol::TaskKind::Coordination {
+                    return Err(StoreError::invalid(
+                        "dependencies must be execution siblings",
+                    ));
+                }
                 continue;
             }
             let dep = load_task(&tx, dependency)?;
-            if dep.parent_task_id != def.parent_task_id {
+            if dep.status.is_none() || dep.parent_task_id != def.parent_task_id {
                 return Err(StoreError::invalid(
-                    "dependencies must share the same parent task",
+                    "dependencies must be execution siblings",
                 ));
             }
         }
@@ -177,11 +182,11 @@ pub fn import_bundle(
     let mut eligible_task_ids = Vec::new();
     for id in &ids {
         let row = recompute_readiness(&tx, &load_task(&tx, id)?, now_ms)?;
-        if row.status == TaskStatus::Queued {
+        if row.status == Some(TaskStatus::Queued) {
             eligible_task_ids.push(id.clone());
         }
         events.push(created_event(&tx, &row, now_ms)?);
-        if row.status == TaskStatus::Queued {
+        if row.status == Some(TaskStatus::Queued) {
             events.push(queue_event(&tx, id, now_ms)?);
         }
     }

@@ -1,9 +1,9 @@
 //! Parser for the task-coordination commands: `submit`, `import`, `retry`, `cancel`,
-//! `finish`, `take`, `tree`, `activity`, `eligibility`, and `update <task-id>`.
+//! `take`, `tree`, `activity`, `eligibility`, and `update <task-id>`.
 
 use protocol::{
     is_capability_name, ExecutorKind, SpaceId, TaskDefinition, TaskExecution, TaskId, TaskRouting,
-    TaskTreeDirection, WorkerId, MAX_REQUIRED_CAPABILITIES,
+    TaskTreeDirection, WorkerId, MAX_WORKER_CAPABILITIES,
 };
 
 use crate::CliError;
@@ -112,6 +112,7 @@ pub(super) fn parse_submit(scanner: &mut Scanner) -> Result<Command, CliError> {
         (None, Some(title), Some(prompt)) => (
             None,
             Some(Box::new(TaskDefinition {
+                kind: Default::default(),
                 client_ref: None,
                 parent_task_id: raw.single("--parent-task-id")?.map(TaskId::new),
                 source_task_id: raw.single("--source-task-id")?.map(TaskId::new),
@@ -311,9 +312,9 @@ fn parse_clearable<T>(
 
 /// Validate a replaced capability list: each name well-formed and within the list bound.
 fn parse_capabilities(values: Vec<String>) -> Result<Vec<String>, CliError> {
-    if values.len() > MAX_REQUIRED_CAPABILITIES {
+    if values.len() > MAX_WORKER_CAPABILITIES {
         return Err(usage(format!(
-            "--capability accepts at most {MAX_REQUIRED_CAPABILITIES} names, got {}",
+            "--capability accepts at most {MAX_WORKER_CAPABILITIES} names, got {}",
             values.len()
         )));
     }
@@ -381,7 +382,6 @@ macro_rules! idempotent_task_command {
 idempotent_task_command! {
     parse_retry: "retry" => Retry,
     parse_trigger: "trigger" => Trigger,
-    parse_finish: "finish" => Finish,
     parse_take: "take" => Take,
 }
 

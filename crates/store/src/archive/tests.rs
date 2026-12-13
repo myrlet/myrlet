@@ -23,6 +23,7 @@ fn setup() -> (Connection, TaskId) {
     let task_id = TaskId::new("task_archive");
     let now: i64 = 1_700_000_000_000;
     let definition = TaskDefinition {
+        kind: Default::default(),
         client_ref: None,
         parent_task_id: None,
         source_task_id: None,

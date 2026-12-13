@@ -27,7 +27,7 @@ pub(crate) fn space_value(id: &str, name: &str) -> Value {
 
 pub(crate) fn task(status: &str, claim: Value) -> Value {
     let mut record = json!({
-        "id":"R1DX502S605EFK24","rootTaskId":"R1DX502S605EFK24","depth":1,"status":status,
+        "id":"R1DX502S605EFK24","rootTaskId":"R1DX502S605EFK24","depth":1,"kind":"execution","status":status,
         "ownerWorkerId":"0000000000000000",
         "createdAtMs":10,"updatedAtMs":20,"finishedAtMs":null,
         "task":{
@@ -106,7 +106,7 @@ pub(crate) fn task_list() -> Value {
         "tasks":[{
             "id":"R1DX502S605EFK24","parentTaskId":null,"rootTaskId":"R1DX502S605EFK24","depth":1,
             "sourceTaskId":null,"dependencies":[],"blockedBy":[],"spaceId":"general",
-            "title":"Verify the build","status":"held","createdAtMs":10,
+            "title":"Verify the build","kind":"execution","status":"held","createdAtMs":10,
             "updatedAtMs":20,"finishedAtMs":null,
             "claimedWorkerId":null,"slotId":null,"executorKind":null,
             "progressSummary":{"resolvedSteps":1,"totalSteps":3,"percentage":33},"activityCount":2,
@@ -153,7 +153,7 @@ pub(crate) fn summary_only_read(id: &str) -> Value {
             "dependencies": [],
             "blockedBy": [],
             "title": "Related work",
-            "status": "queued",
+            "kind":"execution", "status": "queued",
         },
         "related": []
     })

@@ -1,10 +1,8 @@
-//! Task lifecycle: cancellation, coordination-only finish, and dependent promotion.
+//! Task lifecycle: cancellation, and dependent promotion.
 
 use rusqlite::{params, Connection, Transaction};
 
-use protocol::{
-    CancelTaskRequest, FinishTaskRequest, HubEventEnvelope, TaskId, TaskRecord, TaskStatus,
-};
+use protocol::{CancelTaskRequest, HubEventEnvelope, TaskId, TaskRecord, TaskStatus};
 
 use super::queue_event;
 use crate::access::{authenticated_coordinator, CoordinationCredential};
@@ -14,12 +12,11 @@ use crate::idempotency::{check_idempotency, digest_request, record_idempotency, 
 use crate::task_row::load_task;
 use crate::tasks::{
     are_dependencies_satisfied, build_record, require_authority, transition_task,
-    EVENT_TASK_CANCELLED, EVENT_TASK_FINISHED,
+    EVENT_TASK_CANCELLED,
 };
-use crate::{CancellationOutcome, TaskMutation};
+use crate::CancellationOutcome;
 
 const OP_CANCEL: &str = "tasks.cancel";
-const OP_FINISH: &str = "tasks.finish";
 
 /// Cancel any non-terminal Task and hand back the claimed Task so the Hub can send
 /// `task.cancel` to its current connection.
@@ -50,7 +47,7 @@ pub fn cancel_task(
     }
     require_authority(&tx, task_id, caller)?;
     let row = load_task(&tx, task_id)?;
-    if row.status.is_terminal() {
+    if row.status.is_some_and(|s| s.is_terminal()) {
         return Err(StoreError::InvalidTransition);
     }
     let claimed = row.claimed_worker_id.clone();
@@ -79,61 +76,6 @@ pub fn cancel_task(
     )?;
     tx.commit()?;
     Ok((record, claimed, Some(event), false))
-}
-
-/// Finish a coordination-only Task that was never claimed, then promote its siblings.
-pub fn finish_coordination_task(
-    conn: &mut Connection,
-    idempotency_key: &str,
-    task_id: &TaskId,
-    request: &FinishTaskRequest,
-    credential: Option<&CoordinationCredential>,
-    now_ms: i64,
-) -> Result<TaskMutation, StoreError> {
-    let digest = digest_request(&serde_json::json!({
-        "taskId": task_id.as_str(),
-        "request": request,
-    }))?;
-    let tx = conn.transaction()?;
-    let caller = authenticated_coordinator(&tx, credential)?;
-    if let Some(hit) = check_idempotency(
-        &tx,
-        IdempotencyScope::new(OP_FINISH, caller, idempotency_key),
-        &digest,
-    )? {
-        let record: TaskRecord = serde_json::from_str(&hit.response_json)?;
-        return Ok((record, Vec::new(), true));
-    }
-    require_authority(&tx, task_id, caller)?;
-    let row = load_task(&tx, task_id)?;
-    if row.status.is_terminal() || row.claimed_worker_id.is_some() {
-        return Err(StoreError::InvalidTransition);
-    }
-    // A coordination-only Task may still be waiting (`held`) or already authorized
-    // (`queued`); either way it was never claimed, so the owner closes it directly through
-    // the same transition table as every other lifecycle write.
-    transition_task(&tx, &row, TaskStatus::Finished, now_ms)?;
-    let mut events = vec![insert_event(
-        &tx,
-        EVENT_TASK_FINISHED,
-        &serde_json::json!({
-            "taskId": task_id.as_str(),
-            "status": TaskStatus::Finished.as_str(),
-            "coordination": true,
-        }),
-        now_ms,
-    )?];
-    events.extend(promote_siblings(&tx, &row, now_ms)?);
-    let record = build_record(&tx, &load_task(&tx, task_id)?)?;
-    record_idempotency(
-        &tx,
-        IdempotencyScope::new(OP_FINISH, caller, idempotency_key),
-        &digest,
-        &serde_json::to_string(&record)?,
-        now_ms,
-    )?;
-    tx.commit()?;
-    Ok((record, events, false))
 }
 
 /// Read the `held` Tasks that declare a dependency on one Task, oldest first.

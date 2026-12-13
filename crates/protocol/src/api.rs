@@ -209,11 +209,6 @@ impl CancelTaskRequest {
     }
 }
 
-/// `POST /v1/tasks/{id}/finish` request for a coordination-only Task.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FinishTaskRequest {}
-
 /// `POST /v1/tasks/{id}/owner` request: take ownership. It carries no fields.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -522,7 +517,6 @@ mod tests {
             serde_json::from_str::<CancelTaskRequest>(r#"{"unknownField":3,"reason":"stop"}"#)
                 .is_err()
         );
-        assert!(serde_json::from_str::<FinishTaskRequest>(r#"{"unknownField":3}"#).is_err());
         assert_eq!(
             serde_json::from_str::<TakeOwnershipRequest>("{}").unwrap(),
             TakeOwnershipRequest {}
@@ -562,7 +556,7 @@ mod tests {
             dependencies: Vec::new(),
             blocked_by: Vec::new(),
             title: "Related".into(),
-            status: TaskStatus::Queued,
+            state: crate::TaskState::Execution(TaskStatus::Queued),
         };
         let value = serde_json::to_value(TaskReadResponse::Related {
             summary: summary.clone(),

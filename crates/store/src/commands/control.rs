@@ -31,7 +31,7 @@ pub fn control_target(
     require_authority(conn, task_id, caller)?;
     let row = load_task(conn, task_id)?;
     Ok(ControlTarget {
-        status: row.status,
+        status: row.status.ok_or(StoreError::InvalidTransition)?,
         claimed_worker_id: row.claimed_worker_id,
         executor_kind: row.executor_kind,
     })

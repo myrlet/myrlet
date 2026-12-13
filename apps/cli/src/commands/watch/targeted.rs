@@ -9,7 +9,7 @@ use std::io::Write;
 use std::time::Duration;
 
 use client::{Client, ClientError, EventStream};
-use protocol::{HubEventEnvelope, TaskId, TaskListQuery, TaskReadResponse, TaskStatus};
+use protocol::{HubEventEnvelope, TaskId, TaskListQuery, TaskReadResponse, TaskState};
 use tokio::time::Instant;
 
 use super::{runtime, Backoff};
@@ -185,7 +185,7 @@ async fn probe(
     targets: &[String],
     deadline: Option<Instant>,
 ) -> Result<Wake, CliError> {
-    let mut statuses: Vec<Option<TaskStatus>> = vec![None; targets.len()];
+    let mut statuses: Vec<Option<TaskState>> = vec![None; targets.len()];
     let mut pending: Vec<usize> = (0..targets.len()).collect();
     let mut backoff = Backoff::new();
     loop {
@@ -230,15 +230,15 @@ async fn probe(
 }
 
 /// The authoritative status carried by a full or limited one-hop Task read.
-fn read_status(read: &TaskReadResponse) -> TaskStatus {
+fn read_status(read: &TaskReadResponse) -> TaskState {
     match read {
-        TaskReadResponse::Full { task, .. } => task.status,
-        TaskReadResponse::Related { summary } => summary.status,
+        TaskReadResponse::Full { task, .. } => task.state,
+        TaskReadResponse::Related { summary } => summary.state,
     }
 }
 
 /// Partition targets into verified terminal entries and remaining IDs, in argument order.
-fn split(targets: &[String], statuses: &[Option<TaskStatus>]) -> (Vec<WatchTerminal>, Vec<String>) {
+fn split(targets: &[String], statuses: &[Option<TaskState>]) -> (Vec<WatchTerminal>, Vec<String>) {
     let mut terminal = Vec::new();
     let mut remaining = Vec::new();
     for (id, status) in targets.iter().zip(statuses) {

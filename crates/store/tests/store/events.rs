@@ -33,11 +33,17 @@ async fn a_mutation_returns_every_event_its_transaction_committed_in_sequence_or
         .unwrap()
         .0
         .task;
-    assert_eq!(dispatched.status, TaskStatus::Dispatched);
+    assert_eq!(
+        dispatched.state,
+        protocol::TaskState::Execution(TaskStatus::Dispatched)
+    );
     let mut dependent_definition = child("dependent", &root.id);
     dependent_definition.dependencies = vec![prerequisite.id.clone()];
     let dependent = submit(&store, "dependent", dependent_definition).await;
-    assert_eq!(dependent.status, TaskStatus::Held);
+    assert_eq!(
+        dependent.state,
+        protocol::TaskState::Execution(TaskStatus::Held)
+    );
 
     let (_, finish_events) = store
         .record_finish(worker(), dispatched.id.clone(), finish(), T0)
@@ -149,7 +155,10 @@ async fn a_cancellation_report_for_a_non_cancelled_task_is_not_recorded() {
     );
     assert!(event.is_none(), "an ignored answer emits no event");
     let task = store.get_task(record.id).await.unwrap();
-    assert_eq!(task.status, TaskStatus::Dispatched);
+    assert_eq!(
+        task.state,
+        protocol::TaskState::Execution(TaskStatus::Dispatched)
+    );
     assert_eq!(
         task.cancel_state, None,
         "the stored cancellation answer is untouched"
@@ -187,7 +196,10 @@ async fn cancelling_an_unclaimed_task_keeps_the_operator_reason() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let record = submit(&store, "unclaimed", definition("unclaimed")).await;
-    assert_eq!(record.status, TaskStatus::Queued);
+    assert_eq!(
+        record.state,
+        protocol::TaskState::Execution(TaskStatus::Queued)
+    );
     assert_eq!(record.claimed_worker_id, None);
 
     let reason = "operator stopped the queued Task";
@@ -209,7 +221,10 @@ async fn cancelling_an_unclaimed_task_keeps_the_operator_reason() {
         "the unclaimed Task has no Worker to notify"
     );
     assert_eq!(event.unwrap().kind, "task.cancelled");
-    assert_eq!(cancelled.status, TaskStatus::Cancelled);
+    assert_eq!(
+        cancelled.state,
+        protocol::TaskState::Execution(TaskStatus::Cancelled)
+    );
     assert_eq!(cancelled.cancel_reason.as_deref(), Some(reason));
 
     let stored = store.get_task(record.id).await.unwrap();
@@ -240,8 +255,8 @@ async fn an_oversized_cancel_reason_is_rejected_before_any_write() {
     assert!(matches!(rejected, Err(StoreError::InvalidInput(_))));
     let unchanged = store.get_task(record.id.clone()).await.unwrap();
     assert_eq!(
-        unchanged.status,
-        TaskStatus::Queued,
+        unchanged.state,
+        protocol::TaskState::Execution(TaskStatus::Queued),
         "validation precedes every durable mutation"
     );
     assert_eq!(unchanged.cancel_reason, None);

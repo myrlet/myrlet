@@ -54,8 +54,8 @@ async fn progress_is_monotonic_and_only_the_claiming_worker_writes() {
     assert!(matches!(foreign, Err(StoreError::Unauthorized)));
     let detail = store.get_task(record.id.clone()).await.unwrap();
     assert_eq!(
-        detail.status,
-        TaskStatus::Dispatched,
+        detail.state,
+        protocol::TaskState::Execution(TaskStatus::Dispatched),
         "Progress is never a verdict"
     );
     let steps = detail.progress.expect("an accepted report is stored");
@@ -141,7 +141,10 @@ async fn finish_without_progress_and_cancel_is_never_overwritten() {
         )
         .await
         .unwrap();
-    assert_eq!(outcome.0.status, TaskStatus::Cancelled);
+    assert_eq!(
+        outcome.0.state,
+        protocol::TaskState::Execution(TaskStatus::Cancelled)
+    );
     assert_eq!(outcome.1, Some(worker()));
     let late = store
         .record_finish(worker(), cancelled.id.clone(), finish(), T0)
@@ -151,8 +154,8 @@ async fn finish_without_progress_and_cancel_is_never_overwritten() {
     assert!(!late.changed);
     assert_eq!(late.task_status, TaskStatus::Cancelled);
     assert_eq!(
-        store.get_task(cancelled.id).await.unwrap().status,
-        TaskStatus::Cancelled
+        store.get_task(cancelled.id).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Cancelled)
     );
 }
 
@@ -313,8 +316,8 @@ async fn finish_releases_ready_siblings_in_the_same_commit() {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(second.id).await.unwrap().status,
-        TaskStatus::Queued
+        store.get_task(second.id).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Queued)
     );
 }
 
@@ -367,7 +370,10 @@ async fn progress_and_result_are_independent_latest_values() {
             .map(|r| r.markdown.as_str()),
         Some("# Draft")
     );
-    assert_eq!(detail.status, TaskStatus::Dispatched);
+    assert_eq!(
+        detail.state,
+        protocol::TaskState::Execution(TaskStatus::Dispatched)
+    );
 
     store
         .record_result(

@@ -48,13 +48,13 @@ pub fn create_task(
     // Submission itself authorizes execution: the new rows decide `held` vs `queued`.
     let row = recompute_readiness(&tx, &row, now_ms)?;
     let mut events = vec![created_event(&tx, &row, now_ms)?];
-    if row.status == TaskStatus::Queued {
+    if row.status == Some(TaskStatus::Queued) {
         events.push(queue_event(&tx, &row.id, now_ms)?);
     }
     let record = build_record(&tx, &row)?;
     let response = SubmitTaskResponse {
         task: record,
-        eligible: row.status == TaskStatus::Queued,
+        eligible: row.status == Some(TaskStatus::Queued),
     };
     record_idempotency(
         &tx,
@@ -97,12 +97,12 @@ pub fn update_task(
     let row = load_task(&tx, task_id)?;
     // A claimed or terminal Task keeps the execution context it was claimed with, so an
     // edit that races a claim fails here.
-    if row.status.is_terminal() || row.status == TaskStatus::Dispatched {
+    if row.status.is_some_and(|s| s.is_terminal()) || row.status == Some(TaskStatus::Dispatched) {
         return Err(StoreError::InvalidTransition);
     }
     let mut def = row.definition()?;
     apply_pending_update(&mut def, request);
-    if row.status == TaskStatus::Draft {
+    if row.status == Some(TaskStatus::Draft) {
         // A draft has not been authorized yet, so it may still lack its prompt.
         validate_draft_definition(&def)?;
     } else {
@@ -188,9 +188,9 @@ fn connect_dependencies(
             return Err(StoreError::invalid("a task cannot depend on itself"));
         }
         let dep = load_task(tx, dependency)?;
-        if &dep.parent_task_id != parent_task_id {
+        if dep.status.is_none() || &dep.parent_task_id != parent_task_id {
             return Err(StoreError::invalid(
-                "dependencies must share the same parent task",
+                "dependencies must be execution siblings",
             ));
         }
         if depends_on(tx, dependency, task_id)? {

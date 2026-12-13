@@ -102,7 +102,7 @@ myrlet --json update '<task-id>' --capability gpu --capability docker
 myrlet --json append '<task-id>' --message 'Skip e2e benchmarks; run unit tests only.'
 myrlet --json append '<task-id>' --message 'Stop editing tests and revert them.' --steer
 myrlet --json cancel '<task-id>'
-myrlet --json finish '<task-id>'   # coordination-only Task that was never claimed
+myrlet --json submit --file group.json   # {"kind":"coordination","title":"Verify"}
 myrlet --json retry '<task-id>'    # new Task linked by sourceTaskId
 ```
 

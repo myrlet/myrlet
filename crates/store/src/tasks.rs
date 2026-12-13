@@ -96,9 +96,9 @@ pub fn place_new_task(
     };
     for dependency in &def.dependencies {
         let dep = load_task(tx, dependency)?;
-        if dep.parent_task_id != def.parent_task_id {
+        if dep.status.is_none() || dep.parent_task_id != def.parent_task_id {
             return Err(StoreError::invalid(
-                "dependencies must share the same parent task",
+                "dependencies must be execution siblings",
             ));
         }
     }
@@ -149,7 +149,7 @@ pub fn insert_task_with_status(
             def.space_id.as_str(),
             def.title,
             serde_json::to_string(def)?,
-            status.as_str(),
+            (def.kind == protocol::TaskKind::Execution).then(|| status.as_str()),
             owner_worker_id.map(WorkerId::as_str),
             now_ms
         ],
@@ -227,7 +227,10 @@ pub fn transition_task(
     next: TaskStatus,
     now_ms: i64,
 ) -> Result<(), StoreError> {
-    if !row.status.can_transition_to(next) {
+    if !row
+        .status
+        .is_some_and(|status| status.can_transition_to(next))
+    {
         return Err(StoreError::InvalidTransition);
     }
     write_task_state(tx, row, next, now_ms)
@@ -276,14 +279,11 @@ pub fn recompute_readiness(
     row: &TaskRow,
     now_ms: i64,
 ) -> Result<TaskRow, StoreError> {
-    if row.status == TaskStatus::Draft
-        || row.status.is_terminal()
-        || row.status == TaskStatus::Dispatched
-    {
+    if !matches!(row.status, Some(TaskStatus::Held | TaskStatus::Queued)) {
         return Ok(row.clone());
     }
     let target = released_status(tx, &row.id)?;
-    if target == row.status {
+    if Some(target) == row.status {
         return Ok(row.clone());
     }
     // Readiness is a lifecycle transition like any other, so it must pass the same

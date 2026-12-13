@@ -101,7 +101,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     space_id           TEXT NOT NULL REFERENCES spaces(id),
     title                  TEXT NOT NULL,
     definition_json        TEXT NOT NULL,
-    status                 TEXT NOT NULL,
+    status                 TEXT,
     owner_worker_id        TEXT,
     claimed_worker_id      TEXT,
     slot_id                TEXT,

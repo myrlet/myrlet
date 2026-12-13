@@ -203,7 +203,7 @@ pub(crate) fn eligibility(
     diagnostics: EligibilityDiagnostics,
 ) -> Result<TaskEligibility, StoreError> {
     let blocked_by: Vec<BlockingDependency> = blocked_dependencies(conn, &row.id)?;
-    let claimable = row.status == TaskStatus::Queued && blocked_by.is_empty();
+    let claimable = row.status == Some(TaskStatus::Queued) && blocked_by.is_empty();
     Ok(TaskEligibility {
         task_id: row.id.clone(),
         claimable,

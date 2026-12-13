@@ -44,7 +44,7 @@ pub fn record_cancellation_report(
     // An answer is only meaningful for a Task the Hub already holds as `cancelled`. Accepting
     // one for any other status would pollute `cancel_state`, and a later real cancel would then
     // replay the stale answer instead of signalling the Harness.
-    if task.status != TaskStatus::Cancelled {
+    if task.status != Some(TaskStatus::Cancelled) {
         return Ok((false, None));
     }
     // The requested state is already durably present: acknowledge it without a new event.

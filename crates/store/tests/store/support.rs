@@ -8,8 +8,8 @@ pub(crate) use std::sync::Arc;
 
 pub(crate) use protocol::{
     ActivityData, ActivityItem, ActivityKind, ActivityStatus, ActivityUploadRequest,
-    CancelTaskRequest, ClaimTaskRequest, FinishReportRequest, FinishTaskRequest, MessageData,
-    MessageRole, PairWorkerRequest, PendingTaskUpdate, PermissionTier, ProgressReportRequest,
+    CancelTaskRequest, ClaimTaskRequest, FinishReportRequest, MessageData, MessageRole,
+    PairWorkerRequest, PendingTaskUpdate, PermissionTier, ProgressReportRequest,
     ResultReportRequest, RunRecord, TaskBundleImportRequest, TaskCancelledPayload, TaskDefinition,
     TaskId, TaskOwnerChangedPayload, TaskRecord, TaskStatus, TaskTreeDirection, ToolCallData,
     Usage, WorkerId, WorkerInventory,
@@ -36,8 +36,12 @@ pub(crate) fn cancel_request() -> CancelTaskRequest {
     serde_json::from_value(serde_json::json!({})).unwrap()
 }
 
-pub(crate) fn finish_request() -> FinishTaskRequest {
-    serde_json::from_value(serde_json::json!({})).unwrap()
+pub(crate) async fn execute(store: &HubStore, id: &TaskId) {
+    store.claim_task(worker(), claim(id), T0).await.unwrap();
+    store
+        .record_finish(worker(), id.clone(), finish(), T0 + 1)
+        .await
+        .unwrap();
 }
 
 pub(crate) fn update_request(dependencies: Vec<TaskId>) -> PendingTaskUpdate {

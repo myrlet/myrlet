@@ -383,6 +383,9 @@ async fn the_exact_budget_commits_and_one_byte_more_does_not() {
             if size == MAX_CONTEXT_BYTES + 1 && limit == MAX_CONTEXT_BYTES
     ));
     let task = store.get_task(over_task).await.unwrap();
-    assert_eq!(task.status, TaskStatus::Queued);
+    assert_eq!(
+        task.state,
+        protocol::TaskState::Execution(TaskStatus::Queued)
+    );
     assert_eq!(task.claimed_worker_id, None);
 }

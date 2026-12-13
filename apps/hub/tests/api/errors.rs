@@ -235,7 +235,6 @@ async fn method_not_allowed_advertises_the_exact_allow_per_registered_route() {
         ("POST", "/v1/tasks//tree".to_string(), "GET, HEAD"),
         ("GET", format!("/v1/tasks/{task_id}/trigger"), "POST"),
         ("GET", format!("/v1/tasks/{task_id}/cancel"), "POST"),
-        ("GET", format!("/v1/tasks/{task_id}/finish"), "POST"),
         ("GET", format!("/v1/tasks/{task_id}/owner"), "POST"),
         ("PATCH", format!("/v1/tasks/{task_id}/control"), "POST"),
         (

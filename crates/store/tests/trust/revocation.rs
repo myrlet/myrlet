@@ -216,7 +216,10 @@ async fn a_revoked_worker_can_no_longer_report_on_its_claim() {
 
     // Nothing was committed after revocation.
     let stored = store.get_task(task.id).await.unwrap();
-    assert_eq!(stored.status, protocol::TaskStatus::Dispatched);
+    assert_eq!(
+        stored.state,
+        protocol::TaskState::Execution(protocol::TaskStatus::Dispatched)
+    );
     assert_eq!(stored.cancel_state, None);
 }
 

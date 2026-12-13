@@ -228,10 +228,6 @@ pub enum TasksCommand {
         idempotency_key: Option<String>,
         reason: Option<String>,
     },
-    Finish {
-        id: String,
-        idempotency_key: Option<String>,
-    },
     Take {
         id: String,
         idempotency_key: Option<String>,

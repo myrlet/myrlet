@@ -292,7 +292,7 @@ fn task_rows_are_read_by_column_name_not_position() {
         )
         .unwrap();
     assert_eq!(row.id, id);
-    assert_eq!(row.status, TaskStatus::Queued);
+    assert_eq!(row.status, Some(TaskStatus::Queued));
     assert_eq!(row.title, "seeded");
 }
 

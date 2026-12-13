@@ -74,7 +74,6 @@ myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
 | `myrlet trigger <task-id> [--idempotency-key <key>]` | Owner or Admin | Manually release an existing `draft` Task under the same Task ID. Validates the complete definition and applies the ordinary readiness rule (`queued` when all dependencies are `finished`, otherwise `held`). Prints `taskId`, `status`, and `nextDraftId` (`null` for an ordinary draft; the one successor draft for a repeat draft). A non-draft, terminal, or already released Task is a conflict; an incomplete definition is invalid input and leaves the draft unchanged |
 | `myrlet retry <task-id> [--idempotency-key <key>]` | Owner or Admin | Business retry: submit a **new** Task with the same definition and `sourceTaskId` = `<task-id>`; never cancels or replaces the source |
 | `myrlet cancel <task-id> [--reason <t>] [--idempotency-key <key>]` | Owner or Admin | Cancel a non-terminal Task |
-| `myrlet finish <task-id> [--idempotency-key <key>]` | Owner or Admin | Finish a coordination-only Task that was never claimed |
 
 | `myrlet take <task-id> [--idempotency-key <key>]` | Owner or Admin | Take ownership of a Task; emits `task.owner_changed` |
 | `myrlet tree <task-id> [--direction ancestors\|descendants] [--max-depth <n>] [--limit <n>]` | Worker, Owner, or Admin | Bounded ancestors/descendants for Owner/Admin; Worker access anchors to its claimed Task and returns one-hop related summaries |

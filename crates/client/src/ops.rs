@@ -3,11 +3,11 @@
 use std::fmt;
 
 use protocol::{
-    ActivityPage, CancelTaskRequest, FinishTaskRequest, GlobalSnapshot, HealthResponse,
-    PendingTaskUpdate, StatsResponse, TakeOwnershipRequest, TaskArchiveFilter,
-    TaskBundleImportRequest, TaskBundleImportResponse, TaskDefinition, TaskEligibility, TaskId,
-    TaskListQuery, TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection,
-    TaskTreeResponse, TriggerTaskRequest, TriggerTaskResponse, SNAPSHOT_SCHEMA_VERSION,
+    ActivityPage, CancelTaskRequest, GlobalSnapshot, HealthResponse, PendingTaskUpdate,
+    StatsResponse, TakeOwnershipRequest, TaskArchiveFilter, TaskBundleImportRequest,
+    TaskBundleImportResponse, TaskDefinition, TaskEligibility, TaskId, TaskListQuery,
+    TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection, TaskTreeResponse,
+    TriggerTaskRequest, TriggerTaskResponse, SNAPSHOT_SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
 use tokio::io::AsyncWriteExt;
@@ -313,23 +313,6 @@ impl Client {
             return Err(invalid_id());
         }
         let path = format!("/v1/tasks/{id}/cancel");
-        let body = self
-            .post(&path, Some(idempotency_key), encode_json(req))
-            .await?;
-        decode_direct(&body)
-    }
-
-    /// Finish a coordination-only Task (`POST /v1/tasks/{id}/finish`).
-    pub async fn finish_task(
-        &self,
-        idempotency_key: &str,
-        id: &TaskId,
-        req: &FinishTaskRequest,
-    ) -> Result<TaskRecord, ClientError> {
-        if !id.is_canonical() {
-            return Err(invalid_id());
-        }
-        let path = format!("/v1/tasks/{id}/finish");
         let body = self
             .post(&path, Some(idempotency_key), encode_json(req))
             .await?;

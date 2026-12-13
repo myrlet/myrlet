@@ -110,7 +110,7 @@ mod tests {
             id: TaskId::new("task_01"),
             root_task_id: TaskId::new("task_01"),
             depth: 1,
-            status: TaskStatus::Queued,
+            state: crate::TaskState::Execution(TaskStatus::Queued),
             owner_worker_id: None,
             created_at_ms: 1,
             updated_at_ms: 1,
@@ -118,6 +118,7 @@ mod tests {
             archived_at_ms: None,
             finished_at_ms: None,
             task: TaskDefinition {
+                kind: Default::default(),
                 client_ref: None,
                 parent_task_id: None,
                 source_task_id: None,

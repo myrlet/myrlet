@@ -67,13 +67,19 @@ async fn finished_and_cancelled_tasks_store_their_own_terminal_stamp() {
     let cancelled = cancelled_task(&store, &worker, "cancelled").await;
 
     let finished = store.get_task(finished).await.unwrap();
-    assert_eq!(finished.status, protocol::TaskStatus::Finished);
+    assert_eq!(
+        finished.state,
+        protocol::TaskState::Execution(protocol::TaskStatus::Finished)
+    );
     assert_eq!(finished.terminal_at_ms, Some(T0 + 100));
     assert_eq!(finished.finished_at_ms, Some(T0 + 100));
     assert_eq!(finished.archived_at_ms, None);
 
     let cancelled = store.get_task(cancelled).await.unwrap();
-    assert_eq!(cancelled.status, protocol::TaskStatus::Cancelled);
+    assert_eq!(
+        cancelled.state,
+        protocol::TaskState::Execution(protocol::TaskStatus::Cancelled)
+    );
     assert_eq!(cancelled.terminal_at_ms, Some(T0 + 200));
     assert_eq!(
         cancelled.finished_at_ms, None,

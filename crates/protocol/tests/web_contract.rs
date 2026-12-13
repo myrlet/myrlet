@@ -53,7 +53,10 @@ fn task_record_fixture_matches_the_rust_wire_shape() {
         Some("claude-sonnet-5-5")
     );
     // Literal wire values the Web unions model.
-    assert_eq!(record.status, TaskStatus::Finished);
+    assert_eq!(
+        record.state,
+        protocol::TaskState::Execution(TaskStatus::Finished)
+    );
     assert_eq!(record.executor_kind, Some(ExecutorKind::Claude));
     assert_eq!(record.cancel_state, None);
     assert_eq!(
@@ -65,7 +68,10 @@ fn task_record_fixture_matches_the_rust_wire_shape() {
 #[test]
 fn snapshot_fixtures_match_the_rust_wire_shape() {
     let summary: SnapshotTaskSummary = assert_round_trip("snapshot-task-summary.json");
-    assert_eq!(summary.status, TaskStatus::Dispatched);
+    assert_eq!(
+        summary.state,
+        protocol::TaskState::Execution(TaskStatus::Dispatched)
+    );
     assert_eq!(summary.cancel_state, Some(CancelState::Uncertain));
     assert_eq!(
         summary.archived_at_ms, None,

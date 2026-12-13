@@ -6,15 +6,25 @@ use crate::support::*;
 async fn submission_authorizes_ready_tasks_and_holds_blocked_ones() {
     let store = HubStore::open_in_memory().unwrap();
     let root = submit(&store, "root", definition("root")).await;
-    assert_eq!(root.status, TaskStatus::Queued);
+    assert_eq!(
+        root.state,
+        protocol::TaskState::Execution(TaskStatus::Queued)
+    );
 
     let first = submit(&store, "a", child("a", &root.id)).await;
-    assert_eq!(first.status, TaskStatus::Queued, "no prerequisites yet");
+    assert_eq!(
+        first.state,
+        protocol::TaskState::Execution(TaskStatus::Queued),
+        "no prerequisites yet"
+    );
 
     let mut blocked_definition = child("b", &root.id);
     blocked_definition.dependencies = vec![first.id.clone()];
     let blocked = submit(&store, "b", blocked_definition).await;
-    assert_eq!(blocked.status, TaskStatus::Held);
+    assert_eq!(
+        blocked.state,
+        protocol::TaskState::Execution(TaskStatus::Held)
+    );
     assert_eq!(blocked.blocked_by.len(), 1);
     assert_eq!(blocked.blocked_by[0].task_id, first.id);
     assert_eq!(blocked.blocked_by[0].status, TaskStatus::Queued);
@@ -132,8 +142,8 @@ async fn an_unmet_listed_capability_keeps_the_task_queued() {
     let unmet = store.claim_task(worker(), claim(&record.id), T0).await;
     assert!(matches!(unmet, Err(StoreError::InvalidTransition)));
     assert_eq!(
-        store.get_task(record.id).await.unwrap().status,
-        TaskStatus::Queued
+        store.get_task(record.id).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Queued)
     );
 }
 
@@ -167,10 +177,13 @@ async fn a_retrying_task_must_reference_an_existing_source() {
     let created = submit(&store, "retry", retry).await;
     assert_ne!(created.id, source.id);
     assert_eq!(created.task.source_task_id, Some(source.id.clone()));
-    assert_eq!(created.status, TaskStatus::Queued);
     assert_eq!(
-        store.get_task(source.id).await.unwrap().status,
-        TaskStatus::Queued,
+        created.state,
+        protocol::TaskState::Execution(TaskStatus::Queued)
+    );
+    assert_eq!(
+        store.get_task(source.id).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Queued),
         "a business retry never cancels or replaces its source"
     );
 }
@@ -192,7 +205,10 @@ async fn bundle_import_is_atomic_and_authorizes_within_one_transaction() {
         "b waits on a"
     );
     let blocked = store.get_task(second.clone()).await.unwrap();
-    assert_eq!((blocked.depth, blocked.status), (2, TaskStatus::Held));
+    assert_eq!(
+        (blocked.depth, blocked.state),
+        (2, protocol::TaskState::Execution(TaskStatus::Held))
+    );
     assert_eq!(blocked.task.dependencies, vec![first]);
     let (replayed, events, replay) = store
         .import_bundle("bundle".into(), bundle_request(), None, T0)

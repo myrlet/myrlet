@@ -52,7 +52,6 @@ fn label(command: &Command) -> &'static str {
         Command::Tasks(TasksCommand::Trigger { .. }) => "trigger",
         Command::Tasks(TasksCommand::Retry { .. }) => "retry",
         Command::Tasks(TasksCommand::Cancel { .. }) => "cancel",
-        Command::Tasks(TasksCommand::Finish { .. }) => "finish",
         Command::Tasks(TasksCommand::Take { .. }) => "take",
         Command::Tasks(TasksCommand::Tree { .. }) => "tree",
         Command::Tasks(TasksCommand::Activity { .. }) => "activity",
@@ -192,7 +191,6 @@ fn every_command_parses_to_its_operation() {
             &["cancel", "R1DX502S605EFK24", "--reason", "stop"],
             "cancel",
         ),
-        (&["finish", "R1DX502S605EFK24"], "finish"),
         (&["take", "R1DX502S605EFK24"], "take"),
         (
             &["tree", "R1DX502S605EFK24", "--direction", "ancestors"],

@@ -8,11 +8,10 @@ use protocol::{
     ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, ArchiveChunkReceipt,
     ArchiveChunkRequest, ArchiveFinalizeReceipt, ArchiveFinalizeRequest, ArtifactChunkRequest,
     ArtifactRegistrationRequest, ArtifactUploadReceipt, CancelTaskRequest, CapabilityListResponse,
-    ClaimTaskRequest, ClaimTaskResponse, FinishTaskRequest, GlobalSnapshot, HubEventEnvelope,
-    LinkRegistrationReceipt, LinkRegistrationRequest, PendingTaskUpdate, StatsResponse,
-    TaskBundleImportRequest, TaskCursor, TaskDefinition, TaskEligibility, TaskId, TaskListQuery,
-    TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection, TaskTreeResponse,
-    TriggerTaskRequest, WorkerId,
+    ClaimTaskRequest, ClaimTaskResponse, GlobalSnapshot, HubEventEnvelope, LinkRegistrationReceipt,
+    LinkRegistrationRequest, PendingTaskUpdate, StatsResponse, TaskBundleImportRequest, TaskCursor,
+    TaskDefinition, TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse,
+    TaskRecord, TaskTreeDirection, TaskTreeResponse, TriggerTaskRequest, WorkerId,
 };
 
 use crate::access::CoordinationCredential;
@@ -76,11 +75,6 @@ store_facade! {
         -> CancellationOutcome
     {
         commands::cancel_task(conn, &idempotency_key, &task_id, &request, caller.as_ref(), now_ms)
-    }
-    finish_coordination_task(idempotency_key: String, task_id: TaskId, request: FinishTaskRequest, caller: Option<CoordinationCredential>, now_ms: i64)
-        -> TaskMutation
-    {
-        commands::finish_coordination_task(conn, &idempotency_key, &task_id, &request, caller.as_ref(), now_ms)
     }
     control_target(task_id: TaskId, caller: Option<CoordinationCredential>)
         -> commands::ControlTarget

@@ -247,16 +247,6 @@ async fn a_worker_without_authority_is_denied_with_not_task_owner() {
             .await
             .map(|_| ()),
         store
-            .finish_coordination_task(
-                "f".into(),
-                task.id.clone(),
-                finish_request(),
-                Some(CoordinationCredential::new(worker(), &token)),
-                T0,
-            )
-            .await
-            .map(|_| ()),
-        store
             .create_task(
                 "child".into(),
                 child("child", &task.id),

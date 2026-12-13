@@ -90,6 +90,7 @@ async fn owner(state: &HubState, worker_id: &WorkerId) -> StreamAuth {
 /// One openable Task, so a test can publish a live event through the store.
 fn task_definition(title: &str) -> protocol::TaskDefinition {
     protocol::TaskDefinition {
+        kind: Default::default(),
         client_ref: None,
         parent_task_id: None,
         source_task_id: None,

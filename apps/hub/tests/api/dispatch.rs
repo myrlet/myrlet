@@ -202,15 +202,21 @@ async fn a_finished_prerequisite_releases_only_ready_dependents() {
     let second_id = second.1["task"]["id"].as_str().unwrap().to_string();
     assert_eq!(second.1["task"]["status"], "held");
 
-    // Finish the coordination-only prerequisite; its dependent becomes eligible.
+    let (_, credential, _socket, connection) = hub.enrolled().await;
+    let claim = json!({"taskId": first_id,"slotId":"slot-1"}).to_string();
+    let claimed = hub
+        .post_worker("/v1/workers/claim", &credential, &connection, &claim)
+        .await;
+    assert_eq!(claimed.0, 200);
     let closed = hub
-        .post_admin(
-            &format!("/v1/tasks/{first_id}/finish"),
-            Some("close-first"),
-            Some("{}"),
+        .post_worker(
+            &format!("/v1/worker/tasks/{first_id}/finish"),
+            &credential,
+            &connection,
+            "{}",
         )
         .await;
-    assert_eq!(closed.0, 200, "{}", closed.1);
+    assert_eq!(closed.0, 200);
     let released = hub.get_admin(&format!("/v1/tasks/{second_id}")).await;
     assert_eq!(released.1["task"]["status"], "queued");
     assert_eq!(released.1["task"]["blockedBy"].as_array().unwrap().len(), 0);

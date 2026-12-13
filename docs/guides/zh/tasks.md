@@ -144,21 +144,18 @@ myrlet --json update '<task-id>' --clear-preferred-worker
 
 ## 取消、结束与重试
 
-**目标：** 停止工作、关闭仅协调的父任务，或启动一个有关联的替代任务。
+**目标：** 停止工作，或启动一个有关联的替代任务。
 
 ```bash
 # 取消任何非终态任务
 myrlet --json cancel '<task-id>' --reason 'superseded'
-
-# 关闭从未被领取的仅协调父任务
-myrlet --json finish '<task-id>'
 
 # 从现有定义创建新任务，并通过 sourceTaskId 关联
 myrlet --json retry '<task-id>'
 ```
 
 - `cancelled` 是终态。之后的 Worker Finish 报告绝不覆盖它，取消也不证明远程进程已停止。
-- 已领取的父任务通过其 Worker 的 Finish 报告结束。创建子任务绝不会结束父任务；仅协调的父任务需显式关闭。
+- 用 `myrlet --json submit --file group.json` 提交 `{"kind":"coordination","title":"验证"}`。协调任务的状态由子任务决定，执行任务由领取它的 Worker 报告结束。
 - 重试会创建新任务，绝不取消或替换源任务。参见[业务重试](../../architecture/task-model.md#business-retry)。
 
 ## 向运行中的 Task 发送消息（或取消并转向）

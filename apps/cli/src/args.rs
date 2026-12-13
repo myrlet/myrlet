@@ -57,7 +57,6 @@ const COMMANDS: &[(&str, CommandParser, &str)] = &[
     ("trigger", tasks::parse_trigger, help::TRIGGER),
     ("cancel", tasks::parse_cancel, help::CANCEL),
     ("retry", tasks::parse_retry, help::RETRY),
-    ("finish", tasks::parse_finish, help::FINISH),
     ("take", tasks::parse_take, help::TAKE),
     ("tree", tasks::parse_tree, help::TREE),
     ("activity", tasks::parse_activity, help::ACTIVITY),
