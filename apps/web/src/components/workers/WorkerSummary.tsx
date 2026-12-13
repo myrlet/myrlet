@@ -158,7 +158,7 @@ export function WorkerDetailCanvas({
               {worker.workerId}
               {copied ? <Check size={12} /> : <Copy size={12} />}
             </button>
-            {(!online || worker.lastSeenAtMs == null || Date.now() - worker.lastSeenAtMs > 30_000) && <span title={worker.lastSeenAtMs == null ? undefined : formatTimestamp(worker.lastSeenAtMs)}>
+            {!online && <span title={worker.lastSeenAtMs == null ? undefined : formatTimestamp(worker.lastSeenAtMs)}>
               Last contact {worker.lastSeenAtMs == null ? "unknown" : formatRelativeTime(worker.lastSeenAtMs)}
             </span>}
           </div>

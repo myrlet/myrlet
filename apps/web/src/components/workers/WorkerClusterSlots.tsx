@@ -12,7 +12,7 @@ import { useMemo } from "react";
 
 import type { ExecutorKind, SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { EXECUTOR_KIND_LABELS } from "../../format";
-import { isWorkerOnline } from "../../model/workerPresence";
+import { isWorkerSchedulable } from "../../model/workerPresence";
 
 const COLORED_KINDS = ["claude", "codex", "pi"] as const;
 
@@ -84,7 +84,7 @@ export function buildClusterSlots(
   let reportedWorkers = 0;
 
   for (const worker of workers) {
-    if (!isWorkerOnline(worker)) {
+    if (!isWorkerSchedulable(worker)) {
       continue;
     }
     if (worker.inventory === null) {

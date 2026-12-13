@@ -4,7 +4,7 @@ import { GitBranch, Layers, ListTree } from "lucide-react";
 import { useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
-import { isWorkerOnline } from "../../model/workerPresence";
+import { isWorkerOnline, isWorkerSchedulable } from "../../model/workerPresence";
 import type { WorkerRecord, SecurityTrustSettings, TaskStatus, UpdateSecurityTrustRequest } from "../../api/types";
 import type { TaskPerspective } from "../../model/taskFilters";
 import type { TaskSpaceSummary } from "../../model/taskSpaces";
@@ -108,7 +108,7 @@ export function WorkspaceChrome({
   const onlineWorkerCount = online.length;
   const totalWorkerCount = workers.length;
   const pendingWorkerCount = workers.filter((w) => !w.revoked && w.approval === "pending").length;
-  const reported = online.filter((w) => w.inventory != null);
+  const reported = online.filter((w) => isWorkerSchedulable(w) && w.inventory != null);
   const occupiedSlotCount = reported.length
     ? reported.reduce((sum, w) => sum + Math.min(w.activeTasks, w.inventory!.slots), 0)
     : "—";

@@ -2,7 +2,7 @@ import { Tooltip } from "../../shared/ui/Tooltip";
 import { ArrowUpRight } from "lucide-react";
 import type { WorkerRecord } from "../../api/types";
 import { formatBytes, metricScopeLabel, ratioPercent } from "../../model/workerMetrics";
-import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
+import { isWorkerOnline, isWorkerSchedulable, workerLabel } from "../../model/workerPresence";
 import { shortWorkerId, workerState } from "./workerFilters";
 
 export function WorkerLaneHeader({ worker, onSelect }: { worker: WorkerRecord; onSelect: () => void }) {
@@ -31,7 +31,7 @@ export function WorkerLaneHeader({ worker, onSelect }: { worker: WorkerRecord; o
             {workerLabel(worker)}
           </strong>
           <span className="lane-count">
-            {online ? `${worker.activeTasks}/${slots ?? "—"} running` : workerState(worker)}
+            {isWorkerSchedulable(worker) ? `${worker.activeTasks}/${slots ?? "—"} running` : workerState(worker)}
           </span>
           <span className="mono" title={`Worker ID · ${worker.workerId}`}>
             {shortWorkerId(worker.workerId)}

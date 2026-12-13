@@ -1,9 +1,9 @@
-/** Worker presence: only a connected, unrevoked, approved Worker is online. */
+/** Live presence and eligibility have separate owners. */
 
 import { describe, expect, it } from "vitest";
 
 import { makeWorker } from "../test/fixtures";
-import { isWorkerOnline } from "./workerPresence";
+import { isWorkerOnline, isWorkerSchedulable } from "./workerPresence";
 
 describe("isWorkerOnline", () => {
   it("treats a missing record as offline", () => {
@@ -20,7 +20,10 @@ describe("isWorkerOnline", () => {
     expect(isWorkerOnline(makeWorker("w1", { online: false, revoked: true }))).toBe(false);
   });
 
-  it("never calls a pending Worker online, even while it is connected", () => {
-    expect(isWorkerOnline(makeWorker("w1", { approval: "pending" }))).toBe(false);
+  it("separates the live connection from approval and delayed last-seen samples", () => {
+    const pending = makeWorker("w1", { approval: "pending", online: true, lastSeenAtMs: null });
+    expect(isWorkerOnline(pending)).toBe(true);
+    expect(isWorkerSchedulable(pending)).toBe(false);
+    expect(isWorkerSchedulable({ ...pending, approval: "approved" })).toBe(true);
   });
 });
