@@ -18,6 +18,8 @@ type WorkersSurfaceProps = Pick<
   | "onUpdateWorker"
   | "onFetchWorkerDetail"
   | "onFetchWorkerMetricsHistory"
+  | "refreshRevision"
+  | "workerRevision"
   | "onSelectTask"
   | "onFocusWorker"
   | "onCopyText"

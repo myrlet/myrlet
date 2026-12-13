@@ -1,8 +1,12 @@
 /**
  * Bounded history loader for one Worker's resource metrics (`GET /v1/workers/{id}/metrics/history`).
  *
+ * - Samples are best effort; history has gaps for periods a Worker did not report.
  * - Preserves last-known samples while refreshing a window (`DESIGN.md`: operator owns viewport).
- * - Appends new samples incrementally via `afterSeq` when `latestSampleSeq` advances.
+ * - Appends new samples via `afterSeq` when the live Snapshot's `latestSampleSeq` advances.
+ * - Reloads the window in the background when `refreshRevision` changes (stream open, reconnect,
+ *   manual refresh, visibility recovery), even when `latestSampleSeq` did not change.
+ * - Keeps at most one read in flight; triggers during a read run once more afterwards.
  * - Caps client paging at 3 pages (600 samples) and reports `truncated: true` honestly when
  *   more samples remain in the selected range.
  */
@@ -71,10 +75,43 @@ function mergeSamplesBySeq(
   return [...bySeq.values()].sort((a, b) => a.sampleSeq - b.sampleSeq);
 }
 
+/** Foreground window load, background window reload, or incremental append. */
+type HistoryRead = "window" | "reload" | "append";
+
+async function readWindow(
+  fetcher: FetchWorkerMetricsHistory,
+  workerId: string,
+  fromMs: number,
+  toMs: number,
+  signal: AbortSignal,
+): Promise<{ samples: WorkerMetricSampleRecord[]; hasMore: boolean }> {
+  const collected: WorkerMetricSampleRecord[] = [];
+  let afterSeq: number | undefined;
+  let hasMore = false;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const response = await fetcher(workerId, { fromMs, toMs, afterSeq, limit: PAGE_LIMIT }, signal);
+    collected.push(...response.samples);
+    /* A superseded read stops paging; the caller discards its result. */
+    if (signal.aborted) break;
+    if (response.nextAfterSeq === null) {
+      hasMore = false;
+      break;
+    }
+    afterSeq = response.nextAfterSeq;
+    hasMore = true;
+  }
+  return { samples: mergeSamplesBySeq([], collected, fromMs), hasMore };
+}
+
+function lastSeqOf(samples: readonly WorkerMetricSampleRecord[]): number | null {
+  return samples.length > 0 ? samples[samples.length - 1]!.sampleSeq : null;
+}
+
 export function useWorkerMetricsHistory(
   workerId: string,
   latestSampleSeq: number | null,
   fetcher?: FetchWorkerMetricsHistory,
+  refreshRevision = 0,
 ): WorkerMetricsHistoryState {
   const [windowKey, setWindowKey] = useState<MetricsWindowKey>("1h");
   const [samples, setSamples] = useState<WorkerMetricSampleRecord[]>([]);
@@ -86,122 +123,125 @@ export function useWorkerMetricsHistory(
   const [reloadNonce, setReloadNonce] = useState(0);
 
   const lastSeqRef = useRef<number | null>(null);
-  const workerIdRef = useRef<string>(workerId);
+  const latestRef = useRef(latestSampleSeq);
+  /** Bumped by every foreground load and unmount; a read from an older generation is discarded. */
+  const generationRef = useRef(0);
+  const busyRef = useRef(false);
+  const queuedRef = useRef<Exclude<HistoryRead, "window"> | null>(null);
+  const controllerRef = useRef<AbortController | null>(null);
 
-  /* Reset history when switching to a different Worker. */
   useEffect(() => {
-    if (workerIdRef.current !== workerId) {
-      workerIdRef.current = workerId;
-      lastSeqRef.current = null;
-      setSamples([]);
-      setError(null);
-      setTruncated(false);
-    }
-  }, [workerId]);
+    latestRef.current = latestSampleSeq;
+  }, [latestSampleSeq]);
 
-  /* Full window load on Worker change, window change, or explicit Retry. */
+  const read = useCallback(
+    async (generation: number, first: HistoryRead): Promise<void> => {
+      if (!fetcher) return;
+      const key = `${workerId}/${windowKey}`;
+      busyRef.current = true;
+      let next: HistoryRead | null = first;
+      while (next !== null && generation === generationRef.current) {
+        const afterSeq = lastSeqRef.current;
+        /* An append with nothing loaded yet reads the whole window instead. */
+        const kind: HistoryRead = next === "append" && afterSeq === null ? "reload" : next;
+        /* The sample that triggered an append may already have arrived with an earlier read. */
+        const covered = kind === "append" && (latestRef.current ?? -Infinity) <= afterSeq!;
+        const controller = new AbortController();
+        controllerRef.current = controller;
+        const toMs = Date.now();
+        const fromMs = Math.max(0, toMs - durationForWindow(windowKey));
+        try {
+          if (kind === "append" && !covered) {
+            const response = await fetcher(
+              workerId,
+              { fromMs, toMs, afterSeq: afterSeq!, limit: PAGE_LIMIT },
+              controller.signal,
+            );
+            if (generation !== generationRef.current) return;
+            if (response.samples.length > 0) {
+              lastSeqRef.current = Math.max(afterSeq!, lastSeqOf(response.samples) ?? afterSeq!);
+              setSamples((previous) => mergeSamplesBySeq(previous, response.samples, fromMs));
+            }
+            if (response.nextAfterSeq !== null) setTruncated(true);
+          } else if (kind !== "append") {
+            const loaded = await readWindow(fetcher, workerId, fromMs, toMs, controller.signal);
+            if (generation !== generationRef.current) return;
+            lastSeqRef.current = lastSeqOf(loaded.samples);
+            setSamples(loaded.samples);
+            setTruncated(loaded.hasMore);
+            setError(null);
+          }
+        } catch (loadError) {
+          if (generation !== generationRef.current) return;
+          /* A failed append keeps the chart; the next sample hint reads again. A failed
+             reload keeps last-known samples visible and states that the refresh failed. */
+          if (!isAbortError(loadError) && kind !== "append") {
+            if (kind === "window") {
+              lastSeqRef.current = null;
+              setSamples([]);
+              setTruncated(false);
+            }
+            setError(loadError instanceof Error ? loadError.message : "Could not load resource history");
+          }
+        } finally {
+          if (kind === "window" && generation === generationRef.current) {
+            setResolvedWindow(key);
+            setLoading(false);
+          }
+        }
+        next = queuedRef.current;
+        queuedRef.current = null;
+      }
+      if (generation === generationRef.current) busyRef.current = false;
+    },
+    [fetcher, workerId, windowKey],
+  );
+
+  /* Foreground load on Worker change, window change, or explicit Retry. */
   useEffect(() => {
     if (!fetcher) return;
-    const controller = new AbortController();
-    let cancelled = false;
+    const generation = ++generationRef.current;
+    controllerRef.current?.abort();
+    queuedRef.current = null;
+    lastSeqRef.current = null;
+    setLoading(true);
+    setError(null);
+    void read(generation, "window");
+    return () => {
+      generationRef.current += 1;
+      controllerRef.current?.abort();
+      queuedRef.current = null;
+      busyRef.current = false;
+    };
+  }, [fetcher, read, reloadNonce]);
 
-    const loadWindow = async (): Promise<void> => {
-      lastSeqRef.current = null;
-      setLoading(true);
-      setError(null);
-      const toMs = Date.now();
-      const fromMs = Math.max(0, toMs - durationForWindow(windowKey));
-
-      try {
-        const collected: WorkerMetricSampleRecord[] = [];
-        let afterSeq: number | undefined;
-        let hasMore = false;
-
-        for (let page = 0; page < MAX_PAGES; page += 1) {
-          const response = await fetcher(
-            workerId,
-            { fromMs, toMs, afterSeq, limit: PAGE_LIMIT },
-            controller.signal,
-          );
-          if (cancelled) return;
-          collected.push(...response.samples);
-          if (response.nextAfterSeq === null) {
-            hasMore = false;
-            break;
-          }
-          afterSeq = response.nextAfterSeq;
-          hasMore = true;
-        }
-
-        if (cancelled) return;
-        const merged = mergeSamplesBySeq([], collected, fromMs);
-        lastSeqRef.current =
-          merged.length > 0 ? merged[merged.length - 1]!.sampleSeq : null;
-        setSamples(merged);
-        setTruncated(hasMore);
-      } catch (loadError) {
-        if (cancelled || isAbortError(loadError)) return;
-        setSamples([]); setTruncated(false);
-        setError(
-          loadError instanceof Error
-            ? loadError.message
-            : "Could not load resource history",
-        );
-      } finally {
-        if (!cancelled) { setResolvedWindow(requestKey); setLoading(false); }
+  const request = useCallback(
+    (kind: Exclude<HistoryRead, "window">) => {
+      if (!fetcher) return;
+      if (busyRef.current) {
+        queuedRef.current = queuedRef.current === "reload" || kind === "reload" ? "reload" : "append";
+        return;
       }
-    };
+      void read(generationRef.current, kind);
+    },
+    [fetcher, read],
+  );
 
-    void loadWindow();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [fetcher, workerId, windowKey, reloadNonce, requestKey]);
-
-  /* Incremental append when a newer sample arrives on the live Snapshot. */
+  /* A newer sample on the live Snapshot: append it. */
+  const seenLatestRef = useRef(latestSampleSeq);
   useEffect(() => {
-    if (!fetcher || latestSampleSeq === null) return;
-    const currentLast = lastSeqRef.current;
-    if (currentLast === null || latestSampleSeq <= currentLast) return;
+    if (latestSampleSeq === seenLatestRef.current) return;
+    seenLatestRef.current = latestSampleSeq;
+    if (latestSampleSeq !== null) request("append");
+  }, [latestSampleSeq, request]);
 
-    const controller = new AbortController();
-    let cancelled = false;
-    const toMs = Date.now();
-    const fromMs = Math.max(0, toMs - durationForWindow(windowKey));
-
-    void fetcher(
-      workerId,
-      {
-        fromMs,
-        toMs,
-        afterSeq: currentLast ?? undefined,
-        limit: PAGE_LIMIT,
-      },
-      controller.signal,
-    )
-      .then((response) => {
-        if (cancelled || response.samples.length === 0) return;
-        setSamples((previous) => {
-          const merged = mergeSamplesBySeq(previous, response.samples, fromMs);
-          lastSeqRef.current =
-            merged.length > 0 ? merged[merged.length - 1]!.sampleSeq : lastSeqRef.current;
-          return merged;
-        });
-        if (response.nextAfterSeq !== null) {
-          setTruncated(true);
-        }
-      })
-      .catch((appendError) => {
-        if (cancelled || isAbortError(appendError)) return;
-        /* Keep existing history visible; transient append failure does not wipe chart. */
-      });
-
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [fetcher, workerId, windowKey, latestSampleSeq]);
+  /* The live stream (re)opened or the operator refreshed: samples may have arrived unseen. */
+  const seenRevisionRef = useRef(refreshRevision);
+  useEffect(() => {
+    if (refreshRevision === seenRevisionRef.current) return;
+    seenRevisionRef.current = refreshRevision;
+    request("reload");
+  }, [refreshRevision, request]);
 
   const retry = useCallback(() => {
     setReloadNonce((n) => n + 1);

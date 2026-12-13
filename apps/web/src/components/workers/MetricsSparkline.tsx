@@ -3,6 +3,8 @@
  *
  * Truthfulness rules:
  * - `null` values break the stroke into disjoint segments (never drawn as `0`).
+ * - Reporting gaps (`gaps[i]`: nothing reported before sample `i`) break the stroke too, so a
+ *   period without samples is never drawn as an interpolated slope.
  * - Measured `0` is drawn honestly on the baseline.
  * - Hover/pointer scrubbing is supplementary; primary values remain visible outside hover.
  */
@@ -19,6 +21,8 @@ export interface MetricsSparklineProps {
   readonly label: string;
   readonly timestamps: readonly number[];
   readonly series: readonly SparklineSeries[];
+  /** `true` at index `i` when no sample was reported between samples `i - 1` and `i`. */
+  readonly gaps?: readonly boolean[];
   /** Optional explicit upper bound (e.g., capacityCores or capacityBytes). */
   readonly maxBound?: number | null;
   readonly formatScale?: (value: number) => string;
@@ -30,19 +34,29 @@ const WIDTH = 240;
 const HEIGHT = 42;
 const PAD_X = 2;
 const PAD_Y = 4;
+const NO_GAPS: readonly boolean[] = [];
 
 interface Point {
   readonly x: number;
   readonly y: number;
 }
 
-function buildSegments(values: readonly (number | null)[], xs: readonly number[], maxVal: number): Point[][] {
+function buildSegments(
+  values: readonly (number | null)[],
+  xs: readonly number[],
+  maxVal: number,
+  gaps: readonly boolean[],
+): Point[][] {
   const segments: Point[][] = [];
   let current: Point[] = [];
   const plotHeight = HEIGHT - PAD_Y * 2;
 
   for (let i = 0; i < values.length; i += 1) {
     const v = values[i];
+    if (gaps[i] && current.length > 0) {
+      segments.push(current);
+      current = [];
+    }
     if (v === null || !Number.isFinite(v) || v < 0) {
       if (current.length > 0) {
         segments.push(current);
@@ -69,6 +83,7 @@ export function MetricsSparkline({
   label,
   timestamps,
   series,
+  gaps = NO_GAPS,
   maxBound = null,
   formatScale,
   activeIndex,
@@ -113,11 +128,11 @@ export function MetricsSparkline({
     const computedPaths = series.map((s) => ({
       id: s.id,
       stroke: s.stroke,
-      segments: buildSegments(s.values, computedXs, effectiveMax),
+      segments: buildSegments(s.values, computedXs, effectiveMax, gaps),
     }));
 
     return { xs: computedXs, paths: computedPaths, hasData: foundAny, scale: effectiveMax };
-  }, [count, maxBound, series, timestamps]);
+  }, [count, gaps, maxBound, series, timestamps]);
 
   const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>): void => {
     if (count === 0) return;
@@ -154,7 +169,7 @@ export function MetricsSparkline({
         viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
         preserveAspectRatio="none"
         role="img"
-        aria-label={label}
+        aria-label={gaps.includes(true) ? `${label}, with gaps where no samples were reported` : label}
         onPointerMove={handlePointerMove}
         onPointerLeave={() => onHoverIndex(null)}
       >

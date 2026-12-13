@@ -8,6 +8,7 @@ import {
   formatCores,
   metricScopeLabel,
   metricsFreshnessLabel,
+  metricSampleGaps,
   ratioPercent,
 } from "./workerMetrics";
 
@@ -83,5 +84,13 @@ describe("workerMetrics formatters", () => {
     expect(summary.cpuText).toBe("1.25c/2c");
     expect(summary.memText).toBe("1 GiB/4 GiB");
     expect(summary.diskFreeText).toBe("50 GiB free");
+  });
+
+  it("marks a gap where best-effort samples were not reported, never across normal cadence", () => {
+    const at = (seconds: number) => ({ sampledAtMs: 1_796_730_000_000 + seconds * 1000 });
+    // 10 s cadence, two dropped ticks (30 s), then a Worker offline for five minutes.
+    expect(metricSampleGaps([at(0), at(10), at(40), at(340), at(350)])).toEqual([false, false, false, true, false]);
+    expect(metricSampleGaps([])).toEqual([]);
+    expect(metricSampleGaps([at(0)])).toEqual([false]);
   });
 });

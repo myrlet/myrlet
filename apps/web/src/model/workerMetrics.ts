@@ -107,6 +107,20 @@ export function metricsFreshnessLabel(freshness: MetricsFreshness): string {
   }
 }
 
+/**
+ * Longest spacing between neighbouring samples that still reads as one series.
+ * Workers sample every 10 s and the freshness budget is 30 s; samples are best effort
+ * and are dropped while offline, so a longer spacing is a gap, not a slope.
+ */
+export const METRIC_GAP_MS = 30_000;
+
+/** `true` at index `i` when no sample was reported between samples `i - 1` and `i`. */
+export function metricSampleGaps(samples: readonly { readonly sampledAtMs: number }[]): boolean[] {
+  return samples.map(
+    (sample, index) => index > 0 && sample.sampledAtMs - samples[index - 1]!.sampledAtMs > METRIC_GAP_MS,
+  );
+}
+
 export interface CompactWorkerMetrics {
   readonly cpuText: string | null;
   readonly memText: string | null;

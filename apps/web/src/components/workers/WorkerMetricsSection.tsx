@@ -10,6 +10,7 @@ import {
   formatCores,
   metricScopeLabel,
   metricsFreshnessLabel,
+  metricSampleGaps,
   ratioPercent,
 } from "../../model/workerMetrics";
 import { MetricsSparkline } from "./MetricsSparkline";
@@ -23,6 +24,8 @@ export interface WorkerMetricsSectionProps {
   readonly worker: WorkerRecord;
   readonly online: boolean;
   readonly onFetchMetricsHistory?: FetchWorkerMetricsHistory;
+  /** Changes when the live stream (re)opens or the operator refreshes; reloads history. */
+  readonly refreshRevision?: number;
 }
 
 function MeterBar({ percent, stale }: { readonly percent: number | null; readonly stale: boolean }) {
@@ -40,11 +43,21 @@ function MeterBar({ percent, stale }: { readonly percent: number | null; readonl
   );
 }
 
-export function WorkerMetricsSection({ worker, online, onFetchMetricsHistory }: WorkerMetricsSectionProps) {
+export function WorkerMetricsSection({
+  worker,
+  online,
+  onFetchMetricsHistory,
+  refreshRevision,
+}: WorkerMetricsSectionProps) {
   const { latest, freshness } = worker.metrics;
   const [hoverSeq, setHoverSeq] = useState<number | null>(null);
 
-  const history = useWorkerMetricsHistory(worker.workerId, latest?.sampleSeq ?? null, onFetchMetricsHistory);
+  const history = useWorkerMetricsHistory(
+    worker.workerId,
+    latest?.sampleSeq ?? null,
+    onFetchMetricsHistory,
+    refreshRevision,
+  );
 
   // Share the sample identity across all three charts, even as the time window slides.
   const index = hoverSeq == null ? -1 : history.samples.findIndex((sample) => sample.sampleSeq === hoverSeq);
@@ -56,6 +69,7 @@ export function WorkerMetricsSection({ worker, online, onFetchMetricsHistory }: 
   const isStale = freshness === "stale" || !online;
 
   const timestamps = useMemo(() => history.samples.map((sample) => sample.sampledAtMs), [history.samples]);
+  const gaps = useMemo(() => metricSampleGaps(history.samples), [history.samples]);
   const cpuSeries = useMemo(
     () => [
       {
@@ -119,6 +133,7 @@ export function WorkerMetricsSection({ worker, online, onFetchMetricsHistory }: 
         label={label}
         timestamps={timestamps}
         series={series}
+        gaps={gaps}
         maxBound={maxBound}
         formatScale={formatScale}
         activeIndex={hoverIndex}
