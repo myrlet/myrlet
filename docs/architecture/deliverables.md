@@ -2,12 +2,13 @@
 
 Every Task has exactly **one logical Deliverable**. A Deliverable is a Task-owned container for the outputs produced by that Task. It is not a Task, execution, status, or separately scheduled resource, and it has no independent ID: the Task ID is its identity.
 
-The Deliverable contains four independent parts:
+The Deliverable contains three independent parts:
 
-- **Summary** — the last Assistant text passively captured from the Harness's native output.
-- **Result** — the latest Markdown report written by the Harness to its Task-local result file.
+- **Result** — the latest Task-wide Markdown report written by the Harness to its Task-local result file.
 - **Artifacts** — zero or more files explicitly registered as Task outputs and stored by the Hub.
 - **Links** — zero or more references to external resources.
+
+There is no separate Summary part. Per-Round output is owned by the Round model ([Harness integration — Rounds](harness-integration.md#rounds)) and is not part of the Deliverable.
 
 A file produced for delivery belongs in Artifacts. A resource that already lives elsewhere belongs in Links. Myrlet does not mirror or proxy external resources.
 
@@ -18,7 +19,6 @@ The full Task detail response always contains one Deliverable object, even when 
 ~~~json
 {
   "deliverable": {
-    "summary": null,
     "result": null,
     "artifacts": [],
     "links": []
@@ -31,7 +31,6 @@ A populated example:
 ~~~json
 {
   "deliverable": {
-    "summary": "Implemented authentication and added regression tests.",
     "result": {
       "markdown": "# Implementation report\n\n- Added OAuth integration\n- Added regression tests",
       "sha256": "…",
@@ -57,30 +56,20 @@ A populated example:
 }
 ~~~
 
-- Summary and Result are nullable single values. Artifacts and Links are collections.
+- Result is a nullable single value. Artifacts and Links are collections.
 - Artifact and Link IDs are opaque and unique within their Task. They are independent of filenames and URLs. IDs use the path-safe ASCII form `[a-z][a-z0-9_-]{0,63}`; the Hub validates the form and rejects separators or dot segments before using an Artifact ID as a filesystem path component.
 - The Task detail projection, visibility, and list/Snapshot behavior are owned by [Hub API](hub-api.md) and [Authorization](authorization.md).
 
 ## Part semantics
 
-### Summary
-
-Summary is the last Assistant text emitted by the Harness. It is captured passively from the structured output already collected for Activity.
-
-- It is the Harness's text, not a new LLM-generated summary.
-- Myrlet does not inject a prompt, hook, plugin, MCP server, or extra model call to produce it.
-- It is plain text and remains untrusted output.
-- Summary and the Activity timeline are separate projections. Intermediate Assistant messages remain Activity items; the latest Assistant text is also stored as the Deliverable Summary.
-
-The Harness-specific source mapping and Activity reporting are owned by [Harness integration — Activity capture](harness-integration.md#activity-capture).
-
 ### Result
 
-Result is the latest Markdown content written by the Harness to its Task-local result file, `result.md`.
+Result is the one actively maintained Task-wide Markdown deliverable. The Harness writes it to its Task-local `result.md` and the Worker reconciles it; it may be appended or replaced across Rounds and is not a concatenation or generated synthesis of Round Results.
 
 - The Worker remains the only component that reads and synchronizes the file; it never creates, writes, or edits it.
-- Result is separate from Summary. A client may display Result when present and fall back to Summary otherwise.
-- Result updates never replace or clear Summary, and Summary updates never replace or clear Result.
+- Result is distinct from the per-Round Result. A Round Result is the last complete assistant message or real output of that Round, captured from native evidence and read through the Round routes; it is never carried over from a previous Round and never becomes the Task Result automatically.
+- Result is not an LLM-generated summary, a verdict, or native output. A client displays the Task Result separately from Round Results and Round Progress.
+- Result updates are independent of Artifacts, Links, and Round settlement.
 
 The file-safety, absence/empty handling, hash, observation stamp, and reconciliation rules are owned by [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files).
 
@@ -123,9 +112,9 @@ Myrlet stores the URL and optional title only. It does not fetch, proxy, mirror,
 
 ## Independent updates
 
-The four parts are updated independently; there is no whole-Deliverable replacement operation.
-Updating or clearing one part never overwrites another. Deliverable updates never change Task status
-or Progress, and Activity and the raw stdout archive remain separate.
+The three parts are updated independently; there is no whole-Deliverable replacement operation.
+Updating or clearing one part never overwrites another. Deliverable updates never change Task status,
+Round settlement, or Progress, and Activity and the raw stdout archive remain separate.
 
 ## Harness-facing CLI
 
@@ -143,4 +132,4 @@ These commands use the Worker's existing local control socket and LocalReply con
 - No Artifact revision history, mutable Artifact contents, or cross-Task content deduplication.
 - No automatic workspace/repository scanning or implicit Artifact/Link discovery.
 - No fetching, proxying, mirroring, or caching external Links.
-- No changes to Task lifecycle, Progress semantics, Activity capture, raw archive semantics, or Harness configuration.
+- No changes to Task lifecycle, Round semantics, Progress, Activity capture, raw archive semantics, or Harness configuration.

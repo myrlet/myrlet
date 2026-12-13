@@ -1,7 +1,7 @@
 # Task Model
 
 A **Task** is the durable unit of work owned by Hub, and the single identity of a Hub-to-Worker handoff. A Subtask is an ordinary Task with `parentTaskId` set.
-A Task is claimed at most once; the claim records the executing Worker and Slot on the Task itself. `preferredWorkerId` is a soft routing preference and never grants assignment, execution authority, or read visibility.
+A Task is claimed at most once; the claim records the executing Worker and Slot in the Task's `task_claims` association and retains it across Rounds and Idle. `preferredWorkerId` is a soft routing preference and never grants assignment, execution authority, or read visibility.
 A `draft` Task captures reusable work without authorizing execution. It has a stable Task ID from creation, is visible and editable like any unclaimed Task, and is released by an authorized manual or scheduled trigger. Drafts are never claimed implicitly.
 Harness Sessions and Harness-managed Workspaces are private to the Harness and are not Task fields or Myrlet identities. A Task's [Space](spaces.md) is a Myrlet logical grouping with at most one optional [Space Prompt](context.md#scoped-prompts), never a Harness Workspace or filesystem workspace.
 
@@ -41,8 +41,8 @@ A `draft` is a normal Task row with a stable Task ID and the stored `draft` stat
 
 - **Visibility and counts**: a draft appears in the Space, `GET /v1/tasks` (including `?status=draft`), Task detail and tree reads, the Snapshot, and `GET /v1/stats` as its own `tasks.draft` count. It is excluded from the active/queued backlog, `queued.count`, `dependencyReady`, wakeup selection, and claim candidates.
 - **No implicit release**: available Workers, free Slots and satisfied dependencies never release a draft. An unscheduled draft waits for manual trigger.
-- **Trigger**: `POST /v1/tasks/{id}/trigger` requires `Idempotency-Key` and the same Task write authority as an edit. It validates the complete executable definition, the listed required capabilities, the referenced Space, and dependency validity before writing. It then applies the ordinary [readiness rule](#submission-and-readiness) at that moment: every declared dependency is already `finished` gives `queued`, otherwise `held`. The existing Task ID never changes; a Worker claim then moves it to `dispatched` as usual.
-- **Eligible statuses**: only a `draft` can be triggered. A `held`, `queued`, `dispatched`, `finished`, or `cancelled` Task returns `409 InvalidTransition`; a cancelled draft is terminal. An incomplete definition is `400 InvalidInput` and leaves the Task `draft`.
+- **Trigger**: `POST /v1/tasks/{id}/trigger` requires `Idempotency-Key` and the same Task write authority as an edit. It validates the complete executable definition, the listed required capabilities, the referenced Space, and dependency validity before writing. It then applies the ordinary [readiness rule](#submission-and-readiness) at that moment: every declared dependency is already `finished` gives `queued`, otherwise `held`. The existing Task ID never changes; a Worker claim then moves it to `starting` as usual.
+- **Eligible statuses**: only a `draft` can be triggered. A `held`, `queued`, `starting`, `running`, `idle`, `closing`, `finished`, or `cancelled` Task returns `409 InvalidTransition`; a cancelled draft is terminal. An incomplete definition is `400 InvalidInput` and leaves the Task `draft`.
 - **Repeat**: a draft may set `repeat` (default `false`). A repeat draft's successful trigger releases the original ID and creates **exactly one** successor draft in the same SQLite transaction. The response returns `{ taskId, status, nextDraftId }`; for an ordinary draft `nextDraftId` is `null`. The successor is immediately visible, independently editable, and may stay a draft indefinitely. Triggering it later releases it and creates the next draft. Finishing, cancelling, or failing the released Task never triggers the successor.
 - **Atomicity and replay**: definition validation, the draft transition, and successor creation commit or roll back together. An invalid definition or failed successor insert leaves the original `draft` with no extra Task. Idempotency is caller-scoped: a retry with the same key returns the original receipt including the same `nextDraftId`; two concurrent requests with different keys can perform the draft transition at most once, and the loser receives `409 InvalidTransition`.
 - **Scheduled trigger**: `triggerAtMs` is a nonnegative UTC Unix millisecond instant. `repeatEverySeconds` requires both `repeat` and an instant. It is a positive whole number of seconds. All timestamps and interval arithmetic must fit signed 64-bit milliseconds. Reject schedules on submit, import and non-draft edits. On a draft patch, omission preserves a field, `null` clears it, and clearing the instant clears both. See [standing authority](authorization.md#task-ownership).
@@ -70,37 +70,62 @@ The successor is a new Task. Its exact field treatment is:
 | `clientRef` | Cleared to `null`; it is a bundle-local correlation of the original submission and is not reused by a new Task. |
 | `blockedBy`, `subtree` | Derived from stored rows; never copied. |
 | Claim and Slot (`claimedWorkerId`, `slotId`, `executorKind`, `claimedAtMs`, claim context snapshot) | Never copied. |
-| Runtime and evidence (`cancelState`, `cancelReason`, `finishedAtMs`, `terminalAtMs`, `archivedAtMs`, Progress, Deliverable Summary/Result/Artifacts/Links, Activity count and items, run record, raw archive) | Never copied. |
+| Runtime and evidence (`cancelState`, `cancelReason`, `finishedAtMs`, `terminalAtMs`, `archivedAtMs`, Rounds, Progress, Task Result, Artifacts/Links, Activity count and items, run record, raw archive) | Never copied. |
 | Idempotency keys | Never copied; the trigger keeps its own caller-scoped key. |
 
 An edit to the successor affects only the successor and the drafts copied from it later; the released Task's definition and evidence are untouched.
 
 ## Lifecycle
 
-Every Execution Task has one Hub-owned `status` from six values:
+A Task is the unit of work; a [Round](#rounds) is the unit of interaction. Every Execution Task has one Hub-owned `status` from nine values:
 
 | Status | Meaning |
 | --- | --- |
 | `draft` | Captured, visible, and editable, but not authorized for execution. Unclaimable until released by a trigger. |
 | `held` | Submitted or triggered, but at least one dependency is not `finished`. Not claimable. |
 | `queued` | Authorized and readiness-satisfied, waiting for an eligible Worker to claim it. No claim yet. |
-| `dispatched` | A Worker claimed the Task; the Task records its `claimedWorkerId` and `slotId`. |
-| `finished` | The claiming Worker reported that handling ended. Not a success/failure verdict. |
+| `starting` | The Worker has claimed a Slot or accepted input from Idle. Execution has yet to open a Round. |
+| `running` | Actual execution evidence opened a Round. |
+| `idle` | No Round is open and the claim is retained. The native execution may still offer live control; Idle is not suspension, requeue, Session restoration, or Slot release. |
+| `closing` | Close was accepted or automatic closing started. Previously accepted work drains; no new input is accepted. A Round that begins from already-accepted input stays in `closing`. |
+| `finished` | The claiming Worker reported handling ended and the claim was released. Not a success/failure verdict. |
 | `cancelled` | Explicitly cancelled. Terminal. |
+
+The claim spans every Round and Idle boundary. Capacity follows unreleased claims, including those of cancelled Tasks. Only confirmed Finish releases the Slot.
 
 ### Legal Transitions
 
 - `draft -> queued` or `draft -> held` (an authorized manual or scheduled trigger) or `draft -> cancelled`.
 - `held -> queued` (a dependency `finished` or an edit made the Task ready), `queued -> held` (an edit added or reactivated an unfinished dependency), or `held -> cancelled`.
-- `queued -> dispatched` (a Worker's committed claim) or `queued -> cancelled`.
-- `dispatched -> finished` (Worker HTTP finish report).
-- Any non-terminal state (`draft | held | queued | dispatched`) `-> cancelled`.
-- `finished` and `cancelled` are terminal. **`cancelled` is never overwritten by a later finish report.** A `draft` is never directly finished and is never claimed.
-- Progress, Deliverable, and Activity updates never change Task status. A settled manual execution awaiting input remains `dispatched`; `held` remains dependency-only. No new Task status. A pending-only snapshot records that the Harness reported. Step start and end come from the [Harness-authored steps](harness-integration.md#progress-steps). Even when every step is done, the Task stays `dispatched` until Finish or cancellation. Deliverable parts are owned by [Deliverables](deliverables.md).
+- `queued -> starting` (a Worker's committed claim) or `queued -> cancelled`.
+- `starting -> running` when actual execution begins and a Round opens; `starting -> idle` when input was conclusively rejected and no Round opened but native control remains usable; `starting -> finished` on a definite no-launch, or once the Worker has proven the claimed execution gone.
+- `starting -> closing` on Close before any Round opens; `running -> idle` on Round settlement under manual completion; `running -> closing` on Close or on automatic settlement that closes; `idle -> closing` on Close. A proven exit while Idle permits `idle -> finished` without another Round.
+- `idle -> starting` when an accepted idle input is handed to the serialized driver; a rejected idle input returns `starting -> idle` without opening a Round.
+- `closing -> finished` when every accepted item is drained, any open Round is settled, and the Worker confirms the execution is gone. Automatic settlement enters `closing` without exposing an intermediate `idle`.
+- Any non-terminal state (`draft | held | queued | starting | running | idle | closing`) `-> cancelled`.
+- `finished` and `cancelled` are terminal. **`cancelled` is never overwritten or reopened by a later report.** A `draft` is never directly finished and is never claimed.
+
+Heartbeats carry liveness and freshness only; they never drive a business transition. Opening and settling a Round each update Task status in the same transaction. Progress, deliverable writes, Activity and Usage alone leave status unchanged. A settled manual execution becomes `idle` and waits for Append, Close, or an existing termination condition. Step start and end come from the [Harness-authored steps](harness-integration.md#progress-steps); even when every step is done, the Task stays `running` until the Round settles.
+
+**Cancellation.** Task-local cancellation is terminal immediately: the Task becomes `cancelled` from every non-terminal state, including `idle`, and is never restored. Cancelling live work retains the claim and Slot until the Worker confirms real termination; a cancel request is not proof of stop and missing events never release the claim. A confirmed Finish after cancellation records actual termination and releases the claim without changing the terminal status. Lifecycle reports already ordered before the cancellation still drain their Round, Result, and Activity facts, but never override the cancelled status. An `idle` Task cancelled while no native control is reachable still keeps its claim until termination is proven.
+
+### Rounds
+
+A Round is a durable child record of a Task, not a separately scheduled resource. It owns a single contiguous interval of actual work, its Progress snapshot, its Round Result and optional Usage.
+
+- **Identity and bounds**: at most one open Round per Task. Numbers are Task-local, monotonic, and start at `1`. A failed start may leave zero Rounds. A Round starts only on actual execution evidence inside the serialized Worker driver; a claim, heartbeat, Progress update or append acceptance never opens one.
+- **Idle boundary**: two successive Rounds are separated by a Worker-observed Idle boundary. Idle is outside any Round, retains the claim, and is the durable `idle` status above. Running Append/Steer/native follow-ups without an intervening Idle stay in the same Round. No boundary is synthesized from elapsed time, text, Progress, heartbeat samples, or missing events.
+- **Settlement**: a Round settles when all accepted work is drained and the execution becomes idle, or ends when execution conclusively terminates. `RoundEndReason` is `idle`, `closed`, `terminated`, `cancelled`, or `timeout`. Settlement occurs before Finish for an open Round. A Round is closed deterministically and never attributes later telemetry from a subsequent Round.
+- **Round Result**: the last complete assistant message or real native output recorded at the settlement boundary, captured without an extra model call and bounded by the existing Activity text bound. It references the canonical persisted output Activity when one exists; it is null when no complete output exists and is never carried over from a previous Round.
+- **Progress**: one latest snapshot per Round; step indices are Round-local. Missing Progress leaves the step plan unknown.
+- **Usage**: normalized per Round where attributable. Unknown is not zero. Retained run facts stay independent of usage.
+- **Derived Task view**: Task-level Progress is derived from all known Round snapshots, exposing the current Round, observed and settled counts, completed and known steps, active time, and optional aggregate usage. There is no authoritative whole-Task completion percentage, because future scope is unknown.
+
+Automatic and manual completion share this model. Task Result remains the single actively maintained Markdown deliverable, appendable or replaceable across Rounds (see [Deliverables](deliverables.md)); Round Result is distinct from it.
 
 ### Archival
 
-Archived is a lifecycle attribute, not a seventh status; the six `status` values never change.
+Archived is a lifecycle attribute, not a tenth status; the nine `status` values never change.
 
 - On the first transition into `finished` or `cancelled`, the Hub persists `terminalAtMs`. It is never derived from `updatedAtMs`, and `finishedAtMs` keeps its existing meaning (set only for `finished`).
 - After the fixed [archive delay](storage.md#fixed-constants), the Hub maintenance sweep sets `archivedAtMs` once. Repeated sweeps keep the original stamp, and a Task without `terminalAtMs` (legacy data) is never archived.
@@ -119,7 +144,7 @@ Client-supplied fields may be changed only by the pending edits above. `kind`, `
 - **Execution**: optional `preferredModel` (soft pass-through only; omitted when unset, and passed as the Harness's native model flag when that Harness supports one), optional `timeoutSeconds`, optional `completionPolicy` (`auto` or `manual`, default `auto`), opaque `parameters`. A Worker's reported Executor `models` lists are advisory submitter choices; the Hub neither validates `preferredModel` against them nor uses it for routing.
 - **Drafting**: `repeat` (default `false`) controls [successor creation](#draft-capture-trigger-and-repeat). The Hub consults it only while the Task is a `draft`; `submit` and `import` carry the field but never act on it.
 
-Hub generates and owns: `id`, `rootTaskId`, `depth`, `status`, `ownerWorkerId`, `createdAtMs`, `updatedAtMs`, `finishedAtMs`, the lifecycle stamps `terminalAtMs` and `archivedAtMs`, the claim fields (`claimedWorkerId`, `slotId`, `executorKind`, `claimedAtMs`, `cancelState`, `cancelReason`), `blockedBy`, the latest Progress, the Task's one Deliverable, `activityCount`, the run record, and derived subtree counts. The Deliverable projection is owned by [Deliverables](deliverables.md); the run record and its fields by [Harness integration — Run record and execution outcome](harness-integration.md#run-record-and-execution-outcome). There is no Task `version`.
+Hub generates and owns: `id`, `rootTaskId`, `depth`, `status`, `ownerWorkerId`, `createdAtMs`, `updatedAtMs`, `finishedAtMs`, the lifecycle stamps `terminalAtMs` and `archivedAtMs`, the claim fields (`claimedWorkerId`, `slotId`, `executorKind`, `claimedAtMs`, `claimReleasedAtMs`, `lastRejectedRequestId`, `cancelState`, `cancelReason`), `blockedBy`, the Rounds and their derived aggregates, the Task Result, `activityCount`, the run record, and derived subtree counts. The Task Result and Deliverable projection are owned by [Deliverables](deliverables.md); the run record and its fields by [Harness integration — Run record and execution outcome](harness-integration.md#run-record-and-execution-outcome). There is no Task `version`, no stored Task-level Progress or usage aggregate, and no Round count column.
 
 ### Concurrency
 
@@ -136,10 +161,10 @@ Task mutations (draft creation, submit, edit, manual trigger, cancel) accept an 
 
 ### Execution completion policy
 
-- `auto` (including omission in existing definitions) preserves current automatic closing on native settlement. `manual` retains a usable live native Harness execution when no active or pending work remains, including after a native prompt rejection that leaves the control channel usable, for further explicit input until graceful Close or an existing termination condition. Idle is availability for input, not evidence of completed work.
+- `auto` (including omission in existing definitions) closes the Task automatically when the Round settles. `manual` retains the claim, Slot and usable live native control after settlement, exposing `idle`, for further explicit input until graceful Close or an existing termination condition. Idle is availability for input, not evidence of completed work.
 - The policy is a TaskDefinition execution field, accepted through the existing creation/import paths, editable only while unclaimed, and copied with the definition on retry/repeat. Unknown values are invalid input. No runtime policy switching or Web creation form.
 - Manual completion requires `claude`, `codex` or `pi`; Process-only Workers are ineligible. Filter configured Executor kinds for compatibility before applying the existing soft preference/order. A Task with no compatible online Worker remains queued; an incompatible explicit claim cannot commit. See [Wakeup and claim](worker-protocol.md#wakeup-and-claim).
-- `timeoutSeconds` remains a whole-execution wall-clock bound from execution start, including every turn, idle period and graceful drain. Append, settlement and Close never pause or reset it. On expiry reject new work and end handling through the existing timeout/ProcessRunner termination and safe cleanup path, even during drain. Without a configured timeout a usable manual execution may wait indefinitely until authorized Close or an existing termination condition; no idle TTL, inactivity detection, automatic close heuristic or new timer.
+- `timeoutSeconds` remains a whole-execution wall-clock bound from execution start, including every Round, idle period and graceful drain. Append, settlement and Close never pause or reset it. On expiry reject new work, end any open Round with reason `timeout`, and terminate through the existing ProcessRunner safety path, even during drain. Without a configured timeout a usable manual execution may wait indefinitely until authorized Close or an existing termination condition; no idle TTL, inactivity detection, automatic close heuristic or new timer.
 - Graceful Close is distinct from Cancel. Only the claiming Worker reports handling ended after existing process-group safety checks. See [Interactive execution](harness-integration.md#interactive-execution) and [Live Task control](hub-api.md#live-task-control).
 
 ## Task Bundle Import
@@ -148,12 +173,12 @@ Task mutations (draft creation, submit, edit, manual trigger, cancel) accept an 
 
 ## Business Retry
 
-A business retry creates a new `held`/`queued` Task linked via `sourceTaskId` and submits it explicitly. Copying or retrying never cancels, replaces, or overwrites the source Task. Every Task starts a fresh native Session; cross-Task continuation passes context explicitly through Deliverables, `sourceTaskId`, and scoped Prompts.
+A business retry creates a new `held`/`queued` Task linked via `sourceTaskId` and submits it explicitly. Copying or retrying never cancels, replaces, or overwrites the source Task. Every Task starts a fresh native Session; cross-Task continuation passes context explicitly through the Task Result, Artifacts, Links, `sourceTaskId`, and scoped Prompts.
 
 ## Coordination-only Parents
 
 Submit or import a Task with immutable `kind: "coordination"` and a title. `kind` defaults to `execution`. Either kind can be a root or child under the same ownership rules. The shell has no claim, Slot, Worker report, terminal stamp, draft, repeat, cancellation, routing, execution options or manual Finish. It may hold descriptive fields including an optional prompt. Its owner may edit those fields at any time.
 
-Read `kind` and `status` together. A nonempty group whose children are all terminal displays `finished`. A dispatched child or an active nested group makes it `active`. All other groups, including empty ones, display `pending`. A cancelled child counts as terminal and stays visible in subtree counts. Follow only coordination children recursively. An execution child contributes its own state even if it has children. New unfinished children change the projection immediately. No parent writes or scheduling occur.
+Read `kind` and `status` together. A nonempty group whose children are all terminal displays `finished`. A child in `starting`, `running`, `idle` or `closing`, or an active nested group, makes it `active`. All other groups, including empty ones, display `pending`. A cancelled child counts as terminal and stays visible in subtree counts. Follow only coordination children recursively. An execution child contributes its own state even if it has children. New unfinished children change the projection immediately. No parent writes or scheduling occur.
 
 Status filters, fleet status totals and subtree counters count executions only. Unfiltered lists and snapshots include both kinds. Coordination groups have no terminal timestamp, so archival sweeps leave them in place even when all children have been archived. `archived=only` selects executions. Only execution siblings can depend on each other. Name the individual known prerequisite IDs explicitly. Adding more children never changes those edges. A cancelled execution still blocks dependents. Keep already claimed work as execution and use an explicit follow-up sibling when useful.
