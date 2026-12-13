@@ -69,10 +69,7 @@ async fn release_due(state: &HubState) {
                 let queued = events
                     .iter()
                     .any(|event| event.kind == store::tasks::EVENT_TASK_QUEUED);
-                if let Some(reason) = events.iter().find_map(|event| {
-                    (event.payload.get("scheduleDisarmed")?.as_bool()? )
-                        .then(|| event.payload.get("reason")?.as_str()).flatten()
-                }) {
+                if let Some(reason) = events.iter().find_map(|event| event.payload.get("reason")?.as_str()) {
                     tracing::warn!(%id, reason, "draft schedule disarmed");
                 }
                 state.publish_events(events);

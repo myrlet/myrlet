@@ -213,7 +213,7 @@ pub enum UpdateCommand {
         space_id: Option<protocol::SpaceId>,
         title: Option<String>,
         prompt: Option<String>,
-        routing: TaskRoutingUpdate,
+        routing: Box<TaskRoutingUpdate>,
         completion_policy: Option<protocol::CompletionPolicy>,
         trigger_at_ms: Option<Option<i64>>,
         repeat_every_seconds: Option<Option<i64>>,

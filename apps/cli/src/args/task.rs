@@ -238,7 +238,7 @@ impl TaskEdit {
             space_id: self.space,
             title: self.title,
             prompt: self.prompt,
-            routing: TaskRoutingUpdate {
+            routing: Box::new(TaskRoutingUpdate {
                 required_capabilities,
                 preferred_worker_id: clearable(
                     self.preferred_worker_id,
@@ -249,7 +249,7 @@ impl TaskEdit {
                     self.preferred_executor_kind,
                     self.clear_preferred_executor_kind,
                 ),
-            },
+            }),
             completion_policy: self.completion_policy,
             trigger_at_ms: clearable(self.trigger_at_ms, self.clear_trigger),
             repeat_every_seconds: clearable(

@@ -249,7 +249,7 @@ pub fn are_dependencies_satisfied(conn: &Connection, task_id: &TaskId) -> Result
 /// The status a released Task takes under the readiness rule: `queued` once every declared
 /// dependency is `finished`, otherwise `held`.
 ///
-/// This is the single expression of the readiness mapping; submission, a manual draft
+/// This is the single expression of the readiness mapping; submission, a draft
 /// trigger, and a readiness recompute all resolve through it.
 pub fn released_status(conn: &Connection, task_id: &TaskId) -> Result<TaskStatus, StoreError> {
     Ok(if are_dependencies_satisfied(conn, task_id)? {
@@ -263,7 +263,7 @@ pub fn released_status(conn: &Connection, task_id: &TaskId) -> Result<TaskStatus
 ///
 /// `finished` and `cancelled` are terminal and never recomputed; a claimed Task keeps the
 /// execution context it was claimed with. A `draft` is never released implicitly: only an
-/// authorized manual trigger moves it to `held` or `queued`.
+/// authorized manual or scheduled trigger moves it to `held` or `queued`.
 pub fn recompute_readiness(
     tx: &Transaction<'_>,
     row: &TaskRow,

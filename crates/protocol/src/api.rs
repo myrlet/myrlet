@@ -218,7 +218,7 @@ pub struct PendingTaskUpdate {
     pub routing: Option<TaskRoutingUpdate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution: Option<TaskExecutionUpdate>,
-    /// Draft-only manual-repeat setting; an absent field leaves the stored value unchanged.
+    /// Draft repeat setting; an absent field leaves the stored value unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeat: Option<bool>,
     #[serde(

@@ -166,7 +166,7 @@ async fn only_the_sender_reads_its_messages_and_owners_need_no_task() {
                 T0
             )
             .await,
-        Err(StoreError::InvalidInput(_))
+        Err(StoreError::NotFound)
     ));
 }
 

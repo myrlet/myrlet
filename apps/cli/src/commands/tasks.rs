@@ -80,7 +80,7 @@ pub(super) async fn update<W: Write>(
     if prompt.is_some() {
         update.prompt = prompt;
     }
-    if routing != protocol::TaskRoutingUpdate::default() {
+    if *routing != protocol::TaskRoutingUpdate::default() {
         let patch = update.routing.get_or_insert_default();
         if routing.required_capabilities.is_some() {
             patch.required_capabilities = routing.required_capabilities;

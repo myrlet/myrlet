@@ -259,7 +259,9 @@ async fn listing_is_bounded_newest_first_and_rejects_bad_queries() {
     assert_eq!(page.0, 200, "{}", page.1);
     let messages = page.1["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 2);
-    assert_eq!(messages[0]["markdown"], "three");
+    // Submissions can share the same clock tick. The opaque ID breaks ties.
+    let key = |message: &Value| (message["createdAtMs"].as_i64().unwrap(), message["id"].as_str().unwrap().to_owned());
+    assert!(key(&messages[0]) > key(&messages[1]));
     let cursor = page.1["nextCursor"].as_str().unwrap().to_owned();
     let second = hub
         .request(
@@ -273,6 +275,7 @@ async fn listing_is_bounded_newest_first_and_rejects_bad_queries() {
     assert_eq!(second.0, 200, "{}", second.1);
     assert_eq!(second.1["messages"].as_array().unwrap().len(), 1);
     assert!(second.1["nextCursor"].is_null());
+    assert!(key(&messages[1]) > key(&second.1["messages"][0]));
 
     for query in [
         "?limit=0",
