@@ -59,7 +59,7 @@ impl Client {
     pub async fn health(&self) -> Result<HealthResponse, ClientError> {
         decode_direct(
             &self
-                .exchange("GET", "/v1/health", false, None, None)
+                .exchange(reqwest::Method::GET, "/v1/health", false, None, None)
                 .await?,
         )
     }
@@ -224,12 +224,7 @@ impl Client {
             .map_err(|error| ClientError::Transport(error.to_string()))?;
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
-            let body = response
-                .bytes()
-                .await
-                .map_err(|error| ClientError::Transport(error.to_string()))?
-                .to_vec();
-            return Err(ClientError::from_http_response(status, &body));
+            return Err(transport::http_error(response).await);
         }
         let mut written = 0u64;
         while let Some(chunk) = response
@@ -298,7 +293,7 @@ impl Client {
         let path = format!("/v1/tasks/{id}");
         let body = self
             .exchange(
-                "PATCH",
+                reqwest::Method::PATCH,
                 &path,
                 true,
                 Some(idempotency_key),
@@ -368,8 +363,9 @@ impl Client {
     }
 
     /// Authenticated `GET` returning the raw body on a 2xx status.
-    pub(crate) async fn get(&self, path: &str) -> Result<Vec<u8>, ClientError> {
-        self.exchange("GET", path, true, None, None).await
+    pub(crate) async fn get(&self, path: &str) -> Result<bytes::Bytes, ClientError> {
+        self.exchange(reqwest::Method::GET, path, true, None, None)
+            .await
     }
 
     /// Authenticated `POST` with an explicit optional idempotency key and request body.
@@ -378,9 +374,15 @@ impl Client {
         path: &str,
         idempotency_key: Option<&str>,
         body: Vec<u8>,
-    ) -> Result<Vec<u8>, ClientError> {
-        self.exchange("POST", path, true, idempotency_key, Some(body))
-            .await
+    ) -> Result<bytes::Bytes, ClientError> {
+        self.exchange(
+            reqwest::Method::POST,
+            path,
+            true,
+            idempotency_key,
+            Some(body),
+        )
+        .await
     }
 
     /// Open a live subscription before refreshing the snapshot.
@@ -392,25 +394,20 @@ impl Client {
     /// Send one request and map non-2xx responses onto typed [`ClientError`]s.
     pub(crate) async fn exchange(
         &self,
-        method: &str,
+        method: reqwest::Method,
         path: &str,
         authenticated: bool,
         idempotency_key: Option<&str>,
         body: Option<Vec<u8>>,
-    ) -> Result<Vec<u8>, ClientError> {
+    ) -> Result<bytes::Bytes, ClientError> {
         let url = format!("{}{path}", self.base_url);
         let bearer = authenticated.then_some(self.bearer.as_str());
-        let (status, body) =
-            transport::send(&self.http, method, &url, bearer, idempotency_key, body).await?;
-        if (200..300).contains(&status) {
-            return Ok(body);
-        }
-        Err(ClientError::from_http_response(status, &body))
+        transport::send(&self.http, method, &url, bearer, idempotency_key, body).await
     }
 }
 
 /// Single-pass JSON decode into a canonical DTO (never routes through `serde_json::Value`).
-pub fn decode_direct<R: DeserializeOwned>(body: &[u8]) -> Result<R, ClientError> {
+pub(crate) fn decode_direct<R: DeserializeOwned>(body: &[u8]) -> Result<R, ClientError> {
     serde_json::from_slice(body).map_err(|error| ClientError::Decode(error.to_string()))
 }
 

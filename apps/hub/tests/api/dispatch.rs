@@ -282,12 +282,7 @@ async fn wakeup_rotates_past_two_silent_workers() {
     assert!(state["claimedWorkerId"].is_null());
     let claim = json!({ "taskId": id, "slotId": "slot-1" }).to_string();
     let claimed = hub
-        .post_worker(
-            "/v1/worker/claim",
-            &workers[2].1,
-            &third_connection,
-            &claim,
-        )
+        .post_worker("/v1/worker/claim", &workers[2].1, &third_connection, &claim)
         .await;
     assert_eq!(claimed.0, 200, "{}", claimed.1);
     assert_eq!(claimed.1["context"]["workerId"], workers[2].0);

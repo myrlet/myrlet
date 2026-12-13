@@ -10,6 +10,7 @@ name = "worker"
 path = "src/main.rs"
 
 [dependencies]
+bytes = "1"
 futures.workspace = true
 libc.workspace = true
 protocol.workspace = true

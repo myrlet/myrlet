@@ -46,7 +46,7 @@ impl Client {
         }
         let body = self
             .exchange(
-                "PATCH",
+                reqwest::Method::PATCH,
                 &format!("/v1/workers/{id}"),
                 true,
                 None,
@@ -63,7 +63,7 @@ impl Client {
         }
         let body = self
             .exchange(
-                "POST",
+                reqwest::Method::POST,
                 &format!("/v1/workers/{id}/rotate"),
                 true,
                 None,
@@ -79,7 +79,7 @@ impl Client {
             return Err(invalid_id());
         }
         self.exchange(
-            "POST",
+            reqwest::Method::POST,
             &format!("/v1/workers/{id}/revoke"),
             true,
             None,
@@ -95,7 +95,7 @@ impl Client {
             return Err(invalid_id());
         }
         self.exchange(
-            "POST",
+            reqwest::Method::POST,
             &format!("/v1/workers/{id}/approve"),
             true,
             None,
@@ -117,7 +117,7 @@ impl Client {
     ) -> Result<SecurityTrustSettings, ClientError> {
         let body = self
             .exchange(
-                "PATCH",
+                reqwest::Method::PATCH,
                 "/v1/settings/security-trust",
                 true,
                 None,

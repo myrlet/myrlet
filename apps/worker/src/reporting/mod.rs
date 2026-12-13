@@ -58,15 +58,8 @@ impl HubReporter {
             .post(url)
             .bearer_auth(&self.bearer)
             .header(CONNECTION_ID_HEADER, connection_id)
-            .json(request)
-            .send()
-            .await
-            .map_err(|error| ReportError::Transport(error.to_string()))?;
-        let status = response.status();
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|error| ReportError::Transport(error.to_string()))?;
+            .json(request);
+        let (status, bytes) = receive(response).await?;
         if status.is_success() {
             return serde_json::from_slice(&bytes)
                 .map(Some)
@@ -120,15 +113,8 @@ impl HubReporter {
             .post(url)
             .bearer_auth(&self.bearer)
             .header(CONNECTION_ID_HEADER, connection_id)
-            .json(request)
-            .send()
-            .await
-            .map_err(|error| ReportError::Transport(error.to_string()))?;
-        let status = response.status();
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|error| ReportError::Transport(error.to_string()))?;
+            .json(request);
+        let (status, bytes) = receive(response).await?;
         if !status.is_success() {
             return Err(self.classify("metrics", status.as_u16(), &bytes));
         }
@@ -166,18 +152,8 @@ impl HubReporter {
     /// Read the Hub's current Result copy for one owned Task without writing.
     pub async fn get_result(&self, task_id: &TaskId) -> Result<WorkerResultView, ReportError> {
         let url = self.task_url(task_id, "result")?;
-        let response = self
-            .http
-            .get(url)
-            .bearer_auth(&self.bearer)
-            .send()
-            .await
-            .map_err(|error| ReportError::Transport(error.to_string()))?;
-        let status = response.status();
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|error| ReportError::Transport(error.to_string()))?;
+        let response = self.http.get(url).bearer_auth(&self.bearer);
+        let (status, bytes) = receive(response).await?;
         if !status.is_success() {
             return Err(self.classify(task_id.as_str(), status.as_u16(), &bytes));
         }
@@ -194,18 +170,8 @@ impl HubReporter {
             return Err(ReportError::InvalidTaskId(task_id.to_string()));
         }
         let url = format!("{}/v1/tasks/{task_id}", self.base_url());
-        let response = self
-            .http
-            .get(url)
-            .bearer_auth(&self.bearer)
-            .send()
-            .await
-            .map_err(|error| ReportError::Transport(error.to_string()))?;
-        let status = response.status();
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|error| ReportError::Transport(error.to_string()))?;
+        let response = self.http.get(url).bearer_auth(&self.bearer);
+        let (status, bytes) = receive(response).await?;
         if status.as_u16() == 404 {
             return Ok(None);
         }
@@ -226,7 +192,7 @@ impl HubReporter {
         task_id: &TaskId,
         action: &str,
         body: &B,
-    ) -> Result<Vec<u8>, ReportError> {
+    ) -> Result<bytes::Bytes, ReportError> {
         self.request(
             reqwest::Method::POST,
             connection_id,
@@ -245,7 +211,7 @@ impl HubReporter {
         task_id: &TaskId,
         action: &str,
         body: Option<&B>,
-    ) -> Result<Vec<u8>, ReportError> {
+    ) -> Result<bytes::Bytes, ReportError> {
         let url = self.task_url(task_id, action)?;
         let mut builder = self
             .http
@@ -262,20 +228,12 @@ impl HubReporter {
         &self,
         task_id: &TaskId,
         builder: reqwest::RequestBuilder,
-    ) -> Result<Vec<u8>, ReportError> {
-        let response = builder
-            .send()
-            .await
-            .map_err(|error| ReportError::Transport(error.to_string()))?;
-        let status = response.status();
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|error| ReportError::Transport(error.to_string()))?;
+    ) -> Result<bytes::Bytes, ReportError> {
+        let (status, bytes) = receive(builder).await?;
         if !status.is_success() {
             return Err(self.classify(task_id.as_str(), status.as_u16(), &bytes));
         }
-        Ok(bytes.to_vec())
+        Ok(bytes)
     }
 
     async fn put_bytes<T: serde::de::DeserializeOwned>(
@@ -423,11 +381,40 @@ impl HubReporter {
                     code: parsed.as_ref().map(|error| error.error.clone()),
                     message: parsed
                         .map(|error| error.message)
-                        .unwrap_or_else(|| String::from_utf8_lossy(body).into_owned()),
+                        .unwrap_or_else(|| format!("Hub returned HTTP {status}")),
                 }
             }
         }
     }
+}
+
+async fn receive(
+    request: reqwest::RequestBuilder,
+) -> Result<(reqwest::StatusCode, bytes::Bytes), ReportError> {
+    let mut response = request.send().await.map_err(transport_error)?;
+    let status = response.status();
+    let limit = if status.is_success() {
+        2 * 1024 * 1024
+    } else {
+        16 * 1024
+    };
+    let mut bytes = bytes::BytesMut::new();
+    while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
+        if chunk.len() > limit - bytes.len() {
+            if !status.is_success() {
+                return Ok((status, bytes::Bytes::new()));
+            }
+            return Err(ReportError::Decode(
+                "Hub reply exceeds the response limit".into(),
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok((status, bytes.freeze()))
+}
+
+fn transport_error(error: reqwest::Error) -> ReportError {
+    ReportError::Transport(error.without_url().to_string())
 }
 
 #[cfg(test)]
