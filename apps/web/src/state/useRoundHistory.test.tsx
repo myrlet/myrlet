@@ -78,6 +78,54 @@ describe("useRoundHistory", () => {
     await waitFor(() => expect(result.current.rounds.map((round) => round.number)).toEqual([1, 2]));
   });
 
+  it("keeps already loaded pages when a new Round begins or settles", async () => {
+    const getTaskRounds = vi
+      .fn()
+      .mockResolvedValueOnce(page([1, 2], 2))
+      .mockResolvedValueOnce(page([3, 4], 4))
+      .mockResolvedValueOnce(page([1, 5], 1));
+    const clientRef = { current: clientWith({ getTaskRounds }) };
+    const { result, rerender } = renderHook(
+      ({ revision }) => useRoundHistory({ taskId: "t1", clientRef, revision }),
+      { initialProps: { revision: 0 } },
+    );
+    await waitFor(() => expect(result.current.rounds.map((round) => round.number)).toEqual([1, 2]));
+    await act(async () => {
+      await result.current.loadMore();
+    });
+    expect(result.current.rounds.map((round) => round.number)).toEqual([1, 2, 3, 4]);
+
+    // A begin or settle refreshes the head; the pages already read stay, and the cursor
+    // remains past them so no history disappears or is re-fetched.
+    rerender({ revision: 1 });
+    await waitFor(() =>
+      expect(result.current.rounds.map((round) => round.number)).toEqual([1, 2, 3, 4, 5]),
+    );
+    expect(result.current.hasMore).toBe(true);
+    await act(async () => {
+      await result.current.loadMore();
+    });
+    expect(getTaskRounds).toHaveBeenNthCalledWith(4, "t1", 4, 20, expect.anything());
+  });
+
+  it("uses the fresh cursor when the previous history was complete", async () => {
+    const getTaskRounds = vi
+      .fn()
+      .mockResolvedValueOnce(page([1, 2], null))
+      .mockResolvedValueOnce(page([1, 2, 3], null));
+    const clientRef = { current: clientWith({ getTaskRounds }) };
+    const { result, rerender } = renderHook(
+      ({ revision }) => useRoundHistory({ taskId: "t1", clientRef, revision }),
+      { initialProps: { revision: 0 } },
+    );
+    await waitFor(() => expect(result.current.rounds).toHaveLength(2));
+    rerender({ revision: 1 });
+    await waitFor(() =>
+      expect(result.current.rounds.map((round) => round.number)).toEqual([1, 2, 3]),
+    );
+    expect(result.current.hasMore).toBe(false);
+  });
+
   it("never commits a page read on a replaced session client", async () => {
     const first = clientWith({ getTaskRounds: vi.fn(async () => page([1], null)) });
     const clientRef = { current: first };

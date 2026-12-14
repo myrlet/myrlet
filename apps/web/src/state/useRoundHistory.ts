@@ -111,13 +111,19 @@ export function useRoundHistory({
       try {
         const page: RoundPage = await client.getTaskRounds(requestTaskId, after, PAGE_SIZE, controller.signal);
         if (!isCurrent()) return;
+        // A refresh after a Round begins or settles re-reads only the first page. Keep the
+        // pages already loaded, and keep a continuation cursor that is already past them so
+        // the reader neither loses history nor re-fetches it. Once the previous history was
+        // complete, the fresh page's cursor is the only one that can reveal new Rounds.
+        const nextAfter =
+          mode === "more" ? page.nextAfter : usable?.nextAfter ?? page.nextAfter;
         const next: RoundHistory = {
           taskId: requestTaskId,
           client,
-          rounds: mergeRoundPages(mode === "more" ? usable?.rounds ?? [] : [], page.rounds),
-          nextAfter: page.nextAfter,
+          rounds: mergeRoundPages(usable?.rounds ?? [], page.rounds),
+          nextAfter,
           // The Hub returns an explicit cursor; a null cursor is the last page.
-          hasMore: page.nextAfter !== null,
+          hasMore: nextAfter !== null,
         };
         historyRef.current = next;
         setHistory(next);

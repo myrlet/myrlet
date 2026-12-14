@@ -482,6 +482,123 @@ pub(crate) fn load_round_rows(
     Ok(map)
 }
 
+/// The derived [`RoundStats`] for each requested Task, aggregated in SQL.
+///
+/// List and Snapshot projections need only the totals, not every Round's Progress document.
+/// Computing them in one grouped statement keeps the read bounded by Task count instead of
+/// transferring and re-parsing complete Round histories. A stored Progress document that
+/// cannot be read is a real error: it is never folded into apparently valid empty statistics.
+pub(crate) fn load_round_stats(
+    conn: &Connection,
+    ids: &[TaskId],
+) -> Result<HashMap<TaskId, RoundStats>, StoreError> {
+    let mut map = HashMap::new();
+    for chunk in ids.chunks(PARAM_CHUNK) {
+        let sql = format!(
+            "SELECT task_id, \
+                    COUNT(*) AS observed, \
+                    MAX(CASE WHEN ended_at_ms IS NULL THEN number END) AS current, \
+                    SUM(CASE WHEN ended_at_ms IS NOT NULL THEN 1 ELSE 0 END) AS settled, \
+                    COALESCE(SUM(CASE WHEN ended_at_ms IS NOT NULL AND ended_at_ms > started_at_ms \
+                                      THEN ended_at_ms - started_at_ms ELSE 0 END), 0) AS active_ms, \
+                    COALESCE(SUM(CASE WHEN progress_json IS NULL THEN 0 \
+                                      ELSE json_array_length(progress_json, '$.progress') END), 0) AS known_steps, \
+                    COALESCE(SUM(CASE WHEN progress_json IS NULL THEN 0 \
+                                      ELSE (SELECT COUNT(*) FROM json_each(progress_json, '$.progress') AS step \
+                                            WHERE json_extract(step.value, '$.status') IN ('done','skipped')) END), 0) AS completed_steps, \
+                    SUM(json_extract(usage_json, '$.inputTokens')) AS input_tokens, \
+                    SUM(json_extract(usage_json, '$.outputTokens')) AS output_tokens, \
+                    SUM(json_extract(usage_json, '$.cacheReadTokens')) AS cache_read_tokens, \
+                    SUM(json_extract(usage_json, '$.cacheWriteTokens')) AS cache_write_tokens, \
+                    SUM(json_extract(usage_json, '$.reasoningTokens')) AS reasoning_tokens \
+             FROM task_rounds WHERE task_id IN ({}) GROUP BY task_id",
+            crate::reads::placeholders(chunk.len())
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), |row| {
+            let observed: i64 = row.get(1)?;
+            let current: Option<i64> = row.get(2)?;
+            let settled: i64 = row.get(3)?;
+            let active_ms: i64 = row.get(4)?;
+            let known_steps: i64 = row.get(5)?;
+            let completed_steps: i64 = row.get(6)?;
+            let counters: [Option<i64>; 5] = [
+                row.get(7)?,
+                row.get(8)?,
+                row.get(9)?,
+                row.get(10)?,
+                row.get(11)?,
+            ];
+            Ok((
+                TaskId::new(row.get::<_, String>(0)?),
+                observed,
+                current,
+                settled,
+                active_ms,
+                known_steps,
+                completed_steps,
+                counters,
+            ))
+        })?;
+        for row in rows {
+            let (
+                task_id,
+                observed,
+                current,
+                settled,
+                active_ms,
+                known_steps,
+                completed_steps,
+                counters,
+            ) = row?;
+            let usage = if counters.iter().all(Option::is_none) {
+                None
+            } else {
+                Some(Usage {
+                    input_tokens: counter(counters[0])?,
+                    output_tokens: counter(counters[1])?,
+                    cache_read_tokens: counter(counters[2])?,
+                    cache_write_tokens: counter(counters[3])?,
+                    reasoning_tokens: counter(counters[4])?,
+                })
+            };
+            map.insert(
+                task_id,
+                RoundStats {
+                    current: current
+                        .map(|number| {
+                            u32::try_from(number).map_err(|_| {
+                                StoreError::corrupt("a stored Round number is out of range")
+                            })
+                        })
+                        .transpose()?,
+                    observed: u32::try_from(observed).unwrap_or(u32::MAX),
+                    settled: u32::try_from(settled).unwrap_or(u32::MAX),
+                    completed_steps: u64::try_from(completed_steps)
+                        .map_err(|_| StoreError::corrupt("a stored Round counter is negative"))?,
+                    known_steps: u64::try_from(known_steps)
+                        .map_err(|_| StoreError::corrupt("a stored Round counter is negative"))?,
+                    active_ms: u64::try_from(active_ms)
+                        .map_err(|_| StoreError::corrupt("a stored Round interval is negative"))?,
+                    usage,
+                },
+            );
+        }
+    }
+    Ok(map)
+}
+
+/// A SQL usage counter as an unsigned value; a negative stored value is corruption, not
+/// an unreported (`None`) field.
+fn counter(value: Option<i64>) -> Result<Option<u64>, StoreError> {
+    value
+        .map(|amount| {
+            u64::try_from(amount)
+                .map_err(|_| StoreError::corrupt("a stored usage counter is negative"))
+        })
+        .transpose()
+}
+
 /// Fold stored Rounds into the derived [`RoundStats`] for one Task.
 pub(crate) fn round_stats(rounds: &[RoundRow]) -> Result<RoundStats, StoreError> {
     let mut stats = RoundStats {
@@ -509,4 +626,69 @@ pub(crate) fn round_stats(rounds: &[RoundRow]) -> Result<RoundStats, StoreError>
         }
     }
     Ok(stats)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn task_connection(progress: &str, usage: Option<&str>) -> (Connection, TaskId) {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize(&conn, false).unwrap();
+        let id = TaskId::new("XK5JMRZTKWYP6Y63");
+        conn.execute(
+            "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
+                                status, created_at_ms, updated_at_ms) \
+             VALUES (?1, ?1, 0, 'general', 't', '{}', 'running', 0, 0)",
+            params![id.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO task_rounds (task_id, number, started_at_ms, ended_at_ms, reason, \
+                                      progress_json, usage_json) \
+             VALUES (?1, 1, 100, 300, 'idle', ?2, ?3)",
+            params![id.as_str(), progress, usage],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO task_rounds (task_id, number, started_at_ms, progress_json) \
+             VALUES (?1, 2, 500, ?2)",
+            params![id.as_str(), progress],
+        )
+        .unwrap();
+        (conn, id)
+    }
+
+    #[test]
+    fn the_grouped_summary_matches_the_full_row_aggregate() {
+        let progress = r#"{"progress":[
+            {"index":1,"title":"a","status":"done","estimateMin":1},
+            {"index":2,"title":"b","status":"running","estimateMin":2},
+            {"index":3,"title":"c","status":"skipped","estimateMin":1}
+        ]}"#;
+        let usage = r#"{"inputTokens":10,"cacheReadTokens":3,"outputTokens":5}"#;
+        let (conn, id) = task_connection(progress, Some(usage));
+        let rows = load_round_rows(&conn, std::slice::from_ref(&id)).unwrap();
+        let from_rows = round_stats(rows.get(&id).unwrap()).unwrap();
+        let grouped = load_round_stats(&conn, std::slice::from_ref(&id)).unwrap();
+        assert_eq!(grouped.get(&id), Some(&from_rows));
+        assert_eq!(from_rows.observed, 2);
+        assert_eq!(from_rows.settled, 1);
+        assert_eq!(from_rows.current, Some(2));
+        assert_eq!(from_rows.known_steps, 6);
+        assert_eq!(from_rows.completed_steps, 4);
+        assert_eq!(from_rows.active_ms, 200);
+        assert_eq!(
+            from_rows.usage.and_then(|usage| usage.input_tokens),
+            Some(10)
+        );
+    }
+
+    #[test]
+    fn an_unreadable_progress_document_is_an_error_not_empty_statistics() {
+        let (conn, id) = task_connection("{not json", None);
+        assert!(load_round_stats(&conn, std::slice::from_ref(&id)).is_err());
+        let rows = load_round_rows(&conn, std::slice::from_ref(&id)).unwrap();
+        assert!(round_stats(rows.get(&id).unwrap()).is_err());
+    }
 }

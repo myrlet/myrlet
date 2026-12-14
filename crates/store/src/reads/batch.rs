@@ -18,7 +18,7 @@ use protocol::{
 
 use crate::error::StoreError;
 use crate::reads::PARAM_CHUNK;
-use crate::rounds::{load_round_rows, round_stats, RoundRow};
+use crate::rounds::{load_round_rows, load_round_stats, round_stats, RoundRow};
 use crate::task_row::{summary_row, task_row, TaskRow, TASK_COLUMNS, TASK_SUMMARY_COLUMNS};
 
 /// Every derived field one bounded page or tree needs, fetched in batch.
@@ -28,6 +28,8 @@ pub(crate) struct Derived {
     dependencies: HashMap<TaskId, Vec<TaskId>>,
     blocked_by: HashMap<TaskId, Vec<BlockingDependency>>,
     rounds: HashMap<TaskId, Vec<RoundRow>>,
+    /// Aggregated Round totals for a Summary projection, which never reads Round histories.
+    round_stats: HashMap<TaskId, protocol::RoundStats>,
     activity_counts: HashMap<TaskId, u64>,
     subtrees: HashMap<TaskId, SubtreeCounts>,
     artifacts: HashMap<TaskId, Vec<ArtifactMetadata>>,
@@ -57,7 +59,18 @@ impl Derived {
             groups: coordination_states(conn, rows)?,
             dependencies: load_dependencies(conn, &ids)?,
             blocked_by: load_blocked_dependencies(conn, &ids)?,
-            rounds: load_round_rows(conn, &ids)?,
+            // A full record derives the same totals from its Round rows; a summary reads the
+            // grouped aggregate so no Progress document is transferred for a list.
+            rounds: if is_record {
+                load_round_rows(conn, &ids)?
+            } else {
+                HashMap::new()
+            },
+            round_stats: if is_record {
+                HashMap::new()
+            } else {
+                load_round_stats(conn, &ids)?
+            },
             activity_counts: load_activity_counts(conn, &ids)?,
             subtrees: load_subtree_counts(conn, &ids)?,
             artifacts: if is_record {
@@ -79,8 +92,9 @@ impl Derived {
         freshness: Option<&crate::reads::Freshness>,
     ) -> SnapshotTaskSummary {
         let id = &row.id;
-        let rounds = self.rounds.remove(id).unwrap_or_default();
-        let stats = round_stats(&rounds).unwrap_or_default();
+        // An absent entry means the Task has no Rounds, which is a valid zero. Aggregation
+        // errors are returned by `load` and are never converted into empty statistics here.
+        let stats = self.round_stats.remove(id).unwrap_or_default();
         SnapshotTaskSummary {
             id: row.id.clone(),
             parent_task_id: row.parent_task_id.clone(),
