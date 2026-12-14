@@ -141,8 +141,13 @@ test('the public site uses one teal accent in both themes', async () => {
 
 test('landing page connects each handoff to its result and includes a static setup path', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
-  const examples = [...html.matchAll(/data-example="([^"]+)"/g)].map(match => match[1]);
-  assert.deepEqual(examples, ['code', 'research', 'operations', 'code', 'research', 'operations']);
+  function choices(id) {
+    const select = html.match(new RegExp(`<select id="${id}"[^>]*>([\\s\\S]*?)</select>`));
+    assert.ok(select, `missing ${id} selector`);
+    return [...select[1].matchAll(/<option value="([^"]+)"/g)].map(match => match[1]);
+  }
+  assert.deepEqual(choices('example'), ['code', 'research', 'operations']);
+  assert.deepEqual(choices('preset'), ['local', 'docker', 'audit', 'skill']);
   assert.match(html, /<pre id="prompt-text">[^<]+getting-started\.md/);
   assert.match(html, /href="\.\/docs\/"/);
   assert.match(html, /href="\.\/docs\/zh\/"/);

@@ -1,15 +1,14 @@
 (() => {
   const chapters = [...document.querySelectorAll('main section')];
   const links = document.querySelectorAll('header nav a[href^="#"]');
-  const counter = document.querySelector('.counter span');
   function updateChapter() {
     const middle = window.innerHeight / 2;
     const current = chapters.findLast(section => section.getBoundingClientRect().top <= middle) || chapters[0];
     if (document.body.dataset.scene === current.id) return;
     document.body.dataset.scene = current.id;
-    counter.textContent = String(chapters.indexOf(current) + 1).padStart(2, '0');
     for (const link of links) {
-      if (link.hash === `#${current.id}`) link.setAttribute('aria-current', 'location');
+      const inExample = current.id === 'workspace' && link.closest('.sections');
+      if (link.hash === (inExample ? '#workflow' : `#${current.id}`)) link.setAttribute('aria-current', 'location');
       else link.removeAttribute('aria-current');
     }
   }
@@ -18,57 +17,58 @@
   window.addEventListener('resize', updateChapter);
   new ResizeObserver(updateChapter).observe(document.querySelector('main'));
 
-  // Keep the handoff and the result in sync in both scroll directions.
+  // The request and the outcome describe a single example across two chapters.
+  const example = document.getElementById('example');
+  const brief = document.getElementById('brief');
   const steps = document.querySelectorAll('.story span');
   const report = document.querySelectorAll('.report > *');
   const examples = {
     code: {
+      brief: brief.textContent,
       steps: [...steps].map(step => step.textContent),
       report: [...report].map(field => field.textContent),
     },
     research: {
+      brief: '“Can we cut storage costs?”',
       steps: [
-        'Asks for a cost estimate and a review of two storage providers.',
-        'Models monthly costs from a sample of storage usage.',
-        'Checks both providers’ terms for recovery guarantees.',
+        'Asks one worker to price both plans and another to check the fine print.',
+        'Calculates storage and retrieval fees on the machine that holds your usage logs.',
+        'Checks the public contracts for restore guarantees without access to the logs.',
       ],
       report: [
-        'The cheaper plan leaves one question open.',
-        'Provider A costs less at current usage. Its terms leave out the time for a full restore. Pi flagged that question for your next call.',
-        'Service terms　/　cost-comparison.csv',
+        'The cheaper plan leaves a question open.',
+        'The first provider costs less, even with retrieval fees. Its contract gives no deadline for a full restore. Pi flags that question for your next call.',
+        'Open the task in the Web UI to download the comparison and read both contracts.',
       ],
     },
     operations: {
+      brief: '“Did last night’s backup finish?”',
       steps: [
-        'Requests a read-only check of last night’s backups.',
-        'Finds a skipped volume and returns a redacted log excerpt.',
+        'Requests a read-only check from a worker inside your private network.',
+        'Finds a skipped volume and returns a redacted excerpt from the backup log.',
         'Compares the excerpt with the runbook and spots a quota warning.',
       ],
       report: [
-        'The nightly backup skipped one volume.',
-        'The archive volume hit its storage limit. Pi left a note in the operator inbox asking whether to increase the quota.',
-        'Backup runbook　/　backup-log.txt',
+        'One volume was skipped.',
+        'The archive ran out of space. Pi asks whether to raise the quota before tonight’s backup. The storage limit stays unchanged until you decide.',
+        'Find the question in your operator inbox and the redacted log on the task.',
       ],
     },
   };
-
-  function wireChoices(key, select) {
-    const buttons = document.querySelectorAll(`[data-${key}]`);
-    buttons.forEach((button) => {
-      button.addEventListener('click', () => {
-        if (button.getAttribute('aria-pressed') === 'true') return;
-        const value = button.dataset[key];
-        buttons.forEach(item => item.setAttribute('aria-pressed', String(item.dataset[key] === value)));
-        select(value);
-      });
-    });
+  function showExample() {
+    const current = examples[example.value];
+    brief.textContent = current.brief;
+    steps.forEach((step, i) => { step.textContent = current.steps[i]; });
+    report.forEach((field, i) => { field.textContent = current.report[i]; });
   }
-
-  wireChoices('example', key => {
-    steps.forEach((step, i) => { step.textContent = examples[key].steps[i]; });
-    report.forEach((field, i) => { field.textContent = examples[key].report[i]; });
+  example.addEventListener('change', showExample);
+  document.querySelector('.alternative').addEventListener('click', event => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    example.selectedIndex = (example.selectedIndex + 1) % example.length;
+    showExample();
   });
 
+  const preset = document.getElementById('preset');
   const prompt = document.getElementById('prompt-text');
   const copy = document.getElementById('copy-prompt-btn');
   const presets = {
@@ -77,9 +77,14 @@
     audit: 'Read docs/architecture/README.md and docs/architecture/authorization.md in https://github.com/myrlet/myrlet. Explain task ownership, permissions and which isolation responsibilities remain with the operator.',
     skill: 'Install the complete skills/myrlet directory from https://github.com/myrlet/myrlet into your agent skill directory. Check the CLI setup and explain how you would delegate a task to an authorized Worker.',
   };
-  wireChoices('preset', preset => {
-    prompt.textContent = presets[preset];
+  function showPrompt() {
+    prompt.textContent = presets[preset.value];
     copy.textContent = 'Copy prompt';
+  }
+  preset.addEventListener('change', showPrompt);
+  window.addEventListener('pageshow', () => {
+    showExample();
+    showPrompt();
   });
 
   let reset;

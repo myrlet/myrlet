@@ -6,7 +6,7 @@
   <title>Myrlet — Many as one.</title>
   <meta name="description" content="Connect Claude Code, Codex and Pi across your machines. Delegate work, share results and follow progress in one self-hosted workspace.">
   <meta property="og:title" content="Myrlet — Many as one.">
-  <meta property="og:description" content="Connect AI agents across machines with a self-hosted Hub. Follow a task from the first handoff to the final review.">
+  <meta property="og:description" content="See how Pi on your laptop can ask Codex on Linux for a fix and Claude Code in a VM for a review.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#ff512c" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0c1511" media="(prefers-color-scheme: dark)">
@@ -38,20 +38,22 @@
       <path fill="currentColor" fill-rule="evenodd" d="M 20.93 48.23 C 22.16 35.98 36.52 32.22 46.11 32.65 C 49.12 21.15 59.27 12.82 70.11 8.98 C 73.19 7.66 73.41 11.78 71.29 12.96 C 59.46 16.45 46.96 26.50 48.03 39.29 C 49.57 38.27 49.40 35.67 50.79 34.38 C 52.54 34.85 54.24 35.47 55.91 36.17 C 62.35 25.58 75.22 20.31 87.25 21.00 C 89.21 22.36 86.75 24.74 85.09 24.95 C 74.87 24.84 63.54 27.36 58.57 37.38 C 67.85 43.49 76.55 54.17 75.25 65.97 C 72.05 74.55 60.61 73.24 53.15 73.46 C 38.96 73.26 19.70 65.05 20.93 48.23 Z M 59.82 57.73 C 61.66 55.11 59.73 50.59 55.53 47.65 C 51.32 44.70 46.42 44.44 44.58 47.07 C 42.74 49.69 44.67 54.21 48.87 57.15 C 53.08 60.10 57.98 60.36 59.82 57.73 Z"/>
       <path fill="currentColor" d="M 40.70 78.29 C 32.17 75.98 23.82 71.48 18.71 64.07 C 17.15 61.79 14.04 61.21 11.76 62.77 C 9.48 64.32 8.90 67.44 10.45 69.72 C 16.88 79.09 27.28 85.05 38.10 87.95 C 40.76 88.67 43.51 87.09 44.22 84.42 C 44.94 81.76 43.36 79.01 40.70 78.29 Z"/>
     </symbol>
+    <symbol id="arrow" viewBox="0 0 24 24">
+      <path d="M12 2v19m-8-8 8 8 8-8" fill="none" stroke="currentColor" stroke-width="1.8"/>
+    </symbol>
   </svg>
   <header>
     <a class="brand" href="#gather" aria-label="Myrlet home">
       <svg class="brand-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><use href="#myrlet-mark"></use></svg>
       <span class="brand-name">Myrlet</span>
     </a>
-    <nav class="sections" aria-label="Primary">
-      <a href="#workflow">How it works</a>
-      <a href="#workspace">Results</a>
-      <a href="#agent-handoff">Get started</a>
-    </nav>
     <div class="resources">
+      <nav class="sections" aria-label="Primary">
+        <a href="#workflow">How it works</a>
+        <a href="#agent-handoff">Get started</a>
+      </nav>
       <a href="./docs/">Docs</a>
-      <a class="github" href="https://github.com/myrlet/myrlet">GitHub <span aria-hidden="true">↗</span></a>
+      <a class="github" href="https://github.com/myrlet/myrlet">GitHub</a>
       <details class="mobile-nav">
         <summary class="mobile-nav-trigger">Menu</summary>
         <nav class="mobile-nav-menu" aria-label="Sections">
@@ -59,7 +61,7 @@
           <a href="#workspace">Results</a>
           <a href="#agent-handoff">Get started</a>
           <a href="./docs/zh/" lang="zh-CN">中文文档</a>
-          <a href="https://github.com/myrlet/myrlet">GitHub ↗</a>
+          <a href="https://github.com/myrlet/myrlet">GitHub</a>
         </nav>
       </details>
     </div>
@@ -71,65 +73,66 @@
   <main>
     <section id="gather">
       <h1>Many<br>as one.</h1>
-      <p>Myrlet connects AI agents across your machines. Give one a goal and follow the work in a single, self-hosted Hub.</p>
-      <a class="action" href="#workflow">Follow the work <span aria-hidden="true">↓</span></a>
+      <p>Myrlet lets Claude Code, Codex and Pi hand off tasks across machines. You host the Hub that keeps their results.</p>
+      <a class="text-link" href="#workflow">See an example <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </section>
     <section id="workflow">
-      <div class="kicker">How it works &nbsp; / &nbsp; Example</div>
-      <h2>Share<br>the work.</h2>
-      <p>Your agent picks workers and shares the context each needs. Keep it running to coordinate while you’re away.</p>
-      <div class="switch" role="group" aria-label="Example handoffs">
-        <button data-example="code" aria-pressed="true">Development</button>
-        <button data-example="research" aria-pressed="false">Research</button>
-        <button data-example="operations" aria-pressed="false">Operations</button>
-      </div>
+      <h2 id="brief">“Fix the missing CSV headers.”</h2>
       <ol class="story" aria-live="polite">
-        <li><b>Pi</b><span>Sends a failing CSV export test to Codex.</span></li>
-        <li><b>Codex</b><span>Fixes the bug on a Linux worker and opens a pull request.</span></li>
-        <li><b>Claude Code</b><span>Reviews the fix in a read-only VM and spots a missing test.</span></li>
+        <li><b>Pi</b><span>Sends a failing test from your laptop to a Linux worker.</span></li>
+        <li><b>Codex</b><span>Reproduces the bug, patches the exporter and opens a pull request.</span></li>
+        <li><b>Claude Code</b><span>Reviews the patch in a read-only VM. What happens if the table has no rows?</span></li>
       </ol>
-      <a class="text-link" href="#workspace">See the result <span aria-hidden="true">↓</span></a>
+      <div class="actions">
+        <a class="text-link" href="#workspace">See the result <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+        <label class="picker">
+          <select id="example" aria-label="Choose an example task">
+            <option value="code">CSV export</option>
+            <option value="research">Storage costs</option>
+            <option value="operations">Nightly backup</option>
+          </select>
+        </label>
+      </div>
     </section>
     <section id="workspace">
-      <div class="kicker">Example result</div>
-      <h2>Back<br>to you.</h2>
-      <p>Check each round, file and link in the Web UI. To pick up where you left off, give your agent the task ID.</p>
-      <div class="switch" role="group" aria-label="Example results">
-        <button data-example="code" aria-pressed="true">Development</button>
-        <button data-example="research" aria-pressed="false">Research</button>
-        <button data-example="operations" aria-pressed="false">Operations</button>
-      </div>
       <div class="report" aria-live="polite">
-        <h3>CSV exports now keep their headers.</h3>
-        <p>Pi asked Codex to add a test for empty files. All 12 export tests passed on the Linux worker in the second round.</p>
-        <div>PR #42　/　export-tests.txt</div>
+        <h2>Headers, even for empty tables.</h2>
+        <p>The exporter took column names from the first row. Pi sends the review back to Codex, which switches to the table schema and adds a test for empty exports.</p>
+        <p>Open the task in the Web UI to read the review, inspect the test log or follow the link to the pull request.</p>
       </div>
-      <a class="text-link" href="#agent-handoff">Try it yourself <span aria-hidden="true">↓</span></a>
+      <div class="actions">
+        <a class="text-link" href="#agent-handoff">Get started <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+        <a class="alternative" href="#workflow">Next example</a>
+      </div>
     </section>
     <section id="agent-handoff">
-      <div class="kicker">Get started</div>
-      <h2>Your<br>move.</h2>
-      <p>Choose a prompt and paste it into Claude Code, Codex or Pi. Your agent can walk you through setup.</p>
-      <div class="switch" role="group" aria-label="Setup prompt">
-        <button data-preset="local" aria-pressed="true">Local setup</button>
-        <button data-preset="docker" aria-pressed="false">Docker</button>
-        <button data-preset="audit" aria-pressed="false">Permissions</button>
-        <button data-preset="skill" aria-pressed="false">Agent skill</button>
+      <h2>Run Myrlet.</h2>
+      <p>Paste this prompt into Claude Code, Codex or Pi to get started.</p>
+      <div class="prompt">
+        <div class="prompt-tools">
+          <label class="picker">
+            <select id="preset" aria-label="Choose a setup prompt">
+              <option value="local">Local setup</option>
+              <option value="docker">Docker</option>
+              <option value="audit">Permissions</option>
+              <option value="skill">Agent skill</option>
+            </select>
+          </label>
+          <button id="copy-prompt-btn" aria-live="polite">Copy prompt</button>
+        </div>
+        <pre id="prompt-text">Use docs/guides/getting-started.md in https://github.com/myrlet/myrlet to set up a Hub and one Worker. Confirm the isolated VM or container with me first. Walk me through approval, then run a sample task.</pre>
       </div>
-      <pre id="prompt-text">Read docs/guides/getting-started.md in https://github.com/myrlet/myrlet. Help me set up a Hub and Worker in an isolated VM or container. Confirm the environment first, guide me through approval and run a sample task.</pre>
       <div class="actions">
-        <button class="action" id="copy-prompt-btn" aria-live="polite">Copy prompt</button>
-        <a href="./docs/">Read the guides <span aria-hidden="true">↗</span></a>
+        <a href="./docs/">Installation guide</a>
         <a href="./docs/zh/" lang="zh-CN">中文文档</a>
       </div>
     </section>
   </main>
   <footer>
-    <a href="#gather" class="counter" aria-label="Back to top"><span>01</span> / 04</a>
+    <a href="#gather" class="back"><svg aria-hidden="true"><use href="#arrow"/></svg> Back to top</a>
     <div class="controls">
-      <button class="replay" type="button" hidden>
+      <button class="replay" type="button" aria-label="Replay animation" title="Replay animation" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>
-        Replay
       </button>
       <div class="theme-segment" role="group" aria-label="Color theme">
         <button type="button" class="theme-segment-btn" data-theme-choice="system" aria-label="Follow the system color theme" title="System" aria-pressed="true">

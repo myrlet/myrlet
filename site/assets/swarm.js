@@ -47,27 +47,33 @@
     ink.lineWidth = width;
     ink.stroke(new Path2D(d));
   }
+
+  // Two copies of the mark meet at the tips of their antennae.
   function handoff() {
-    stroke('M26 50 C43 50 34 24 51 24 H63 M26 50 C43 50 34 76 51 76 H63 M26 50 H63', 4.2);
-    for (const [x, y] of [
-      [19, 50],
-      [73, 24],
-      [73, 50],
-      [73, 76],
-    ]) {
-      ink.beginPath();
-      ink.arc(x, y, 8, 0, Math.PI * 2);
-      ink.lineWidth = 5.6;
-      ink.stroke();
+    ink.translate(50, 50);
+    ink.rotate(-Math.PI / 8);
+    for (const side of [1, -1]) {
+      ink.save();
+      ink.scale(side * 0.6, 0.6);
+      ink.translate(-88, -50);
+      drawLogo();
+      ink.restore();
     }
   }
-  function file() {
-    stroke('M24 14 H58 L78 34 V84 H24 Z M58 14 V34 H78', 4.8);
-    stroke('M37 49H64 M37 61H57 M37 73H50', 4.4);
+
+  function delivery() {
+    // Keep the return path unbroken so the ants form a trail at rest.
+    stroke('M8 85 C46 86 39 57 23 64 C7 71 25 93 42 70', 3.3);
+    ink.fill(new Path2D('M9 39 L92 10 L65 83 L48 55 L80 21 L41 50 Z'));
   }
+
   function terminal() {
-    stroke('M17 25 L42 50 L17 75 M49 75 H84', 9);
+    stroke('M10 26 L33 50 L10 74 M48 74 H87', 7.4);
+    ink.translate(37, 11);
+    ink.scale(0.62, 0.62);
+    drawLogo();
   }
+
   // Assign nearby parts of each drawing to the same group of ants. Splitting both
   // sets along a common axis keeps most journeys short, even when scrolling back.
   function assign(ants, points) {
@@ -116,7 +122,7 @@
       speed: 0,
     });
   }
-  const scenes = { gather: drawLogo, workflow: handoff, workspace: file, 'agent-handoff': terminal };
+  const scenes = { gather: drawLogo, workflow: handoff, workspace: delivery, 'agent-handoff': terminal };
   for (const shape of Object.values(scenes).slice(1)) {
     const points = sample(shape, 2).map(({ x, y }) => ({ x: x * 0.9 + 0.018, y: y * 0.9 }));
     assign(swarm.slice(), points);

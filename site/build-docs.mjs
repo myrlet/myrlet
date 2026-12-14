@@ -32,6 +32,7 @@ const CHROME = {
     searchHint: 'Use ↑ ↓ to move, Enter to open, Esc to close.',
     searchResults: 'Search results',
     navAria: 'Documentation navigation',
+    guides: 'All guides',
     onThisPage: 'On this page',
     singleSection: 'Single-section guide',
     pagerAria: 'Pagination',
@@ -63,6 +64,7 @@ const CHROME = {
     searchHint: '使用 ↑ ↓ 移动，Enter 打开，Esc 关闭。',
     searchResults: '搜索结果',
     navAria: '文档导航',
+    guides: '全部指南',
     onThisPage: '本页内容',
     singleSection: '单节指南',
     pagerAria: '分页',
@@ -1113,7 +1115,7 @@ ${themeSegmentHtml(chrome)}
   <div class="docs-layout">
     <aside class="docs-sidebar" id="docs-sidebar" aria-label="${escapeHtml(chrome.navAria)}">
       <button type="button" class="docs-sidebar-toggle" id="docs-sidebar-toggle" aria-expanded="false" aria-controls="docs-sidebar-content">
-        <span class="docs-sidebar-toggle-label">${escapeHtml(chrome.navAria)} · ${escapeHtml(item.title)}</span>
+        <span class="docs-sidebar-toggle-label">${escapeHtml(chrome.guides)}</span>
         <span class="docs-sidebar-toggle-chev" aria-hidden="true">▾</span>
       </button>
       <div class="docs-sidebar-content" id="docs-sidebar-content">
@@ -1125,32 +1127,30 @@ ${themeSegmentHtml(chrome)}
       </div>
     </aside>
 
-    <main class="docs-main" id="myrlet-guide" tabindex="-1">
-      <div class="doc-meta-bar">
-        <span class="doc-crumb">${String(idx + 1).padStart(2, '0')} <span>/</span> ${escapeHtml(item.section)}</span>
-        <div class="doc-meta-actions">
-          <button type="button" class="btn btn-secondary btn-sm" id="copy-md-btn" aria-live="polite">${escapeHtml(chrome.copyMarkdown)}</button>
-          <a class="btn btn-ghost btn-sm" title="${escapeHtml(item.source)}" href="${escapeHtml(`${config.githubRepo}/${item.source}`)}" target="_blank" rel="noopener noreferrer">${escapeHtml(chrome.source)} ↗</a>
-        </div>
-      </div>
-
+    <div class="doc-tools">
       ${toc.length ? `<details class="compact-toc">
         <summary>${escapeHtml(chrome.onThisPage)}</summary>
         <nav>${tocHtml}</nav>
       </details>` : ''}
+      <div class="doc-meta-actions">
+        <button type="button" class="btn btn-secondary btn-sm" id="copy-md-btn" aria-live="polite">${escapeHtml(chrome.copyMarkdown)}</button>
+        <a class="btn btn-ghost btn-sm" title="${escapeHtml(item.source)}" href="${escapeHtml(`${config.githubRepo}/${item.source}`)}" target="_blank" rel="noopener noreferrer">${escapeHtml(chrome.source)} ↗</a>
+      </div>
+      <aside class="docs-toc" aria-label="${escapeHtml(chrome.onThisPage)}">
+        <div class="toc-heading">${escapeHtml(chrome.onThisPage)}</div>
+        <nav class="toc-nav">
+          ${tocHtml}
+        </nav>
+      </aside>
+    </div>
+
+    <main class="docs-main" id="myrlet-guide" tabindex="-1">
       <article class="doc-prose">
         ${bodyHtml}
       </article>
 
       ${pagerHtml}
     </main>
-
-    <aside class="docs-toc" aria-label="${escapeHtml(chrome.onThisPage)}">
-      <div class="toc-heading">${escapeHtml(chrome.onThisPage)}</div>
-      <nav class="toc-nav">
-        ${tocHtml}
-      </nav>
-    </aside>
   </div>
 
 ${themeControllerScript}
