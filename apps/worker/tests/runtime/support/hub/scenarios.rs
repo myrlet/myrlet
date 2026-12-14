@@ -111,6 +111,15 @@ pub async fn start_with_failing_finish() -> StubHub {
     .await
 }
 
+/// Start a stub Hub that records lifecycle posts and then refuses every one.
+pub async fn start_with_failing_lifecycle() -> StubHub {
+    launch(Options {
+        lifecycle_fails: true,
+        ..Options::default()
+    })
+    .await
+}
+
 /// Hold one claim response until the test releases it.
 pub async fn start_with_held_claim() -> StubHub {
     let gate = Arc::new(tokio::sync::Notify::new());

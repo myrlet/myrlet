@@ -64,7 +64,6 @@ pub(crate) struct Driver {
     lifecycle: Option<mpsc::UnboundedSender<RoundSignal>>,
     /// Set once a persistence confirmation was lost: the driver stops accepting native work.
     persistence_lost: bool,
-    processed: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Native facts to attach to the next Settle signal.
     pending_facts: Option<crate::harness::RoundFacts>,
 }
@@ -140,7 +139,6 @@ impl Driver {
             lifecycle: launch.lifecycle,
             persistence_lost: false,
             pending_facts: None,
-            processed: Default::default(),
         }
     }
 }
@@ -264,8 +262,6 @@ impl Driver {
             let actions = self.machine.native(event);
             self.perform(actions).await;
         }
-        self.processed
-            .store(record.end, std::sync::atomic::Ordering::Release);
     }
 
     async fn fire_timers(&mut self) {
@@ -317,8 +313,11 @@ impl Driver {
                 Action::RoundFacts { text, usage } => {
                     self.pending_facts = Some(crate::harness::RoundFacts { text, usage });
                 }
-                Action::Lifecycle { event, end_offset } => {
-                    self.emit_lifecycle(event, end_offset).await;
+                Action::Lifecycle {
+                    event,
+                    end_offset: _,
+                } => {
+                    self.emit_lifecycle(event).await;
                     if self.persistence_lost {
                         self.replies.clear();
                         self.published.send_replace(None);
@@ -337,7 +336,7 @@ impl Driver {
     ///
     /// A lost confirmation is unsafe: the durable state is unknown, so the driver stops
     /// accepting native work and converges through the ordinary close path.
-    async fn emit_lifecycle(&mut self, event: LifecycleEvent, end_offset: u64) {
+    async fn emit_lifecycle(&mut self, event: LifecycleEvent) {
         let Some(lifecycle) = self.lifecycle.as_ref() else {
             return;
         };
@@ -348,10 +347,8 @@ impl Driver {
         };
         let (persisted, confirmed) = oneshot::channel();
         let signal = RoundSignal {
-            processed: self.processed.clone(),
             event,
             observed_at_ms: protocol::now_ms(),
-            end_offset,
             facts,
             persisted,
         };
@@ -650,7 +647,6 @@ mod tests {
         let perform = driver.perform(begin);
         let received = async {
             let signal = lifecycle.recv().await.expect("a Begin is emitted");
-            assert_eq!(signal.end_offset, 0, "Begin pins the start of its record");
             assert!(matches!(
                 signal.event,
                 LifecycleEvent::Begin {
@@ -668,7 +664,6 @@ mod tests {
         let perform = driver.perform(settle);
         let received = async {
             let signal = lifecycle.recv().await.expect("a Settle is emitted");
-            assert_eq!(signal.end_offset, 40, "Settle pins the end of its record");
             assert!(matches!(
                 signal.event,
                 LifecycleEvent::Settle {

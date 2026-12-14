@@ -2,21 +2,17 @@
 //!
 //! The serialized driver publishes each observed transition on an unbounded channel. This
 //! module consumes it **in order**, durably appends it to the Task's local lifecycle queue,
-//! drains the Activity tailer exactly up to the signal's byte offset, and only then
 //! acknowledges the signal. The driver then wakes the control caller, so an acknowledgement is
 //! never observed before its durable local checkpoint
 //! (`worker-protocol.md#lifecycle-reporting`).
 //!
-//! **Settlement is enriched from observed evidence, never invented.** A `Settle` is written
-//! with the Round's real latest complete assistant item (attributed by its byte offset, never a
-//! fabricated `seq 0`), the Round's attributable usage, and its latest Round-local Progress
-//! snapshot. Nothing here performs network I/O; Hub submission is the separate flush below,
-//! which the report loop runs only after the local checkpoint exists.
+//! Nothing here reads Activity. Optional Round text and Usage travel beside the signal and are
+//! stored on the local Round for a separate report. Nothing here performs network I/O.
 
 use std::sync::Arc;
 
 use execution::LocalTaskRecord;
-use protocol::{ActivityItem, LifecycleEvent, ProgressReportRequest, Usage};
+use protocol::LifecycleEvent;
 
 use super::blocking;
 use super::registry::TaskEntry;
@@ -76,13 +72,11 @@ impl RuntimeCore {
             let execution::RoundSignal {
                 event,
                 observed_at_ms,
-                end_offset,
-                processed,
                 facts,
                 persisted,
             } = signal;
             match self
-                .checkpoint_signal(&entry, event, observed_at_ms, end_offset, processed, facts)
+                .checkpoint_signal(&entry, event, observed_at_ms, facts)
                 .await
             {
                 Ok(()) => {
@@ -107,8 +101,6 @@ impl RuntimeCore {
         entry: &Arc<TaskEntry>,
         event: LifecycleEvent,
         observed_at_ms: i64,
-        _end_offset: u64,
-        _processed: Arc<std::sync::atomic::AtomicU64>,
         facts: Option<execution::RoundFacts>,
     ) -> Result<(), String> {
         let task_id = entry.task_id();

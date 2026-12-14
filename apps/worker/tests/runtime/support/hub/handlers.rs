@@ -140,7 +140,7 @@ pub(super) async fn lifecycle(
         seq: body.seq,
         event: body.event.clone(),
     });
-    if state.finish_fails && finish {
+    if state.lifecycle_fails || (state.finish_fails && finish) {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({ "error": "Unavailable", "message": "finish blocked for test" })),

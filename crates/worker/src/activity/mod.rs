@@ -146,15 +146,6 @@ impl ActivityParser {
         parser
     }
 
-    fn begin_round(&mut self, number: u32) {
-        self.facts.usage = Usage::default();
-        self.facts.end_outcome = None;
-        self.facts.turn_id = None;
-        if let Inner::Codex(parser) = &mut self.inner {
-            parser.begin_round(number);
-        }
-    }
-
     /// Parse one line. Unparsable or non-object lines produce nothing and never panic.
     pub fn push_line(&mut self, line: &str) -> Vec<ActivityEvent> {
         let Some(value) = parse_line(line) else {

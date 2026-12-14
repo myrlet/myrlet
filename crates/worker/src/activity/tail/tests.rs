@@ -39,14 +39,8 @@ fn assert_file_read(item: &ActivityItem) {
     assert!(matches!(&item.data, ActivityData::ToolCall(data) if data.name=="Read"));
 }
 
-/// A tailer whose first Round is already open at byte 0, so a direct file poll (with no
-/// driver signal) still reads and attributes the fixture bytes.
 fn test_tailer(kind: HarnessKind, checkpoint: ActivityCheckpoint) -> ActivityTailer {
-    let mut tailer = ActivityTailer::new(kind, checkpoint);
-    if tailer.open_round().is_none() {
-        tailer.begin_round(1, 0);
-    }
-    tailer
+    ActivityTailer::new(kind, checkpoint)
 }
 
 #[test]
@@ -843,19 +837,13 @@ fn a_real_capture_with_multiple_native_turns_keeps_its_complete_round_output() {
     );
     assert_eq!(turns(protocol::LifecyclePhase::End), 2);
 
-    let output = tailer
-        .latest_assistant(1)
-        .expect("the complete final assistant message is retained");
-    match &output.data {
-        ActivityData::Message(data) => {
-            assert_eq!(data.status, ActivityStatus::Completed);
-            assert_eq!(
-                data.text, "BYE",
-                "the captured output is the real assistant message, not the result record"
-            );
-        }
-        other => panic!("unexpected output item: {other:?}"),
-    }
+    assert!(
+        batch.items.iter().any(|item| matches!(
+            &item.data,
+            ActivityData::Message(data) if data.text == "BYE" && data.status == ActivityStatus::Completed
+        )),
+        "the assistant message stays an Activity item"
+    );
     assert_eq!(
         batch
             .items
@@ -888,15 +876,13 @@ fn a_result_records_trailing_text_never_masquerades_as_the_round_output() {
                 "result":"short tail","session_id":"s",
                 "usage":{"input_tokens":1,"output_tokens":1}}),
     );
-    drain(&mut tailer, &events);
-
-    let output = tailer
-        .latest_assistant(1)
-        .expect("observed assistant output");
+    let batch = drain(&mut tailer, &events);
     assert!(
-        matches!(&output.data, ActivityData::Message(data)
-            if data.text == "the complete final message"),
-        "a result's text never replaces the real observed message: {output:?}"
+        batch.items.iter().any(|item| matches!(
+            &item.data,
+            ActivityData::Message(data) if data.text == "the complete final message"
+        )),
+        "the assistant message is Activity; the result record is not a second copy"
     );
 }
 
@@ -937,215 +923,4 @@ fn nested_native_items_keep_their_parent_sequence() {
         Some(tool.seq),
         "parent_tool_use_id resolves to the tool call's sequence"
     );
-}
-
-#[test]
-fn a_late_line_from_an_older_round_never_leaks_into_the_open_round() {
-    let temp = tempfile::tempdir().unwrap();
-    let events = temp.path().join("events.jsonl");
-    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
-    tailer.begin_round(1, 0);
-    append(
-        &events,
-        &json!({"type":"assistant","message":{"content":[{"type":"text","text":"round one"}]},"uuid":"u1"}),
-    );
-    // The driver settles Round 1 and opens Round 2 before this line was drained: the line is
-    // late but its byte span still belongs to Round 1.
-    let round_one_end = std::fs::metadata(&events).unwrap().len();
-    tailer.settle_round(1, round_one_end);
-    tailer.begin_round(2, round_one_end);
-
-    let late = tailer.poll(&events);
-    assert_eq!(late.items.len(), 1);
-    assert_eq!(late.items.len(), 1, "a late line is still observed");
-    // Activity is Task-scoped, so a later line is just the next observation.
-
-    append(
-        &events,
-        &json!({"type":"assistant","message":{"content":[{"type":"text","text":"round two"}]},"uuid":"u2"}),
-    );
-    tailer.poll(&events);
-    let output = tailer.latest_assistant(2).expect("Round 2 output");
-    assert!(matches!(&output.data, ActivityData::Message(data) if data.text == "round two"));
-}
-
-#[test]
-fn round_usage_does_not_require_a_baseline_or_carry_over_missing_fields() {
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("events.jsonl");
-    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
-    for (number, input) in [(1, Some(9)), (2, None), (3, Some(0))] {
-        if number > 1 {
-            tailer.begin_round(number, std::fs::metadata(&path).unwrap().len());
-        }
-        append(
-            &path,
-            &json!({"type":"result","subtype":"success","usage":{"input_tokens":input}}),
-        );
-        let end = std::fs::metadata(&path).unwrap().len();
-        tailer.poll_until(&path, end);
-        tailer.settle_round(number, end);
-        assert_eq!(
-            tailer.round_usage(number).and_then(|u| u.input_tokens),
-            input
-        );
-        assert_eq!(tailer.round_usage(number).is_none(), input.is_none());
-    }
-}
-
-#[test]
-fn codex_usage_follows_the_round_that_observed_the_native_turn() {
-    let temp = tempfile::tempdir().unwrap();
-    let events = temp.path().join("events.jsonl");
-    let mut tailer = test_tailer(HarnessKind::Codex, ActivityCheckpoint::fresh());
-    append(
-        &events,
-        &json!({"method":"thread/started","params":{"thread":{"id":"th"}}}),
-    );
-    let turn =
-        |id: &str| json!({"method":"turn/started","params":{"threadId":"th","turn":{"id":id}}});
-    let usage = |id: &str, n: u32| json!({"method":"thread/tokenUsage/updated","params":{"threadId":"th","turnId":id,"tokenUsage":{"last":{"outputTokens":n}}}});
-    append(&events, &turn("a"));
-    append(&events, &turn("b"));
-    append(&events, &usage("a", 10));
-    let first = tailer.poll(&events);
-    assert_eq!(tailer.round_usage(1).unwrap().output_tokens, Some(10));
-    tailer.settle_round(1, first.offset);
-    tailer.begin_round(2, first.offset);
-    append(&events, &turn("c"));
-    append(&events, &usage("b", 90));
-    append(&events, &usage("c", 4));
-    tailer.poll(&events);
-    assert_eq!(tailer.round_usage(2).unwrap().output_tokens, Some(4));
-}
-
-#[test]
-fn an_unreached_settlement_boundary_does_not_freeze_an_earlier_message_as_the_round_output() {
-    let temp = tempfile::tempdir().unwrap();
-    let events = temp.path().join("events.jsonl");
-    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
-    append(
-        &events,
-        &json!({"type":"assistant","message":{"content":[{"type":"text","text":"first"}]}}),
-    );
-    let first_end = std::fs::metadata(&events).unwrap().len();
-    let first = tailer.poll_until(&events, first_end);
-    assert!(first.reached);
-    assert!(matches!(
-        tailer.latest_assistant(1),
-        Some(ActivityItem { data: ActivityData::Message(data), .. }) if data.text == "first"
-    ));
-
-    // The driver observed a settlement boundary beyond the bytes currently flushed. The
-    // earlier message is real evidence for the Round so far, but it is not a complete final
-    // output: the boundary was not reached.
-    let beyond = first_end + 128;
-    let short = tailer.poll_until(&events, beyond);
-    assert!(
-        !short.reached,
-        "a short final read cannot prove the boundary"
-    );
-    assert!(
-        matches!(
-            tailer.latest_assistant(1),
-            Some(ActivityItem { data: ActivityData::Message(data), .. }) if data.text == "first"
-        ),
-        "the earlier observation is retained for display"
-    );
-
-    // Once the missing bytes arrive the same boundary is reached and the later message is
-    // the Round's genuine latest output.
-    append(
-        &events,
-        &json!({"type":"assistant","message":{"content":[{"type":"text","text":"final"}]}}),
-    );
-    let end = std::fs::metadata(&events).unwrap().len();
-    let settled = tailer.poll_until(&events, end);
-    assert!(settled.reached);
-    assert!(matches!(
-        tailer.latest_assistant(1),
-        Some(ActivityItem { data: ActivityData::Message(data), .. }) if data.text == "final"
-    ));
-}
-
-#[test]
-fn a_restored_codex_round_does_not_accept_turns_from_an_earlier_round() {
-    let temp = tempfile::tempdir().unwrap();
-    let events = temp.path().join("events.jsonl");
-    let mut checkpoint = ActivityCheckpoint::fresh();
-    // The Worker restart left Round 2 open with its native turn `current` known. Round 1's
-    // turn `old` is not part of the restored attribution.
-    checkpoint.open_round = Some(2);
-    checkpoint.facts.session_id = Some("th".into());
-    checkpoint.facts.turn_id = Some("current".into());
-    let mut tailer = ActivityTailer::new(HarnessKind::Codex, checkpoint);
-    assert_eq!(tailer.open_round(), Some(2));
-
-    let item = |turn: &str, id: &str, text: &str| {
-        json!({"method":"item/completed","params":{
-            "threadId":"th","turnId":turn,
-            "item":{"id":id,"type":"agentMessage","text":text}
-        }})
-    };
-    append(&events, &item("old", "i-old", "from round one"));
-    let old = tailer.poll(&events);
-    assert!(
-        old.items.is_empty(),
-        "a late item from an earlier Round is omitted from the current Round"
-    );
-
-    append(
-        &events,
-        &json!({"method":"turn/started","params":{"threadId":"th","turn":{"id":"new"}}}),
-    );
-    append(&events, &item("new", "i-new", "round two work"));
-    let current = tailer.poll(&events);
-    assert!(
-        current
-            .items
-            .iter()
-            .any(|entry| matches!(&entry.data, ActivityData::Message(data) if data.text == "round two work")),
-        "a turn started after the restart is attributed to the open Round"
-    );
-
-    // The restored current turn is also still attributable.
-    append(&events, &item("current", "i-current", "current turn"));
-    let current_turn = tailer.poll(&events);
-    assert!(current_turn.items.iter().any(
-        |entry| matches!(&entry.data, ActivityData::Message(data) if data.text == "current turn")
-    ));
-}
-
-#[test]
-fn malformed_telemetry_never_prevents_the_settlement_boundary_or_invents_usage() {
-    let temp = tempfile::tempdir().unwrap();
-    let events = temp.path().join("events.jsonl");
-    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
-    // A malformed line and a malformed Usage payload are observational only.
-    append(&events, &json!("not an object"));
-    append(
-        &events,
-        &json!({"type":"assistant","message":{"content":[{"type":"text","text":"finished"}]}}),
-    );
-    append(
-        &events,
-        &json!({"type":"result","subtype":"success","result":"finished","usage":"unreadable"}),
-    );
-    let end = std::fs::metadata(&events).unwrap().len();
-    let batch = tailer.poll_until(&events, end);
-    assert!(
-        batch.reached,
-        "the boundary is established despite bad telemetry"
-    );
-    assert!(matches!(
-        tailer.latest_assistant(1),
-        Some(ActivityItem { data: ActivityData::Message(data), .. }) if data.text == "finished"
-    ));
-    assert_eq!(
-        tailer.round_usage(1),
-        None,
-        "unreadable Usage stays absent, never zero or invented"
-    );
-    tailer.settle_round(1, end);
-    assert_eq!(tailer.open_round(), None);
 }

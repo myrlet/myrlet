@@ -138,6 +138,8 @@ pub(super) struct HubState {
     pub(super) claim_refused: bool,
     /// Fail every lifecycle Finish, so only a cancellation ACK can end handling.
     pub(super) finish_fails: bool,
+    /// Fail every lifecycle post, after the attempt is observed.
+    pub(super) lifecycle_fails: bool,
     /// The claim-captured Prompts and definition the stub answers every claim with.
     pub(super) claim_fixture: Arc<Mutex<Option<ClaimFixture>>>,
     /// The Executor kind the Hub resolves for a claim.
@@ -388,6 +390,7 @@ pub(super) struct Options {
     pub(super) claim_gate: Option<Arc<tokio::sync::Notify>>,
     pub(super) claim_refused: bool,
     pub(super) finish_fails: bool,
+    pub(super) lifecycle_fails: bool,
     pub(super) executor_kind: Option<ExecutorKind>,
     pub(super) progress_failures: usize,
     pub(super) activity_fail_at: Option<(usize, StatusCode)>,
@@ -443,6 +446,7 @@ pub(super) async fn launch(options: Options) -> StubHub {
         claim_held: Arc::clone(&claim_held),
         claim_refused: options.claim_refused,
         finish_fails: options.finish_fails,
+        lifecycle_fails: options.lifecycle_fails,
         claim_fixture: Arc::new(Mutex::new(options.claim_fixture)),
         executor_kind: options.executor_kind.unwrap_or(ExecutorKind::Process),
         progress_failures: Arc::new(AtomicUsize::new(options.progress_failures)),

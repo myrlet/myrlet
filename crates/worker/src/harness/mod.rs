@@ -44,12 +44,8 @@ pub(crate) mod state;
 /// waits on it boundedly before answering the caller.
 #[derive(Debug)]
 pub struct RoundSignal {
-    /// Live upper bound for optional Activity reads. The driver advances it only
-    /// after applying a complete record and checkpointing any resulting boundary.
-    pub processed: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub event: protocol::LifecycleEvent,
     pub observed_at_ms: i64,
-    pub end_offset: u64,
     /// Native Round Result text and Usage observed for a Settle. Independent of Activity.
     pub facts: Option<RoundFacts>,
     pub persisted: tokio::sync::oneshot::Sender<()>,

@@ -307,12 +307,6 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
     );
     record.execution_ref = None;
     let checkpoint = ActivityCheckpoint {
-        open_round: Some(1),
-        rounds: vec![execution::RoundSpan {
-            number: 1,
-            start_offset: 0,
-            end_offset: None,
-        }],
         offset: accepted.len() as u64,
         next_seq: 3,
         pending: vec![PendingCorrelation {
@@ -326,7 +320,6 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
             usage: Default::default(),
             end_outcome: None,
         },
-        ..Default::default()
     };
     execution::save_activity_checkpoint(&events_dir.join("activity.json"), &checkpoint)
         .expect("activity checkpoint");

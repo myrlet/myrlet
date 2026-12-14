@@ -9,7 +9,7 @@ use crate::support;
 use std::time::Duration;
 
 use execution::WorkerConfig;
-use execution::{ActivityCheckpoint, CancelReport, LocalTaskRecord, TaskStore};
+use execution::{CancelReport, LocalTaskRecord, TaskStore};
 use protocol::TaskId;
 use protocol::{ensure_private_dir, MyrletHome};
 use protocol::{ActivityItem, RunRecord};
@@ -761,5 +761,42 @@ async fn an_event_larger_than_the_read_chunk_is_omitted_then_finish_converges() 
             if data.scope == protocol::LifecycleScope::Turn
                 && data.phase == protocol::LifecyclePhase::End
     ));
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn activity_is_uploaded_when_lifecycle_posts_fail() {
+    let mut hub = support::start_with_failing_lifecycle().await;
+    let (_directory, home) = temp_home();
+    seed_finished_claude_task(
+        &home,
+        "FVKTRMBA3KTBC102",
+        "prompt",
+        &[message_line("still observed")],
+    );
+    let (worker, shutdown) = start_worker(&mut hub, &home).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let mut saw_lifecycle = false;
+    let mut saw_activity = false;
+    while tokio::time::Instant::now() < deadline && !(saw_lifecycle && saw_activity) {
+        if let Ok(report) =
+            tokio::time::timeout(Duration::from_millis(200), hub.next_report()).await
+        {
+            match report {
+                Report::Lifecycle { .. } => saw_lifecycle = true,
+                Report::Activity {
+                    accepted: true,
+                    items,
+                    ..
+                } if !items.is_empty() => saw_activity = true,
+                _ => {}
+            }
+        }
+    }
+    assert!(saw_lifecycle, "the lifecycle post was attempted");
+    assert!(
+        saw_activity,
+        "activity is uploaded even when every lifecycle post fails"
+    );
     support::stop_worker(worker, shutdown).await;
 }

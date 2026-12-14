@@ -361,7 +361,7 @@ fn startup_reaps_only_unowned_private_staging_names() {
 
 #[test]
 fn restart_replays_the_exact_unacknowledged_settlement_in_order() {
-    use protocol::{ActivityData, ActivityItem, LifecycleEvent, OutputData, RoundEndReason};
+    use protocol::{LifecycleEvent, RoundEndReason};
     let temp = tempfile::tempdir().unwrap();
     let (local, id, dir) = store(&temp);
     let settle = LifecycleEvent::Settle {

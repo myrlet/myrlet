@@ -16,7 +16,7 @@ use protocol::{LifecycleEvent, RoundEndReason, TaskId};
 
 use super::activity::ActivityDisposition;
 use super::blocking;
-use super::lifecycle::{self, Flush};
+use super::lifecycle::Flush;
 use super::registry::TaskEntry;
 use super::{RuntimeCore, PROGRESS_FALLBACK_POLL, REPORT_POLL};
 use worker_sdk::reporting::ReportError;

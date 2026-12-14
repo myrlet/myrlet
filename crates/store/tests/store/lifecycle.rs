@@ -366,6 +366,7 @@ async fn progress_survives_settlement_without_being_embedded() {
     assert_eq!(round.progress.expect("stored")[0].title, "work");
 }
 
+#[tokio::test]
 async fn rounds_page_ascending_and_derive_task_stats() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
