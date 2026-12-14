@@ -306,13 +306,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         events_dir.clone(),
     );
     record.execution_ref = None;
-    record.activity = ActivityCheckpoint {
-        open_round: Some(1),
-        rounds: vec![execution::RoundSpan {
-            number: 1,
-            start_offset: 0,
-            end_offset: None,
-        }],
+    let checkpoint = ActivityCheckpoint {
         offset: accepted.len() as u64,
         next_seq: 3,
         pending: vec![PendingCorrelation {
@@ -326,8 +320,9 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
             usage: Default::default(),
             end_outcome: None,
         },
-        ..Default::default()
     };
+    execution::save_activity_checkpoint(&events_dir.join("activity.json"), &checkpoint)
+        .expect("activity checkpoint");
     TaskStore::open(home.worker_tasks_dir())
         .expect("store")
         .register_if_absent(record)

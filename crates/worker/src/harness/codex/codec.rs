@@ -215,6 +215,22 @@ impl Codec {
             return;
         }
         match method {
+            "item/completed" => {
+                if let Some(text) = codex_agent_text(params) {
+                    decoded.events.push(Native::Note {
+                        text: Some(text),
+                        usage: None,
+                    });
+                }
+            }
+            "thread/tokenUsage/updated" => {
+                if let Some(usage) = codex_usage(params) {
+                    decoded.events.push(Native::Note {
+                        text: None,
+                        usage: Some(usage),
+                    });
+                }
+            }
             "turn/started" => {
                 // A repeated start for the active turn is not new evidence, and a start for a
                 // turn already settled (a late or replayed notification) must not revive it.
@@ -289,8 +305,39 @@ fn decline(method: &str, id: &Value) -> Vec<u8> {
     line(&record)
 }
 
+fn codex_agent_text(params: &Value) -> Option<String> {
+    let item = params.get("item")?.as_object()?;
+    if item.get("type").and_then(Value::as_str) != Some("agentMessage") {
+        return None;
+    }
+    item.get("text")
+        .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
+        .map(str::to_owned)
+}
+
+fn codex_usage(params: &Value) -> Option<protocol::Usage> {
+    let last = params.get("tokenUsage")?.get("last")?.as_object()?;
+    let cached = json_u64(last, "cachedInputTokens");
+    let input =
+        json_u64(last, "inputTokens").map(|total| total.saturating_sub(cached.unwrap_or(0)));
+    let turn = protocol::Usage {
+        input_tokens: input,
+        output_tokens: json_u64(last, "outputTokens"),
+        cache_read_tokens: cached,
+        cache_write_tokens: json_u64(last, "cacheWriteInputTokens"),
+        reasoning_tokens: json_u64(last, "reasoningOutputTokens"),
+    };
+    (turn != protocol::Usage::default()).then_some(turn)
+}
+
+fn json_u64(obj: &serde_json::Map<String, Value>, key: &str) -> Option<u64> {
+    obj.get(key).and_then(Value::as_u64)
+}
+
 #[cfg(test)]
 mod tests {
+
     use super::*;
 
     fn decode(codec: &mut Codec, raw: &str) -> Decoded {

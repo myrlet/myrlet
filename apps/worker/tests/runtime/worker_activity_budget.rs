@@ -9,7 +9,7 @@ use crate::support;
 use std::time::Duration;
 
 use execution::WorkerConfig;
-use execution::{ActivityCheckpoint, CancelReport, LocalTaskRecord, TaskStore};
+use execution::{CancelReport, LocalTaskRecord, TaskStore};
 use protocol::TaskId;
 use protocol::{ensure_private_dir, MyrletHome};
 use protocol::{ActivityItem, RunRecord};
@@ -92,7 +92,6 @@ fn seed_finished_claude_task_with(
     record.started_at_ms = Some(OBSERVED_START_MS);
     record.mark_finish_pending_at(OBSERVED_END_MS);
     record.group_observed_gone = true;
-    record.activity = ActivityCheckpoint::fresh();
     mutate(&mut record);
     TaskStore::open(home.worker_tasks_dir())
         .expect("store")
@@ -144,6 +143,17 @@ async fn collect_until_finish(hub: &mut support::StubHub) -> Vec<Report> {
                     ..
                 }
             ) {
+                // Activity is independent and may still be posted. Drain what arrives
+                // immediately after Finish without waiting on a timer when the stream is quiet.
+                let mut quiet = tokio::time::Instant::now() + Duration::from_millis(400);
+                while tokio::time::Instant::now() < quiet {
+                    if let Ok(later) =
+                        tokio::time::timeout(Duration::from_millis(100), hub.next_report()).await
+                    {
+                        reports.push(later);
+                        quiet = tokio::time::Instant::now() + Duration::from_millis(200);
+                    }
+                }
                 return reports;
             }
             reports.push(report);
@@ -173,7 +183,16 @@ async fn missing_observation_source_does_not_hold_finish_or_replace_the_archive(
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     let id = "FVKTRMBA3KTBC102";
-    seed_finished_claude_task_with(&home, id, &[], |r| r.activity.offset = 2000);
+    seed_finished_claude_task_with(&home, id, &[], |_| {});
+    let checkpoint = execution::ActivityCheckpoint {
+        offset: 2000,
+        ..execution::ActivityCheckpoint::fresh()
+    };
+    execution::save_activity_checkpoint(
+        &home.worker_tasks_dir().join(id).join("activity.json"),
+        &checkpoint,
+    )
+    .expect("activity checkpoint");
     let (worker, shutdown) = start_worker(&mut hub, &home).await;
     collect_until_finish(&mut hub).await;
     assert_eq!(hub.archive_attempts(), 0);
@@ -480,6 +499,13 @@ async fn a_final_assistant_output_and_run_record_are_uploaded_before_finish() {
         ),
         "the real final assistant output is canonical: {output:?}"
     );
+    assert!(
+        reports.iter().any(|report| matches!(
+            report,
+            support::Report::RoundResult { text: Some(text), .. } if text == "final answer"
+        )),
+        "the Round Result is reported independently of Activity"
+    );
     let final_upload = reports
         .iter()
         .rev()
@@ -498,16 +524,28 @@ async fn a_final_assistant_output_and_run_record_are_uploaded_before_finish() {
 
 /// The canonical final output of the settling Round, as published on its ordered report.
 fn settle_output(reports: &[Report]) -> Option<ActivityItem> {
-    reports.iter().find_map(|report| match report {
-        Report::Lifecycle {
-            event:
-                protocol::LifecycleEvent::Settle {
-                    output: Some(output),
-                    ..
-                },
+    reports.iter().rev().find_map(|report| {
+        let Report::Activity {
+            items,
+            accepted: true,
             ..
-        } => Some((**output).clone()),
-        _ => None,
+        } = report
+        else {
+            return None;
+        };
+        items
+            .iter()
+            .rev()
+            .find(|item| {
+                matches!(
+                    &item.data,
+                    protocol::ActivityData::Message(data)
+                        if data.role == protocol::MessageRole::Assistant
+                            && data.status == protocol::ActivityStatus::Completed
+                            && !data.text.trim().is_empty()
+                )
+            })
+            .cloned()
     })
 }
 
@@ -723,5 +761,42 @@ async fn an_event_larger_than_the_read_chunk_is_omitted_then_finish_converges() 
             if data.scope == protocol::LifecycleScope::Turn
                 && data.phase == protocol::LifecyclePhase::End
     ));
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn activity_is_uploaded_when_lifecycle_posts_fail() {
+    let mut hub = support::start_with_failing_lifecycle().await;
+    let (_directory, home) = temp_home();
+    seed_finished_claude_task(
+        &home,
+        "FVKTRMBA3KTBC102",
+        "prompt",
+        &[message_line("still observed")],
+    );
+    let (worker, shutdown) = start_worker(&mut hub, &home).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let mut saw_lifecycle = false;
+    let mut saw_activity = false;
+    while tokio::time::Instant::now() < deadline && !(saw_lifecycle && saw_activity) {
+        if let Ok(report) =
+            tokio::time::timeout(Duration::from_millis(200), hub.next_report()).await
+        {
+            match report {
+                Report::Lifecycle { .. } => saw_lifecycle = true,
+                Report::Activity {
+                    accepted: true,
+                    items,
+                    ..
+                } if !items.is_empty() => saw_activity = true,
+                _ => {}
+            }
+        }
+    }
+    assert!(saw_lifecycle, "the lifecycle post was attempted");
+    assert!(
+        saw_activity,
+        "activity is uploaded even when every lifecycle post fails"
+    );
     support::stop_worker(worker, shutdown).await;
 }

@@ -261,7 +261,7 @@ A manual trigger returns:
 | `GET /v1/worker/connect` | Authenticated Worker WSS upgrade endpoint. |
 | `POST /v1/worker/claim` | Explicitly claim one `queued` Task for one Slot. |
 | `POST /v1/worker/metrics` | Append a bounded batch of Worker resource-metric samples for the authenticated Worker. |
-| `POST /v1/worker/tasks/{taskId}/lifecycle` | Submit one ordered `LifecycleReport` (Starting, Begin, Rejected, Closing, Settle, Finish) for a Task claimed by this Worker; returns a `LifecycleReceipt` with `duplicate`. |
+| `POST /v1/worker/tasks/{taskId}/lifecycle` | Submit one ordered `LifecycleReport` (Begin, Rejected, Closing, Settle, Finish) for a Task claimed by this Worker; returns a `LifecycleReceipt` with `duplicate`. |
 | `POST /v1/worker/tasks/{taskId}/progress` | Report the latest Harness-authored Progress for one Round of a Task claimed by this Worker. |
 | `POST /v1/worker/tasks/{taskId}/result` | Reconcile the Task-wide Markdown Result, or clear it, for a Task claimed by this Worker. |
 | `GET /v1/worker/tasks/{taskId}/result` | Read the current Hub Result copy for this Worker's own Task (`myrlet result <task-id> --status` comparison; no write). |
@@ -322,7 +322,7 @@ Lifecycle, Progress, Result, Activity, Deliverable writes, and the raw archive a
 { "roundNumber": 2, "observedAtMs": 1764070000123, "progress": [{ "index": 1, "title": "Run tests", "status": "running", "estimateMin": 5 }] }
 ```
 
-- `roundNumber` names the Round the snapshot belongs to. `ProgressReportRequest` also carries it when nested in a Settle report. The Worker forwards the [validated report](harness-integration.md#progress-steps) and adds `observedAtMs` for write ordering. The Hub checks the HTTP body limit, envelope shape and wire types, authenticated claim ownership, current connection, `roundNumber`, and observation stamp. Full step validation runs once at the Worker boundary.
+- `roundNumber` names the Round the snapshot belongs to. Progress is not nested in Settle. The Worker forwards the [validated report](harness-integration.md#progress-steps) and adds `observedAtMs` for write ordering. The Hub checks the HTTP body limit, envelope shape and wire types, authenticated claim ownership, current connection, `roundNumber`, and observation stamp. Full step validation runs once at the Worker boundary.
 - Hub stores **one latest Progress snapshot per `(taskId, roundNumber)`**. A report for a Round that is not the Task's current open Round is rejected as stale rather than attributed to a later Round.
 - An equal `observedAtMs` is a duplicate only for the same canonical document. Conflicts and older stamps return `409 StaleObservation`. A newer stamp advances the Round watermark even when content is unchanged.
 - Returns `ProgressReceipt { taskId, roundNumber, acceptedAtMs, firstAcceptedAtMs, duplicate }`.
@@ -349,11 +349,10 @@ Lifecycle, Progress, Result, Activity, Deliverable writes, and the raw archive a
 ```
 
 - `seq` is the Task-local lifecycle sequence, starting at **1** and increasing by exactly one per report. `observedAtMs` is the Worker's observation time. The `event` object is internally tagged by `kind`; all wire names are `camelCase`:
-  - `starting { requestId }` — the Worker accepted idle input and expects the next actual work to open a Round. Acceptance is not proof that a Round started.
-  - `begin { roundNumber, requestId? }` — actual execution evidence opened that Round. `requestId` is present only when a correlated append caused the new Round.
+  - `begin { roundNumber, requestId? }` — actual execution evidence opened that Round. The first Round begins from `starting`. A later Manual Round begins from `idle` and enters `running` directly. `requestId` is present only when a correlated append caused the new Round. Accepting an Append does not change Task status.
   - `rejected { requestId? }` — the input definitely did not start execution. No Round is created.
   - `closing` — the execution entered its graceful drain and accepts no new input.
-  - `settle { roundNumber, reason, output?, usage?, progress? }` — one Round ended. `reason` is `idle`, `closed`, `terminated`, `cancelled`, or `timeout`. `output` is the optional canonical Activity item for the same Round, either a completed assistant message or actual Worker output; `usage` is optional Round Usage; `progress` is the optional final Round Progress report. Settlement and its observed outputs commit in one transaction, so a newly settled Round is an actionable handoff boundary.
+  - `settle { roundNumber, reason }` — one Round ended. `reason` is `idle`, `closed`, `terminated`, `cancelled`, or `timeout`. Settlement does not carry output, Usage, or Progress. Round Result and Usage are a separate Round-owned report. Progress stays on its own route.
   - `finish` — handling and any unreleased claim may be released. `finish` is accepted only after an explicit settlement for an open Round; a live execution with an open Round cannot finish.
 - The Hub validates authenticated claim ownership, current connection, sequence order, and legal transitions. `seq` must be exactly the next expected value for the claim: a duplicate of the already-ACKed report with the same digest is idempotent, while a stale, gapped, or conflicting `seq`/digest is rejected (`409 StaleObservation` for an older or conflicting sequence, `409 InvalidTransition` for gaps) and enters no state.
 - Returns `LifecycleReceipt { taskId, seq, duplicate }`. An exact retry of the most recently committed report returns `duplicate: true` without a second write.
@@ -392,21 +391,21 @@ Returns `WorkerResultView { taskId, text, recordedAtMs, resultSha256 }` for the 
     "endedAtMs": 1764070060000
   },
   "items": [
-    { "seq": 0, "roundNumber": 1, "kind": "message", "data": { "role": "assistant", "status": "completed", "text": "I will update the config." } },
-    { "seq": 3, "roundNumber": 1, "kind": "toolCall", "data": { "status": "completed", "name": "Read", "output": "ok" } }
+    { "seq": 0, "kind": "message", "data": { "role": "assistant", "status": "completed", "text": "I will update the config." } },
+    { "seq": 3, "kind": "toolCall", "data": { "status": "completed", "name": "Read", "output": "ok" } }
   ]
 }
 ```
 
 - **Upsert by `(taskId, seq)`**: store the complete latest [Activity item](#activity-item) at its sequence number. Worker projection and restart semantics belong to [Activity capture](harness-integration.md#activity-capture).
 - **`run` is merged field by field** as it becomes known. `model` stays `null` when the Harness never emitted it; `executorKind` is `claude`, `codex`, `pi`, or `process`. The run facts carry no `usage`; Usage is reported per Round on Settle.
-- Each Activity item may carry an optional `roundNumber`; an item attributed to a Round must belong to the same Task, and a late item may leave the association absent rather than be guessed.
+- Activity items do not carry a Round id. Read Round Result, Usage, and Progress from the Round routes.
 - Activity never changes Task status and is **not** a verdict. It emits `task.activity` when Activity items change.
 - Activity is best effort. An upload may be missing or out of order. `after` is exclusive and `nextSeq` continues from the last returned item. The encoded item page is limited to 2 MiB or one complete item and the requested item count. Refresh from the start to observe earlier updates.
 
 #### Activity item
 
-`ActivityItem` carries `seq`, a tagged `kind` and its `data`, and optional `roundNumber`, `parentSeq`, `sourceId`, `sourceType`, `sourceSubtype` and `timestampMs`. The [Rust enum](../../crates/protocol/src/activity.rs) defines `lifecycle`, `message`, `reasoning`, `toolCall`, `backgroundTask`, `notification`, `error`, `output`, `unknown` and `omitted`. A tool carries native `name`, `status`, optional `input`, `output`, `isError`, `durationMs` and `progress`. The `output` kind carries a real (non-Assistant) final output as `data.text`, bounded by the same Activity text limit and usable as a Round Result. The `omitted` payload reports `omittedBytes`. Read original output via the [raw archive](#raw-task-archive).
+`ActivityItem` carries `seq`, a tagged `kind` and its `data`, and optional `parentSeq`, `sourceId`, `sourceType`, `sourceSubtype` and `timestampMs`. It does not carry a Round id. The [Rust enum](../../crates/protocol/src/activity.rs) defines `lifecycle`, `message`, `reasoning`, `toolCall`, `backgroundTask`, `notification`, `error`, `output`, `unknown` and `omitted`. A tool carries native `name`, `status`, optional `input`, `output`, `isError`, `durationMs` and `progress`. The `output` kind carries a real (non-Assistant) final output as `data.text`, bounded by the same Activity text limit and usable as a Round Result. The `omitted` payload reports `omittedBytes`. Read original output via the [raw archive](#raw-task-archive).
 
 ### Worker resource metric reporting
 

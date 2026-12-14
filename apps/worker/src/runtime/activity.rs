@@ -39,7 +39,6 @@ pub(crate) enum ActivityDisposition {
 /// Activity state for one Task.
 pub(crate) struct ActivityTracker {
     tailer: ActivityTailer,
-    processed: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
     events_path: PathBuf,
     /// Parsed items not yet accepted by the Hub.
     queue: Vec<ActivityItem>,
@@ -56,50 +55,12 @@ impl ActivityTracker {
     pub(crate) fn new(tailer: ActivityTailer, events_path: PathBuf) -> Self {
         Self {
             tailer,
-            processed: None,
             events_path,
             queue: Vec::new(),
             last_run: None,
             finalized: false,
             final_payload_settled: false,
         }
-    }
-
-    /// A successful Round begin at its start byte offset.
-    pub(crate) fn begin_round(
-        &mut self,
-        number: u32,
-        start_offset: u64,
-        processed: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    ) {
-        self.processed = Some(processed);
-        self.tailer.begin_round(number, start_offset);
-    }
-
-    /// Observe the Round's settlement boundary at its end byte offset.
-    pub(crate) fn settle_round(&mut self, number: u32, end_offset: u64) {
-        self.tailer.settle_round(number, end_offset);
-    }
-
-    /// The latest complete assistant item observed in `round_number`.
-    pub(crate) fn latest_assistant(&self, round_number: u32) -> Option<ActivityItem> {
-        self.tailer.latest_assistant(round_number).cloned()
-    }
-
-    /// The usage attributable to `round_number`.
-    pub(crate) fn round_usage(&self, round_number: u32) -> Option<protocol::Usage> {
-        self.tailer.round_usage(round_number)
-    }
-
-    /// Parse up to `end`, queueing attributed items.
-    ///
-    /// Returns whether the boundary was actually reached. A lifecycle transition remains
-    /// authoritative when it was not; the caller only withholds evidence it could not read.
-    pub(crate) fn poll_until(&mut self, end: u64) -> bool {
-        let batch = self.tailer.poll_until(&self.events_path, end);
-        let reached = batch.reached;
-        self.enqueue(batch.items);
-        reached
     }
 
     /// Parse new complete lines, or finalize the stream once handling has ended.
@@ -112,11 +73,6 @@ impl ActivityTracker {
         }
         let batch = if finish {
             self.tailer.finish(&self.events_path)
-        } else if let Some(processed) = &self.processed {
-            self.tailer.poll_until(
-                &self.events_path,
-                processed.load(std::sync::atomic::Ordering::Acquire),
-            )
         } else {
             self.tailer.poll(&self.events_path)
         };
@@ -235,11 +191,6 @@ impl ActivityTracker {
             end_outcome,
         }
     }
-
-    /// A candidate checkpoint covering everything parsed so far.
-    pub(crate) fn checkpoint(&self) -> ActivityCheckpoint {
-        self.tailer.checkpoint()
-    }
 }
 
 /// Exact encoded size of the whole request with an empty `items` array.
@@ -341,7 +292,6 @@ fn split_prefix(
 /// ordinary `data`.
 fn oversized_placeholder(item: &ActivityItem, bytes: usize) -> ActivityItem {
     let mut placeholder = ActivityItem::omitted(item.seq, bytes as u64);
-    placeholder.round_number = item.round_number;
     placeholder.parent_seq = item.parent_seq;
     placeholder.timestamp_ms = item.timestamp_ms;
     placeholder
@@ -602,11 +552,6 @@ mod outcome_tests {
             ActivityTailer::new(HarnessKind::Codex, ActivityCheckpoint::fresh()),
             path.clone(),
         );
-        tracker.begin_round(
-            1,
-            0,
-            std::sync::Arc::new(std::sync::atomic::AtomicU64::new(CODEX_FAILED.len() as u64)),
-        );
         tracker.refresh(false);
         assert_eq!(tracker.facts().end_outcome, Some(RunEndOutcome::Failed));
         let batch = tracker
@@ -687,37 +632,5 @@ mod outcome_tests {
                 .end_outcome,
             Some(RunEndOutcome::Completed)
         );
-    }
-}
-
-#[cfg(test)]
-mod boundary_tests {
-    use super::*;
-    use execution::HarnessKind;
-    use std::sync::{atomic::AtomicU64, Arc};
-    #[test]
-    fn polling_cannot_overtake_a_settlement_waiting_for_its_checkpoint() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("events.jsonl");
-        let message = |text: &str| {
-            format!(
-                "{}\n",
-                serde_json::json!({"type":"assistant","message":{"content":[{"type":"text","text":text}]}})
-            )
-        };
-        let first = message("first");
-        let end = first.len() as u64;
-        std::fs::write(&path, first + &message("later")).unwrap();
-        let mut tracker = ActivityTracker::new(
-            ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh()),
-            path,
-        );
-        tracker.begin_round(1, 0, Arc::new(AtomicU64::new(end)));
-        tracker.refresh(false);
-        tracker.poll_until(end);
-        tracker.settle_round(1, end);
-        assert_eq!(tracker.checkpoint().offset, end);
-        let output = tracker.latest_assistant(1).unwrap();
-        assert!(matches!(output.data,protocol::ActivityData::Message(data) if data.text=="first"));
     }
 }

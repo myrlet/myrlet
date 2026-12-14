@@ -71,8 +71,8 @@ fn unknown_keeps_its_source_and_count() {
 }
 
 #[test]
-fn round_number_is_an_optional_item_member() {
-    let mut message = ActivityItem::new(
+fn activity_items_do_not_carry_a_round_number() {
+    let message = ActivityItem::new(
         0,
         ActivityData::Message(MessageData {
             role: MessageRole::Assistant,
@@ -87,12 +87,11 @@ fn round_number_is_an_optional_item_member() {
         "unknown Round is omitted"
     );
 
-    message.round_number = Some(2);
-    let value = serde_json::to_value(&message).unwrap();
-    assert_eq!(value["roundNumber"], 2);
-    assert_eq!(
-        serde_json::from_value::<ActivityItem>(value).unwrap(),
-        message
+    let mut with_round = serde_json::to_value(&message).unwrap();
+    with_round["roundNumber"] = serde_json::json!(2);
+    assert!(
+        serde_json::from_value::<ActivityItem>(with_round).is_err(),
+        "a Round id is not part of an Activity item"
     );
 }
 

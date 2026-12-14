@@ -179,9 +179,6 @@ async fn finish_without_progress_and_cancel_is_never_overwritten() {
                 LifecycleEvent::Settle {
                     round_number: 1,
                     reason: RoundEndReason::Cancelled,
-                    output: None,
-                    progress: None,
-                    usage: None,
                 },
             ),
             T0,

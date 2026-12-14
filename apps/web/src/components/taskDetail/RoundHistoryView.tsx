@@ -24,13 +24,9 @@ import {
 import { roundOutcomeLabel, formatRoundTotals } from "../../model/taskRounds";
 import { tokenCount } from "../../model/triage";
 import { useRoundDetail, useRoundHistory } from "../../state/useRoundHistory";
-import { useActivityAutoRead } from "../../state/useActivityAutoRead";
-import type { ActivityHint } from "../../state/useTaskActivity";
-import { useTaskActivity } from "../../state/useTaskActivity";
 import { DetailSection } from "./DetailSection";
 import { MarkdownText } from "./MarkdownText";
 import { PlanSection } from "./ExecutionPlan";
-import { ActivityTabView } from "./ActivityTabView";
 
 function RoundRow({
   round,
@@ -74,14 +70,10 @@ function RoundDetailView({
   task,
   number,
   clientRef,
-  activityHint,
-  onCopyText,
 }: {
   readonly task: TaskRecord;
   readonly number: number;
   readonly clientRef: RefObject<HubClient | null>;
-  readonly activityHint: ActivityHint | null;
-  readonly onCopyText: (label: string, text: string) => void;
 }) {
   const { detail, loading, error } = useRoundDetail({
     taskId: task.id,
@@ -89,14 +81,6 @@ function RoundDetailView({
     clientRef,
     revision: task.updatedAtMs,
   });
-  const activity = useTaskActivity({ taskId: task.id, clientRef, round: number });
-  useActivityAutoRead(activity, {
-    taskId: task.id,
-    activityCount: task.activityCount,
-    active: true,
-    hint: activityHint,
-  });
-
   if (loading && detail === null) {
     return <p className="reading-empty" role="status">Loading Round {number}…</p>;
   }
@@ -151,9 +135,6 @@ function RoundDetailView({
           <MarkdownText markdown={detail.result} />
         )}
       </DetailSection>
-      <DetailSection title="Round activity">
-        <ActivityTabView task={task} activity={activity} onCopyText={onCopyText} round={number} groupNative />
-      </DetailSection>
     </div>
   );
 }
@@ -161,13 +142,9 @@ function RoundDetailView({
 export function RoundHistoryView({
   task,
   clientRef,
-  activityHint = null,
-  onCopyText,
 }: {
   readonly task: TaskRecord;
   readonly clientRef: RefObject<HubClient | null>;
-  readonly activityHint?: ActivityHint | null;
-  readonly onCopyText: (label: string, text: string) => void;
 }) {
   const { rounds, loading, loadingMore, error, hasMore, loadMore, retry, awaitingFirstPage } = useRoundHistory({
     taskId: task.id,
@@ -231,15 +208,13 @@ export function RoundHistoryView({
       </section>
       <section className="round-history-detail" aria-label="Selected Round">
         {selectedNumber === null ? (
-          <p className="reading-empty" role="status">Select a Round to read its plan, result and Activity.</p>
+          <p className="reading-empty" role="status">Select a Round to read its plan and result.</p>
         ) : (
           <RoundDetailView
             key={`${task.id}:${selectedNumber}`}
             task={task}
             number={selectedNumber}
             clientRef={clientRef}
-            activityHint={activityHint}
-            onCopyText={onCopyText}
           />
         )}
       </section>

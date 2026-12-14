@@ -29,7 +29,7 @@ pub struct RoundRow {
     pub usage: Option<Usage>,
     pub progress_json: Option<String>,
     pub has_progress_stamps: bool,
-    pub result_seq: Option<u64>,
+    pub result_text: Option<String>,
 }
 
 impl RoundRow {
@@ -60,7 +60,10 @@ impl RoundRow {
             usage: self.usage,
             completed_steps,
             known_steps,
-            has_result: self.result_seq.is_some(),
+            has_result: self
+                .result_text
+                .as_ref()
+                .is_some_and(|text| !text.trim().is_empty()),
         })
     }
 
@@ -78,7 +81,7 @@ impl RoundRow {
 }
 
 const ROUND_COLUMNS: &str = "task_id, number, started_at_ms, ended_at_ms, reason, \
-     request_id, usage_json, progress_json, progress_observed_at_ms, result_seq";
+     request_id, usage_json, progress_json, progress_observed_at_ms, result_text";
 
 fn parse_reason(raw: Option<String>) -> rusqlite::Result<Option<RoundEndReason>> {
     raw.map(|value| {
@@ -127,18 +130,7 @@ fn round_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RoundRow> {
             })
         })
         .transpose()?;
-    let result_seq: Option<i64> = row.get("result_seq")?;
-    let result_seq = result_seq
-        .map(|seq| {
-            u64::try_from(seq).map_err(|_| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    0,
-                    rusqlite::types::Type::Integer,
-                    Box::new(StoredRoundError("stored Round result is negative".into())),
-                )
-            })
-        })
-        .transpose()?;
+    let result_text: Option<String> = row.get("result_text")?;
     let progress_observed_at_ms: Option<i64> = row.get("progress_observed_at_ms")?;
     Ok(RoundRow {
         task_id: TaskId::new(row.get::<_, String>("task_id")?),
@@ -150,7 +142,7 @@ fn round_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RoundRow> {
         usage,
         progress_json: row.get("progress_json")?,
         has_progress_stamps: progress_observed_at_ms.is_some(),
-        result_seq,
+        result_text,
     })
 }
 
@@ -316,27 +308,21 @@ pub fn write_progress(
     Ok(())
 }
 
-/// Settle one open Round with its observed end reason, optional usage, and canonical
-/// output Activity sequence.
+/// Settle one open Round. Result text and Usage are stored by [`record_round_result`],
+/// never by this transition.
 pub fn close_round(
     conn: &Connection,
     task_id: &TaskId,
     number: u32,
     reason: RoundEndReason,
     ended_at_ms: i64,
-    usage: Option<&Usage>,
-    result_seq: Option<u64>,
 ) -> Result<(), StoreError> {
-    let usage_json = usage.map(serde_json::to_string).transpose()?;
     let changed = conn.execute(
-        "UPDATE task_rounds SET ended_at_ms = ?1, reason = ?2, usage_json = ?3, \
-         result_seq = COALESCE(?4, result_seq) \
-         WHERE task_id = ?5 AND number = ?6 AND ended_at_ms IS NULL",
+        "UPDATE task_rounds SET ended_at_ms = ?1, reason = ?2 \
+         WHERE task_id = ?3 AND number = ?4 AND ended_at_ms IS NULL",
         params![
             ended_at_ms,
             reason.as_str(),
-            usage_json,
-            result_seq.map(|seq| i64::try_from(seq).unwrap_or(i64::MAX)),
             task_id.as_str(),
             i64::from(number)
         ],
@@ -345,6 +331,89 @@ pub fn close_round(
         return Err(StoreError::InvalidTransition);
     }
     Ok(())
+}
+
+/// Store a Round-owned Result and/or Usage observation.
+///
+/// An older stamp is rejected when it would change stored data, and acknowledged as a
+/// duplicate when it matches. Absent fields do not clear a stored value. Returns whether
+/// the row changed.
+pub fn record_round_result(
+    conn: &Connection,
+    task_id: &TaskId,
+    number: u32,
+    report: &protocol::RoundResultReport,
+) -> Result<bool, StoreError> {
+    if report
+        .text
+        .as_ref()
+        .is_some_and(|text| text.len() > protocol::MAX_OUTPUT_TEXT_BYTES)
+    {
+        return Err(StoreError::invalid("round result exceeds the output bound"));
+    }
+    let _ = load_round(conn, task_id, number)?;
+    let (result_stamp, usage_stamp): (Option<i64>, Option<i64>) = conn.query_row(
+        "SELECT result_observed_at_ms, usage_observed_at_ms FROM task_rounds          WHERE task_id = ?1 AND number = ?2",
+        params![task_id.as_str(), i64::from(number)],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let row = load_round(conn, task_id, number)?;
+    let apply_text = field_applies(
+        report.observed_at_ms,
+        report.text.is_some(),
+        result_stamp,
+        report.text.as_ref() == row.result_text.as_ref(),
+    )?;
+    let apply_usage = field_applies(
+        report.observed_at_ms,
+        report.usage.is_some(),
+        usage_stamp,
+        report.usage.as_ref() == row.usage.as_ref(),
+    )?;
+    if !apply_text && !apply_usage {
+        return Ok(false);
+    }
+    let usage_json = match &report.usage {
+        Some(usage) if apply_usage => Some(serde_json::to_string(usage)?),
+        _ => None,
+    };
+    conn.execute(
+        "UPDATE task_rounds SET          result_text = CASE WHEN ?1 THEN ?2 ELSE result_text END,          result_observed_at_ms = CASE WHEN ?1 THEN ?3 ELSE result_observed_at_ms END,          usage_json = CASE WHEN ?4 THEN ?5 ELSE usage_json END,          usage_observed_at_ms = CASE WHEN ?4 THEN ?3 ELSE usage_observed_at_ms END          WHERE task_id = ?6 AND number = ?7",
+        params![
+            apply_text,
+            report.text.as_deref(),
+            report.observed_at_ms,
+            apply_usage,
+            usage_json,
+            task_id.as_str(),
+            i64::from(number)
+        ],
+    )?;
+    Ok(true)
+}
+
+/// Whether a present field should be stored. An absent field is skipped. An older stamp that
+/// would change the stored value is stale; an identical older or equal observation is a no-op.
+fn field_applies(
+    observed_at_ms: i64,
+    present: bool,
+    stored_stamp: Option<i64>,
+    same_value: bool,
+) -> Result<bool, StoreError> {
+    if !present {
+        return Ok(false);
+    }
+    match stored_stamp {
+        Some(stamp) if observed_at_ms < stamp => {
+            if same_value {
+                Ok(false)
+            } else {
+                Err(StoreError::StaleWrite)
+            }
+        }
+        Some(stamp) if observed_at_ms == stamp && same_value => Ok(false),
+        _ => Ok(true),
+    }
 }
 
 pub fn load_round(
@@ -408,35 +477,10 @@ pub fn read_round_detail(
     number: u32,
 ) -> Result<RoundDetail, StoreError> {
     let round = load_round(conn, task_id, number)?;
-    let progress = round.progress()?;
-    let result = match round.result_seq {
-        None => None,
-        Some(seq) => {
-            let payload: String = conn
-                .query_row(
-                    "SELECT payload_json FROM task_activity \
-                     WHERE task_id = ?1 AND round_number = ?2 AND seq = ?3",
-                    params![
-                        task_id.as_str(),
-                        i64::from(number),
-                        i64::try_from(seq).unwrap_or(i64::MAX)
-                    ],
-                    |row| row.get(0),
-                )
-                .optional()?
-                .ok_or_else(|| {
-                    StoreError::corrupt("a Round result names a missing Activity item")
-                })?;
-            let item: protocol::ActivityItem = serde_json::from_str(&payload).map_err(|error| {
-                StoreError::corrupt(format!("stored Round result is unreadable: {error}"))
-            })?;
-            crate::rounds::result_text(&item).map(str::to_owned)
-        }
-    };
     Ok(RoundDetail {
         summary: round.summary()?,
-        progress,
-        result,
+        progress: round.progress()?,
+        result: round.result_text.filter(|text| !text.trim().is_empty()),
     })
 }
 
@@ -455,6 +499,45 @@ pub fn result_text(item: &protocol::ActivityItem) -> Option<&str> {
         protocol::ActivityData::Output(output) => Some(&output.text),
         _ => None,
     }
+}
+
+/// Store a Round Result for a Task this Worker claimed.
+pub fn record_round_result_for_worker(
+    conn: &mut Connection,
+    worker_id: &protocol::WorkerId,
+    task_id: &TaskId,
+    number: u32,
+    report: &protocol::RoundResultReport,
+    now_ms: i64,
+) -> Result<
+    (
+        protocol::RoundResultReceipt,
+        Vec<protocol::HubEventEnvelope>,
+    ),
+    StoreError,
+> {
+    let tx = conn.transaction()?;
+    let task = crate::task_row::load_task(&tx, task_id)?;
+    crate::access::require_claimant(&tx, &task, worker_id)?;
+    let changed = record_round_result(&tx, task_id, number, report)?;
+    let events = if changed {
+        vec![crate::events::invalidation(
+            crate::tasks::EVENT_TASK_LIFECYCLE,
+            serde_json::json!({ "taskId": task_id.as_str(), "roundNumber": number }),
+            now_ms,
+        )]
+    } else {
+        Vec::new()
+    };
+    tx.commit()?;
+    Ok((
+        protocol::RoundResultReceipt {
+            task_id: task_id.clone(),
+            round_number: number,
+            duplicate: !changed,
+        },
+        events,
+    ))
 }
 
 /// Derived Round aggregates per Task, fetched in one grouped statement per ID chunk.
@@ -690,5 +773,39 @@ mod tests {
         assert!(load_round_stats(&conn, std::slice::from_ref(&id)).is_err());
         let rows = load_round_rows(&conn, std::slice::from_ref(&id)).unwrap();
         assert!(round_stats(rows.get(&id).unwrap()).is_err());
+    }
+
+    #[test]
+    fn an_older_result_is_not_blocked_by_a_newer_usage() {
+        let (conn, id) = task_connection(r#"{"progress":[]}"#, None);
+        let usage = protocol::Usage {
+            input_tokens: Some(3),
+            ..protocol::Usage::default()
+        };
+        record_round_result(
+            &conn,
+            &id,
+            1,
+            &protocol::RoundResultReport {
+                observed_at_ms: 20,
+                text: None,
+                usage: Some(usage),
+            },
+        )
+        .unwrap();
+        record_round_result(
+            &conn,
+            &id,
+            1,
+            &protocol::RoundResultReport {
+                observed_at_ms: 10,
+                text: Some("kept".into()),
+                usage: None,
+            },
+        )
+        .unwrap();
+        let detail = read_round_detail(&conn, &id, 1).unwrap();
+        assert_eq!(detail.result.as_deref(), Some("kept"));
+        assert_eq!(detail.summary.usage.unwrap().input_tokens, Some(3));
     }
 }

@@ -335,8 +335,6 @@ async fn activity_reads_the_task_scoped_timeline() {
             "4",
             "--limit",
             "10",
-            "--round",
-            "2",
         ],
         &url,
     )
@@ -344,9 +342,9 @@ async fn activity_reads_the_task_scoped_timeline() {
     let paged: Value = serde_json::from_str(&paged).unwrap();
     assert_eq!(paged["nextSeq"], 2);
     assert_eq!(paged["items"][0]["kind"], "message");
-    assert!(
-        hub.all().pop().unwrap().path.contains("round=2"),
-        "an explicit Round narrows the Activity page"
+    assert_eq!(
+        hub.all().pop().unwrap().path,
+        "/v1/tasks/R1DX502S605EFK24/activity?after=4&limit=10"
     );
 }
 

@@ -32,8 +32,6 @@ pub(crate) mod pi;
 pub(crate) mod recent;
 pub(crate) mod state;
 
-use crate::activity::Inner;
-
 /// One Worker-observed lifecycle transition handed from the driver to the runtime, pinned to
 /// the exact `events.jsonl` byte offset that proves it.
 ///
@@ -46,13 +44,18 @@ use crate::activity::Inner;
 /// waits on it boundedly before answering the caller.
 #[derive(Debug)]
 pub struct RoundSignal {
-    /// Live upper bound for optional Activity reads. The driver advances it only
-    /// after applying a complete record and checkpointing any resulting boundary.
-    pub processed: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub event: protocol::LifecycleEvent,
     pub observed_at_ms: i64,
-    pub end_offset: u64,
+    /// Native Round Result text and Usage observed for a Settle. Independent of Activity.
+    pub facts: Option<RoundFacts>,
     pub persisted: tokio::sync::oneshot::Sender<()>,
+}
+
+/// Text and Usage captured from the native execution record for one Round.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoundFacts {
+    pub text: Option<String>,
+    pub usage: Option<protocol::Usage>,
 }
 
 /// The Harness families with a native headless bidirectional interface.
@@ -106,8 +109,8 @@ pub struct Harness {
     pub launch: &'static Launch,
     /// Append behavior verified against this Harness.
     pub profile: state::Profile,
-    /// Native stream codec and Activity parser constructors.
-    pub events: Events,
+    /// Native stream codec. Activity parsing is not part of native execution.
+    pub codec: fn() -> codec::Codec,
 }
 
 /// Launch arguments for one Harness.
@@ -139,14 +142,6 @@ pub enum Handshake {
     AppServer,
     /// One `get_state` query whose reply names the native Session and model (Pi).
     QueryState,
-}
-
-/// Constructor hooks for the native stream codec and the Activity parser.
-#[derive(Debug, Clone, Copy)]
-pub struct Events {
-    pub codec: fn() -> codec::Codec,
-    /// A parser seeded with a running usage total, so a resumed Task adds to it.
-    pub parser: fn() -> Inner,
 }
 
 /// Resolve `kind`'s launch arguments, with the requested model where it takes one.

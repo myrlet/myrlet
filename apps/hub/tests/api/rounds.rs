@@ -108,22 +108,14 @@ async fn ordered_begin_settle_finish_opens_and_closes_rounds() {
     assert_eq!(settled.1["reason"], "idle");
     assert!(!settled.1["endedAtMs"].is_null());
 
-    // A second Round only opens after the idle boundary.
-    lifecycle(
-        &hub,
-        &credential,
-        &connection,
-        &task_id,
-        report(3, json!({ "kind": "starting", "requestId": "req_1" })),
-    )
-    .await;
+    // A later Round begins directly from idle. Accepting input is not a lifecycle event.
     let (status, _) = lifecycle(
         &hub,
         &credential,
         &connection,
         &task_id,
         report(
-            4,
+            3,
             json!({ "kind": "begin", "roundNumber": 2, "requestId": "req_1" }),
         ),
     )
@@ -149,7 +141,7 @@ async fn ordered_begin_settle_finish_opens_and_closes_rounds() {
         &connection,
         &task_id,
         report(
-            5,
+            4,
             json!({ "kind": "settle", "roundNumber": 2, "reason": "idle" }),
         ),
     )
@@ -160,11 +152,11 @@ async fn ordered_begin_settle_finish_opens_and_closes_rounds() {
         &credential,
         &connection,
         &task_id,
-        report(6, json!({ "kind": "finish" })),
+        report(5, json!({ "kind": "finish" })),
     )
     .await;
     assert_eq!(status, 200, "{body}");
-    assert_eq!(body["seq"], 6);
+    assert_eq!(body["seq"], 5);
     let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
     assert_eq!(shown.1["task"]["status"], "finished");
     assert_eq!(shown.1["task"]["rounds"]["observed"], 2);
@@ -344,7 +336,7 @@ async fn a_non_harness_worker_reports_rounds_without_native_turns() {
     // A plain output Activity and Round settlement, no Turn/Session/Usage.
     let activity = json!({
         "items": [
-            { "seq": 0, "roundNumber": 1, "kind": "output", "data": { "text": "done" } }
+            { "seq": 0, "kind": "output", "data": { "text": "done" } }
         ]
     });
     assert_eq!(
@@ -361,15 +353,22 @@ async fn a_non_harness_worker_reports_rounds_without_native_turns() {
     let settle = json!({
         "seq": 2,
         "observedAtMs": 2_000,
-        "event": {
-            "kind": "settle",
-            "roundNumber": 1,
-            "reason": "closed",
-            "output": { "seq": 0, "roundNumber": 1, "kind": "output", "data": { "text": "done" } }
-        }
+        "event": { "kind": "settle", "roundNumber": 1, "reason": "closed" }
     });
     let (status, body) = lifecycle(&hub, &credential, &connection, &task_id, settle).await;
     assert_eq!(status, 200, "{body}");
+    let result = json!({ "observedAtMs": 2_000, "text": "done" });
+    assert_eq!(
+        hub.post_worker(
+            &format!("/v1/worker/tasks/{task_id}/rounds/1/result"),
+            &credential,
+            &connection,
+            &result.to_string(),
+        )
+        .await
+        .0,
+        200
+    );
 
     let detail = hub
         .get_admin(&format!("/v1/tasks/{task_id}/rounds/1"))
@@ -377,23 +376,20 @@ async fn a_non_harness_worker_reports_rounds_without_native_turns() {
     assert_eq!(detail.0, 200, "{}", detail.1);
     assert_eq!(
         detail.1["result"], "done",
-        "the Round Result is the real output"
+        "the Round Result is Round-owned"
     );
     assert!(detail.1["usage"].is_null(), "unknown usage is not zero");
 
-    // Round-scoped Activity read returns the same item.
     let scoped = hub
-        .get_admin(&format!("/v1/tasks/{task_id}/activity?round=1"))
+        .get_admin(&format!("/v1/tasks/{task_id}/activity"))
         .await;
     assert_eq!(scoped.0, 200, "{}", scoped.1);
     assert_eq!(scoped.1["items"][0]["kind"], "output");
-    assert_eq!(scoped.1["items"][0]["roundNumber"], 1);
-    // A round with no Activity yields an empty page.
-    let empty = hub
-        .get_admin(&format!("/v1/tasks/{task_id}/activity?round=9"))
+    assert!(scoped.1["items"][0].get("roundNumber").is_none());
+    let rejected = hub
+        .get_admin(&format!("/v1/tasks/{task_id}/activity?round=1"))
         .await;
-    assert_eq!(empty.0, 200, "{}", empty.1);
-    assert!(empty.1["items"].as_array().unwrap().is_empty());
+    assert_eq!(rejected.0, 400, "{}", rejected.1);
 }
 
 /// The Round list is claim-authorized: only the claiming Worker reads its own Task's Rounds;
@@ -530,10 +526,9 @@ async fn an_append_after_round_guard_is_forwarded_to_the_worker() {
     assert_eq!(status, 400, "{body}");
 }
 
-/// A Settle report carries its Progress and output together, so the *combined* body must
-/// respect the ingress bound: an oversized combined report is rejected before any commit.
+/// An oversized Round Result is rejected before commit and does not settle the Round.
 #[tokio::test]
-async fn an_oversized_combined_settle_report_is_rejected_before_commit() {
+async fn an_oversized_round_result_is_rejected_before_commit() {
     let hub = start().await;
     let (_worker_id, credential, _socket, task_id) = claimed(&hub).await;
     let connection = hub
@@ -549,19 +544,16 @@ async fn an_oversized_combined_settle_report_is_rejected_before_commit() {
     )
     .await;
 
-    // A Settle whose output text alone exceeds the request body bound is `413`.
     let huge = "x".repeat(protocol::MAX_REQUEST_BODY_BYTES);
-    let settle = json!({
-        "seq": 2,
-        "observedAtMs": 2_000,
-        "event": {
-            "kind": "settle",
-            "roundNumber": 1,
-            "reason": "idle",
-            "output": { "seq": 0, "roundNumber": 1, "kind": "output", "data": { "text": huge } }
-        }
-    });
-    let (status, body) = lifecycle(&hub, &credential, &connection, &task_id, settle).await;
+    let result = json!({ "observedAtMs": 2_000, "text": huge });
+    let (status, body) = hub
+        .post_worker(
+            &format!("/v1/worker/tasks/{task_id}/rounds/1/result"),
+            &credential,
+            &connection,
+            &result.to_string(),
+        )
+        .await;
     assert_eq!(status, 413, "{body}");
     assert_eq!(body["error"], "PayloadTooLarge");
     // The rejected oversized report committed nothing: Round 1 is still open.

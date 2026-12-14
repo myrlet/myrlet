@@ -95,7 +95,6 @@ fn non_option_fields_are_required_while_option_fields_stay_optional() {
     for field in [
         "version",
         "groupObservedGone",
-        "activity",
         "archiveConfirmed",
         "lifecycle",
     ] {
@@ -362,22 +361,12 @@ fn startup_reaps_only_unowned_private_staging_names() {
 
 #[test]
 fn restart_replays_the_exact_unacknowledged_settlement_in_order() {
-    use protocol::{ActivityData, ActivityItem, LifecycleEvent, OutputData, RoundEndReason};
+    use protocol::{LifecycleEvent, RoundEndReason};
     let temp = tempfile::tempdir().unwrap();
     let (local, id, dir) = store(&temp);
-    let mut output = ActivityItem::new(
-        0,
-        ActivityData::Output(OutputData {
-            text: "checked".into(),
-        }),
-    );
-    output.round_number = Some(1);
     let settle = LifecycleEvent::Settle {
         round_number: 1,
         reason: RoundEndReason::Closed,
-        output: Some(Box::new(output)),
-        progress: None,
-        usage: None,
     };
     let saved = local
         .update(&id, |record| {

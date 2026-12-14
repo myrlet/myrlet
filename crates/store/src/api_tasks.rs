@@ -9,9 +9,9 @@ use protocol::{
     ArtifactUploadReceipt, CancelTaskRequest, CapabilityListResponse, ClaimTaskRequest,
     ClaimTaskResponse, GlobalSnapshot, HubEventEnvelope, LifecycleReceipt, LifecycleReport,
     LinkRegistrationReceipt, LinkRegistrationRequest, PendingTaskUpdate, RoundDetail, RoundPage,
-    StatsResponse, TaskBundleImportRequest, TaskCursor, TaskDefinition, TaskEligibility, TaskId,
-    TaskListQuery, TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection,
-    TaskTreeResponse, TriggerTaskRequest, WorkerId,
+    RoundResultReceipt, RoundResultReport, StatsResponse, TaskBundleImportRequest, TaskCursor,
+    TaskDefinition, TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse,
+    TaskRecord, TaskTreeDirection, TaskTreeResponse, TriggerTaskRequest, WorkerId,
 };
 
 use crate::access::Coordinator;
@@ -116,10 +116,9 @@ store_facade! {
         task_id: TaskId,
         after: Option<u64>,
         limit: usize,
-        round: Option<u32>,
     ) -> Option<ActivityPage>
     {
-        scoped::activity_for_worker(conn, &worker_id, &task_id, after, limit, round)
+        scoped::activity_for_worker(conn, &worker_id, &task_id, after, limit)
     }
     worker_task_rounds(worker_id: WorkerId, task_id: TaskId, after: Option<u32>, limit: usize)
         -> Option<RoundPage>
@@ -131,10 +130,8 @@ store_facade! {
     {
         scoped::round_for_worker(conn, &worker_id, &task_id, number)
     }
-    task_activity(task_id: TaskId, after: Option<u64>, limit: usize, round: Option<u32>)
-        -> ActivityPage
-    {
-        activity::read_activity(conn, &task_id, after, limit, round)
+    task_activity(task_id: TaskId, after: Option<u64>, limit: usize) -> ActivityPage {
+        activity::read_activity(conn, &task_id, after, limit)
     }
     task_rounds(task_id: TaskId, after: Option<u32>, limit: usize) -> RoundPage {
         crate::rounds::read_rounds(conn, &task_id, after, limit)
@@ -172,6 +169,16 @@ store_facade! {
     ) -> (LifecycleReceipt, Vec<HubEventEnvelope>)
     {
         crate::lifecycle::record_lifecycle(conn, &worker_id, &task_id, &report, now_ms)
+    }
+    record_round_result(
+        worker_id: WorkerId,
+        task_id: TaskId,
+        number: u32,
+        report: RoundResultReport,
+        now_ms: i64,
+    ) -> (RoundResultReceipt, Vec<HubEventEnvelope>)
+    {
+        crate::rounds::record_round_result_for_worker(conn, &worker_id, &task_id, number, &report, now_ms)
     }
 
     // Raw Harness stdout archive reporting and reads.

@@ -355,20 +355,37 @@ async fn activity_items_start_at_seq_zero_and_arrive_before_finish() {
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("N5V6YEH472J59CZQ"));
 
-    // Collect every upload until the Finish, which must arrive last.
+    // Finish does not wait for Activity. Keep collecting the Activity that is posted
+    // around it; either order is valid.
     let mut uploads = Vec::new();
-    let finish_index = loop {
-        let report = hub.next_report().await;
+    let mut saw_finish = false;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+    while tokio::time::Instant::now() < deadline {
+        let Ok(report) =
+            tokio::time::timeout(std::time::Duration::from_millis(200), hub.next_report()).await
+        else {
+            if saw_finish && !uploads.is_empty() {
+                break;
+            }
+            continue;
+        };
         match &report {
             Report::Lifecycle {
                 event: protocol::LifecycleEvent::Finish,
                 ..
-            } => break uploads.len(),
+            } => saw_finish = true,
             Report::Activity { .. } => uploads.push(report),
             _ => {}
         }
-    };
-    assert!(finish_index > 0, "activity is uploaded before the Finish");
+        if saw_finish && !uploads.is_empty() {
+            break;
+        }
+    }
+    assert!(saw_finish, "Finish is reported");
+    assert!(
+        !uploads.is_empty(),
+        "activity is uploaded independently of Finish"
+    );
 
     let items: Vec<_> = uploads
         .iter()

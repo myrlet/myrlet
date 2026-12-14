@@ -54,6 +54,20 @@ impl Codec {
             }
             Some("agent_start") => decoded.events.push(Native::TurnStarted),
             Some("agent_settled") => decoded.events.push(Native::Settled),
+            Some("message_end") => {
+                if let Some(text) = pi_assistant_text(record) {
+                    decoded.events.push(Native::Note {
+                        text: Some(text),
+                        usage: None,
+                    });
+                }
+                if let Some(usage) = pi_usage(record) {
+                    decoded.events.push(Native::Note {
+                        text: None,
+                        usage: Some(usage),
+                    });
+                }
+            }
             Some("queue_update") => {
                 let count: usize = ["steering", "followUp"]
                     .iter()
@@ -88,8 +102,49 @@ fn reply_data(data: Option<&Value>) -> NativeReply {
     }
 }
 
+fn pi_assistant_text(record: &Value) -> Option<String> {
+    let message = record.get("message")?;
+    if message.get("role").and_then(Value::as_str) != Some("assistant") {
+        return None;
+    }
+    let blocks = message.get("content")?.as_array()?;
+    let mut text = String::new();
+    for block in blocks {
+        if block.get("type").and_then(Value::as_str) == Some("text") {
+            if let Some(part) = block.get("text").and_then(Value::as_str) {
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(part);
+            }
+        }
+    }
+    (!text.trim().is_empty()).then_some(text)
+}
+
+fn pi_usage(record: &Value) -> Option<protocol::Usage> {
+    let message = record.get("message")?;
+    if message.get("role").and_then(Value::as_str) != Some("assistant") {
+        return None;
+    }
+    let usage = message.get("usage")?.as_object()?;
+    let mut turn = protocol::Usage::default();
+    for (field, key) in [
+        (&mut turn.input_tokens, "input"),
+        (&mut turn.output_tokens, "output"),
+        (&mut turn.cache_read_tokens, "cacheRead"),
+        (&mut turn.cache_write_tokens, "cacheWrite"),
+    ] {
+        if let Some(amount) = usage.get(key).and_then(Value::as_u64) {
+            *field = Some(field.unwrap_or(0).saturating_add(amount));
+        }
+    }
+    (turn != protocol::Usage::default()).then_some(turn)
+}
+
 #[cfg(test)]
 mod tests {
+
     use super::*;
 
     fn decode(codec: &mut Codec, raw: &str) -> Decoded {

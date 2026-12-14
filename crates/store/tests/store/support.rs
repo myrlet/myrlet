@@ -57,9 +57,6 @@ pub(crate) async fn settle(store: &HubStore, id: &TaskId, now_ms: i64) {
                 LifecycleEvent::Settle {
                     round_number: 1,
                     reason: RoundEndReason::Closed,
-                    output: None,
-                    progress: None,
-                    usage: None,
                 },
             ),
             now_ms,
@@ -124,9 +121,6 @@ pub(crate) fn settle_idle(seq: u64, round_number: u32, now_ms: i64) -> Lifecycle
         LifecycleEvent::Settle {
             round_number,
             reason: RoundEndReason::Idle,
-            output: None,
-            usage: None,
-            progress: None,
         },
     )
 }
@@ -137,25 +131,16 @@ pub(crate) fn finish_at(seq: u64, now_ms: i64) -> LifecycleReport {
 }
 
 /// A complete assistant output Activity with the given task-global sequence, naming its Round.
-pub(crate) fn output_for(seq: u64, round_number: u32, text: &str) -> ActivityItem {
-    let mut item = ActivityItem::new(
+pub(crate) fn output_for(seq: u64, _round_number: u32, text: &str) -> ActivityItem {
+    ActivityItem::new(
         seq,
         ActivityData::Output(protocol::OutputData { text: text.into() }),
-    );
-    item.round_number = Some(round_number);
-    item
+    )
 }
 
 /// Round 1's canonical output.
 pub(crate) fn output(seq: u64, text: &str) -> ActivityItem {
     output_for(seq, 1, text)
-}
-
-/// A completed assistant message carrying an explicit Round association.
-pub(crate) fn prompt_for(seq: u64, round_number: u32, text: &str) -> ActivityItem {
-    let mut item = prompt(seq, text);
-    item.round_number = Some(round_number);
-    item
 }
 
 pub(crate) fn result(observed_at_ms: i64, text: Option<&str>) -> ResultReportRequest {

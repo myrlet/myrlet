@@ -279,8 +279,6 @@ pub enum TasksCommand {
         id: String,
         after: Option<u64>,
         limit: Option<usize>,
-        /// Only one Round's Activity items.
-        round: Option<u32>,
     },
     /// Ascending page of durable Round summaries.
     Rounds {

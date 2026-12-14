@@ -86,13 +86,7 @@ impl Verb {
                 task_id: id,
                 after,
                 limit,
-                round,
-            } => Ok(tasks(TasksCommand::Activity {
-                id,
-                after,
-                limit,
-                round,
-            })),
+            } => Ok(tasks(TasksCommand::Activity { id, after, limit })),
             Self::Rounds {
                 task_id: id,
                 after,

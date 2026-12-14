@@ -2,21 +2,17 @@
 //!
 //! The serialized driver publishes each observed transition on an unbounded channel. This
 //! module consumes it **in order**, durably appends it to the Task's local lifecycle queue,
-//! drains the Activity tailer exactly up to the signal's byte offset, and only then
 //! acknowledges the signal. The driver then wakes the control caller, so an acknowledgement is
 //! never observed before its durable local checkpoint
 //! (`worker-protocol.md#lifecycle-reporting`).
 //!
-//! **Settlement is enriched from observed evidence, never invented.** A `Settle` is written
-//! with the Round's real latest complete assistant item (attributed by its byte offset, never a
-//! fabricated `seq 0`), the Round's attributable usage, and its latest Round-local Progress
-//! snapshot. Nothing here performs network I/O; Hub submission is the separate flush below,
-//! which the report loop runs only after the local checkpoint exists.
+//! Nothing here reads Activity. Optional Round text and Usage travel beside the signal and are
+//! stored on the local Round for a separate report. Nothing here performs network I/O.
 
 use std::sync::Arc;
 
 use execution::LocalTaskRecord;
-use protocol::{ActivityItem, LifecycleEvent, ProgressReportRequest, Usage};
+use protocol::LifecycleEvent;
 
 use super::blocking;
 use super::registry::TaskEntry;
@@ -76,12 +72,11 @@ impl RuntimeCore {
             let execution::RoundSignal {
                 event,
                 observed_at_ms,
-                end_offset,
-                processed,
+                facts,
                 persisted,
             } = signal;
             match self
-                .checkpoint_signal(&entry, event, observed_at_ms, end_offset, processed)
+                .checkpoint_signal(&entry, event, observed_at_ms, facts)
                 .await
             {
                 Ok(()) => {
@@ -97,87 +92,26 @@ impl RuntimeCore {
         }
     }
 
-    /// Durably record one signal and advance the tailer boundary it names.
+    /// Durably record one lifecycle signal. Activity is not read, advanced, or stored here.
     ///
     /// A `Settle` for a Round the record already settled is dropped, so a recovery-synthesized
-    /// settle can never duplicate a driver-observed one. A `Begin`/`Settle` records the Round's
-    /// observed facts.
+    /// settle can never duplicate a driver-observed one.
     async fn checkpoint_signal(
         &self,
         entry: &Arc<TaskEntry>,
         event: LifecycleEvent,
         observed_at_ms: i64,
-        end_offset: u64,
-        processed: Arc<std::sync::atomic::AtomicU64>,
+        facts: Option<execution::RoundFacts>,
     ) -> Result<(), String> {
         let task_id = entry.task_id();
-        // Drain the Activity tailer up to the driver's byte offset first, with no async store
-        // lock and no network: the checkpoint below therefore covers exactly the bytes the
-        // signal attributes.
-        let observed = entry.with_activity(|tracker| {
-            // A boundary is authoritative even when its bytes cannot be read. Only the
-            // optional evidence (final output, Usage) depends on reaching it, so a short,
-            // unreadable, or blocked stream can never stall settlement or substitute an
-            // earlier message for the Round Result.
-            let reached = match &event {
-                LifecycleEvent::Begin { round_number, .. } => {
-                    // Consume any prelude outside the new Round before resetting counters.
-                    tracker.poll_until(end_offset);
-                    tracker.begin_round(*round_number, end_offset, processed);
-                    true
-                }
-                LifecycleEvent::Settle { round_number, .. } => {
-                    let reached = tracker.poll_until(end_offset);
-                    tracker.settle_round(*round_number, end_offset);
-                    reached
-                }
-                _ => {
-                    tracker.poll_until(end_offset);
-                    true
-                }
-            };
-            ObservedEvent {
-                checkpoint: tracker.checkpoint(),
-                output: reached.then(|| settle_output(&event, tracker)).flatten(),
-                usage: reached.then(|| settle_usage(&event, tracker)).flatten(),
-            }
-        });
         blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
-            let mut event_for_record = event;
-            if let LifecycleEvent::Settle {
-                round_number,
-                progress,
-                output,
-                usage,
-                ..
-            } = &mut event_for_record
-            {
-                *progress = settle_progress(record, *round_number);
-                if let Some(evidence) = &observed {
-                    *output = evidence.output.clone().map(Box::new);
-                    *usage = evidence.usage;
-                }
-            }
             if record.lifecycle_concluded() {
-                // Handling has already been concluded. Late telemetry may still extend the
-                // observed bytes, but no Round transition may be appended after Finish.
-                if let Some(observed) = observed.as_ref() {
-                    merge_activity(&mut record.activity, observed.checkpoint.clone());
-                }
                 return;
             }
-            if !apply_round_event(record, &event_for_record, observed_at_ms) {
-                // A settle for an already settled Round: keep the byte boundary but drop the
-                // duplicate transition.
-                if let Some(observed) = observed.as_ref() {
-                    merge_activity(&mut record.activity, observed.checkpoint.clone());
-                }
+            if !apply_round_event(record, &event, observed_at_ms, facts.as_ref()) {
                 return;
             }
-            record.lifecycle.enqueue(event_for_record, observed_at_ms);
-            if let Some(observed) = observed.as_ref() {
-                merge_activity(&mut record.activity, observed.checkpoint.clone());
-            }
+            record.lifecycle.enqueue(event, observed_at_ms);
         })
         .await
         .map_err(|error| error.to_string())?
@@ -253,76 +187,6 @@ impl RuntimeCore {
     }
 }
 
-/// The evidence captured at one serialized boundary, before the store lock is taken.
-#[derive(Debug, Default)]
-struct ObservedEvent {
-    checkpoint: execution::ActivityCheckpoint,
-    output: Option<ActivityItem>,
-    usage: Option<Usage>,
-}
-
-/// The real latest complete assistant item of the settling Round, if any.
-fn settle_output(
-    event: &LifecycleEvent,
-    tracker: &super::activity::ActivityTracker,
-) -> Option<ActivityItem> {
-    let LifecycleEvent::Settle { round_number, .. } = event else {
-        return None;
-    };
-    tracker.latest_assistant(*round_number)
-}
-
-/// The usage attributable to the settling Round.
-fn settle_usage(
-    event: &LifecycleEvent,
-    tracker: &super::activity::ActivityTracker,
-) -> Option<Usage> {
-    let LifecycleEvent::Settle { round_number, .. } = event else {
-        return None;
-    };
-    tracker.round_usage(*round_number)
-}
-
-/// The latest Round-local Progress snapshot, read from that Round's own file.
-///
-/// Only the named Round's file is read; a missing or invalid file yields no snapshot rather
-/// than falling back to a previous Round's value.
-pub(super) fn settle_progress(
-    record: &LocalTaskRecord,
-    round_number: u32,
-) -> Option<ProgressReportRequest> {
-    let state = record.round_progress(round_number);
-    let pending = state.and_then(|state| state.pending.as_ref());
-    let execution::LocalProgress::Report(snapshot) =
-        execution::read_local_progress(&record.round_progress_path(round_number))
-    else {
-        return pending.map(|intent| intent.report());
-    };
-    let stamp = super::intent::next_stamp(
-        state.and_then(|s| s.last_observed_ms),
-        pending.map(|p| p.observed_at_ms),
-    )?;
-    Some(ProgressReportRequest {
-        round_number,
-        observed_at_ms: stamp,
-        report: snapshot.document,
-    })
-}
-
-/// The tailer owns one monotonically advancing checkpoint. An older upload must never
-/// overwrite a later boundary at the same byte offset, including an empty Round.
-pub(super) fn merge_activity(
-    stored: &mut execution::ActivityCheckpoint,
-    incoming: execution::ActivityCheckpoint,
-) {
-    let position = |c: &execution::ActivityCheckpoint| {
-        (c.rounds.len(), c.open_round.is_none(), c.offset, c.next_seq)
-    };
-    if position(&incoming) >= position(stored) {
-        *stored = incoming;
-    }
-}
-
 /// Apply a Begin/Settle event to the Task's local Round facts.
 ///
 /// Returns `false` for a `Settle` whose Round is already settled, so the caller drops the
@@ -331,6 +195,7 @@ fn apply_round_event(
     record: &mut LocalTaskRecord,
     event: &LifecycleEvent,
     observed_at_ms: i64,
+    facts: Option<&execution::RoundFacts>,
 ) -> bool {
     match event {
         LifecycleEvent::Begin {
@@ -343,18 +208,15 @@ fn apply_round_event(
                     started_at_ms: observed_at_ms,
                     ended_at_ms: None,
                     request_id: request_id.clone(),
-                    output_seq: None,
+                    result_text: None,
                     usage: None,
+                    result_pending: false,
+                    usage_pending: false,
                 });
             }
             true
         }
-        LifecycleEvent::Settle {
-            round_number,
-            usage,
-            output,
-            ..
-        } => {
+        LifecycleEvent::Settle { round_number, .. } => {
             let Some(round) = record
                 .rounds
                 .iter_mut()
@@ -365,13 +227,16 @@ fn apply_round_event(
             if round.ended_at_ms.is_some() {
                 return false;
             }
-            record
-                .round_progress
-                .retain(|state| state.round_number != *round_number);
             round.ended_at_ms = Some(observed_at_ms);
-            round.usage = *usage;
-            if let Some(item) = output {
-                round.output_seq = Some(item.seq);
+            if let Some(facts) = facts {
+                if let Some(text) = facts.text.clone() {
+                    round.result_text = Some(text);
+                    round.result_pending = true;
+                }
+                if let Some(usage) = facts.usage {
+                    round.usage = Some(usage);
+                    round.usage_pending = true;
+                }
             }
             true
         }

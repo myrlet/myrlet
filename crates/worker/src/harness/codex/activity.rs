@@ -88,12 +88,6 @@ impl CodexParser {
         self.restored = true;
     }
 
-    /// A late update from a different Turn in this Round still contributes Usage.
-    /// Observations from settled Rounds never mutate the current output or counters.
-    pub(crate) fn begin_round(&mut self, number: u32) {
-        self.round = number;
-    }
-
     pub(crate) fn push(
         &mut self,
         value: &Value,

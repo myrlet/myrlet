@@ -7,14 +7,7 @@
 //! so a start, a progress heartbeat and a completion keep the same `seq`; an item still open
 //! when handling ends is re-emitted as `incomplete`.
 //!
-//! **Round attribution is byte-exact and never overruns the serialized boundary.**
-//! `safe_offset` is the furthest byte the serialized driver has proven attributable. Ordinary
-//! polling reads only up to it, so a line is never attributed before its Round boundary is
-//! known; the driver's own `Begin`/`Settle` signals raise it. An item belongs to the Round
-//! whose `[startOffset, endOffset)` span contains its line's end offset. While a Round is open
-//! the tailer keeps its latest complete assistant item, so a settle output is real observed
-//! evidence rather than a derived or truncated tail; a late line attributed to an older Round
-//! never replaces the open Round's capture. The open Round accumulates native usage deltas.
+//! Activity does not know about Rounds. It reads the native stream on its own cursor.
 //!
 //! The tailer keeps parser state and never re-uploads. Reading advances the in-memory offset as
 //! soon as complete lines are seen; that offset is only a candidate checkpoint. Persist it only
@@ -24,35 +17,10 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use protocol::{ActivityData, ActivityItem, ActivityStatus, MAX_OUTPUT_TEXT_BYTES};
+use protocol::{ActivityItem, ActivityStatus, MAX_OUTPUT_TEXT_BYTES};
 
-use super::{message_event, ActivityEvent, ActivityParser, RunFacts, Usage};
+use super::{message_event, ActivityEvent, ActivityParser, RunFacts};
 use crate::HarnessKind;
-
-/// One Round's byte span inside `events.jsonl`, as the serialized driver observed it.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RoundSpan {
-    pub number: u32,
-    pub start_offset: u64,
-    /// Byte offset just past the Round's settlement record; absent while the Round is open.
-    #[serde(default)]
-    pub end_offset: Option<u64>,
-}
-
-impl RoundSpan {
-    fn contains(&self, offset: u64) -> bool {
-        offset > self.start_offset && self.end_offset.is_none_or(|end| offset <= end)
-    }
-}
-
-/// Also the latest complete assistant item of each Round.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RoundAssistant {
-    pub round_number: u32,
-    pub item: ActivityItem,
-}
 
 /// One poll's worth of newly observed Activity plus the state to persist after upload.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -86,26 +54,12 @@ impl ActivityBatch {
 pub struct ActivityCheckpoint {
     /// Bytes of `events.jsonl` the tailer has parsed.
     pub offset: u64,
-    /// The furthest byte the serialized driver has proven attributable. Ordinary polling never
-    /// reads past it, so no line is attributed before its Round boundary is known.
-    #[serde(default)]
-    pub safe_offset: u64,
     /// The next free sequence number (monotonic; never reused).
     pub next_seq: u64,
     /// Logical items started but not yet completed, with the seq they already hold.
     pub pending: Vec<PendingCorrelation>,
-    /// Run facts observed so far (model, session, usage).
+    /// Run facts observed so far (model, session). Usage is not an Activity concern.
     pub facts: RunFacts,
-    /// Round byte spans the serialized driver observed, ordered by number.
-    #[serde(default)]
-    pub rounds: Vec<RoundSpan>,
-    /// The Round whose begin was observed and whose settle is still owed.
-    #[serde(default)]
-    pub open_round: Option<u32>,
-    /// The latest complete assistant item of the open Round only, so a settle output is real
-    /// evidence without persisting a growing per-Round list.
-    #[serde(default)]
-    pub latest_assistant: Option<RoundAssistant>,
 }
 
 /// One started-but-unpaired logical item, so a completion after a restart lands on its seq.
@@ -121,31 +75,10 @@ impl ActivityCheckpoint {
     pub fn fresh() -> Self {
         Self {
             offset: 0,
-            safe_offset: 0,
             next_seq: 0,
             pending: Vec::new(),
             facts: RunFacts::default(),
-            rounds: Vec::new(),
-            open_round: None,
-            latest_assistant: None,
         }
-    }
-
-    /// The Round a line ending at `offset` belongs to.
-    pub fn round_at(&self, offset: u64) -> Option<u32> {
-        self.rounds
-            .iter()
-            .rev()
-            .find(|round| round.contains(offset))
-            .map(|round| round.number)
-    }
-
-    /// The latest complete assistant item observed in `round_number`.
-    pub fn latest_assistant(&self, round_number: u32) -> Option<&ActivityItem> {
-        self.latest_assistant
-            .as_ref()
-            .filter(|assistant| assistant.round_number == round_number)
-            .map(|assistant| &assistant.item)
     }
 }
 
@@ -165,11 +98,6 @@ pub struct ActivityTailer {
     oversized_scan: Option<u64>,
     next_seq: u64,
     finalized: bool,
-    /// The furthest byte the serialized driver has proven attributable.
-    safe_offset: u64,
-    rounds: Vec<RoundSpan>,
-    open_round: Option<u32>,
-    latest_assistant: Option<RoundAssistant>,
 }
 
 impl ActivityTailer {
@@ -179,7 +107,7 @@ impl ActivityTailer {
             .into_iter()
             .map(|p| (p.key, p.seq))
             .collect();
-        let parser = ActivityParser::with_round(kind, checkpoint.facts, checkpoint.open_round);
+        let parser = ActivityParser::with_round(kind, checkpoint.facts, None);
         Self {
             parser,
             seq_by_key,
@@ -188,10 +116,6 @@ impl ActivityTailer {
             oversized_scan: None,
             next_seq: checkpoint.next_seq,
             finalized: false,
-            safe_offset: checkpoint.safe_offset.max(checkpoint.offset),
-            rounds: checkpoint.rounds,
-            open_round: checkpoint.open_round,
-            latest_assistant: checkpoint.latest_assistant,
         }
     }
 
@@ -209,58 +133,15 @@ impl ActivityTailer {
         pending.sort_by_key(|entry| entry.seq);
         ActivityCheckpoint {
             offset: self.offset,
-            safe_offset: self.safe_offset,
             next_seq: self.next_seq,
             pending,
             facts: self.parser.facts().clone(),
-            rounds: self.rounds.clone(),
-            open_round: self.open_round,
-            latest_assistant: self.latest_assistant.clone(),
         }
     }
 
     /// Run-time facts observed so far (model, session, usage).
     pub fn facts(&self) -> &RunFacts {
         self.parser.facts()
-    }
-
-    /// Observe a Round's begin at its start byte offset, raising the attributable boundary to
-    /// it, resetting the single-Round output/counter state to the new Round, and recording the
-    /// Round attribution. Idempotent for a replayed signal.
-    pub fn begin_round(&mut self, number: u32, start_offset: u64) {
-        self.safe_offset = self.safe_offset.max(start_offset);
-        if !self.rounds.iter().any(|round| round.number == number) {
-            self.rounds.push(RoundSpan {
-                number,
-                start_offset,
-                end_offset: None,
-            });
-        }
-        if self.open_round != Some(number) {
-            // All adapters emit per-call deltas. Keep absent counters unknown and
-            // distinguish a reported zero from no update in this Round.
-            self.parser.begin_round(number);
-            self.latest_assistant = None;
-        }
-        self.open_round = Some(number);
-    }
-
-    /// Close the Round span at its observed end byte offset. The caller drains the bytes up to
-    /// this offset first, so every line is attributed and the latest assistant observed before
-    /// the span closes.
-    pub fn settle_round(&mut self, number: u32, end_offset: u64) {
-        self.safe_offset = self.safe_offset.max(end_offset);
-        if let Some(round) = self.rounds.iter_mut().find(|round| round.number == number) {
-            round.end_offset = Some(end_offset);
-        }
-        if self.open_round == Some(number) {
-            self.open_round = None;
-        }
-    }
-
-    /// The Round whose begin was observed and whose settle is still owed.
-    pub fn open_round(&self) -> Option<u32> {
-        self.open_round
     }
 
     /// Read one bounded chunk of complete lines. A trailing partial line is deferred.
@@ -271,57 +152,8 @@ impl ActivityTailer {
     /// before that Round's `Begin` names its start offset. Before any Round exists there is
     /// nothing to mis-attribute, so the whole file is read with no Round attribution.
     pub fn poll(&mut self, events_path: &Path) -> ActivityBatch {
-        let limit = if self.open_round.is_some() {
-            u64::MAX
-        } else {
-            self.safe_offset
-        };
-        self.poll_chunk(events_path, limit).0
-    }
-
-    /// Drain exactly up to the driver's signal offset, then raise the safe boundary so ordinary
-    /// polling may never attribute a later line before its boundary is known.
-    pub fn poll_until(&mut self, events_path: &Path, end: u64) -> ActivityBatch {
-        let mut batch = ActivityBatch::default();
-        // Parse the fixed interval even when it crosses multiple upload windows. Keep
-        // only one bounded window of best-effort events, independently of final output.
-        while self.offset < end {
-            let before = (self.offset, self.oversized_scan);
-            let (next, more) = self.poll_chunk(events_path, end);
-            batch = next;
-            if !more || (self.offset, self.oversized_scan) == before {
-                break;
-            }
-        }
-        self.safe_offset = self.safe_offset.max(self.offset);
-        // The boundary counts as observed only when this poll consumed every byte before it.
-        // A short or unreadable file leaves the boundary unproven, so callers must not treat
-        // the last parsed item as the Round's final output.
-        batch.reached = self.offset >= end;
-        self.fill_state(batch)
-    }
-
-    /// The Round a line ending at `offset` belongs to.
-    pub fn round_at(&self, offset: u64) -> Option<u32> {
-        self.rounds
-            .iter()
-            .rev()
-            .find(|round| round.contains(offset))
-            .map(|round| round.number)
-    }
-
-    /// The latest complete assistant item observed in `round_number`.
-    pub fn latest_assistant(&self, round_number: u32) -> Option<&ActivityItem> {
-        self.latest_assistant
-            .as_ref()
-            .filter(|assistant| assistant.round_number == round_number)
-            .map(|assistant| &assistant.item)
-    }
-
-    /// The usage attributable to `round_number`, from the current running total.
-    pub fn round_usage(&self, round_number: u32) -> Option<Usage> {
-        let usage = self.parser.facts().usage;
-        (self.rounds.last()?.number == round_number && usage != Usage::default()).then_some(usage)
+        // Activity reads the native stream on its own. It does not wait for a lifecycle boundary.
+        self.poll_chunk(events_path, u64::MAX).0
     }
 
     fn apply_chunk(&mut self, chunk: ReadChunk) -> ActivityBatch {
@@ -412,7 +244,6 @@ impl ActivityTailer {
             self.track_open(&event, seq);
             {
                 let item = self.to_item(event, seq, offset);
-                self.observe_assistant(&item);
                 match positions.get(&seq) {
                     Some(index) => batch.items[*index] = item,
                     None => {
@@ -421,41 +252,6 @@ impl ActivityTailer {
                     }
                 }
                 batch.last_seq = Some(batch.last_seq.map_or(seq, |stored| stored.max(seq)));
-            }
-        }
-    }
-
-    /// Keep the latest complete assistant message of the open Round, so a settle output is
-    /// real. An observation attributed to any other Round (a late line from an earlier Round)
-    /// leaves the open Round's capture untouched.
-    fn observe_assistant(&mut self, item: &ActivityItem) {
-        let Some(round) = item.round_number else {
-            return;
-        };
-        if self.open_round != Some(round) || item.parent_seq.is_some() {
-            return;
-        }
-        let ActivityData::Message(message) = &item.data else {
-            return;
-        };
-        if message.role != protocol::MessageRole::Assistant
-            || message.text.trim().is_empty()
-            || message.text.len() > protocol::MAX_OUTPUT_TEXT_BYTES
-            || message.status != ActivityStatus::Completed
-        {
-            return;
-        }
-        match &mut self.latest_assistant {
-            Some(entry) if entry.round_number == round => {
-                if item.seq >= entry.item.seq {
-                    entry.item = item.clone();
-                }
-            }
-            _ => {
-                self.latest_assistant = Some(RoundAssistant {
-                    round_number: round,
-                    item: item.clone(),
-                })
             }
         }
     }
@@ -517,7 +313,7 @@ impl ActivityTailer {
 
     /// Convert a parsed event and its assigned sequence into the canonical wire item, with the
     /// Round its byte offset belongs to.
-    fn to_item(&self, event: ActivityEvent, seq: u64, offset: u64) -> ActivityItem {
+    fn to_item(&self, event: ActivityEvent, seq: u64, _offset: u64) -> ActivityItem {
         let parent_seq = event
             .parent_key
             .as_ref()
@@ -525,7 +321,6 @@ impl ActivityTailer {
         ActivityItem {
             seq,
             data: event.data,
-            round_number: self.round_at(offset),
             source_type: event.source_type,
             source_subtype: event.source_subtype,
             source_id: event.source_id,
@@ -651,3 +446,21 @@ fn read_new_lines(
 
 #[cfg(test)]
 mod tests;
+
+/// Persist the Activity checkpoint beside the Task record. Lifecycle never writes this file.
+pub fn save_activity_checkpoint(
+    path: &std::path::Path,
+    checkpoint: &ActivityCheckpoint,
+) -> Result<(), String> {
+    let bytes = serde_json::to_vec(checkpoint).map_err(|error| error.to_string())?;
+    protocol::write_private_file_atomic(path, &bytes).map_err(|error| error.to_string())
+}
+
+/// Load an Activity checkpoint. A missing or corrupt file starts empty; it does not affect
+/// lifecycle recovery.
+pub fn load_activity_checkpoint(path: &std::path::Path) -> ActivityCheckpoint {
+    let Ok(bytes) = std::fs::read(path) else {
+        return ActivityCheckpoint::fresh();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_else(|_| ActivityCheckpoint::fresh())
+}

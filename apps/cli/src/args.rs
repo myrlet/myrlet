@@ -233,9 +233,6 @@ enum Verb {
         after: Option<u64>,
         #[arg(long, value_name = "N")]
         limit: Option<usize>,
-        /// Only one Round's items
-        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
-        round: Option<u32>,
     },
     /// The Task's durable Rounds, ascending
     ///

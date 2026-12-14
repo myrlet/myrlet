@@ -22,7 +22,9 @@ use super::auth::initial_connection;
 use super::claim::{claim, ClaimFixture};
 use super::deliverable::{artifact_delete, artifact_put, link_delete, link_put};
 use super::frames::{hub_frame, welcome_frame, welcome_frame_with};
-use super::handlers::{activity, lifecycle, metrics, progress, read_result, result, task_read};
+use super::handlers::{
+    activity, lifecycle, metrics, progress, read_result, result, round_result, task_read,
+};
 use super::ws::ws_handler;
 
 /// One HTTP write the Worker posted to the stub Hub.
@@ -68,6 +70,12 @@ pub enum Report {
     Metrics { samples: Vec<u64> },
     /// One `GET .../result` comparison read.
     ReadResult { task_id: String },
+    /// One Round Result / Usage report.
+    RoundResult {
+        task_id: String,
+        text: Option<String>,
+        usage: bool,
+    },
     /// One confirmed compressed stdout archive, with the declared uncompressed facts.
     Archive {
         task_id: String,
@@ -130,6 +138,8 @@ pub(super) struct HubState {
     pub(super) claim_refused: bool,
     /// Fail every lifecycle Finish, so only a cancellation ACK can end handling.
     pub(super) finish_fails: bool,
+    /// Fail every lifecycle post, after the attempt is observed.
+    pub(super) lifecycle_fails: bool,
     /// The claim-captured Prompts and definition the stub answers every claim with.
     pub(super) claim_fixture: Arc<Mutex<Option<ClaimFixture>>>,
     /// The Executor kind the Hub resolves for a claim.
@@ -380,6 +390,7 @@ pub(super) struct Options {
     pub(super) claim_gate: Option<Arc<tokio::sync::Notify>>,
     pub(super) claim_refused: bool,
     pub(super) finish_fails: bool,
+    pub(super) lifecycle_fails: bool,
     pub(super) executor_kind: Option<ExecutorKind>,
     pub(super) progress_failures: usize,
     pub(super) activity_fail_at: Option<(usize, StatusCode)>,
@@ -435,6 +446,7 @@ pub(super) async fn launch(options: Options) -> StubHub {
         claim_held: Arc::clone(&claim_held),
         claim_refused: options.claim_refused,
         finish_fails: options.finish_fails,
+        lifecycle_fails: options.lifecycle_fails,
         claim_fixture: Arc::new(Mutex::new(options.claim_fixture)),
         executor_kind: options.executor_kind.unwrap_or(ExecutorKind::Process),
         progress_failures: Arc::new(AtomicUsize::new(options.progress_failures)),
@@ -460,6 +472,10 @@ pub(super) async fn launch(options: Options) -> StubHub {
         .route("/v1/worker/metrics", post(metrics))
         .route("/v1/worker/tasks/:task_id/progress", post(progress))
         .route("/v1/worker/tasks/:task_id/lifecycle", post(lifecycle))
+        .route(
+            "/v1/worker/tasks/:task_id/rounds/:number/result",
+            post(round_result),
+        )
         .route("/v1/worker/tasks/:task_id/activity", post(activity))
         .route("/v1/worker/tasks/:task_id/archive", put(archive_put))
         .route(

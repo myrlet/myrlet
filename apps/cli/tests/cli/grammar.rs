@@ -230,7 +230,7 @@ fn every_command_parses_to_its_operation() {
             "activity",
         ),
         (
-            &["activity", "R1DX502S605EFK24", "--round", "2"],
+            &["activity", "R1DX502S605EFK24", "--limit", "10"],
             "activity",
         ),
         (&["rounds", "R1DX502S605EFK24"], "rounds"),

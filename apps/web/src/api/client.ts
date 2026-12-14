@@ -145,20 +145,19 @@ export class HubClient {
 
   /**
    * One page of the Task's Activity timeline, ordered by `seq`. Pass the
-   * previous page's `nextSeq` as `after` to continue. `round` narrows the page
-   * to one Round's items.
+   * previous page's `nextSeq` as `after` to continue. Activity is not filtered
+   * by Round.
    */
   async getTaskActivity(
     taskId: string,
     after?: number | null,
     limit = 100,
     signal?: AbortSignal,
-    round?: number | null,
   ): Promise<TaskActivityResponse> {
     return this.request<TaskActivityResponse>(
       "GET",
       `/v1/tasks/${encodeURIComponent(taskId)}/activity`,
-      { query: { after, limit, round }, signal },
+      { query: { after, limit }, signal },
     );
   }
 

@@ -1,13 +1,12 @@
-//! Harness Activity timeline storage: `seq`-ordered upserts, the retained run record, and
-//! reads filtered by Round.
+//! Harness Activity timeline storage: `seq`-ordered upserts and the retained run record.
 //!
 //! `POST /v1/worker/tasks/{taskId}/activity` upserts every item by `(task_id, seq)`, so a
 //! replay is never duplicated and an item first uploaded `running` is replaced when it ends.
 //! The Hub stores the canonical wire JSON verbatim and never interprets any Harness format.
-//! The run record merges field by field on the Task's claim row. Round association and
-//! canonical Round output travel on the ordered lifecycle report, never here.
+//! The run record merges field by field on the Task's claim row. Activity is Task-scoped
+//! and never references a Round.
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 
 use protocol::{
     ActivityItem, ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, HubEventEnvelope,
@@ -43,56 +42,18 @@ pub(crate) fn upsert_item(
     item: &ActivityItem,
 ) -> Result<bool, StoreError> {
     let seq = stored_i64(item.seq, "sequence")?;
-    if let Some(number) = item.round_number {
-        if !conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM task_rounds WHERE task_id=?1 AND number=?2)",
-            params![task_id.as_str(), number],
-            |row| row.get::<_, bool>(0),
-        )? {
-            return Err(StoreError::InvalidTransition);
-        }
-    }
-    let previous: Option<Option<u32>> = conn
-        .query_row(
-            "SELECT round_number FROM task_activity WHERE task_id=?1 AND seq=?2",
-            params![task_id.as_str(), seq],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if previous.is_some_and(|round| round != item.round_number) {
-        return Err(StoreError::LifecycleConflict);
-    }
     let payload = payload_json(item)?;
-    let frozen: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM task_rounds r \
-         WHERE r.task_id = ?1 AND r.result_seq = ?2)",
-        params![task_id.as_str(), seq],
-        |row| row.get(0),
-    )?;
-    if frozen {
-        let stored: String = conn.query_row(
-            "SELECT payload_json FROM task_activity WHERE task_id = ?1 AND seq = ?2",
-            params![task_id.as_str(), seq],
-            |row| row.get(0),
-        )?;
-        if stored == payload {
-            return Ok(false);
-        }
-        return Err(StoreError::LifecycleConflict);
-    }
     let changed = conn.execute(
-        "INSERT INTO task_activity (task_id, seq, round_number, parent_seq, payload_json) \
-         VALUES (?1, ?2, ?3, ?4, ?5) \
+        "INSERT INTO task_activity (task_id, seq, parent_seq, payload_json) \
+         VALUES (?1, ?2, ?3, ?4) \
          ON CONFLICT(task_id, seq) DO UPDATE SET \
-         round_number = excluded.round_number, parent_seq = excluded.parent_seq, \
+         parent_seq = excluded.parent_seq, \
          payload_json = excluded.payload_json \
          WHERE task_activity.payload_json IS NOT excluded.payload_json \
-            OR task_activity.round_number IS NOT excluded.round_number \
             OR task_activity.parent_seq IS NOT excluded.parent_seq",
         params![
             task_id.as_str(),
             seq,
-            item.round_number.map(i64::from),
             item.parent_seq
                 .map(|parent| stored_i64(parent, "parent sequence"))
                 .transpose()?,
@@ -171,16 +132,15 @@ pub fn record_activity(
     ))
 }
 
-/// Read a `seq`-ordered activity page after `after`, bounded by `limit`, optionally
-/// filtered to one Round.
+/// Read a `seq`-ordered activity page after `after`, bounded by `limit`.
 ///
 /// `after` is exclusive; `None` starts before the first item (sequence `0`).
+/// The page is the whole Task. Activity is not filtered by Round.
 pub fn read_activity(
     conn: &Connection,
     task_id: &TaskId,
     after: Option<u64>,
     limit: usize,
-    round: Option<u32>,
 ) -> Result<ActivityPage, StoreError> {
     let fetch = limit.saturating_add(1);
     let lower = after
@@ -189,17 +149,15 @@ pub fn read_activity(
         })
         .transpose()?
         .unwrap_or(-1);
-    let round_filter = round.map(i64::from);
     let mut stmt = conn.prepare(
         "SELECT seq, payload_json FROM task_activity \
-         WHERE task_id = ?1 AND seq > ?2 AND (?3 IS NULL OR round_number = ?3) \
-         ORDER BY seq ASC LIMIT ?4",
+         WHERE task_id = ?1 AND seq > ?2 \
+         ORDER BY seq ASC LIMIT ?3",
     )?;
     let rows = stmt.query_map(
         params![
             task_id.as_str(),
             lower,
-            round_filter,
             i64::try_from(fetch).unwrap_or(i64::MAX)
         ],
         |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),

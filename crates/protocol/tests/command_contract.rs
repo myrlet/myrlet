@@ -197,44 +197,22 @@ fn error_examples_use_the_stable_body() {
 
 #[test]
 fn lifecycle_reports_and_receipts_have_one_closed_wire_shape() {
-    use protocol::{
-        ActivityData, ActivityItem, LifecycleEvent, LifecycleReceipt, LifecycleReport,
-        ProgressFileDocument, RoundEndReason, Usage,
-    };
+    use protocol::{LifecycleEvent, LifecycleReceipt, LifecycleReport, RoundEndReason};
 
-    let mut output = ActivityItem::new(
-        7,
-        ActivityData::Output(protocol::OutputData {
-            text: "final".into(),
-        }),
-    );
-    output.round_number = Some(2);
     let report = LifecycleReport {
         seq: 1,
         observed_at_ms: 1_764_070_000_123,
         event: LifecycleEvent::Settle {
             round_number: 2,
             reason: RoundEndReason::Idle,
-            output: Some(Box::new(output)),
-            usage: Some(Usage {
-                input_tokens: Some(10),
-                output_tokens: Some(2),
-                cache_read_tokens: None,
-                cache_write_tokens: None,
-                reasoning_tokens: None,
-            }),
-            progress: Some(protocol::ProgressReportRequest {
-                observed_at_ms: 1_764_070_000_000,
-                round_number: 2,
-                report: ProgressFileDocument::default(),
-            }),
         },
     };
     assert_eq!(report.validate(), Ok(()));
     let value = serde_json::to_value(&report).unwrap();
     assert_eq!(value["event"]["kind"], "settle");
-    assert_eq!(value["event"]["output"]["roundNumber"], 2);
-    assert_eq!(value["event"]["progress"]["roundNumber"], 2);
+    assert!(value["event"].get("output").is_none());
+    assert!(value["event"].get("usage").is_none());
+    assert!(value["event"].get("progress").is_none());
     let decoded: LifecycleReport = serde_json::from_value(value).unwrap();
     assert_eq!(decoded, report);
     assert_eq!(decoded.digest(), report.digest());

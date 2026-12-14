@@ -244,7 +244,6 @@ fn activity_page_covers_every_kind_once() {
     let last = page.items.last().expect("an item");
     assert!(last.is_omitted());
     let output = &page.items[page.items.len() - 2];
-    assert_eq!(output.round_number, Some(2));
     assert!(matches!(
         &output.data,
         protocol::ActivityData::Output(data) if data.text == "Verification complete."

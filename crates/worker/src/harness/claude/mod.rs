@@ -4,9 +4,7 @@
 pub(crate) mod activity;
 pub(crate) mod codec;
 
-use crate::activity::Inner;
-
-use super::{Events, Handshake, Harness, Launch, ModelArg};
+use super::{Handshake, Harness, Launch, ModelArg};
 
 pub(super) fn harness() -> Harness {
     Harness {
@@ -17,10 +15,7 @@ pub(super) fn harness() -> Harness {
             native_follow_up: false,
             turn_id_required: false,
         },
-        events: Events {
-            codec: || super::codec::Codec::Claude(codec::Codec),
-            parser: || Inner::Claude(activity::ClaudeParser::new()),
-        },
+        codec: || super::codec::Codec::Claude(codec::Codec),
     }
 }
 
