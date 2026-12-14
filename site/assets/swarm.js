@@ -48,14 +48,18 @@
     ink.stroke(new Path2D(d));
   }
 
-  // Two copies of the mark meet at the tips of their antennae.
+  // On small screens the two halves stay together. The wider layout places
+  // one on either side of the question, preserving their shared tilt.
+  const tilt = -Math.PI / 8;
+  const markScale = 0.6;
+  const separation = 38;
   function handoff() {
     ink.translate(50, 50);
-    ink.rotate(-Math.PI / 8);
+    ink.rotate(tilt);
     for (const side of [1, -1]) {
       ink.save();
-      ink.scale(side * 0.6, 0.6);
-      ink.translate(-88, -50);
+      ink.scale(side * markScale, markScale);
+      ink.translate(-50 - separation, -50);
       drawLogo();
       ink.restore();
     }
@@ -124,7 +128,19 @@
   }
   const scenes = { gather: drawLogo, workflow: handoff, workspace: delivery, 'agent-handoff': terminal };
   for (const shape of Object.values(scenes).slice(1)) {
-    const points = sample(shape, 2).map(({ x, y }) => ({ x: x * 0.9 + 0.018, y: y * 0.9 }));
+    const points = sample(shape, 2).map(({ x, y }) => {
+      const point = { x: x * 0.9 + 0.018, y: y * 0.9 };
+      if (shape === handoff) {
+        // Retain local coordinates for each half of the tilted drawing so the
+        // two marks can move apart without resampling or changing the colony.
+        const direction = x * Math.cos(tilt) + y * Math.sin(tilt) < 0 ? -1 : 1;
+        const offset = direction * separation * markScale / 100;
+        point.speaker = direction < 0 ? 0 : 1;
+        point.localX = (x - offset * Math.cos(tilt)) / markScale;
+        point.localY = (y - offset * Math.sin(tilt)) / markScale;
+      }
+      return point;
+    });
     assign(swarm.slice(), points);
   }
 
@@ -184,30 +200,81 @@
   let request = 0,
     previous = 0,
     sprites;
-  function goal(ant) {
-    return ant.positions[page];
+  const sections = [...document.querySelectorAll('main section')];
+  const speakers = [...document.querySelectorAll('.speaker')];
+  const cursor = document.querySelector('.cursor');
+  let spread = false, scale = 1, ratio = 1, shift = 0;
+
+  // Positions use the hero mark as their unit of length. Keep the walking
+  // surface fixed, but let the destinations follow their text in the document.
+  function destination(element, width) {
+    const rect = element.getBoundingClientRect();
+    const top = sections[page].getBoundingClientRect().top;
+    return {
+      x: (rect.left + rect.width / 2 - canvas.clientWidth / 2) / scale,
+      y: (rect.top + rect.height / 2 - top - canvas.clientHeight / 2) / scale,
+      size: width / scale,
+    };
+  }
+  function place() {
+    const id = sections[page].id;
+    let frame = { x: 0, y: 0, size: 1 };
+    let pair;
+    if (spread) {
+      if (id === 'gather') frame.x = canvas.clientWidth * .198 / scale;
+      if (id === 'workflow') {
+        pair = speakers.map(el => destination(el, Math.min(el.offsetWidth, el.offsetHeight) * 1.03));
+      }
+      if (id === 'workspace') frame = { x: -canvas.clientWidth * .245 / scale, y: 0, size: .9 };
+      if (id === 'agent-handoff') frame = destination(cursor, cursor.offsetWidth * 1.08);
+    }
+    for (const ant of swarm) {
+      const point = ant.positions[page];
+      const { x, y, size } = pair ? pair[point.speaker] : frame;
+      ant.target = {
+        x: x + size * (pair ? point.localX : point.x),
+        y: y + size * (pair ? point.localY : point.y),
+      };
+      ant.targetSize = pair ? size / (markScale * 0.9) : size;
+    }
+  }
+  // Keep the terminal between the words at every scroll position.
+  function scrollOffset() {
+    if (!spread) return 0;
+    const section = sections[page];
+    const top = section.getBoundingClientRect().top;
+    if (section.id === 'agent-handoff') return top / scale;
+    // Let the larger illustrations linger at the fold as the copy scrolls out.
+    const limit = canvas.clientHeight * .16;
+    return Math.max(-limit, Math.min(limit, top)) / scale;
   }
   function settle(ant) {
-    const target = goal(ant);
+    const target = ant.target;
     ant.x = target.x;
     ant.y = target.y;
+    ant.size = ant.targetSize;
     ant.speed = 0;
     ant.arrived = true;
   }
   function depart(ant) {
     ant.arrived = false;
-    const target = goal(ant);
+    const target = ant.target;
     ant.journey = Math.hypot(target.x - ant.x, target.y - ant.y);
     ant.delay = random() * 0.28;
     ant.stepsUntilPause = 0.08 + random() * 0.14;
   }
   function populate() {
+    const left = spread ? canvas.clientWidth * 0.198 / scale : 0;
     for (const ant of swarm) {
-      const target = goal(ant);
-      const distance = 0.045 + random() * 0.23;
+      const target = ant.target;
+      const distance = (0.045 + random() * 0.23) * ant.size;
       const angle = ant.a + 0.8 * Math.sin(target.x * 15 + target.y * 13);
-      ant.x = Math.max(-0.414, Math.min(0.46, target.x + Math.cos(angle) * distance));
-      ant.y = Math.max(-0.44, Math.min(0.44, target.y + Math.sin(angle) * distance));
+      ant.x = target.x + Math.cos(angle) * distance;
+      ant.y = target.y + Math.sin(angle) * distance;
+      if (!spread || page === 0) {
+        ant.x = Math.max(left - .414, Math.min(left + .46, ant.x));
+        ant.y = Math.max(-.44, Math.min(.44, ant.y));
+      }
       ant.heading = angle + Math.PI + (random() - 0.5) * 1.4;
       ant.speed = 0;
       depart(ant);
@@ -215,8 +282,9 @@
   }
   // Inspect the short corridor ahead, using a grid instead of scanning the colony.
   const buckets = new Map();
+  const rowWidth = 256;
   function cell(x, y) {
-    return Math.floor(x * 40) + 64 * Math.floor(y * 40);
+    return Math.floor(x * 40) + rowWidth * Math.floor(y * 40);
   }
   function indexNeighbors() {
     buckets.clear();
@@ -232,7 +300,7 @@
     const id = cell(ant.x, ant.y);
     let nearest = 3.3 * ant.unit,
       deflection = 0;
-    for (let row = -64; row <= 64; row += 64)
+    for (let row = -rowWidth; row <= rowWidth; row += rowWidth)
       for (let col = -1; col <= 1; col++) {
         for (let other = buckets.get(id + row + col); other; other = other.neighbor) {
           if (other === ant) continue;
@@ -256,7 +324,7 @@
       ant.delay -= dt;
       return;
     }
-    const dest = goal(ant),
+    const dest = ant.target,
       dx = dest.x - ant.x,
       dy = dest.y - ant.y;
     const remaining = Math.hypot(dx, dy);
@@ -289,29 +357,54 @@
       ant.speed = 0;
     }
   }
+  // Measure in viewports per second. A fast swipe carries into the next
+  // formation, then tapers back to the normal walking pace after release.
+  let lastY = scrollY, lastScroll = performance.now(), boost = 0;
+  function momentum(now) {
+    return boost * Math.exp(-Math.max(0, now - lastScroll) / 1050);
+  }
+  function trackScroll() {
+    const now = performance.now();
+    const elapsed = Math.max(8, Math.min(80, now - lastScroll));
+    const velocity = 1000 * Math.abs(scrollY - lastY) / (innerHeight * elapsed);
+    boost = Math.max(momentum(now), Math.min(3.5, velocity));
+    lastY = scrollY;
+    lastScroll = now;
+    if (spread) queue();
+  }
   function animate(now) {
     request = 0;
     // Bound the catch-up after a background tab resumes.
-    const dt = Math.min(0.08, (now - previous) / 1000);
+    const dt = Math.min(0.12, Math.max(0, now - previous) / 1000 * (1 + momentum(now)));
     previous = now;
     if (!canvas.width) return;
-    const center = canvas.width * 0.5,
-      scale = canvas.width / 1.4;
+    const centerX = canvas.width / 2;
+    const pixels = scale * ratio;
+    const previousShift = shift;
+    shift = scrollOffset();
+    const centerY = canvas.height / 2 + shift * pixels;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     const steps = Math.ceil(dt / 0.02);
     let moving = false;
     const still = reducedMotion.matches;
-    if (!still) indexNeighbors();
+    const sizeStep = 1 - Math.exp(-dt * 3);
+    if (!still && swarm.some(ant => !ant.arrived)) {
+      if (shift !== previousShift) {
+        for (const ant of swarm) if (!ant.arrived) ant.y += previousShift - shift;
+      }
+      indexNeighbors();
+    }
     for (const ant of swarm) {
       if (still) settle(ant);
       if (!ant.arrived) {
+        ant.size += (ant.targetSize - ant.size) * sizeStep;
         for (let i = 0; i < steps && !ant.arrived; i++) walk(ant, dt / steps);
         moving ||= !ant.arrived;
       }
-      const size = scale * ant.unit * 3.2;
+      const size = pixels * ant.unit * ant.size * 3.2;
       const cs = Math.cos(ant.heading) * size,
         sn = Math.sin(ant.heading) * size;
-      ctx.setTransform(cs, sn, -sn, cs, center + scale * ant.x, center + scale * ant.y);
+      ctx.setTransform(cs, sn, -sn, cs, centerX + pixels * ant.x, centerY + pixels * ant.y);
       ctx.drawImage(sprites[Math.floor(ant.stride * cycle) % cycle], -0.5, -0.5, 1, 1);
     }
     ctx.resetTransform();
@@ -326,30 +419,60 @@
     if (next < 0) return;
     if (next !== page) {
       page = next;
-      swarm.forEach(depart);
+      place();
+      const previousShift = shift;
+      shift = scrollOffset();
+      for (const ant of swarm) {
+        ant.y += previousShift - shift;
+        depart(ant);
+      }
     }
     sprites = createSprites(getComputedStyle(stage).getPropertyValue('--art').trim());
     queue();
   }
   function resize() {
-    const side = Math.min(3072, Math.round(canvas.clientWidth * Math.min(2, window.devicePixelRatio)));
-    if (side === canvas.width && side === canvas.height) return;
-    canvas.width = canvas.height = side;
+    const width = canvas.clientWidth, height = canvas.clientHeight;
+    if (!width || !height) {
+      canvas.width = canvas.height = 0;
+      return;
+    }
+    spread = getComputedStyle(stage).getPropertyValue('--spread') === '1';
+    ratio = Math.min(2, window.devicePixelRatio, 3200 / Math.max(width, height));
+    scale = spread ? Math.min(width * .615, height * .97) : width / 1.4;
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    place();
+    shift = scrollOffset();
+    swarm.forEach(settle);
     queue();
   }
   function restart() {
-    if (!reducedMotion.matches) populate();
+    boost = 0;
+    previous = performance.now();
+    if (canvas.width && !reducedMotion.matches) populate();
     queue();
   }
   const changes = new MutationObserver(refresh);
   changes.observe(document.body, { attributeFilter: ['data-scene'] });
   changes.observe(document.documentElement, { attributeFilter: ['data-theme'] });
-  new ResizeObserver(resize).observe(stage);
+  const observer = new ResizeObserver(() => {
+    if (canvas.width !== Math.round(canvas.clientWidth * ratio) ||
+        canvas.height !== Math.round(canvas.clientHeight * ratio)) {
+      resize();
+    } else if (spread) {
+      place();
+      swarm.forEach(ant => { if (ant.arrived) settle(ant); });
+      queue();
+    }
+  });
+  observer.observe(stage);
+  document.querySelectorAll('.meeting, .story, .prompt, .cursor').forEach(el => observer.observe(el));
+  window.addEventListener('scroll', trackScroll, { passive: true });
   reducedMotion.addEventListener('change', queue);
   replay.addEventListener('click', restart);
+  stage.classList.add('ready');
   refresh();
   resize();
   restart();
   replay.hidden = false;
-  stage.classList.add('ready');
 })();

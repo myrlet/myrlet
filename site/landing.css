@@ -1,3 +1,9 @@
+/* A proximity fallback for browsers without scrollend. */
+@media (prefers-reduced-motion: no-preference) {
+  html.native-snap { scroll-snap-type: y proximity; }
+  .native-snap section { scroll-snap-align: start; }
+}
+
 /* A single sheet changes colour as the colony moves between chapters. */
 .landing {
   --paper: var(--vermilion);
@@ -196,6 +202,89 @@ pre {
   user-select: all;
 }
 
+/* On wide screens the colony shares the full page with the type. The empty
+   spans reserve space in the text flow and give the ants their destinations. */
+.speaker, .cursor { display: none; }
+@media (min-width: 851px) and (min-height: 501px) {
+  .landing .stage {
+    --spread: 1;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    transform: none;
+  }
+  .stage:not(.ready) { position: absolute; }
+  .stage canvas { inset: 0; width: 100%; height: 100%; mask-image: none; }
+  .stage svg {
+    position: absolute;
+    top: 50%;
+    left: 69.8%;
+    width: min(61.5vw, 97svh);
+    transform: translate(-50%, -50%);
+  }
+  #workflow, #agent-handoff {
+    width: min(90vw, 1700px);
+    margin-inline: auto;
+    align-items: center;
+  }
+  .meeting {
+    display: grid;
+    width: 100%;
+    grid-template-columns: 24% minmax(0, 1fr) 24%;
+    align-items: center;
+  }
+  .speaker { display: block; width: 100%; height: min(20vw, 32svh); }
+  #brief {
+    text-indent: 0;
+    margin: 0;
+    padding-inline: .18em;
+    text-align: center;
+    font-size: min(5.4vw, 9.7svh, 104px);
+    line-height: 1.02;
+  }
+  .story {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: min(5vw, 100px);
+    border-top: 1px solid color-mix(in srgb, currentColor 36%, transparent);
+    padding-top: clamp(14px, 2.8svh, 36px);
+    margin-top: clamp(24px, 5svh, 68px);
+  }
+  .story li { display: block; padding: 0; border: 0; font-size: clamp(15px, 1.18vw, 21px); text-wrap: pretty; }
+  .story b { display: block; letter-spacing: -.035em; font-size: 1.48em; margin-bottom: .32em; }
+  #workflow .actions { margin-top: clamp(22px, 5svh, 60px); }
+  #workspace { width: min(42vw, 750px); margin-left: 53vw; }
+  #workspace h2 { font-size: min(5.8vw, 10.7svh, 110px); }
+  #agent-handoff h2 {
+    display: flex;
+    align-items: center;
+    font-size: min(12vw, 18svh, 220px);
+    margin: 0;
+    line-height: 1;
+  }
+  .stage.ready + main .cursor { display: block; width: 1.94em; height: 1.6em; }
+  .stage:not(.ready) + main #agent-handoff h2 { gap: .2em; }
+  #agent-handoff p { max-width: none; text-align: center; }
+  .prompt { width: min(68vw, 37em); font-size: clamp(17px, 1.32vw, 22px); }
+  .prompt-tools { padding-block: 1.3svh; }
+  #agent-handoff .actions { margin-top: clamp(16px, 2.7svh, 36px); }
+  /* Keep crossing ants behind the text, including during a partial scroll. */
+  section { isolation: isolate; }
+  :is(section > :not(.meeting, h2), #brief, #agent-handoff h2 span:not(.cursor)) { position: relative; }
+  :is(section > :not(.meeting, h2), #brief, #agent-handoff h2 span:not(.cursor))::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: -24px;
+    pointer-events: none;
+    background: var(--paper);
+    transition: background-color .42s;
+    --fade: transparent, #000 22px, #000 calc(100% - 22px), transparent;
+    mask-image: linear-gradient(var(--fade)), linear-gradient(90deg, var(--fade));
+    mask-composite: intersect;
+  }
+}
+
 @media (max-width: 900px) {
   .sections, .github { display: none; }
   .resources { gap: 22px; }
@@ -239,6 +328,8 @@ pre {
   .controls { gap: 4px; }
   .prompt { margin-top: 2svh; }
   .prompt-tools { padding-block: 6px; }
+  #agent-handoff { align-items: center; }
+  #agent-handoff p { text-align: center; text-wrap: balance; }
 }
 @media (max-width: 420px) {
   .brand { font-size: 22px; }

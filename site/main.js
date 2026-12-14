@@ -12,10 +12,32 @@
       else link.removeAttribute('aria-current');
     }
   }
+
+  const motion = matchMedia('(prefers-reduced-motion: no-preference)');
+  let lastStop = scrollY;
+  function alignChapter() {
+    const start = lastStop;
+    lastStop = scrollY;
+    // Wait for native momentum to end. Never pull a small wheel movement back
+    // to its starting point, or snap past text that needs an extra scroll.
+    if (!motion.matches || Math.abs(scrollY - start) < 2 || window.getSelection()?.type === 'Range') return;
+    if (chapters.some(section => Math.abs(section.offsetHeight - innerHeight) > 1)) return;
+    const current = Math.round(scrollY / innerHeight);
+    const offset = scrollY - current * innerHeight;
+    if (Math.abs(offset) < 2) return;
+    let target = current;
+    if (current === Math.round(start / innerHeight) && (scrollY - start) * offset > 0) {
+      if (Math.abs(offset) < innerHeight / 3) return;
+      target += Math.sign(offset);
+    }
+    chapters[target]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
   updateChapter();
   window.addEventListener('scroll', updateChapter, { passive: true });
   window.addEventListener('resize', updateChapter);
   new ResizeObserver(updateChapter).observe(document.querySelector('main'));
+  if ('onscrollend' in document) document.addEventListener('scrollend', alignChapter);
+  else document.documentElement.classList.add('native-snap');
 
   // The request and the outcome describe a single example across two chapters.
   const example = document.getElementById('example');
