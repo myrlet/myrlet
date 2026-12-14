@@ -348,7 +348,10 @@ async fn an_oversized_context_is_rejected_explicitly_and_never_started() {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     while tokio::time::Instant::now() < deadline {
         match tokio::time::timeout(Duration::from_secs(5), hub.next_report()).await {
-            Ok(Report::Finish { .. }) => break,
+            Ok(Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }) => break,
             Ok(_) => {}
             Err(_) => break,
         }
@@ -453,7 +456,11 @@ async fn assert_bootstrap(kind: ExecutorKind) {
             "the Worker never reached Finish"
         );
         match hub.next_report().await {
-            Report::Finish { task_id, .. } if task_id == TASK_ID => break,
+            Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                task_id,
+                ..
+            } if task_id == TASK_ID => break,
             _ => {}
         }
     }

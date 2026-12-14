@@ -36,7 +36,7 @@ export interface WorkerDetailCanvasProps {
   readonly worker: WorkerRecord;
   /** Every loaded Snapshot Task summary; the drawer counts this Worker's claims. */
   readonly tasks: readonly SnapshotTaskSummary[];
-  /** Dispatched claims loaded for this Worker. */
+  /** Unreleased claims loaded for this Worker. */
   readonly assignments: readonly SnapshotTaskSummary[];
   readonly canManage: boolean;
   readonly onApproveWorker: (workerId: string) => Promise<void>;

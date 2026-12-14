@@ -46,7 +46,7 @@ describe("round state facts", () => {
   it("names Idle as availability between Rounds, never completion", () => {
     const facts = roundStateFacts({ kind: "execution", status: "idle" }, { ...availability, roundNumber: 2 });
     expect(facts?.headline).toBe("Idle · Round 2");
-    expect(facts?.detail).toContain("not completion");
+    expect(facts?.detail).toContain("waiting for input");
   });
 
   it("flags Idle as not actionable when no usable control channel is confirmed", () => {
@@ -54,7 +54,7 @@ describe("round state facts", () => {
       { kind: "execution", status: "idle" },
       { workerOnline: true, controlAvailable: false, roundNumber: 1 },
     );
-    expect(facts?.detail).toContain("control channel is not confirmed usable");
+    expect(facts?.detail).toContain("Live control is unconfirmed");
   });
 
   it("keeps a running Worker offline as last-observed, never as terminated", () => {

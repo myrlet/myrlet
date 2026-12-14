@@ -69,7 +69,7 @@ SQLite `user_version` 为 `0x4D595203`（MYR，format 3）。它覆盖 Round 模
 
 ### 破坏性变更：Task/Round 模型
 
-本版本用 Round 模型和 `starting`/`running`/`idle`/`closing` 生命周期取代了一次性 `dispatched` 生命周期，按 Round 存储 Progress，并移除了存储的 Task 级 Progress 与 Deliverable Summary。Task 的 `progress`、Snapshot 的 `progressSummary`、运行记录的 `usage` 以及任务读取中的 `executionState` 均已移除；请改为读取 `rounds` 统计、每轮 `usage`、`workerOnline`、`controlAvailable` 和 `claimReleasedAtMs`。没有增量迁移，也没有双写路径。切换前的 `hub.sqlite`（format 2 或更早）和切换前的 Worker `task.json` 会被安全拒绝而不会加载。请有意地切换：
+本版本用 Round 模型和 `starting`/`running`/`idle`/`closing` 生命周期取代了一次性 `dispatched` 生命周期，按 Round 存储 Progress，并移除了存储的 Task 级 Progress 与 Deliverable Summary。Task 的 `progress`、Snapshot 的 `progressSummary`、运行记录的 `usage` 以及任务读取中的 `executionState` 均已移除；请改为读取 `rounds` 统计、每轮 `usage`、`workerOnline`、`controlAvailable` 和 `claimReleasedAtMs`。没有增量迁移，也没有双写路径。切换前的 `hub.sqlite`（format 2 或更早）和切换前的 Worker `task.json` 会被安全拒绝而不会加载。请有意地切换： Hub 和 Worker 必须同时使用 `myrlet.worker/2`，旧连接会被拒绝。
 
 1. 在**上一个**版本仍在运行时，用旧工具导出需要保留的内容：Hub 数据库在线备份、Artifact 目录、每个 Worker 的 `worker/tasks/` 和 `credentials.json`。若想保留新 Task 中的文字，把每个 Task 的持久 `result.md` 和任何已注册 Artifact 复制出来。
 2. 停止 Hub 和每个 Worker。把旧的 `hub.sqlite` 另存为其他名称；它绝不会被自动删除。

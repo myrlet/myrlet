@@ -45,10 +45,25 @@ pub(crate) async fn execute(store: &HubStore, id: &TaskId) {
     settle(store, id, T0 + 1).await;
 }
 
-/// Settle the open Round 1 as idle and then prove Finish, ending handling.
+/// Settle the open Round 1 as closed and then prove Finish, ending handling.
 pub(crate) async fn settle(store: &HubStore, id: &TaskId, now_ms: i64) {
     store
-        .report_lifecycle(worker(), id.clone(), settle_idle(2, 1, now_ms), now_ms)
+        .report_lifecycle(
+            worker(),
+            id.clone(),
+            report(
+                2,
+                now_ms,
+                LifecycleEvent::Settle {
+                    round_number: 1,
+                    reason: RoundEndReason::Closed,
+                    output: None,
+                    progress: None,
+                    usage: None,
+                },
+            ),
+            now_ms,
+        )
         .await
         .unwrap();
     store

@@ -278,7 +278,10 @@ async fn a_failed_submission_uploads_no_archive() {
             tokio::time::timeout(Duration::from_millis(200), hub.next_report()).await
         {
             match report {
-                support::Report::Finish { .. } => saw_finish = true,
+                support::Report::Lifecycle {
+                    event: protocol::LifecycleEvent::Finish,
+                    ..
+                } => saw_finish = true,
                 support::Report::Archive { .. } => {
                     panic!("a Task whose Harness never started must upload no archive")
                 }

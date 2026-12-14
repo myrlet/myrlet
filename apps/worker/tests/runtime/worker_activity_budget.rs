@@ -137,7 +137,13 @@ async fn collect_until_finish(hub: &mut support::StubHub) -> Vec<Report> {
         if let Ok(report) =
             tokio::time::timeout(Duration::from_millis(150), hub.next_report()).await
         {
-            if matches!(report, Report::Finish { .. }) {
+            if matches!(
+                report,
+                Report::Lifecycle {
+                    event: protocol::LifecycleEvent::Finish,
+                    ..
+                }
+            ) {
                 return reports;
             }
             reports.push(report);
@@ -474,16 +480,6 @@ async fn a_final_assistant_output_and_run_record_are_uploaded_before_finish() {
         ),
         "the real final assistant output is canonical: {output:?}"
     );
-    assert!(
-        !reports.iter().any(|report| matches!(
-            report,
-            Report::Activity {
-                summary: Some(_),
-                ..
-            }
-        )),
-        "no native Summary is uploaded as a separate deliverable"
-    );
     let final_upload = reports
         .iter()
         .rev()
@@ -645,7 +641,7 @@ async fn a_recovered_task_reports_its_observed_run_window_not_the_upload_time() 
 /// Summary. The Round's real assistant output stays canonical, every request stays within the
 /// bound, and Finish still converges.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_oversized_native_summary_is_absent_and_finish_still_converges() {
+async fn an_oversized_native_result_does_not_replace_the_assistant_output() {
     let mut hub = support::start_with_claude_executor().await;
     let (_directory, home) = temp_home();
     let huge = "s".repeat(3 * 1024 * 1024);
@@ -668,16 +664,6 @@ async fn an_oversized_native_summary_is_absent_and_finish_still_converges() {
                 "every Activity request stays within the Hub bound: {body_bytes}"
             );
         }
-        assert!(
-            !matches!(
-                report,
-                Report::Activity {
-                    summary: Some(_),
-                    ..
-                }
-            ),
-            "an oversized native summary is never uploaded or replaced by a fabricated note"
-        );
     }
 
     // The optional final output is the real complete assistant message, not the oversized
@@ -737,14 +723,5 @@ async fn an_event_larger_than_the_read_chunk_is_omitted_then_finish_converges() 
             if data.scope == protocol::LifecycleScope::Turn
                 && data.phase == protocol::LifecyclePhase::End
     ));
-    // The trailing `result` text is not uploaded as a Summary; the Round's canonical output
-    // travels on the settle lifecycle report instead.
-    assert!(!reports.iter().any(|report| matches!(
-        report,
-        Report::Activity {
-            summary: Some(_),
-            ..
-        }
-    )));
     support::stop_worker(worker, shutdown).await;
 }

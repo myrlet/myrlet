@@ -58,7 +58,7 @@ fn settle_event(
 }
 
 async fn running(store: &HubStore, key: &str) -> TaskId {
-    let record = submit(store, key, definition(key)).await;
+    let record = submit(store, key, manual_definition(key)).await;
     store
         .claim_task(worker(), claim(&record.id), T0)
         .await
@@ -418,7 +418,7 @@ async fn settlement_may_complete_an_earlier_partial_output_identity() {
     let id = running(&store, "partial").await;
 
     // The Worker first uploaded the assistant message while it was still running.
-    let mut partial = prompt(7, "draft");
+    let mut partial = prompt_for(7, 1, "draft");
     if let ActivityData::Message(message) = &mut partial.data {
         message.status = ActivityStatus::Running;
     }
@@ -529,6 +529,15 @@ async fn a_cancelled_claim_still_blocks_its_slot_until_finish() {
         )
         .await
         .unwrap();
+    assert_eq!(
+        store.list_workers(Default::default()).await.unwrap()[0].active_tasks,
+        1
+    );
+    // A Closing signal may already have been durably queued when cancellation won.
+    store
+        .report_lifecycle(worker(), id.clone(), closing(2, T0), T0)
+        .await
+        .unwrap();
     let other = submit(&store, "other", definition("other")).await;
     let refused = store.claim_task(worker(), claim(&other.id), T0).await;
     assert!(
@@ -602,4 +611,22 @@ async fn a_round_output_from_another_task_is_never_associated() {
             text: "second".into()
         })
     );
+}
+
+#[tokio::test]
+async fn automatic_completion_cannot_enter_idle_or_reuse_the_claim() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let task = claimed(&store, definition("auto"), "auto").await;
+    let err = store
+        .report_lifecycle(worker(), task.id.clone(), settle_idle(2, 1, T0 + 1), T0 + 2)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, StoreError::InvalidTransition));
+    let still_running = store.get_task(task.id.clone()).await.unwrap();
+    assert_eq!(still_running.rounds.current, Some(1));
+    settle(&store, &task.id, T0 + 5).await;
+    let finished = store.get_task(task.id).await.unwrap();
+    assert_eq!(finished.rounds.settled, 1);
+    assert!(finished.claim_released_at_ms.is_some());
 }

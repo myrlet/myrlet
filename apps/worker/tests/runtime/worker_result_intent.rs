@@ -397,7 +397,13 @@ async fn finish_is_acked_even_when_result_is_unreadable_and_explicit_sync_still_
     // Finish must reach the Hub before the Result file becomes readable.
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
-            if matches!(hub.next_report().await, Report::Finish { .. }) {
+            if matches!(
+                hub.next_report().await,
+                Report::Lifecycle {
+                    event: protocol::LifecycleEvent::Finish,
+                    ..
+                }
+            ) {
                 break;
             }
         }

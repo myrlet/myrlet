@@ -66,7 +66,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
     task.claimedWorkerId === null ||
     (!props.summaryOnly && (!isLiveState(task) || task.rounds.knownSteps > 0 || task.executorKind == null));
   const slot = slotLabel(task.slotId);
-  const workerOfflineDispatched =
+  const claimedWorkerOffline =
     isLiveState(task) && task.claimedWorkerId !== null && presentation.worker.online === false;
 
   // Subtree counts cover executions only: an execution counts itself, a group does not.
@@ -91,7 +91,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
     "data-status": task.status,
     "data-kind": task.kind,
 
-    "data-worker-offline": workerOfflineDispatched ? "true" : undefined,
+    "data-worker-offline": claimedWorkerOffline ? "true" : undefined,
     "data-archived": presentation.archived ? "true" : undefined,
     "data-selected": selected,
 

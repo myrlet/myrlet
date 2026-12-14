@@ -96,7 +96,7 @@ export function TaskContext({
           <div className="context-row">
             <span>Claim</span>
             <span className="tabular" title="A claim is retained while live and only released once the Worker proves it is safe">
-              {task.claimReleasedAtMs === null ? "Held" : `Released ${formatRelativeTime(task.claimReleasedAtMs)}`}
+              {task.claimReleasedAtMs === null ? "Retained" : `Released ${formatRelativeTime(task.claimReleasedAtMs)}`}
             </span>
           </div>
         )}
@@ -149,13 +149,6 @@ export function TaskContext({
           onSelect={onSelect}
           connected={connected}
         />
-      )}
-      {m.status === "idle" && (
-        <p className="task-diagnostic" role="status">
-          {m.worker.online === false
-            ? "Worker offline · Idle is the last confirmed state, not proof the control channel works."
-            : "Idle retains the claim and Slot between Rounds. The next accepted input starts a new Round without a new claim."}
-        </p>
       )}
       {m.status === "cancelled" && (
         <div className="task-diagnostic">

@@ -154,9 +154,7 @@ pub fn update_worker_attributes(
 
 fn active_tasks(conn: &rusqlite::Connection, worker_id: &WorkerId) -> Result<u64, StoreError> {
     let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM task_claims c JOIN tasks t ON t.id = c.task_id \
-         WHERE c.worker_id = ?1 AND c.released_at_ms IS NULL AND t.status IN \
-         ('starting','running','idle','closing')",
+        "SELECT COUNT(*) FROM task_claims c WHERE c.worker_id = ?1 AND c.released_at_ms IS NULL",
         params![worker_id.as_str()],
         |row| row.get(0),
     )?;
@@ -166,8 +164,7 @@ fn active_tasks(conn: &rusqlite::Connection, worker_id: &WorkerId) -> Result<u64
 /// Active claimed-Task counts for every Worker in one grouped read.
 fn claimed_task_counts(conn: &rusqlite::Connection) -> Result<HashMap<WorkerId, u64>, StoreError> {
     let mut stmt = conn.prepare(
-        "SELECT c.worker_id, COUNT(*) FROM task_claims c JOIN tasks t ON t.id = c.task_id \
-         WHERE c.released_at_ms IS NULL AND t.status IN ('starting','running','idle','closing') \
+        "SELECT c.worker_id, COUNT(*) FROM task_claims c WHERE c.released_at_ms IS NULL \
          GROUP BY c.worker_id",
     )?;
     let rows = stmt.query_map([], |row| {

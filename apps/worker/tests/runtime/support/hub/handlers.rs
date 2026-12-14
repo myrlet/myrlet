@@ -121,9 +121,6 @@ pub(super) async fn metrics(
 
 /// `POST /v1/worker/tasks/{taskId}/lifecycle`: one ordered, checkpointed transition.
 ///
-/// The stub accepts every report and records it; a `Finish` is additionally surfaced as the
-/// legacy `Report::Finish` so existing shutdown/termination scenarios keep observing handling
-/// end without a separate endpoint.
 pub(super) async fn lifecycle(
     State(state): State<HubState>,
     Path(task_id): Path<String>,
@@ -143,12 +140,6 @@ pub(super) async fn lifecycle(
         seq: body.seq,
         event: body.event.clone(),
     });
-    if finish {
-        let _ = state.reports.send(Report::Finish {
-            task_id: task_id.clone(),
-            connection_id: connection_of(&headers),
-        });
-    }
     if state.finish_fails && finish {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -192,7 +183,6 @@ pub(super) async fn activity(
             connection_id: connection_of(&headers),
             items: request.items,
             run: request.run,
-            summary: None,
             body_bytes,
             accepted,
         });

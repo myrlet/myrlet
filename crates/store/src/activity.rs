@@ -37,7 +37,7 @@ fn payload_json(item: &ActivityItem) -> Result<String, StoreError> {
 ///
 /// A canonical Round output is frozen once referenced: an upload that tries to rewrite it
 /// is refused rather than silently ignored, so the Round Result never changes.
-fn upsert_item(
+pub(crate) fn upsert_item(
     conn: &Connection,
     task_id: &TaskId,
     item: &ActivityItem,

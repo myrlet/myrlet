@@ -22,7 +22,7 @@ async fn a_mutation_returns_every_event_its_transaction_committed_after_commit()
     assert_eq!(kinds, ["task.created", "task.queued"]);
     assert_eq!(events[0].payload["status"], "queued");
     assert_eq!(events[0].payload["taskId"], root.id.as_str());
-    // A dependency completed by `/finish` promotes it and returns its `task.queued` event
+    // A dependency completed by a lifecycle Finish promotes it and returns its `task.queued` event
     // after the `task.finished` one, so the live stream sees the promoted Task too.
     let prerequisite = submit(&store, "prereq", child("prereq", &root.id)).await;
     let claimed = store

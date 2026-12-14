@@ -155,7 +155,12 @@ async fn a_manual_task_idles_then_runs_a_delayed_append_and_closes_on_request() 
     assert!(reply.get("delivery").is_none());
     let finish = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
-            if let Report::Finish { task_id, .. } = hub.next_report().await {
+            if let Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                task_id,
+                ..
+            } = hub.next_report().await
+            {
                 if task_id == TASK {
                     return;
                 }
@@ -353,7 +358,12 @@ exec sleep 120\n",
     // No Task timeout is configured; the bounded close path still reaches Finish.
     let finish = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
-            if let Report::Finish { task_id, .. } = hub.next_report().await {
+            if let Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                task_id,
+                ..
+            } = hub.next_report().await
+            {
                 if task_id == TASK {
                     return;
                 }
@@ -433,7 +443,12 @@ async fn the_execution_timeout_ends_an_idle_manual_execution() {
     // No turn is started: the timeout still ends the idle execution.
     let finish = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
-            if let Report::Finish { task_id, .. } = hub.next_report().await {
+            if let Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                task_id,
+                ..
+            } = hub.next_report().await
+            {
                 if task_id == TASK {
                     return;
                 }
@@ -483,7 +498,11 @@ async fn cancel_immediately_ends_an_idle_manual_execution() {
     let finish = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             match hub.next_report().await {
-                Report::Finish { task_id, .. } if task_id == TASK => return,
+                Report::Lifecycle {
+                    event: protocol::LifecycleEvent::Finish,
+                    task_id,
+                    ..
+                } if task_id == TASK => return,
                 Report::Claim { .. } => {}
                 _ => {}
             }
@@ -702,7 +721,12 @@ async fn the_timeout_is_not_reset_by_a_later_turn() {
     assert_eq!(reply["outcome"], "accepted", "{reply}");
     let finish = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
-            if let Report::Finish { task_id, .. } = hub.next_report().await {
+            if let Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                task_id,
+                ..
+            } = hub.next_report().await
+            {
                 if task_id == TASK {
                     return;
                 }
@@ -757,7 +781,12 @@ async fn the_timeout_bounds_a_graceful_drain() {
     );
     let finish = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
-            if let Report::Finish { task_id, .. } = hub.next_report().await {
+            if let Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                task_id,
+                ..
+            } = hub.next_report().await
+            {
                 if task_id == TASK {
                     return;
                 }

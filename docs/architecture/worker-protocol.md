@@ -100,7 +100,7 @@ frame kind is accepted.
 
 ```json
 {
-  "v": "myrlet.worker/1",
+  "v": "myrlet.worker/2",
   "kind": "hub.wakeup",
   "messageId": "msg_wakeup",
   "workerId": "ABCDEFGHJKMNPQRT",

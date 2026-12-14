@@ -526,7 +526,7 @@ async fn settle(
         "event": {
             "kind": "settle",
             "roundNumber": round_number,
-            "reason": "idle",
+            "reason": "closed",
         },
     });
     hub.post_worker(

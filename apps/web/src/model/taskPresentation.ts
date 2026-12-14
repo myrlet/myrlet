@@ -94,7 +94,7 @@ function buildSignal(
       task.status === "finished"
         ? "Every child Task ended"
         : task.status === "active"
-          ? "Child work running"
+          ? "Active child tasks"
           : task.subtree.total === 0
             ? "No executions in this group"
             : "Waiting on child Tasks";

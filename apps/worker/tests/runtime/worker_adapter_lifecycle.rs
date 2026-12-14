@@ -76,7 +76,13 @@ async fn a_finished_task_releases_its_pinned_adapter_and_slot() {
     wait_for_task(&home, "GTAWJR6J12RSW289").await;
 
     let finish = wait_for_report(&mut hub, Duration::from_secs(8), |report| {
-        matches!(report, Report::Finish { .. })
+        matches!(
+            report,
+            Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }
+        )
     })
     .await;
     assert!(finish.is_some(), "the Task finished");
@@ -216,7 +222,7 @@ async fn an_oversized_context_refusal_clears_the_claim_and_a_later_wakeup_retrie
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unacknowledged_cancel_retries_on_the_current_session() {
-    // The Hub fails every `/finish`, so only the cancellation acknowledgement can release
+    // The Hub fails every lifecycle Finish, so only the cancellation acknowledgement can release
     // the pinned adapter.
     let mut hub = support::start_with_failing_finish().await;
     let (_directory, home) = temp_home();
@@ -243,7 +249,7 @@ async fn an_unacknowledged_cancel_retries_on_the_current_session() {
     // retried. A temporary HTTP failure does not supersede the live control socket.
     for attempt in 1..=2 {
         let posted = wait_for_report(&mut hub, Duration::from_secs(4), |report| {
-            matches!(report, Report::Finish { task_id, connection_id } if task_id == "DKHV42K6B86VYZFV" && connection_id.as_deref() == Some(support::CONNECTION_ID))
+            matches!(report, Report::Lifecycle { event:protocol::LifecycleEvent::Finish,task_id,connection_id,.. } if task_id == "DKHV42K6B86VYZFV" && connection_id.as_deref() == Some(support::CONNECTION_ID))
         }).await;
         assert!(
             posted.is_some(),
@@ -307,7 +313,7 @@ async fn restart_recovery_reports_finish_for_a_gone_group() {
     let finish = wait_for_report(
         &mut hub,
         Duration::from_secs(8),
-        |report| matches!(report, Report::Finish { task_id, .. } if task_id == "SA1RAF6KZMGAC1XC"),
+        |report| matches!(report, Report::Lifecycle { event: protocol::LifecycleEvent::Finish, task_id, .. } if task_id == "SA1RAF6KZMGAC1XC"),
     )
     .await;
     assert!(finish.is_some(), "a gone group is reported as finished");
@@ -348,7 +354,13 @@ async fn restart_recovery_leaves_an_unprovable_group_occupied() {
 
     // No Finish is fabricated for an execution the Worker cannot prove ended.
     let finish = wait_for_report(&mut hub, Duration::from_secs(2), |report| {
-        matches!(report, Report::Finish { .. })
+        matches!(
+            report,
+            Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }
+        )
     })
     .await;
     assert!(finish.is_none(), "no Finish for an unprovable execution");
@@ -454,7 +466,7 @@ async fn an_unprovable_then_gone_group_frees_its_slot_and_finishes() {
     let finish = wait_for_report(
         &mut hub,
         Duration::from_secs(10),
-        |report| matches!(report, Report::Finish { task_id, .. } if task_id == "8P49YYC9M3NRRYPK"),
+        |report| matches!(report, Report::Lifecycle { event: protocol::LifecycleEvent::Finish, task_id, .. } if task_id == "8P49YYC9M3NRRYPK"),
     )
     .await;
     assert!(
@@ -501,7 +513,7 @@ async fn a_failed_submission_converges_through_finish_without_activity() {
     let finish = wait_for_report(
         &mut hub,
         Duration::from_secs(8),
-        |report| matches!(report, Report::Finish { task_id, .. } if task_id == "QFQRDA5W964XHN5D"),
+        |report| matches!(report, Report::Lifecycle { event: protocol::LifecycleEvent::Finish, task_id, .. } if task_id == "QFQRDA5W964XHN5D"),
     )
     .await;
     assert!(finish.is_some(), "the start failure converges as Finish");
@@ -596,7 +608,7 @@ async fn a_committed_kind_absent_from_the_snapshot_never_launches_another_adapte
     let finish = wait_for_report(
         &mut hub,
         Duration::from_secs(8),
-        |report| matches!(report, Report::Finish { task_id, .. } if task_id == "N4QN64VB1EJ3TVSE"),
+        |report| matches!(report, Report::Lifecycle { event: protocol::LifecycleEvent::Finish, task_id, .. } if task_id == "N4QN64VB1EJ3TVSE"),
     )
     .await;
     assert!(finish.is_some(), "the start failure converges as Finish");

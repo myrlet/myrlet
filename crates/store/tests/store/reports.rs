@@ -170,7 +170,22 @@ async fn finish_without_progress_and_cancel_is_never_overwritten() {
     ));
     // The ordered settle drains after cancellation; the status never changes.
     store
-        .report_lifecycle(worker(), cancelled.id.clone(), settle_idle(2, 1, T0), T0)
+        .report_lifecycle(
+            worker(),
+            cancelled.id.clone(),
+            report(
+                2,
+                T0,
+                LifecycleEvent::Settle {
+                    round_number: 1,
+                    reason: RoundEndReason::Cancelled,
+                    output: None,
+                    progress: None,
+                    usage: None,
+                },
+            ),
+            T0,
+        )
         .await
         .unwrap();
     let late = store

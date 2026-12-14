@@ -58,7 +58,13 @@ async fn runtime_session_claims_wakes_and_reports_progress_finish_activity_and_r
     let mut reports = Vec::new();
     loop {
         let report = hub.next_report().await;
-        let finished = matches!(report, Report::Finish { .. });
+        let finished = matches!(
+            report,
+            Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }
+        );
         reports.push(report);
         if finished {
             break;
@@ -84,7 +90,15 @@ async fn runtime_session_claims_wakes_and_reports_progress_finish_activity_and_r
     assert!(relayed, "relayed progress carried the token: {reports:?}");
     let finished = reports
         .iter()
-        .filter(|report| matches!(report, Report::Finish { .. }))
+        .filter(|report| {
+            matches!(
+                report,
+                Report::Lifecycle {
+                    event: protocol::LifecycleEvent::Finish,
+                    ..
+                }
+            )
+        })
         .count();
     assert_eq!(finished, 1, "the Task finished: {reports:?}");
     assert!(
@@ -346,7 +360,10 @@ async fn activity_items_start_at_seq_zero_and_arrive_before_finish() {
     let finish_index = loop {
         let report = hub.next_report().await;
         match &report {
-            Report::Finish { .. } => break uploads.len(),
+            Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            } => break uploads.len(),
             Report::Activity { .. } => uploads.push(report),
             _ => {}
         }
@@ -425,7 +442,10 @@ async fn the_process_executor_uploads_no_activity() {
     let mut saw_activity = false;
     loop {
         match hub.next_report().await {
-            Report::Finish { .. } => break,
+            Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            } => break,
             Report::Activity { .. } => saw_activity = true,
             _ => {}
         }
@@ -462,7 +482,16 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(matches!(
+        hub.next_report().await,
+        Report::Lifecycle {
+            event: protocol::LifecycleEvent::Begin {
+                round_number: 1,
+                ..
+            },
+            ..
+        }
+    ));
 
     // A command for a Task this Worker never registered is rejected locally.
     let unknown = protocol::send(

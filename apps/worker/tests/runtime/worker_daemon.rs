@@ -283,7 +283,13 @@ async fn reporter_fences_progress_and_finish_with_the_connection_token() {
             event: protocol::LifecycleEvent::Finish,
         } if task_id == "Q8DVKZVVB8V065P9" && connection == CONNECTION_ID
     ));
-    assert!(matches!(hub.next_report().await, Report::Finish { .. }));
+    assert!(matches!(
+        hub.next_report().await,
+        Report::Lifecycle {
+            event: protocol::LifecycleEvent::Finish,
+            ..
+        }
+    ));
 }
 
 #[tokio::test]

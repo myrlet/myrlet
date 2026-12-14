@@ -90,7 +90,7 @@ export function roundStateFacts(
     case "starting":
       return {
         headline: `Starting${roundText}`,
-        detail: "A Worker holds this Task's Slot; execution has not begun yet.",
+        detail: "The Worker has reserved a slot and is waiting for execution to start.",
       };
     case "running":
       return {
@@ -105,13 +105,13 @@ export function roundStateFacts(
         headline: `Idle${roundText}`,
         detail:
           controlAvailable === false
-            ? "Idle but the native control channel is not confirmed usable. Idle is availability between Rounds, not completion."
-            : "Between Rounds, retaining the claim and Slot. Idle is availability for input, not completion.",
+            ? "The Worker last reported Idle. Live control is unconfirmed."
+            : "The Worker is waiting for input and still occupies its slot.",
       };
     case "closing":
       return {
         headline: `Closing${roundText}`,
-        detail: "Close was requested; accepted work drains before the Worker reports Finish.",
+        detail: "The Worker drains accepted work before releasing the slot.",
       };
     default:
       return null;

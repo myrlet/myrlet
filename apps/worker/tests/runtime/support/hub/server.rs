@@ -33,10 +33,6 @@ pub enum Report {
         connection_id: Option<String>,
         report: ProgressFileDocument,
     },
-    Finish {
-        task_id: String,
-        connection_id: Option<String>,
-    },
     /// One ordered lifecycle report accepted by the stub.
     Lifecycle {
         task_id: String,
@@ -57,8 +53,6 @@ pub enum Report {
         connection_id: Option<String>,
         items: Vec<ActivityItem>,
         run: Option<RunRecord>,
-        /// Retained for older scenarios; a lifecycle stream no longer uploads a Summary.
-        summary: Option<String>,
         /// Encoded request-body length, so a test can assert the upload stayed within bounds.
         body_bytes: usize,
         /// The stub accepted (stored) the batch; a rejected oversized request is `false`.
@@ -134,7 +128,7 @@ pub(super) struct HubState {
     pub(super) claim_held: Arc<AtomicBool>,
     /// Refuse every claim as if another Worker already held the Task.
     pub(super) claim_refused: bool,
-    /// Fail every `/finish`, so only a cancellation ACK can end handling.
+    /// Fail every lifecycle Finish, so only a cancellation ACK can end handling.
     pub(super) finish_fails: bool,
     /// The claim-captured Prompts and definition the stub answers every claim with.
     pub(super) claim_fixture: Arc<Mutex<Option<ClaimFixture>>>,
@@ -339,7 +333,13 @@ impl StubHub {
     pub fn saw_finish(&mut self) -> bool {
         let mut seen = false;
         while let Ok(report) = self.reports.try_recv() {
-            seen |= matches!(report, Report::Finish { .. });
+            seen |= matches!(
+                report,
+                Report::Lifecycle {
+                    event: protocol::LifecycleEvent::Finish,
+                    ..
+                }
+            );
         }
         seen
     }

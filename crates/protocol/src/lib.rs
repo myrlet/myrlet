@@ -58,7 +58,7 @@ mod worker_api;
 mod ws;
 
 /// Protocol version identifier for the Myrlet Worker WSS channel.
-pub const WORKER_PROTOCOL_VERSION: &str = "myrlet.worker/1";
+pub const WORKER_PROTOCOL_VERSION: &str = "myrlet.worker/2";
 
 /// Schema version identifier for `GET /v1/snapshot`.
 pub const SNAPSHOT_SCHEMA_VERSION: &str = "myrlet.snapshot/v1";

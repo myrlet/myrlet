@@ -34,7 +34,10 @@ async fn saw_finish_within(hub: &mut support::StubHub, bound: Duration) -> bool 
             return false;
         }
         match tokio::time::timeout(left, hub.next_report()).await {
-            Ok(Report::Finish { .. }) => return true,
+            Ok(Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }) => return true,
             Ok(_) => {}
             Err(_) => return false,
         }
@@ -465,7 +468,10 @@ async fn saw_finish_and_activity_within(
             return (finished, activity);
         }
         match tokio::time::timeout(left, hub.next_report()).await {
-            Ok(Report::Finish { .. }) => finished = true,
+            Ok(Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }) => finished = true,
             Ok(Report::Activity { .. }) => activity = true,
             Ok(_) => {}
             Err(_) => return (finished, activity),

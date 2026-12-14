@@ -35,7 +35,7 @@ fn report(seq: u64, event: Value) -> Value {
 async fn claimed(hub: &Hub) -> (String, String, Socket, String) {
     let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
     let task_id = hub
-        .claim_one(&mut socket, &credential, &connection, "rounds")
+        .claim_with_policy(&mut socket, &credential, &connection, "rounds", "manual")
         .await;
     (worker_id, credential, socket, task_id)
 }

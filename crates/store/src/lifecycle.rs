@@ -64,7 +64,7 @@ pub fn record_lifecycle(
     }
     let mut events = Vec::new();
     let mut task = task;
-    apply(&tx, &mut task, report, &mut events)?;
+    apply(&tx, &mut task, report, &mut events, now_ms)?;
     tx.execute(
         "UPDATE task_claims SET lifecycle_seq = ?1, lifecycle_digest = ?2 WHERE task_id = ?3",
         params![
@@ -128,15 +128,29 @@ fn apply(
     task: &mut TaskRow,
     report: &LifecycleReport,
     events: &mut Vec<HubEventEnvelope>,
+    now_ms: i64,
 ) -> Result<(), StoreError> {
     let observed = report.observed_at_ms;
+    // The Worker clock describes execution intervals. Only the Hub clock controls
+    // ordering of catalog reads, retention, dependency release and terminal stamps.
+    let manual = || {
+        task.definition()
+            .map(|def| def.execution.completion_policy == protocol::CompletionPolicy::Manual)
+    };
     match &report.event {
         LifecycleEvent::Starting { request_id } => {
-            if !cancelled(task) && task.status != Some(TaskStatus::Idle) {
+            if !manual()?
+                || (!cancelled(task) && task.status != Some(TaskStatus::Idle))
+                || task
+                    .claim
+                    .as_ref()
+                    .is_some_and(|claim| claim.pending_start_request_id.is_some())
+                || crate::rounds::open_round(tx, &task.id)?.is_some()
+            {
                 return Err(StoreError::InvalidTransition);
             }
             if !cancelled(task) {
-                transition_task(tx, task, TaskStatus::Starting, observed)?;
+                transition_task(tx, task, TaskStatus::Starting, now_ms)?;
                 task.status = Some(TaskStatus::Starting);
             }
             tx.execute(
@@ -153,7 +167,7 @@ fn apply(
         } => {
             let claim = task.claim.as_ref().ok_or(StoreError::InvalidTransition)?;
             let latest = crate::rounds::latest_number(tx, &task.id)?;
-            if *round_number != latest + 1 {
+            if latest.checked_add(1) != Some(*round_number) {
                 return Err(StoreError::InvalidTransition);
             }
             // Begin is only legal from `starting` (round 1 after a claim, or a new round after
@@ -187,7 +201,7 @@ fn apply(
             if task.status != Some(TaskStatus::Cancelled) {
                 // Beginning while Closing keeps `closing`: the drain already latched.
                 if task.status == Some(TaskStatus::Starting) {
-                    transition_task(tx, task, TaskStatus::Running, observed)?;
+                    transition_task(tx, task, TaskStatus::Running, now_ms)?;
                     task.status = Some(TaskStatus::Running);
                 }
             }
@@ -198,7 +212,7 @@ fn apply(
             }
             let claim = task.claim.as_ref().ok_or(StoreError::InvalidTransition)?;
             // A rejected input must name the same accepted idle input it claims to reject.
-            if !cancelled(task) && !matches_pending(claim, request_id.as_deref()) {
+            if !manual()? || !matches_pending(claim, request_id.as_deref()) {
                 return Err(StoreError::InvalidTransition);
             }
             tx.execute(
@@ -207,16 +221,16 @@ fn apply(
                 params![request_id, task.id.as_str()],
             )?;
             if !cancelled(task) {
-                transition_task(tx, task, TaskStatus::Idle, observed)?;
+                transition_task(tx, task, TaskStatus::Idle, now_ms)?;
                 task.status = Some(TaskStatus::Idle);
             }
         }
         LifecycleEvent::Closing => {
-            if task.status.is_some_and(|status| status.is_terminal()) {
-                return Err(StoreError::InvalidTransition);
+            if cancelled(task) {
+                return Ok(());
             }
             if task.status != Some(TaskStatus::Closing) {
-                transition_task(tx, task, TaskStatus::Closing, observed)?;
+                transition_task(tx, task, TaskStatus::Closing, now_ms)?;
                 task.status = Some(TaskStatus::Closing);
             }
         }
@@ -227,15 +241,19 @@ fn apply(
             usage,
             progress,
         } => {
+            if *reason == RoundEndReason::Idle
+                && (!manual()? || task.status == Some(TaskStatus::Closing))
+            {
+                return Err(StoreError::InvalidTransition);
+            }
             let round = crate::rounds::require_open_round(tx, &task.id, *round_number)?;
             let mut result_seq = None;
             if let Some(output) = output {
-                validate_output(output, *round_number)?;
                 store_output(tx, &task.id, *round_number, output)?;
                 result_seq = Some(output.seq);
             }
             if let Some(progress) = progress {
-                store_progress(tx, &task.id, *round_number, progress, observed)?;
+                store_progress(tx, &task.id, *round_number, progress, now_ms)?;
             }
             crate::rounds::close_round(
                 tx,
@@ -263,7 +281,7 @@ fn apply(
                 | RoundEndReason::Cancelled
                 | RoundEndReason::Timeout => TaskStatus::Closing,
             };
-            transition_task(tx, task, next, observed)?;
+            transition_task(tx, task, next, now_ms)?;
             task.status = Some(next);
         }
         LifecycleEvent::Finish => {
@@ -279,13 +297,13 @@ fn apply(
                     Some(TaskStatus::Starting)
                     | Some(TaskStatus::Idle)
                     | Some(TaskStatus::Closing) => {
-                        transition_task(tx, task, TaskStatus::Finished, observed)?;
+                        transition_task(tx, task, TaskStatus::Finished, now_ms)?;
                         task.status = Some(TaskStatus::Finished);
                     }
                     _ => return Err(StoreError::InvalidTransition),
                 }
             }
-            release_claim(tx, &task.id, observed)?;
+            release_claim(tx, &task.id, now_ms)?;
             if task.status == Some(TaskStatus::Finished) {
                 events.push(invalidation(
                     EVENT_TASK_FINISHED,
@@ -296,30 +314,8 @@ fn apply(
                     observed,
                 ));
                 let reloaded = load_task(tx, &task.id)?;
-                events.extend(crate::commands::promote_siblings(tx, &reloaded, observed)?);
+                events.extend(crate::commands::promote_siblings(tx, &reloaded, now_ms)?);
             }
-        }
-    }
-    Ok(())
-}
-
-/// A canonical Round output is a complete assistant message or a real output Activity, and
-/// it must name the Round it settles.
-fn validate_output(item: &ActivityItem, round_number: u32) -> Result<(), StoreError> {
-    if item.round_number != Some(round_number) {
-        return Err(StoreError::invalid(
-            "the settle output must name the Round it settles explicitly",
-        ));
-    }
-    match &item.data {
-        ActivityData::Message(message)
-            if message.role == MessageRole::Assistant
-                && message.status == ActivityStatus::Completed => {}
-        ActivityData::Output(_) => {}
-        _ => {
-            return Err(StoreError::invalid(
-                "the Round output is not a complete final output",
-            ))
         }
     }
     Ok(())
@@ -336,42 +332,33 @@ fn store_output(
     round_number: u32,
     item: &ActivityItem,
 ) -> Result<(), StoreError> {
-    let seq = i64::try_from(item.seq)
-        .map_err(|_| StoreError::invalid("activity sequence is out of range"))?;
-    let payload = serde_json::to_string(item)
-        .map_err(|error| StoreError::corrupt(format!("output could not be stored: {error}")))?;
-    let existing: Option<String> = tx
+    let previous: Option<String> = tx
         .query_row(
-            "SELECT payload_json FROM task_activity WHERE task_id = ?1 AND seq = ?2",
-            params![task_id.as_str(), seq],
+            "SELECT payload_json FROM task_activity WHERE task_id=?1 AND seq=?2",
+            params![
+                task_id.as_str(),
+                i64::try_from(item.seq)
+                    .map_err(|_| StoreError::invalid("activity sequence out of range"))?
+            ],
             |row| row.get(0),
         )
         .optional()?;
-    match existing {
-        Some(stored) if stored == payload => Ok(()),
-        Some(_) => {
-            tx.execute(
-                "UPDATE task_activity SET payload_json = ?1, round_number = ?2 WHERE task_id = ?3 AND seq = ?4",
-                params![payload, i64::from(round_number), task_id.as_str(), seq],
-            )?;
-            Ok(())
+    if let Some(previous) = previous {
+        let prev: ActivityItem = serde_json::from_str(&previous)?;
+        if prev == *item {
+            return Ok(());
         }
-        None => {
-            tx.execute(
-                "INSERT INTO task_activity (task_id, seq, round_number, parent_seq, payload_json) \
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    task_id.as_str(),
-                    seq,
-                    i64::from(round_number),
-                    item.parent_seq
-                        .map(|parent| i64::try_from(parent).unwrap_or(i64::MAX)),
-                    payload
-                ],
-            )?;
-            Ok(())
+        let partial = matches!(prev.data,ActivityData::Message(ref data) if data.role==MessageRole::Assistant && data.status==ActivityStatus::Running);
+        if !partial
+            || !matches!(item.data, ActivityData::Message(_))
+            || prev.source_id != item.source_id
+            || prev.round_number != Some(round_number)
+        {
+            return Err(StoreError::LifecycleConflict);
         }
     }
+    crate::activity::upsert_item(tx, task_id, item)?;
+    Ok(())
 }
 
 fn store_progress(
