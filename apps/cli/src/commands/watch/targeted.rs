@@ -169,9 +169,19 @@ async fn impossible_if_terminal(
                     "Round {number} requires full Task access"
                 ))));
             }
-            if state.is_terminal()
-                && !matches!(&read,TaskReadResponse::Full{task,..} if task.claimed_worker_id.is_some() && task.claim_released_at_ms.is_none() && task.rounds.current == Some(number))
-            {
+            // A terminal Task still owing a protected claim can report and settle work that
+            // was accepted before cancellation. Its Round numbers are gapless and monotonic,
+            // so only the open Round or a not-yet-observed later number remains possible; an
+            // older missing number can never appear. A released claim proves no further
+            // report can come.
+            let protected = matches!(
+                &read,
+                TaskReadResponse::Full { task, .. }
+                    if task.claimed_worker_id.is_some()
+                        && task.claim_released_at_ms.is_none()
+                        && (task.rounds.current == Some(number) || number > task.rounds.observed)
+            );
+            if state.is_terminal() && !protected {
                 Ok(Observation::Impossible(Impossible::Terminal(format!(
                     "Round {number} cannot {verb}: the Task is already {}",
                     state.as_str()
@@ -368,6 +378,16 @@ async fn poll_append(
         }
     }
     if task.state.is_terminal() {
+        // Cancellation is terminal immediately, but a still-protected claim means the Worker
+        // may yet report and settle work it accepted before cancellation. Keep waiting under
+        // the caller's bound instead of ending the wait early; a released claim proves the
+        // Round can no longer settle, and a gapless number already passed can never appear.
+        if task.claimed_worker_id.is_some()
+            && task.claim_released_at_ms.is_none()
+            && (task.rounds.current == Some(number) || number > task.rounds.observed)
+        {
+            return Ok(Observation::Pending);
+        }
         return Ok(Observation::Impossible(Impossible::Terminal(format!(
             "the Task reached {} without settling Round {number}",
             task.state.as_str()
