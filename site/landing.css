@@ -71,12 +71,22 @@ header > *, footer > * { pointer-events: auto; }
 }
 .brand { gap: 5px; font-size: 25px; font-weight: 610; letter-spacing: -.04em; }
 .brand-mark { width: 35px; height: 35px; color: inherit; }
-header a, .mobile-nav-trigger, .back, .replay { padding-block: 10px; }
+header a, .mobile-nav-trigger, .replay { padding-block: 10px; }
 nav a[aria-current] { text-decoration: underline; text-underline-offset: 6px; }
-header a:hover, .replay:hover, .back:hover, .text-link:hover, .actions a:hover { opacity: .9; }
-.back, .text-link { display: inline-flex; align-items: center; gap: .7em; }
-.back svg { width: 15px; height: 15px; transform: rotate(180deg); }
-.landing[data-scene="gather"] .back { visibility: hidden; }
+header a:hover, .replay:hover, .text-link:hover, .actions a:hover { opacity: .9; }
+.text-link { display: inline-flex; align-items: center; gap: .7em; }
+/* Only the selected chapter participates in layout. Short viewports can
+   scroll its content without exposing another chapter. */
+.landing.interactive { height: 100dvh; overflow: clip; overscroll-behavior: none; }
+.interactive main { height: 100dvh; overflow: hidden auto; overscroll-behavior-y: none; }
+.interactive section { min-height: 100%; }
+section[hidden] { display: none; }
+.landing section:focus { outline: none; }
+.pager { display: flex; align-items: center; }
+.pager a { display: grid; place-items: center; width: clamp(28px, 3vw, 44px); height: 44px; padding: 0; }
+.pager a::before { content: ''; width: 60%; height: 2px; background: currentColor; opacity: .38; }
+.pager a:hover::before, .pager a[aria-current]::before { opacity: 1; }
+.pager a[aria-current]::before { height: 4px; }
 .controls { gap: 10px; }
 .replay:not([hidden]) { display: grid; place-items: center; width: 38px; height: 38px; }
 .replay svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
@@ -346,14 +356,13 @@ pre {
   .brand { font-size: 22px; }
   .actions { column-gap: 18px; }
   .alternative { font-size: 13px; }
-  .back { font-size: 13px; }
   .prompt-tools { flex-wrap: wrap; }
   #copy-prompt-btn { padding-inline: .7em; }
 }
 @media (max-height: 500px) and (min-width: 681px) {
   .landing { --top: 48px; --bottom: 48px; }
-  .stage { width: min(48vw, 78svh); left: 73%; }
-  section { width: 46vw; padding-block: 62px; }
+  .stage { width: min(42vw, 78svh); left: 78%; }
+  section { width: 54vw; padding-block: 54px; }
   h2 { font-size: min(5.5vw, 10svh); }
   p { font-size: 15px; }
   .story li { grid-template-columns: 6em 1fr; font-size: 14px; }
@@ -367,6 +376,22 @@ pre {
   .replay:not([hidden]) { display: none; }
   section { width: auto; margin-inline: var(--edge); }
   h1, h2, #agent-handoff h2 { font-size: min(10vw, 14svh); }
+}
+/* Leave room for the fixed navigation on compact displays. If enlarged
+   text still runs long, main remains a native scroll area for this page. */
+@media (max-height: 650px) and (max-width: 680px) and (min-height: 501px) {
+  .landing { --top: 48px; --bottom: 48px; --stage-height: 37svh; }
+  .landing[data-scene]:not([data-scene="gather"]) { --stage-height: 25svh; }
+  .stage { width: calc(37svh - 56px); }
+  #gather { padding-top: calc(37svh + 10px); }
+  section { padding-block: calc(25svh + 10px) 60px; }
+  #agent-handoff h2 { font-size: 38px; }
+}
+@media (max-height: 650px) and (max-width: 960px), (max-height: 540px) {
+  .story, .actions, .prompt, p, .report p + p { margin-top: 10px; }
+  .story li { padding-block: 7px; line-height: 1.35; }
+  .prompt-tools { padding-block: 3px; }
+  pre { padding-block: 2px 10px; font-size: 14px; line-height: 1.4; }
 }
 @media (prefers-reduced-motion: reduce) {
   .replay:not([hidden]) { display: none; }

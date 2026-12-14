@@ -360,20 +360,10 @@
       ant.speed = 0;
     }
   }
-  // Measure in viewports per second. A fast swipe carries into the next
-  // formation, then tapers back to the normal walking pace after release.
-  let lastY = scrollY, lastScroll = performance.now(), boost = 0;
+  // Carry the gesture's pace into the formation and taper back to 1×.
+  let lastTurn = 0, boost = 0;
   function momentum(now) {
-    return boost * Math.exp(-Math.max(0, now - lastScroll) / 1050);
-  }
-  function trackScroll() {
-    const now = performance.now();
-    const elapsed = Math.max(8, Math.min(80, now - lastScroll));
-    const velocity = 1000 * Math.abs(scrollY - lastY) / (innerHeight * elapsed);
-    boost = Math.max(momentum(now), Math.min(3.5, velocity));
-    lastY = scrollY;
-    lastScroll = now;
-    if (spread) queue();
+    return boost * Math.exp(-Math.max(0, now - lastTurn) / 1050);
   }
   function animate(now) {
     request = 0;
@@ -456,7 +446,12 @@
     queue();
   }
   const changes = new MutationObserver(refresh);
-  changes.observe(document.body, { attributeFilter: ['data-scene'] });
+  const deck = document.querySelector('main');
+  deck.addEventListener('chapterchange', event => {
+    lastTurn = performance.now();
+    boost = event.detail.pace;
+    refresh();
+  });
   changes.observe(document.documentElement, { attributeFilter: ['data-theme'] });
   const observer = new ResizeObserver(() => {
     if (canvas.width !== Math.round(canvas.clientWidth * ratio) ||
@@ -470,7 +465,7 @@
   });
   observer.observe(stage);
   document.querySelectorAll('.meeting, .story, .prompt, .cursor').forEach(el => observer.observe(el));
-  window.addEventListener('scroll', trackScroll, { passive: true });
+  deck.addEventListener('scroll', () => { if (spread) queue(); }, { passive: true });
   reducedMotion.addEventListener('change', queue);
   replay.addEventListener('click', restart);
   stage.classList.add('ready');

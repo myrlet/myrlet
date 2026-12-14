@@ -1,6 +1,6 @@
 (() => {
   const chapters = [...document.querySelectorAll('main section')];
-  const links = document.querySelectorAll('header nav a[href^="#"]');
+  const links = document.querySelectorAll('nav a[href^="#"]');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const themeColors = document.querySelectorAll('meta[name="theme-color"]');
   function matchPageColor() {
@@ -11,24 +11,21 @@
   }
   new MutationObserver(matchPageColor).observe(document.documentElement, { attributeFilter: ['data-theme'] });
 
+  const deck = document.querySelector('main');
+  const menu = document.querySelector('.mobile-nav');
+  const chapterFor = hash => chapters.find(section => `#${section.id}` === hash);
   let active;
-  function updateChapter() {
-    // Read the untransformed section edges. Only the artwork and text settle,
-    // so the browser keeps full control of scroll position and momentum.
-    const middle = scrollY + innerHeight / 2;
-    const current = chapters.findLast(section => section.offsetTop <= middle) || chapters[0];
-    if (active !== current) active?.style.removeProperty('translate');
+
+  function showChapter(current, pace = 0) {
+    if (!current || current === active) return;
+    const previous = active;
+    deck.style.removeProperty('translate');
+    const direction = chapters.indexOf(current) > chapters.indexOf(previous) ? 1 : -1;
+    const moveFocus = previous?.contains(document.activeElement) || menu.contains(document.activeElement);
     active = current;
-    const delta = scrollY - current.offsetTop;
-    const range = Math.min(120, innerHeight * 0.15);
-    const t = Math.abs(delta) / range;
-    // The document edges already stop naturally. Ease only the two interior
-    // chapters toward their reading positions, with no timer or hard stop.
-    const interior = current !== chapters[0] && current !== chapters.at(-1);
-    const align = interior && !reducedMotion.matches && t < 1 && current.offsetHeight <= innerHeight + 1;
-    const offset = align ? delta * (1 - t * t * (3 - 2 * t)) : 0;
-    current.style.translate = offset ? `0 ${offset}px` : '';
-    if (document.body.dataset.scene === current.id) return;
+    for (const section of chapters) section.hidden = section !== current;
+    menu.open = false;
+    deck.scrollTop = 0;
     document.body.dataset.scene = current.id;
     matchPageColor();
     for (const link of links) {
@@ -36,13 +33,122 @@
       if (link.hash === (inExample ? '#workflow' : `#${current.id}`)) link.setAttribute('aria-current', 'location');
       else link.removeAttribute('aria-current');
     }
+    if (moveFocus) current.focus({ preventScroll: true });
+    if (!previous) return;
+    deck.dispatchEvent(new CustomEvent('chapterchange', { detail: { pace } }));
+    if (!reducedMotion.matches) {
+      deck.animate([
+        { opacity: .15, transform: `translateY(${direction * 28}px)` },
+        { opacity: 1, transform: 'none' },
+      ], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    }
   }
 
-  updateChapter();
-  window.addEventListener('scroll', updateChapter, { passive: true });
-  window.addEventListener('resize', updateChapter);
-  reducedMotion.addEventListener('change', updateChapter);
-  new ResizeObserver(updateChapter).observe(document.querySelector('main'));
+  function goTo(current, pace = 2.6, push = false) {
+    if (!current) return;
+    if (current === active) {
+      deck.scrollTop = 0;
+      return;
+    }
+    const hash = `#${current.id}`;
+    if (push) history.pushState(null, '', hash);
+    else history.replaceState(null, '', hash);
+    showChapter(current, pace);
+  }
+  function step(direction, pace) {
+    goTo(chapters[chapters.indexOf(active) + direction], pace);
+  }
+  function canReadMore(direction) {
+    return direction > 0 ? deck.scrollTop + deck.clientHeight < active.offsetHeight - 1 : deck.scrollTop > 1;
+  }
+  function followLocation() {
+    showChapter(chapterFor(location.hash) || chapters[0], 2.6);
+  }
+  followLocation();
+  window.addEventListener('hashchange', followLocation);
+
+  // One wheel burst turns one page. Ignore its momentum tail, but accept a
+  // reversal immediately, even while the previous formation is still moving.
+  const threshold = 24;
+  let lastWheel = 0, distance = 0, direction = 0, reading = false;
+  window.addEventListener('wheel', event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || menu.open || event.defaultPrevented ||
+        window.visualViewport?.scale > 1 ||
+        Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+    const now = performance.now();
+    const sign = Math.sign(event.deltaY);
+    if (now - lastWheel > 160 || sign !== direction) {
+      direction = sign;
+      reading = canReadMore(sign);
+      distance = 0;
+    }
+    lastWheel = now;
+    if (reading && canReadMore(sign)) return;
+    event.preventDefault();
+    if (reading || distance >= threshold) return;
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? deck.clientHeight : 1;
+    const amount = Math.abs(event.deltaY) * unit;
+    distance += amount;
+    if (distance >= threshold) step(sign, Math.min(3.5, 1.4 + amount / 30));
+  }, { passive: false });
+
+  let swipe;
+  deck.addEventListener('touchstart', event => {
+    deck.style.removeProperty('translate');
+    swipe = null;
+    if (event.touches.length !== 1 || event.target.closest('select, button') ||
+        window.visualViewport?.scale > 1 || menu.open) return;
+    const { clientX, clientY } = event.touches[0];
+    swipe = {
+      clientX, clientY, time: performance.now(),
+      up: active !== chapters[0] && !canReadMore(-1),
+      down: active !== chapters.at(-1) && !canReadMore(1),
+    };
+  }, { passive: true });
+  deck.addEventListener('touchmove', event => {
+    if (!swipe || reducedMotion.matches) return;
+    const touch = event.touches[0];
+    const dy = swipe.clientY - touch.clientY;
+    if (Math.abs(dy) <= Math.abs(swipe.clientX - touch.clientX) || !(dy > 0 ? swipe.down : swipe.up)) {
+      deck.style.removeProperty('translate');
+      return;
+    }
+    deck.style.translate = `0 ${Math.max(-52, Math.min(52, -dy * .35))}px`;
+  }, { passive: true });
+  function release(event) {
+    if (!swipe) return;
+    const start = swipe;
+    swipe = null;
+    deck.style.removeProperty('translate');
+    if (event.type === 'touchcancel' || window.getSelection()?.type === 'Range') return;
+    const touch = event.changedTouches[0];
+    const dy = start.clientY - touch.clientY;
+    if (Math.abs(dy) < 36 || Math.abs(dy) < Math.abs(start.clientX - touch.clientX)) return;
+    if (dy > 0 ? start.down : start.up) {
+      step(Math.sign(dy), Math.min(3.5, 1.4 + 2 * Math.abs(dy) / (performance.now() - start.time)));
+    }
+  }
+  deck.addEventListener('touchend', release);
+  deck.addEventListener('touchcancel', release);
+
+  document.addEventListener('keydown', event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || menu.open || event.defaultPrevented ||
+        event.target.closest('select, input, textarea, [contenteditable]')) return;
+    if (event.key === ' ' && event.target.closest('button, summary')) return;
+    const next = ['ArrowDown', 'PageDown', 'ArrowRight'].includes(event.key) || (event.key === ' ' && !event.shiftKey);
+    const prev = ['ArrowUp', 'PageUp', 'ArrowLeft'].includes(event.key) || (event.key === ' ' && event.shiftKey);
+    if (!next && !prev && event.key !== 'Home' && event.key !== 'End') return;
+    event.preventDefault();
+    if (event.key === 'Home' || event.key === 'End') {
+      goTo(event.key === 'Home' ? chapters[0] : chapters.at(-1));
+      return;
+    }
+    const sign = next ? 1 : -1;
+    if (canReadMore(sign) && event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+      const amount = event.key.startsWith('Arrow') ? 48 : deck.clientHeight * .6;
+      deck.scrollBy({ top: sign * amount });
+    } else if (!event.repeat) step(sign);
+  });
 
   // The request and the outcome describe a single example across two chapters.
   const example = document.getElementById('example');
@@ -131,9 +237,13 @@
   });
 
   document.body.classList.add('interactive');
-  const menu = document.querySelector('.mobile-nav');
-  document.addEventListener('click', (event) => {
-    if (!menu.contains(event.target) || event.target.closest('a')) menu.open = false;
+  document.addEventListener('click', event => {
+    const link = event.target.closest('a[href^="#"]');
+    if (link && !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      goTo(chapterFor(link.hash), 2.6, true);
+    }
+    if (!menu.contains(event.target) || link) menu.open = false;
   });
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && menu.open) {
