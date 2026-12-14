@@ -5,7 +5,7 @@
 //! This crate is the internal communication layer for the official Worker and CLI. It owns
 //! no Task lifecycle, local Task store, Harness adapter, execution, cancellation, or process
 //! recovery; those stay in the `execution` crate and the `worker` daemon. Its only workspace dependency is
-//! `protocol`. Use `Reporter::post_lifecycle` with the current connection token and the next
+//! `protocol`. Use `reporting::HubReporter::post_lifecycle` with the current connection token and the next
 //! persisted `LifecycleReport`. A claim reserves a slot. Submit `Begin` only for observed
 //! work. Submit `Settle` with any observed final output, Usage and Progress together.
 //! Keep the exact request until its task and sequence are acknowledged, then advance.

@@ -52,16 +52,9 @@ install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-c
 
 ## 升级与回滚
 
-Myrlet `0.1.0` 是预发布版本，不提供混合版本的线上兼容性。请一起升级 Hub 与 Worker：
+切换或回滚前，先让旧版本完成正在处理的工作。暂停外部提交和计划触发，检查尚未领取的任务，并在原有 Hub 与 Worker 仍能通信时关闭每个手动任务。空闲任务仍占用槽位。等待进程组退出、报告确认、交付物上传和原始归档完成。逐台核对 Worker 的本地记录，尤其是已取消但尚未确认停止的任务。遇到离线 Worker、执行状态不明或未确认的写入时，中止切换并用原版本核实。禁止盲目重放输入。
 
-1. 停止 Worker。
-2. 停止 Hub。
-3. 备份 Hub 数据库、Hub Artifact 目录、服务配置、Worker 凭据和每个任务目录。
-4. 部署新二进制或镜像。
-5. 启动 Hub，然后启动 Worker。
-6. 验证握手，以及一个提交的任务被领取、打开 Round 并达到 `finished`。
-
-要回滚，请停止所有进程，把匹配的备份和之前的二进制一起恢复，然后先启动 Hub 再启动 Worker。让 Hub 与 Worker 保持在同一版本。
+先停 Worker，再停 Hub。保留整套数据根的匹配备份，包括数据库及 SQLite 辅助文件、Artifact 目录、配置和每台 Worker 的本地任务与凭据。备份必须沿用原有的私有权限。回滚时先按同样步骤排空新版本并单独保存它的数据，再将旧版本二进制和匹配的备份一起恢复。先启动 Hub，再启动 Worker。两个版本间不会自动合并任务或外部副作用。
 
 ## Schema 变更
 
@@ -69,19 +62,14 @@ SQLite `user_version` 为 `0x4D595203`（MYR，format 3）。它覆盖 Round 模
 
 ### 破坏性变更：Task/Round 模型
 
-本版本用 Round 模型和 `starting`/`running`/`idle`/`closing` 生命周期取代了一次性 `dispatched` 生命周期，按 Round 存储 Progress，并移除了存储的 Task 级 Progress 与 Deliverable Summary。Task 的 `progress`、Snapshot 的 `progressSummary`、运行记录的 `usage` 以及任务读取中的 `executionState` 均已移除；请改为读取 `rounds` 统计、每轮 `usage`、`workerOnline`、`controlAvailable` 和 `claimReleasedAtMs`。没有增量迁移，也没有双写路径。切换前的 `hub.sqlite`（format 2 或更早）和切换前的 Worker `task.json` 会被安全拒绝而不会加载。请有意地切换： Hub 和 Worker 必须同时使用 `myrlet.worker/2`，旧连接会被拒绝。
+本版本用 Round 模型和 `starting`/`running`/`idle`/`closing` 生命周期取代了一次性 `dispatched` 生命周期，按 Round 存储 Progress，并移除了存储的 Task 级 Progress 与 Deliverable Summary。Task 的 `progress`、Snapshot 的 `progressSummary`、运行记录的 `usage` 以及任务读取中的 `executionState` 均已移除；请改为读取 `rounds` 统计、每轮 `usage`、`workerOnline`、`controlAvailable` 和 `claimReleasedAtMs`。没有增量迁移，也没有双写路径。切换前的 `hub.sqlite`（format 2 或更早）和切换前的 Worker `task.json` 会被安全拒绝而不会加载。Hub 和 Worker 必须同时使用 `myrlet.worker/2`，旧连接会被拒绝。
 
-1. 在**上一个**版本仍在运行时，用旧工具导出需要保留的内容：Hub 数据库在线备份、Artifact 目录、每个 Worker 的 `worker/tasks/` 和 `credentials.json`。若想保留新 Task 中的文字，把每个 Task 的持久 `result.md` 和任何已注册 Artifact 复制出来。
-2. 停止 Hub 和每个 Worker。把旧的 `hub.sqlite` 另存为其他名称；它绝不会被自动删除。
-3. 从全新的 `hub.sqlite` 启动新 Hub；它在首次启动时初始化 format-3 schema。新 Hub 会在旧文件上拒绝启动并说明原因。
-4. 把每个旧的 `worker/tasks/` 目录移到一旁（或从全新的 `MYRLET_HOME` 启动 Worker）：新 Worker 会拒绝加载切换前的 `task.json` 记录，而不是重新解释它们。移动任何内容前确认确切路径。
+1. 在旧版本上导出需保留的任务、结果、附件和提示词。记录外部链接和待处理工作。
+2. 按[升级与回滚](#升级与回滚)中的要求排空、停止并备份。验证备份可读，旧数据根保持不动。
+3. 同步升级 Hub、Worker、CLI、SDK 客户端和 Web 资源。在单独的新数据根启动 Hub，首次启动时自动创建格式 3 的数据库。
+4. 为每台 Worker 使用新的私有数据根。保留旧的 `worker/tasks/` 供原版本恢复，切勿混入新记录。
 5. 全新数据库没有凭据：通过 Local Root 重新创建首个 Admin（`myrlet create password --local` 或 `myrlet create webtoken --local`，然后 `myrlet login` 并通过批准），并重新登记和重新批准每个 Worker。
 6. 用 `myrlet create space:<id> --name <name>` 重新创建你需要的每个 Space，并用 `myrlet update prompt:<scope> --file <path>` 重新发布每个作用域 Prompt。
-7. 把要继续的工作作为新 Task 重新提交。恢复的旧 Task 不能作为实时执行继续；只沿用已导出的持久结果文本和 Artifact。
+7. 确认握手成功，用一个小型自动任务验证开轮、结算、`finished` 和槽位释放。仅重新提交已核实需要继续的工作。恢复的旧 Task 不能作为实时执行继续；只沿用已导出的持久结果文本和 Artifact。
 
 绝不要为了强制切换而删除操作者拥有的数据库、Worker 目录或凭据文件。把它们移到一旁，验证新部署，然后在确认满意后再有意删除。
-
-### 更早的破坏性变更
-
-- **Space 与作用域 Prompt。** 某个版本把逻辑 Workspace 重命名为 Space，并用每个 Hub/Space/Worker 作用域一个 Prompt 取代了命名 Prompt 目录、Skill 目录和有序绑定；该版本会在切换前的 `hub.sqlite` 上拒绝启动。请用上一个版本的 CLI（`myrlet prompts read <name>`、`myrlet skills read <name>`、`myrlet bindings show <scope>`）导出 Prompt/Skill/绑定内容，然后在全新数据库上用 `myrlet update prompt:<scope> --file <path>` 把该指导改写为每个作用域一个 Prompt。已移除的目录和替换规则由[作用域 Prompt 与 Context — 已移除的目录与 Skill](../../architecture/context.md#removed-catalog-and-skills)定义。
-- **身份格式。** 在更早的身份格式下创建的 Hub 数据库或 Worker 凭据必须丢弃并重建；没有解析器或凭据迁移。参见[架构 — 权威顺序](../../architecture/README.md#authority-order)。

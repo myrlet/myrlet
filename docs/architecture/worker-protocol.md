@@ -163,7 +163,7 @@ Hub commits the claim ─> replies ClaimTaskResponse
 
 ## Task Lifecycle Reporting
 
-The Worker reports actual, serialized Round and Task lifecycle transitions over Hub HTTP; the Hub validates legal transitions, ownership, ordering and current-connection fencing. Heartbeat is liveness/freshness only and never produces a business transition.
+The Worker reports serialized Round and Task transitions over Hub HTTP. A manual no-start rejection returns to `idle` when control remains usable. An automatic no-start rejection enters `closing`. A definite launch failure can go straight from `starting` to `finished` with zero Rounds. For every report, the Hub validates legal transitions, ownership, ordering and current-connection fencing. Heartbeat is liveness/freshness only and never produces a business transition.
 
 - **Route and ordering.** `POST /v1/worker/tasks/{id}/lifecycle` accepts one `LifecycleReport { seq, observedAtMs, event }`. `seq` starts at `1` per claim and increases by exactly one for each accepted report. The Hub stores the latest accepted sequence and canonical report digest on the claim. The Worker retries the exact head of its durable queue until acknowledged.
 - **Events.** `LifecycleEvent` is internally tagged `kind` with `camelCase` variants: `starting { requestId }` (accepted idle input), `begin { roundNumber, requestId? }`, `rejected { requestId? }` (no-start), `closing`, `settle { roundNumber, reason, output?, usage?, progress? }`, and `finish`. `reason` is `idle`, `closed`, `terminated`, `cancelled`, or `timeout`.
