@@ -253,11 +253,18 @@ impl RuntimeCore {
         // Lifecycle reporting must not gate Activity. A failed or deferred head is left
         // for the next poll; Activity and Round facts still run.
         let lifecycle_head = async {
-            while self.store.get(task_id).is_some_and(|r| {
-                r.lifecycle
+            // A finished Task has one drainer below. Two loops posting the same queue can
+            // send Settle before Progress is read.
+            if ended {
+                return;
+            }
+            while self.store.get(task_id).is_some_and(|record| {
+                record
+                    .lifecycle
                     .head()
                     .is_some_and(|head| !matches!(head.event, LifecycleEvent::Finish))
             }) {
+                self.publish_progress_before_settle(task_id).await;
                 if !matches!(self.flush_lifecycle(task_id).await, Flush::Accepted) {
                     break;
                 }
@@ -362,6 +369,7 @@ impl RuntimeCore {
     /// so the caller can release the Activity tracker.
     async fn drain_lifecycle(&self, task_id: &TaskId) -> bool {
         loop {
+            self.publish_progress_before_settle(task_id).await;
             match self.flush_lifecycle(task_id).await {
                 Flush::Drained => break,
                 Flush::Accepted => continue,
@@ -372,6 +380,25 @@ impl RuntimeCore {
             return false;
         };
         record.settled()
+    }
+
+    /// Post the current Round's Progress before the queued Settle.
+    ///
+    /// The Hub accepts Progress only while that Round is still open. The file is read here,
+    /// after Begin has been acknowledged and before Settle is posted. A missing or rejected
+    /// file does not delay Settle or Finish.
+    async fn publish_progress_before_settle(&self, task_id: &TaskId) {
+        let Some(round) = self.store.get(task_id).and_then(|record| {
+            record.lifecycle.head().and_then(|head| match &head.event {
+                LifecycleEvent::Settle { round_number, .. } => Some(*round_number),
+                _ => None,
+            })
+        }) else {
+            return;
+        };
+        self.reconcile_round_progress(task_id, round, false)
+            .await
+            .log(task_id);
     }
 
     /// One bounded best-effort attempt. Never replay gaps.

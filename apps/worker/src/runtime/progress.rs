@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use execution::{read_local_progress, LocalProgress, PendingProgress};
+use execution::{read_local_progress, LocalProgress, LocalTaskRecord, PendingProgress};
 use protocol::TaskId;
 
 use super::blocking;
@@ -81,6 +81,9 @@ impl RuntimeCore {
     }
 
     /// The same pass with the per-Task lock already held by the caller.
+    ///
+    /// Only the Round the Worker still considers open is read. A live command must not
+    /// attribute a file to a Round that has already settled.
     pub(super) async fn reconcile_progress_locked(&self, task_id: &TaskId) -> ProgressOutcome {
         let Some(record) = self.store.get(task_id) else {
             return ProgressOutcome::Missing;
@@ -88,6 +91,27 @@ impl RuntimeCore {
         let Some(round) = record.open_round().map(|active| active.number) else {
             return ProgressOutcome::Missing;
         };
+        self.reconcile_round_progress(task_id, round, true).await
+    }
+
+    /// Read and post Progress for one known Round.
+    ///
+    /// `require_open` keeps the live command and the fallback poll on the open Round. The
+    /// report loop passes `false` for the Round it is about to settle: the Hub accepts
+    /// Progress only while that Round is still open there, and the Worker may already have
+    /// recorded the end locally. A missing or rejected file does not invent a snapshot.
+    pub(super) async fn reconcile_round_progress(
+        &self,
+        task_id: &TaskId,
+        round: u32,
+        require_open: bool,
+    ) -> ProgressOutcome {
+        let Some(record) = self.store.get(task_id) else {
+            return ProgressOutcome::Missing;
+        };
+        if !progress_round_is_current(&record, round, require_open) {
+            return ProgressOutcome::Missing;
+        }
         let state = record.round_progress(round);
         let next_stamp = next_stamp(
             state.and_then(|state| state.last_observed_ms),
@@ -121,10 +145,7 @@ impl RuntimeCore {
                 match blocking::update_record(Arc::clone(&self.store), task_id.clone(), {
                     let pending = pending.clone();
                     move |record| {
-                        if record
-                            .open_round()
-                            .is_none_or(|active| active.number != round)
-                        {
+                        if !progress_round_is_current(record, round, require_open) {
                             return;
                         }
                         let state = record.round_progress_mut(round);
@@ -134,11 +155,7 @@ impl RuntimeCore {
                 })
                 .await
                 {
-                    Ok(Some(saved))
-                        if saved
-                            .open_round()
-                            .is_some_and(|active| active.number == round) =>
-                    {
+                    Ok(Some(saved)) if progress_round_is_current(&saved, round, require_open) => {
                         pending
                     }
                     Ok(Some(_)) => return ProgressOutcome::Missing,
@@ -147,7 +164,8 @@ impl RuntimeCore {
                 }
             }
         };
-        self.send_progress_intent(task_id, &pending).await
+        self.send_progress_intent(task_id, &pending, require_open)
+            .await
     }
 
     /// Send one persisted intent and settle its ack.
@@ -155,6 +173,7 @@ impl RuntimeCore {
         &self,
         task_id: &TaskId,
         pending: &PendingProgress,
+        require_open: bool,
     ) -> ProgressOutcome {
         let Some(connection_id) = self.session.connection_id() else {
             return ProgressOutcome::Disconnected;
@@ -174,10 +193,7 @@ impl RuntimeCore {
                 match blocking::update_record(Arc::clone(&self.store), task_id.clone(), {
                     let digest = digest.clone();
                     move |record| {
-                        if record
-                            .open_round()
-                            .is_none_or(|active| active.number != round)
-                        {
+                        if !progress_round_is_current(record, round, require_open) {
                             return;
                         }
                         let state = record.round_progress_mut(round);
@@ -209,6 +225,21 @@ impl RuntimeCore {
                 }
             }
         }
+    }
+}
+
+/// Whether `round` is still the Round this reconciliation is allowed to touch.
+///
+/// A live read must be the open Round. The pre-Settle read may target a Round the Worker
+/// has already marked ended, because that is the Round whose Progress the Hub can still
+/// accept.
+fn progress_round_is_current(record: &LocalTaskRecord, round: u32, require_open: bool) -> bool {
+    if require_open {
+        record
+            .open_round()
+            .is_some_and(|active| active.number == round)
+    } else {
+        record.rounds.iter().any(|item| item.number == round)
     }
 }
 
