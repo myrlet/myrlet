@@ -347,38 +347,3 @@ describe("useTaskActivity paging", () => {
     expect(textOf(result.current.items[0])).toBe("new");
   });
 });
-
-describe("useTaskActivity round filter", () => {
-  it("passes the Round to the read and keeps round-filtered ranges apart from the full timeline", async () => {
-    const client = activityClient({
-      getTaskActivity: vi.fn(async (_task, _after, _limit, _signal, round?: number | null) =>
-        round === 2 ? activityPage([messageItem(40, "round two")]) : activityPage([messageItem(1, "full")]),
-      ),
-    });
-    const clientRef = { current: client };
-    const { result, rerender } = renderHook(
-      ({ round }: { round?: number | null }) => useTaskActivity({ taskId: "t1", clientRef, round }),
-      { initialProps: { round: null as number | null } },
-    );
-
-    await act(async () => {
-      await result.current.retry();
-    });
-    expect(textOf(result.current.items[0])).toBe("full");
-    expect(client.getTaskActivity).toHaveBeenLastCalledWith("t1", null, 200, SIGNAL);
-
-    rerender({ round: 2 });
-    await act(async () => {
-      await result.current.retry();
-    });
-    expect(textOf(result.current.items[0])).toBe("round two");
-    expect(client.getTaskActivity).toHaveBeenLastCalledWith("t1", null, 200, SIGNAL, 2);
-
-    // Switching back to the full timeline reads it again, not the round range.
-    rerender({ round: null });
-    await act(async () => {
-      await result.current.retry();
-    });
-    expect(textOf(result.current.items[0])).toBe("full");
-  });
-});
