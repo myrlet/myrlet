@@ -3,9 +3,7 @@
 pub(crate) mod activity;
 pub(crate) mod codec;
 
-use crate::activity::Inner;
-
-use super::{Events, Handshake, Harness, Launch, ModelArg};
+use super::{Handshake, Harness, Launch, ModelArg};
 
 pub(super) fn harness() -> Harness {
     Harness {
@@ -16,10 +14,7 @@ pub(super) fn harness() -> Harness {
             native_follow_up: true,
             turn_id_required: false,
         },
-        events: Events {
-            codec: || super::codec::Codec::Pi(codec::Codec::default()),
-            parser: || Inner::Pi(activity::PiParser::new()),
-        },
+        codec: || super::codec::Codec::Pi(codec::Codec::default()),
     }
 }
 

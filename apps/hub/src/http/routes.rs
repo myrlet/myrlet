@@ -108,6 +108,7 @@ pub fn build_router(state: HubState) -> Router {
         "/v1/settings/security-trust" => get(settings::read_settings).patch(settings::update_settings),
         "/v1/worker/tasks/:task_id/progress" => post(reports::report_progress),
         "/v1/worker/tasks/:task_id/lifecycle" => post(reports::report_lifecycle),
+        "/v1/worker/tasks/:task_id/rounds/:number/result" => post(reports::report_round_result),
         "/v1/worker/tasks/:task_id/result" => get(reports::read_result).post(reports::report_result),
         "/v1/worker/tasks/:task_id/activity" => post(reports::report_activity),
         "/v1/worker/tasks/:task_id/archive" => put(super::uploads::archive),

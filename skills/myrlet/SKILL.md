@@ -81,14 +81,14 @@ myrlet --json rounds '<task-id>'
 myrlet --json show '<task-id>' --round 2
 myrlet --json tree '<task-id>'
 myrlet --json eligibility '<task-id>'
-myrlet --json activity '<task-id>' --round 2
+myrlet --json activity '<task-id>'
 myrlet --json show worker:<worker-id>
 ```
 
 A draft keeps its ID when released manually or on schedule. Only its direct effective Owner
 can arm a complete draft with `--trigger-at-ms`. Use `--repeat --repeat-every-seconds <n>`
 for fixed intervals. Runs can overlap. Cancel the remaining draft to stop future releases. `show` includes `blockedBy`, the claim, derived `rounds` aggregates (current/observed/settled Round, completed/known steps, active time, optional usage), the one `deliverable`
-object, the run record (an absent `endOutcome` means unknown), `workerOnline`, `controlAvailable`, and `activityCount`. Read Round history with `rounds`, one Round (Progress and Round Result) with `show --round <n>`, and one Round's Activity with `activity --round <n>`. Download a
+object, the run record (an absent `endOutcome` means unknown), `workerOnline`, `controlAvailable`, and `activityCount`. Read Round history with `rounds`, one Round (Progress and Round Result) with `show --round <n>`, and the Task Activity timeline with `activity` (Activity is not filtered by Round). Download a
 confirmed Artifact with `download`; it verifies the confirmed byte count and SHA-256 and never
 overwrites an existing file. Round Progress is an observation, not a countdown; a settled Round does not imply all steps are done or correct, and `finished` is never a success verdict. Delivery outputs are registered with `attach` and `link`.
 

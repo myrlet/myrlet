@@ -32,8 +32,6 @@ pub(crate) mod pi;
 pub(crate) mod recent;
 pub(crate) mod state;
 
-use crate::activity::Inner;
-
 /// One Worker-observed lifecycle transition handed from the driver to the runtime, pinned to
 /// the exact `events.jsonl` byte offset that proves it.
 ///
@@ -106,8 +104,8 @@ pub struct Harness {
     pub launch: &'static Launch,
     /// Append behavior verified against this Harness.
     pub profile: state::Profile,
-    /// Native stream codec and Activity parser constructors.
-    pub events: Events,
+    /// Native stream codec. Activity parsing is not part of native execution.
+    pub codec: fn() -> codec::Codec,
 }
 
 /// Launch arguments for one Harness.
@@ -139,14 +137,6 @@ pub enum Handshake {
     AppServer,
     /// One `get_state` query whose reply names the native Session and model (Pi).
     QueryState,
-}
-
-/// Constructor hooks for the native stream codec and the Activity parser.
-#[derive(Debug, Clone, Copy)]
-pub struct Events {
-    pub codec: fn() -> codec::Codec,
-    /// A parser seeded with a running usage total, so a resumed Task adds to it.
-    pub parser: fn() -> Inner,
 }
 
 /// Resolve `kind`'s launch arguments, with the requested model where it takes one.

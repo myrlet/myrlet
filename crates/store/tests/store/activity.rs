@@ -76,10 +76,7 @@ async fn activity_upserts_by_seq_and_merges_the_run_record() {
     assert_eq!(run.model.as_deref(), Some("claude-test"));
     assert_eq!(run.ended_at_ms, Some(T0 + 5));
 
-    let page = store
-        .task_activity(record.id, None, 100, None)
-        .await
-        .unwrap();
+    let page = store.task_activity(record.id, None, 100).await.unwrap();
     assert_eq!(page.items.len(), 2);
     assert!(matches!(page.items[0].data, ActivityData::Message(_)));
     assert!(matches!(
@@ -110,7 +107,6 @@ async fn reasoning_text_and_display_summary_round_trip_and_upsert_by_seq() {
         source_id: None,
         parent_seq: None,
         timestamp_ms: None,
-        round_number: None,
     };
     store
         .record_activity(
@@ -123,7 +119,7 @@ async fn reasoning_text_and_display_summary_round_trip_and_upsert_by_seq() {
         .unwrap();
 
     let page = store
-        .task_activity(record.id.clone(), None, 10, None)
+        .task_activity(record.id.clone(), None, 10)
         .await
         .unwrap();
     assert_eq!(page.items, vec![stored.clone()]);
@@ -143,10 +139,7 @@ async fn reasoning_text_and_display_summary_round_trip_and_upsert_by_seq() {
         )
         .await
         .unwrap();
-    let page = store
-        .task_activity(record.id, None, 10, None)
-        .await
-        .unwrap();
+    let page = store.task_activity(record.id, None, 10).await.unwrap();
     assert_eq!(page.items, vec![revised]);
 }
 
@@ -161,14 +154,14 @@ async fn activity_pages_are_ordered_and_truncated() {
         .await
         .unwrap();
     let page = store
-        .task_activity(record.id.clone(), None, 2, None)
+        .task_activity(record.id.clone(), None, 2)
         .await
         .unwrap();
     assert_eq!(page.items.len(), 2);
     assert!(page.truncated);
     assert_eq!(page.next_seq, Some(1));
     let next = store
-        .task_activity(record.id, page.next_seq, 2, None)
+        .task_activity(record.id, page.next_seq, 2)
         .await
         .unwrap();
     assert_eq!(next.items[0].seq, 2);
@@ -192,7 +185,7 @@ async fn activity_rejects_out_of_range_sequence_without_partial_writes() {
         .await;
     assert!(matches!(out_of_range_seq, Err(StoreError::InvalidInput(_))));
     let page = store
-        .task_activity(record.id.clone(), None, 100, None)
+        .task_activity(record.id.clone(), None, 100)
         .await
         .unwrap();
     assert!(page.items.is_empty(), "the earlier item rolled back");
@@ -323,42 +316,25 @@ async fn activity_requires_the_claiming_worker() {
 }
 
 #[tokio::test]
-async fn activity_is_filtered_by_round() {
+async fn activity_is_task_scoped_and_not_filtered_by_round() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let record = claimed(&store, definition("rounds"), "rounds").await;
-
-    let mut first = prompt(0, "round one");
-    first.round_number = Some(1);
-    let mut second = prompt(1, "round one again");
-    second.round_number = Some(1);
-    let mut unscoped = prompt(2, "no round");
-    unscoped.round_number = None;
+    let first = prompt(0, "one");
+    let second = prompt(1, "two");
+    let third = prompt(2, "three");
     store
         .record_activity(
             worker(),
             record.id.clone(),
-            activity(vec![first, second, unscoped]),
+            activity(vec![first, second, third]),
             T0,
         )
         .await
         .unwrap();
-
-    let round_one = store
-        .task_activity(record.id.clone(), None, 100, Some(1))
-        .await
-        .unwrap();
+    let all = store.task_activity(record.id, None, 100).await.unwrap();
     assert_eq!(
-        round_one
-            .items
-            .iter()
-            .map(|item| item.seq)
-            .collect::<Vec<_>>(),
-        vec![0, 1]
+        all.items.iter().map(|item| item.seq).collect::<Vec<_>>(),
+        vec![0, 1, 2]
     );
-    let all = store
-        .task_activity(record.id, None, 100, None)
-        .await
-        .unwrap();
-    assert_eq!(all.items.len(), 3, "no filter returns every Round");
 }

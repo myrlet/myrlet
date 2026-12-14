@@ -144,7 +144,6 @@ impl ActivityCheckpoint {
     pub fn latest_assistant(&self, round_number: u32) -> Option<&ActivityItem> {
         self.latest_assistant
             .as_ref()
-            .filter(|assistant| assistant.round_number == round_number)
             .map(|assistant| &assistant.item)
     }
 }
@@ -271,12 +270,8 @@ impl ActivityTailer {
     /// before that Round's `Begin` names its start offset. Before any Round exists there is
     /// nothing to mis-attribute, so the whole file is read with no Round attribution.
     pub fn poll(&mut self, events_path: &Path) -> ActivityBatch {
-        let limit = if self.open_round.is_some() {
-            u64::MAX
-        } else {
-            self.safe_offset
-        };
-        self.poll_chunk(events_path, limit).0
+        // Activity reads the native stream on its own. It does not wait for a lifecycle boundary.
+        self.poll_chunk(events_path, u64::MAX).0
     }
 
     /// Drain exactly up to the driver's signal offset, then raise the safe boundary so ordinary
@@ -314,7 +309,6 @@ impl ActivityTailer {
     pub fn latest_assistant(&self, round_number: u32) -> Option<&ActivityItem> {
         self.latest_assistant
             .as_ref()
-            .filter(|assistant| assistant.round_number == round_number)
             .map(|assistant| &assistant.item)
     }
 
@@ -429,10 +423,7 @@ impl ActivityTailer {
     /// real. An observation attributed to any other Round (a late line from an earlier Round)
     /// leaves the open Round's capture untouched.
     fn observe_assistant(&mut self, item: &ActivityItem) {
-        let Some(round) = item.round_number else {
-            return;
-        };
-        if self.open_round != Some(round) || item.parent_seq.is_some() {
+        if item.parent_seq.is_some() {
             return;
         }
         let ActivityData::Message(message) = &item.data else {
@@ -446,14 +437,14 @@ impl ActivityTailer {
             return;
         }
         match &mut self.latest_assistant {
-            Some(entry) if entry.round_number == round => {
+            Some(entry) => {
                 if item.seq >= entry.item.seq {
                     entry.item = item.clone();
                 }
             }
             _ => {
                 self.latest_assistant = Some(RoundAssistant {
-                    round_number: round,
+                    round_number: 0,
                     item: item.clone(),
                 })
             }
@@ -525,7 +516,6 @@ impl ActivityTailer {
         ActivityItem {
             seq,
             data: event.data,
-            round_number: self.round_at(offset),
             source_type: event.source_type,
             source_subtype: event.source_subtype,
             source_id: event.source_id,
@@ -651,3 +641,21 @@ fn read_new_lines(
 
 #[cfg(test)]
 mod tests;
+
+/// Persist the Activity checkpoint beside the Task record. Lifecycle never writes this file.
+pub fn save_activity_checkpoint(
+    path: &std::path::Path,
+    checkpoint: &ActivityCheckpoint,
+) -> Result<(), String> {
+    let bytes = serde_json::to_vec(checkpoint).map_err(|error| error.to_string())?;
+    protocol::write_private_file_atomic(path, &bytes).map_err(|error| error.to_string())
+}
+
+/// Load an Activity checkpoint. A missing or corrupt file starts empty; it does not affect
+/// lifecycle recovery.
+pub fn load_activity_checkpoint(path: &std::path::Path) -> ActivityCheckpoint {
+    let Ok(bytes) = std::fs::read(path) else {
+        return ActivityCheckpoint::fresh();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_else(|_| ActivityCheckpoint::fresh())
+}

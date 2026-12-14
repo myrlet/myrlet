@@ -6,7 +6,6 @@
 //! Task Result intent, the backend cancel answer, the per-Round Progress state, and the
 //! Activity checkpoint.
 
-use crate::activity::tail::ActivityCheckpoint;
 use crate::progress_watch::ProgressSnapshot;
 use crate::task_store::TaskPaths;
 use protocol::CancelState;
@@ -24,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// Current on-disk record layout. Any other value is rejected.
-pub const RECORD_VERSION: u32 = 2;
+pub const RECORD_VERSION: u32 = 3;
 
 /// One Progress write the Worker has decided to send and not yet had acknowledged.
 ///
@@ -175,6 +174,28 @@ impl LifecycleQueue {
         });
     }
 
+    /// Put `event` immediately before an unsent trailing Finish, keeping `seq` contiguous.
+    ///
+    /// Returns whether Finish was the tail. Callers use this when handling ended before the
+    /// open Round was settled.
+    pub fn enqueue_before_trailing_finish(
+        &mut self,
+        event: LifecycleEvent,
+        observed_at_ms: i64,
+    ) -> bool {
+        let Some(finish) = self.pending.back() else {
+            return false;
+        };
+        if !matches!(finish.event, LifecycleEvent::Finish) {
+            return false;
+        }
+        let finish = self.pending.pop_back().expect("finish was just observed");
+        self.next_seq = finish.seq;
+        self.enqueue(event, observed_at_ms);
+        self.enqueue(LifecycleEvent::Finish, finish.observed_at_ms);
+        true
+    }
+
     pub fn head(&self) -> Option<&LifecycleReport> {
         self.pending.front()
     }
@@ -202,9 +223,9 @@ pub struct LocalRound {
     /// The idle input request ID that produced this Round, when known.
     #[serde(default)]
     pub request_id: Option<String>,
-    /// Final output Activity `seq` of this Round, when one was captured.
+    /// Round-owned result text, when captured independently of Activity.
     #[serde(default)]
-    pub output_seq: Option<u64>,
+    pub result_text: Option<String>,
     /// Usage observed for this Round; unknown stays absent.
     #[serde(default)]
     pub usage: Option<protocol::Usage>,
@@ -275,9 +296,6 @@ pub struct LocalTaskRecord {
     pub round_progress: Vec<RoundProgress>,
     /// Backend cancel answer (and optional reason) kept until acknowledged.
     pub cancel: Option<CancelReport>,
-    /// Durable Activity progress: accepted byte offset, next free `seq`, unresolved tool
-    /// calls, Round byte spans, and run facts. Persisted after every accepted upload.
-    pub activity: ActivityCheckpoint,
     /// Task-local Rounds the Worker observed, ordered by number.
     #[serde(default)]
     pub rounds: Vec<LocalRound>,
@@ -330,7 +348,6 @@ impl LocalTaskRecord {
             last_result_observed_ms: None,
             round_progress: Vec::new(),
             cancel: None,
-            activity: ActivityCheckpoint::fresh(),
             rounds: Vec::new(),
             archive_confirmed: false,
             deliverable_artifacts: Vec::new(),

@@ -107,6 +107,18 @@ pub enum Inner {
 /// events that line produced and accumulates run facts as they become known.
 ///
 /// `Inner` construction is the only kind-aware step, and it lives in `crate::harness`.
+fn parser_for(kind: crate::harness::HarnessKind) -> Inner {
+    match kind {
+        crate::harness::HarnessKind::Claude => {
+            Inner::Claude(crate::harness::claude::activity::ClaudeParser::new())
+        }
+        crate::harness::HarnessKind::Codex => {
+            Inner::Codex(crate::harness::codex::activity::CodexParser::new())
+        }
+        crate::harness::HarnessKind::Pi => Inner::Pi(crate::harness::pi::activity::PiParser::new()),
+    }
+}
+
 pub struct ActivityParser {
     facts: RunFacts,
     inner: Inner,
@@ -126,7 +138,7 @@ impl ActivityParser {
     pub fn with_round(kind: HarnessKind, facts: RunFacts, open_round: Option<u32>) -> Self {
         let mut parser = Self {
             facts,
-            inner: (kind.harness().events.parser)(),
+            inner: parser_for(kind),
         };
         if let (Some(number), Inner::Codex(inner)) = (open_round, &mut parser.inner) {
             inner.restore_round(number);

@@ -4,8 +4,10 @@
     {
       "seq": 0,
       "kind": "lifecycle",
-      "roundNumber": 2,
-      "data": { "scope": "session", "phase": "start" },
+      "data": {
+        "scope": "session",
+        "phase": "start"
+      },
       "sourceType": "system",
       "sourceSubtype": "init",
       "timestampMs": 1797120311000
@@ -13,7 +15,6 @@
     {
       "seq": 1,
       "kind": "message",
-      "roundNumber": 2,
       "data": {
         "role": "assistant",
         "status": "completed",
@@ -38,7 +39,9 @@
         "durationMs": 5300,
         "isError": false,
         "name": "Bash",
-        "input": { "command": "sha256sum release.tar.gz" },
+        "input": {
+          "command": "sha256sum release.tar.gz"
+        },
         "output": "bbbbbbbb  release.tar.gz"
       },
       "sourceId": "toolu_01",
@@ -67,24 +70,32 @@
     {
       "seq": 7,
       "kind": "error",
-      "data": { "text": "Provider overloaded", "code": "overloaded_error" }
+      "data": {
+        "text": "Provider overloaded",
+        "code": "overloaded_error"
+      }
     },
     {
       "seq": 9,
       "kind": "unknown",
-      "data": { "count": 2 },
+      "data": {
+        "count": 2
+      },
       "sourceType": "new_event"
     },
     {
       "seq": 10,
       "kind": "output",
-      "roundNumber": 2,
-      "data": { "text": "Verification complete." }
+      "data": {
+        "text": "Verification complete."
+      }
     },
     {
       "seq": 11,
       "kind": "omitted",
-      "data": { "omittedBytes": 3000000 }
+      "data": {
+        "omittedBytes": 3000000
+      }
     }
   ],
   "nextSeq": 11,

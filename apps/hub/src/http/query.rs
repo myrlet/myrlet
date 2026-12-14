@@ -33,8 +33,6 @@ pub(crate) struct TreeQuery {
 pub(crate) struct ActivityQuery {
     pub after: Option<u64>,
     pub limit: usize,
-    /// Restrict the page to one Round's Activity when present.
-    pub round: Option<u32>,
 }
 
 /// The bounded time-range page a `GET /v1/workers/{id}/metrics/history` request selects.
@@ -138,11 +136,12 @@ pub(crate) fn worker_task_tree(query: Vec<(String, String)>) -> Result<(), ApiEr
     Ok(())
 }
 
-/// Parse `after`, `limit`, and the optional `round` for `GET /v1/tasks/{id}/activity`.
+/// Parse `after` and `limit` for `GET /v1/tasks/{id}/activity`.
+///
+/// Activity is Task-scoped. A `round` parameter is not accepted.
 pub(crate) fn task_activity(query: Vec<(String, String)>) -> Result<ActivityQuery, ApiError> {
     let mut after = None;
     let mut limit = DEFAULT_ACTIVITY_LIMIT;
-    let mut round = None;
     for (name, value) in unique_pairs(query)? {
         match name.as_str() {
             "after" => {
@@ -155,15 +154,17 @@ pub(crate) fn task_activity(query: Vec<(String, String)>) -> Result<ActivityQuer
                 })?)
             }
             "limit" => limit = bounded_in_range(&value, "limit", 1, MAX_ACTIVITY_LIMIT)?,
-            "round" => round = Some(round_number(&value)?),
+            "round" => {
+                return Err(ApiError::invalid_param(
+                    "round",
+                    "Activity is not filtered by Round",
+                    "omit round; read Rounds from the Round routes",
+                ))
+            }
             _ => return Err(unknown_query_parameter(&name)),
         }
     }
-    Ok(ActivityQuery {
-        after,
-        limit,
-        round,
-    })
+    Ok(ActivityQuery { after, limit })
 }
 
 /// Parse `after` and `limit` for `GET /v1/tasks/{id}/rounds`.

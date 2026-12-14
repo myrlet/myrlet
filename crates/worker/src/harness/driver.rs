@@ -123,7 +123,7 @@ impl Driver {
             published,
             task_id: launch.task_id,
             execution_ref: launch.execution_ref,
-            codec: (launch.harness.events.codec)(),
+            codec: (launch.harness.codec)(),
             stdin: Some(launch.stdin),
             lines,
             phase: launch.phase,

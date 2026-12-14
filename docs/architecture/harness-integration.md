@@ -144,7 +144,7 @@ There is exactly one permission mode, and it is unrestricted. Myrlet launches ea
 
 ### Activity Model
 
-Activity is a best-effort display of observations from native stdout. The [wire item](hub-api.md#activity-item) tags its own payload. Keep messages, native session/turn boundaries, bounded reasoning, generic named tool calls and results, native errors, and real (non-Assistant) final `output`. Each item may carry the optional Task-local `roundNumber` it was observed in and the existing optional `parentSeq`; a late item may leave the association absent rather than be guessed into a later Round. Tool progress and completion update an existing identity where the native ID is known. Missing starts, gaps, duplicates and late updates are valid. An incomplete observation carries no verdict. Preserve full stdout separately.
+Activity is a best-effort display of observations from native stdout. The [wire item](hub-api.md#activity-item) tags its own payload. Keep messages, native session/turn boundaries, bounded reasoning, generic named tool calls and results, native errors, and real (non-Assistant) final `output`. Items are Task-scoped and do not carry a Round id. `parentSeq` stays optional. A late item is still just Activity; it is not guessed into a Round. Tool progress and completion update an existing identity where the native ID is known. Missing starts, gaps, duplicates and late updates are valid. An incomplete observation carries no verdict. Preserve full stdout separately.
 
 ### Source mapping
 

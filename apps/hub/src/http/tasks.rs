@@ -253,8 +253,8 @@ fn presence(
     (online, control)
 }
 
-/// `GET /v1/tasks/{id}/activity`: a `seq`-ordered Activity page, optionally scoped to one
-/// Round. Owner/Admin for any Task; a Worker only for its own claimed Task.
+/// `GET /v1/tasks/{id}/activity`: a `seq`-ordered Task Activity page.
+/// Owner/Admin for any Task; a Worker only for its own claimed Task.
 pub async fn task_activity(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -263,24 +263,17 @@ pub async fn task_activity(
 ) -> Result<Response, ApiError> {
     let caller = authenticate(&state, &headers).await?;
     crate::http::read_page(&state, async {
-        let query::ActivityQuery {
-            after,
-            limit,
-            round,
-        } = query::task_activity(query)?;
+        let query::ActivityQuery { after, limit } = query::task_activity(query)?;
         let task_id = ids::task_id(task_id)?;
         if caller.is_global() {
-            let page = state
-                .store
-                .task_activity(task_id, after, limit, round)
-                .await?;
+            let page = state.store.task_activity(task_id, after, limit).await?;
             return Ok(Json(page).into_response());
         }
         let worker_id = caller.worker_scope()?;
         concealed(
             state
                 .store
-                .worker_task_activity(worker_id, task_id, after, limit, round)
+                .worker_task_activity(worker_id, task_id, after, limit)
                 .await?,
         )
     })

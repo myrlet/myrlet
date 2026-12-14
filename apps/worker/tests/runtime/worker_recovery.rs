@@ -306,7 +306,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         events_dir.clone(),
     );
     record.execution_ref = None;
-    record.activity = ActivityCheckpoint {
+    let checkpoint = ActivityCheckpoint {
         open_round: Some(1),
         rounds: vec![execution::RoundSpan {
             number: 1,
@@ -328,6 +328,8 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         },
         ..Default::default()
     };
+    execution::save_activity_checkpoint(&events_dir.join("activity.json"), &checkpoint)
+        .expect("activity checkpoint");
     TaskStore::open(home.worker_tasks_dir())
         .expect("store")
         .register_if_absent(record)

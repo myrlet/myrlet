@@ -41,13 +41,15 @@ impl RuntimeCore {
             }
             let entry = self.registry.entry(&record.task_id);
             // An observed exit or an accepted events prefix can outlive the execution reference.
+            let checkpoint =
+                execution::load_activity_checkpoint(&record.task_dir.join("activity.json"));
             let submitted = record.execution_ref.is_some()
                 || record.group_observed_gone
-                || record.activity.offset > 0;
+                || checkpoint.offset > 0;
             if let Some(harness) = HarnessKind::for_kind(record.executor_kind)
                 .filter(|_| submitted && record.submit_error.is_none())
             {
-                let tailer = ActivityTailer::new(harness, record.activity.clone());
+                let tailer = ActivityTailer::new(harness, checkpoint);
                 entry.seed_activity(ActivityTracker::new(tailer, record.events_path()));
             }
             let Some(execution_ref) = record.execution_ref.clone() else {

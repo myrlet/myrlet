@@ -182,12 +182,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                 />
               )}
               {mode === "Round history" && (
-                <RoundHistoryView
-                  task={task}
-                  clientRef={clientRef}
-                  activityHint={hub.activityHint}
-                  onCopyText={onCopyText}
-                />
+                <RoundHistoryView task={task} clientRef={clientRef} onCopyText={onCopyText} />
               )}
               {mode === "Deliverables" && (
                 <ResultAndArtifacts task={task} clientRef={clientRef} onCopyText={onCopyText} />

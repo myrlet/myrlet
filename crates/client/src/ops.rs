@@ -342,14 +342,13 @@ impl Client {
 
     /// Read one page of a Task's Activity timeline (`GET /v1/tasks/{id}/activity`).
     ///
-    /// `round` narrows the page to one Round's items; an absent value reads the whole Task
-    /// timeline. `after` is exclusive `seq`, and `limit` is bounded by the Hub.
+    /// Activity is Task-scoped and is not filtered by Round. `after` is exclusive `seq`,
+    /// and `limit` is bounded by the Hub.
     pub async fn get_task_activity(
         &self,
         id: &TaskId,
         after: Option<u64>,
         limit: Option<usize>,
-        round: Option<u32>,
     ) -> Result<ActivityPage, ClientError> {
         if !id.is_canonical() {
             return Err(invalid_id());
@@ -362,10 +361,6 @@ impl Client {
         }
         if let Some(limit) = limit {
             path.push_str(&format!("{separator}limit={limit}"));
-            separator = '&';
-        }
-        if let Some(round) = round {
-            path.push_str(&format!("{separator}round={round}"));
         }
         decode_direct(&self.get(&path).await?)
     }

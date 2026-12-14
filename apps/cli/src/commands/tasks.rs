@@ -201,14 +201,9 @@ pub(super) async fn coordinate<W: Write>(
                 .map_err(runtime)?;
             render(stdout, &tree, json, |out| output::task_tree(out, &tree))
         }
-        TasksCommand::Activity {
-            id,
-            after,
-            limit,
-            round,
-        } => {
+        TasksCommand::Activity { id, after, limit } => {
             let page = client
-                .get_task_activity(&TaskId::new(id), after, limit, round)
+                .get_task_activity(&TaskId::new(id), after, limit)
                 .await
                 .map_err(runtime)?;
             render(stdout, &page, json, |out| output::task_activity(out, &page))

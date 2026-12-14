@@ -135,6 +135,31 @@ pub async fn report_lifecycle(
     Ok(response)
 }
 
+/// `POST /v1/worker/tasks/{taskId}/rounds/{number}/result`: Round-owned Result text and Usage.
+///
+/// This is not a lifecycle report and not an Activity upload. A failure here never
+/// changes Task status.
+pub async fn report_round_result(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path((task_id, number)): Path<(String, String)>,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let number = crate::http::query::round_number(&number)?;
+    worker_write(
+        state,
+        headers,
+        body,
+        move |store, worker_id, request, now_ms| async move {
+            let task_id = ids::task_id(task_id)?;
+            Ok(store
+                .record_round_result(worker_id, task_id, number, request, now_ms)
+                .await?)
+        },
+    )
+    .await
+}
+
 /// `POST /v1/worker/tasks/{taskId}/result`: reconcile the latest Markdown.
 pub async fn report_result(
     State(state): State<HubState>,

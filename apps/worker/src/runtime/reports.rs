@@ -163,65 +163,48 @@ impl RuntimeCore {
         if open.is_none() && record.lifecycle_is_finishing() {
             return;
         }
-        // Exit may race the last periodic poll. Read only the final complete bytes of the
-        // proven-dead execution before collecting the terminal Round evidence. Evidence is
-        // used only when that final read actually reached the end of the stream; a short or
-        // failed read leaves the result and Usage absent instead of freezing an earlier item.
-        let (reached, assistant, usage) = match (open, self.registry.get(task_id)) {
-            (Some(number), Some(entry)) => entry
-                .with_activity(|tracker| {
-                    let reached = std::fs::symlink_metadata(record.events_path())
-                        .ok()
-                        .filter(|meta| meta.is_file())
-                        .is_some_and(|meta| tracker.poll_until(meta.len()));
-                    (
-                        reached,
-                        tracker.latest_assistant(number),
-                        tracker.round_usage(number),
-                    )
-                })
-                .unwrap_or((false, None, None)),
-            _ => (false, None, None),
-        };
-        let output = open
-            .and_then(|_| reached.then_some(assistant).flatten())
-            .map(Box::new)
-            .or_else(|| self.final_output(&record));
+        let process_result = self.process_result_text(&record);
         let reason = match (record.executor_kind, reason) {
             (protocol::ExecutorKind::Process, RoundEndReason::Terminated) => RoundEndReason::Closed,
             _ => reason,
         };
-        let usage = reached.then_some(usage).flatten();
         let now = crate::now_ms();
         if let Err(error) =
             blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
-                if record.finish_acknowledged_or_owed() {
+                if record.finish_acked() {
                     return;
                 }
-                let progress = record
-                    .open_round()
-                    .and_then(|r| lifecycle::settle_progress(record, r.number));
-                if let Some(round) = record
+                let open = record
                     .rounds
-                    .last_mut()
-                    .filter(|round| round.ended_at_ms.is_none())
-                {
-                    round.ended_at_ms = Some(now);
-                    round.usage = usage;
-                    round.output_seq = output.as_ref().map(|item| item.seq);
-                    record.round_progress.clear();
-                    record.lifecycle.enqueue(
-                        LifecycleEvent::Settle {
-                            round_number: round.number,
-                            reason,
-                            output,
-                            usage,
-                            progress,
-                        },
-                        now,
-                    );
+                    .iter()
+                    .rev()
+                    .find(|round| round.ended_at_ms.is_none())
+                    .map(|round| round.number);
+                if let Some(number) = open {
+                    if let Some(round) = record
+                        .rounds
+                        .iter_mut()
+                        .find(|round| round.number == number)
+                    {
+                        round.ended_at_ms = Some(now);
+                        if round.result_text.is_none() {
+                            round.result_text = process_result.clone();
+                        }
+                    }
+                    let settle = LifecycleEvent::Settle {
+                        round_number: number,
+                        reason,
+                    };
+                    if !record
+                        .lifecycle
+                        .enqueue_before_trailing_finish(settle.clone(), now)
+                    {
+                        record.lifecycle.enqueue(settle, now);
+                    }
                 }
-                record.lifecycle.enqueue(LifecycleEvent::Finish, now);
+                if !record.lifecycle_is_finishing() {
+                    record.lifecycle.enqueue(LifecycleEvent::Finish, now);
+                }
             })
             .await
         {
@@ -229,21 +212,13 @@ impl RuntimeCore {
         }
     }
 
-    /// The real final output of a non-Harness execution, as a canonical Output Activity item.
-    ///
-    /// A Harness Round's canonical output is captured by its serialized driver (the real latest
-    /// complete assistant message); a plain process reports its own actual final output.
-    fn final_output(&self, record: &LocalTaskRecord) -> Option<Box<protocol::ActivityItem>> {
+    /// Actual final stdout of a plain process, as Round-owned text. Harness output is not
+    /// read from the Activity parser.
+    fn process_result_text(&self, record: &LocalTaskRecord) -> Option<String> {
         if execution::HarnessKind::for_kind(record.executor_kind).is_some() {
             return None;
         }
-        let text = execution::process_output(&record.events_path())?;
-        let mut item = protocol::ActivityItem::new(
-            0,
-            protocol::ActivityData::Output(protocol::OutputData { text }),
-        );
-        item.round_number = record.next_round_number().checked_sub(1);
-        Some(Box::new(item))
+        execution::process_output(&record.events_path())
     }
 
     /// The shared lock, connection, and record lookup for both reconciliation paths.
@@ -301,18 +276,13 @@ impl RuntimeCore {
             }
         };
         let lifecycle = async {
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), activity).await;
             if !ended {
-                // A live Task still submits ordered reports (Begin/Settle/Closing) promptly.
                 return false;
             }
-            // Activity first, then the ordered queue: the Hub stores the Round's output and
-            // Activity before Finish commits.
             self.drain_lifecycle(task_id).await
         };
-        let (acknowledged, ()) = tokio::join!(lifecycle, files);
+        let (acknowledged, (), ()) = tokio::join!(lifecycle, activity, files);
         if acknowledged {
-            entry.drop_activity();
             if let Err(error) =
                 blocking::update_record(self.store.clone(), task_id.clone(), |record| {
                     record.terminal_at_ms.get_or_insert_with(crate::now_ms);
@@ -377,14 +347,9 @@ impl RuntimeCore {
                 ActivityDisposition::Rejected
             }
         };
-        if let Some(checkpoint) = upload.checkpoint {
-            if let Err(error) = blocking::update_record(
-                Arc::clone(&self.store),
-                record.task_id.clone(),
-                move |record| lifecycle::merge_activity(&mut record.activity, checkpoint),
-            )
-            .await
-            {
+        if let Some(checkpoint) = upload.checkpoint.clone() {
+            let path = record.task_dir.join("activity.json");
+            if let Err(error) = execution::save_activity_checkpoint(&path, &checkpoint) {
                 tracing::warn!(
                     task = %record.task_id,
                     %error,

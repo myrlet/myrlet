@@ -24,17 +24,14 @@ pub const MAX_OUTPUT_TEXT_BYTES: usize = 64 * 1024;
 ///
 /// The request path identifies the Task. `seq` and `kind` are always present; `data` is the
 /// typed payload selected by `kind`. The remaining fields are optional provenance: absent and
-/// null both mean unknown. `round_number` and `parent_seq` stay optional because Activity is
-/// best effort and may arrive without a resolvable Round or parent.
+/// null both mean unknown. Activity is Task-scoped: it carries no Round identity.
+/// `parent_seq` stays optional because a parent may be unknown.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ActivityItem {
     pub seq: u64,
     #[serde(flatten)]
     pub data: ActivityData,
-    /// The Task-local Round this item belongs to, once known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub round_number: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -55,7 +52,6 @@ impl ActivityItem {
         Self {
             seq,
             data,
-            round_number: None,
             source_type: None,
             source_subtype: None,
             source_id: None,
@@ -363,8 +359,8 @@ pub struct ActivityUploadReceipt {
     pub changed: bool,
 }
 
-/// `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>&round=<n>` response: a `seq`-ordered
-/// page, optionally filtered to one Round.
+/// `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` response: a `seq`-ordered
+/// page of this Task. Activity is not filtered by Round.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityPage {

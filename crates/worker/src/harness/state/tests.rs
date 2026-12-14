@@ -243,9 +243,6 @@ fn a_round_opens_only_on_native_evidence_and_settles_after_the_record() {
             vec![LifecycleEvent::Settle {
                 round_number: 1,
                 reason: RoundEndReason::Idle,
-                output: None,
-                usage: None,
-                progress: None,
             }],
             "{kind:?}: manual settlement is a genuine idle"
         );
@@ -281,9 +278,6 @@ fn settlement_before_the_first_ack_still_opens_and_settles_one_round() {
             LifecycleEvent::Settle {
                 round_number: 1,
                 reason: RoundEndReason::Idle,
-                output: None,
-                usage: None,
-                progress: None,
             },
         ]
     );
@@ -413,9 +407,6 @@ fn a_running_close_drains_then_settles_the_round_to_closed() {
         vec![LifecycleEvent::Settle {
             round_number: 1,
             reason: RoundEndReason::Closed,
-            output: None,
-            usage: None,
-            progress: None,
         }]
     );
 }
@@ -490,9 +481,6 @@ fn a_settlement_race_with_close_has_one_deterministic_outcome() {
         vec![LifecycleEvent::Settle {
             round_number: 1,
             reason: RoundEndReason::Closed,
-            output: None,
-            usage: None,
-            progress: None,
         }]
     );
 }
@@ -523,13 +511,11 @@ fn an_idle_append_announces_starting_then_begins_on_evidence() {
             .find(|(_, command)| matches!(command, Command::Prompt(_)))
             .expect("a prompt starts the next turn");
         assert_eq!(command, Command::Prompt("more work".into()), "{kind:?}");
-        // Accepted idle input publishes Starting before the native write, and no Round yet.
-        assert_eq!(
-            lifecycle_events(&actions).first(),
-            Some(&LifecycleEvent::Starting {
-                request_id: "f1".into()
-            }),
-            "{kind:?}"
+        // Accepted idle input is a control outcome. It publishes no lifecycle event and
+        // opens no Round; the Task stays idle until native evidence.
+        assert!(
+            lifecycle_events(&actions).is_empty(),
+            "{kind:?}: accepting an idle input does not change lifecycle"
         );
         assert_eq!(
             machine.open_round(),
@@ -1002,9 +988,6 @@ fn a_timed_out_append_is_uncertain_and_keeps_the_turn_owned() {
         vec![LifecycleEvent::Settle {
             round_number: 2,
             reason: RoundEndReason::Closed,
-            output: None,
-            usage: None,
-            progress: None,
         }]
     );
 }

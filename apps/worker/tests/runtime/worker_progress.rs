@@ -82,7 +82,7 @@ fn seed_task(home: &MyrletHome, task_id: &str) {
         started_at_ms: 1,
         ended_at_ms: None,
         request_id: None,
-        output_seq: None,
+        result_text: None,
         usage: None,
     });
     execution::TaskStore::open(home.worker_tasks_dir())

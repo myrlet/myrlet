@@ -127,14 +127,8 @@ impl Machine {
             pending.correlation =
                 anticipated_correlation(self.open_round.or(Some(self.next_round)));
         }
-        // Accepted idle input is reported before anything native is written, so the runtime
-        // can present Starting and correlate the anticipated Round; no Round opens yet.
-        self.out.push(Action::Lifecycle {
-            event: protocol::LifecycleEvent::Starting {
-                request_id: request_id.to_owned(),
-            },
-            end_offset: self.span.end,
-        });
+        // Accepted idle input stays `idle`. The Round opens only on native evidence,
+        // which moves the Task directly to `running`. Control already answered the Append.
         self.begin_prompt(
             Purpose::IdleAppend {
                 call,

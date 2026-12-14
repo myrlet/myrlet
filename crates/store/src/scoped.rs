@@ -200,12 +200,11 @@ pub fn activity_for_worker(
     task_id: &TaskId,
     after: Option<u64>,
     limit: usize,
-    round: Option<u32>,
 ) -> Result<Option<protocol::ActivityPage>, StoreError> {
     if !worker_claimed(conn, worker_id, task_id)? {
         return Ok(None);
     }
-    activity::read_activity(conn, task_id, after, limit, round).map(Some)
+    activity::read_activity(conn, task_id, after, limit).map(Some)
 }
 
 /// Worker-tier Round reads: only the Task's own Worker may page its Rounds.

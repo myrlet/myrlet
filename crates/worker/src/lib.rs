@@ -21,8 +21,8 @@ mod task_store;
 pub mod config;
 
 pub use activity::tail::{
-    process_output, ActivityCheckpoint, ActivityTailer, PendingCorrelation, RoundAssistant,
-    RoundSpan,
+    load_activity_checkpoint, process_output, save_activity_checkpoint, ActivityCheckpoint,
+    ActivityTailer, PendingCorrelation, RoundAssistant, RoundSpan,
 };
 pub use activity::{ActivityEvent, ActivityParser, RunFacts};
 pub use adapter::harness::HarnessCliAdapter;

@@ -109,6 +109,32 @@ pub struct RoundPage {
     pub next_after: Option<u32>,
 }
 
+/// `POST /v1/worker/tasks/{taskId}/rounds/{number}/result`.
+///
+/// Round Result text and Usage are Round-owned observations. They are not Activity items
+/// and they are not fields of a lifecycle report. Either field may be absent. A newer
+/// `observedAtMs` replaces an older observation of the same field; an absent field leaves
+/// the stored value unchanged. Unknown Usage stays unknown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoundResultReport {
+    pub observed_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Usage>,
+}
+
+/// Acknowledgement of one Round Result / Usage observation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoundResultReceipt {
+    pub task_id: TaskId,
+    pub round_number: u32,
+    /// `true` when this stamp was already stored and changed nothing.
+    pub duplicate: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

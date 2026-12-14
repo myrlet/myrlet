@@ -404,9 +404,6 @@ impl Machine {
             event: protocol::LifecycleEvent::Settle {
                 round_number: number,
                 reason,
-                output: None,
-                usage: None,
-                progress: None,
             },
             end_offset: self.span.end,
         });

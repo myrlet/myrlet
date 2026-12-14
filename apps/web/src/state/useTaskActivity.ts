@@ -170,7 +170,6 @@ export function useTaskActivity({
             usablePrevious.nextAfter,
             PAGE_SIZE,
             controller.signal,
-            round,
           );
           next = {
             taskId: requestTaskId,
@@ -181,7 +180,7 @@ export function useTaskActivity({
             hasMore: page.truncated,
           };
         } else {
-          next = await readLoadedRange(client, requestTaskId, usablePrevious, round, controller.signal);
+          next = await readLoadedRange(client, requestTaskId, usablePrevious, null, controller.signal);
         }
         if (!isCurrent()) {
           return;

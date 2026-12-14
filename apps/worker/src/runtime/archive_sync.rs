@@ -36,8 +36,10 @@ impl RuntimeCore {
             return;
         }
         let path = record.events_path();
+        let parsed =
+            execution::load_activity_checkpoint(&record.task_dir.join("activity.json")).offset;
         let archive = match tokio::task::spawn_blocking(move || compress_events(&path)).await {
-            Ok(Ok(archive)) if archive.raw_length >= record.activity.offset => archive,
+            Ok(Ok(archive)) if archive.raw_length >= parsed => archive,
             Ok(Err(error)) => {
                 if error.kind() == std::io::ErrorKind::InvalidData {
                     entry.archive_blocked.store(true, Ordering::Relaxed);

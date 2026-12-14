@@ -5,7 +5,7 @@
 
 use rusqlite::Connection;
 
-const FORMAT: i64 = 0x4D59_5203; // MYR, format 3
+const FORMAT: i64 = 0x4D59_5204; // MYR, format 4
 
 use protocol::DEFAULT_HUB_PROMPT;
 
@@ -155,8 +155,7 @@ CREATE TABLE IF NOT EXISTS task_dependencies (
 );
 
 -- One row per contiguous interval of actual work. Round numbers are Task-local from 1.
--- Progress is Round-local; step counts derive from `progress_json`, never a stored counter.
--- `result_seq` references the canonical final output Activity of the same Task and Round.
+-- Progress, Result text and Usage are Round-owned. None of them reference Activity.
 CREATE TABLE IF NOT EXISTS task_rounds (
     task_id                  TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     number                   INTEGER NOT NULL,
@@ -169,62 +168,24 @@ CREATE TABLE IF NOT EXISTS task_rounds (
     progress_observed_at_ms  INTEGER,
     progress_first_accepted_at_ms INTEGER,
     progress_received_at_ms  INTEGER,
-    result_seq               INTEGER,
+    result_text              TEXT,
+    result_observed_at_ms    INTEGER,
     PRIMARY KEY (task_id, number),
-    CHECK (number > 0),
-    FOREIGN KEY (task_id, number, result_seq)
-        REFERENCES task_activity(task_id, round_number, seq)
-        DEFERRABLE INITIALLY DEFERRED
+    CHECK (number > 0)
 );
 
 -- At most one open Round per Task.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_task_rounds_open
     ON task_rounds(task_id) WHERE ended_at_ms IS NULL;
 
--- Task-global Activity sequence with an optional Round association. A Round association
--- must name a real Round of the same Task; an Activity with no Round stays valid.
+-- Task-global Activity sequence. Items are not attributed to a Round.
 CREATE TABLE IF NOT EXISTS task_activity (
     task_id      TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     seq          INTEGER NOT NULL,
-    round_number INTEGER,
     parent_seq   INTEGER,
     payload_json TEXT NOT NULL,
-    PRIMARY KEY (task_id, seq),
-    FOREIGN KEY (task_id, round_number)
-        REFERENCES task_rounds(task_id, number)
-        DEFERRABLE INITIALLY DEFERRED
+    PRIMARY KEY (task_id, seq)
 );
-
--- The parent key for Round -> canonical output and Activity -> Round references. The
--- unique index also serves every `(task_id, round_number, seq)` lookup; a second
--- non-unique index on the same columns would only add write cost.
-CREATE UNIQUE INDEX IF NOT EXISTS idx_task_activity_round_seq
-    ON task_activity(task_id, round_number, seq);
-
--- Fresh installations never create the former duplicate index; a development database that
--- predates this cutover may still carry it, so remove it once on open.
-DROP INDEX IF EXISTS idx_task_activity_round;
-
--- The canonical final output of a Round is frozen once referenced: replay may not rewrite it.
-CREATE TRIGGER IF NOT EXISTS task_activity_result_frozen
-BEFORE UPDATE ON task_activity
-WHEN OLD.payload_json IS NOT NEW.payload_json AND EXISTS (
-    SELECT 1 FROM task_rounds r
-    WHERE r.task_id = OLD.task_id AND r.number = OLD.round_number AND r.result_seq = OLD.seq
-)
-BEGIN
-    SELECT RAISE(ABORT, 'the canonical Round output is immutable');
-END;
-
-CREATE TRIGGER IF NOT EXISTS task_activity_result_frozen_delete
-BEFORE DELETE ON task_activity
-WHEN EXISTS (
-    SELECT 1 FROM task_rounds r
-    WHERE r.task_id = OLD.task_id AND r.number = OLD.round_number AND r.result_seq = OLD.seq
-)
-BEGIN
-    SELECT RAISE(ABORT, 'the canonical Round output is immutable');
-END;
 
 -- Only verified whole archives enter SQLite.
 CREATE TABLE task_archives (

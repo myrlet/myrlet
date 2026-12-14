@@ -701,7 +701,7 @@ async fn ownership_and_activity_use_the_task_scoped_routes() {
     assert_eq!(taken.id, TaskId::new("ABCDEFGHJKMNPQRS"));
 
     let page = client
-        .get_task_activity(&TaskId::new("ABCDEFGHJKMNPQRS"), Some(4), Some(10), Some(2))
+        .get_task_activity(&TaskId::new("ABCDEFGHJKMNPQRS"), Some(4), Some(10))
         .await
         .unwrap();
     assert_eq!(page.task_id, TaskId::new("ABCDEFGHJKMNPQRS"));

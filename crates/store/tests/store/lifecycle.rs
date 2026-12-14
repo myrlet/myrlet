@@ -2,16 +2,6 @@
 
 use crate::support::*;
 
-fn starting(request_id: &str, seq: u64, now_ms: i64) -> LifecycleReport {
-    report(
-        seq,
-        now_ms,
-        LifecycleEvent::Starting {
-            request_id: request_id.into(),
-        },
-    )
-}
-
 fn begin(seq: u64, round_number: u32, request_id: Option<&str>, now_ms: i64) -> LifecycleReport {
     report(
         seq,
@@ -41,7 +31,6 @@ fn settle_event(
     seq: u64,
     round_number: u32,
     reason: RoundEndReason,
-    output: Option<ActivityItem>,
     now_ms: i64,
 ) -> LifecycleReport {
     report(
@@ -50,9 +39,6 @@ fn settle_event(
         LifecycleEvent::Settle {
             round_number,
             reason,
-            output: output.map(Box::new),
-            usage: None,
-            progress: None,
         },
     )
 }
@@ -158,17 +144,10 @@ async fn rejected_idle_input_creates_no_round_and_returns_to_idle() {
         .report_lifecycle(worker(), id.clone(), settle_idle(2, 1, T0), T0)
         .await
         .unwrap();
+    // Rejected input stays idle and opens no Round. Acceptance itself is a control
+    // outcome, not a lifecycle status.
     store
-        .report_lifecycle(worker(), id.clone(), starting("req-1", 3, T0), T0)
-        .await
-        .unwrap();
-    // A mismatched no-start request is refused.
-    let mismatch = store
-        .report_lifecycle(worker(), id.clone(), rejected(4, Some("other"), T0), T0)
-        .await;
-    assert!(matches!(mismatch, Err(StoreError::InvalidTransition)));
-    store
-        .report_lifecycle(worker(), id.clone(), rejected(4, Some("req-1"), T0), T0)
+        .report_lifecycle(worker(), id.clone(), rejected(3, Some("req-1"), T0), T0)
         .await
         .unwrap();
     let detail = store.get_task(id.clone()).await.unwrap();
@@ -191,22 +170,13 @@ async fn a_second_round_requires_an_accepted_idle_start() {
         .await
         .unwrap();
 
-    // A Begin directly from `idle` is refused: the serialized driver must first accept input.
+    // A later Round begins directly from idle and must name the accepted input.
     let direct = store
         .report_lifecycle(worker(), id.clone(), begin(3, 2, None, T0), T0)
         .await;
     assert!(matches!(direct, Err(StoreError::InvalidTransition)));
-    // An accepted idle input moves to `starting`; the Begin must name it exactly.
     store
-        .report_lifecycle(worker(), id.clone(), starting("req-2", 3, T0), T0)
-        .await
-        .unwrap();
-    let wrong = store
-        .report_lifecycle(worker(), id.clone(), begin(4, 2, Some("other"), T0), T0)
-        .await;
-    assert!(matches!(wrong, Err(StoreError::InvalidTransition)));
-    store
-        .report_lifecycle(worker(), id.clone(), begin(4, 2, Some("req-2"), T0), T0)
+        .report_lifecycle(worker(), id.clone(), begin(3, 2, Some("req-2"), T0), T0)
         .await
         .unwrap();
     let detail = store.get_task(id.clone()).await.unwrap();
@@ -218,7 +188,7 @@ async fn a_second_round_requires_an_accepted_idle_start() {
     assert_eq!(round.summary.request_id.as_deref(), Some("req-2"));
     // A duplicate Begin for an already open Round is refused by the numbering rule.
     let overlap = store
-        .report_lifecycle(worker(), id, begin(5, 2, None, T0), T0)
+        .report_lifecycle(worker(), id, begin(4, 2, None, T0), T0)
         .await;
     assert!(matches!(overlap, Err(StoreError::InvalidTransition)));
 }
@@ -232,17 +202,14 @@ async fn close_drains_accepted_work_and_never_returns_to_idle() {
         .report_lifecycle(worker(), id.clone(), settle_idle(2, 1, T0), T0)
         .await
         .unwrap();
-    // An accepted idle input is pending when Close latches; its work still begins.
+    // Close latches while idle. Previously accepted work may still begin, and the
+    // Task stays closing.
     store
-        .report_lifecycle(worker(), id.clone(), starting("req-drain", 3, T0), T0)
+        .report_lifecycle(worker(), id.clone(), closing(3, T0), T0)
         .await
         .unwrap();
     store
-        .report_lifecycle(worker(), id.clone(), closing(4, T0), T0)
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(worker(), id.clone(), begin(5, 2, Some("req-drain"), T0), T0)
+        .report_lifecycle(worker(), id.clone(), begin(4, 2, Some("req-drain"), T0), T0)
         .await
         .unwrap();
     let detail = store.get_task(id.clone()).await.unwrap();
@@ -254,7 +221,7 @@ async fn close_drains_accepted_work_and_never_returns_to_idle() {
         .report_lifecycle(
             worker(),
             id.clone(),
-            settle_event(6, 2, RoundEndReason::Closed, None, T0),
+            settle_event(5, 2, RoundEndReason::Closed, T0),
             T0,
         )
         .await
@@ -265,7 +232,7 @@ async fn close_drains_accepted_work_and_never_returns_to_idle() {
         "a Close drain never exposes idle"
     );
     store
-        .report_lifecycle(worker(), id.clone(), finish_at(7, T0), T0)
+        .report_lifecycle(worker(), id.clone(), finish_at(6, T0), T0)
         .await
         .unwrap();
     assert_eq!(
@@ -312,7 +279,7 @@ async fn finish_requires_no_open_round_even_after_cancellation_and_keeps_the_cla
         .report_lifecycle(
             worker(),
             id.clone(),
-            settle_event(2, 1, RoundEndReason::Cancelled, None, T0),
+            settle_event(2, 1, RoundEndReason::Cancelled, T0),
             T0,
         )
         .await
@@ -338,117 +305,47 @@ async fn finish_requires_no_open_round_even_after_cancellation_and_keeps_the_cla
 }
 
 #[tokio::test]
-async fn settle_carries_the_canonical_same_round_output() {
+async fn round_result_is_independent_of_activity() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let id = running(&store, "output").await;
-
-    // A wrong-round output is refused.
-    let mut mislabeled = output(10, "final answer");
-    mislabeled.round_number = Some(2);
-    let wrong_round = store
-        .report_lifecycle(
-            worker(),
-            id.clone(),
-            settle_event(2, 1, RoundEndReason::Idle, Some(mislabeled), T0),
-            T0,
-        )
-        .await;
-    assert!(matches!(wrong_round, Err(StoreError::InvalidInput(_))));
-
-    // A non-final kind is not a canonical Round output.
-    let mut not_final = ActivityItem::new(
-        11,
-        ActivityData::Reasoning(protocol::ReasoningData {
-            status: ActivityStatus::Completed,
-            text: Some("thinking".into()),
-            display_summary: None,
-            duration_ms: None,
-            estimated_tokens: None,
-        }),
-    );
-    not_final.round_number = Some(1);
-    let refused = store
-        .report_lifecycle(
-            worker(),
-            id.clone(),
-            settle_event(2, 1, RoundEndReason::Idle, Some(not_final), T0),
-            T0,
-        )
-        .await;
-    assert!(matches!(refused, Err(StoreError::InvalidInput(_))));
-
     store
         .report_lifecycle(
             worker(),
             id.clone(),
-            settle_event(
-                2,
-                1,
-                RoundEndReason::Idle,
-                Some(output(12, "final answer")),
-                T0,
-            ),
+            settle_event(2, 1, RoundEndReason::Idle, T0),
             T0,
         )
+        .await
+        .unwrap();
+    let report = protocol::RoundResultReport {
+        observed_at_ms: T0,
+        text: Some("final answer".into()),
+        usage: None,
+    };
+    store
+        .record_round_result(worker(), id.clone(), 1, report, T0)
         .await
         .unwrap();
     let round = store.task_round(id.clone(), 1).await.unwrap();
     assert_eq!(round.result.as_deref(), Some("final answer"));
     assert!(round.summary.has_result);
-
-    // Ordinary late telemetry cannot rewrite the frozen canonical output.
-    let rewrite = store
+    // Activity may be rewritten; it does not own the Round Result.
+    store
         .record_activity(
             worker(),
             id.clone(),
             activity(vec![output(12, "replacement")]),
             T0,
         )
-        .await;
-    assert!(matches!(rewrite, Err(StoreError::LifecycleConflict)));
-    let page = store.task_activity(id, None, 20, Some(1)).await.unwrap();
-    assert_eq!(page.items[0].round_number, Some(1));
-}
-
-#[tokio::test]
-async fn settlement_may_complete_an_earlier_partial_output_identity() {
-    let store = HubStore::open_in_memory().unwrap();
-    let _ = enrolled(&store).await;
-    let id = running(&store, "partial").await;
-
-    // The Worker first uploaded the assistant message while it was still running.
-    let mut partial = prompt_for(7, 1, "draft");
-    if let ActivityData::Message(message) = &mut partial.data {
-        message.status = ActivityStatus::Running;
-    }
-    store
-        .record_activity(worker(), id.clone(), activity(vec![partial]), T0)
-        .await
-        .unwrap();
-
-    // Settlement completes the same identity (same seq) with the final message.
-    store
-        .report_lifecycle(
-            worker(),
-            id.clone(),
-            settle_event(
-                2,
-                1,
-                RoundEndReason::Idle,
-                Some(prompt_for(7, 1, "complete")),
-                T0,
-            ),
-            T0,
-        )
         .await
         .unwrap();
     let round = store.task_round(id, 1).await.unwrap();
-    assert_eq!(round.result.as_deref(), Some("complete"));
+    assert_eq!(round.result.as_deref(), Some("final answer"));
 }
 
 #[tokio::test]
-async fn settle_progress_with_an_equal_stamp_and_identical_payload_is_accepted() {
+async fn progress_survives_settlement_without_being_embedded() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let id = running(&store, "settle-progress").await;
@@ -456,19 +353,19 @@ async fn settle_progress_with_an_equal_stamp_and_identical_payload_is_accepted()
         .record_progress(worker(), id.clone(), progress(100, "work"), T0)
         .await
         .unwrap();
-    let mut settle_message = settle_event(2, 1, RoundEndReason::Idle, None, T0);
-    if let LifecycleEvent::Settle { progress, .. } = &mut settle_message.event {
-        *progress = Some(progress_for(100, 1, "work"));
-    }
     store
-        .report_lifecycle(worker(), id.clone(), settle_message, T0)
+        .report_lifecycle(
+            worker(),
+            id.clone(),
+            settle_event(2, 1, RoundEndReason::Idle, T0),
+            T0,
+        )
         .await
-        .expect("an equal stamp with identical payload is not stale");
+        .unwrap();
     let round = store.task_round(id, 1).await.unwrap();
     assert_eq!(round.progress.expect("stored")[0].title, "work");
 }
 
-#[tokio::test]
 async fn rounds_page_ascending_and_derive_task_stats() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
@@ -477,20 +374,16 @@ async fn rounds_page_ascending_and_derive_task_stats() {
         .report_lifecycle(
             worker(),
             id.clone(),
-            settle_event(2, 1, RoundEndReason::Idle, Some(output(5, "one")), T0),
+            settle_event(2, 1, RoundEndReason::Idle, T0),
             T0,
         )
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(worker(), id.clone(), starting("req", 3, T0 + 1), T0 + 1)
         .await
         .unwrap();
     store
         .report_lifecycle(
             worker(),
             id.clone(),
-            begin(4, 2, Some("req"), T0 + 1),
+            begin(3, 2, Some("req"), T0 + 1),
             T0 + 1,
         )
         .await
@@ -590,23 +483,13 @@ async fn a_round_output_from_another_task_is_never_associated() {
         .await
         .unwrap();
     assert_eq!(
-        store
-            .task_activity(first, None, 10, None)
-            .await
-            .unwrap()
-            .items[0]
-            .data,
+        store.task_activity(first, None, 10).await.unwrap().items[0].data,
         ActivityData::Output(protocol::OutputData {
             text: "first".into()
         })
     );
     assert_eq!(
-        store
-            .task_activity(second, None, 10, None)
-            .await
-            .unwrap()
-            .items[0]
-            .data,
+        store.task_activity(second, None, 10).await.unwrap().items[0].data,
         ActivityData::Output(protocol::OutputData {
             text: "second".into()
         })

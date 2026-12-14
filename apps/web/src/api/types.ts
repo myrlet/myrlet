@@ -333,8 +333,6 @@ export interface ActivityEnvelope {
   seq: number;
   /** The `seq` of a known logical parent item in this Task, when reported. */
   parentSeq?: number | null;
-  /** The Task-local Round this item belongs to; absent when not attributable. */
-  roundNumber?: number | null;
   /** Source time in Unix milliseconds; absent when the source provides none. */
   timestampMs?: number | null;
   sourceType?: string | null;
@@ -366,7 +364,7 @@ export type ActivityItem = ActivityEnvelope &
 /** Each Activity kind selects one of the wire payloads above. */
 export type ActivityKind = ActivityItem["kind"];
 
-/** `GET /v1/tasks/{id}/activity?after=<seq>&round=<n>&limit=<n>` response. */
+/** `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` response. Activity is Task-scoped. */
 export interface TaskActivityResponse {
   taskId: TaskId;
   items: ActivityItem[];

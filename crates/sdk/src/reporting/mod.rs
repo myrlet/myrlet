@@ -15,9 +15,9 @@ use protocol::{
 };
 use protocol::{
     ClaimTaskRequest, ClaimTaskResponse, ErrorResponse, LifecycleReceipt, LifecycleReport,
-    ProgressReceipt, ProgressReportRequest, ResultReceipt, ResultReportRequest, TaskId,
-    TaskReadResponse, TaskRecord, WorkerMetricsReportReceipt, WorkerMetricsReportRequest,
-    WorkerResultView, CONNECTION_ID_HEADER,
+    ProgressReceipt, ProgressReportRequest, ResultReceipt, ResultReportRequest, RoundResultReceipt,
+    RoundResultReport, TaskId, TaskReadResponse, TaskRecord, WorkerMetricsReportReceipt,
+    WorkerMetricsReportRequest, WorkerResultView, CONNECTION_ID_HEADER,
 };
 use serde::Serialize;
 
@@ -139,6 +139,26 @@ impl HubReporter {
             .await?;
         serde_json::from_slice(&body)
             .map_err(|error| ReportError::Decode(format!("invalid Lifecycle receipt: {error}")))
+    }
+
+    /// Report Round-owned Result text and Usage. Independent of lifecycle and Activity.
+    pub async fn post_round_result(
+        &self,
+        connection_id: &str,
+        task_id: &TaskId,
+        number: u32,
+        report: &RoundResultReport,
+    ) -> Result<RoundResultReceipt, ReportError> {
+        let body = self
+            .post(
+                connection_id,
+                task_id,
+                &format!("rounds/{number}/result"),
+                report,
+            )
+            .await?;
+        serde_json::from_slice(&body)
+            .map_err(|error| ReportError::Decode(format!("invalid Round result receipt: {error}")))
     }
 
     /// Reconcile the Hub copy with the current local Result (`Some` writes, `None` clears).

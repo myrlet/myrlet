@@ -59,12 +59,12 @@ describe("Round reads", () => {
     expect(fetch.mock.calls[0][0]).toBe("https://hub.test/v1/tasks/t1/rounds/3");
   });
 
-  it("adds the round filter to the Activity read", async () => {
+  it("reads Activity without a Round filter", async () => {
     const fetch = vi.fn().mockResolvedValue(json({ taskId: "t1", items: [], nextSeq: null, truncated: false }));
     vi.stubGlobal("fetch", fetch);
-    await client.getTaskActivity("t1", null, 100, undefined, 2);
+    await client.getTaskActivity("t1", null, 100);
     const url = new URL(fetch.mock.calls[0][0]);
     expect(url.pathname).toBe("/v1/tasks/t1/activity");
-    expect(url.searchParams.get("round")).toBe("2");
+    expect(url.searchParams.get("round")).toBeNull();
   });
 });

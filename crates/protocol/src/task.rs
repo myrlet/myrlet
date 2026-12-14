@@ -119,7 +119,8 @@ impl TaskStatus {
     /// `finished`, and leaves it `held` otherwise. An explicit manual trigger releases a
     /// `draft` to `queued` or `held` by the same readiness rule. A committed claim moves a
     /// `queued` Task to `starting`; the serialized Worker lifecycle then opens a Round
-    /// (`running`), settles it (`idle`), or accepts a graceful Close (`closing`). An edit
+    /// (`running`). A later Manual Round begins directly from `idle`. Settlement returns a
+    /// Manual Task to `idle` or accepts a graceful Close (`closing`). An edit
     /// that makes a `queued` Task wait on a non-`finished` dependency moves it back to
     /// `held`. Cancellation is allowed from every non-terminal state and is never
     /// overwritten. Finish is reachable only from `starting` (no launch happened), `idle`,
@@ -142,7 +143,7 @@ impl TaskStatus {
                 | (Starting, Finished)
                 | (Running, Idle)
                 | (Running, Closing)
-                | (Idle, Starting)
+                | (Idle, Running)
                 | (Idle, Closing)
                 | (Idle, Finished)
                 | (Closing, Finished)
@@ -817,9 +818,9 @@ mod tests {
             !TaskStatus::Running.can_transition_to(TaskStatus::Finished),
             "an open Round must settle to idle or closing before Finish"
         );
-        assert!(TaskStatus::Idle.can_transition_to(TaskStatus::Starting));
+        assert!(!TaskStatus::Idle.can_transition_to(TaskStatus::Starting));
         assert!(TaskStatus::Idle.can_transition_to(TaskStatus::Closing));
-        assert!(!TaskStatus::Idle.can_transition_to(TaskStatus::Running));
+        assert!(TaskStatus::Idle.can_transition_to(TaskStatus::Running));
         assert!(TaskStatus::Closing.can_transition_to(TaskStatus::Finished));
         assert!(!TaskStatus::Closing.can_transition_to(TaskStatus::Idle));
         assert!(TaskStatus::Closing.can_transition_to(TaskStatus::Cancelled));
@@ -854,7 +855,7 @@ mod tests {
             (Running, Idle),
             (Running, Closing),
             (Running, Cancelled),
-            (Idle, Starting),
+            (Idle, Running),
             (Idle, Closing),
             (Idle, Finished),
             (Idle, Cancelled),

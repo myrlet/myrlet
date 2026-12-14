@@ -57,9 +57,6 @@ pub(crate) async fn settle(store: &HubStore, id: &TaskId, now_ms: i64) {
                 LifecycleEvent::Settle {
                     round_number: 1,
                     reason: RoundEndReason::Closed,
-                    output: None,
-                    progress: None,
-                    usage: None,
                 },
             ),
             now_ms,
@@ -124,9 +121,6 @@ pub(crate) fn settle_idle(seq: u64, round_number: u32, now_ms: i64) -> Lifecycle
         LifecycleEvent::Settle {
             round_number,
             reason: RoundEndReason::Idle,
-            output: None,
-            usage: None,
-            progress: None,
         },
     )
 }
@@ -142,7 +136,6 @@ pub(crate) fn output_for(seq: u64, round_number: u32, text: &str) -> ActivityIte
         seq,
         ActivityData::Output(protocol::OutputData { text: text.into() }),
     );
-    item.round_number = Some(round_number);
     item
 }
 
@@ -154,7 +147,6 @@ pub(crate) fn output(seq: u64, text: &str) -> ActivityItem {
 /// A completed assistant message carrying an explicit Round association.
 pub(crate) fn prompt_for(seq: u64, round_number: u32, text: &str) -> ActivityItem {
     let mut item = prompt(seq, text);
-    item.round_number = Some(round_number);
     item
 }
 

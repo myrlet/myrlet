@@ -119,7 +119,7 @@ impl RuntimeCore {
                                 started_at_ms,
                                 ended_at_ms: None,
                                 request_id: None,
-                                output_seq: None,
+                                result_text: None,
                                 usage: None,
                             });
                         }

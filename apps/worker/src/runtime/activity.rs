@@ -341,7 +341,6 @@ fn split_prefix(
 /// ordinary `data`.
 fn oversized_placeholder(item: &ActivityItem, bytes: usize) -> ActivityItem {
     let mut placeholder = ActivityItem::omitted(item.seq, bytes as u64);
-    placeholder.round_number = item.round_number;
     placeholder.parent_seq = item.parent_seq;
     placeholder.timestamp_ms = item.timestamp_ms;
     placeholder

@@ -6,11 +6,11 @@
 //! or conflicting report is refused. Rounds open only on actual execution evidence, settle
 //! only through an explicit `Settle`, and Finish is the only proof that releases the claim.
 
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, Transaction};
 
 use protocol::{
-    ActivityData, ActivityItem, ActivityStatus, HubEventEnvelope, LifecycleEvent, LifecycleReceipt,
-    LifecycleReport, MessageRole, RoundEndReason, TaskId, TaskStatus, WorkerId,
+    HubEventEnvelope, LifecycleEvent, LifecycleReceipt, LifecycleReport, RoundEndReason, TaskId,
+    TaskStatus, WorkerId,
 };
 
 use crate::error::StoreError;
@@ -101,7 +101,6 @@ pub fn record_lifecycle(
 
 fn event_kind(event: &LifecycleEvent) -> &'static str {
     match event {
-        LifecycleEvent::Starting { .. } => "starting",
         LifecycleEvent::Begin { .. } => "begin",
         LifecycleEvent::Rejected { .. } => "rejected",
         LifecycleEvent::Closing => "closing",
@@ -114,15 +113,11 @@ fn cancelled(task: &TaskRow) -> bool {
     task.status == Some(TaskStatus::Cancelled)
 }
 
-/// Whether `request_id` matches the accepted idle input exactly (both absent, or equal).
-fn matches_pending(claim: &crate::task_row::ClaimRow, request_id: Option<&str>) -> bool {
-    claim.pending_start_request_id.as_deref() == request_id
-}
-
 /// Apply one transition to the stored Task inside the serialized transaction.
 ///
 /// Round start and end use the Worker-observed `observedAtMs`, never the Hub ingest time, so
-/// a reconnecting Worker's report keeps the real boundary.
+/// a reconnecting Worker's report keeps the real boundary. An accepted Append is not a
+/// lifecycle event: the Task stays `idle` until `Begin`.
 fn apply(
     tx: &Transaction<'_>,
     task: &mut TaskRow,
@@ -131,61 +126,48 @@ fn apply(
     now_ms: i64,
 ) -> Result<(), StoreError> {
     let observed = report.observed_at_ms;
-    // The Worker clock describes execution intervals. Only the Hub clock controls
-    // ordering of catalog reads, retention, dependency release and terminal stamps.
     let manual = || {
         task.definition()
             .map(|def| def.execution.completion_policy == protocol::CompletionPolicy::Manual)
     };
     match &report.event {
-        LifecycleEvent::Starting { request_id } => {
-            if !manual()?
-                || (!cancelled(task) && task.status != Some(TaskStatus::Idle))
-                || task
-                    .claim
-                    .as_ref()
-                    .is_some_and(|claim| claim.pending_start_request_id.is_some())
-                || crate::rounds::open_round(tx, &task.id)?.is_some()
-            {
-                return Err(StoreError::InvalidTransition);
-            }
-            if !cancelled(task) {
-                transition_task(tx, task, TaskStatus::Starting, now_ms)?;
-                task.status = Some(TaskStatus::Starting);
-            }
-            tx.execute(
-                "UPDATE task_claims SET pending_start_request_id = ?1 WHERE task_id = ?2",
-                params![request_id, task.id.as_str()],
-            )?;
-            if let Some(claim) = task.claim.as_mut() {
-                claim.pending_start_request_id = Some(request_id.clone());
-            }
-        }
         LifecycleEvent::Begin {
             round_number,
             request_id,
         } => {
-            let claim = task.claim.as_ref().ok_or(StoreError::InvalidTransition)?;
+            if task.claim.is_none() {
+                return Err(StoreError::InvalidTransition);
+            }
             let latest = crate::rounds::latest_number(tx, &task.id)?;
             if latest.checked_add(1) != Some(*round_number) {
                 return Err(StoreError::InvalidTransition);
             }
-            // Begin is only legal from `starting` (round 1 after a claim, or a new round after
-            // an accepted idle input) or from `closing` for a previously accepted pending
-            // start. It is never legal directly from `idle` or `running`.
-            match task.status {
-                Some(TaskStatus::Starting)
-                | Some(TaskStatus::Closing)
-                | Some(TaskStatus::Cancelled) => {}
-                _ => return Err(StoreError::InvalidTransition),
-            }
-            if !matches_pending(claim, request_id.as_deref()) {
+            if crate::rounds::open_round(tx, &task.id)?.is_some() {
                 return Err(StoreError::InvalidTransition);
             }
-            if *round_number > 1 && claim.pending_start_request_id.is_none() {
-                // Rounds after the first require a real accepted idle boundary, including
-                // while draining an order that was sequenced before cancellation.
-                return Err(StoreError::InvalidTransition);
+            let first = *round_number == 1;
+            if first {
+                if request_id.is_some() {
+                    return Err(StoreError::InvalidTransition);
+                }
+                match task.status {
+                    Some(TaskStatus::Starting)
+                    | Some(TaskStatus::Closing)
+                    | Some(TaskStatus::Cancelled) => {}
+                    _ => return Err(StoreError::InvalidTransition),
+                }
+            } else {
+                if request_id.is_none()
+                    || !manual()? && task.status != Some(TaskStatus::Closing) && !cancelled(task)
+                {
+                    return Err(StoreError::InvalidTransition);
+                }
+                match task.status {
+                    Some(TaskStatus::Idle)
+                    | Some(TaskStatus::Closing)
+                    | Some(TaskStatus::Cancelled) => {}
+                    _ => return Err(StoreError::InvalidTransition),
+                }
             }
             crate::rounds::insert_open_round(
                 tx,
@@ -194,25 +176,21 @@ fn apply(
                 request_id.as_deref(),
                 observed,
             )?;
-            tx.execute(
-                "UPDATE task_claims SET pending_start_request_id = NULL WHERE task_id = ?1",
-                params![task.id.as_str()],
-            )?;
-            if task.status != Some(TaskStatus::Cancelled) {
-                // Beginning while Closing keeps `closing`: the drain already latched.
-                if task.status == Some(TaskStatus::Starting) {
-                    transition_task(tx, task, TaskStatus::Running, now_ms)?;
-                    task.status = Some(TaskStatus::Running);
-                }
+            if !cancelled(task)
+                && matches!(
+                    task.status,
+                    Some(TaskStatus::Starting) | Some(TaskStatus::Idle)
+                )
+            {
+                transition_task(tx, task, TaskStatus::Running, now_ms)?;
+                task.status = Some(TaskStatus::Running);
             }
         }
         LifecycleEvent::Rejected { request_id } => {
-            if task.status != Some(TaskStatus::Starting) && !cancelled(task) {
-                return Err(StoreError::InvalidTransition);
-            }
-            let claim = task.claim.as_ref().ok_or(StoreError::InvalidTransition)?;
-            // A rejected input must name the same accepted idle input it claims to reject.
-            if !matches_pending(claim, request_id.as_deref()) {
+            let startup = task.status == Some(TaskStatus::Starting) && request_id.is_none();
+            let idle_input =
+                task.status == Some(TaskStatus::Idle) && request_id.is_some() && manual()?;
+            if !startup && !idle_input && !cancelled(task) {
                 return Err(StoreError::InvalidTransition);
             }
             tx.execute(
@@ -220,7 +198,7 @@ fn apply(
                  last_rejected_request_id = ?1 WHERE task_id = ?2",
                 params![request_id, task.id.as_str()],
             )?;
-            if !cancelled(task) {
+            if startup && !cancelled(task) {
                 let next = if manual()? {
                     TaskStatus::Idle
                 } else {
@@ -242,9 +220,6 @@ fn apply(
         LifecycleEvent::Settle {
             round_number,
             reason,
-            output,
-            usage,
-            progress,
         } => {
             if *reason == RoundEndReason::Idle
                 && (!manual()? || task.status == Some(TaskStatus::Closing))
@@ -252,31 +227,12 @@ fn apply(
                 return Err(StoreError::InvalidTransition);
             }
             let round = crate::rounds::require_open_round(tx, &task.id, *round_number)?;
-            let mut result_seq = None;
-            if let Some(output) = output {
-                store_output(tx, &task.id, *round_number, output)?;
-                result_seq = Some(output.seq);
-            }
-            if let Some(progress) = progress {
-                store_progress(tx, &task.id, *round_number, progress, now_ms)?;
-            }
-            crate::rounds::close_round(
-                tx,
-                &task.id,
-                *round_number,
-                *reason,
-                observed,
-                usage.as_ref(),
-                result_seq,
-            )?;
+            crate::rounds::close_round(tx, &task.id, *round_number, *reason, observed)?;
             debug_assert_eq!(round.number, *round_number);
             if cancelled(task) || task.status == Some(TaskStatus::Closing) {
-                // Cancellation is terminal; a latched Close drain stays `closing` even when a
-                // pending prompt's accepted work settles.
                 return Ok(());
             }
             if task.status != Some(TaskStatus::Running) {
-                // Only an open, actually running Round settles into a business transition.
                 return Err(StoreError::InvalidTransition);
             }
             let next = match reason {
@@ -290,13 +246,10 @@ fn apply(
             task.status = Some(next);
         }
         LifecycleEvent::Finish => {
-            // Finish is only proof that no Round remains open. An open Round — including on a
-            // cancelled Task — must be settled first.
             if crate::rounds::open_round(tx, &task.id)?.is_some() {
                 return Err(StoreError::InvalidTransition);
             }
             if task.status.is_some_and(|status| status.is_terminal()) {
-                // Cancelled already: release the claim, never rewrite the terminal status.
             } else {
                 match task.status {
                     Some(TaskStatus::Starting)
@@ -324,79 +277,4 @@ fn apply(
         }
     }
     Ok(())
-}
-
-/// Persist the canonical output Activity of a Round.
-///
-/// Ordinary late telemetry can never rewrite a row that is already canonical (the frozen
-/// trigger refuses the update). Settlement may complete an earlier partial item with the same
-/// identity, which is the one permitted rewrite.
-fn store_output(
-    tx: &Transaction<'_>,
-    task_id: &TaskId,
-    round_number: u32,
-    item: &ActivityItem,
-) -> Result<(), StoreError> {
-    let previous: Option<String> = tx
-        .query_row(
-            "SELECT payload_json FROM task_activity WHERE task_id=?1 AND seq=?2",
-            params![
-                task_id.as_str(),
-                i64::try_from(item.seq)
-                    .map_err(|_| StoreError::invalid("activity sequence out of range"))?
-            ],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if let Some(previous) = previous {
-        let prev: ActivityItem = serde_json::from_str(&previous)?;
-        if prev == *item {
-            return Ok(());
-        }
-        let partial = matches!(prev.data,ActivityData::Message(ref data) if data.role==MessageRole::Assistant && data.status==ActivityStatus::Running);
-        if !partial
-            || !matches!(item.data, ActivityData::Message(_))
-            || prev.source_id != item.source_id
-            || prev.round_number != Some(round_number)
-        {
-            return Err(StoreError::LifecycleConflict);
-        }
-    }
-    crate::activity::upsert_item(tx, task_id, item)?;
-    Ok(())
-}
-
-fn store_progress(
-    tx: &Transaction<'_>,
-    task_id: &TaskId,
-    round_number: u32,
-    progress: &protocol::ProgressReportRequest,
-    observed_at_ms: i64,
-) -> Result<(), StoreError> {
-    if progress.round_number != round_number {
-        return Err(StoreError::invalid("progress names a different Round"));
-    }
-    progress
-        .validate()
-        .map_err(|error| StoreError::invalid(error.to_string()))?;
-    let document = String::from_utf8(
-        progress
-            .report
-            .canonical_bytes()
-            .map_err(|error| StoreError::invalid(error.to_string()))?,
-    )
-    .map_err(|_| StoreError::invalid("progress report is not valid UTF-8"))?;
-    if let Some(stamps) = crate::rounds::progress_stamps(tx, task_id, round_number)? {
-        let identical = crate::rounds::progress_json(tx, task_id, round_number)?.as_deref()
-            == Some(document.as_str());
-        crate::progress::check_stamp(progress.observed_at_ms, stamps.observed_at_ms, identical)?;
-    }
-    crate::rounds::write_progress(
-        tx,
-        task_id,
-        round_number,
-        &document,
-        progress.observed_at_ms,
-        observed_at_ms,
-    )
 }

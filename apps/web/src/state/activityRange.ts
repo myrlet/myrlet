@@ -70,7 +70,7 @@ export async function readLoadedRange(
   let after: number | null = null;
   let extending = through === undefined;
   while (true) {
-    const page: TaskActivityResponse = await client.getTaskActivity(taskId, after, PAGE_SIZE, signal, round);
+    const page: TaskActivityResponse = await client.getTaskActivity(taskId, after, PAGE_SIZE, signal);
     const next = page.nextSeq;
     if (page.truncated && (next === null || next <= (after ?? -1))) {
       throw new Error("The Activity page did not advance.");
