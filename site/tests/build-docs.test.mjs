@@ -139,11 +139,35 @@ test('the public site uses one teal accent in both themes', async () => {
   assert.doesNotMatch(css, /#5b4fcf/);
 });
 
-test('queued and finished use distinct status glyphs', async () => {
+test('the four landing page controls match the reading order and have accessible names', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(html, /pill-queued"><span class="pill-glyph">◌<\/span>queued/);
-  assert.match(html, /pill-finished"><span class="pill-glyph">◎<\/span>finished/);
-  assert.doesNotMatch(html, /pill-finished"><span class="pill-glyph">○</);
+  const chapters = [...html.matchAll(/<section [^>]*id="([^"]+)"[^>]*>/g)];
+  const pager = html.match(/<nav class="pager"[^>]*>([\s\S]*?)<\/nav>/);
+  assert.ok(pager);
+  const buttons = [...pager[1].matchAll(/<a [^>]*href="#([^"]+)"[^>]*>/g)];
+  assert.equal(chapters.length, 4);
+  assert.deepEqual(buttons.map(link => link[1]), chapters.map(section => section[1]));
+  for (const [tag] of buttons) assert.match(tag, /aria-label="[^"]+"/);
+  for (const [tag] of chapters) {
+    assert.match(tag, /tabindex="-1"/);
+    assert.doesNotMatch(tag, /\bhidden\b/, 'without JavaScript the whole page should be readable');
+  }
+});
+
+test('landing page connects each handoff to its result and includes a static setup path', async () => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  function choices(id) {
+    const select = html.match(new RegExp(`<select id="${id}"[^>]*>([\\s\\S]*?)</select>`));
+    assert.ok(select, `missing ${id} selector`);
+    return [...select[1].matchAll(/<option value="([^"]+)"/g)].map(match => match[1]);
+  }
+  assert.deepEqual(choices('example'), ['code', 'research', 'operations']);
+  assert.deepEqual(choices('preset'), ['local', 'docker', 'audit', 'skill']);
+  assert.match(html, /<pre id="prompt-text">[^<]+getting-started\.md/);
+  assert.match(html, /href="\.\/docs\/"/);
+  assert.match(html, /href="\.\/docs\/zh\/"/);
+  assert.match(html, /<div class="stage" aria-hidden="true">\s*<svg [^>]*><use href="#myrlet-mark"/);
+  assert.doesNotMatch(html, /type="range"/);
 });
 
 test('a titled Markdown link keeps the title out of its href', () => {
