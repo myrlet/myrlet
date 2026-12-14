@@ -4,7 +4,48 @@
 use protocol as p;
 use serde_json::json;
 
-use super::support::{parse, stream, usage, CODEX};
+use super::support::{parse, stream, CODEX};
+
+#[test]
+fn restored_codex_turn_scoped_observations_without_ids_stay_ungrouped() {
+    let mut parser = execution::ActivityParser::with_round(
+        execution::HarnessKind::Codex,
+        execution::RunFacts {
+            model: Some("m".to_owned()),
+            session_id: Some("th".to_owned()),
+            turn_id: Some("current".to_owned()),
+            end_outcome: None,
+        },
+        Some(1),
+    );
+    let lines = [
+        json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
+        json!({"method":"item/completed","params":{"threadId":"th",
+            "item":{"id":"missing","type":"agentMessage","text":"missing turn id"}}}),
+        json!({"method":"thread/tokenUsage/updated","params":{"threadId":"th",
+            "tokenUsage":{"last":{"inputTokens":10,"outputTokens":2}}}}),
+        json!({"method":"item/completed","params":{"threadId":"th","turnId":"current",
+            "item":{"id":"current","type":"agentMessage","text":"current turn"}}}),
+    ];
+    let mut events = Vec::new();
+    for line in lines {
+        events.extend(parser.push_line(&line.to_string()));
+    }
+    let messages: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.data {
+            p::ActivityData::Message(data) => Some(data.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(messages, vec!["current turn"]);
+    assert!(
+        events
+            .iter()
+            .all(|event| event.source_type.as_deref() != Some("thread/tokenUsage/updated")),
+        "usage is not Activity"
+    );
+}
 
 #[test]
 fn codex_stream_projects_turns_items_and_command_exit() {
@@ -22,6 +63,20 @@ fn codex_stream_projects_turns_items_and_command_exit() {
             .count(),
         2
     );
+
+    let ends: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.data {
+            p::ActivityData::Lifecycle(data)
+                if data.scope == p::LifecycleScope::Turn
+                    && data.phase == p::LifecyclePhase::End =>
+            {
+                Some(data.stop_reason.as_deref())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ends, vec![Some("completed"), Some("completed")]);
 
     let ls = events
         .iter()
@@ -85,13 +140,6 @@ fn codex_stream_projects_turns_items_and_command_exit() {
         facts.session_id.as_deref(),
         Some("01a24fca-dc77-78f1-b9c6-6591bcce9dea")
     );
-    // Sum of every `tokenUsage.last` (four model calls across two turns), never the
-    // successive `total`s: non-cached input is (14856-6144) + (24877-6144) + (24897-24832)
-    // + (25001-24832).
-    assert_eq!(
-        facts.usage,
-        usage(Some(27679), Some(116), Some(61952), Some(0), Some(0))
-    );
 }
 
 #[test]
@@ -124,11 +172,6 @@ fn codex_errors_and_unknown_item_types_are_projected_without_becoming_messages()
     )));
     assert_eq!(facts.session_id.as_deref(), Some("th"));
     assert_eq!(facts.model.as_deref(), Some("gpt-1"));
-    // Only `last` is counted: non-cached input is 10 - 4.
-    assert_eq!(
-        facts.usage,
-        usage(Some(6), Some(2), Some(4), Some(0), Some(1))
-    );
 }
 
 #[test]
@@ -210,36 +253,6 @@ fn codex_responses_and_server_requests_never_become_activity() {
     assert_eq!(facts.model.as_deref(), Some("gpt-1"));
 }
 
-/// `thread/resume` re-announces the resumed thread's latest usage under the earlier Task's
-/// turn before this Task starts its own; only this Task's turns count (real Codex 0.172.0
-/// capture, Issue #197 acceptance).
-#[test]
-fn codex_resume_replay_of_an_earlier_turn_usage_is_not_this_tasks_usage() {
-    let usage_record = |turn: &str, input: u64, cached: u64, output: u64| {
-        json!({"method":"thread/tokenUsage/updated","params":{"threadId":"th","turnId":turn,"tokenUsage":{
-            "total":{"totalTokens":0,"inputTokens":0,"cachedInputTokens":0,"cacheWriteInputTokens":0,"outputTokens":0,"reasoningOutputTokens":0},
-            "last":{"totalTokens":input + output,"inputTokens":input,"cachedInputTokens":cached,"cacheWriteInputTokens":0,"outputTokens":output,"reasoningOutputTokens":0}}}})
-    };
-    let stream = [
-        json!({"id":2,"result":{"thread":{"id":"th","model":"m"}}}),
-        // Replayed by `thread/resume`: the earlier Task's last turn.
-        usage_record("earlier", 15093, 0, 290),
-        json!({"id":3,"result":{"turn":{"id":"mine","status":"inProgress","items":[]}}}),
-        json!({"method":"turn/started","params":{"threadId":"th","turn":{"id":"mine","status":"inProgress","items":[]}}}),
-        usage_record("mine", 16701, 14976, 96),
-        json!({"method":"turn/completed","params":{"threadId":"th","turn":{"id":"mine","status":"completed","items":[]}}}),
-    ]
-    .iter()
-    .map(ToString::to_string)
-    .collect::<Vec<_>>()
-    .join("\n");
-    let (_, facts) = parse(execution::HarnessKind::Codex, &stream);
-    assert_eq!(
-        facts.usage,
-        usage(Some(16701 - 14976), Some(96), Some(14976), Some(0), Some(0))
-    );
-}
-
 #[test]
 fn codex_run_facts_follow_only_the_opened_thread() {
     let lines = [
@@ -263,12 +276,6 @@ fn codex_run_facts_follow_only_the_opened_thread() {
     let (events, facts) = parse(execution::HarnessKind::Codex, &lines);
     assert_eq!(facts.session_id.as_deref(), Some("th_main"));
     assert_eq!(facts.model.as_deref(), Some("m-main"));
-    assert_eq!(
-        facts.usage.input_tokens,
-        Some(10),
-        "only this thread's usage"
-    );
-    assert_eq!(facts.usage.output_tokens, Some(2));
     let turn_starts = events
         .iter()
         .filter(|event| {

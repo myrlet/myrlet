@@ -413,7 +413,7 @@ fn pi_streaming_deltas_coalesce_and_an_interrupted_message_stays_incomplete() {
 }
 
 #[test]
-fn pi_repeated_snapshots_do_not_append_messages_or_double_count_usage() {
+fn pi_repeated_snapshots_do_not_append_messages() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
     let mut tailer = test_tailer(HarnessKind::Pi, ActivityCheckpoint::fresh());
@@ -423,8 +423,7 @@ fn pi_repeated_snapshots_do_not_append_messages_or_double_count_usage() {
         &json!({"type":"message_end","message":{
             "role":"assistant",
             "content":[{"type":"text","text":"done"}],
-            "model":"m",
-            "usage":{"input":10,"output":2}
+            "model":"m"
         }}),
     );
     // A transcript snapshot repeats the same message; it must not append it or its usage.
@@ -432,8 +431,7 @@ fn pi_repeated_snapshots_do_not_append_messages_or_double_count_usage() {
         &events,
         &json!({"type":"agent_end","messages":[{
             "role":"assistant",
-            "content":[{"type":"text","text":"done"}],
-            "usage":{"input":10,"output":2}
+            "content":[{"type":"text","text":"done"}]
         }]}),
     );
     let batch = tailer.poll(&events);
@@ -443,17 +441,6 @@ fn pi_repeated_snapshots_do_not_append_messages_or_double_count_usage() {
         .filter(|item| matches!(item.data, protocol::ActivityData::Message(_)))
         .collect();
     assert_eq!(messages.len(), 1, "the snapshot does not add a second row");
-    assert_eq!(
-        tailer.facts().usage,
-        protocol::Usage {
-            input_tokens: Some(10),
-            output_tokens: Some(2),
-            cache_read_tokens: None,
-            cache_write_tokens: None,
-            reasoning_tokens: None,
-        },
-        "usage is counted once"
-    );
 }
 
 #[test]
@@ -532,8 +519,8 @@ fn an_interrupted_tool_keeps_its_bounded_progress_and_becomes_incomplete() {
 }
 
 // ---------------------------------------------------------------------------
-// Restart replay: a persisted checkpoint must not double-count usage or duplicate
-// items for any native Harness stream.
+// Restart replay: a persisted checkpoint must not duplicate items for any native Harness
+// stream.
 // ---------------------------------------------------------------------------
 
 /// Run one full poll over the file and return the last batch.
@@ -556,22 +543,8 @@ fn restart(kind: HarnessKind, tailer: &ActivityTailer, _events: &Path) -> Activi
     test_tailer(kind, checkpoint)
 }
 
-fn assert_pi_usage(
-    tailer: &ActivityTailer,
-    input: u64,
-    output: u64,
-    cache_read: u64,
-    cache_write: u64,
-) {
-    let usage = tailer.facts().usage;
-    assert_eq!(usage.input_tokens, Some(input));
-    assert_eq!(usage.output_tokens, Some(output));
-    assert_eq!(usage.cache_read_tokens, Some(cache_read));
-    assert_eq!(usage.cache_write_tokens, Some(cache_write));
-}
-
 #[test]
-fn pi_restart_preserves_usage_and_does_not_duplicate_items() {
+fn pi_restart_does_not_duplicate_items() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
     let mut tailer = test_tailer(HarnessKind::Pi, ActivityCheckpoint::fresh());
@@ -581,8 +554,7 @@ fn pi_restart_preserves_usage_and_does_not_duplicate_items() {
         &json!({"type": "message_end", "message": {
             "role": "assistant",
             "content": [{"type": "text", "text": "one"}],
-            "model": "m",
-            "usage": {"input": 10, "output": 2, "cacheRead": 3, "cacheWrite": 1}
+            "model": "m"
         }}),
     );
     let first = drain(&mut tailer, &events);
@@ -590,22 +562,14 @@ fn pi_restart_preserves_usage_and_does_not_duplicate_items() {
         .items
         .iter()
         .any(|item| matches!(item.data, protocol::ActivityData::Message(_))));
-    assert_eq!(tailer.facts().usage.input_tokens, Some(10));
-
     // Restart with the accepted prefix, then observe a second turn.
     let mut resumed = restart(HarnessKind::Pi, &tailer, &events);
-    assert_eq!(
-        resumed.facts().usage.input_tokens,
-        Some(10),
-        "absorbing the accepted prefix recomputes the total once"
-    );
     append(
         &events,
         &json!({"type": "message_end", "message": {
             "role": "assistant",
             "content": [{"type": "text", "text": "two"}],
-            "model": "m",
-            "usage": {"input": 5, "output": 1, "cacheRead": 2, "cacheWrite": 0}
+            "model": "m"
         }}),
     );
     let next = drain(&mut resumed, &events);
@@ -614,11 +578,10 @@ fn pi_restart_preserves_usage_and_does_not_duplicate_items() {
         &next.items[0].data,
         ActivityData::Message(data) if data.text == "two"
     ));
-    assert_pi_usage(&resumed, 15, 3, 5, 1);
 }
 
 #[test]
-fn claude_restart_sums_result_usage_once_across_turns() {
+fn claude_restart_does_not_duplicate_items() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
     let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
@@ -648,8 +611,7 @@ fn claude_restart_sums_result_usage_once_across_turns() {
     );
 
     let mut resumed = restart(HarnessKind::Claude, &tailer, &events);
-    assert_eq!(resumed.facts().usage.input_tokens, Some(10));
-    // A second turn's result adds to the total; the trailing text is not uploaded.
+    // A second turn's result adds no Activity message; the trailing text is not uploaded.
     append(
         &events,
         &json!({"type":"result","subtype":"success","is_error":false,"result":"two","session_id":"s",
@@ -665,61 +627,6 @@ fn claude_restart_sums_result_usage_once_across_turns() {
             .all(|item| !matches!(item.data, protocol::ActivityData::Message(_))),
         "result records are not message items"
     );
-    let usage = resumed.facts().usage;
-    assert_eq!(usage.input_tokens, Some(17));
-    assert_eq!(usage.output_tokens, Some(5));
-    assert_eq!(usage.cache_read_tokens, Some(6));
-    assert_eq!(usage.cache_write_tokens, Some(1));
-}
-
-#[test]
-fn codex_restart_counts_last_usage_once_and_ignores_the_resumed_baseline() {
-    let temp = tempfile::tempdir().unwrap();
-    let events = temp.path().join("events.jsonl");
-    let mut tailer = test_tailer(HarnessKind::Codex, ActivityCheckpoint::fresh());
-    append(
-        &events,
-        &json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
-    );
-    // A resumed thread's first event already carries the whole history in `total`; only
-    // `last` counts.
-    append(
-        &events,
-        &json!({"method":"turn/started","params":{"threadId":"th","turn":{"id":"t0","items":[]}}}),
-    );
-    append(
-        &events,
-        &json!({"method":"turn/started","params":{"threadId":"th","turn":{"id":"t1","items":[]}}}),
-    );
-    append(
-        &events,
-        &json!({"method":"thread/tokenUsage/updated","params":{"threadId":"th","turnId":"t0",
-        "tokenUsage":{"total":{"totalTokens":9000,"inputTokens":9000,"cachedInputTokens":4000,"cacheWriteInputTokens":0,"outputTokens":50,"reasoningOutputTokens":7},
-                      "last":{"totalTokens":9000,"inputTokens":9000,"cachedInputTokens":4000,"cacheWriteInputTokens":0,"outputTokens":50,"reasoningOutputTokens":7}}}}),
-    );
-    drain(&mut tailer, &events);
-    assert_eq!(tailer.facts().usage.input_tokens, Some(5000));
-
-    let mut resumed = restart(HarnessKind::Codex, &tailer, &events);
-    assert_eq!(
-        resumed.facts().usage.input_tokens,
-        Some(5000),
-        "the accepted prefix is replayed exactly once"
-    );
-    // A second call on the same thread: `total` grows, `last` is this call only.
-    append(
-        &events,
-        &json!({"method":"thread/tokenUsage/updated","params":{"threadId":"th","turnId":"t1",
-        "tokenUsage":{"total":{"totalTokens":15000,"inputTokens":15000,"cachedInputTokens":9000,"cacheWriteInputTokens":0,"outputTokens":80,"reasoningOutputTokens":9},
-                      "last":{"totalTokens":6000,"inputTokens":6000,"cachedInputTokens":5000,"cacheWriteInputTokens":0,"outputTokens":30,"reasoningOutputTokens":2}}}}),
-    );
-    drain(&mut resumed, &events);
-    let usage = resumed.facts().usage;
-    // (9000-4000) + (6000-5000); never the successive `total`s.
-    assert_eq!(usage.input_tokens, Some(6000));
-    assert_eq!(usage.output_tokens, Some(80));
-    assert_eq!(usage.cache_read_tokens, Some(9000));
-    assert_eq!(usage.reasoning_tokens, Some(9));
 }
 
 #[test]

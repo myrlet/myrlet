@@ -23,7 +23,7 @@ mod shared;
 use protocol as p;
 use serde_json::json;
 
-use support::{parse, usage};
+use support::parse;
 
 #[test]
 fn unparsable_lines_are_skipped_for_every_harness() {
@@ -86,8 +86,4 @@ fn facts_accumulate_incrementally() {
         p::ActivityData::Message(data) if data.text == "working"
     ));
     assert_eq!(parser.facts().model.as_deref(), Some("m1"));
-    assert_eq!(
-        parser.facts().usage,
-        usage(Some(3), Some(4), Some(5), Some(6), None)
-    );
 }

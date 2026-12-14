@@ -139,7 +139,7 @@ impl ActivityTailer {
         }
     }
 
-    /// Run-time facts observed so far (model, session, usage).
+    /// Run-time facts observed so far (model, session, turn identity).
     pub fn facts(&self) -> &RunFacts {
         self.parser.facts()
     }

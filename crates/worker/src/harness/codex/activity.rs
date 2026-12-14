@@ -13,13 +13,7 @@
 //!
 //! The session is the thread the `thread/start` or `thread/resume` reply opened (or, before
 //! any reply, the first thread observed). Notifications of other threads — nested agents run
-//! on their own — never change run facts, usage or the timeline, mirroring the native codec.
-//!
-//! Usage comes from `thread/tokenUsage/updated.tokenUsage.last` only: `last` is this model
-//! call, while `total` is cumulative for the whole thread (a resumed thread's first `total`
-//! already includes history). Successive `last` values are summed across turns. Only updates
-//! for a turn this stream started or completed count: `thread/resume` re-announces the
-//! resumed thread's latest usage under an earlier Task's turn, which is not this Task's usage.
+//! on their own — never change run facts or the timeline, mirroring the native codec.
 
 use std::collections::{HashMap, HashSet};
 
@@ -28,8 +22,7 @@ use serde_json::{Map, Value};
 use protocol as p;
 
 use crate::activity::{
-    error_event, lifecycle_event, string_field, u64_field, ActivityEvent, RunEndOutcome, RunFacts,
-    Usage,
+    error_event, lifecycle_event, string_field, ActivityEvent, RunEndOutcome, RunFacts,
 };
 
 mod items;
@@ -178,10 +171,10 @@ impl CodexParser {
         let params = obj.get("params").and_then(Value::as_object);
         let addressed = params.and_then(|params| string_field(params, "threadId"));
         if addressed.is_some_and(|thread| !self.is_own(thread)) {
-            return; // another thread's turn, item or usage
+            return; // another thread's turn or item
         }
-        // A delayed item or usage notification for an earlier Turn must never be
-        // folded into the current Round. Missing IDs stay ungrouped.
+        // A delayed item notification for an earlier Turn must never be folded into the
+        // current Round. Missing IDs stay ungrouped.
         let turn_id = params.and_then(|p| {
             string_field(p, "turnId").or_else(|| {
                 p.get("turn")
@@ -189,6 +182,13 @@ impl CodexParser {
                     .and_then(|t| string_field(t, "id"))
             })
         });
+        let turn_scoped = is_turn_scoped(method);
+        if self.restored && turn_scoped && turn_id.is_none() {
+            // After a restart only the persisted current turn is attributable. A turn-scoped
+            // notification with no id cannot be proven to belong to it, so leave the evidence
+            // to the raw archive instead of folding it into this Task's current observation.
+            return;
+        }
         if let Some(id) = turn_id {
             if self.turns.get(id).is_some_and(|round| *round != self.round) {
                 return;
@@ -197,7 +197,7 @@ impl CodexParser {
             // observation for any other turn names work from an earlier Round: leave it to
             // the raw archive rather than attribute it to the open Round. A `turn/started`
             // for a new turn is not turn-scoped filtering: it registers that turn below.
-            if self.restored && !self.turns.contains_key(id) && is_turn_scoped(method) {
+            if self.restored && !self.turns.contains_key(id) && turn_scoped {
                 return;
             }
         }
@@ -242,17 +242,20 @@ impl CodexParser {
                     self.note_turn(params, facts);
                 }
                 self.turn_open = false;
-                if let Some(turn) = params
+                let turn = params
                     .and_then(|params| params.get("turn"))
-                    .and_then(Value::as_object)
-                {
+                    .and_then(Value::as_object);
+                if let Some(turn) = turn {
                     self.push_turn_outcome(turn, out);
                     facts.end_outcome = classify_turn(turn);
                 }
-                out.push(lifecycle_event(
-                    p::LifecycleScope::Turn,
-                    p::LifecyclePhase::End,
-                ));
+                let mut end = lifecycle_event(p::LifecycleScope::Turn, p::LifecyclePhase::End);
+                if let p::ActivityData::Lifecycle(data) = &mut end.data {
+                    data.stop_reason = turn
+                        .and_then(|turn| string_field(turn, "status"))
+                        .map(str::to_owned);
+                }
+                out.push(end);
             }
             "item/started" => {
                 if let Some(item) = params.and_then(|params| params.get("item")) {
@@ -264,7 +267,8 @@ impl CodexParser {
                     self.push_item(item, true, out);
                 }
             }
-            "thread/tokenUsage/updated" => self.apply_usage(params, facts),
+            // Usage belongs to the Round Result path in the native codec, not Activity.
+            "thread/tokenUsage/updated" => {}
             // Live agent-message deltas only refine an item already opened by `item/started`.
             "item/agentMessage/delta" => {
                 if let Some(params) = params {
@@ -348,36 +352,6 @@ impl CodexParser {
             facts.turn_id = Some(id.to_owned());
             self.turns.insert(id.to_owned(), self.round);
         }
-    }
-
-    fn apply_usage(&mut self, params: Option<&Map<String, Value>>, facts: &mut RunFacts) {
-        let Some(params) = params else {
-            return;
-        };
-        // A resumed thread re-announces an earlier turn's usage; it is not this Task's.
-        if string_field(params, "turnId")
-            .is_some_and(|turn| self.turns.get(turn) != Some(&self.round))
-        {
-            return;
-        }
-        let token_usage = params.get("tokenUsage").and_then(Value::as_object);
-        let Some(last) = token_usage
-            .and_then(|token_usage| token_usage.get("last"))
-            .and_then(Value::as_object)
-        else {
-            return;
-        };
-        let input = u64_field(last, "inputTokens");
-        let cached = u64_field(last, "cachedInputTokens");
-        let turn = Usage {
-            // `inputTokens` always means non-cached input.
-            input_tokens: input.map(|total| total.saturating_sub(cached.unwrap_or(0))),
-            output_tokens: u64_field(last, "outputTokens"),
-            cache_read_tokens: cached,
-            cache_write_tokens: u64_field(last, "cacheWriteInputTokens"),
-            reasoning_tokens: u64_field(last, "reasoningOutputTokens"),
-        };
-        facts.usage.accumulate(&turn);
     }
 
     fn unknown_type(&mut self, kind: &str, subtype: Option<&str>, out: &mut Vec<ActivityEvent>) {
