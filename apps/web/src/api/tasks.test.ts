@@ -40,3 +40,31 @@ describe("bounded Task reads", () => {
     await expect(client.readTaskSummaries()).rejects.toThrow("did not advance");
   });
 });
+
+describe("Round reads", () => {
+  it("pages the Round history with after and a default limit", async () => {
+    const fetch = vi.fn().mockResolvedValue(json({ rounds: [], nextAfter: 5 }));
+    vi.stubGlobal("fetch", fetch);
+    await client.getTaskRounds("t1", 2);
+    const url = new URL(fetch.mock.calls[0][0]);
+    expect(url.pathname).toBe("/v1/tasks/t1/rounds");
+    expect(url.searchParams.get("after")).toBe("2");
+    expect(url.searchParams.get("limit")).toBe("20");
+  });
+
+  it("reads one Round by number", async () => {
+    const fetch = vi.fn().mockResolvedValue(json({}));
+    vi.stubGlobal("fetch", fetch);
+    await client.getTaskRound("t1", 3);
+    expect(fetch.mock.calls[0][0]).toBe("https://hub.test/v1/tasks/t1/rounds/3");
+  });
+
+  it("adds the round filter to the Activity read", async () => {
+    const fetch = vi.fn().mockResolvedValue(json({ taskId: "t1", items: [], nextSeq: null, truncated: false }));
+    vi.stubGlobal("fetch", fetch);
+    await client.getTaskActivity("t1", null, 100, undefined, 2);
+    const url = new URL(fetch.mock.calls[0][0]);
+    expect(url.pathname).toBe("/v1/tasks/t1/activity");
+    expect(url.searchParams.get("round")).toBe("2");
+  });
+});

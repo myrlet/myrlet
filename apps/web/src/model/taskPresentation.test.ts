@@ -5,11 +5,17 @@
 
 import { describe, expect, it } from "vitest";
 
-import { makeSnapshot, makeTaskRecord, makeWorker } from "../test/fixtures";
+import { emptyRoundStats, makeSnapshot, makeTaskRecord, makeWorker } from "../test/fixtures";
+import type { RoundStats } from "../api/types";
 import { buildTaskRelationIndex, relatedTaskIds } from "./taskRelations";
 import { compareSlotOrder, hasEligibleWorker } from "./taskRouting";
 import { progressPresentation } from "./taskProgress";
 import { selectTaskPresentation } from "./taskPresentation";
+
+/** Derived Round statistics with a reported step count. */
+function rounds(completedSteps: number, knownSteps: number, extra: Partial<RoundStats> = {}): RoundStats {
+  return emptyRoundStats({ observed: 1, settled: 1, completedSteps, knownSteps, ...extra });
+}
 
 const workers = [
   makeWorker("w_gpu", { name: "gpu-box", inventory: { slots: 2, capabilities: ["gpu"], executors: [] } }),
@@ -24,12 +30,12 @@ describe("Task presentation signal priority", () => {
     expect(pending.signal.tone).toBe("checking");
     expect(selectTaskPresentation(task, { workers, factsById: new Map([[task.id, null]]) }).signal.text).toBe("Routing unavailable");
     const routing = { preferredWorkerId: "w_gpu", requiredCapabilities: ["gpu", "ios", "android"] };
-    const stale = selectTaskPresentation(task, { workers, factsById: new Map([[task.id, { updatedAtMs: 9, routing, progress: null }]]) });
+    const stale = selectTaskPresentation(task, { workers, factsById: new Map([[task.id, { updatedAtMs: 9, routing, rounds: emptyRoundStats() }]]) });
     expect(stale.routingPending).toBe(true);
     expect(stale.worker.kind).toBe("unclaimed");
     expect(stale.signal.tone).toBe("checking");
     expect(stale.signal.text).toBe("Checking worker availability…");
-    const fresh = selectTaskPresentation(task, { workers, factsById: new Map([[task.id, { updatedAtMs: 10, routing, progress: null }]]) });
+    const fresh = selectTaskPresentation(task, { workers, factsById: new Map([[task.id, { updatedAtMs: 10, routing, rounds: emptyRoundStats() }]]) });
     expect(fresh.routingPending).toBe(false);
     expect(fresh.worker.kind).toBe("preferred");
     expect(fresh.signal.text).toBe("Missing capability · ios +1");
@@ -38,14 +44,14 @@ describe("Task presentation signal priority", () => {
 
   it("keeps immutable routing hints for a claimed Task after a newer progress update", () => {
     const task = makeSnapshot("t_claimed_stale", {
-      status: "dispatched",
+      status: "running",
       claimedWorkerId: "w_gpu",
       updatedAtMs: 20,
     });
     const routing = { preferredExecutorKind: "codex" as const };
     const presentation = selectTaskPresentation(task, {
       workers,
-      factsById: new Map([[task.id, { updatedAtMs: 19, routing, progress: null }]]),
+      factsById: new Map([[task.id, { updatedAtMs: 19, routing, rounds: emptyRoundStats() }]]),
     });
     expect(presentation.routingPending).toBe(false);
     expect(presentation.executorKind).toBe("codex");
@@ -55,7 +61,7 @@ describe("Task presentation signal priority", () => {
     const routing = { preferredWorkerId: "w_gpu", requiredCapabilities: ["fpga"] };
     const record = makeTaskRecord("held", { status: "held", task: { routing } });
     const snapshot = makeSnapshot(record.id, { status: "held", updatedAtMs: record.updatedAtMs });
-    const factsById = new Map([[record.id, { routing, progress: null, updatedAtMs: record.updatedAtMs }]]);
+    const factsById = new Map([[record.id, { routing, rounds: emptyRoundStats(), updatedAtMs: record.updatedAtMs }]]);
     const card = selectTaskPresentation(snapshot, { workers, factsById });
     const detail = selectTaskPresentation(record, { workers });
     expect(card.worker).toEqual(detail.worker);
@@ -100,7 +106,7 @@ describe("Task presentation signal priority", () => {
     const held = makeSnapshot("t_held", {
       status: "held",
       blockedBy: [
-        { taskId: "AAAAAA000001", status: "dispatched" },
+        { taskId: "AAAAAA000001", status: "running" },
         { taskId: "BBBBBB000002", status: "queued" },
         { taskId: "CCCCCC000003", status: "held" },
       ],
@@ -151,7 +157,7 @@ describe("Task presentation signal priority", () => {
     const factsById = new Map([[record.id, {
       updatedAtMs: record.updatedAtMs,
       routing: record.task.routing,
-      progress: null,
+      rounds: emptyRoundStats(),
       completionPolicy: "manual" as const,
     }]]);
     expect(selectTaskPresentation(snapshot, { workers: [processOnly], factsById }).signal.text).toBe(
@@ -161,14 +167,16 @@ describe("Task presentation signal priority", () => {
 
   it("prefers a claimed Worker over a Worker wait, and a preference over generic", () => {
     const claimed = makeSnapshot("t_claim", {
-      status: "dispatched",
+      status: "running",
       claimedWorkerId: "w_gpu",
-      progressSummary: { resolvedSteps: 1, totalSteps: 4, percentage: 25 },
+      workerOnline: true,
+      controlAvailable: true,
+      rounds: rounds(1, 4),
     });
     const claimedPresentation = selectTaskPresentation(claimed, { workers });
     expect(claimedPresentation.worker.kind).toBe("assigned");
     expect(claimedPresentation.worker.online).toBe(true);
-    expect(claimedPresentation.signal.text).toBe("1/4 steps");
+    expect(claimedPresentation.signal.text).toBe("Running · 1/4 steps");
 
     const preferred = makeTaskRecord("t_pref", {
       status: "queued",
@@ -192,7 +200,7 @@ describe("Task presentation signal priority", () => {
 
   it("reports unknown presence for a claim whose Worker record is not loaded", () => {
     const task = makeSnapshot("t_orphan", {
-      status: "dispatched",
+      status: "running",
       claimedWorkerId: "w_missing",
     });
     const presentation = selectTaskPresentation(task, { workers });
@@ -203,23 +211,29 @@ describe("Task presentation signal priority", () => {
 });
 
 describe("progress presentation", () => {
-  it("never derives segments without a summary, and only marks a frontier while dispatched", () => {
+  it("never derives segments without Round stats, and only marks a frontier while running", () => {
     expect(progressPresentation(null, "queued").kind).toBe("none");
-    expect(progressPresentation(null, "dispatched").kind).toBe("indeterminate");
+    expect(progressPresentation(null, "running").kind).toBe("indeterminate");
+    expect(progressPresentation(emptyRoundStats(), "running").kind).toBe("indeterminate");
 
-    const finished = progressPresentation({ resolvedSteps: 1, totalSteps: 3, percentage: 33 }, "finished");
-    expect(finished.segments).toEqual(["filled", "pending", "pending"]);
+    const finished = progressPresentation(rounds(1, 3), "finished");
+    expect(finished.kind).toBe("steps");
+    expect(finished.completedSteps).toBe(1);
+    expect(finished.knownSteps).toBe(3);
     expect(finished.hasActiveStep).toBe(false);
 
-    const running = progressPresentation({ resolvedSteps: 1, totalSteps: 3, percentage: 33 }, "dispatched");
-    expect(running.segments).toEqual(["filled", "pending", "pending"]);
-    expect(running.hasActiveStep).toBe(false);
+    const running = progressPresentation(rounds(1, 3), "running");
+    expect(running.hasActiveStep).toBe(true);
+
+    // Idle and closing keep their last reported marks static.
+    expect(progressPresentation(rounds(1, 3), "idle").hasActiveStep).toBe(false);
+    expect(progressPresentation(rounds(1, 3), "closing").hasActiveStep).toBe(false);
   });
 
-  it("clamps an out-of-range summary instead of inventing a percentage", () => {
-    const clamped = progressPresentation({ resolvedSteps: 9, totalSteps: 3, percentage: null }, "queued");
-    expect(clamped.resolvedSteps).toBe(3);
-    expect(clamped.segments).toEqual(["filled", "filled", "filled"]);
+  it("clamps out-of-range stats instead of inventing a percentage", () => {
+    const clamped = progressPresentation(rounds(9, 3), "queued");
+    expect(clamped.completedSteps).toBe(3);
+    expect(clamped.knownSteps).toBe(3);
   });
 });
 

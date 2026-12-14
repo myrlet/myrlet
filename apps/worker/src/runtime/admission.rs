@@ -73,6 +73,16 @@ impl RuntimeCore {
             events_path,
         } = launch;
         let entry = self.registry.entry(&task_id);
+        // Seed an empty Activity tracker and the ordered lifecycle pump **before** submission:
+        // the driver publishes its first Round signal on that channel, and the pump must already
+        // be able to attribute its bytes. Neither step holds a lock the launch needs.
+        if let Some(harness) = HarnessKind::for_kind(kind) {
+            entry.seed_activity(ActivityTracker::new(
+                ActivityTailer::new(harness, ActivityCheckpoint::fresh()),
+                events_path,
+            ));
+        }
+        let lifecycle = self.open_lifecycle(&entry);
         let request = SubmitRequest {
             task_id: task_id.clone(),
             task,
@@ -82,22 +92,37 @@ impl RuntimeCore {
             startup_prompt: build_startup_prompt(&task_id),
             hub_url: Some(self.config.hub.clone()),
             hub_ca_file: self.config.hub_ca_file.clone(),
+            lifecycle,
         };
         match adapter.submit(request, self.on_exit.clone()).await {
             Ok(execution_ref) => {
                 let started_at_ms = crate::now_ms();
-                if let Some(harness) = HarnessKind::for_kind(kind) {
-                    entry.seed_activity(ActivityTracker::new(
-                        ActivityTailer::new(harness, ActivityCheckpoint::fresh()),
-                        events_path,
-                    ));
-                }
+                // A plain process has no native boundary: its Round begins at this successful
+                // spawn, recorded through the same durable queue as a driver Begin.
+                let begin = HarnessKind::for_kind(kind).is_none();
                 if let Err(error) = blocking::update_record(
                     Arc::clone(&self.store),
                     task_id.clone(),
                     move |record| {
                         record.execution_ref = Some(execution_ref);
                         record.started_at_ms = Some(started_at_ms);
+                        if begin && !record.rounds.iter().any(|round| round.number == 1) {
+                            record.lifecycle.enqueue(
+                                protocol::LifecycleEvent::Begin {
+                                    round_number: 1,
+                                    request_id: None,
+                                },
+                                started_at_ms,
+                            );
+                            record.rounds.push(execution::LocalRound {
+                                number: 1,
+                                started_at_ms,
+                                ended_at_ms: None,
+                                request_id: None,
+                                output_seq: None,
+                                usage: None,
+                            });
+                        }
                     },
                 )
                 .await

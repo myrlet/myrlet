@@ -17,7 +17,7 @@ impl Verb {
             |command: AuthCommand| -> Result<Command, CliError> { Ok(Command::Auth(command)) };
         match self {
             Self::List(list) => Ok(Command::List(list)),
-            Self::Show { target } => resource::show(target).map(Command::Show),
+            Self::Show { target, round } => resource::show(target, round).map(Command::Show),
             Self::Download {
                 task_id,
                 artifact_id,
@@ -86,7 +86,18 @@ impl Verb {
                 task_id: id,
                 after,
                 limit,
-            } => Ok(tasks(TasksCommand::Activity { id, after, limit })),
+                round,
+            } => Ok(tasks(TasksCommand::Activity {
+                id,
+                after,
+                limit,
+                round,
+            })),
+            Self::Rounds {
+                task_id: id,
+                after,
+                limit,
+            } => Ok(tasks(TasksCommand::Rounds { id, after, limit })),
             Self::Eligibility { task_id: id } => Ok(tasks(TasksCommand::Eligibility { id })),
             Self::Append {
                 target,
@@ -94,36 +105,55 @@ impl Verb {
                 steer,
                 request_id,
                 idempotency_key,
+                after_round,
+                wait,
+                timeout,
             } => match target {
-                Target::Task(id) if idempotency_key.is_none() => {
-                    task::control(id, request_id, Some(message), steer)
-                }
+                Target::Task(id) if idempotency_key.is_none() => task::control(
+                    id,
+                    request_id,
+                    Some(message),
+                    steer,
+                    after_round,
+                    wait,
+                    timeout,
+                ),
                 Target::Task(_) => Err(usage("use --request-id for a live Task append")),
-                Target::Message(id) if !steer && request_id.is_none() => {
+                Target::Message(id)
+                    if !steer
+                        && request_id.is_none()
+                        && after_round.is_none()
+                        && !wait
+                        && timeout.is_none() =>
+                {
                     Ok(Command::Update(UpdateCommand::Message {
                         id,
                         idempotency_key,
                         request: protocol::UpdateMessageRequest::Append(message),
                     }))
                 }
-                Target::Message(_) => {
-                    Err(usage("--request-id and --steer apply only to live Tasks"))
-                }
+                Target::Message(_) => Err(usage(
+                    "--request-id, --steer, --after-round and --wait apply only to live Tasks",
+                )),
                 _ => Err(usage("append requires a bare Task ID or message:<id>")),
             },
             Self::Close {
                 task_id,
                 request_id,
-            } => task::control(task_id, request_id, None, false),
+            } => task::control(task_id, request_id, None, false, None, false, None),
             Self::Watch {
                 task_ids,
                 limit,
+                until,
+                round,
                 timeout,
             } => {
                 task::distinct(&task_ids)?;
                 Ok(Command::Watch {
                     limit,
                     targets: task_ids,
+                    until_idle: until.is_some(),
+                    round,
                     timeout_seconds: timeout,
                 })
             }

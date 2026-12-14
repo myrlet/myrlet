@@ -1,4 +1,4 @@
-//! Worker Snapshot projection: per-Worker dispatched counts and derived unknown
+//! Worker Snapshot projection: per-Worker claimed counts and derived unknown
 //! capabilities come from batch loads, not one query pair per Worker.
 
 use std::collections::HashSet;
@@ -9,20 +9,20 @@ use store::HubStore;
 #[path = "common/mod.rs"]
 mod common;
 
-use common::task::{claim, definition, submit};
+use common::task::{claim_slot, definition, submit};
 use common::worker::{connect, list_capability, pair_as, OTHER, WORKER};
 use common::T0;
 
-async fn submit_and_claim(store: &HubStore, worker_id: &WorkerId, key: &str) {
+async fn submit_and_claim(store: &HubStore, worker_id: &WorkerId, key: &str, slot: &str) {
     let task_id = submit(store, key, definition(key)).await;
     store
-        .claim_task(worker_id.clone(), claim(&task_id), T0)
+        .claim_task(worker_id.clone(), claim_slot(&task_id, slot), T0)
         .await
         .unwrap();
 }
 
 #[tokio::test]
-async fn each_worker_gets_its_own_dispatched_count_and_unknown_capabilities() {
+async fn each_worker_gets_its_own_claimed_count_and_unknown_capabilities() {
     let store = HubStore::open_in_memory().unwrap();
     list_capability(&store, "shell").await;
     list_capability(&store, "docker").await;
@@ -32,9 +32,20 @@ async fn each_worker_gets_its_own_dispatched_count_and_unknown_capabilities() {
     connect(&store, &worker_a, &["shell", "gone"]).await;
     connect(&store, &worker_b, &["docker", "missing"]).await;
 
-    submit_and_claim(&store, &worker_a, "a-1").await;
-    submit_and_claim(&store, &worker_a, "a-2").await;
-    submit_and_claim(&store, &worker_b, "b-1").await;
+    // A reports two configured Slots so two Tasks can hold distinct active claims.
+    let two_slots: protocol::WorkerInventory = serde_json::from_value(serde_json::json!({
+        "slots": 2,
+        "capabilities": ["shell", "gone"],
+        "executors": [{"kind": "claude", "models": []}],
+    }))
+    .unwrap();
+    store
+        .record_inventory(worker_a.clone(), two_slots, T0)
+        .await
+        .unwrap();
+    submit_and_claim(&store, &worker_a, "a-1", "slot-1").await;
+    submit_and_claim(&store, &worker_a, "a-2", "slot-2").await;
+    submit_and_claim(&store, &worker_b, "b-1", "slot-1").await;
 
     let snapshot = store.list_workers(HashSet::new()).await.unwrap();
     assert_eq!(snapshot.len(), 2);

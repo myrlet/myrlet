@@ -90,10 +90,28 @@
   border-color: var(--status-queued-border);
 }
 
-.status-badge[data-tone="dispatched"] {
-  color: var(--status-dispatched-fg);
-  background: var(--status-dispatched-bg);
-  border-color: var(--status-dispatched-border);
+.status-badge[data-tone="starting"] {
+  color: var(--status-starting-fg);
+  background: var(--status-starting-bg);
+  border-color: var(--status-starting-border);
+}
+
+.status-badge[data-tone="running"] {
+  color: var(--status-running-fg);
+  background: var(--status-running-bg);
+  border-color: var(--status-running-border);
+}
+
+.status-badge[data-tone="idle"] {
+  color: var(--status-idle-fg);
+  background: var(--status-idle-bg);
+  border-color: var(--status-idle-border);
+}
+
+.status-badge[data-tone="closing"] {
+  color: var(--status-closing-fg);
+  background: var(--status-closing-bg);
+  border-color: var(--status-closing-border);
 }
 
 .status-badge[data-tone="finished"] {
@@ -206,6 +224,9 @@
 .task-card-status[data-status="draft"] { color: var(--status-draft-fg); background: var(--status-draft-bg); }
 .task-card-status[data-status="held"] { color: var(--status-held-fg); background: var(--status-held-bg); }
 .task-card-status[data-status="queued"] { color: var(--status-queued-fg); background: var(--status-queued-bg); }
-.task-card-status[data-status="dispatched"] { color: var(--status-dispatched-fg); background: var(--status-dispatched-bg); }
+.task-card-status[data-status="starting"] { color: var(--status-starting-fg); background: var(--status-starting-bg); }
+.task-card-status[data-status="running"] { color: var(--status-running-fg); background: var(--status-running-bg); }
+.task-card-status[data-status="idle"] { color: var(--status-idle-fg); background: var(--status-idle-bg); }
+.task-card-status[data-status="closing"] { color: var(--status-closing-fg); background: var(--status-closing-bg); }
 .task-card-status[data-status="finished"] { color: var(--status-finished-fg); background: var(--status-finished-bg); }
 .task-card-status[data-status="cancelled"] { color: var(--status-cancelled-fg); background: var(--status-cancelled-bg); }

@@ -21,14 +21,14 @@
     "payload": { "taskId": "ABCDEFGHJKMNPQ03", "status": "held" }
   },
   {
-    "kind": "task.dispatched",
+    "kind": "task.lifecycle",
     "createdAtMs": 1797120005000,
     "payload": {
       "taskId": "ABCDEFGHJKMNPQ01",
       "workerId": "0123456789ABCDEF",
       "slotId": "slot-1",
       "executorKind": "claude",
-      "status": "dispatched"
+      "status": "starting"
     }
   },
   {

@@ -1,0 +1,129 @@
+/**
+ * Round history reads: ascending pages, Load more continuation, a fresh head on
+ * a derived-stats change, and session fencing. Round detail is fenced to the
+ * selection, the Round number, and the session client.
+ */
+
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { HubClient } from "../api/client";
+import type { RoundDetail, RoundPage } from "../api/types";
+import { mergeRoundPages, useRoundDetail, useRoundHistory } from "./useRoundHistory";
+
+afterEach(cleanup);
+
+function summary(number: number): RoundPage["rounds"][number] {
+  return {
+    number,
+    taskId: "t1",
+    startedAtMs: number * 1_000,
+    endedAtMs: number * 1_000 + 500,
+    reason: "idle",
+    requestId: null,
+    usage: null,
+    completedSteps: 1,
+    knownSteps: 1,
+    hasResult: true,
+  };
+}
+
+function page(numbers: readonly number[], nextAfter: number | null = null): RoundPage {
+  return { rounds: numbers.map(summary), nextAfter };
+}
+
+/** Widen a fake with only the reads the hook performs. */
+function clientWith(reads: Pick<HubClient, "getTaskRounds">): HubClient {
+  return reads as HubClient;
+}
+
+describe("mergeRoundPages", () => {
+  it("keeps one summary per Round, sorted ascending", () => {
+    const merged = mergeRoundPages([summary(1), summary(2)], [summary(2), summary(3)]);
+    expect(merged.map((round) => round.number)).toEqual([1, 2, 3]);
+  });
+});
+
+describe("useRoundHistory", () => {
+  it("reads the first page on mount and follows nextAfter for Load more", async () => {
+    const getTaskRounds = vi
+      .fn()
+      .mockResolvedValueOnce(page([1, 2], 2))
+      .mockResolvedValueOnce(page([3, 4], null));
+    const clientRef = { current: clientWith({ getTaskRounds }) };
+    const { result } = renderHook(() => useRoundHistory({ taskId: "t1", clientRef, revision: 0 }));
+
+    await waitFor(() => expect(result.current.rounds.map((round) => round.number)).toEqual([1, 2]));
+    expect(result.current.hasMore).toBe(true);
+    await act(async () => {
+      await result.current.loadMore();
+    });
+    expect(result.current.rounds.map((round) => round.number)).toEqual([1, 2, 3, 4]);
+    expect(result.current.hasMore).toBe(false);
+    expect(getTaskRounds).toHaveBeenNthCalledWith(2, "t1", 2, 20, expect.anything());
+  });
+
+  it("re-reads the head when the derived Round stats change", async () => {
+    const getTaskRounds = vi
+      .fn()
+      .mockResolvedValueOnce(page([1], null))
+      .mockResolvedValueOnce(page([1, 2], null));
+    const clientRef = { current: clientWith({ getTaskRounds }) };
+    const { result, rerender } = renderHook(
+      ({ revision }) => useRoundHistory({ taskId: "t1", clientRef, revision }),
+      { initialProps: { revision: 0 } },
+    );
+    await waitFor(() => expect(result.current.rounds).toHaveLength(1));
+    rerender({ revision: 1 });
+    await waitFor(() => expect(result.current.rounds.map((round) => round.number)).toEqual([1, 2]));
+  });
+
+  it("never commits a page read on a replaced session client", async () => {
+    const first = clientWith({ getTaskRounds: vi.fn(async () => page([1], null)) });
+    const clientRef = { current: first };
+    const { result, rerender } = renderHook(() => useRoundHistory({ taskId: "t1", clientRef, revision: 0 }));
+    await waitFor(() => expect(result.current.rounds).toHaveLength(1));
+
+    clientRef.current = clientWith({ getTaskRounds: vi.fn(async () => page([9], null)) });
+    rerender();
+    // The previous session's range never renders under the new client.
+    expect(result.current.rounds).toEqual([]);
+    await waitFor(() => expect(result.current.rounds.map((round) => round.number)).toEqual([9]));
+  });
+
+  it("reports an absent Task as no read", async () => {
+    const getTaskRounds = vi.fn();
+    const clientRef = { current: clientWith({ getTaskRounds }) };
+    const { result } = renderHook(() => useRoundHistory({ taskId: null, clientRef, revision: 0 }));
+    expect(result.current.rounds).toEqual([]);
+    expect(result.current.awaitingFirstPage).toBe(false);
+    expect(getTaskRounds).not.toHaveBeenCalled();
+  });
+});
+
+describe("useRoundDetail", () => {
+  function detail(number: number): RoundDetail {
+    return { ...summary(number), progress: null, result: `Round ${number}` };
+  }
+
+  it("reads one Round and fences a response to the selected number", async () => {
+    const getTaskRound = vi.fn(async (_task: string, number: number) => detail(number));
+    const clientRef = { current: { getTaskRound } as unknown as HubClient };
+    const { result, rerender } = renderHook(
+      ({ number }) => useRoundDetail({ taskId: "t1", number, clientRef }),
+      { initialProps: { number: 1 as number | null } },
+    );
+    await waitFor(() => expect(result.current.detail?.number).toBe(1));
+    rerender({ number: 2 });
+    await waitFor(() => expect(result.current.detail?.number).toBe(2));
+    expect(getTaskRound).toHaveBeenNthCalledWith(1, "t1", 1, expect.anything());
+  });
+
+  it("clears detail when there is no Round selected", async () => {
+    const getTaskRound = vi.fn();
+    const clientRef = { current: { getTaskRound } as unknown as HubClient };
+    const { result } = renderHook(() => useRoundDetail({ taskId: "t1", number: null, clientRef }));
+    expect(result.current.detail).toBeNull();
+    expect(getTaskRound).not.toHaveBeenCalled();
+  });
+});

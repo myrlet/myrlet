@@ -155,7 +155,12 @@ async fn a_manual_task_idles_then_runs_a_delayed_append_and_closes_on_request() 
     assert!(reply.get("delivery").is_none());
     let finish = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
-            if let Report::Finish { task_id, .. } = hub.next_report().await {
+            if let Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                task_id,
+                ..
+            } = hub.next_report().await
+            {
                 if task_id == TASK {
                     return;
                 }
@@ -268,14 +273,14 @@ async fn the_worker_heartbeat_observes_the_idle_manual_execution() {
         "the startup prompt reached the native process"
     );
 
-    // The next heartbeat carries exactly this Task's current observation.
+    // The next heartbeat proves fresh usable native control for this Task.
     let observation = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let frame = hub.next_frame_within(Duration::from_secs(3600)).await;
             if frame["kind"] == "worker.heartbeat" {
-                if let Some(states) = frame["payload"]["executionStates"].as_array() {
-                    if let Some(entry) = states.iter().find(|entry| entry["taskId"] == TASK) {
-                        return entry.clone();
+                if let Some(ids) = frame["payload"]["liveTaskIds"].as_array() {
+                    if ids.iter().any(|id| id.as_str() == Some(TASK)) {
+                        return;
                     }
                 }
             }
@@ -284,9 +289,8 @@ async fn the_worker_heartbeat_observes_the_idle_manual_execution() {
     .await;
     assert!(
         observation.is_ok(),
-        "the heartbeat observes the live manual execution"
+        "the heartbeat proves the live manual execution"
     );
-    assert_eq!(observation.unwrap()["state"], "idle");
     running.stop().await;
 }
 
@@ -354,7 +358,12 @@ exec sleep 120\n",
     // No Task timeout is configured; the bounded close path still reaches Finish.
     let finish = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
-            if let Report::Finish { task_id, .. } = hub.next_report().await {
+            if let Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                task_id,
+                ..
+            } = hub.next_report().await
+            {
                 if task_id == TASK {
                     return;
                 }
@@ -392,11 +401,8 @@ async fn wait_heartbeat_idle(hub: &mut StubHub) {
         loop {
             let frame = hub.next_frame_within(Duration::from_secs(15)).await;
             if frame["kind"] == "worker.heartbeat" {
-                if let Some(states) = frame["payload"]["executionStates"].as_array() {
-                    if states
-                        .iter()
-                        .any(|entry| entry["taskId"] == TASK && entry["state"] == "idle")
-                    {
+                if let Some(ids) = frame["payload"]["liveTaskIds"].as_array() {
+                    if ids.iter().any(|id| id.as_str() == Some(TASK)) {
                         return;
                     }
                 }
@@ -404,7 +410,7 @@ async fn wait_heartbeat_idle(hub: &mut StubHub) {
         }
     })
     .await
-    .expect("a heartbeat publishes the settled manual execution as idle");
+    .expect("a heartbeat proves the settled manual execution has usable control");
 }
 
 /// The whole-execution timeout is a single wall-clock limit: an idle manual execution is
@@ -437,7 +443,12 @@ async fn the_execution_timeout_ends_an_idle_manual_execution() {
     // No turn is started: the timeout still ends the idle execution.
     let finish = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
-            if let Report::Finish { task_id, .. } = hub.next_report().await {
+            if let Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                task_id,
+                ..
+            } = hub.next_report().await
+            {
                 if task_id == TASK {
                     return;
                 }
@@ -487,7 +498,11 @@ async fn cancel_immediately_ends_an_idle_manual_execution() {
     let finish = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             match hub.next_report().await {
-                Report::Finish { task_id, .. } if task_id == TASK => return,
+                Report::Lifecycle {
+                    event: protocol::LifecycleEvent::Finish,
+                    task_id,
+                    ..
+                } if task_id == TASK => return,
                 Report::Claim { .. } => {}
                 _ => {}
             }
@@ -561,10 +576,10 @@ async fn a_re_adopted_manual_task_with_lost_control_is_never_observed_as_idle() 
         if let Ok(frame) = tokio::time::timeout(Duration::from_millis(500), hub.next_frame()).await
         {
             if frame["kind"] == "worker.heartbeat" {
-                if let Some(states) = frame["payload"]["executionStates"].as_array() {
+                if let Some(ids) = frame["payload"]["liveTaskIds"].as_array() {
                     assert!(
-                        !states.iter().any(|entry| entry["taskId"] == TASK),
-                        "a lost-control execution must not be observed: {states:?}"
+                        !ids.iter().any(|id| id.as_str() == Some(TASK)),
+                        "a lost-control execution must not be observed: {ids:?}"
                     );
                 }
             }
@@ -619,19 +634,18 @@ async fn a_hub_disconnect_keeps_the_manual_execution_and_observation() {
         loop {
             let frame = hub.next_frame_within(Duration::from_secs(3600)).await;
             if frame["kind"] == "worker.heartbeat" {
-                if let Some(states) = frame["payload"]["executionStates"].as_array() {
-                    if let Some(entry) = states.iter().find(|entry| entry["taskId"] == TASK) {
-                        return entry["state"].as_str().unwrap_or_default().to_owned();
+                if let Some(ids) = frame["payload"]["liveTaskIds"].as_array() {
+                    if ids.iter().any(|id| id.as_str() == Some(TASK)) {
+                        return;
                     }
                 }
             }
         }
     })
     .await;
-    assert_eq!(
-        observed.as_deref(),
-        Ok("idle"),
-        "the execution survived the disconnect"
+    assert!(
+        observed.is_ok(),
+        "the execution survived the disconnect and still offers usable control"
     );
     assert_eq!(
         support::occupied_slots(&running.home),
@@ -707,7 +721,12 @@ async fn the_timeout_is_not_reset_by_a_later_turn() {
     assert_eq!(reply["outcome"], "accepted", "{reply}");
     let finish = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
-            if let Report::Finish { task_id, .. } = hub.next_report().await {
+            if let Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                task_id,
+                ..
+            } = hub.next_report().await
+            {
                 if task_id == TASK {
                     return;
                 }
@@ -762,7 +781,12 @@ async fn the_timeout_bounds_a_graceful_drain() {
     );
     let finish = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
-            if let Report::Finish { task_id, .. } = hub.next_report().await {
+            if let Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                task_id,
+                ..
+            } = hub.next_report().await
+            {
                 if task_id == TASK {
                     return;
                 }

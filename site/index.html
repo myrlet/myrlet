@@ -120,7 +120,7 @@
               <button type="button" class="task-row is-selected" data-task="review" role="option" aria-selected="true" tabindex="0">
                 <div class="task-row-head">
                   <span class="task-id">ABCDEFGHJKMNPQRS</span>
-                  <span class="pill pill-dispatched"><span class="pill-glyph">●</span>dispatched</span>
+                  <span class="pill pill-running"><span class="pill-glyph">●</span>running</span>
                 </div>
                 <div class="task-row-title">Independent review of JWT rotation</div>
                 <div class="task-row-meta">claude · linux-review-01 · slot-1</div>
@@ -161,7 +161,7 @@
                   <div class="inspector-id" id="insp-id">ABCDEFGHJKMNPQRS</div>
                   <div class="inspector-title" id="insp-title">Independent review of JWT rotation</div>
                 </div>
-                <span class="pill pill-dispatched" id="insp-pill"><span class="pill-glyph">●</span>dispatched</span>
+                <span class="pill pill-running" id="insp-pill"><span class="pill-glyph">●</span>running</span>
               </div>
 
               <dl class="inspector-grid">
@@ -175,16 +175,16 @@
                 </div>
                 <div>
                   <dt>Progress</dt>
-                  <dd id="insp-progress">3 / 4 steps done</dd>
+                  <dd id="insp-progress">Round 2 · 3 of 4 known steps done</dd>
                 </div>
                 <div>
-                  <dt>Run Record</dt>
+                  <dt>Execution</dt>
                   <dd id="insp-run">claude · 4,210 tok</dd>
                 </div>
               </dl>
 
               <div class="inspector-trace">
-                <div class="trace-label" id="insp-trace-label">Activity timeline (native stdout)</div>
+                <div class="trace-label" id="insp-trace-label">Round 2 activity</div>
                 <div class="trace-lines" id="insp-trace">
                   <div class="trace-line"><span class="trace-seq">seq 0</span><span>message: Inspecting base..head commits</span></div>
                   <div class="trace-line"><span class="trace-seq">seq 6</span><span>toolCall: git diff 91f2a..c4e81 auth/</span></div>
@@ -244,25 +244,25 @@
           <article class="pillar">
             <div class="pillar-tag">Zero LLM proxy</div>
             <h3>Native observability without extra calls</h3>
-            <p>Workers parse each harness's own structured stdout into an activity timeline, run record, and summary, while syncing optional JSON progress and a durable Markdown result by SHA-256.</p>
+            <p>Each round records its own progress, final output and observed usage. Workers capture native events as they arrive. The task keeps a separate Markdown result, files and links.</p>
           </article>
         </div>
       </div>
     </section>
 
-    <!-- LIFECYCLE: Honest six-state Task lifecycle -->
+    <!-- LIFECYCLE: Execution Task lifecycle -->
     <section class="section" id="lifecycle">
       <div class="container">
         <div class="section-head">
-          <h2>Six honest states. Zero guessed verdicts.</h2>
-          <p>Myrlet never marks a task as succeeded or failed, never silently retries, and never pretends a disconnected worker stopped running.</p>
+          <h2>One task can span many rounds.</h2>
+          <p>A worker reports when work begins and when it drains. Between rounds, a manual task keeps its slot and waits for input. A disconnect leaves the last confirmed state visible.</p>
         </div>
 
         <div class="lifecycle-shell">
           <div class="state-tabs" role="tablist" aria-label="Task lifecycle states">
             <button type="button" class="state-tab is-active" id="tab-draft" data-state="draft" role="tab" aria-selected="true" aria-controls="lifecycle-panel" tabindex="0">
               <span class="pill pill-draft"><span class="pill-glyph">✎</span>draft</span>
-              <span class="state-tab-sub">Definition only, not claimable</span>
+              <span class="state-tab-sub">Waiting for a trigger</span>
             </button>
             <button type="button" class="state-tab" id="tab-held" data-state="held" role="tab" aria-selected="false" aria-controls="lifecycle-panel" tabindex="-1">
               <span class="pill pill-held"><span class="pill-glyph">◷</span>held</span>
@@ -272,13 +272,25 @@
               <span class="pill pill-queued"><span class="pill-glyph">◌</span>queued</span>
               <span class="state-tab-sub">Authorized and claimable</span>
             </button>
-            <button type="button" class="state-tab" id="tab-dispatched" data-state="dispatched" role="tab" aria-selected="false" aria-controls="lifecycle-panel" tabindex="-1">
-              <span class="pill pill-dispatched"><span class="pill-glyph">●</span>dispatched</span>
-              <span class="state-tab-sub">Claimed once by a worker</span>
+            <button type="button" class="state-tab" id="tab-starting" data-state="starting" role="tab" aria-selected="false" aria-controls="lifecycle-panel" tabindex="-1">
+              <span class="pill pill-starting"><span class="pill-glyph">◔</span>starting</span>
+              <span class="state-tab-sub">Slot reserved, awaiting execution</span>
+            </button>
+            <button type="button" class="state-tab" id="tab-running" data-state="running" role="tab" aria-selected="false" aria-controls="lifecycle-panel" tabindex="-1">
+              <span class="pill pill-running"><span class="pill-glyph">●</span>running</span>
+              <span class="state-tab-sub">Round in progress</span>
+            </button>
+            <button type="button" class="state-tab" id="tab-idle" data-state="idle" role="tab" aria-selected="false" aria-controls="lifecycle-panel" tabindex="-1">
+              <span class="pill pill-idle"><span class="pill-glyph">◉</span>idle</span>
+              <span class="state-tab-sub">Between rounds, slot occupied</span>
+            </button>
+            <button type="button" class="state-tab" id="tab-closing" data-state="closing" role="tab" aria-selected="false" aria-controls="lifecycle-panel" tabindex="-1">
+              <span class="pill pill-closing"><span class="pill-glyph">◒</span>closing</span>
+              <span class="state-tab-sub">Draining accepted work</span>
             </button>
             <button type="button" class="state-tab" id="tab-finished" data-state="finished" role="tab" aria-selected="false" aria-controls="lifecycle-panel" tabindex="-1">
               <span class="pill pill-finished"><span class="pill-glyph">◎</span>finished</span>
-              <span class="state-tab-sub">Handling ended, not a verdict</span>
+              <span class="state-tab-sub">Handling ended</span>
             </button>
             <button type="button" class="state-tab" id="tab-cancelled" data-state="cancelled" role="tab" aria-selected="false" aria-controls="lifecycle-panel" tabindex="-1">
               <span class="pill pill-cancelled"><span class="pill-glyph">×</span>cancelled</span>
@@ -289,7 +301,7 @@
           <div class="state-panel" id="lifecycle-panel" role="tabpanel" aria-labelledby="tab-draft" aria-live="polite">
             <div class="state-panel-copy">
               <h3 id="st-title">Draft captures a reusable definition</h3>
-              <p id="st-desc">A draft authorizes no execution and is not claimable. An explicit manual trigger releases it under the same readiness rule and may atomically create one successor draft when <code>repeat</code> is set.</p>
+              <p id="st-desc">A draft keeps its ID until a manual or scheduled trigger releases it. The Hub checks dependencies and creates a successor draft if <code>repeat</code> is set.</p>
             </div>
             <pre class="state-code"><code id="st-json">Enable JavaScript to inspect the example Task.</code></pre>
           </div>

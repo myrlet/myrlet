@@ -20,7 +20,10 @@ const LABELS: Readonly<Record<TaskStatus, string>> = {
   draft: "Draft",
   held: "Held",
   queued: "Queued",
-  dispatched: "Dispatched",
+  starting: "Starting",
+  running: "Running",
+  idle: "Idle",
+  closing: "Closing",
   finished: "Finished",
   cancelled: "Cancelled",
 };
@@ -43,10 +46,10 @@ describe("TaskStatusBadge labeled variant", () => {
   });
 
   it("keeps the status label visible in compact relation badges", () => {
-    const { container } = render(<TaskStatusBadge state={{ kind: "execution", status: "dispatched" }} compact />);
+    const { container } = render(<TaskStatusBadge state={{ kind: "execution", status: "running" }} compact />);
     const badge = container.querySelector(".status-badge");
 
-    expect(badge?.textContent).toBe("Dispatched");
+    expect(badge?.textContent).toBe("Running");
     expect(badge?.getAttribute("data-variant")).toBe("labeled");
     expect(badge?.getAttribute("data-compact")).toBe("true");
     expect(container.querySelector(".status-icon")).not.toBeNull();

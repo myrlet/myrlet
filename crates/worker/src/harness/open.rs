@@ -93,7 +93,10 @@ async fn request(
                 let Some(record) = record else {
                     return Err(OpenFailure::Exited);
                 };
-                let decoded = driver.codec.decode(&record);
+                let Some(bytes) = record.bytes else {
+                    continue;
+                };
+                let decoded = driver.codec.decode(&bytes);
                 for reply in decoded.replies {
                     let _ = driver.write(&reply).await;
                 }

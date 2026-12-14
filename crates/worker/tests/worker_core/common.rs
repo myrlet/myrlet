@@ -12,6 +12,7 @@ pub(super) fn submit_request(task_dir: &Path) -> SubmitRequest {
 pub(super) fn submit_request_with(task_dir: &Path, task_id: &str) -> SubmitRequest {
     let task: TaskDefinition =
         serde_json::from_str(r#"{"title":"Build","prompt":"Run the test suite."}"#).unwrap();
+    let (lifecycle, _receiver) = tokio::sync::mpsc::unbounded_channel();
     SubmitRequest {
         task_id: TaskId::new(task_id),
         task,
@@ -19,5 +20,6 @@ pub(super) fn submit_request_with(task_dir: &Path, task_id: &str) -> SubmitReque
         startup_prompt: String::new(),
         hub_url: None,
         hub_ca_file: None,
+        lifecycle,
     }
 }

@@ -5,7 +5,7 @@ import type { ProgressStep } from '../../api/types';
 import { PlanSection } from './ExecutionPlan';
 
 afterEach(cleanup);
-const panel = (steps: ProgressStep[]) => createElement(PlanSection, { status: 'dispatched', steps });
+const panel = (steps: ProgressStep[]) => createElement(PlanSection, { status: 'running', steps });
 const weights = (meter: HTMLElement) => Array.from(meter.children, el => Number((el as HTMLElement).style.flexGrow));
 const step = (estimateMin: number, i: number): ProgressStep => ({index:i+1, title:`Step ${i+1}`, status:'pending', estimateMin});
 

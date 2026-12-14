@@ -183,6 +183,11 @@ impl ProcessRunner {
             // End of handling is only reported when the Worker actually observed the
             // execution end. A failed wait or a process group that resisted termination
             // stays honestly unresolved instead of fabricating a Finish.
+            let reason = match &end {
+                End::TimedOut => protocol::RoundEndReason::Timeout,
+                End::CancelRequested => protocol::RoundEndReason::Cancelled,
+                End::Exited(_) => protocol::RoundEndReason::Terminated,
+            };
             let ended = match end {
                 // The leader exiting does **not** prove handling ended: descendants that
                 // inherited the original process group may still be running. Keep watching
@@ -263,6 +268,7 @@ impl ProcessRunner {
                 // path, so this backpressure cannot deadlock a live reconciliation.
                 if on_exit
                     .send(HandlingEnded {
+                        reason,
                         task_id: watched_task,
                         execution_ref: watched,
                     })

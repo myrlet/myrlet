@@ -389,7 +389,19 @@ impl Hub {
         connection: &str,
         key: &str,
     ) -> String {
-        let definition = json!({ "title": "Verify", "prompt": "run the suite" }).to_string();
+        self.claim_with_policy(socket, credential, connection, key, "auto")
+            .await
+    }
+
+    pub async fn claim_with_policy(
+        &self,
+        socket: &mut Socket,
+        credential: &str,
+        connection: &str,
+        key: &str,
+        policy: &str,
+    ) -> String {
+        let definition = json!({ "title": "Verify", "prompt": "run the suite", "execution":{"completionPolicy":policy} }).to_string();
         let created = self
             .post_admin("/v1/tasks", Some(key), Some(&definition))
             .await;

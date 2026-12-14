@@ -163,14 +163,14 @@ export MYRLET_HUB_URL='http://127.0.0.1:4140'
 "$REPO/target/release/myrlet" watch
 ```
 
-提交即授权执行。没有前置依赖时，任务变为 `queued`，Hub 唤醒一个符合条件的 Worker，该 Worker 为一个空闲 Slot 领取它。`draft` 是例外：`myrlet create task --title …` 捕获它但不授权执行，使用 `myrlet trigger <task-id>` 或[授权定时触发](tasks.md#定时触发草稿)释放它。六个状态及其就绪规则由 [任务模型](../../architecture/task-model.md#lifecycle)定义。`finished` 表示处理已结束，并不是成功或失败的判定。
+提交即授权执行。没有前置依赖时，任务变为 `queued`，Hub 唤醒一个符合条件的 Worker，该 Worker 为一个空闲 Slot 领取它：claim 使任务进入 `starting`，实际执行打开第 1 个 Round 并进入 `running`，Round 结算后任务可能进入 `idle`，或关闭为 `finished`。`draft` 是例外：`myrlet create task --title …` 捕获它但不授权执行，使用 `myrlet trigger <task-id>` 或[授权定时触发](tasks.md#定时触发草稿)释放它。生命周期和就绪规则由 [任务模型](../../architecture/task-model.md#lifecycle)定义。`finished` 表示处理已结束，并不是成功或失败的判定。
 
-Harness 可以把执行步骤发布到任务目录中的 `progress.json`，把 Markdown 报告发布到 `result.md`。Worker 会把两者同步到 Hub，即使 Worker 之后断开连接，`myrlet show <task-id>` 也会列出步骤和最新的 Result。具体文件规则由 [Harness 集成 — Progress 与 Result 文件](../../architecture/harness-integration.md#progress-and-result-files)定义。
+Harness 可以把每轮的执行步骤发布到任务目录中的 `rounds/<number>/progress.json`，把 Task 级 Markdown 报告发布到 `result.md`。Worker 会把两者同步到 Hub，即使 Worker 之后断开连接，`myrlet show <task-id>`、`myrlet rounds <task-id>` 和 `myrlet show <task-id> --round <number>` 也会显示各 Round、Round Result 和 Task Result。具体文件规则由 [Harness 集成 — Progress 与 Result 文件](../../architecture/harness-integration.md#progress-and-result-files)定义。
 
 ## 后续步骤
 
 - [部署](deployment.md)介绍已发布镜像、容器、TLS 和多主机安装。
 - [Hub 与 Worker 管理](hub-worker-management.md)介绍批准、权限层级、capability、Space 和作用域 Prompt。
-- [任务工作流](tasks.md)介绍依赖、编辑、飞行中的 `append`、取消、后续任务、重试和 bundle。
+- [任务工作流](tasks.md)介绍依赖、编辑、Round、飞行中的 `append`、取消、后续任务、重试、bundle，以及由 Owner 驱动的 Review/Fix 示例。
 - [Owner Agent 指南](agent-integration.md)展示你的编码 Harness 如何通过 `myrlet` 协调和评估跨主机工作。
 - [运维](operations.md)介绍监控、drain、关闭和故障排查。

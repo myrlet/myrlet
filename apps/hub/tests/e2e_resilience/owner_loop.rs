@@ -63,15 +63,16 @@ async fn owner_continues_an_idle_manual_task_after_hub_restart() {
     assert_eq!(receipt["taskId"], id);
     let next = receipt["nextDraftId"].as_str().unwrap();
     let wait_idle = || {
-        poll("idle sample", Duration::from_secs(25), || {
+        poll("idle status", Duration::from_secs(25), || {
             let detail = show(&cli, id);
-            (show_status(&detail) == "dispatched" && detail["executionState"] == "idle")
-                .then_some(())
+            (show_status(&detail) == "idle").then_some(())
         });
     };
     wait_idle();
     shutdown(&mut server.0, "hub");
     let mut restarted = start_hub_on_port(&hub, &home, port).await;
+    // A restart preserves the last confirmed lifecycle state; Idle is durable, not inferred
+    // from a heartbeat sample.
     wait_idle();
     assert_eq!(cli.run(&trigger), receipt);
     assert_eq!(show_status(&show(&cli, next)), "draft");
@@ -97,8 +98,28 @@ async fn owner_continues_an_idle_manual_task_after_hub_restart() {
     let done = cli.run(&["--json", "watch", id, "--timeout", "20"]);
     assert_eq!(done["terminal"][0]["status"], "finished");
     let detail = show(&cli, id);
+    // The ephemeral executionState field is gone: Idle is the durable status now.
     assert!(detail.get("executionState").is_none());
-    assert_eq!(detail["task"]["deliverable"]["summary"], "turn 2");
+    assert!(detail["task"].get("executionState").is_none());
+    // Each user message opened its own Round; the Round Result is the actual final output,
+    // and there is no separate Summary deliverable.
+    let rounds = crate::fixtures::rounds_page(&cli, id);
+    let entries = rounds["rounds"].as_array().expect("round summaries");
+    assert_eq!(entries.len(), 2, "one Round per submitted turn: {rounds}");
+    assert_eq!(entries[0]["number"], 1);
+    assert_eq!(entries[0]["reason"], "idle");
+    assert_eq!(entries[1]["number"], 2);
+    assert_eq!(entries[1]["hasResult"], true, "{rounds}");
+    assert!(
+        entries[1].get("summary").is_none(),
+        "there is no separate Summary deliverable: {rounds}"
+    );
+    let second = crate::fixtures::round_detail(&cli, id, 2);
+    assert_eq!(
+        second["result"], "turn 2",
+        "the Round Result is the settled final output: {second}"
+    );
+    assert!(detail["task"]["deliverable"].get("summary").is_none());
     shutdown(&mut daemon.0, "worker");
     shutdown(&mut restarted.0, "hub");
 }

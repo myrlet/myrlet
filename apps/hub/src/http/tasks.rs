@@ -1,5 +1,5 @@
-//! Task control-plane handlers: submission, reads, pending edits, cancel, finish,
-//! ownership, and activity reads.
+//! Task control-plane handlers: submission, reads, pending edits, cancel, ownership,
+//! Round and Activity reads.
 
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
@@ -147,7 +147,11 @@ pub async fn list_tasks(
     require_global_reader(&state, &headers).await?;
     crate::http::read_page(&state, async {
         let request = query::task_list(query)?;
-        Ok(Json(state.store.list_tasks(request).await?).into_response())
+        let mut page = state.store.list_tasks(request).await?;
+        for task in &mut page.tasks {
+            decorate_summary(&state, task);
+        }
+        Ok(Json(page).into_response())
     })
     .await
 }
@@ -162,12 +166,11 @@ pub async fn get_task(
     let caller = authenticate(&state, &headers).await?;
     crate::http::read_page(&state, async {
         let task_id = ids::task_id(task_id)?;
-        let mut read = if caller.is_global() {
+        let read = if caller.is_global() {
             Some(TaskReadResponse::Full {
                 task: state.store.get_task(task_id).await?,
                 related: Vec::new(),
                 related_truncated: false,
-                execution_state: None,
             })
         } else {
             state
@@ -175,33 +178,83 @@ pub async fn get_task(
                 .worker_task_read(caller.worker_scope()?, task_id)
                 .await?
         };
-        // The authorized record already carries the claim and status. A one-hop summary
-        // never receives a live sample, even if its Worker happens to be connected.
-        // Heartbeat samples are kept as reported, so this is the attribution check: only a
-        // dispatched manual Task shows one, and only from its claiming Worker's current
-        // connection.
-        if let Some(TaskReadResponse::Full {
-            task,
-            execution_state,
-            ..
-        }) = &mut read
-        {
-            if task.state == protocol::TaskState::Execution(TaskStatus::Dispatched)
-                && task.task.execution.completion_policy == protocol::CompletionPolicy::Manual
-            {
-                *execution_state = task.claimed_worker_id.as_ref().and_then(|worker| {
-                    let connection = state.current_connection(worker)?;
-                    state.execution_state(worker, &connection, &task.id)
-                });
-            }
-        }
-        concealed(read)
+        // Connectivity and control availability are live freshness observations, so the Hub
+        // overlays them *after* the Store read. A superseded or removed connection never
+        // shows a stale actionable idle.
+        concealed(read.map(|read| decorate_read(&state, read)))
     })
     .await
 }
 
-/// `GET /v1/tasks/{id}/activity`: a `seq`-ordered Activity page. Owner/Admin for any Task;
-/// a Worker only for its own claimed Task.
+/// Decorate one authorized Task read with live connectivity and control availability.
+fn decorate_read(state: &HubState, read: TaskReadResponse) -> TaskReadResponse {
+    match read {
+        TaskReadResponse::Full {
+            mut task,
+            related,
+            related_truncated,
+        } => {
+            decorate_record(state, &mut task);
+            TaskReadResponse::Full {
+                task,
+                related,
+                related_truncated,
+            }
+        }
+        related => related,
+    }
+}
+
+/// Project `workerOnline` and `controlAvailable` onto a full Task record.
+///
+/// `controlAvailable` is true only when the Task's own claiming Worker's *current* connection
+/// proves a live interactive execution for exactly this Task, the claim is not released, and
+/// the Task is not terminal. A live ID reported only for another Worker never enables it.
+fn decorate_record(state: &HubState, task: &mut protocol::TaskRecord) {
+    let (worker_online, control_available) = presence(
+        state,
+        task.claimed_worker_id.as_ref(),
+        &task.id,
+        task.claim_released_at_ms,
+        Some(task.state),
+    );
+    task.worker_online = worker_online;
+    task.control_available = control_available;
+}
+
+pub(crate) fn decorate_summary(state: &HubState, summary: &mut protocol::SnapshotTaskSummary) {
+    let (worker_online, control_available) = presence(
+        state,
+        summary.claimed_worker_id.as_ref(),
+        &summary.id,
+        summary.claim_released_at_ms,
+        Some(summary.state),
+    );
+    summary.worker_online = worker_online;
+    summary.control_available = control_available;
+}
+
+/// The live connectivity and control facts of one claimed Task.
+fn presence(
+    state: &HubState,
+    claimed_worker: Option<&WorkerId>,
+    task_id: &TaskId,
+    claim_released_at_ms: Option<i64>,
+    state_kind: Option<protocol::TaskState>,
+) -> (bool, bool) {
+    let Some(worker) = claimed_worker else {
+        return (false, false);
+    };
+    let online = state.is_online(worker);
+    // A released claim, or a terminal Task, can never expose a live control channel.
+    let actionable =
+        claim_released_at_ms.is_none() && state_kind.is_some_and(|kind| !kind.is_terminal());
+    let control = actionable && state.proves_live_control(worker, task_id);
+    (online, control)
+}
+
+/// `GET /v1/tasks/{id}/activity`: a `seq`-ordered Activity page, optionally scoped to one
+/// Round. Owner/Admin for any Task; a Worker only for its own claimed Task.
 pub async fn task_activity(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -210,17 +263,79 @@ pub async fn task_activity(
 ) -> Result<Response, ApiError> {
     let caller = authenticate(&state, &headers).await?;
     crate::http::read_page(&state, async {
-        let query::ActivityQuery { after, limit } = query::task_activity(query)?;
+        let query::ActivityQuery {
+            after,
+            limit,
+            round,
+        } = query::task_activity(query)?;
         let task_id = ids::task_id(task_id)?;
         if caller.is_global() {
-            let page = state.store.task_activity(task_id, after, limit).await?;
+            let page = state
+                .store
+                .task_activity(task_id, after, limit, round)
+                .await?;
             return Ok(Json(page).into_response());
         }
         let worker_id = caller.worker_scope()?;
         concealed(
             state
                 .store
-                .worker_task_activity(worker_id, task_id, after, limit)
+                .worker_task_activity(worker_id, task_id, after, limit, round)
+                .await?,
+        )
+    })
+    .await
+}
+
+/// `GET /v1/tasks/{id}/rounds`: an ascending, bounded page of Round summaries.
+///
+/// Full read authorization: Owner/Admin for any Task; a Worker only for its own claimed
+/// Task. Rounds are never exposed to a related-only projection.
+pub async fn task_rounds(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path(task_id): Path<String>,
+    Query(query): Query<Vec<(String, String)>>,
+) -> Result<Response, ApiError> {
+    let caller = authenticate(&state, &headers).await?;
+    crate::http::read_page(&state, async {
+        let (after, limit) = query::round_page(query)?;
+        let task_id = ids::task_id(task_id)?;
+        if caller.is_global() {
+            let page = state.store.task_rounds(task_id, after, limit).await?;
+            return Ok(Json(page).into_response());
+        }
+        let worker_id = caller.worker_scope()?;
+        concealed(
+            state
+                .store
+                .worker_task_rounds(worker_id, task_id, after, limit)
+                .await?,
+        )
+    })
+    .await
+}
+
+/// `GET /v1/tasks/{id}/rounds/{number}`: one Round with its Progress and Result text.
+pub async fn task_round(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path((task_id, number)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let caller = authenticate(&state, &headers).await?;
+    crate::http::read_page(&state, async {
+        let number = query::round_number(&number)?;
+        let task_id = ids::task_id(task_id)?;
+        if caller.is_global() {
+            // A missing Round is a `404`; the Store's `NotFound` already maps through.
+            let detail = state.store.task_round(task_id, number).await?;
+            return Ok(Json(detail).into_response());
+        }
+        let worker_id = caller.worker_scope()?;
+        concealed(
+            state
+                .store
+                .worker_task_round(worker_id, task_id, number)
                 .await?,
         )
     })
@@ -272,10 +387,13 @@ pub async fn get_task_tree(
                 max_depth,
                 limit,
             } = query::task_tree(query)?;
-            let tree = state
+            let mut tree = state
                 .store
                 .get_task_tree(task_id, direction, max_depth, limit)
                 .await?;
+            for task in &mut tree.tasks {
+                decorate_record(&state, task);
+            }
             return Ok(Json(tree).into_response());
         }
         // Worker-scoped tree reads are always the anchor Task plus the fixed one-hop related
@@ -283,7 +401,18 @@ pub async fn get_task_tree(
         // than accept parameters that have no effect.
         query::worker_task_tree(query)?;
         let worker_id = caller.worker_scope()?;
-        concealed(state.store.worker_task_tree(worker_id, task_id).await?)
+        concealed(
+            state
+                .store
+                .worker_task_tree(worker_id, task_id)
+                .await?
+                .map(|mut tree| {
+                    for task in &mut tree.tasks {
+                        decorate_record(&state, task);
+                    }
+                    tree
+                }),
+        )
     })
     .await
 }

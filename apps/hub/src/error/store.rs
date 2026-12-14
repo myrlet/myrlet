@@ -46,6 +46,18 @@ impl From<StoreError> for ApiError {
                 "StaleObservation",
                 "an older report observation stamp was rejected",
             ),
+            // A lifecycle sequence that skips a value or reuses one with different evidence is
+            // a conflict, never applied out of order.
+            StoreError::LifecycleGap => (
+                StatusCode::CONFLICT,
+                "InvalidTransition",
+                "the lifecycle report skipped a sequence number",
+            ),
+            StoreError::LifecycleConflict => (
+                StatusCode::CONFLICT,
+                "InvalidTransition",
+                "the lifecycle report conflicts with stored evidence",
+            ),
             StoreError::CapabilityExists => (
                 StatusCode::CONFLICT,
                 "CapabilityExists",

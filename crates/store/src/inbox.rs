@@ -42,8 +42,8 @@ fn visible_messages(
         values.push(Value::Text(sender.as_str().to_owned()));
         if tier == PermissionTier::Worker {
             sql.push_str(
-                " AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = m.task_id \
-                          AND t.claimed_worker_id = m.sender_worker_id)",
+                " AND EXISTS (SELECT 1 FROM task_claims c WHERE c.task_id = m.task_id \
+                          AND c.worker_id = m.sender_worker_id)",
             );
         }
     }

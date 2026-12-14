@@ -3,7 +3,7 @@
 
 use std::io::Read;
 
-use execution::{ActivityEvent, ActivityParser, Projected, RunFacts};
+use execution::{ActivityEvent, ActivityParser, RunFacts};
 use protocol::Usage;
 use serde_json::json;
 
@@ -18,34 +18,14 @@ pub(crate) const CLAUDE: &str = include_str!("../fixtures/activity/claude.jsonl"
 pub(crate) const CODEX: &str = include_str!("../fixtures/activity/codex.jsonl");
 pub(crate) const PI: &str = include_str!("../fixtures/activity/pi.jsonl");
 
-pub(crate) fn parse(kind: execution::HarnessKind, jsonl: &str) -> (Vec<Projected>, RunFacts) {
+pub(crate) fn parse(kind: execution::HarnessKind, jsonl: &str) -> (Vec<ActivityEvent>, RunFacts) {
     let mut parser = ActivityParser::new(kind);
-    let mut projected = Vec::new();
+    let mut events = Vec::new();
     for line in jsonl.lines() {
-        projected.extend(parser.push_line(line));
+        events.extend(parser.push_line(line));
     }
-    projected.extend(parser.finish());
-    (projected, parser.facts().clone())
-}
-
-pub(crate) fn events(projected: Vec<Projected>) -> Vec<ActivityEvent> {
-    projected
-        .into_iter()
-        .filter_map(|entry| match entry {
-            Projected::Item(event) => Some(event),
-            Projected::Summary(_) => None,
-        })
-        .collect()
-}
-
-pub(crate) fn summaries(projected: &[Projected]) -> Vec<String> {
-    projected
-        .iter()
-        .filter_map(|entry| match entry {
-            Projected::Summary(text) => Some(text.clone()),
-            Projected::Item(_) => None,
-        })
-        .collect()
+    parser.finish();
+    (events, parser.facts().clone())
 }
 
 pub(crate) fn usage(

@@ -32,6 +32,10 @@ pub enum Command {
         limit: Option<usize>,
         /// Bare Task IDs to wait for; empty follows the global event stream.
         targets: Vec<String>,
+        /// Actionable Idle a `manual` Task reports, instead of terminal only.
+        until_idle: bool,
+        /// A Round number that must be durably settled for the observed Task(s).
+        round: Option<u32>,
         /// Whole-command bound in seconds for a targeted wait.
         timeout_seconds: Option<u64>,
     },
@@ -103,7 +107,7 @@ pub enum ListCommand {
         #[arg(long, value_name = "N")]
         limit: Option<usize>,
         #[arg(long, value_parser = tokens(
-            &["draft", "held", "queued", "dispatched", "finished", "cancelled"],
+            &["draft", "held", "queued", "starting", "running", "idle", "closing", "finished", "cancelled"],
             protocol::TaskStatus::parse,
         ))]
         status: Option<protocol::TaskStatus>,
@@ -155,11 +159,26 @@ pub enum ListCommand {
 
 /// `show <target>`.
 pub enum ShowCommand {
-    Message { id: String },
-    Task { id: String },
-    Worker { id: String },
-    Space { id: String },
-    Prompt { id: String },
+    Message {
+        id: String,
+    },
+    Task {
+        id: String,
+    },
+    /// One Round of a Task, with its latest Progress and Result.
+    Round {
+        id: String,
+        number: u32,
+    },
+    Worker {
+        id: String,
+    },
+    Space {
+        id: String,
+    },
+    Prompt {
+        id: String,
+    },
     Policy,
 }
 
@@ -260,6 +279,14 @@ pub enum TasksCommand {
         id: String,
         after: Option<u64>,
         limit: Option<usize>,
+        /// Only one Round's Activity items.
+        round: Option<u32>,
+    },
+    /// Ascending page of durable Round summaries.
+    Rounds {
+        id: String,
+        after: Option<u32>,
+        limit: Option<u32>,
     },
     Eligibility {
         id: String,
@@ -291,12 +318,16 @@ pub enum TasksCommand {
         id: String,
         idempotency_key: Option<String>,
     },
-    /// Live append of one message to a dispatched Task.
+    /// Live append of one message to an idle or running Task.
     Append {
         id: String,
         request: protocol::TaskControlRequest,
+        /// Correlate the accepted input with the Round it affects.
+        wait: bool,
+        /// Bound the `--wait` correlation in seconds.
+        timeout_seconds: Option<u64>,
     },
-    /// Graceful close of a live dispatched Task.
+    /// Graceful close of a live Task.
     Close {
         id: String,
         request: protocol::TaskControlRequest,

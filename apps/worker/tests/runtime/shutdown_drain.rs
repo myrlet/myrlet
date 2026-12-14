@@ -346,6 +346,19 @@ async fn shutdown_signals_owned_executions_without_writing_an_answer() {
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("PJVRVB46M5WSAPR6"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    // Wait for the observed start: it durably records the execution identity the drain must
+    // signal, and opens Round 1. Without it, making the Task directory unsafe would race the
+    // admission write and leave the Worker unable to prove the owned group.
+    assert!(matches!(
+        hub.next_report().await,
+        Report::Lifecycle {
+            event: protocol::LifecycleEvent::Begin {
+                round_number: 1,
+                ..
+            },
+            ..
+        }
+    ));
     let leader = poll_leader(&pid_file);
     let guard = KillOnDrop(leader);
 

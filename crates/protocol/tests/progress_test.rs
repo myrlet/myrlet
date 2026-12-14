@@ -7,6 +7,14 @@ use protocol::{
     ProgressFileDocument, ProgressReportRequest, ProgressSummary, ProgressValidationError,
     StepStatus, MAX_PROGRESS_FILE_BYTES, MAX_PROGRESS_REPORT_BYTES, MAX_RESULT_BYTES,
 };
+
+fn report(observed_at_ms: i64, round_number: u32) -> ProgressReportRequest {
+    ProgressReportRequest {
+        observed_at_ms,
+        round_number,
+        report: ProgressFileDocument::default(),
+    }
+}
 use sha2::{Digest, Sha256};
 
 fn sample() -> &'static str {
@@ -311,10 +319,11 @@ fn summary_and_step_json_omit_both_removed_fields() {
 #[test]
 fn report_request_is_flat_on_the_wire_and_has_no_whole_task_estimate() {
     let request: ProgressReportRequest = serde_json::from_str(
-        r#"{"observedAtMs":1764070000123,"progress":[{"index":1,"title":"Run tests","status":"running","estimateMin":5}]}"#,
+        r#"{"observedAtMs":1764070000123,"roundNumber":2,"progress":[{"index":1,"title":"Run tests","status":"running","estimateMin":5}]}"#,
     )
     .expect("flat envelope");
     assert_eq!(request.observed_at_ms, 1_764_070_000_123);
+    assert_eq!(request.round_number, 2);
     assert_eq!(request.report.progress.len(), 1);
     assert_eq!(request.report.progress[0].estimate_min, 5);
     assert!(request.validate().is_ok());
@@ -322,13 +331,24 @@ fn report_request_is_flat_on_the_wire_and_has_no_whole_task_estimate() {
         serde_json::to_value(&request).unwrap(),
         serde_json::json!({
             "observedAtMs": 1764070000123_i64,
+            "roundNumber": 2,
             "progress": [{"index": 1, "title": "Run tests", "status": "running", "estimateMin": 5}]
         })
     );
     // An explicitly empty plan is valid on the wire too.
     let empty: ProgressReportRequest =
-        serde_json::from_str(r#"{"observedAtMs":1,"progress":[]}"#).unwrap();
+        serde_json::from_str(r#"{"observedAtMs":1,"roundNumber":1,"progress":[]}"#).unwrap();
     assert!(empty.validate().is_ok());
+    // The Round is required on every report, and must be positive.
+    assert!(
+        serde_json::from_str::<ProgressReportRequest>(r#"{"observedAtMs":1,"progress":[]}"#)
+            .is_err()
+    );
+    let zero = report(1, 0);
+    assert!(matches!(
+        zero.validate(),
+        Err(ProgressValidationError::ZeroRound)
+    ));
 }
 
 #[test]
@@ -336,9 +356,9 @@ fn report_envelope_rejects_unknown_top_level_fields_and_the_old_estimate() {
     // The HTTP envelope stays wire-shape strict. Unknown members are tolerated only in the
     // Harness-owned file, never beside `observedAtMs`/`progress` on the wire.
     let cases = [
-        r#"{"observedAtMs":1,"progress":[],"unknownField":7}"#,
-        r#"{"unknownField":7,"observedAtMs":1,"progress":[]}"#,
-        r#"{"observedAtMs":5,"progress":[{"index":1,"title":"t","status":"running","estimateMin":1}],"estimatedRemainingMs":20000}"#,
+        r#"{"observedAtMs":1,"roundNumber":1,"progress":[],"unknownField":7}"#,
+        r#"{"unknownField":7,"observedAtMs":1,"roundNumber":1,"progress":[]}"#,
+        r#"{"observedAtMs":5,"roundNumber":1,"progress":[{"index":1,"title":"t","status":"running","estimateMin":1}],"estimatedRemainingMs":20000}"#,
     ];
     for raw in cases {
         assert!(
@@ -351,8 +371,8 @@ fn report_envelope_rejects_unknown_top_level_fields_and_the_old_estimate() {
 #[test]
 fn report_envelope_requires_estimate_min_on_every_step() {
     for raw in [
-        r#"{"observedAtMs":5,"progress":[{"index":1,"title":"t","status":"running"}]}"#,
-        r#"{"observedAtMs":5,"progress":[{"index":1,"title":"t","status":"running","estimateMin":null}]}"#,
+        r#"{"observedAtMs":5,"roundNumber":1,"progress":[{"index":1,"title":"t","status":"running"}]}"#,
+        r#"{"observedAtMs":5,"roundNumber":1,"progress":[{"index":1,"title":"t","status":"running","estimateMin":null}]}"#,
     ] {
         assert!(
             serde_json::from_str::<ProgressReportRequest>(raw).is_err(),
@@ -360,7 +380,7 @@ fn report_envelope_requires_estimate_min_on_every_step() {
         );
     }
     let zero: ProgressReportRequest = serde_json::from_str(
-        r#"{"observedAtMs":5,"progress":[{"index":1,"title":"t","status":"running","estimateMin":0}]}"#,
+        r#"{"observedAtMs":5,"roundNumber":1,"progress":[{"index":1,"title":"t","status":"running","estimateMin":0}]}"#,
     )
     .expect("the Hub envelope leaves full step validation to the Worker");
     // The Worker rejects zero before forwarding; the Hub only bounds the normalized report.
@@ -369,10 +389,7 @@ fn report_envelope_requires_estimate_min_on_every_step() {
 
 #[test]
 fn report_validation_bounds_only_the_normalized_known_fields() {
-    let mut request = ProgressReportRequest {
-        observed_at_ms: 1,
-        report: ProgressFileDocument::default(),
-    };
+    let mut request = report(1, 1);
     request.report.progress.push(ProgressStep {
         index: 1,
         title: "t".into(),
@@ -402,6 +419,7 @@ fn normalized_limit_counts_the_required_step_estimate_text() {
     let oversized = document_with_detail(&(detail + "d"));
     let request = ProgressReportRequest {
         observed_at_ms: 1,
+        round_number: 1,
         report: oversized,
     };
     assert!(matches!(

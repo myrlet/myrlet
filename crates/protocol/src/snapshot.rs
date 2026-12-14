@@ -7,7 +7,7 @@ use crate::id::{SlotId, SpaceId, TaskId, WorkerId};
 use crate::inventory::ExecutorKind;
 use crate::inventory::WorkerInventory;
 use crate::metrics::WorkerMetricsSummary;
-use crate::progress::ProgressSummary;
+use crate::round::RoundStats;
 use crate::task::{BlockingDependency, CancelState, SubtreeCounts};
 use crate::trust::{PermissionTier, WorkerApprovalStatus};
 
@@ -55,7 +55,7 @@ impl SnapshotWorker {
     }
 }
 
-/// Bounded read model of one Task, its claim, latest Progress, and activity count.
+/// Bounded read model of one Task, its claim, derived Round aggregates, and activity count.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotTaskSummary {
@@ -81,17 +81,28 @@ pub struct SnapshotTaskSummary {
     pub updated_at_ms: i64,
     pub finished_at_ms: Option<i64>,
     /// The Hub's once-written archival stamp; `null` before the maintenance sweep archives
-    /// a terminal Task. Archival is a lifecycle attribute, never a seventh status.
+    /// a terminal Task. Archival is a lifecycle attribute, never an extra status.
     pub archived_at_ms: Option<i64>,
     /// Claim summary; all three are `null` while the Task is unclaimed.
     pub claimed_worker_id: Option<WorkerId>,
     pub slot_id: Option<SlotId>,
     pub executor_kind: Option<ExecutorKind>,
+    /// When confirmed Finish released the claim; `null` while it is retained.
+    #[serde(default)]
+    pub claim_released_at_ms: Option<i64>,
+    /// Whether the claiming Worker's current connection is live; connectivity is exposed
+    /// separately from the last confirmed lifecycle state.
+    #[serde(default)]
+    pub worker_online: bool,
+    /// Whether the current connection proves a usable live native control channel.
+    #[serde(default)]
+    pub control_available: bool,
     /// The Worker's cancellation answer; `null` until one is reported.
     pub cancel_state: Option<CancelState>,
-    /// Derived Progress counts from the latest accepted report; `null` before any report.
-    pub progress_summary: Option<ProgressSummary>,
-    /// Number of stored Activity items; the Snapshot never carries item bodies or Summary.
+    /// Derived Round aggregates from durable Rounds; never a stored Task-level Progress.
+    #[serde(default)]
+    pub rounds: RoundStats,
+    /// Number of stored Activity items; the Snapshot never carries item bodies or Results.
     #[serde(default)]
     pub activity_count: u64,
     pub subtree: SubtreeCounts,
@@ -168,7 +179,7 @@ mod tests {
     }
 
     #[test]
-    fn task_summary_carries_claim_progress_and_activity_count_not_bodies() {
+    fn task_summary_carries_claim_rounds_and_activity_count_not_bodies() {
         let summary = SnapshotTaskSummary {
             id: TaskId::new("task_1"),
             parent_task_id: None,
@@ -181,7 +192,7 @@ mod tests {
             trigger_at_ms: None,
             repeat_every_seconds: None,
             title: "t".into(),
-            state: crate::TaskState::Execution(crate::TaskStatus::Dispatched),
+            state: crate::TaskState::Execution(crate::TaskStatus::Running),
             created_at_ms: 1,
             updated_at_ms: 2,
             finished_at_ms: None,
@@ -189,8 +200,19 @@ mod tests {
             claimed_worker_id: Some(WorkerId::new("0000000000000000")),
             slot_id: Some(SlotId::new("slot-1")),
             executor_kind: Some(ExecutorKind::Claude),
+            claim_released_at_ms: None,
+            worker_online: true,
+            control_available: true,
             cancel_state: Some(CancelState::Uncertain),
-            progress_summary: None,
+            rounds: RoundStats {
+                current: Some(2),
+                observed: 2,
+                settled: 1,
+                completed_steps: 3,
+                known_steps: 5,
+                active_ms: 60_000,
+                usage: None,
+            },
             activity_count: 3,
             subtree: SubtreeCounts::default(),
         };
@@ -200,6 +222,10 @@ mod tests {
         assert_eq!(value["executorKind"], "claude");
         assert_eq!(value["cancelState"], "uncertain");
         assert_eq!(value["activityCount"], 3);
+        assert_eq!(value["rounds"]["current"], 2);
+        assert_eq!(value["workerOnline"], true);
+        assert_eq!(value["controlAvailable"], true);
+        assert!(value.get("progressSummary").is_none());
         assert!(value["archivedAtMs"].is_null());
     }
 

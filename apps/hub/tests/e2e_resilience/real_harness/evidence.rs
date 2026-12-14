@@ -1,6 +1,6 @@
 //! Post-run checks shared by the scenarios: the archive is the exact stdout, the Activity
-//! timeline has strictly increasing `seq` values with gaps allowed, and run usage is the sum of the native
-//! per-turn values found in `events.jsonl`.
+//! timeline has strictly increasing `seq` values with gaps allowed, and Round usage is the sum
+//! of the native per-turn values found in `events.jsonl`.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::RealEnv;
 
-/// Native per-turn usage summed from raw stdout, in the run record's normalized fields.
+/// Native per-turn usage summed from raw stdout, in the derived Round aggregate's shape.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Totals {
     pub(crate) input: u64,
@@ -72,9 +72,9 @@ pub(crate) fn native_usage(kind: &str, events: &[u8]) -> Totals {
     totals
 }
 
-/// The run record's usage in the same shape (absent values count as zero).
+/// The Round aggregate's usage in the same shape (absent values count as zero).
 pub(crate) fn run_usage(task: &Value) -> Totals {
-    let usage = &task["run"]["usage"];
+    let usage = &task["rounds"]["usage"];
     let get = |key: &str| usage[key].as_u64().unwrap_or(0);
     Totals {
         input: get("inputTokens"),
@@ -131,14 +131,14 @@ pub(crate) async fn settled_task_evidence(env: &RealEnv, id: &str) -> Vec<Value>
     let run = run_usage(&task);
     eprintln!(
         "[evidence] {}: archive {} bytes == events.jsonl; activity {} items (kinds {}); \
-         native usage over {} turns {:?}; run usage {}",
+         native usage over {} turns {:?}; rounds usage {}",
         env.kind,
         archive.len(),
         items.len(),
         kind_histogram(&items),
         native.turns,
         native,
-        task["run"]["usage"]
+        task["rounds"]["usage"]
     );
     assert_eq!(
         (run.input, run.output, run.cache_read, run.cache_write),
@@ -148,7 +148,12 @@ pub(crate) async fn settled_task_evidence(env: &RealEnv, id: &str) -> Vec<Value>
             native.cache_read,
             native.cache_write
         ),
-        "run usage equals the sum of the native per-turn usage"
+        "the Round aggregate usage equals the sum of the native per-turn usage"
+    );
+    // Run facts are retained independently of usage.
+    assert!(
+        task["run"].get("usage").is_none(),
+        "the run record carries no usage: {task}"
     );
     items
 }

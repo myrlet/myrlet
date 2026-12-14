@@ -19,6 +19,28 @@ pub(crate) fn show_status(value: &serde_json::Value) -> &str {
     value["task"]["status"].as_str().unwrap_or("")
 }
 
+/// The statuses that hold the Task's claim (`TaskStatus::is_claimed`): a claimed Slot is
+/// never free for another Task until confirmed Finish.
+pub(crate) fn is_claimed_status(status: &str) -> bool {
+    matches!(status, "starting" | "running" | "idle" | "closing")
+}
+
+/// Whether a Task read reports the claim as still held.
+pub(crate) fn claimed(cli: &Cli<'_>, id: &str) -> bool {
+    is_claimed_status(show_status(&show(cli, id)))
+}
+
+/// One Round page from `myrlet rounds TASK`.
+pub(crate) fn rounds_page(cli: &Cli<'_>, id: &str) -> serde_json::Value {
+    cli.run(&["--json", "rounds", id])
+}
+
+/// The single Round detail (`show TASK --round N`), flattened summary plus Progress and
+/// the Round Result.
+pub(crate) fn round_detail(cli: &Cli<'_>, id: &str, number: u32) -> serde_json::Value {
+    cli.run(&["--json", "show", id, "--round", &number.to_string()])
+}
+
 /// Submit one authorized Task requiring the registered `gpu` capability and return its id.
 pub(crate) fn create_task(cli: &Cli<'_>, key: &str, title: &str, capability: &str) -> String {
     submit_task(cli, key, title, "resilience", capability, None)
@@ -49,12 +71,12 @@ pub(crate) fn finished_with_result(cli: &Cli<'_>, id: &str, expected: &str) -> O
     complete.then_some(())
 }
 
-/// The Task once it has finished with the expected Progress relayed.
+/// The Task once it has finished with the expected Progress relayed for Round 1.
 ///
 /// Finish and Progress are reconciled independently (Finish first, then Activity, Progress,
-/// and Result), so `finished` alone does not prove Progress arrived. The full `show`
-/// record carries the ordered steps; `list tasks` returns the derived summary, so both
-/// facts are read from the two authoritative views in one pass.
+/// and Result), so `finished` alone does not prove Progress arrived. Progress lives on the
+/// Round now, so the ordered steps are read from the Round detail; the derived `rounds`
+/// aggregate is read from the Task summary.
 pub(crate) fn finished_with_progress(
     cli: &Cli<'_>,
     id: &str,
@@ -65,8 +87,8 @@ pub(crate) fn finished_with_progress(
         return None;
     }
     let summary = summary_of(cli, id)?;
-    let title = crate::harness::record(&shown)?
-        .get("progress")?
+    let detail = round_detail(cli, id, 1);
+    let title = detail["progress"]
         .as_array()?
         .first()?
         .get("title")?

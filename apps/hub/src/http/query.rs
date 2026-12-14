@@ -8,7 +8,8 @@ use std::collections::HashSet;
 use protocol::{
     InboxCursor, TaskArchiveFilter, TaskCursor, TaskListQuery, TaskStatus, TaskTreeDirection,
     DEFAULT_INBOX_LIMIT, DEFAULT_METRIC_HISTORY_LIMIT, DEFAULT_METRIC_HISTORY_RANGE_MS,
-    MAX_INBOX_LIMIT, MAX_METRIC_HISTORY_LIMIT, MAX_METRIC_HISTORY_RANGE_MS, MAX_TREE_DEPTH,
+    DEFAULT_ROUNDS_LIMIT, MAX_INBOX_LIMIT, MAX_METRIC_HISTORY_LIMIT, MAX_METRIC_HISTORY_RANGE_MS,
+    MAX_ROUNDS_LIMIT, MAX_TREE_DEPTH,
 };
 
 use crate::error::ApiError;
@@ -32,6 +33,8 @@ pub(crate) struct TreeQuery {
 pub(crate) struct ActivityQuery {
     pub after: Option<u64>,
     pub limit: usize,
+    /// Restrict the page to one Round's Activity when present.
+    pub round: Option<u32>,
 }
 
 /// The bounded time-range page a `GET /v1/workers/{id}/metrics/history` request selects.
@@ -135,10 +138,11 @@ pub(crate) fn worker_task_tree(query: Vec<(String, String)>) -> Result<(), ApiEr
     Ok(())
 }
 
-/// Parse `after` and `limit` for `GET /v1/tasks/{id}/activity`.
+/// Parse `after`, `limit`, and the optional `round` for `GET /v1/tasks/{id}/activity`.
 pub(crate) fn task_activity(query: Vec<(String, String)>) -> Result<ActivityQuery, ApiError> {
     let mut after = None;
     let mut limit = DEFAULT_ACTIVITY_LIMIT;
+    let mut round = None;
     for (name, value) in unique_pairs(query)? {
         match name.as_str() {
             "after" => {
@@ -151,10 +155,41 @@ pub(crate) fn task_activity(query: Vec<(String, String)>) -> Result<ActivityQuer
                 })?)
             }
             "limit" => limit = bounded_in_range(&value, "limit", 1, MAX_ACTIVITY_LIMIT)?,
+            "round" => round = Some(round_number(&value)?),
             _ => return Err(unknown_query_parameter(&name)),
         }
     }
-    Ok(ActivityQuery { after, limit })
+    Ok(ActivityQuery {
+        after,
+        limit,
+        round,
+    })
+}
+
+/// Parse `after` and `limit` for `GET /v1/tasks/{id}/rounds`.
+pub(crate) fn round_page(query: Vec<(String, String)>) -> Result<(Option<u32>, usize), ApiError> {
+    let mut after = None;
+    let mut limit = DEFAULT_ROUNDS_LIMIT;
+    for (name, value) in unique_pairs(query)? {
+        match name.as_str() {
+            "after" => after = Some(round_number(&value)?),
+            "limit" => limit = bounded_in_range(&value, "limit", 1, MAX_ROUNDS_LIMIT)?,
+            _ => return Err(unknown_query_parameter(&name)),
+        }
+    }
+    Ok((after, limit))
+}
+
+/// Parse a positive Task-local Round number.
+pub(crate) fn round_number(raw: &str) -> Result<u32, ApiError> {
+    match raw.parse::<u32>() {
+        Ok(number) if number >= 1 => Ok(number),
+        _ => Err(ApiError::invalid_param(
+            "round",
+            format!("round must be a positive Task-local Round number, got {raw}"),
+            "pass a Round number starting at 1",
+        )),
+    }
 }
 
 /// Parse `limit` and `cursor` for `GET /v1/inbox`.
@@ -278,15 +313,16 @@ fn parse_archive_filter(raw: &str) -> Result<TaskArchiveFilter, ApiError> {
     })
 }
 
-/// Parse a `status` filter into one of the six Task states.
+/// Parse a `status` filter into one of the nine Task states.
 fn parse_status(raw: &str) -> Result<TaskStatus, ApiError> {
     TaskStatus::parse(raw).ok_or_else(|| {
         ApiError::invalid_param(
             "status",
             format!(
-                "status must be draft, held, queued, dispatched, finished, or cancelled, got {raw}"
+                "status must be draft, held, queued, starting, running, idle, closing, \
+                 finished, or cancelled, got {raw}"
             ),
-            "pass one of the six Task states",
+            "pass one of the nine Task states",
         )
     })
 }

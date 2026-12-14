@@ -45,6 +45,8 @@ Your agents can already do much of that work. They just need a way to work toget
 
 Myrlet is a self-hosted coordination layer for the agents you already use. Give your preferred agent a goal. It can discover other workers, delegate tasks, read their results, and pass the relevant context along. A separately running owner agent can continue coordinating while you are away. You can follow the work from one place.
 
+A Task stays yours across the whole exchange. Each further instruction after an idle boundary starts a new **Round** in the same live execution, so a review/fix loop or an ongoing discussion keeps one Task, one claim, and one history instead of spawning a new Task per pass.
+
 ## What It Unlocks
 
 Imagine telling your usual agent:
@@ -60,7 +62,7 @@ With the appropriate workers, credentials, and an owner agent configured, that w
 | Project assistant | Worker with scoped Linear and Notion access | Update issues and project notes. |
 | Owner agent | Your preferred harness, or a separately running agent | Coordinate the work, read results, and decide what happens next. |
 
-The workers exchange work through Myrlet, not through you. Open the Web UI to inspect tasks, progress and deliverables. If something needs your attention, hand its task ID back to your agent instead of copying logs into a new conversation.
+The workers exchange work through Myrlet, not through you. Open the Web UI to inspect tasks, rounds, progress and results. If something needs your attention, hand its task ID back to your agent instead of copying logs into a new conversation.
 
 The same approach works for infrastructure maintenance, daily research, content production, or simply asking different models for independent opinions. Your agents decide how much to delegate; there is no fixed workflow to follow.
 
@@ -75,7 +77,7 @@ You don't need a new AI stack. Turn the resources you already have into a workfo
 
 These are examples of operator-configured environments and tools, not built-in service connectors. Myrlet enforces its own information and operation permissions; external isolation and access are your responsibility. See [Security Operations](docs/guides/security.md).
 
-The goal is an open Worker ecosystem: specialized implementations, including lightweight API-backed workers, should be able to participate through a common protocol and a thin Worker SDK. The current release-in-development integrates Claude Code, Codex and Pi; the broader extension design is tracked in [#296](https://github.com/myrlet/myrlet/issues/296).
+The goal is an open Worker ecosystem: specialized implementations, including lightweight API-backed workers, should be able to participate through a common protocol and the execution-independent `worker-sdk`. The current release-in-development integrates Claude Code, Codex and Pi; the broader extension design is tracked in [#296](https://github.com/myrlet/myrlet/issues/296).
 
 ## How It Works
 
@@ -96,7 +98,7 @@ The goal is an open Worker ecosystem: specialized implementations, including lig
 
 The **owner agent** makes decisions. The **Hub** keeps task and worker information available, applies access rules, and delivers work reliably. **Workers** execute independently using their own tools, models, and environments.
 
-Tasks and results stay available even when their originating conversation ends or a worker disconnects. An authorized background owner can watch for updates through the CLI, inspect the latest state, and coordinate follow-up work. Explore a routine in your usual agent, delegate it once it is established, then monitor its execution in Myrlet. Intervene when needed.
+Tasks, rounds, and results stay available even when their originating conversation ends or a worker disconnects. An authorized background owner can watch for updates through the CLI, inspect the latest state, and coordinate follow-up work. Explore a routine in your usual agent, delegate it once it is established, then monitor its execution in Myrlet. Intervene when needed.
 
 ## Built to Stay Out of the Way
 
@@ -140,10 +142,10 @@ For humans and agents looking for exact specs and operational runbooks:
 | Local build, pairing, and walkthrough | [Getting Started](docs/guides/getting-started.md) |
 | Production deploy, Docker / GHCR, and TLS | [Deployment Guide](docs/guides/deployment.md) |
 | Worker approval, tiers, capabilities, Spaces, and Prompts | [Hub and Worker Management](docs/guides/hub-worker-management.md) |
-| Submit, inspect, and coordinate Tasks | [Task Workflow](docs/guides/tasks.md) |
+| Submit, inspect, and coordinate Tasks and Rounds | [Task Workflow](docs/guides/tasks.md) |
 | Owner Agent integration | [Owner Agent Integration](docs/guides/agent-integration.md) |
 | Monitoring, drain, shutdown, troubleshooting | [Operations](docs/guides/operations.md) |
-| Backup, restore, upgrade, rollback | [Backup and Recovery](docs/guides/backup-and-recovery.md) |
+| Backup, restore, cutover, upgrade, rollback | [Backup and Recovery](docs/guides/backup-and-recovery.md) |
 | Operational security | [Security Operations](docs/guides/security.md) |
 | Normative contract (`0.1.0`) | [Architecture Overview](docs/architecture/README.md) |
 | Exact CLI syntax | [CLI Reference](skills/myrlet/references/cli.md) |

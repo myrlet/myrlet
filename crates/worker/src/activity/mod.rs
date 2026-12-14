@@ -36,17 +36,6 @@ pub struct ActivityEvent {
     pub timestamp_ms: Option<i64>,
 }
 
-/// What one parsed line produced: a timeline item or the Harness Summary.
-///
-/// `ActivityEvent` is deliberately not boxed: these values are short-lived per-line results,
-/// and boxing would add one allocation per observation without changing their lifetime.
-#[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, PartialEq)]
-pub enum Projected {
-    Item(ActivityEvent),
-    Summary(String),
-}
-
 impl ActivityEvent {
     /// An event whose status comes from its typed payload.
     pub(crate) fn new(data: protocol::ActivityData) -> Self {
@@ -96,13 +85,13 @@ fn event_status(data: &protocol::ActivityData) -> Option<ActivityStatus> {
 pub struct RunFacts {
     pub model: Option<String>,
     pub session_id: Option<String>,
+    /// Running usage total observed from the native stream. It is never a Task-level
+    /// stored value: it is handed to a Round's settle report only.
     pub usage: Usage,
     /// Latest observed native turn, for attributing deltas after restart.
     pub turn_id: Option<String>,
     /// How the final native turn that ran ended; `None` until a turn's terminal record is
-    /// observed (and again when a later turn opens). Persisted so a restarted Worker replays
-    /// the same observation instead of guessing
-    /// (`harness-integration.md#run-record-and-execution-outcome`).
+    /// observed (and again when a later turn opens).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_outcome: Option<RunEndOutcome>,
 }
@@ -130,15 +119,23 @@ impl ActivityParser {
 
     /// A parser resuming from persisted run facts.
     ///
-    /// Each parser keeps its own running usage total seeded from `facts.usage`, so a delta
-    /// observed after a restart adds to the persisted total instead of replacing it.
+    /// A restart preserves Usage already attributed to the open Round.
     pub fn with_facts(kind: HarnessKind, facts: RunFacts) -> Self {
-        let inner = (kind.harness().events.parser)(facts.usage);
+        let inner = (kind.harness().events.parser)();
         Self { facts, inner }
     }
 
+    fn begin_round(&mut self, number: u32) {
+        self.facts.usage = Usage::default();
+        self.facts.end_outcome = None;
+        self.facts.turn_id = None;
+        if let Inner::Codex(parser) = &mut self.inner {
+            parser.begin_round(number);
+        }
+    }
+
     /// Parse one line. Unparsable or non-object lines produce nothing and never panic.
-    pub fn push_line(&mut self, line: &str) -> Vec<Projected> {
+    pub fn push_line(&mut self, line: &str) -> Vec<ActivityEvent> {
         let Some(value) = parse_line(line) else {
             return Vec::new();
         };
@@ -151,20 +148,17 @@ impl ActivityParser {
         out
     }
 
-    /// Flush items only known once the stream has ended (for Harnesses whose Summary is their
-    /// last assistant text) and settle the final-turn outcome. Call after the last line.
+    /// Settle the final-turn outcome once the stream has ended. Call after the last line.
     ///
     /// An outcome is conclusive only when the **last turn that ran** produced its terminal
     /// record. A still-open final turn (cancel, kill, truncation) clears any earlier turn's
     /// outcome: an earlier `completed` must not be inherited by an inconclusive later turn.
-    pub fn finish(&mut self) -> Vec<Projected> {
-        let mut out = Vec::new();
+    pub fn finish(&mut self) {
         match &mut self.inner {
-            Inner::Claude(parser) => parser.finish(&mut self.facts, &mut out),
-            Inner::Codex(parser) => parser.finish(&mut self.facts, &mut out),
-            Inner::Pi(parser) => parser.finish(&mut self.facts, &mut out),
+            Inner::Claude(parser) => parser.finish(&mut self.facts),
+            Inner::Codex(parser) => parser.finish(&mut self.facts),
+            Inner::Pi(parser) => parser.finish(&mut self.facts),
         }
-        out
     }
 
     /// Run facts observed so far.
@@ -287,10 +281,6 @@ pub(crate) fn error_event(text: impl Into<String>) -> ActivityEvent {
 
 pub(crate) fn notification_event(data: protocol::NotificationData) -> ActivityEvent {
     ActivityEvent::new(protocol::ActivityData::Notification(data))
-}
-
-pub(crate) fn summary(text: impl Into<String>) -> Projected {
-    Projected::Summary(text.into())
 }
 
 /// A command item. `output` is the combined stream when separate ones are unavailable.

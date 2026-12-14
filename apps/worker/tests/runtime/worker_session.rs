@@ -20,13 +20,13 @@ async fn runtime_session_claims_wakes_and_reports_progress_finish_activity_and_r
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     let task_dir = home.worker_tasks_dir().join("CDD5NYYMD1MVK3KK");
-    let progress = task_dir.join("progress.json");
+    let progress = task_dir.join("rounds/1/progress.json");
     let result = task_dir.join("result.md");
     let script = format!(
         "umask 077; mkdir -p {}; printf '{{\"progress\":[{{\"index\":1,\"title\":\"step one\",\"status\":\"running\",\"estimateMin\":1}}]}}' > {}; \
          printf '{{\"type\":\"assistant\",\"message\":{{\"content\":[{{\"type\":\"text\",\"text\":\"working\"}}]}},\"parent_tool_use_id\":null}}\\n' >> {}; \
-         printf '# Result\\n\\nFindings.' > {}; sleep 1.5",
-        task_dir.display(),
+         printf '# Result\\n\\nFindings.' > {}; sleep 3",
+        progress.parent().unwrap().display(),
         progress.display(),
         task_dir.join("events.jsonl").display(),
         result.display(),
@@ -53,9 +53,22 @@ async fn runtime_session_claims_wakes_and_reports_progress_finish_activity_and_r
     hub.send_frame(support::welcome_frame());
     hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
 
+    // Collect every write up to the terminal Finish: the ordered lifecycle reports
+    // (Begin/Settle/Finish) are interleaved with Progress, Result, and Activity.
     let mut reports = Vec::new();
-    while reports.len() < 4 {
-        reports.push(hub.next_report().await);
+    loop {
+        let report = hub.next_report().await;
+        let finished = matches!(
+            report,
+            Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }
+        );
+        reports.push(report);
+        if finished {
+            break;
+        }
     }
     let claims = reports
         .iter()
@@ -77,7 +90,15 @@ async fn runtime_session_claims_wakes_and_reports_progress_finish_activity_and_r
     assert!(relayed, "relayed progress carried the token: {reports:?}");
     let finished = reports
         .iter()
-        .filter(|report| matches!(report, Report::Finish { .. }))
+        .filter(|report| {
+            matches!(
+                report,
+                Report::Lifecycle {
+                    event: protocol::LifecycleEvent::Finish,
+                    ..
+                }
+            )
+        })
         .count();
     assert_eq!(finished, 1, "the Task finished: {reports:?}");
     assert!(
@@ -245,6 +266,17 @@ async fn a_wakeup_with_no_free_slot_claims_nothing() {
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    // Consume the opening Begin so the next frame we wait on is the second wakeup's claim.
+    assert!(matches!(
+        hub.next_report().await,
+        Report::Lifecycle {
+            event: protocol::LifecycleEvent::Begin {
+                round_number: 1,
+                ..
+            },
+            ..
+        }
+    ));
     // The one Slot is busy, so a second hint is declined locally: no claim is posted and
     // `CDD5NYYMD1MVK3KK` keeps the Slot.
     hub.send_frame(support::wakeup_frame("9446VAA26AB8R3V1"));
@@ -328,7 +360,10 @@ async fn activity_items_start_at_seq_zero_and_arrive_before_finish() {
     let finish_index = loop {
         let report = hub.next_report().await;
         match &report {
-            Report::Finish { .. } => break uploads.len(),
+            Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            } => break uploads.len(),
             Report::Activity { .. } => uploads.push(report),
             _ => {}
         }
@@ -407,7 +442,10 @@ async fn the_process_executor_uploads_no_activity() {
     let mut saw_activity = false;
     loop {
         match hub.next_report().await {
-            Report::Finish { .. } => break,
+            Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            } => break,
             Report::Activity { .. } => saw_activity = true,
             _ => {}
         }
@@ -444,7 +482,16 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(matches!(
+        hub.next_report().await,
+        Report::Lifecycle {
+            event: protocol::LifecycleEvent::Begin {
+                round_number: 1,
+                ..
+            },
+            ..
+        }
+    ));
 
     // A command for a Task this Worker never registered is rejected locally.
     let unknown = protocol::send(

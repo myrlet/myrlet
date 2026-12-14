@@ -102,7 +102,7 @@ pub async fn start_with_malformed_result_reply() -> StubHub {
     .await
 }
 
-/// Start a stub Hub that accepts claims and cancellations but fails every `/finish`.
+/// Start a stub Hub that accepts claims and cancellations but fails every lifecycle Finish.
 pub async fn start_with_failing_finish() -> StubHub {
     launch(Options {
         finish_fails: true,

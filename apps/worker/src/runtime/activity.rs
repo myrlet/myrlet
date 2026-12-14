@@ -1,11 +1,13 @@
 //! In-memory Activity state for the Tasks this process is handling.
 //!
-//! Buffer one bounded observation window. Failed observations can be lost.
-//! Restart uses the saved offset and facts without re-parsing prior output.
+//! Buffer one bounded observation window. Failed observations can be lost. Restart uses the
+//! saved offset and facts without re-parsing prior output.
 //!
 //! Items start at `seq 0` in emission order. The synthetic startup prompt is not an Activity
 //! item: the submitted Task prompt lives on the Task and the exact raw stdout lives in the
-//! Task archive.
+//! Task archive. Activity carries an optional Task-local Round attribution derived from the
+//! serialized driver's byte offsets, never from polling timing. There is no Summary upload:
+//! the canonical final output of a Round travels on its settle lifecycle report.
 
 use std::path::PathBuf;
 
@@ -13,7 +15,7 @@ use execution::ActivityCheckpoint;
 use execution::ActivityTailer;
 use execution::LocalTaskRecord;
 use execution::RunFacts;
-use protocol::{ActivityItem, ActivityUploadRequest, RunEndOutcome, RunRecord};
+use protocol::{ActivityItem, ActivityUploadRequest, RunRecord};
 
 /// One bounded upload: the encoded request and the checkpoint to persist once the whole queue
 /// is drained.
@@ -37,14 +39,13 @@ pub(crate) enum ActivityDisposition {
 /// Activity state for one Task.
 pub(crate) struct ActivityTracker {
     tailer: ActivityTailer,
+    processed: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
     events_path: PathBuf,
     /// Parsed items not yet accepted by the Hub.
     queue: Vec<ActivityItem>,
-    /// Latest Summary text observed.
-    summary: Option<String>,
     /// Last bounded run accepted or permanently refused on its own.
     last_run: Option<RunRecord>,
-    /// The stream was finalized (Summary emitted, unpaired calls marked `incomplete`).
+    /// The stream was finalized (unpaired calls marked `incomplete`).
     finalized: bool,
     /// No final payload remains to send, including after a permanent refusal.
     final_payload_settled: bool,
@@ -55,13 +56,45 @@ impl ActivityTracker {
     pub(crate) fn new(tailer: ActivityTailer, events_path: PathBuf) -> Self {
         Self {
             tailer,
+            processed: None,
             events_path,
             queue: Vec::new(),
-            summary: None,
             last_run: None,
             finalized: false,
             final_payload_settled: false,
         }
+    }
+
+    /// A successful Round begin at its start byte offset.
+    pub(crate) fn begin_round(
+        &mut self,
+        number: u32,
+        start_offset: u64,
+        processed: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    ) {
+        self.processed = Some(processed);
+        self.tailer.begin_round(number, start_offset);
+    }
+
+    /// Observe the Round's settlement boundary at its end byte offset.
+    pub(crate) fn settle_round(&mut self, number: u32, end_offset: u64) {
+        self.tailer.settle_round(number, end_offset);
+    }
+
+    /// The latest complete assistant item observed in `round_number`.
+    pub(crate) fn latest_assistant(&self, round_number: u32) -> Option<ActivityItem> {
+        self.tailer.latest_assistant(round_number).cloned()
+    }
+
+    /// The usage attributable to `round_number`.
+    pub(crate) fn round_usage(&self, round_number: u32) -> Option<protocol::Usage> {
+        self.tailer.round_usage(round_number)
+    }
+
+    /// Parse up to `end`, queueing attributed items.
+    pub(crate) fn poll_until(&mut self, end: u64) {
+        let batch = self.tailer.poll_until(&self.events_path, end);
+        self.enqueue(batch.items);
     }
 
     /// Parse new complete lines, or finalize the stream once handling has ended.
@@ -69,16 +102,30 @@ impl ActivityTracker {
         if !self.queue.is_empty() {
             return;
         }
-        let batch = if finish && !self.finalized {
-            self.tailer.finish(&self.events_path)
-        } else if self.finalized {
+        if self.finalized {
             return;
+        }
+        let batch = if finish {
+            self.tailer.finish(&self.events_path)
+        } else if let Some(processed) = &self.processed {
+            self.tailer.poll_until(
+                &self.events_path,
+                processed.load(std::sync::atomic::Ordering::Acquire),
+            )
         } else {
             self.tailer.poll(&self.events_path)
         };
         self.finalized = batch.ended;
-        let mut bytes = 0usize;
-        for item in batch.items {
+        self.enqueue(batch.items);
+    }
+
+    fn enqueue(&mut self, items: Vec<ActivityItem>) {
+        let mut bytes = self
+            .queue
+            .iter()
+            .map(|i| item_wire_len(i) + 1)
+            .sum::<usize>();
+        for item in items {
             let size = item_wire_len(&item);
             let item = if size > protocol::MAX_REQUEST_BODY_BYTES {
                 oversized_placeholder(&item, size)
@@ -91,44 +138,36 @@ impl ActivityTracker {
             }
             self.queue.push(item);
         }
-        if let Some(summary) = batch.summary {
-            self.summary = Some(summary);
-        }
     }
 
     /// The next bounded upload: an ordered queue prefix whose encoded request fits
-    /// `max_bytes`, the latest Summary, and the checkpoint to persist once the queue drains.
-    /// `None` when there is nothing left to send.
+    /// `max_bytes`, plus the checkpoint to persist once the queue drains. `None` when there
+    /// is nothing left to send.
     ///
-    /// The optional run record and Summary are part of the same request, so they are bounded
-    /// too: a Summary that alone would exceed the budget is replaced by a deterministic note,
-    /// and the envelope always leaves room for at least one item. A permanently oversized
-    /// POST would otherwise 413 forever and block Finish.
+    /// The optional run record is part of the same request, so it is bounded too, and the
+    /// envelope always leaves room for at least one item. A permanently oversized POST would
+    /// otherwise 413 forever and block Finish.
     pub(crate) fn take_batch(
         &self,
         run: Option<RunRecord>,
         max_bytes: usize,
     ) -> Option<ActivityUpload> {
-        let run_only = self.queue.is_empty() && self.summary.is_none();
+        let run_only = self.queue.is_empty();
         // Skip serialization for ordinary idle polls.
         if run_only && (run.is_none() || (!self.finalized && self.last_run == run)) {
             return None;
         }
-        let (run, summary) = fit_envelope(run, self.summary.clone(), max_bytes);
+        let run = fit_envelope(run, max_bytes);
         // A large raw identifier may have been replaced while fitting. Compare the actual
         // bounded run with the last settled one so the same idle poll is not repeated.
         if run_only && !self.finalized && run.as_ref() == self.last_run.as_ref() {
             return None;
         }
-        let envelope = envelope_bytes(run.as_ref(), summary.as_deref());
+        let envelope = envelope_bytes(run.as_ref());
         let (covered, items) = split_prefix(&self.queue, envelope, max_bytes);
         let drained = covered == self.queue.len();
         Some(ActivityUpload {
-            request: ActivityUploadRequest {
-                run,
-                items,
-                summary,
-            },
+            request: ActivityUploadRequest { run, items },
             covered,
             checkpoint: drained.then(|| self.tailer.checkpoint()),
         })
@@ -137,9 +176,9 @@ impl ActivityTracker {
     /// Settle the upload covering `covered` queued items: drop exactly that prefix. The
     /// persisted checkpoint is the caller's decision, made only when `drained`.
     ///
-    /// A rejected item or Summary says nothing about whether a run-only request
-    /// would succeed. Drop the rejected data, then offer the run on its own.
-    /// A permanent rejection of that exact run-only payload also stops retries.
+    /// A rejected item says nothing about whether a run-only request would succeed. Drop the
+    /// rejected data, then offer the run on its own. A permanent rejection of that exact
+    /// run-only payload also stops retries.
     pub(crate) fn settle(
         &mut self,
         disposition: ActivityDisposition,
@@ -147,18 +186,17 @@ impl ActivityTracker {
         run: Option<RunRecord>,
         final_payload: bool,
     ) {
-        let run_only = covered == 0 && self.summary.is_none();
+        let run_only = covered == 0;
         let run_settled = disposition == ActivityDisposition::Accepted || run_only;
         if run_settled {
             self.last_run = run;
         }
-        self.summary = None;
         self.queue.drain(..covered);
         self.final_payload_settled =
             final_payload && self.finalized && self.queue.is_empty() && run_settled;
     }
 
-    /// Empty items alone do not settle a pending final run or Summary.
+    /// Empty items alone do not settle a pending final run.
     pub(crate) fn is_drained(&self) -> bool {
         self.finalized && self.queue.is_empty() && self.final_payload_settled
     }
@@ -167,18 +205,8 @@ impl ActivityTracker {
         self.tailer.facts()
     }
 
-    /// The Task's one run record, built only from the locally observed times persisted in
-    /// `task.json`: `startedAtMs` is the recorded spawn stamp and `endedAtMs` the moment the
-    /// Worker observed handling end — never the time an upload attempt happens to run, so a
-    /// retried or post-restart upload still reports the real run window.
-    ///
-    /// The normalized end outcome is the adapter parser's observation of the final native
-    /// turn. Wait for both handling end and the last complete read. An unread suffix
-    /// can still contain a later turn. A **confirmed** Myrlet cancellation suppresses `completed` — the
-    /// control plane ended the execution, so an ordinary ending is not a truthful
-    /// observation — while a native `failed` or `interrupted` already observed stays
-    /// conclusive. A cancellation the Worker could not confirm did not provably end the
-    /// execution, so it leaves the native observation intact.
+    /// The Task's one run record, built only from locally observed times persisted in
+    /// `task.json`. Usage is not part of the run record: it belongs to the Round settle.
     pub(crate) fn run_record(&self, record: &LocalTaskRecord) -> RunRecord {
         let facts = self.facts();
         let cancelled = record
@@ -187,7 +215,7 @@ impl ActivityTracker {
             .is_some_and(|cancel| cancel.state == protocol::CancelState::Confirmed);
         let end_outcome = if record.finish_pending() && self.finalized {
             match facts.end_outcome {
-                Some(RunEndOutcome::Completed) if cancelled => None,
+                Some(protocol::RunEndOutcome::Completed) if cancelled => None,
                 outcome => outcome,
             }
         } else {
@@ -200,51 +228,35 @@ impl ActivityTracker {
             started_at_ms: record.started_at_ms,
             ended_at_ms: record.ended_at_ms,
             end_outcome,
-            usage: Some(facts.usage),
         }
+    }
+
+    /// A candidate checkpoint covering everything parsed so far.
+    pub(crate) fn checkpoint(&self) -> ActivityCheckpoint {
+        self.tailer.checkpoint()
     }
 }
 
-/// Exact encoded size of the whole request with an empty `items` array. Adding an item then
-/// costs its own encoding plus one comma for every item after the first.
-fn envelope_bytes(run: Option<&RunRecord>, summary: Option<&str>) -> usize {
+/// Exact encoded size of the whole request with an empty `items` array.
+fn envelope_bytes(run: Option<&RunRecord>) -> usize {
     serde_json::to_vec(&ActivityUploadRequest {
         run: run.cloned(),
         items: Vec::new(),
-        summary: summary.map(str::to_owned),
     })
     .map_or(usize::MAX / 4, |bytes| bytes.len())
 }
 
-/// Room the envelope must leave for at least one item (a placeholder is far smaller). Without
-/// this, a Summary that fills the request budget would leave no room for any record.
+/// Room the envelope must leave for at least one item (a placeholder is far smaller).
 const MIN_ITEM_HEADROOM: usize = 4 * 1024;
 
 /// Bound the non-item payload so the whole request can never exceed `max_bytes`.
-///
-/// A Summary or `run` identifier larger than the budget is replaced by a deterministic note
-/// stating its encoded size, exactly like an individually oversized Activity record. The
-/// values stay explicit and diagnosable instead of producing a request the Hub rejects forever.
-fn fit_envelope(
-    run: Option<RunRecord>,
-    summary: Option<String>,
-    max_bytes: usize,
-) -> (Option<RunRecord>, Option<String>) {
+fn fit_envelope(run: Option<RunRecord>, max_bytes: usize) -> Option<RunRecord> {
     let budget = max_bytes.saturating_sub(MIN_ITEM_HEADROOM);
-    if envelope_bytes(run.as_ref(), summary.as_deref()) <= budget {
-        return (run, summary);
+    if envelope_bytes(run.as_ref()) <= budget {
+        return run;
     }
 
-    // Degrade the Summary first: it is the largest optional field and least structured.
-    let summary = summary.map(|text| bounded_note("summary", text.len()));
-    if envelope_bytes(run.as_ref(), summary.as_deref()) <= budget {
-        tracing::warn!(
-            "Activity Summary exceeds the upload budget; uploading a deterministic placeholder"
-        );
-        return (run, summary);
-    }
-
-    // Then the run record's free-form identifiers; timestamps and usage are small integers.
+    // The run record's free-form identifiers; timestamps are small integers.
     let mut run = run;
     if let Some(record) = &mut run {
         record.model = record
@@ -256,11 +268,11 @@ fn fit_envelope(
             .take()
             .map(|text| bounded_note("sessionId", text.len()));
     }
-    if envelope_bytes(run.as_ref(), summary.as_deref()) <= budget {
+    if envelope_bytes(run.as_ref()) <= budget {
         tracing::warn!(
             "Activity run record exceeds the upload budget; uploading bounded identifiers"
         );
-        return (run, summary);
+        return run;
     }
 
     // Last resort: the run record is optional Activity metadata. Dropping it keeps the
@@ -268,7 +280,7 @@ fn fit_envelope(
     tracing::warn!(
         "Activity run record cannot fit the upload budget; omitting it from this upload"
     );
-    (None, summary)
+    None
 }
 
 /// A short deterministic note recording an omitted field and its original encoded size.
@@ -303,7 +315,7 @@ fn split_prefix(
             return (index, batch);
         }
         // The first item does not fit — either the record itself exceeds the budget or the
-        // required run/summary envelope pushes the request over. Upload one deterministic
+        // required run envelope pushes the request over. Upload one deterministic
         // placeholder for its `seq` instead, so the request always stays within the Hub's
         // body bound while progress is guaranteed and the omission stays visible.
         tracing::warn!(
@@ -320,10 +332,11 @@ fn split_prefix(
 }
 
 /// The durable record that replaces one individually oversized item: the same `seq` and
-/// `kind`, its source provenance, and the documented `omittedBytes` placeholder in place of
-/// the ordinary `data`.
+/// `kind`, its provenance, and the documented `omittedBytes` placeholder in place of the
+/// ordinary `data`.
 fn oversized_placeholder(item: &ActivityItem, bytes: usize) -> ActivityItem {
     let mut placeholder = ActivityItem::omitted(item.seq, bytes as u64);
+    placeholder.round_number = item.round_number;
     placeholder.parent_seq = item.parent_seq;
     placeholder.timestamp_ms = item.timestamp_ms;
     placeholder
@@ -367,16 +380,8 @@ mod tests {
 
         let run = tracker().run_record(&record);
 
-        assert_eq!(
-            run.started_at_ms,
-            Some(1_700_000_000_000),
-            "the recorded spawn time is reported instead of an in-memory or upload-time value"
-        );
-        assert_eq!(
-            run.ended_at_ms,
-            Some(1_700_000_060_000),
-            "the observed end time is reported, not the upload attempt time"
-        );
+        assert_eq!(run.started_at_ms, Some(1_700_000_000_000));
+        assert_eq!(run.ended_at_ms, Some(1_700_000_060_000));
     }
 
     #[test]
@@ -424,7 +429,6 @@ mod tests {
             started_at_ms: Some(1),
             ended_at_ms: None,
             end_outcome: None,
-            usage: None,
         };
         let first = tracker.take_batch(Some(run.clone()), 8192).unwrap();
         assert_ne!(first.request.run.as_ref(), Some(&run));
@@ -445,7 +449,6 @@ mod tests {
             started_at_ms: Some(1),
             ended_at_ms: None,
             end_outcome: None,
-            usage: None,
         };
         tracker.queue.push(message(0, "bad item".into()));
         let first = tracker.take_batch(Some(run.clone()), 8192).unwrap();
@@ -460,12 +463,8 @@ mod tests {
         tracker.settle(ActivityDisposition::Rejected, 0, plain.request.run, false);
         assert!(tracker.take_batch(Some(run.clone()), 8192).is_none());
         tracker.finalized = true;
-        tracker.summary = Some("final".into());
-        let mixed = tracker.take_batch(Some(run.clone()), 8192).unwrap();
-        tracker.settle(ActivityDisposition::Rejected, 0, mixed.request.run, true);
-        assert!(!tracker.is_drained());
         let last = tracker.take_batch(Some(run), 8192).unwrap();
-        assert!(last.request.summary.is_none());
+        assert!(last.request.items.is_empty());
         tracker.settle(ActivityDisposition::Accepted, 0, last.request.run, true);
         assert!(tracker.is_drained());
     }
@@ -481,10 +480,7 @@ mod tests {
 
         tracker.refresh(true);
         assert!(tracker.queue.is_empty());
-        assert!(
-            !tracker.is_drained(),
-            "the finalized run/summary payload still needs acknowledgement"
-        );
+        assert!(!tracker.is_drained());
 
         tracker.settle(ActivityDisposition::Accepted, 0, None, true);
         assert!(tracker.is_drained());
@@ -498,7 +494,7 @@ mod tests {
             message(3, "c".repeat(40)),
         ];
         let one = item_wire_len(&items[0]);
-        let envelope = envelope_bytes(None, None);
+        let envelope = envelope_bytes(None);
         // Room for exactly the envelope and two items (plus array framing).
         let budget = envelope + 2 + one * 2 + 1;
         let (count, batch) = split_prefix(&items, envelope, budget);
@@ -514,15 +510,10 @@ mod tests {
     fn an_individually_oversized_item_becomes_one_deterministic_placeholder() {
         let huge = message(7, "x".repeat(4096));
         let small = message(8, "kept".to_owned());
-        // A budget that one item cannot fit, but the placeholder and the next item can.
         let (count, batch) = split_prefix(&[huge, small.clone()], 10, 512);
         assert!(count >= 1, "the oversized record still advances the queue");
         assert_eq!(batch[0].seq, 7, "the placeholder keeps the record's seq");
         assert!(batch[0].is_omitted());
-        assert!(
-            batch[0].is_omitted(),
-            "the payload is replaced by the documented placeholder"
-        );
         assert!(matches!(
             &batch[0].data,
             ActivityData::Omitted(omitted) if omitted.omitted_bytes >= 4096
@@ -531,7 +522,6 @@ mod tests {
             item_wire_len(&batch[0]) < 512,
             "the placeholder itself fits the budget"
         );
-        // The following record is not skipped: it is delivered in this batch or the next.
         if !batch.iter().any(|item| item.seq == 8) {
             let (next_count, next) = split_prefix(&[small], 10, 512);
             assert_eq!(next_count, 1);
@@ -540,40 +530,22 @@ mod tests {
     }
 
     #[test]
-    fn an_oversized_summary_is_bounded_and_never_gets_its_own_oversized_request() {
-        let mut tracker = tracker();
-        tracker.queue = vec![message(1, "kept".to_owned())];
-        tracker.summary = Some("s".repeat(16 * 1024));
-        let max = 8 * 1024;
-        let upload = tracker.take_batch(None, max).expect("an upload");
-        let summary = upload.request.summary.as_deref().expect("a Summary field");
-        assert!(
-            summary.contains("summary omitted by Worker"),
-            "the oversized Summary is replaced by an explicit note: {summary}"
-        );
-        assert!(!upload.request.items.is_empty(), "the record still uploads");
-        let encoded = serde_json::to_vec(&ActivityUploadRequest {
-            run: upload.request.run.clone(),
-            items: upload.request.items.clone(),
-            summary: upload.request.summary.clone(),
-        })
-        .expect("encode the request");
-        assert!(
-            encoded.len() <= max,
-            "the whole request stays within the budget: {}",
-            encoded.len()
-        );
-    }
-
-    #[test]
-    fn an_empty_queue_still_uploads_the_final_run_and_summary_payload() {
+    fn an_empty_queue_still_uploads_the_final_run_payload() {
         let mut tracker = tracker();
         tracker.queue.clear();
         assert!(tracker.take_batch(None, 1024).is_none());
-        tracker.summary = Some("done".to_owned());
+        tracker.finalized = true;
+        let run = RunRecord {
+            executor_kind: protocol::ExecutorKind::Claude,
+            model: None,
+            session_id: None,
+            started_at_ms: Some(1),
+            ended_at_ms: Some(2),
+            end_outcome: None,
+        };
         let upload = tracker
-            .take_batch(None, 1024)
-            .expect("the Summary is still owed");
+            .take_batch(Some(run), 1024)
+            .expect("the final run is still owed");
         assert!(upload.request.items.is_empty());
         assert!(upload.checkpoint.is_some());
     }
@@ -583,7 +555,7 @@ mod tests {
 mod outcome_tests {
     use super::*;
     use execution::HarnessKind;
-    use protocol::{CancelState, TaskId};
+    use protocol::{CancelState, RunEndOutcome, TaskId};
 
     fn tracker_with(kind: HarnessKind, events: &str) -> ActivityTracker {
         let directory = tempfile::tempdir().expect("temp dir");
@@ -625,6 +597,11 @@ mod outcome_tests {
             ActivityTailer::new(HarnessKind::Codex, ActivityCheckpoint::fresh()),
             path.clone(),
         );
+        tracker.begin_round(
+            1,
+            0,
+            std::sync::Arc::new(std::sync::atomic::AtomicU64::new(CODEX_FAILED.len() as u64)),
+        );
         tracker.refresh(false);
         assert_eq!(tracker.facts().end_outcome, Some(RunEndOutcome::Failed));
         let batch = tracker
@@ -652,8 +629,6 @@ mod outcome_tests {
     fn no_outcome_is_reported_while_handling_is_still_live() {
         let tracker = tracker_with(HarnessKind::Codex, CODEX_FAILED);
         assert_eq!(tracker.facts().end_outcome, Some(RunEndOutcome::Failed));
-        // Before local handling ends a later append turn could supersede the observation, so
-        // it is withheld from the run record.
         assert!(tracker.run_record(&record(false)).end_outcome.is_none());
         assert_eq!(
             tracker.run_record(&record(true)).end_outcome,
@@ -695,8 +670,6 @@ mod outcome_tests {
             "conclusive native failure evidence is preserved"
         );
 
-        // An unconfirmed cancellation did not provably end the execution, so the native
-        // observation stands.
         let mut uncertain_record = record(true);
         uncertain_record.cancel = Some(execution::CancelReport {
             state: CancelState::Uncertain,
@@ -709,5 +682,37 @@ mod outcome_tests {
                 .end_outcome,
             Some(RunEndOutcome::Completed)
         );
+    }
+}
+
+#[cfg(test)]
+mod boundary_tests {
+    use super::*;
+    use execution::HarnessKind;
+    use std::sync::{atomic::AtomicU64, Arc};
+    #[test]
+    fn polling_cannot_overtake_a_settlement_waiting_for_its_checkpoint() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("events.jsonl");
+        let message = |text: &str| {
+            format!(
+                "{}\n",
+                serde_json::json!({"type":"assistant","message":{"content":[{"type":"text","text":text}]}})
+            )
+        };
+        let first = message("first");
+        let end = first.len() as u64;
+        std::fs::write(&path, first + &message("later")).unwrap();
+        let mut tracker = ActivityTracker::new(
+            ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh()),
+            path,
+        );
+        tracker.begin_round(1, 0, Arc::new(AtomicU64::new(end)));
+        tracker.refresh(false);
+        tracker.poll_until(end);
+        tracker.settle_round(1, end);
+        assert_eq!(tracker.checkpoint().offset, end);
+        let output = tracker.latest_assistant(1).unwrap();
+        assert!(matches!(output.data,protocol::ActivityData::Message(data) if data.text=="first"));
     }
 }

@@ -26,7 +26,13 @@ impl Codec {
     pub fn decode(&mut self, record: &Value) -> Decoded {
         let mut decoded = Decoded::default();
         match text(record, "type") {
+            Some("system") if text(record, "subtype") == Some("init") => {
+                decoded.events.push(Native::TurnStarted)
+            }
             Some("result") => decoded.events.push(Native::Settled),
+            // An assistant record is the first real execution evidence when the Harness
+            // produces output before any other native boundary; it opens the Round.
+            Some("assistant") => decoded.events.push(Native::Observed),
             Some("control_request") => {
                 // A CLI-initiated request (for example a permission prompt) is answered with
                 // an explicit error so the Harness never waits for a user that is not there.
@@ -68,15 +74,21 @@ mod tests {
     }
 
     #[test]
-    fn result_settles_and_control_traffic_is_correlated_or_declined() {
+    fn result_settles_assistant_opens_and_control_traffic_is_correlated_or_declined() {
         let mut codec = Codec;
         assert_eq!(
             decode(&mut codec, r#"{"type":"result","subtype":"success"}"#).events,
             vec![Native::Settled]
         );
-        assert!(decode(&mut codec, r#"{"type":"assistant","message":{}}"#)
-            .events
-            .is_empty());
+        assert_eq!(
+            decode(&mut codec, r#"{"type":"assistant","message":{}}"#).events,
+            vec![Native::Observed],
+            "an assistant record is execution evidence and opens the Round"
+        );
+        assert_eq!(
+            decode(&mut codec, r#"{"type":"system","subtype":"init"}"#).events,
+            vec![Native::TurnStarted]
+        );
         let declined = decode(
             &mut codec,
             r#"{"type":"control_request","request_id":"cli-1","request":{"subtype":"can_use_tool"}}"#,

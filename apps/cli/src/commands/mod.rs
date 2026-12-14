@@ -165,6 +165,9 @@ async fn run_hub<W: Write>(
             setup::capabilities_list(client, json, stdout).await
         }
         Command::Show(ShowCommand::Task { id }) => tasks::show(client, id, json, stdout).await,
+        Command::Show(ShowCommand::Round { id, number }) => {
+            tasks::show_round(client, id, number, json, stdout).await
+        }
         Command::Download(command) => download::execute(client, command, json, stdout).await,
         Command::Show(ShowCommand::Worker { id }) => workers::show(client, id, json, stdout).await,
         Command::Show(ShowCommand::Space { id }) => spaces::show(client, id, json, stdout).await,
@@ -208,6 +211,8 @@ async fn run_hub<W: Write>(
         Command::Watch {
             limit,
             targets,
+            until_idle,
+            round,
             timeout_seconds,
         } => {
             watch::watch(
@@ -215,6 +220,8 @@ async fn run_hub<W: Write>(
                 watch::Request {
                     limit,
                     targets,
+                    until_idle,
+                    round,
                     timeout_seconds,
                 },
                 json,

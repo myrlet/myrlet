@@ -29,6 +29,7 @@ struct Fixture {
     task_dir: PathBuf,
     adapter: HarnessCliAdapter,
     exited: mpsc::Receiver<HandlingEnded>,
+    idle: tokio::sync::watch::Receiver<u32>,
 }
 
 fn python() -> Option<PathBuf> {
@@ -58,7 +59,12 @@ fn fake_program(root: &Path) -> Option<PathBuf> {
     Some(program)
 }
 
-fn request(task_dir: &Path, prompt: &str, policy: protocol::CompletionPolicy) -> SubmitRequest {
+fn request(
+    task_dir: &Path,
+    prompt: &str,
+    policy: protocol::CompletionPolicy,
+    lifecycle: execution::LifecycleSender,
+) -> SubmitRequest {
     let task: TaskDefinition = serde_json::from_value(serde_json::json!({
         "title": "Native",
         "prompt": "unused",
@@ -72,6 +78,7 @@ fn request(task_dir: &Path, prompt: &str, policy: protocol::CompletionPolicy) ->
         startup_prompt: prompt.to_owned(),
         hub_url: None,
         hub_ca_file: None,
+        lifecycle,
     }
 }
 
@@ -96,14 +103,30 @@ async fn launch_with(
     protocol::ensure_private_dir(&task_dir).unwrap();
     let adapter = HarnessCliAdapter::new(kind, Some(program));
     let (on_exit, exited) = mpsc::channel(4);
+    let (lifecycle, mut events) = mpsc::unbounded_channel::<execution::RoundSignal>();
+    let (idle_tx, idle) = tokio::sync::watch::channel(0);
+    tokio::spawn(async move {
+        while let Some(signal) = events.recv().await {
+            if let protocol::LifecycleEvent::Settle {
+                round_number,
+                reason: protocol::RoundEndReason::Idle,
+                ..
+            } = signal.event
+            {
+                idle_tx.send_replace(round_number);
+            }
+            let _ = signal.persisted.send(());
+        }
+    });
     let submitted = adapter
-        .submit(request(&task_dir, prompt, policy), on_exit)
+        .submit(request(&task_dir, prompt, policy, lifecycle), on_exit)
         .await;
     let fixture = Fixture {
         _temp: temp,
         task_dir,
         adapter,
         exited,
+        idle,
     };
     Some((fixture, submitted))
 }
@@ -115,6 +138,7 @@ fn append(id: &str, message: &str, delivery: AppendDelivery) -> TaskControlPaylo
         operation: ControlOperation::Append,
         message: Some(message.to_owned()),
         delivery: Some(delivery),
+        after_round: None,
     }
 }
 
@@ -437,8 +461,26 @@ async fn pi_queries_its_state_first_so_the_run_records_the_session() {
     assert_eq!(parser.facts().model.as_deref(), Some("model-x"));
 }
 
-/// A manual execution settles, then a delayed Append starts a second turn in the same native
-/// Session; neither processing closes after the first settlement, and only Close does.
+/// Wait for an observed settlement before sending exactly one continuation. Pi can
+/// legitimately accept a follow-up while running, so observing stdin alone is insufficient.
+async fn append_when_idle(
+    fixture: &mut Fixture,
+    execution_ref: &ExecutionRef,
+    prior: u32,
+    message: &str,
+) -> protocol::ControlAnswer {
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        fixture.idle.wait_for(|number| *number == prior),
+    )
+    .await
+    .expect("idle boundary")
+    .unwrap();
+    let mut request = append(&format!("idle-{prior}"), message, AppendDelivery::FollowUp);
+    request.after_round = Some(prior);
+    fixture.adapter.control(execution_ref, &request).await
+}
+
 async fn assert_idle_append_then_close(
     kind: HarnessKind,
     prompt_record: impl Fn(&Value) -> Option<String>,
@@ -449,29 +491,21 @@ async fn assert_idle_append_then_close(
         return;
     };
     let execution_ref = submitted.expect("submit");
-    let adapter = &fixture.adapter;
-    // Wait until the driver has observed settlement, so the Append is an idle continuation
-    // rather than a follow-up queued into a still-active turn. The adapter's own observation
-    // is the authoritative fact, independent of how fast the terminal record is written.
-    wait_for("the execution to settle to idle", || {
-        fixture
-            .adapter
-            .execution_states(&|_| false)
+    wait_for("the first prompt to reach the Harness", || {
+        stdin_records(&fixture.task_dir)
             .iter()
-            .any(|(_, state)| *state == protocol::ExecutionState::Idle)
+            .filter_map(&prompt_record)
+            .count()
+            >= 1
     })
     .await;
-    let appended = adapter
-        .control(
-            &execution_ref,
-            &append("idle-1", "second turn", AppendDelivery::FollowUp),
-        )
-        .await;
-    assert_eq!(
-        appended.outcome,
-        ControlOutcome::Accepted,
-        "{kind:?}: {appended:?}"
+    let appended = append_when_idle(&mut fixture, &execution_ref, 1, "second turn").await;
+    assert_eq!(appended.outcome, ControlOutcome::Accepted, "{kind:?}");
+    assert!(
+        appended.starts_round,
+        "{kind:?}: an idle continuation names the anticipated Round"
     );
+    assert_eq!(appended.round_number, Some(2), "{kind:?}");
     // The acknowledgement precedes the native write; wait for the second prompt to land.
     wait_for("the idle Append to reach the Harness", || {
         stdin_records(&fixture.task_dir)
@@ -488,22 +522,10 @@ async fn assert_idle_append_then_close(
         vec!["first turn".to_owned(), "second turn".to_owned()],
         "{kind:?}: the startup prompt runs once, then the idle Append runs the next turn"
     );
-    // Seeing the write is earlier than the driver observing native settlement.
-    wait_for("the second turn to settle", || {
-        adapter
-            .execution_states(&|_| false)
-            .iter()
-            .any(|(_, state)| *state == protocol::ExecutionState::Idle)
-    })
-    .await;
     // A second idle Append runs a third turn on the same execution.
-    let again = adapter
-        .control(
-            &execution_ref,
-            &append("idle-2", "third turn", AppendDelivery::FollowUp),
-        )
-        .await;
-    assert_eq!(again.outcome, ControlOutcome::Accepted, "{kind:?}");
+    let again = append_when_idle(&mut fixture, &execution_ref, 2, "third turn").await;
+    let adapter = &fixture.adapter;
+    assert_eq!(again.round_number, Some(3), "{kind:?}");
     wait_for("the second idle Append to reach the Harness", || {
         stdin_records(&fixture.task_dir)
             .iter()
@@ -532,6 +554,7 @@ async fn assert_idle_append_then_close(
         operation: ControlOperation::Close,
         message: None,
         delivery: None,
+        after_round: None,
     };
     let closed = adapter.control(&execution_ref, &close).await;
     assert_eq!(

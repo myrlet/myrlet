@@ -6,10 +6,13 @@
 //! this builder so no Harness starts with a Context the CLI could not read.
 
 use execution::LocalTaskRecord;
-use protocol::{encode_reply, LocalChannelError, LocalCommand, LocalReply, TaskContext};
+use protocol::{
+    encode_reply, LocalChannelError, LocalCommand, LocalReply, TaskContext, TaskRuntimeFacts,
+};
 
 /// Build the complete Context from the record's claim snapshot, claimed definition, and the
-/// `worker/tasks/<taskId>` directory.
+/// versioned `worker/tasks/<taskId>` layout, naming the open Round (if any) and never a
+/// Task-root Progress file.
 pub(super) fn build_context(record: &LocalTaskRecord) -> Result<TaskContext, String> {
     let snapshot = record
         .claim_context_snapshot
@@ -19,13 +22,15 @@ pub(super) fn build_context(record: &LocalTaskRecord) -> Result<TaskContext, Str
         .task_definition
         .clone()
         .ok_or("this Task has no claim-captured definition")?;
+    let facts = TaskRuntimeFacts::new(
+        record.task_dir.display().to_string(),
+        record.open_round().map(|round| round.number),
+    );
     Ok(TaskContext::new(
         record.task_id.clone(),
         snapshot,
         definition,
-        record.task_dir.display().to_string(),
-        record.progress_path().display().to_string(),
-        record.result_path().display().to_string(),
+        facts,
     ))
 }
 

@@ -729,7 +729,7 @@ describe("useHub SSE invalidation scope", () => {
       await vi.advanceTimersByTimeAsync(150);
     });
 
-    // Snapshot summaries carry progressSummary for the Board/List; the
+    // Snapshot summaries carry derived Round stats for the Board/List; the
     // selected record read keeps the Inspector current.
     expect(control.snapshot).toHaveBeenCalledTimes(1);
     expect(control.task).toHaveBeenCalledTimes(1);

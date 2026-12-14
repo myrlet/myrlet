@@ -5,19 +5,25 @@ use std::time::Duration;
 
 use protocol::CompletionPolicy;
 
-use super::{Action, Call, Command, InFlight, Machine, Purpose, Timer, CLOSE_GRACE};
+use super::{
+    anticipated_correlation, Action, Call, Command, InFlight, Machine, Purpose, Timer, CLOSE_GRACE,
+};
 
 impl Machine {
     /// Issue a prompt that starts a new turn.
     ///
     /// The turn is active before the write, so no later prompt can overlap it; it stays
     /// owned by this prompt until a native turn-start record or settlement corroborates it.
-    pub(super) fn begin_turn(&mut self, purpose: Purpose, text: String) {
+    /// Writing the prompt is not execution evidence: no Round opens here.
+    pub(super) fn begin_prompt(&mut self, purpose: Purpose, text: String) {
         self.turn_active = true;
         self.turn_ready = !self.profile.turn_id_required;
         self.next_op += 1;
         let op = self.next_op;
         self.optimistic_prompt = Some(op);
+        if matches!(purpose, Purpose::IdleAppend { .. }) {
+            self.pending_idle_op = Some(op);
+        }
         self.inflight.insert(
             op,
             InFlight {
@@ -47,9 +53,10 @@ impl Machine {
     /// End-of-turn bookkeeping: wait for Pi's queue, or close.
     ///
     /// Under `auto` (or once a graceful Close is latched) a settled execution with no accepted
-    /// work begins closing. Under `manual` it instead remains live and idle for the next
-    /// explicit Append; the same serialized loop keeps listening to native records, control,
-    /// timers and process exit, so nothing is polled or held artificially.
+    /// work settles its open Round and begins closing. Under `manual` it instead settles the
+    /// Round to an actionable Idle and remains live for the next explicit Append; the same
+    /// serialized loop keeps listening to native records, control, timers and process exit,
+    /// so nothing is polled or held artificially.
     pub(super) fn advance(&mut self) {
         if !self.started || self.closing || self.ended || self.turn_active {
             return;
@@ -61,20 +68,36 @@ impl Machine {
         if busy {
             return;
         }
-        if self.native_queued == 0
-            && (self.close_requested || self.completion_policy == CompletionPolicy::Auto)
-        {
-            self.start_closing();
+        if self.native_queued > 0 {
+            return;
         }
-        // Manual and not closed: the settled execution stays idle and available.
+        if self.control_lost {
+            // Uncertainty, not a durable Idle boundary: no settlement here.
+            self.start_closing();
+            return;
+        }
+        if self.close_requested || self.completion_policy == CompletionPolicy::Auto {
+            self.settle_round(protocol::RoundEndReason::Closed);
+            self.start_closing();
+        } else {
+            // Manual and not closed: settle the Round to a genuine actionable Idle.
+            self.settle_round(protocol::RoundEndReason::Idle);
+        }
     }
 
     /// Whether the execution is genuinely settled and available for a new turn: no active
-    /// turn, no natively queued message, and no in-flight operation that may
-    /// still add work. A merely inactive turn is not enough; `advance` is the single place
-    /// that drains that state first.
+    /// turn, no optimistic prompt still unaccounted for, no natively queued message, and no
+    /// in-flight operation that may still add work. A merely inactive turn is not enough;
+    /// `advance` is the single place that drains that state first.
     pub(super) fn is_usable_idle(&self) -> bool {
-        if !self.started || self.closing || self.close_requested || self.ended || self.turn_active {
+        if !self.started
+            || self.closing
+            || self.close_requested
+            || self.ended
+            || self.control_lost
+            || self.turn_active
+            || self.optimistic_prompt.is_some()
+        {
             return false;
         }
         if self.native_queued > 0 {
@@ -86,12 +109,38 @@ impl Machine {
             .any(|flight| !flight.timed_out && flight.purpose.may_add_work())
     }
 
+    /// Whether an idle prompt is already outstanding, so no second one may start.
+    pub(super) fn optimistic_prompt_taken(&self) -> bool {
+        self.optimistic_prompt.is_some()
+    }
+
     /// Start the next native turn from a settled manual idle with an appended message.
     ///
     /// The same process, native Session and execution are reused: the codec frames this as an
     /// ordinary prompt on the existing thread/session, never a bootstrap or resume. The answer
     /// follows the prompt's native outcome, so a rejected prompt is not reported as accepted.
-    pub(super) fn start_idle_append(&mut self, call: Call, text: String) {
-        self.begin_turn(Purpose::IdleAppend { call }, text);
+    /// The message is accepted for the anticipated next Round; the Round itself opens only on
+    /// the native evidence that proves work started.
+    pub(super) fn start_idle_append(&mut self, call: Call, request_id: &str, text: String) {
+        self.pending_idle_request = Some(request_id.to_owned());
+        if let Some(pending) = self.calls.get_mut(&call) {
+            pending.correlation =
+                anticipated_correlation(self.open_round.or(Some(self.next_round)));
+        }
+        // Accepted idle input is reported before anything native is written, so the runtime
+        // can present Starting and correlate the anticipated Round; no Round opens yet.
+        self.out.push(Action::Lifecycle {
+            event: protocol::LifecycleEvent::Starting {
+                request_id: request_id.to_owned(),
+            },
+            end_offset: self.span.end,
+        });
+        self.begin_prompt(
+            Purpose::IdleAppend {
+                call,
+                request_id: request_id.to_owned(),
+            },
+            text,
+        );
     }
 }

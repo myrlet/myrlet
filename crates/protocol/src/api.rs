@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use crate::id::{SpaceId, TaskId, WorkerId};
 use crate::snapshot::{SnapshotTaskSummary, SnapshotWorker};
 use crate::task::{RelatedTaskSummary, TaskRecord, TaskStatus};
-use crate::ws::ExecutionState;
 
 /// Maximum accepted JSON request body for Hub HTTP writes.
 ///
@@ -304,6 +303,8 @@ impl TaskTreeDirection {
 /// Owner, Admin, and the claiming Worker receive the full `task`; a Worker reading a
 /// directly related Task receives only its limited `summary`. The `related` list
 /// accompanies a full Task read and holds one-hop related Tasks as limited summaries.
+/// Live control availability travels as the Task record's `controlAvailable` flag, not as a
+/// separately sampled execution state.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
 #[allow(clippy::large_enum_variant)]
@@ -316,10 +317,6 @@ pub enum TaskReadResponse {
         /// `true` when more related Tasks exist than the bounded response carries.
         #[serde(default)]
         related_truncated: bool,
-        /// The Worker's latest ephemeral observation of this Task's live manual execution.
-        /// Absent means unknown or not applicable; never exposed on a related summary.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        execution_state: Option<ExecutionState>,
     },
     /// The caller may read only a directly related Task's limited summary.
     Related { summary: RelatedTaskSummary },
@@ -447,14 +444,17 @@ pub struct WorkerStats {
     pub pending_approval: u64,
 }
 
-/// Task counts per stored status.
+/// Task counts per stored execution status.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskStatusCounts {
     pub draft: u64,
     pub held: u64,
     pub queued: u64,
-    pub dispatched: u64,
+    pub starting: u64,
+    pub running: u64,
+    pub idle: u64,
+    pub closing: u64,
     pub finished: u64,
     pub cancelled: u64,
 }
@@ -640,5 +640,41 @@ mod tests {
             summary
         );
         assert!(serde_json::from_value::<TaskReadResponse>(serde_json::json!({})).is_err());
+    }
+
+    #[test]
+    fn projected_task_writes_use_canonical_camel_case_statuses() {
+        let counts = TaskStatusCounts {
+            idle: 2,
+            closing: 1,
+            ..TaskStatusCounts::default()
+        };
+        let value = serde_json::to_value(&counts).unwrap();
+        assert_eq!(value["idle"], 2);
+        assert_eq!(value["closing"], 1);
+        assert!(value.get("dispatched").is_none(), "the status is gone");
+        let patch = PendingTaskUpdate {
+            title: Some("renamed".into()),
+            ..PendingTaskUpdate::default()
+        };
+        assert_eq!(serde_json::to_value(&patch).unwrap()["title"], "renamed");
+    }
+
+    #[test]
+    fn full_task_read_has_no_separately_sampled_execution_state() {
+        // The full variant carries only the record plus its related list now; live control
+        // availability is a record fact (`controlAvailable`), not a separate sample.
+        let summary = RelatedTaskSummary {
+            id: TaskId::new("task_1"),
+            parent_task_id: None,
+            depth: 1,
+            dependencies: Vec::new(),
+            blocked_by: Vec::new(),
+            title: "t".into(),
+            state: crate::TaskState::Execution(TaskStatus::Queued),
+        };
+        let related = serde_json::to_value(TaskReadResponse::Related { summary }).unwrap();
+        assert!(related.get("executionState").is_none());
+        assert!(related.get("relatedTruncated").is_none());
     }
 }

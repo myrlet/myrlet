@@ -10,7 +10,7 @@ function markVisible(root: HTMLElement) {
   const top = port.querySelector(".staging-head")?.getBoundingClientRect().bottom ?? bounds.top;
   const cards = Array.from(port.querySelectorAll<HTMLElement>(".atlas-node, .slot-task-card"));
   const visible = cards.filter((card) => {
-    if (!["queued", "dispatched", "draft", "held"].includes(card.dataset.status ?? "")) return false;
+    if (!["queued", "starting", "running", "idle", "closing", "draft", "held"].includes(card.dataset.status ?? "")) return false;
     const rect = card.getBoundingClientRect();
     return (
       rect.width > 0 &&

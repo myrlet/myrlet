@@ -15,6 +15,10 @@ pub enum StoreError {
     AlreadyClaimed,
     #[error("an older report observation stamp was rejected")]
     StaleWrite,
+    #[error("the lifecycle report sequence skips a value")]
+    LifecycleGap,
+    #[error("the lifecycle report conflicts with stored evidence")]
+    LifecycleConflict,
     #[error("the worker lacks owner-tier coordination authority")]
     OwnerTierRequired,
     #[error("the worker is not the effective owner of this task or an ancestor")]

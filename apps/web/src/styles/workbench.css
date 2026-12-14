@@ -521,8 +521,13 @@
 .task-dot[data-status="finished"] {
   background: var(--status-finished-fg);
 }
-.task-dot[data-status="dispatched"] {
-  background: var(--status-dispatched-fg);
+.task-dot[data-status="starting"],
+.task-dot[data-status="running"],
+.task-dot[data-status="closing"] {
+  background: var(--status-running-fg);
+}
+.task-dot[data-status="idle"] {
+  background: var(--status-idle-fg);
 }
 .task-dot[data-status="queued"],
 .task-dot[data-status="held"] {

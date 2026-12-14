@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use protocol::{ProgressReportRequest, ResultReportRequest};
+use protocol::{LifecycleEvent, LifecycleReport, ProgressReportRequest, ResultReportRequest};
 use store::HubStore;
 
 use super::helpers::{
@@ -13,9 +13,21 @@ use super::helpers::{
 fn progress(observed_at_ms: i64, text: &str) -> ProgressReportRequest {
     serde_json::from_value(serde_json::json!({
         "observedAtMs": observed_at_ms,
+        "roundNumber": 1,
         "progress": [{ "index": 1, "title": text, "status": "running", "estimateMin": 1 }],
     }))
     .unwrap()
+}
+
+fn begin(now_ms: i64) -> LifecycleReport {
+    LifecycleReport {
+        seq: 1,
+        observed_at_ms: now_ms,
+        event: LifecycleEvent::Begin {
+            round_number: 1,
+            request_id: None,
+        },
+    }
 }
 
 fn result(observed_at_ms: i64, text: &str) -> ResultReportRequest {
@@ -45,6 +57,10 @@ async fn an_in_flight_claim_survives_a_later_inventory_change() {
         .await
         .unwrap();
     assert_eq!(committed.slot_id.as_str(), "slot-1");
+    store
+        .report_lifecycle(worker(), first.id.clone(), begin(T0), T0)
+        .await
+        .unwrap();
 
     // The Worker reconnects with a new inventory; the committed claim is untouched.
     connect(&store, inventory(&["shell"])).await;

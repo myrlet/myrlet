@@ -1,14 +1,14 @@
 import { useMemo, useState } from "react";
 import { MarkdownText } from "./MarkdownText";
-import { formatDuration } from "../../format";
+import { formatRelativeTime } from "../../format";
 import { ChevronDown, Copy, FileText } from "lucide-react";
 import type { TaskRecord } from "../../api/types";
 import { cancelAnswer } from "../../model/taskPresentation";
+import { isLiveStatus } from "../../model/taskState";
 import { useTaskPresentation } from "../../state/TaskCardFacts";
 import type { WorkspaceHub } from "../../state/workspaceHub";
 import { TaskSheet } from "./TaskSheet";
 import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
-import { PlanSection } from "./ExecutionPlan";
 import { TaskRelatedResources } from "./TaskRelatedResources";
 import { isRelated, taskDeliverables } from "../../model/taskDeliverables";
 import { Relations } from "./OverviewRelations";
@@ -31,16 +31,15 @@ export function TaskContext({
   const m = useTaskPresentation(task);
   const connected = hub.connection === "connected";
   const executor = m.executorKind && harnessName(m.executorKind);
-  const running =
-    connected && task.status === "dispatched" && task.run?.startedAtMs != null && task.run.endedAtMs == null;
-  const duration = running ? formatDuration(task.run?.startedAtMs, m.nowMs) : m.duration;
+  const live = task.kind === "execution" ? isLiveStatus(task.status) : false;
   const [promptOpen, setPromptOpen] = useState(false);
-  const worker = m.worker.kind === "preferred" ? `Pref ${m.worker.label}` : m.worker.label;
+  const workerName = m.worker.kind === "preferred" ? `Pref ${m.worker.label}` : m.worker.label;
   const routing = [
     ["Model", task.run?.model ?? task.task.execution?.preferredModel],
     ["Timeout", m.timeout],
     ["Capabilities", m.requiredCapabilities.join(", ")],
   ].filter(([, value]) => value);
+  const facts = m.roundNumber === null ? [] : [`Round ${m.roundNumber}`];
   return (
     <aside className="bench-context min-w-0 overflow-y-auto bg-canvas" aria-label="Task context">
       <header>
@@ -48,17 +47,23 @@ export function TaskContext({
         <div className="bench-facts" title={m.relativeTime}>
           <span className="task-dot" data-status={m.statusTone} data-kind={m.kind} />
           {m.statusLabel}
-          {m.worker.kind === "assigned" && <span className="truncate">· {worker}</span>}
-          {duration && <span>· {duration}</span>}
+          {facts.map((fact) => <span key={fact}>· {fact}</span>)}
+          {m.worker.kind === "assigned" && <span className="truncate">· {workerName}</span>}
+          {m.duration && <span>· {m.duration}</span>}
           {m.archived && <span>Archived</span>}
         </div>
       </header>
+      {m.stateFacts && (
+        <p className="context-row" role="status" data-state={m.statusTone}>
+          {m.stateFacts.headline} — {m.stateFacts.detail}
+        </p>
+      )}
       <div className="context-rows">
         {m.worker.kind !== "none" && (
           <div className="context-row">
             <span>Worker</span>
             <span className="truncate" title={m.worker.title}>
-              {worker}
+              {workerName}
             </span>
           </div>
         )}
@@ -71,8 +76,29 @@ export function TaskContext({
             </span>
           </div>
         )}
-        {task.kind === "execution" && !!task.progress?.length && (
-          <PlanSection steps={task.progress} status={task.status} live={connected && m.worker.online !== false} />
+        {live && (
+          <div className="context-row">
+            <span>Active time</span>
+            <span className="tabular" title="Measured execution across Rounds; distinct from wall-clock elapsed">
+              {m.activeTime}
+            </span>
+          </div>
+        )}
+        {live && m.elapsed && (
+          <div className="context-row">
+            <span>Elapsed</span>
+            <span className="tabular" title="Wall-clock time since the claim; keeps growing while Idle">
+              {m.elapsed}
+            </span>
+          </div>
+        )}
+        {task.kind === "execution" && task.claimedWorkerId !== null && (
+          <div className="context-row">
+            <span>Claim</span>
+            <span className="tabular" title="A claim is retained while live and only released once the Worker proves it is safe">
+              {task.claimReleasedAtMs === null ? "Retained" : `Released ${formatRelativeTime(task.claimReleasedAtMs)}`}
+            </span>
+          </div>
         )}
         <div className="context-row">
           <span>Task ID</span>
@@ -128,9 +154,14 @@ export function TaskContext({
         <div className="task-diagnostic">
           {cancelAnswer(task.cancelState)}
           {task.cancelReason && <p>{task.cancelReason}</p>}
+          {task.claimedWorkerId !== null && task.claimReleasedAtMs === null && (
+            <p>Claim protected: it is not released until the Worker proves the execution is gone.</p>
+          )}
         </div>
       )}
-      {m.status === "dispatched" && m.worker.online === false && <p>Worker offline · Last observed</p>}
+      {live && m.worker.online === false && (
+        <p>Worker offline · Last observed {m.statusLabel.toLowerCase()}; this does not prove the execution stopped.</p>
+      )}
       {task.run?.endOutcome && task.run.endOutcome !== "completed" && (
         <p>Last Harness turn {task.run.endOutcome}</p>
       )}

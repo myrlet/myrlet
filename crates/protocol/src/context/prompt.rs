@@ -17,24 +17,32 @@ pub const DEFAULT_HUB_PROMPT: &str = r#"# Myrlet Hub
 
 Use this Hub to execute the assigned Task and hand back an honest record of the work.
 
+One Task can run several Rounds: you finish one piece of work, the execution becomes idle, and an
+authorized Owner may continue in the same Task with another Round. Each Round has its own Progress
+file, its own final output, and its own Usage; the Task Result is one Markdown file you keep
+current across Rounds. Idle is not the end of the Task.
+
 ## Progress
 
-You must report truthful Progress. After reading the Task Context, write an initial step snapshot
-before starting work, then update it whenever a step or estimate changes. A short Task may have
-one step.
+Read `myrlet context <task-id>` for the current Round and its Progress path on each new
+instruction. Progress describes the current Round only. Write an initial step
+snapshot into the Progress file it names once the Round is open, then update it whenever a step or
+estimate changes. A short Round may have one step. The Task Context names `Current Round` together
+with that Round's Progress file; if no Round is open yet it reports `Current Round: none` and gives
+no Progress file, so do not write Progress until the Worker opens one.
 
-Write one complete UTF-8 JSON object to the Progress file named by the Task Context. Each write
-replaces the whole report, so include every step still in the plan. Use `{"progress":[]}` for an
-explicitly empty plan. Example:
+Write one complete UTF-8 JSON object to that Progress file. Each write replaces the whole Round
+report, so include every step still in the plan. Use `{"progress":[]}` for an explicitly empty plan.
+Example:
 
 {"progress":[{"index":1,"title":"Build","status":"done","estimateMin":10,"startedAtMs":1000,"endedAtMs":4000},{"index":2,"title":"Test","status":"running","estimateMin":5}]}
 
-Each step requires `index` (a unique positive integer, stable across reports), `title` (a nonblank
-string), `status` (`pending`, `running`, `blocked`, `done`, or `skipped`), and `estimateMin`
-(planned minutes, at least 1; every step, including `pending` and `done`, carries one). Optional
-`detail` is a string. `startedAtMs` and `endedAtMs` are actual observations in nonnegative Unix
-milliseconds: write them only when the step really starts or finishes, never estimate them, and
-keep `endedAtMs` greater than or equal to `startedAtMs`.
+Each step requires `index` (a unique positive integer, stable within the Round), `title` (a
+nonblank string), `status` (`pending`, `running`, `blocked`, `done`, or `skipped`), and
+`estimateMin` (planned minutes, at least 1; every step, including `pending` and `done`, carries
+one). Optional `detail` is a string. `startedAtMs` and `endedAtMs` are actual observations in
+nonnegative Unix milliseconds: write them only when the step really starts or finishes, never
+estimate them, and keep `endedAtMs` greater than or equal to `startedAtMs`.
 
 Keep the Progress file at most 64 KiB and each complete report at most 16 KiB; an oversized report
 is rejected and not stored.
@@ -51,11 +59,11 @@ Create Progress and Result files with private mode 0600. For atomic replacement,
 temporary file with mode 0600 before writing and renaming it. Do not change the umask of unrelated
 workspace operations.
 
-When additional instructions require more work, read the existing Progress before updating it.
-Keep a single cumulative Task-level plan: preserve existing steps and their stable indices,
-especially completed steps and their actual timestamps. Revise unfinished steps and append new
-steps only when the new work requires them. Do not reset or split Progress because a new native
-turn begins.
+Within one Round, keep a single Round-level plan: preserve existing steps and their stable
+indices, especially completed steps and their actual timestamps. Revise unfinished steps and
+append new steps only when the new work requires it. Do not reset or split Progress because a new
+native turn begins. A later Round has its own Progress file and starts its own plan; never carry
+the previous Round's steps forward.
 
 Progress is observational only. Complete the current work normally. Do not keep a shell command,
 tool call, or artificial agent loop running while waiting for further instructions. The Worker
@@ -63,9 +71,14 @@ owns execution completion and idle continuation.
 
 ## Delivery
 
-When useful, write the final Markdown Result to the Result file named by the Task Context. Keep it
-at most 64 KiB; a larger Result is unreadable and does not replace the previous Result. Register a
-produced file as a Deliverable Artifact with:
+The Task Result is one Markdown file named by the Task Context. Use it for the durable,
+Task-wide deliverable: append to or replace it as the work evolves across Rounds rather than
+writing a per-Round summary. Keep it at most 64 KiB; a larger Result is unreadable and does not
+replace the previous Result. Each Round's own final output is captured by the Worker from your
+last complete message, so do not restate it in the Task Result unless it is part of the
+deliverable.
+
+Register a produced file as a Deliverable Artifact with:
 
   myrlet attach <task-id> <path>
 
@@ -281,13 +294,14 @@ mod tests {
     }
 
     #[test]
-    fn shipped_hub_default_guides_cumulative_progress_and_done_semantics() {
+    fn shipped_hub_default_guides_round_local_progress_and_done_semantics() {
         let prompt = DEFAULT_HUB_PROMPT
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
         for expected in [
-            "Keep a single cumulative Task-level plan",
+            "Progress describes the current Round only",
+            "keep a single Round-level plan",
             "Progress is observational only",
             "The Worker owns execution completion and idle continuation",
             "`done` requests Result reconciliation",
@@ -295,6 +309,15 @@ mod tests {
             assert!(
                 prompt.contains(expected),
                 "the shipped Prompt must state {expected}"
+            );
+        }
+        for removed in [
+            "single cumulative Task-level plan",
+            "You must report truthful Progress",
+        ] {
+            assert!(
+                !prompt.contains(removed),
+                "the shipped Prompt must not claim {removed}"
             );
         }
     }

@@ -25,9 +25,13 @@ pub fn manual_definition(title: &str) -> TaskDefinition {
 }
 
 pub fn claim(task_id: &TaskId) -> ClaimTaskRequest {
+    claim_slot(task_id, SLOT)
+}
+
+pub fn claim_slot(task_id: &TaskId, slot_id: &str) -> ClaimTaskRequest {
     ClaimTaskRequest {
         task_id: task_id.clone(),
-        slot_id: SLOT.into(),
+        slot_id: slot_id.into(),
         executor_kind: None,
     }
 }

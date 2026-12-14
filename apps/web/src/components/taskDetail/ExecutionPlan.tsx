@@ -1,14 +1,18 @@
-/** Task lifecycle controls disclosure. Each checklist row reflects its Harness report. */
+/** Round-local Harness step disclosure. Each row reflects the reported step. */
 
 import type { MouseEvent } from "react";
 import { AlertTriangle, Check, ChevronRight, Circle, LoaderCircle, Minus } from "lucide-react";
 
-import type { ProgressStep, StepStatus, TaskStatus, ProgressSummary } from "../../api/types";
-import { formatCount, formatDuration } from "../../format";
-import { stepPace } from "../../model/triage";
+import type { ProgressStep, StepStatus, TaskStatus } from "../../api/types";
+import { formatCount, formatDuration, formatRoundCounts } from "../../format";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { DetailSection } from "./DetailSection";
-import { hasStepEstimate, reportedStepDurationMs } from "./planSegments";
+import { hasStepEstimate, reportedStepDurationMs, stepPace } from "./planSegments";
+
+/** A step row is "live" only while the Round is actually running. */
+function isRoundLive(status: TaskStatus): boolean {
+  return status === "running" || status === "starting" || status === "closing";
+}
 
 
 function stepStatusLabel(status: StepStatus): string {
@@ -194,43 +198,24 @@ function PlanStepList({
 export function PlanSection({
   steps: reportedSteps,
   status,
-  summary,
+  roundNumber,
   live = true,
   signalText,
 }: {
   readonly steps: readonly ProgressStep[] | null;
   readonly status: TaskStatus;
-  readonly summary?: ProgressSummary | null;
+  /** The Task-local Round these steps belong to; absent when none is open. */
+  readonly roundNumber?: number | null;
   readonly live?: boolean;
   /** The shared queue signal, so the panel never restates a generic wait. */
   readonly signalText?: string;
 }) {
+  const roundLabel = roundNumber == null ? "Execution plan" : `Execution plan · Round ${roundNumber}`;
   const waiting = status === "queued" || status === "held" ? signalText ?? null : null;
   if (!reportedSteps?.length) {
-    const aggregate = reportedSteps === null && summary && summary.totalSteps > 0 ? summary : null;
-    if (aggregate) {
-      return (
-        <DetailSection
-          title="Execution plan"
-          className="overview-plan-section"
-          meta={
-            <span className="overview-plan-section-counts tabular">
-              {status !== "dispatched" && "Last reported · "}{aggregate.resolvedSteps}/{aggregate.totalSteps} completed
-            </span>
-          }
-        >
-          <progress
-            className="plan-meter"
-            aria-label="Harness-reported step progress"
-            max={aggregate.totalSteps}
-            value={aggregate.resolvedSteps}
-          />
-        </DetailSection>
-      );
-    }
     return (
       <DetailSection
-        title="Execution plan"
+        title={roundLabel}
         className="overview-plan-section overview-plan-section-empty"
         meta={
           <span className="task-inline-muted">
@@ -243,7 +228,7 @@ export function PlanSection({
   const steps = [...reportedSteps].sort((a, b) => a.index - b.index);
   const done = steps.filter((step) => step.status === "done").length;
   const skipped = steps.filter((step) => step.status === "skipped").length;
-  const historical = !live || status !== "dispatched";
+  const historical = !live || !isRoundLive(status);
   const weighted = steps.every(hasStepEstimate);
   const widthLabel = weighted ? "Segment width follows estimated minutes per step" : "Step estimates incomplete; sized by step count";
 
@@ -253,14 +238,14 @@ export function PlanSection({
       <span className="context-row">
         <span>Steps</span>
         <span className="inline-flex items-center gap-1 tabular" title={`${done} completed · ${skipped} skipped`}>
-          {formatCount(done + skipped)} / {formatCount(steps.length)}
+          {formatRoundCounts(steps.length, done + skipped)}
           <ChevronRight className="plan-chevron" size={12} aria-hidden />
         </span>
         <span className="visually-hidden" aria-label="Reported step counts">
           {done}/{steps.length} completed{skipped ? ` · ${skipped} skipped` : ""}
         </span>
       </span>
-      <span className="plan-meter estimated-plan-meter visually-hidden" role="progressbar" aria-label="Harness-reported step progress"
+      <span className="plan-meter estimated-plan-meter visually-hidden" role="progressbar" aria-label="Reported Round step progress"
         aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={done + skipped}
         aria-valuetext={`Done ${done}, skipped ${skipped}, ${steps.length} steps total. ${widthLabel}`}>
         {steps.map(step => {
@@ -272,7 +257,7 @@ export function PlanSection({
       </span>
     </>
   );
-  const targets = live && status === "dispatched"
+  const targets = live && status === "running"
     ? steps.filter(step => step.status === "running" || step.status === "blocked") : [];
   const runningCount = targets.filter(step => step.status === "running").length;
   const statusText = [runningCount && `${runningCount} running`, (targets.length - runningCount) && `${targets.length - runningCount} blocked`].filter(Boolean).join(" · ");
@@ -288,10 +273,10 @@ export function PlanSection({
     row.focus({preventScroll: true});
     row.scrollIntoView({block: "nearest"});
   }
-  const list = <PlanStepList steps={steps} historical={historical} foldPrefix={long && status === "dispatched"} />;
+  const list = <PlanStepList steps={steps} historical={historical} foldPrefix={long && status === "running"} />;
   return (
     <DetailSection
-      title="Execution plan"
+      title={roundLabel}
       className="overview-plan-section"
       dataHistorical={historical}
       meta={
@@ -313,7 +298,7 @@ export function PlanSection({
       ) : undefined}
     >
       {waiting && <p className="overview-plan-empty">{waiting}</p>}
-      <details key={status} className="overview-plan-disclosure" open={status === "dispatched"}>
+      <details key={status} className="overview-plan-disclosure" open={status === "running"}>
         <summary className="overview-plan-toggle" title="Expand or collapse step details">
           {heading}<span className="visually-hidden">Step details</span>
         </summary>

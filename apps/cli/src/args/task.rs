@@ -286,12 +286,20 @@ fn bounded(names: Vec<String>) -> Result<Vec<String>, CliError> {
 ///
 /// A missing `--request-id` becomes a fresh ID; repeating an uncertain request with the same
 /// ID is safe because the Worker answers a repeated ID instead of applying it twice.
+/// `after_round` is an append-only compare-and-act guard enforced at the serialized Worker
+/// boundary; it is never a guarantee that the message starts a new Round.
 pub(super) fn control(
     id: String,
     request_id: Option<String>,
     message: Option<String>,
     steer: bool,
+    after_round: Option<u32>,
+    wait: bool,
+    timeout_seconds: Option<u64>,
 ) -> Result<Command, CliError> {
+    if (wait || timeout_seconds.is_some()) && message.is_none() {
+        return Err(usage("--wait and --timeout apply only to a live append"));
+    }
     let (operation, delivery) = match message {
         Some(_) if steer => (ControlOperation::Append, Some(AppendDelivery::Steer)),
         Some(_) => (ControlOperation::Append, Some(AppendDelivery::FollowUp)),
@@ -302,12 +310,18 @@ pub(super) fn control(
         operation,
         message,
         delivery,
+        after_round,
     };
     request
         .validate()
         .map_err(|error| usage(format!("{}: {error}", operation.as_str())))?;
     Ok(Command::Tasks(match operation {
-        ControlOperation::Append => TasksCommand::Append { id, request },
+        ControlOperation::Append => TasksCommand::Append {
+            id,
+            request,
+            wait,
+            timeout_seconds,
+        },
         ControlOperation::Close => TasksCommand::Close { id, request },
     }))
 }

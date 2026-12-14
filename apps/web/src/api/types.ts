@@ -24,15 +24,22 @@ export type SpaceId = string;
 export type TaskKind = "execution" | "coordination";
 
 /**
- * The six Hub-owned execution states; no `running` and no success/failure verdict.
+ * The nine Hub-owned execution states; no success/failure verdict.
+ *
  * A `draft` captures work without authorizing execution; only an explicit
- * manual trigger releases it.
+ * manual trigger releases it. `starting`, `running`, `idle`, and `closing` are
+ * the claimed states: they hold the Task's claim and Slot, and `idle` is
+ * availability between Rounds rather than evidence of completed work. `closing`
+ * drains accepted work before Finish. `finished` and `cancelled` are terminal.
  */
 export type TaskStatus =
   | "draft"
   | "held"
   | "queued"
-  | "dispatched"
+  | "starting"
+  | "running"
+  | "idle"
+  | "closing"
   | "finished"
   | "cancelled";
 
@@ -60,7 +67,10 @@ export interface SubtreeCounts {
   draft: number;
   held: number;
   queued: number;
-  dispatched: number;
+  starting: number;
+  running: number;
+  idle: number;
+  closing: number;
   finished: number;
   cancelled: number;
 }
@@ -100,9 +110,6 @@ export interface TaskExecutionHints {
 /** Execution completion policy; omitted `completionPolicy` means `auto`. */
 export type ExecutionCompletionPolicy = "auto" | "manual";
 
-/** Worker-observed availability of a live manual execution; ephemeral, not a Task status. */
-export type ExecutionState = "running" | "idle" | "closing";
-
 export interface TaskDefinition {
   /** The submitted kind, repeated from the record's `kind`. */
   kind: TaskKind;
@@ -135,7 +142,10 @@ export type CancelState = "confirmed" | "failed" | "uncertain" | "unsupported";
 /** Observation of one Harness-authored step; several steps may run at once. */
 export type StepStatus = "pending" | "running" | "blocked" | "done" | "skipped";
 
-/** One step of the latest accepted Harness Progress report, ordered by `index`. */
+/**
+ * One step of the Round's latest accepted Harness Progress report, ordered by
+ * `index`. Steps are Round-local; a Task has no authoritative whole-Task plan.
+ */
 export interface ProgressStep {
   /** Unique positive integer, stable across reports. */
   index: number;
@@ -151,16 +161,62 @@ export interface ProgressStep {
   endedAtMs?: number | null;
 }
 
+/* --------------------------------------------------------------------- */
+/* Rounds and their derived Task statistics                               */
+/* --------------------------------------------------------------------- */
+
+/** Why a Round ended; never a Task success or quality verdict. */
+export type RoundEndReason = "idle" | "closed" | "terminated" | "cancelled" | "timeout";
+
 /**
- * Derived counts from the latest accepted report (Task lists and the Snapshot).
- * `percentage` is `null` for an accepted empty plan; there is no whole-Task
- * estimate or countdown.
+ * Bounded Round statistics projected onto every Task read: derived by the Hub
+ * from its Rounds, never stored as independent Task state. `current` names the
+ * open Round, absent when no Round is open. `knownSteps` counts only steps the
+ * Harness reported; it is not a whole-Task estimate. `activeMs` is measured
+ * execution time across observed Rounds, distinct from elapsed wall time.
  */
-export interface ProgressSummary {
-  /** Steps whose status is `done` or `skipped`. */
-  resolvedSteps: number;
-  totalSteps: number;
-  percentage: number | null;
+export interface RoundStats {
+  current: number | null;
+  observed: number;
+  settled: number;
+  completedSteps: number;
+  knownSteps: number;
+  activeMs: number;
+  /** Derived across attributable Rounds; `null` means no usage was reported. */
+  usage: TokenUsage | null;
+}
+
+/** One Round identity and outcome in the ascending Task Round history. */
+export interface RoundSummary {
+  number: number;
+  taskId: TaskId;
+  startedAtMs: number;
+  endedAtMs: number | null;
+  reason: RoundEndReason | null;
+  /** The idle input request that opened this Round, when it was correlated. */
+  requestId: string | null;
+  /** Usage attributed to this Round; `null` when the Harness reported none. */
+  usage: TokenUsage | null;
+  /** Steps whose status is `done` or `skipped` in this Round's latest report. */
+  completedSteps: number;
+  /** Steps in this Round's latest accepted report; `0` means none were reported. */
+  knownSteps: number;
+  /** Whether this Round captured a final result. */
+  hasResult: boolean;
+}
+/** One Round's detail: its summary plus the latest plan and final result text. */
+export interface RoundDetail extends RoundSummary {
+  /** Latest accepted steps for this Round; `null` when none were reported. */
+  progress: ProgressStep[] | null;
+  /** The Round's final output; `null` when no complete result exists. */
+  result: string | null;
+}
+
+/** `GET /v1/tasks/{id}/rounds?after=&limit=` response, ascending by `number`. */
+export interface RoundPage {
+  rounds: RoundSummary[];
+  /** Pass as `after` for the next page; `null` on the last page. */
+  nextAfter: number | null;
 }
 
 /* --------------------------------------------------------------------- */
@@ -188,7 +244,6 @@ export interface RunRecord {
   endedAtMs: number | null;
   /** The final native turn's ending; absent (null) means no conclusive evidence. */
   endOutcome?: RunEndOutcome | null;
-  usage: TokenUsage | null;
 }
 
 /** Lifecycle status of one logical item; `incomplete` means the observation ended early. */
@@ -268,11 +323,18 @@ export interface UnknownData {
   count: number;
 }
 
+/** `output`: the actual final native output for a Worker without Assistant messages. */
+export interface OutputData {
+  text: string;
+}
+
 /** Common provenance shared by every Activity item; absent and null both mean unknown. */
 export interface ActivityEnvelope {
   seq: number;
   /** The `seq` of a known logical parent item in this Task, when reported. */
   parentSeq?: number | null;
+  /** The Task-local Round this item belongs to; absent when not attributable. */
+  roundNumber?: number | null;
   /** Source time in Unix milliseconds; absent when the source provides none. */
   timestampMs?: number | null;
   sourceType?: string | null;
@@ -297,13 +359,14 @@ export type ActivityItem = ActivityEnvelope &
     | { kind: "notification"; data: NotificationData }
     | { kind: "error"; data: ErrorData }
     | { kind: "unknown"; data: UnknownData }
+    | { kind: "output"; data: OutputData }
     | { kind: "omitted"; data: OmittedData }
   );
 
 /** Each Activity kind selects one of the wire payloads above. */
 export type ActivityKind = ActivityItem["kind"];
 
-/** `GET /v1/tasks/{id}/activity` (`ActivityPage`), ordered by `seq`. */
+/** `GET /v1/tasks/{id}/activity?after=<seq>&round=<n>&limit=<n>` response. */
 export interface TaskActivityResponse {
   taskId: TaskId;
   items: ActivityItem[];
@@ -320,7 +383,7 @@ export interface TaskActivityResponse {
 /* Task records                                                           */
 /* --------------------------------------------------------------------- */
 
-/** The Deliverable's Result part: the latest Harness-written Markdown and its digest. */
+/** The Task's actively maintained Markdown Result and its digest. */
 export interface DeliverableResult {
   markdown: string;
   /** Lowercase hex SHA-256 of the exact Markdown bytes. */
@@ -345,10 +408,12 @@ export interface LinkMetadata {
   url: string;
 }
 
-/** The Task's one Deliverable: four independently updated parts. */
+/**
+ * The Task deliverables: one actively maintained Markdown Result, plus confirmed
+ * Artifacts and Links. Rounds carry their own per-Round result; there is no
+ * separate Task Summary.
+ */
 export interface Deliverable {
-  /** Last Assistant text passively captured from Harness output. */
-  summary: string | null;
   result: DeliverableResult | null;
   artifacts: ArtifactMetadata[];
   links: LinkMetadata[];
@@ -381,21 +446,26 @@ export interface TaskRecordFields {
   /** When the execution stored `finished`; always `null` for a coordination Task. */
   finishedAtMs: number | null;
   task: TaskDefinition;
-  /** Claim fields committed by the one claim; all absent until `dispatched`. */
+  /** Claim fields committed by the one claim; all absent until a Worker claims it. */
   claimedWorkerId: WorkerId | null;
   slotId: SlotId | null;
   executorKind: ExecutorKind | null;
   claimedAtMs: number | null;
+  /** When the protected claim was released; `null` while it is retained. */
+  claimReleasedAtMs: number | null;
   cancelState: CancelState | null;
   cancelReason: string | null;
-  /**
-   * Latest accepted Progress steps in index order; `null` before the first
-   * report, `[]` for an explicitly empty plan. Hub stores no history.
-   */
-  progress: ProgressStep[] | null;
+  /** Derived Round statistics; `null` only when Round rows are not loaded. */
+  rounds: RoundStats;
+  /** Current Worker connectivity; never proof of native execution termination. */
+  workerOnline: boolean;
+  /** Whether the Worker reports a reachable native control channel right now. */
+  controlAvailable: boolean;
+  /** The last idle input request the serialized driver rejected, when recorded. */
+  lastRejectedRequestId: string | null;
   /** Dependencies that are not `finished`, with their status. */
   blockedBy: BlockingDependency[];
-  /** The Task's one Deliverable: Summary, Result, confirmed Artifacts, and Links. */
+  /** The Task's one Markdown Result plus confirmed Artifacts and Links. */
   deliverable: Deliverable;
   activityCount: number;
   run: RunRecord | null;
@@ -431,10 +501,16 @@ export interface SnapshotTaskSummaryFields {
   claimedWorkerId: WorkerId | null;
   slotId: SlotId | null;
   executorKind: ExecutorKind | null;
+  /** When the protected claim was released; `null` while it is retained. */
+  claimReleasedAtMs: number | null;
   /** The Worker's cancellation answer; `null` until one is reported. */
   cancelState: CancelState | null;
-  /** Derived Progress counts; `null` before any accepted report. */
-  progressSummary: ProgressSummary | null;
+  /** Derived Round statistics, never stored as independent Task state. */
+  rounds: RoundStats;
+  /** Current Worker connectivity; never proof of native execution termination. */
+  workerOnline: boolean;
+  /** Whether the Worker reports a reachable native control channel right now. */
+  controlAvailable: boolean;
   activityCount: number;
   subtree: SubtreeCounts;
 }
@@ -482,8 +558,6 @@ export type TaskReadResponse =
       related: RelatedTaskSummary[];
       /** `true` when more related Tasks exist than the bounded response carries. */
       relatedTruncated: boolean;
-      /** Latest observed live-execution state; absent when unknown or not applicable. */
-      executionState?: ExecutionState;
     }
   | {
       /** Present only when the caller may read just a limited related summary. */
@@ -724,7 +798,7 @@ export type HubEventKind =
   | "task.created"
   | "task.queued"
   | "task.updated"
-  | "task.dispatched"
+  | "task.lifecycle"
   | "task.finished"
   | "task.cancelled"
   | "task.cancel_reported"

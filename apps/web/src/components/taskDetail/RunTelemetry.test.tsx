@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { RunEndOutcome } from "../../api/types";
-import { makeTaskRecord } from "../../test/fixtures";
+import { emptyRoundStats, makeTaskRecord } from "../../test/fixtures";
 import { RunTelemetry } from "./RunTelemetry";
 
 afterEach(cleanup);
@@ -17,7 +17,6 @@ function taskWithOutcome(endOutcome: RunEndOutcome | null) {
       startedAtMs: 1_000,
       endedAtMs: 2_000,
       endOutcome,
-      usage: null,
     },
   });
 }
@@ -41,6 +40,12 @@ describe("RunTelemetry", () => {
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
     expect(screen.getByText("Interrupted")).toBeTruthy();
   });
+
+  it("keeps unreported Round usage absent rather than zero", () => {
+    render(<RunTelemetry task={taskWithOutcome("completed")} />);
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(screen.getByText("usage not reported")).toBeTruthy();
+  });
 });
 
 it("scales the active bar independently from millions of cached tokens and hides zero values", () => {
@@ -51,6 +56,10 @@ it("scales the active bar independently from millions of cached tokens and hides
       sessionId: null,
       startedAtMs: 10,
       endedAtMs: 20,
+    },
+    rounds: emptyRoundStats({
+      observed: 1,
+      settled: 1,
       usage: {
         inputTokens: 600,
         outputTokens: 300,
@@ -58,7 +67,7 @@ it("scales the active bar independently from millions of cached tokens and hides
         cacheReadTokens: 37_400_000,
         cacheWriteTokens: 0,
       },
-    },
+    }),
   });
   render(<RunTelemetry task={task} />);
   fireEvent.click(screen.getByText("Details"));

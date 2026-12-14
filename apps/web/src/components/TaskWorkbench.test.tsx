@@ -65,7 +65,7 @@ describe("Floating workbench", () => {
     expect(screen.getByRole("tabpanel", { name: "Activity" })).toBeTruthy();
     expect(screen.queryByText("Recent activity")).toBeNull();
     fireEvent.keyDown(dialog, { key: "j" });
-    expect(screen.getByText("No result or artifacts yet.")).toBeTruthy();
+    expect(screen.getByText("No Result or artifacts yet.")).toBeTruthy();
     expect(screen.getByText("2 / 2")).toBeTruthy();
     expect(screen.queryByRole("tab", {name:"JSON"})).toBeNull();
     fireEvent.click(screen.getByRole("button", {name:"Task actions"}));
@@ -87,9 +87,9 @@ describe("Floating workbench", () => {
       makeTaskRecord("held", {
         status: "held",
         task: { dependencies: ["up"] },
-        blockedBy: [{ taskId: "up", status: "dispatched" }],
+        blockedBy: [{ taskId: "up", status: "running" }],
       }),
-      makeTaskRecord("up", { status: "dispatched", task: { title: "Prepare release" } }),
+      makeTaskRecord("up", { status: "running", task: { title: "Prepare release" } }),
     );
     fireEvent.click(within(screen.getByLabelText("Blocked by 1 upstream task")).getByText("Prepare release"));
     expect(screen.getByRole("heading", { name: "Prepare release" })).toBeTruthy();
@@ -120,7 +120,7 @@ describe("Floating workbench", () => {
         kind: "coordination",
         status: "finished",
         task: { title: "Release group" },
-        subtree: { total: 2, draft: 0, held: 0, queued: 0, dispatched: 0, finished: 1, cancelled: 1 },
+        subtree: { total: 2, draft: 0, held: 0, queued: 0, starting: 0, running: 0, idle: 0, closing: 0, finished: 1, cancelled: 1 },
       }),
     );
     expect(screen.getByRole("heading", { name: "Release group" })).toBeTruthy();
@@ -137,11 +137,11 @@ describe("Floating workbench", () => {
       makeTaskRecord("terminal", {
         status,
         cancelReason: "Stopped by owner",
-        progress: [{ index: 1, title: "Run checks", estimateMin: 4, status: "running", startedAtMs: 1 }],
-        deliverable: makeDeliverable({ summary: "Final message" }),
+        deliverable: makeDeliverable({
+          result: { markdown: "# Final message\n\nStopped.", sha256: "a".repeat(64), recordedAtMs: 1 },
+        }),
       }),
     );
-    expect(screen.getByText("Run checks")).toBeTruthy();
     expect(dialog.querySelector(".overview-plan-running, .bench-pace")).toBeNull();
     expect(await screen.findByText("Final message")).toBeTruthy();
     if (status === "cancelled") expect(screen.getByText("Stopped by owner")).toBeTruthy();

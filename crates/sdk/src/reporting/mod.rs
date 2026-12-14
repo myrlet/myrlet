@@ -1,6 +1,7 @@
-//! Hub HTTP calls the Worker makes: claim a Task, and reconcile Progress, Result, Activity,
-//! and outcome-free Finish. Every write carries the Worker credential plus the current
-//! `Myrlet-Connection-Id` token; a superseded token is `409 StaleWrite`.
+//! Hub HTTP calls the Worker makes: claim a Task, reconcile Progress, Result, and Activity,
+//! and submit the ordered per-Task lifecycle report. Every write carries the Worker
+//! credential plus the current `Myrlet-Connection-Id` token; a superseded token is
+//! `409 StaleWrite`.
 
 mod error;
 
@@ -13,7 +14,7 @@ use protocol::{
     LinkRegistrationRequest,
 };
 use protocol::{
-    ClaimTaskRequest, ClaimTaskResponse, ErrorResponse, FinishReceipt, FinishReportRequest,
+    ClaimTaskRequest, ClaimTaskResponse, ErrorResponse, LifecycleReceipt, LifecycleReport,
     ProgressReceipt, ProgressReportRequest, ResultReceipt, ResultReportRequest, TaskId,
     TaskReadResponse, TaskRecord, WorkerMetricsReportReceipt, WorkerMetricsReportRequest,
     WorkerResultView, CONNECTION_ID_HEADER,
@@ -122,18 +123,22 @@ impl HubReporter {
             .map_err(|error| ReportError::Decode(format!("invalid metrics receipt: {error}")))
     }
 
-    /// Serialized by the Task reconciliation lock.
-    pub async fn post_finish(
+    /// Submit one ordered lifecycle report (`POST .../lifecycle`).
+    ///
+    /// The caller persists and serializes reports per Task. The Hub acknowledges `seq` and
+    /// checks the stored digest when the same report is retried.
+    pub async fn post_lifecycle(
         &self,
         connection_id: &str,
         task_id: &TaskId,
-    ) -> Result<FinishReceipt, ReportError> {
+        report: &LifecycleReport,
+    ) -> Result<LifecycleReceipt, ReportError> {
+        report.validate()?;
         let body = self
-            .post(connection_id, task_id, "finish", &FinishReportRequest {})
+            .post(connection_id, task_id, "lifecycle", report)
             .await?;
-        let receipt: FinishReceipt = serde_json::from_slice(&body)
-            .map_err(|error| ReportError::Decode(format!("invalid Finish receipt: {error}")))?;
-        Ok(receipt)
+        serde_json::from_slice(&body)
+            .map_err(|error| ReportError::Decode(format!("invalid Lifecycle receipt: {error}")))
     }
 
     /// Reconcile the Hub copy with the current local Result (`Some` writes, `None` clears).

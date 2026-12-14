@@ -77,7 +77,7 @@ describe("Relations completeness", () => {
 
   it("labels a coordination parent with its served group state", () => {
     const child = makeTaskRecord("EEEEEE0000000005", {
-      status: "dispatched",
+      status: "running",
       task: { parentTaskId: "FFFFFF0000000006" },
     });
     render(

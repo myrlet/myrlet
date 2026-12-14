@@ -1,13 +1,15 @@
-//! Durable Task domain types: six-state lifecycle, immutable definition, and Hub record.
+//! Durable Task domain types: the nine-state lifecycle, immutable definition, and Hub record.
 //!
-//! A Task carries its own claim (Worker, Slot, Executor kind, cancel state) and its latest
-//! Result, activity summary, and run record (`task-model.md`).
+//! A Task carries its own claim (Worker, Slot, Executor kind, cancel state), its derived
+//! Round aggregates, its Result deliverable, and its run record (`task-model.md`). Rounds
+//! themselves are owned by [`crate::round`]; the Task never stores a Task-level Progress,
+//! Usage, or Round count.
 
 use crate::activity::RunRecord;
 use crate::deliverable::Deliverable;
 use crate::id::{is_space_id, SlotId, SpaceId, TaskId, WorkerId};
 use crate::inventory::{ExecutorKind, WorkerInventory};
-use crate::progress::ProgressStep;
+use crate::round::RoundStats;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use thiserror::Error;
@@ -74,14 +76,22 @@ impl TaskState {
     }
 }
 
-/// The six Hub-owned Task states; no `running` and no success/failure verdict.
+/// The nine Hub-owned Task states; no success/failure verdict.
+///
+/// `draft | held | queued` are the unclaimed lifecycle; `starting | running | idle |
+/// closing` are the claimed execution lifecycle, each backed by a serialized Worker
+/// lifecycle report; `finished | cancelled` are terminal. Coordination groups keep their
+/// own derived state and never enter this enum's execution states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskStatus {
     Draft,
     Held,
     Queued,
-    Dispatched,
+    Starting,
+    Running,
+    Idle,
+    Closing,
     Finished,
     Cancelled,
 }
@@ -94,13 +104,26 @@ impl TaskStatus {
         matches!(self, Self::Finished | Self::Cancelled)
     }
 
+    /// Whether this state holds the Task's one claim and Slot: `starting`, `running`,
+    /// `idle`, or `closing`.
+    pub fn is_claimed(&self) -> bool {
+        matches!(
+            self,
+            Self::Starting | Self::Running | Self::Idle | Self::Closing
+        )
+    }
+
     /// Whether Hub may move a Task directly from `self` to `next`.
     ///
     /// Submission moves a Task straight to `queued` when its prerequisites are already
     /// `finished`, and leaves it `held` otherwise. An explicit manual trigger releases a
     /// `draft` to `queued` or `held` by the same readiness rule. A committed claim moves a
-    /// `queued` Task to `dispatched`. An edit that makes a `queued` Task wait on a
-    /// non-`finished` dependency moves it back to `held`.
+    /// `queued` Task to `starting`; the serialized Worker lifecycle then opens a Round
+    /// (`running`), settles it (`idle`), or accepts a graceful Close (`closing`). An edit
+    /// that makes a `queued` Task wait on a non-`finished` dependency moves it back to
+    /// `held`. Cancellation is allowed from every non-terminal state and is never
+    /// overwritten. Finish is reachable only from `starting` (no launch happened), `idle`,
+    /// or `closing`; a `running` Task must settle its open Round first.
     pub fn can_transition_to(&self, next: TaskStatus) -> bool {
         use TaskStatus::*;
         if next == Cancelled {
@@ -112,8 +135,17 @@ impl TaskStatus {
                 | (Draft, Queued)
                 | (Held, Queued)
                 | (Queued, Held)
-                | (Queued, Dispatched)
-                | (Dispatched, Finished)
+                | (Queued, Starting)
+                | (Starting, Running)
+                | (Starting, Idle)
+                | (Starting, Closing)
+                | (Starting, Finished)
+                | (Running, Idle)
+                | (Running, Closing)
+                | (Idle, Starting)
+                | (Idle, Closing)
+                | (Idle, Finished)
+                | (Closing, Finished)
         )
     }
 }
@@ -123,7 +155,10 @@ wire_tokens! {
         Draft => "draft",
         Held => "held",
         Queued => "queued",
-        Dispatched => "dispatched",
+        Starting => "starting",
+        Running => "running",
+        Idle => "idle",
+        Closing => "closing",
         Finished => "finished",
         Cancelled => "cancelled",
     }
@@ -491,7 +526,10 @@ pub struct SubtreeCounts {
     pub draft: u64,
     pub held: u64,
     pub queued: u64,
-    pub dispatched: u64,
+    pub starting: u64,
+    pub running: u64,
+    pub idle: u64,
+    pub closing: u64,
     pub finished: u64,
     pub cancelled: u64,
 }
@@ -506,9 +544,9 @@ pub struct BlockingDependency {
 
 /// Authoritative Hub-owned Task record returned by Task reads.
 ///
-/// The claim fields are written by the one committed claim; the one Deliverable holds the
-/// Summary, Result, Artifact metadata, and Links; the activity fields hold the count and
-/// one run record.
+/// The claim fields are written by the committed claim and released only when proven safe;
+/// the one Deliverable holds the Task Result, Artifact metadata, and Links; the Round
+/// aggregates are derived from durable Rounds; the run record holds the final native facts.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskRecord {
@@ -547,13 +585,30 @@ pub struct TaskRecord {
     pub executor_kind: Option<ExecutorKind>,
     /// When the claim committed.
     pub claimed_at_ms: Option<i64>,
+    /// When the Hub released the claim after confirmed Finish. It stays `null` while the
+    /// claim is retained, including through `idle` and terminal cancellation of live work.
+    #[serde(default)]
+    pub claim_released_at_ms: Option<i64>,
+    /// Whether the claiming Worker's current connection is live. Connectivity is exposed
+    /// separately and never overrides the last confirmed lifecycle state.
+    #[serde(default)]
+    pub worker_online: bool,
+    /// Whether the current connection proves a usable live native control channel for this
+    /// Task. Derived from freshness data only, never from the stored status or Activity.
+    #[serde(default)]
+    pub control_available: bool,
     pub cancel_state: Option<CancelState>,
     pub cancel_reason: Option<String>,
-    /// The Task's one Deliverable: Summary, Result, confirmed Artifacts, and Links.
+    /// The last idle input the serialized driver conclusively rejected; used to correlate a
+    /// pending `append` wait without inferring a start from a previous idle.
+    #[serde(default)]
+    pub last_rejected_request_id: Option<String>,
+    /// The Task's one Deliverable: Result, confirmed Artifacts, and Links.
     pub deliverable: Deliverable,
-    /// Latest accepted Progress steps in index order; `null` before the first report,
-    /// `[]` for an explicitly empty plan. Never derived from the estimate alone.
-    pub progress: Option<Vec<ProgressStep>>,
+    /// Derived Round aggregates: the open Round, observed/settled counts, known steps,
+    /// active time, and attributed usage. Never stored at Task level.
+    #[serde(default)]
+    pub rounds: RoundStats,
     /// Number of stored Activity items; the Snapshot carries only this count.
     #[serde(default)]
     pub activity_count: u64,
@@ -725,12 +780,15 @@ mod tests {
 
     #[test]
     fn statuses_and_transitions_follow_the_contract() {
-        let json = serde_json::to_string(&TaskStatus::Dispatched).unwrap();
-        assert_eq!(json, "\"dispatched\"");
+        let json = serde_json::to_string(&TaskStatus::Running).unwrap();
+        assert_eq!(json, "\"running\"");
         assert_eq!(TaskStatus::Draft.as_str(), "draft");
         assert_eq!(TaskStatus::Held.as_str(), "held");
         assert_eq!(TaskStatus::Queued.as_str(), "queued");
-        assert_eq!(TaskStatus::Dispatched.as_str(), "dispatched");
+        assert_eq!(TaskStatus::Starting.as_str(), "starting");
+        assert_eq!(TaskStatus::Running.as_str(), "running");
+        assert_eq!(TaskStatus::Idle.as_str(), "idle");
+        assert_eq!(TaskStatus::Closing.as_str(), "closing");
         assert_eq!(TaskStatus::Finished.as_str(), "finished");
         assert_eq!(TaskStatus::Cancelled.as_str(), "cancelled");
         assert!(TaskStatus::Cancelled.is_terminal());
@@ -739,17 +797,32 @@ mod tests {
         assert!(TaskStatus::Draft.can_transition_to(TaskStatus::Queued));
         assert!(TaskStatus::Draft.can_transition_to(TaskStatus::Held));
         assert!(TaskStatus::Draft.can_transition_to(TaskStatus::Cancelled));
-        assert!(!TaskStatus::Draft.can_transition_to(TaskStatus::Dispatched));
+        assert!(!TaskStatus::Draft.can_transition_to(TaskStatus::Starting));
         assert!(!TaskStatus::Draft.can_transition_to(TaskStatus::Finished));
         assert!(!TaskStatus::Held.can_transition_to(TaskStatus::Draft));
         assert!(TaskStatus::Held.can_transition_to(TaskStatus::Queued));
-        assert!(!TaskStatus::Held.can_transition_to(TaskStatus::Dispatched));
+        assert!(!TaskStatus::Held.can_transition_to(TaskStatus::Starting));
         assert!(!TaskStatus::Held.can_transition_to(TaskStatus::Finished));
         assert!(TaskStatus::Queued.can_transition_to(TaskStatus::Held));
         assert!(!TaskStatus::Queued.can_transition_to(TaskStatus::Finished));
-        assert!(TaskStatus::Queued.can_transition_to(TaskStatus::Dispatched));
-        assert!(TaskStatus::Dispatched.can_transition_to(TaskStatus::Finished));
-        assert!(TaskStatus::Dispatched.can_transition_to(TaskStatus::Cancelled));
+        assert!(TaskStatus::Queued.can_transition_to(TaskStatus::Starting));
+        assert!(!TaskStatus::Queued.can_transition_to(TaskStatus::Running));
+        assert!(TaskStatus::Starting.can_transition_to(TaskStatus::Running));
+        assert!(TaskStatus::Starting.can_transition_to(TaskStatus::Idle));
+        assert!(TaskStatus::Starting.can_transition_to(TaskStatus::Closing));
+        assert!(TaskStatus::Running.can_transition_to(TaskStatus::Idle));
+        assert!(TaskStatus::Running.can_transition_to(TaskStatus::Closing));
+        assert!(!TaskStatus::Running.can_transition_to(TaskStatus::Starting));
+        assert!(
+            !TaskStatus::Running.can_transition_to(TaskStatus::Finished),
+            "an open Round must settle to idle or closing before Finish"
+        );
+        assert!(TaskStatus::Idle.can_transition_to(TaskStatus::Starting));
+        assert!(TaskStatus::Idle.can_transition_to(TaskStatus::Closing));
+        assert!(!TaskStatus::Idle.can_transition_to(TaskStatus::Running));
+        assert!(TaskStatus::Closing.can_transition_to(TaskStatus::Finished));
+        assert!(!TaskStatus::Closing.can_transition_to(TaskStatus::Idle));
+        assert!(TaskStatus::Closing.can_transition_to(TaskStatus::Cancelled));
         assert!(!TaskStatus::Finished.can_transition_to(TaskStatus::Cancelled));
         assert!(!TaskStatus::Cancelled.can_transition_to(TaskStatus::Queued));
     }
@@ -757,9 +830,13 @@ mod tests {
     #[test]
     fn the_full_transition_matrix_matches_the_contract() {
         use TaskStatus::*;
-        let statuses = [Draft, Held, Queued, Dispatched, Finished, Cancelled];
+        let statuses = [
+            Draft, Held, Queued, Starting, Running, Idle, Closing, Finished, Cancelled,
+        ];
         // The complete legal set: cancellation is allowed from every non-terminal state,
-        // and `queued -> held` covers an edit that reintroduces an unfinished dependency.
+        // `queued -> held` covers an edit that reintroduces an unfinished dependency, and
+        // Finish is reachable once the Worker proves the execution gone or that no launch
+        // happened. A `running` Task cannot skip settlement and jump to Finish.
         let legal = [
             (Draft, Held),
             (Draft, Queued),
@@ -767,10 +844,22 @@ mod tests {
             (Held, Queued),
             (Held, Cancelled),
             (Queued, Held),
-            (Queued, Dispatched),
+            (Queued, Starting),
             (Queued, Cancelled),
-            (Dispatched, Finished),
-            (Dispatched, Cancelled),
+            (Starting, Running),
+            (Starting, Idle),
+            (Starting, Closing),
+            (Starting, Finished),
+            (Starting, Cancelled),
+            (Running, Idle),
+            (Running, Closing),
+            (Running, Cancelled),
+            (Idle, Starting),
+            (Idle, Closing),
+            (Idle, Finished),
+            (Idle, Cancelled),
+            (Closing, Finished),
+            (Closing, Cancelled),
         ];
         for from in statuses {
             for to in statuses {
@@ -790,18 +879,35 @@ mod tests {
     }
 
     #[test]
+    fn claim_lifecycle_states_are_exactly_starting_running_idle_closing() {
+        use TaskStatus::*;
+        for status in [
+            Draft, Held, Queued, Starting, Running, Idle, Closing, Finished, Cancelled,
+        ] {
+            assert_eq!(
+                status.is_claimed(),
+                matches!(status, Starting | Running | Idle | Closing),
+                "{status:?}"
+            );
+        }
+    }
+
+    #[test]
     fn status_and_cancel_state_tokens_round_trip() {
         for status in [
             TaskStatus::Draft,
             TaskStatus::Held,
             TaskStatus::Queued,
-            TaskStatus::Dispatched,
+            TaskStatus::Starting,
+            TaskStatus::Running,
+            TaskStatus::Idle,
+            TaskStatus::Closing,
             TaskStatus::Finished,
             TaskStatus::Cancelled,
         ] {
             assert_eq!(TaskStatus::parse(status.as_str()), Some(status));
         }
-        assert_eq!(TaskStatus::parse("running"), None);
+        assert_eq!(TaskStatus::parse("dispatched"), None);
         for state in [
             CancelState::Confirmed,
             CancelState::Failed,

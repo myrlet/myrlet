@@ -3,7 +3,7 @@
 //! before a revoke, rotate, or demotion cannot commit afterwards.
 
 use protocol::{
-    ActivityItem, ActivityUploadRequest, FinishReportRequest, PermissionTier,
+    ActivityItem, ActivityUploadRequest, LifecycleEvent, LifecycleReport, PermissionTier,
     ProgressReportRequest, ResultReportRequest, TaskCancelledPayload, TaskDefinition, TaskId,
     WorkerUpdateRequest,
 };
@@ -29,6 +29,7 @@ fn child(parent: &TaskId) -> TaskDefinition {
 fn progress(observed_at_ms: i64) -> ProgressReportRequest {
     serde_json::from_value(serde_json::json!({
         "observedAtMs": observed_at_ms,
+        "roundNumber": 1,
         "progress": [{ "index": 1, "title": "step", "status": "running", "estimateMin": 1 }],
     }))
     .unwrap()
@@ -39,8 +40,12 @@ fn result(observed_at_ms: i64) -> ResultReportRequest {
         .unwrap()
 }
 
-fn finish() -> FinishReportRequest {
-    serde_json::from_value(serde_json::json!({})).unwrap()
+fn finish() -> LifecycleReport {
+    LifecycleReport {
+        seq: 1,
+        observed_at_ms: T0,
+        event: LifecycleEvent::Finish,
+    }
 }
 
 fn activity() -> ActivityUploadRequest {
@@ -55,7 +60,6 @@ fn activity() -> ActivityUploadRequest {
                 is_synthetic: None,
             }),
         )],
-        summary: None,
     }
 }
 
@@ -165,7 +169,24 @@ async fn a_revoked_worker_can_no_longer_report_on_its_claim() {
         .await
         .unwrap();
 
-    // Baseline: every execution report is accepted for the claimant.
+    // Baseline: every execution report is accepted for the claimant. The Task must open a
+    // Round before Progress can be stored against it.
+    store
+        .report_lifecycle(
+            worker_id.clone(),
+            task.id.clone(),
+            LifecycleReport {
+                seq: 1,
+                observed_at_ms: T0,
+                event: LifecycleEvent::Begin {
+                    round_number: 1,
+                    request_id: None,
+                },
+            },
+            T0,
+        )
+        .await
+        .unwrap();
     store
         .record_progress(worker_id.clone(), task.id.clone(), progress(1), T0)
         .await
@@ -188,7 +209,7 @@ async fn a_revoked_worker_can_no_longer_report_on_its_claim() {
         "{result:?}"
     );
     let finish = store
-        .record_finish(worker_id.clone(), task.id.clone(), finish(), T0)
+        .report_lifecycle(worker_id.clone(), task.id.clone(), finish(), T0)
         .await;
     assert!(
         matches!(finish, Err(StoreError::Unauthorized)),
@@ -217,7 +238,7 @@ async fn a_revoked_worker_can_no_longer_report_on_its_claim() {
     let stored = store.get_task(task.id).await.unwrap();
     assert_eq!(
         stored.state,
-        protocol::TaskState::Execution(protocol::TaskStatus::Dispatched)
+        protocol::TaskState::Execution(protocol::TaskStatus::Running)
     );
     assert_eq!(stored.cancel_state, None);
 }

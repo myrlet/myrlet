@@ -1,4 +1,4 @@
-//! Progress and finish reports, watermarks, and plan semantics.
+//! Round-local Progress reports, lifecycle settlement ordering, and finish.
 
 use crate::support::*;
 
@@ -13,6 +13,7 @@ async fn progress_is_monotonic_and_only_the_claiming_worker_writes() {
         .unwrap()
         .0;
     assert_eq!((first.first_accepted_at_ms, first.duplicate), (T0, false));
+    assert_eq!(first.round_number, 1);
     let later = progress(200, "two");
     let second = store
         .record_progress(worker(), record.id.clone(), later.clone(), T0 + 10)
@@ -52,13 +53,13 @@ async fn progress_is_monotonic_and_only_the_claiming_worker_writes() {
         )
         .await;
     assert!(matches!(foreign, Err(StoreError::Unauthorized)));
-    let detail = store.get_task(record.id.clone()).await.unwrap();
     assert_eq!(
-        detail.state,
-        protocol::TaskState::Execution(TaskStatus::Dispatched),
+        store.get_task(record.id.clone()).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Running),
         "Progress is never a verdict"
     );
-    let steps = detail.progress.expect("an accepted report is stored");
+    let round = store.task_round(record.id, 1).await.unwrap();
+    let steps = round.progress.expect("an accepted report is stored");
     assert_eq!(steps.len(), 1);
     assert_eq!(steps[0].title, "two");
 }
@@ -108,28 +109,44 @@ async fn a_newer_stamp_advances_the_watermark_even_with_unchanged_content() {
         .await
         .unwrap();
     assert!(replay.0.duplicate && replay.1.is_none());
-    assert_eq!(replay.0.accepted_at_ms, T0 + 1);
+    assert_eq!(
+        replay.0.accepted_at_ms,
+        T0 + 1,
+        "a duplicate reports the original receipt time"
+    );
 }
 
 #[tokio::test]
 async fn finish_without_progress_and_cancel_is_never_overwritten() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
-    let record = claimed(&store, definition("n"), "n").await;
+    let record = submit(&store, "n", definition("n")).await;
+    store
+        .claim_task(worker(), claim(&record.id), T0)
+        .await
+        .unwrap();
+    // No Round ever opened: Finish proves a definite no-launch and finishes the Task.
     let receipt = store
-        .record_finish(worker(), record.id.clone(), finish(), T0)
+        .report_lifecycle(worker(), record.id.clone(), finish_at(1, T0), T0)
         .await
         .unwrap()
         .0;
-    assert!(receipt.changed);
-    assert_eq!(receipt.task_status, TaskStatus::Finished);
+    assert_eq!(receipt.seq, 1);
+    assert!(!receipt.duplicate);
+    assert_eq!(
+        store.get_task(record.id.clone()).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Finished)
+    );
+    // An exact retry after release still acknowledges the same sequence.
     let replay = store
-        .record_finish(worker(), record.id.clone(), finish(), T0)
+        .report_lifecycle(worker(), record.id.clone(), finish_at(1, T0), T0)
         .await
         .unwrap()
         .0;
-    assert!(!replay.changed);
+    assert!(replay.duplicate);
 
+    // A cancelled Task keeps its claim and ignores a late Finish until the open Round is
+    // settled, then drains the Finish without rewriting `cancelled`.
     let cancelled = claimed(&store, definition("c"), "c").await;
     let outcome = store
         .cancel_task(
@@ -143,13 +160,40 @@ async fn finish_without_progress_and_cancel_is_never_overwritten() {
         .unwrap();
     assert_eq!(outcome.0.status, Some(TaskStatus::Cancelled));
     assert_eq!(outcome.1, Some(worker()));
+    // Finish is refused while the Round is still open, even for a cancelled Task.
+    let open_round_finish = store
+        .report_lifecycle(worker(), cancelled.id.clone(), finish_at(2, T0), T0)
+        .await;
+    assert!(matches!(
+        open_round_finish,
+        Err(StoreError::InvalidTransition)
+    ));
+    // The ordered settle drains after cancellation; the status never changes.
+    store
+        .report_lifecycle(
+            worker(),
+            cancelled.id.clone(),
+            report(
+                2,
+                T0,
+                LifecycleEvent::Settle {
+                    round_number: 1,
+                    reason: RoundEndReason::Cancelled,
+                    output: None,
+                    progress: None,
+                    usage: None,
+                },
+            ),
+            T0,
+        )
+        .await
+        .unwrap();
     let late = store
-        .record_finish(worker(), cancelled.id.clone(), finish(), T0)
+        .report_lifecycle(worker(), cancelled.id.clone(), finish_at(3, T0), T0)
         .await
         .unwrap()
         .0;
-    assert!(!late.changed);
-    assert_eq!(late.task_status, TaskStatus::Cancelled);
+    assert!(!late.duplicate);
     assert_eq!(
         store.get_task(cancelled.id).await.unwrap().state,
         protocol::TaskState::Execution(TaskStatus::Cancelled)
@@ -157,13 +201,13 @@ async fn finish_without_progress_and_cancel_is_never_overwritten() {
 }
 
 #[tokio::test]
-async fn progress_distinguishes_unreported_empty_and_skipped_plans() {
+async fn round_progress_distinguishes_unreported_empty_and_skipped_plans() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let record = claimed(&store, definition("plans"), "plans").await;
 
-    // Before any accepted report, both projections are `null`.
-    let unreported = store.get_task(record.id.clone()).await.unwrap();
+    // Before any accepted report, both projections are absent.
+    let unreported = store.task_round(record.id.clone(), 1).await.unwrap();
     assert!(unreported.progress.is_none());
     let listed = store
         .list_tasks(list_limit(10))
@@ -173,11 +217,15 @@ async fn progress_distinguishes_unreported_empty_and_skipped_plans() {
         .into_iter()
         .find(|task| task.id == record.id)
         .unwrap();
-    assert!(listed.progress_summary.is_none());
+    assert_eq!(
+        (listed.rounds.known_steps, listed.rounds.completed_steps),
+        (0, 0)
+    );
 
-    // An accepted all-pending plan has zero resolved steps and a zero percentage.
+    // An accepted plan has two terminal steps of three.
     let plan: ProgressReportRequest = serde_json::from_value(serde_json::json!({
         "observedAtMs": 100,
+        "roundNumber": 1,
         "progress": [
             { "index": 1, "title": "Plan", "status": "pending", "estimateMin": 5 },
             { "index": 2, "title": "Review", "status": "skipped", "estimateMin": 5 },
@@ -189,51 +237,48 @@ async fn progress_distinguishes_unreported_empty_and_skipped_plans() {
         .record_progress(worker(), record.id.clone(), plan, T0)
         .await
         .unwrap();
-    let detail = store.get_task(record.id.clone()).await.unwrap();
-    let steps = detail.progress.expect("accepted report");
+    let round = store.task_round(record.id.clone(), 1).await.unwrap();
+    let steps = round.progress.expect("accepted report");
     assert_eq!(
         steps.iter().map(|step| step.index).collect::<Vec<_>>(),
         vec![1, 2, 3],
         "detail keeps every distinct status in index order"
     );
-    let summary = store
+    assert_eq!(
+        (round.summary.completed_steps, round.summary.known_steps),
+        (2, 3)
+    );
+    let listed = store
         .list_tasks(list_limit(10))
         .await
         .unwrap()
         .tasks
         .into_iter()
         .find(|task| task.id == record.id)
-        .unwrap()
-        .progress_summary
-        .expect("derived summary");
+        .unwrap();
     assert_eq!(
-        (summary.resolved_steps, summary.total_steps),
+        (listed.rounds.completed_steps, listed.rounds.known_steps),
         (2, 3),
-        "done and skipped both resolve"
+        "done and skipped both complete"
     );
-    assert_eq!(summary.percentage, Some(66));
 
-    // A later explicit empty plan replaces the steps and nulls the percentage.
-    let empty: ProgressReportRequest =
-        serde_json::from_value(serde_json::json!({ "observedAtMs": 200, "progress": [] })).unwrap();
+    // A later explicit empty plan replaces the steps.
+    let empty: ProgressReportRequest = serde_json::from_value(serde_json::json!({
+        "observedAtMs": 200,
+        "roundNumber": 1,
+        "progress": []
+    }))
+    .unwrap();
     store
         .record_progress(worker(), record.id.clone(), empty, T0 + 1)
         .await
         .unwrap();
-    let detail = store.get_task(record.id.clone()).await.unwrap();
-    assert_eq!(detail.progress.as_deref(), Some(&[][..]));
-    let summary = store
-        .list_tasks(list_limit(10))
-        .await
-        .unwrap()
-        .tasks
-        .into_iter()
-        .find(|task| task.id == record.id)
-        .unwrap()
-        .progress_summary
-        .expect("an empty plan still has a summary");
-    assert_eq!((summary.resolved_steps, summary.total_steps), (0, 0));
-    assert_eq!(summary.percentage, None);
+    let round = store.task_round(record.id, 1).await.unwrap();
+    assert_eq!(round.progress.as_deref(), Some(&[][..]));
+    assert_eq!(
+        (round.summary.completed_steps, round.summary.known_steps),
+        (0, 0)
+    );
 }
 
 #[tokio::test]
@@ -243,6 +288,7 @@ async fn progress_step_estimate_revision_is_stored_and_steps_stay_untouched() {
     let record = claimed(&store, definition("estimate"), "estimate").await;
     let first: ProgressReportRequest = serde_json::from_value(serde_json::json!({
         "observedAtMs": 100,
+        "roundNumber": 1,
         "progress": [{ "index": 1, "title": "Work", "status": "running", "estimateMin": 5 }]
     }))
     .unwrap();
@@ -252,6 +298,7 @@ async fn progress_step_estimate_revision_is_stored_and_steps_stay_untouched() {
         .unwrap();
     let revised: ProgressReportRequest = serde_json::from_value(serde_json::json!({
         "observedAtMs": 200,
+        "roundNumber": 1,
         "progress": [{ "index": 1, "title": "Work", "status": "running", "estimateMin": 9 }]
     }))
     .unwrap();
@@ -261,20 +308,11 @@ async fn progress_step_estimate_revision_is_stored_and_steps_stay_untouched() {
         .unwrap()
         .0;
     assert!(!receipt.duplicate, "a revised step estimate is forwarded");
-    let detail = store.get_task(record.id).await.unwrap();
-    let steps = detail.progress.expect("accepted report");
+    let round = store.task_round(record.id, 1).await.unwrap();
+    let steps = round.progress.expect("accepted report");
     assert_eq!(steps.len(), 1);
     assert_eq!(steps[0].estimate_min, 9);
-    let summary = store.list_tasks(list_limit(10)).await.unwrap().tasks;
-    let summary = summary
-        .iter()
-        .find(|task| task.id == detail.id)
-        .unwrap()
-        .progress_summary
-        .as_ref()
-        .unwrap();
-    assert_eq!(summary.total_steps, 1);
-    assert_eq!(summary.percentage, Some(0));
+    assert_eq!(round.summary.known_steps, 1);
 }
 
 #[tokio::test]
@@ -284,6 +322,7 @@ async fn progress_step_estimate_round_trips_the_full_u32_range() {
     let record = claimed(&store, definition("huge"), "huge").await;
     let extreme: ProgressReportRequest = serde_json::from_value(serde_json::json!({
         "observedAtMs": 100,
+        "roundNumber": 1,
         "progress": [{ "index": 1, "title": "Waiting", "status": "blocked", "estimateMin": u32::MAX }]
     }))
     .unwrap();
@@ -291,8 +330,8 @@ async fn progress_step_estimate_round_trips_the_full_u32_range() {
         .record_progress(worker(), record.id.clone(), extreme, T0)
         .await
         .expect("u32::MAX minutes is a valid step estimate");
-    let detail = store.get_task(record.id).await.unwrap();
-    assert_eq!(detail.progress.expect("report")[0].estimate_min, u32::MAX);
+    let round = store.task_round(record.id, 1).await.unwrap();
+    assert_eq!(round.progress.expect("report")[0].estimate_min, u32::MAX);
 }
 
 #[tokio::test]
@@ -304,14 +343,7 @@ async fn finish_releases_ready_siblings_in_the_same_commit() {
     second_definition.dependencies = vec![first.id.clone()];
     let second = submit(&store, "b", second_definition).await;
     let _ = enrolled(&store).await;
-    store
-        .claim_task(worker(), claim(&first.id), T0)
-        .await
-        .unwrap();
-    store
-        .record_finish(worker(), first.id.clone(), finish(), T0)
-        .await
-        .unwrap();
+    execute(&store, &first.id).await;
     assert_eq!(
         store.get_task(second.id).await.unwrap().state,
         protocol::TaskState::Execution(TaskStatus::Queued)
@@ -341,23 +373,11 @@ async fn progress_and_result_are_independent_latest_values() {
         .record_progress(worker(), record.id.clone(), progress(200, "later"), T0 + 2)
         .await
         .unwrap();
-    let summary = store
-        .list_tasks(list_limit(10))
-        .await
-        .unwrap()
-        .tasks
-        .into_iter()
-        .find(|task| task.id == record.id)
-        .unwrap();
-    let progress_summary = summary.progress_summary.expect("a summary is derived");
+    let round = store.task_round(record.id.clone(), 1).await.unwrap();
     assert_eq!(
-        (
-            progress_summary.resolved_steps,
-            progress_summary.total_steps
-        ),
+        (round.summary.completed_steps, round.summary.known_steps),
         (0, 1)
     );
-    assert_eq!(progress_summary.percentage, Some(0));
     let detail = store.get_task(record.id.clone()).await.unwrap();
     assert_eq!(
         detail
@@ -369,7 +389,7 @@ async fn progress_and_result_are_independent_latest_values() {
     );
     assert_eq!(
         detail.state,
-        protocol::TaskState::Execution(TaskStatus::Dispatched)
+        protocol::TaskState::Execution(TaskStatus::Running)
     );
 
     store

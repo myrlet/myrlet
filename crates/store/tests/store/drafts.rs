@@ -329,7 +329,8 @@ async fn a_repeat_trigger_creates_exactly_one_clean_successor_draft() {
     assert!(successor.finished_at_ms.is_none());
     assert!(successor.terminal_at_ms.is_none());
     assert!(successor.archived_at_ms.is_none());
-    assert!(successor.progress.is_none());
+    assert_eq!(successor.rounds.observed, 0);
+    assert!(successor.rounds.current.is_none());
     assert!(successor.run.is_none());
     assert_eq!(successor.activity_count, 0);
     assert_eq!(successor.deliverable, Default::default());
@@ -804,12 +805,12 @@ async fn the_completion_policy_survives_repeat_and_pending_edits() {
 
     // Once claimed, the policy is immutable.
     let claimed = submit(&store, "claimed", manual_definition("claimed")).await;
-    let (dispatched, _) = store
+    let (assignment, _) = store
         .claim_task(worker(), claim(&claimed.id), T0)
         .await
         .unwrap();
     assert_eq!(
-        dispatched.task.execution.completion_policy,
+        assignment.task.execution.completion_policy,
         protocol::CompletionPolicy::Manual
     );
     let request: PendingTaskUpdate = serde_json::from_value(serde_json::json!({

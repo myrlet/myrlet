@@ -13,7 +13,7 @@ myrlet --json list workers
 myrlet --json show worker:<worker-id>
 ```
 
-待批准的 Worker 可以健康且已连接，同时不领取任何工作。断开的 Worker 不能证明其正在运行的 Harness 已停止。
+待批准的 Worker 可以健康且已连接，同时不领取任何工作。断开的 Worker 不能证明其正在运行的 Harness 已停止。Worker 连接性（`workerOnline`）与控制可用性（`controlAvailable`）同任务生命周期分开报告；两者都不能证明远程进程已结束。心跳只承载存活与新鲜度，绝不改变任务状态。
 
 ## 观察集群
 
@@ -23,16 +23,20 @@ myrlet --json stats
 
 # 全局观察
 myrlet --json list tasks --status queued
+myrlet --json list tasks --status idle
 myrlet --json show '<task-id>'
 myrlet --json eligibility '<task-id>'
+myrlet --json rounds '<task-id>'
 
 # 跟踪失效事件
 myrlet --json watch
 ```
 
-`stats` 报告在线/离线/待批准的 Worker 数量、各状态的执行任务数量，以及 queued 积压（`count`、`oldestQueuedForMs`、`dependencyReady`）。`dependencyReady` 只表示依赖条件；它忽略连接性、批准、Slot 和 capability，因此不是可领取性判定。
+`stats` 报告在线/离线/待批准的 Worker 数量、各状态的执行任务数量，以及 queued 积压（`count`、`oldestQueuedForMs`、`dependencyReady`）。`dependencyReady` 只表示依赖条件；它忽略连接性、批准、Slot 和 capability，因此不是可领取性判定。`idle` 任务仍占用其 Slot：不要把它算作空闲容量。
 
 用 `myrlet --json watch` 订阅更新。首次连接和重连后都要刷新 Snapshot 和正在查看的任务。SSE 通知可能丢失，请通过 HTTP 查询确认最新状态。
+
+Task 与 Round 的变化会发布 `task.lifecycle` 失效提示。把它当作重读任务和 `rounds` 的信号；它不是持久事件日志，不携带可重放的负载，漏掉一次提示也不会改变已存储的事实。
 
 ## 恢复 Admin 访问
 
@@ -52,11 +56,13 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 
 | 要检查 | 查看位置 |
 | --- | --- |
-| 任务、Activity、Progress、最新 Result | `MYRLET_HOME` 下 Hub 的 `hub/hub.sqlite` |
+| 任务、Round、每轮 Progress、Task Result、Activity | `MYRLET_HOME` 下 Hub 的 `hub/hub.sqlite` |
 | Admin CLI 凭据 | Hub 的 `hub/hub.sqlite`（`admin_credentials`）只保存 SHA-256 验证器；明文凭据只存在于操作者的 `$MYRLET_HOME/credentials.json`（`0600`）、显式的 `MYRLET_ADMIN_TOKEN` 或 CLI 内存中 |
 | 共享 Web 登录凭据 | Hub 的 `hub/hub.sqlite`（`hub_settings.web_admin_token_hash`）只保存其验证器——随机 token 为 SHA-256，选定 passphrase 为加盐 PBKDF2；Myrlet 从不持久化或记录明文 |
 | 浏览器会话凭据 | Hub 的 `hub/hub.sqlite`（`web_admin_sessions`）只保存每个 opaque 会话的 SHA-256 验证器；会话值本身只存在于浏览器的 HttpOnly `myrlet_admin` cookie 中 |
 | 原始 Harness stdout/stderr | 领取的 Worker，`worker/tasks/<taskId>/events.jsonl` 和 `stderr.log` |
+| 每轮 Progress 与 Task Result | 领取的 Worker，`worker/tasks/<taskId>/rounds/<number>/progress.json` 和 `result.md` |
+| Worker 生命周期报告 | 领取的 Worker，`worker/tasks/<taskId>/task.json` |
 | Worker 身份和凭据 | 领取的 Worker，`worker/credentials.json`（`0600`） |
 | 配置 | `hub/hub.yaml`、`worker/worker.yaml` |
 
@@ -66,7 +72,7 @@ Hub 和 Worker 把日志写入 `stdout`/`stderr`，交给 supervisor（`systemd`
 
 **Drain** 会让 Worker 退出轮转而无需停止它。向 Worker 进程发送 `SIGUSR1`。在 drain 状态下，Worker 忽略唤醒且不接受新 claim，但保留其 WSS 会话、心跳、取消处理和飞行中的任务，直到它们完成。Drain 仅存在于内存中；重启会清除它。规则由 [Drain 模式](../../architecture/worker-protocol.md#drain-mode)定义。
 
-**关闭**会停止进程。收到 `SIGTERM` 或 `SIGINT` 时，Hub 停止接受变更并最多用 `shutdownTimeoutMs` 排空飞行中的请求；Worker 关闭 WSS、停止接受 claim、最多用 `shutdownTimeoutMs` 排空活动工作、回收自己拥有的进程组，并在不伪造 `finished` 报告的情况下退出。当你只想停止接收新工作时，drain 是更温和的步骤。
+**关闭**会停止进程。收到 `SIGTERM` 或 `SIGINT` 时，Hub 停止接受变更并最多用 `shutdownTimeoutMs` 排空飞行中的请求；Worker 关闭 WSS、停止接受 claim、最多用 `shutdownTimeoutMs` 排空活动工作、回收自己拥有的进程组、在网络提交前持久化任何待发送的生命周期报告，并在不伪造 `finished` 报告的情况下退出。当你只想停止接收新工作时，drain 是更温和的步骤。
 
 ## 故障排查
 
@@ -76,25 +82,28 @@ Hub 和 Worker 把日志写入 `stdout`/`stderr`，交给 supervisor（`systemd`
 | Worker 离线 | 检查 Worker 进程及其 Supervisor 日志。Hub 在缺失帧超过固定租约 TTL 后将 Worker 标记为离线；缺失心跳不能证明执行已停止。 |
 | 任务一直处于 `held` | `show <task-id>` 列出 `blockedBy`。完成前置条件或编辑依赖。取消前置条件不会释放依赖者。 |
 | 任务一直处于 `queued` | `eligibility <task-id>` 报告缺失的 capability、在线且符合条件的 Worker 数量，以及软偏好匹配情况。Slot 数量和 capability 是硬约束；偏好不是。 |
-| 没有 Progress 或 Result | Hub Prompt 要求 Progress，并把 Result 视为可选，但两者都不是存活信号或成功/失败判定。检查 Worker 本地的 `stderr.log`、运行记录和 `activity <task-id>`。 |
+| 任务一直处于 `starting` | claim 已提交但尚未打开 Round，或已接受的 idle 输入尚未运行。检查领取 Worker 的日志以及 `show` 中的 `workerOnline`、`controlAvailable`。启动被明确判定为失败时不产生 Round。 |
+| 任务处于 `idle` 但 `controlAvailable` 为 false | 当前连接无法证明可用的实时控制通道。不要发送 `append`；等待新连接或提交后续任务。 |
+| 没有 Progress 或 Result | Progress 与 Task Result 是可选观测，不是存活信号或成功/失败判定。检查 Worker 本地的 `stderr.log`、运行记录的可选 `endOutcome`（`completed`、`failed` 或 `interrupted`；缺失表示未知）、已结算的 Round Result 和 `activity <task-id>`。未上报的 `rounds.usage` 是未知，绝不是零。 |
 | Worker 报告出现 `409 StaleWrite` | Worker 使用了已被取代的连接 token。它会用当前 token 重新连接并重试；参见[当前连接](../../architecture/worker-protocol.md#current-connection)。 |
 | `409 StaleObservation` | Progress 或 Result 写入携带的 `observedAtMs` 比已存储值更旧。较新的值保留；Worker 推进其时间戳。 |
-| Hub 无法启动 | 另一个进程持有 `hub/hub.lock`。错误会指出其 PID。不要删除活动锁；停止另一个进程。 |
-| Worker 无法启动 | 另一个进程持有 `worker/worker.lock`；`worker.yaml` 无效（运行 `myrlet check config`）；`worker/credentials.json` 绑定的 Hub 来源与 `worker.yaml` 不同（重新配对或导入）；或 `MYRLET_HOME`/`worker.yaml` 未通过路径、符号链接或权限检查。Myrlet 会安全失败，而不是更改操作者文件。 |
+| 生命周期报告被判定为陈旧、缺口或冲突 | Worker 按从 1 开始、单调递增的 `seq` 上报有序生命周期事件。陈旧、有缺口或冲突的报告会被拒绝；Worker 从其已确认的 `seq` 和摘要重新发送。检查 Worker 日志中反复出现的生命周期拒绝。 |
+| Hub 无法启动 | 另一个进程持有 `hub/hub.lock`。错误会指出其 PID。不要删除活动锁；停止另一个进程。格式版本错误表示数据库早于当前 Round schema；按[备份与恢复](backup-and-recovery.md#schema-变更)启动全新数据库。 |
+| Worker 无法启动 | 另一个进程持有 `worker/worker.lock`；`worker.yaml` 无效（运行 `myrlet check config`）；`worker/credentials.json` 绑定的 Hub 来源与 `worker.yaml` 不同（重新配对或导入）；发现切换前的 `task.json`；或 `MYRLET_HOME`/`worker.yaml` 未通过路径、符号链接或权限检查。Myrlet 会安全失败，而不是更改操作者文件。 |
 | `SECURITY ERROR: Co-located Hub detected` | Worker 的 `MYRLET_HOME` 也持有 Hub 状态。请在独立的数据根上运行 Worker，或设置 `MYRLET_WORKER_EXECUTION_BOUNDARY=shared` 接受共享主机风险；参见[安全运维 — 让 Hub 与 Worker 使用独立的数据根](security.md#让-hub-与-worker-使用独立的数据根)。 |
 | `403 NotTaskOwner` | Worker 不是该任务或某个祖先的有效 owner。取得所有权或以 Admin 身份操作；参见 [任务所有权](../../architecture/authorization.md#task-ownership)。 |
-| `myrlet append` 返回 `unavailable` 或 `rejected` | 实时 `append` 只能到达活动的 `dispatched` Harness 执行，且其领取 Worker 仍持有原生 stdin 管道。Worker 重启后（`controlChannelLost`）或处理开始关闭后（`closing`），`append` 会被拒绝；检查 `show` / `activity`，并在需要时提交后续任务。 |
+| `myrlet append` 返回 `unavailable`、`rejected`、`TaskNotLive` 或 `RoundMismatch` | 实时 `append` 只能到达 `running` 或 `idle` 的交互式 Harness 执行，且其领取 Worker 仍持有可用的原生控制通道。`TaskNotLive` 表示当前连接无法证明这一点；`RoundMismatch` 表示受保护的 `--after-round` 不匹配。Worker 重启后或任务进入 `closing` 后，`append` 会被拒绝；检查 `show` / `activity`，并在需要时提交后续任务。 |
 
-### Harness 退出后任务仍为 dispatched
+### Harness 退出后任务仍被 claim
 
-Finish 需要两个事实：Worker 观察到原进程组已消失，且 Hub 接受了 Finish 上报。Finish 最多等待约两秒的最终 Activity 上传，从不等待 Result、Artifact 或归档。不能仅凭心跳消失判断执行结束。
+任务只有在两个事实都成立后才达到 `finished`：Worker 证明原进程组已消失或确实从未启动，且 Hub 接受了有序的 Finish 报告。任何打开的 Round 都会在该 Finish 之前结算。在此之前 Worker 保留 claim 和 Slot；仅 `cancelled` 不会释放它。不能仅凭心跳消失判断执行结束。
 
 1. 检查 `myrlet show <task-id>` 和领取任务的 Worker 日志。出现 `recorded execution identity is unprovable` 或 `registered execution has no provable identity`，表示 Worker 无法证明进程已结束，因此其 Slot 保持占用，且不上报任何结果。
 2. 如果进程仍在运行，等待它结束或取消任务。进程组消失后（包括操作者手动结束它），Worker 的探测会观察到并上报 Finish。
-3. 如果 Worker 离线或正在重连，Finish 会在 `task.json` 中保持待发送，并在下一次连接时发送。
-4. 如果结局永远无法证明，任务所有者或 Admin 可以用 `myrlet cancel <task-id> --reason "执行身份无法证明"` 明确终止协调。取消不证明远程进程已停止，依赖任务仍被阻塞，本地证据会保留。另行授权重试前，先核实可能已产生的副作用。
+3. 如果 Worker 离线或正在重连，待发送的生命周期报告会在 `task.json` 中按序保留，并在下一次连接时发送。
+4. 如果结局永远无法证明，任务所有者或 Admin 可以用 `myrlet cancel <task-id> --reason "执行身份无法证明"` 明确终止协调。取消对任务立即成为终态，但不证明远程进程已停止，也不释放 claim；Slot 保留到 Worker 确认 Finish。依赖任务仍被阻塞。另行授权重试前，先核实可能已产生的副作用。
 
-缺失的 Activity 条目属于可接受的丢失，从不阻塞 Finish。完整 stdout 保留在 Worker 的 `events.jsonl` 中，确认后也保留在[原始归档](tasks.md#下载原始-harness-stdout-归档)中。
+缺失的 Activity 条目属于可接受的丢失，从不阻塞 Finish。完整 stdout 保留在 Worker 的 `events.jsonl` 中，确认后也保留在[原始归档](tasks.md#下载原始-harness-stdout-归档)中。报告量有界；Hub 绝不无限等待可选遥测。
 
 ## 保持 Hub 与 Worker 一致
 

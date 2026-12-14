@@ -2,6 +2,7 @@ import { useWorkspaceStore } from "../../state/useWorkspaceStore";
 import { useMemo } from "react";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { compareSlotOrder } from "../../model/taskRouting";
+import { holdsClaim, isLiveState } from "../../model/taskState";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
 import { useTaskCardFacts, useTaskPresentation } from "../../state/TaskCardFacts";
 import { TaskCard, taskCardAriaParts, slotLabel } from "../TaskCard";
@@ -24,7 +25,7 @@ function LaneTask({ task, selected, onOpen }: { task: SnapshotTaskSummary; selec
   const slot = slotLabel(task.slotId);
   return (
     <div
-      ref={task.status === "dispatched" && !task.progressSummary?.totalSteps && task.executorKind ? undefined : observeCard}
+      ref={isLiveState(task) && task.rounds.knownSteps === 0 && task.executorKind ? undefined : observeCard}
       className="slot-task-card relative flex h-[208px] cursor-pointer overflow-hidden rounded-card bg-card"
       data-task-id={task.id}
       data-status={task.status}
@@ -46,8 +47,9 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
   const { staging, lanes, order } = useMemo(() => {
     const staging = ["held", "queued", "draft"].flatMap((status) => tasks.filter((task) => task.status === status));
     const active = new Map<string, SnapshotTaskSummary[]>();
+    // Idle and closing Tasks still occupy a Slot, so they stay in the Worker's lane.
     for (const task of tasks) {
-      if (task.status !== "dispatched" || !task.claimedWorkerId) continue;
+      if (!holdsClaim(task) || !task.claimedWorkerId) continue;
       const group = active.get(task.claimedWorkerId) ?? [];
       group.push(task);
       active.set(task.claimedWorkerId, group);

@@ -1,22 +1,18 @@
-//! Progress and Finish reporting: latest-value step snapshots and outcome-free finish.
+//! Round-local Progress reporting: one latest snapshot per Round
+//! (`harness-integration.md#progress-and-result-files`, `task-model.md#lifecycle`).
 //!
 //! Every report is bound to the Task's claim: only the Worker that claimed the Task may
-//! write it, and a stale report never moves a stored value backwards. The Hub stores one
-//! latest report per Task as the canonical `ProgressFileDocument` JSON — its ordered steps —
-//! and derives every read projection from it. There is no Progress history or whole-Task
-//! estimate.
+//! write it, and a stale report never moves a stored value backwards. The snapshot lives on
+//! its Round, never in a Task-level table, and never changes Task status. Step counts are
+//! derived on read.
 
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::Connection;
 
-use protocol::{
-    FinishReceipt, FinishReportRequest, HubEventEnvelope, ProgressReceipt, ProgressReportRequest,
-    TaskId, TaskStatus, WorkerId,
-};
+use protocol::{HubEventEnvelope, ProgressReceipt, ProgressReportRequest, TaskId, WorkerId};
 
 use crate::error::StoreError;
 use crate::events::invalidation;
-use crate::task_row::{load_task, TaskRow};
-use crate::tasks::{self, EVENT_TASK_FINISHED};
+use crate::task_row::load_task;
 
 pub const EVENT_PROGRESS: &str = "task.progress";
 
@@ -28,39 +24,11 @@ pub(crate) fn check_stamp(incoming: i64, stored: i64, identical: bool) -> Result
     Ok(())
 }
 
-/// The write-side columns of the latest Progress row: stamps only, no report body.
-struct ProgressMeta {
-    identical: bool,
-    observed_at_ms: i64,
-    first_accepted_at_ms: i64,
-    received_at_ms: i64,
-}
-
-/// The stored stamps needed to order one write against the latest accepted report.
-fn load_meta(
-    conn: &Connection,
-    task_id: &TaskId,
-    document: &str,
-) -> Result<Option<ProgressMeta>, StoreError> {
-    let raw = conn
-        .query_row(
-            "SELECT observed_at_ms, first_accepted_at_ms, received_at_ms, document_json = ?2 \
-             FROM task_progress WHERE task_id = ?1",
-            params![task_id.as_str(), document],
-            |row| {
-                Ok(ProgressMeta {
-                    identical: row.get(3)?,
-                    observed_at_ms: row.get(0)?,
-                    first_accepted_at_ms: row.get(1)?,
-                    received_at_ms: row.get(2)?,
-                })
-            },
-        )
-        .optional()?;
-    Ok(raw)
-}
-
-/// Store one bounded latest-value Progress; never changes Task status, even after cancel.
+/// Store one bounded latest-value Progress for its Round; never changes Task status.
+///
+/// The Round must exist, belong to the Task, and still be open, so a delayed report for an
+/// already settled Round can never overwrite a later Round's observations. An equal
+/// observation is an idempotent duplicate.
 pub fn record_progress(
     conn: &mut Connection,
     worker_id: &WorkerId,
@@ -71,9 +39,6 @@ pub fn record_progress(
     request
         .validate()
         .map_err(|source| StoreError::invalid(source.to_string()))?;
-    // One canonical encoding of the whole document is stored verbatim, so no field is
-    // re-serialized for comparison. It is also the value the canonical-size bound was
-    // checked against.
     let document_json = String::from_utf8(
         request
             .report
@@ -82,148 +47,72 @@ pub fn record_progress(
     )
     .map_err(|_| StoreError::invalid("progress report is not valid UTF-8"))?;
     let tx = conn.transaction()?;
-    claimed_task(&tx, worker_id, task_id)?;
-    let existing = load_meta(&tx, task_id, &document_json)?;
-
-    let receipt = match existing {
-        None => {
-            tx.execute(
-                "INSERT INTO task_progress (task_id, document_json, observed_at_ms, \
-                 first_accepted_at_ms, received_at_ms) VALUES (?1, ?2, ?3, ?4, ?4)",
-                params![
-                    task_id.as_str(),
-                    document_json,
-                    request.observed_at_ms,
-                    now_ms
-                ],
-            )?;
-            touch(&tx, task_id, now_ms)?;
-            ProgressReceipt {
-                task_id: task_id.clone(),
-                accepted_at_ms: now_ms,
-                first_accepted_at_ms: now_ms,
-                duplicate: false,
-            }
-        }
-        Some(row) => {
-            check_stamp(request.observed_at_ms, row.observed_at_ms, row.identical)?;
-            if request.observed_at_ms == row.observed_at_ms {
+    let task = load_task(&tx, task_id)?;
+    crate::access::require_claimant(&tx, &task, worker_id)?;
+    let round_number = request.round_number;
+    crate::rounds::require_open_round(&tx, task_id, round_number)?;
+    let existing = crate::rounds::progress_stamps(&tx, task_id, round_number)?;
+    let duplicate = match existing {
+        None => false,
+        Some(stamps) => {
+            let identical = stamps.observed_at_ms == request.observed_at_ms
+                && crate::rounds::progress_json(&tx, task_id, round_number)?.as_deref()
+                    == Some(document_json.as_str());
+            check_stamp(request.observed_at_ms, stamps.observed_at_ms, identical)?;
+            if identical {
                 return Ok((
                     ProgressReceipt {
                         task_id: task_id.clone(),
-                        accepted_at_ms: row.received_at_ms,
-                        first_accepted_at_ms: row.first_accepted_at_ms,
+                        round_number,
+                        accepted_at_ms: crate::rounds::received_at_ms(&tx, task_id, round_number)?
+                            .unwrap_or(now_ms),
+                        first_accepted_at_ms: crate::rounds::first_accepted_at_ms(
+                            &tx,
+                            task_id,
+                            round_number,
+                        )?
+                        .unwrap_or(now_ms),
                         duplicate: true,
                     },
                     None,
                 ));
             }
-            tx.execute(
-                "UPDATE task_progress SET document_json = ?1, observed_at_ms = ?2, \
-                 received_at_ms = ?3 WHERE task_id = ?4",
-                params![
-                    document_json,
-                    request.observed_at_ms,
-                    now_ms,
-                    task_id.as_str()
-                ],
-            )?;
-            touch(&tx, task_id, now_ms)?;
-            ProgressReceipt {
-                task_id: task_id.clone(),
-                accepted_at_ms: now_ms,
-                first_accepted_at_ms: row.first_accepted_at_ms,
-                duplicate: false,
-            }
+            false
         }
     };
-
+    crate::rounds::write_progress(
+        &tx,
+        task_id,
+        round_number,
+        &document_json,
+        request.observed_at_ms,
+        now_ms,
+    )?;
+    tx.execute(
+        "UPDATE tasks SET updated_at_ms = ?1 WHERE id = ?2",
+        rusqlite::params![now_ms, task_id.as_str()],
+    )?;
+    let first_accepted_at_ms =
+        crate::rounds::first_accepted_at_ms(&tx, task_id, round_number)?.unwrap_or(now_ms);
     let event = invalidation(
         EVENT_PROGRESS,
         serde_json::json!({
             "taskId": task_id.as_str(),
+            "roundNumber": round_number,
             "observedAtMs": request.observed_at_ms,
             "receivedAtMs": now_ms,
         }),
         now_ms,
     );
     tx.commit()?;
-    Ok((receipt, Some(event)))
-}
-
-/// Touch the Task row's audit timestamp for one accepted report.
-fn touch(tx: &Transaction<'_>, task_id: &TaskId, now_ms: i64) -> Result<(), StoreError> {
-    tx.execute(
-        "UPDATE tasks SET updated_at_ms = ?1 WHERE id = ?2",
-        params![now_ms, task_id.as_str()],
-    )?;
-    Ok(())
-}
-
-/// Load a Task only after verifying the authenticated Worker is still trusted and its claimant.
-fn claimed_task(
-    conn: &Connection,
-    worker_id: &WorkerId,
-    task_id: &TaskId,
-) -> Result<TaskRow, StoreError> {
-    let task = load_task(conn, task_id)?;
-    crate::access::require_claimant(conn, &task, worker_id)?;
-    Ok(task)
-}
-
-/// Record the end of Worker handling; `cancelled` is never overwritten and replay is a no-op.
-///
-/// Returns every event the transaction committed: the
-/// `task.finished` transition followed by one `task.queued` per promoted dependent.
-pub fn record_finish(
-    conn: &mut Connection,
-    worker_id: &WorkerId,
-    task_id: &TaskId,
-    _request: &FinishReportRequest,
-    now_ms: i64,
-) -> Result<(FinishReceipt, Vec<HubEventEnvelope>), StoreError> {
-    let tx = conn.transaction()?;
-    let task = claimed_task(&tx, worker_id, task_id)?;
-    if task.status == Some(TaskStatus::Cancelled) {
-        return Ok((
-            FinishReceipt {
-                task_id: task.id,
-                task_status: TaskStatus::Cancelled,
-                changed: false,
-            },
-            Vec::new(),
-        ));
-    }
-    if task.status == Some(TaskStatus::Finished) {
-        return Ok((
-            FinishReceipt {
-                task_id: task.id,
-                task_status: TaskStatus::Finished,
-                changed: false,
-            },
-            Vec::new(),
-        ));
-    }
-    if task.status != Some(TaskStatus::Dispatched) {
-        return Err(StoreError::InvalidTransition);
-    }
-    tasks::transition_task(&tx, &task, TaskStatus::Finished, now_ms)?;
-    let mut events = vec![invalidation(
-        EVENT_TASK_FINISHED,
-        serde_json::json!({
-            "taskId": task.id.as_str(),
-            "status": TaskStatus::Finished.as_str(),
-        }),
-        now_ms,
-    )];
-    events.extend(crate::commands::promote_siblings(&tx, &task, now_ms)?);
-    tx.commit()?;
     Ok((
-        FinishReceipt {
-            task_id: task.id,
-            task_status: TaskStatus::Finished,
-            changed: true,
+        ProgressReceipt {
+            task_id: task_id.clone(),
+            round_number,
+            accepted_at_ms: now_ms,
+            first_accepted_at_ms,
+            duplicate,
         },
-        events,
+        Some(event),
     ))
 }

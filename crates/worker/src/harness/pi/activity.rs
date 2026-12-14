@@ -16,7 +16,7 @@
 //! excludes from Activity; later user messages are projected once as `user`.
 //!
 //! Pi reports usage per assistant message; summing `message_end.message.usage` across turns is
-//! the Task total. Its own cumulative session stats are never consulted.
+//! the Round total. Its own cumulative session stats are never consulted.
 
 use std::collections::{HashMap, HashSet};
 
@@ -25,8 +25,7 @@ use serde_json::{Map, Value};
 use protocol as p;
 
 use crate::activity::{
-    lifecycle_event, string_field, u64_field, ActivityEvent, Projected, RunEndOutcome, RunFacts,
-    Usage,
+    lifecycle_event, string_field, u64_field, ActivityEvent, RunEndOutcome, RunFacts, Usage,
 };
 
 mod messages;
@@ -46,9 +45,7 @@ pub struct PiParser {
     /// Genuine user-input messages seen, to exclude the echoed startup prompt.
     user_messages: u64,
     session_started: bool,
-    usage: Usage,
     counted_messages: HashSet<String>,
-    last_text: Option<String>,
     /// The current turn's final assistant `stopReason`, classified as terminal evidence.
     /// Reset when a new turn or agent run starts, so a later turn never inherits it.
     final_stop: Option<FinalStop>,
@@ -88,7 +85,7 @@ impl FinalStop {
 }
 
 impl PiParser {
-    pub(crate) fn new(usage: Usage) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             message: None,
             tools: HashMap::new(),
@@ -98,9 +95,7 @@ impl PiParser {
             message_index: 0,
             user_messages: 0,
             session_started: false,
-            usage,
             counted_messages: HashSet::new(),
-            last_text: None,
             final_stop: None,
             agent_open: false,
         }
@@ -137,7 +132,12 @@ struct ToolState {
 }
 
 impl PiParser {
-    pub(crate) fn push(&mut self, value: &Value, facts: &mut RunFacts, out: &mut Vec<Projected>) {
+    pub(crate) fn push(
+        &mut self,
+        value: &Value,
+        facts: &mut RunFacts,
+        out: &mut Vec<ActivityEvent>,
+    ) {
         let Some(obj) = value.as_object() else {
             return;
         };
@@ -157,17 +157,17 @@ impl PiParser {
                 self.agent_open = true;
                 self.final_stop = None;
                 facts.end_outcome = None;
-                out.push(Projected::Item(lifecycle_event(
+                out.push(lifecycle_event(
                     p::LifecycleScope::Agent,
                     p::LifecyclePhase::Start,
-                )))
+                ))
             }
             Some("agent_end") => {
                 self.reconcile_snapshot(obj, out);
-                out.push(Projected::Item(lifecycle_event(
+                out.push(lifecycle_event(
                     p::LifecycleScope::Agent,
                     p::LifecyclePhase::End,
-                )));
+                ));
             }
             Some("agent_settled") => {
                 self.agent_open = false;
@@ -187,7 +187,7 @@ impl PiParser {
                 if let p::ActivityData::Lifecycle(data) = &mut event.data {
                     data.aborted = aborted;
                 }
-                out.push(Projected::Item(event));
+                out.push(event);
             }
             Some("turn_start") => {
                 self.turn_index += 1;
@@ -196,17 +196,17 @@ impl PiParser {
                 // turn's own terminal `stopReason` and the run's settlement arrive.
                 self.final_stop = None;
                 facts.end_outcome = None;
-                out.push(Projected::Item(lifecycle_event(
+                out.push(lifecycle_event(
                     p::LifecycleScope::Turn,
                     p::LifecyclePhase::Start,
-                )));
+                ));
             }
             Some("turn_end") => {
                 self.reconcile_snapshot(obj, out);
-                out.push(Projected::Item(lifecycle_event(
+                out.push(lifecycle_event(
                     p::LifecycleScope::Turn,
                     p::LifecyclePhase::End,
-                )));
+                ));
             }
             Some("message_start") => self.start_message(obj),
             Some("message_update") => self.update_message(obj, out),
@@ -220,13 +220,13 @@ impl PiParser {
         }
     }
 
-    fn start_session(&mut self, out: &mut Vec<Projected>) {
+    fn start_session(&mut self, out: &mut Vec<ActivityEvent>) {
         if !self.session_started {
             self.session_started = true;
-            out.push(Projected::Item(lifecycle_event(
+            out.push(lifecycle_event(
                 p::LifecycleScope::Session,
                 p::LifecyclePhase::Start,
-            )));
+            ));
         }
     }
 
@@ -236,7 +236,7 @@ impl PiParser {
         &mut self,
         obj: &Map<String, Value>,
         facts: &mut RunFacts,
-        out: &mut Vec<Projected>,
+        out: &mut Vec<ActivityEvent>,
     ) {
         if string_field(obj, "command") != Some("get_state") {
             return;
@@ -259,7 +259,7 @@ impl PiParser {
         }
     }
 
-    fn unknown_type(&mut self, kind: &str, subtype: Option<&str>, out: &mut Vec<Projected>) {
+    fn unknown_type(&mut self, kind: &str, subtype: Option<&str>, out: &mut Vec<ActivityEvent>) {
         let key = format!("pi-unk-type:{kind}:{}", subtype.unwrap_or("-"));
         let count = self.unknown.entry(key.clone()).or_insert(0);
         *count += 1;
@@ -268,18 +268,14 @@ impl PiParser {
         event.key = Some(key);
         event.source_type = Some(kind.to_owned());
         event.source_subtype = subtype.map(str::to_owned);
-        out.push(Projected::Item(event));
+        out.push(event);
     }
 
-    /// Emit the Summary (the last assistant text) once the stream ends. A low-level agent run
-    /// still open at handling end proves no terminal behavior, so any earlier outcome must not
-    /// stand.
-    pub(crate) fn finish(&mut self, facts: &mut RunFacts, out: &mut Vec<Projected>) {
+    /// A low-level agent run still open at handling end proves no terminal behavior, so any
+    /// earlier outcome must not stand.
+    pub(crate) fn finish(&mut self, facts: &mut RunFacts) {
         if self.agent_open {
             facts.end_outcome = None;
-        }
-        if let Some(text) = self.last_text.take() {
-            out.push(crate::activity::summary(text));
         }
     }
 }

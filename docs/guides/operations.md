@@ -13,7 +13,7 @@ myrlet --json list workers
 myrlet --json show worker:<worker-id>
 ```
 
-A pending Worker can be healthy and connected while claiming nothing. A disconnected Worker is not evidence that its running Harness stopped.
+A pending Worker can be healthy and connected while claiming nothing. A disconnected Worker is not evidence that its running Harness stopped. Worker connectivity (`workerOnline`) and control availability (`controlAvailable`) are reported separately from Task lifecycle; neither proves that a remote process has ended. Heartbeats carry liveness and freshness only and never change Task status.
 
 ## Observe the fleet
 
@@ -23,16 +23,20 @@ myrlet --json stats
 
 # Global observation
 myrlet --json list tasks --status queued
+myrlet --json list tasks --status idle
 myrlet --json show '<task-id>'
 myrlet --json eligibility '<task-id>'
+myrlet --json rounds '<task-id>'
 
 # Follow invalidations
 myrlet --json watch
 ```
 
-`stats` reports online/offline/pending Worker counts, execution Task counts per status, and the queued backlog (`count`, `oldestQueuedForMs`, `dependencyReady`). `dependencyReady` is only the dependency condition; it ignores connectivity, approval, Slots, and capabilities, so it is not a claimability verdict.
+`stats` reports online/offline/pending Worker counts, execution Task counts per status, and the queued backlog (`count`, `oldestQueuedForMs`, `dependencyReady`). `dependencyReady` is only the dependency condition; it ignores connectivity, approval, Slots, and capabilities, so it is not a claimability verdict. An `idle` Task still occupies its Slot: do not count it as free capacity.
 
 Subscribe with `myrlet --json watch`. Refresh the Snapshot and visible Tasks on every connection. SSE hints may be lost. Read current state over HTTP before acting.
+
+Task and Round changes publish a `task.lifecycle` invalidation hint. Treat it as a signal to reread the Task and `rounds`; it is not a durable event log, carries no payload for replay, and a missed hint changes nothing about the stored facts.
 
 ## Recover Admin access
 
@@ -52,11 +56,13 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 
 | To inspect | Look on |
 | --- | --- |
-| Tasks, Activity, Progress, latest Result | Hub `hub/hub.sqlite` under `MYRLET_HOME` |
+| Tasks, Rounds, per-Round Progress, Task Result, Activity | Hub `hub/hub.sqlite` under `MYRLET_HOME` |
 | Admin CLI credentials | Hub `hub/hub.sqlite` (`admin_credentials`) stores only a SHA-256 verifier; the plaintext credential exists only in the operator's `$MYRLET_HOME/credentials.json` (`0600`), an explicit `MYRLET_ADMIN_TOKEN`, or the CLI's memory |
 | Shared Web login credential | Hub `hub/hub.sqlite` (`hub_settings.web_admin_token_hash`) stores only its verifier — SHA-256 for a random token, salted PBKDF2 for a chosen passphrase; Myrlet never persists or logs the plaintext |
 | Browser session credentials | Hub `hub/hub.sqlite` (`web_admin_sessions`) stores only a SHA-256 verifier of each opaque session; the session value itself exists only in the browser's HttpOnly `myrlet_admin` cookie |
 | Raw Harness stdout/stderr | Claiming Worker, `worker/tasks/<taskId>/events.jsonl` and `stderr.log` |
+| Per-Round Progress and Task Result | Claiming Worker, `worker/tasks/<taskId>/rounds/<number>/progress.json` and `result.md` |
+| Worker lifecycle reports | Claiming Worker, `worker/tasks/<taskId>/task.json` |
 | Worker identity and credential | Claiming Worker, `worker/credentials.json` (`0600`) |
 | Configuration | `hub/hub.yaml`, `worker/worker.yaml` |
 
@@ -64,9 +70,9 @@ Hub and Worker log to `stdout`/`stderr` for the supervisor (`systemd`, `launchd`
 
 ## Drain and shutdown
 
-**Drain** retires a Worker from rotation without stopping it. Send `SIGUSR1` to the Worker process. In drain the Worker ignores wakeups and admits no new claims, but keeps its WSS session, heartbeats, cancellation handling, and in-flight Tasks until they finish. Drain is in-memory only; a restart clears it. The rule is owned by [Drain mode](../architecture/worker-protocol.md#drain-mode).
+**Drain** retires a Worker from rotation without stopping it. Send `SIGUSR1` to the Worker process. In drain the Worker ignores wakeups and admits no new claims, but keeps its WSS session, heartbeats, cancellation handling, and in-flight Tasks (including idle manual executions) until they finish. Drain is in-memory only; a restart clears it. The rule is owned by [Drain mode](../architecture/worker-protocol.md#drain-mode).
 
-**Shutdown** stops the process. On `SIGTERM` or `SIGINT`, the Hub stops admitting mutations and drains in-flight requests up to `shutdownTimeoutMs`; the Worker closes WSS, stops admitting claims, drains active work up to `shutdownTimeoutMs`, reaps owned process groups, and exits without fabricating `finished` reports. A drain is the gentler step when you only want to stop taking new work.
+**Shutdown** stops the process. On `SIGTERM` or `SIGINT`, the Hub stops admitting mutations and drains in-flight requests up to `shutdownTimeoutMs`; the Worker closes WSS, stops admitting claims, drains active work up to `shutdownTimeoutMs`, reaps owned process groups, persists any pending lifecycle reports before network submission, and exits without fabricating `finished` reports. A drain is the gentler step when you only want to stop taking new work.
 
 ## Troubleshooting
 
@@ -76,26 +82,29 @@ Hub and Worker log to `stdout`/`stderr` for the supervisor (`systemd`, `launchd`
 | A Worker is offline | Check the Worker process and its Supervisor logs. The Hub marks a Worker offline after the fixed lease TTL of missing frames; missing heartbeats do not prove execution stopped. |
 | A Task stays `held` | `show <task-id>` lists `blockedBy`. Finish the prerequisite or edit the dependencies. Cancelling a prerequisite does not release dependents. |
 | A Task stays `queued` | `eligibility <task-id>` reports missing capabilities, online eligible Worker count, and soft-preference matches. Slot count and capabilities are hard constraints; preferences are not. |
-| No Progress or Result | The Hub Prompt asks for Progress and treats the Result as optional, but neither report is a liveness signal or a success/failure verdict. Check the Worker-local `stderr.log`, the run record's optional `endOutcome` (`completed`, `failed`, or `interrupted`; absent = unknown), and `activity <task-id>`. |
+| A Task stays `starting` | The claim committed but no Round has opened yet, or accepted idle input is not yet running. Check the claiming Worker's logs and `show` for `workerOnline` and `controlAvailable`. A start that conclusively fails to launch produces no Round. |
+| A Task is `idle` but `controlAvailable` is false | The current connection cannot prove a usable live control channel. Do not send `append`; wait for a fresh connection or submit a follow-up Task. |
+| No Progress or Result | Progress and the Task Result are optional observations, not a liveness signal or a success/failure verdict. Check the Worker-local `stderr.log`, the run record's optional `endOutcome` (`completed`, `failed`, or `interrupted`; absent = unknown), the settled Round Result, and `activity <task-id>`. Unreported `rounds.usage` is unknown, never zero. |
 | `409 StaleWrite` on Worker reports | The Worker is using a superseded connection token. It reconnects and retries with the current token; see [Current connection](../architecture/worker-protocol.md#current-connection). |
 | `409 StaleObservation` | A Progress or Result write carried an older `observedAtMs` than the stored value. The newer value stays; the Worker advances its stamp. |
-| Hub fails to start | Another process holds `hub/hub.lock`. The error names its PID. Do not delete a live lock; stop the other process. |
-| Worker fails to start | Another process holds `worker/worker.lock`; `worker.yaml` is invalid (run `myrlet check config`); `worker/credentials.json` is bound to a different Hub origin than `worker.yaml` (pair or import again); or `MYRLET_HOME`/`worker.yaml` failed a path, symlink, or permission check. Myrlet fails closed rather than changing operator files. |
+| Lifecycle report rejected as stale, gap, or conflict | The Worker reports ordered lifecycle events with monotonic `seq` starting at 1. A stale, gapped, or conflicting report is refused; the Worker resends from its acknowledged `seq` and digest. Check the Worker log for repeated lifecycle rejections. |
+| Hub fails to start | Another process holds `hub/hub.lock`. The error names its PID. Do not delete a live lock; stop the other process. A format-version error means the database predates the current Round schema; start a fresh database as described in [Backup and recovery](backup-and-recovery.md#schema-changes). |
+| Worker fails to start | Another process holds `worker/worker.lock`; `worker.yaml` is invalid (run `myrlet check config`); `worker/credentials.json` is bound to a different Hub origin than `worker.yaml` (pair or import again); a pre-cutover `task.json` was found; or `MYRLET_HOME`/`worker.yaml` failed a path, symlink, or permission check. Myrlet fails closed rather than changing operator files. |
 | `SECURITY ERROR: Co-located Hub detected` | The Worker's `MYRLET_HOME` also holds Hub state. Run the Worker on its own data root, or set `MYRLET_WORKER_EXECUTION_BOUNDARY=shared` to accept the shared-host risk; see [Security operations — Keep Hub and Workers on separate data roots](security.md#keep-hub-and-workers-on-separate-data-roots). |
 | `403 NotTaskOwner` | The Worker is not the effective owner of the Task or an ancestor. Take ownership or act as Admin; see [Task ownership](../architecture/authorization.md#task-ownership). |
-| `myrlet append` answers `unavailable` or `rejected` | Live `append` reaches only an active `dispatched` Harness execution whose claiming Worker still holds the native stdin pipe. After a Worker restart (`controlChannelLost`) or once handling begins closing (`closing`), `append` is refused; inspect `show` / `activity` and submit a follow-up Task if needed. |
+| `myrlet append` answers `unavailable`, `rejected`, `TaskNotLive`, or `RoundMismatch` | Live `append` reaches only a `running` or `idle` interactive Harness execution whose claiming Worker still holds a usable native control channel. `TaskNotLive` means the current connection cannot prove that; `RoundMismatch` means the guarded `--after-round` did not match. After a Worker restart or once the Task is `closing`, `append` is refused; inspect `show` / `activity` and submit a follow-up Task if needed. |
 
-### A Task stays dispatched after the Harness exits
+### A Task stays claimed after the Harness exits
 
-Finish needs two facts: the Worker observed the original process group gone, and the Hub accepted the Finish report. Finish waits about two seconds at most for the final Activity upload and never for Result, Artifacts, or the archive. A missing heartbeat alone cannot tell you whether execution stopped.
+A Task reaches `finished` only after two facts: the Worker proved the original process group gone or a definite no-launch outcome, and the Hub accepted the ordered Finish report. An open Round settles before that Finish. The Worker keeps the claim and Slot until then; `cancelled` alone does not release it. A missing heartbeat alone cannot tell you whether execution stopped.
 
 1. Check `myrlet show <task-id>` and the claiming Worker's logs. `recorded execution identity is unprovable` or `registered execution has no provable identity` means the Worker cannot prove that the process ended, so its Slot stays occupied and it reports nothing.
-2. If the process still runs, let it finish or cancel the Task. When the process group disappears, including after an operator ends it by hand, the Worker's probe observes it and reports Finish.
-3. If the Worker is offline or reconnecting, the Finish stays pending in `task.json` and is sent on the next connection.
-4. If the outcome can never be proven, the Task owner or an Admin can end coordination with `myrlet cancel <task-id> --reason "Execution identity unprovable"`. Cancellation is not proof that a remote process stopped, leaves dependents blocked, and preserves local evidence. Review possible side effects before authorizing a separate retry.
+2. If the process still runs, let it finish or `cancel` the Task. When the process group disappears, including after an operator ends it by hand, the Worker's probe observes it and reports Finish.
+3. If the Worker is offline or reconnecting, the pending lifecycle report stays in `task.json` and is sent in order on the next connection.
+4. If the outcome can never be proven, the Task owner or an Admin can stop coordination with `myrlet cancel <task-id> --reason "Execution identity unprovable"`. Cancellation is terminal for the Task immediately but is not proof that a remote process stopped and does not release the claim; the Slot stays reserved until the Worker confirms Finish. Dependents stay blocked. Review possible side effects before authorizing a separate retry.
 
-Missing Activity items are accepted loss and never block Finish. The complete stdout stays in the Worker's `events.jsonl` and in the [raw archive](tasks.md#download-the-raw-harness-stdout-archive) once confirmed.
+Missing Activity items are accepted loss and never block Finish. The complete stdout stays in the Worker's `events.jsonl` and in the [raw archive](tasks.md#download-the-raw-harness-stdout-archive) once confirmed. Report volume is bounded; the Hub never waits forever for optional telemetry.
 
 ## Keep Hub and Workers aligned
 
-Pre-release releases carry no mixed-version wire compatibility. Upgrade Hub and Workers together: stop Workers, stop the Hub, back up state, deploy the new binaries, start the Hub then the Workers, and verify the handshake plus one submitted Task reaching `finished`. See [Backup and recovery](backup-and-recovery.md).
+Pre-release releases carry no mixed-version wire compatibility. Upgrade Hub and Workers together: stop Workers, stop the Hub, back up state, deploy the new binaries, start the Hub then the Workers, and verify the handshake plus one submitted Task being claimed, opening a Round, and reaching `finished`. See [Backup and recovery](backup-and-recovery.md).

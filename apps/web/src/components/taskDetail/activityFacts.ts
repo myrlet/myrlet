@@ -23,7 +23,7 @@ export const ACTIVITY_FILTERS: readonly { id: ActivityFilter; label: string }[] 
 
 const LOG_KINDS: Record<ActivityKind, string> = {
   lifecycle: "sys", message: "msg", error: "err", notification: "note", backgroundTask: "job",
-  reasoning: "think", toolCall: "tool", unknown: "other", omitted: "omit",
+  reasoning: "think", toolCall: "tool", unknown: "other", output: "out", omitted: "omit",
 };
 
 export function logKind(item: ActivityItem) {
@@ -170,6 +170,7 @@ const KIND_LABELS: Readonly<Record<ActivityKind, string>> = {
   notification: "Notification",
   error: "Error",
   unknown: "Unknown event",
+  output: "Output",
   omitted: "Omitted content",
 };
 
@@ -216,6 +217,8 @@ export function activityPreview(item: ActivityItem): string | null {
       return firstLine(item.data.text);
     case "error":
       return firstLine(item.data.text);
+    case "output":
+      return firstLine(item.data.text);
     case "unknown":
       return firstLine(item.sourceType ?? null);
   }
@@ -261,6 +264,9 @@ export function matchesSearch(item: ActivityItem, query: string): boolean {
       break;
     case "error":
       fields.push(item.data.text, item.data.code);
+      break;
+    case "output":
+      fields.push(item.data.text);
       break;
     case "unknown":
     case "omitted":

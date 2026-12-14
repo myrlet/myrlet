@@ -6,9 +6,9 @@
  * module decides which of those facts a view shows, never what they mean.
  *
  * Three honest perspectives:
- * - `active` narrows to the three execution states where work is still moving
- *   or waiting (`held`, `queued`, `dispatched`) plus unfinished coordination
- *   groups (`pending`, `active`).
+ * - `active` narrows to the claimed execution states where a Worker holds the
+ *   Task (`starting`, `running`, `idle`, `closing`) plus the waiting states
+ *   (`held`, `queued`) and unfinished coordination groups (`pending`, `active`).
  * - `recent` (default) shows every unarchived Task (active, draft, and terminal
  *   Tasks not yet stamped Archived).
  * - `all` shows every loaded Task, including archived history.
@@ -19,12 +19,19 @@
 
 import type { CoordinationState, SnapshotTaskSummary, TaskState, TaskStatus } from "../api/types";
 import { toggleIn } from "../shared/toggleIn";
-import { compareTasks, taskProgressSummary } from "./taskIndex";
+import { compareTasks, taskRoundStats } from "./taskIndex";
 import type { TaskTreeSource } from "./taskIndex";
 import { executionStatusOf } from "./taskState";
 
 /** States where an execution is still moving or waiting. Terminal states stay out. */
-export const ACTIVE_STATUSES: readonly TaskStatus[] = ["held", "queued", "dispatched"];
+export const ACTIVE_STATUSES: readonly TaskStatus[] = [
+  "held",
+  "queued",
+  "starting",
+  "running",
+  "idle",
+  "closing",
+];
 
 /** Still moving or waiting: an Active execution status, or an unfinished group. */
 export function isTaskActive(task: TaskState): boolean {
@@ -52,17 +59,20 @@ export interface TaskSort {
 const STATUS_RANK: Readonly<Record<TaskStatus, number>> = {
   draft: 0,
   held: 1,
-  dispatched: 2,
-  queued: 3,
-  cancelled: 4,
-  finished: 5,
+  starting: 2,
+  running: 3,
+  idle: 4,
+  closing: 5,
+  queued: 6,
+  cancelled: 7,
+  finished: 8,
 };
 
 /** A group sorts beside the execution state that shares its attention level. */
 const COORDINATION_RANK: Readonly<Record<CoordinationState, number>> = {
   pending: 1,
-  active: 2,
-  finished: 5,
+  active: 3,
+  finished: 8,
 };
 
 function stateRank(task: TaskState): number {
@@ -132,17 +142,18 @@ export function filterTasks(
 }
 
 const progressKey = (task: TaskTreeSource): number => {
-  const summary = taskProgressSummary(task);
-  if (summary === null || summary.totalSteps === 0) {
+  const rounds = taskRoundStats(task);
+  if (rounds === null || rounds.knownSteps <= 0) {
     return -1;
   }
-  return summary.resolvedSteps / summary.totalSteps;
+  return rounds.completedSteps / rounds.knownSteps;
 };
 
 /**
  * Sorting is presentation only. `status` puts a Task that needs a decision
- * first, `progress` compares resolved ratio, and `updated` compares the last
- * Hub write. Ties fall back to `updatedAtMs`, then id, so the order is stable.
+ * first, `progress` compares completed/known Round steps, and `updated` compares
+ * the last Hub write. Ties fall back to `updatedAtMs`, then id, so the order is
+ * stable. An unknown step count never sorts as zero.
  */
 export function taskComparator(sort: TaskSort | null) {
   if (sort === null) return compareTasks;

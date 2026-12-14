@@ -10,9 +10,10 @@ use axum::Json;
 use serde_json::{json, Value};
 
 use protocol::{
-    ActivityUploadReceipt, ActivityUploadRequest, FinishReceipt, FinishReportRequest,
-    ProgressReceipt, ProgressReportRequest, ResultReceipt, ResultReportRequest, SlotId, TaskId,
-    TaskStatus, WorkerMetricsReportReceipt, WorkerMetricsReportRequest, WorkerResultView,
+    ActivityUploadReceipt, ActivityUploadRequest, LifecycleEvent, LifecycleReceipt,
+    LifecycleReport, ProgressReceipt, ProgressReportRequest, ResultReceipt, ResultReportRequest,
+    SlotId, TaskId, TaskStatus, WorkerMetricsReportReceipt, WorkerMetricsReportRequest,
+    WorkerResultView,
 };
 
 use super::auth::{bearer_ok, connection_of, connection_ok, stale_write, unauthorized};
@@ -32,6 +33,7 @@ pub(super) async fn progress(
         return stale_write();
     }
     let receipt = ProgressReceipt {
+        round_number: body.round_number,
         task_id: TaskId::new(task_id.clone()),
         accepted_at_ms: 2,
         first_accepted_at_ms: 1,
@@ -117,11 +119,13 @@ pub(super) async fn metrics(
     )
 }
 
-pub(super) async fn finish(
+/// `POST /v1/worker/tasks/{taskId}/lifecycle`: one ordered, checkpointed transition.
+///
+pub(super) async fn lifecycle(
     State(state): State<HubState>,
     Path(task_id): Path<String>,
     headers: HeaderMap,
-    Json(_body): Json<FinishReportRequest>,
+    Json(body): Json<LifecycleReport>,
 ) -> (StatusCode, Json<Value>) {
     if !bearer_ok(&headers) {
         return unauthorized();
@@ -129,24 +133,27 @@ pub(super) async fn finish(
     if !connection_ok(&state, &headers) {
         return stale_write();
     }
-    let _ = state.reports.send(Report::Finish {
+    let finish = matches!(body.event, LifecycleEvent::Finish);
+    let _ = state.reports.send(Report::Lifecycle {
         task_id: task_id.clone(),
         connection_id: connection_of(&headers),
+        seq: body.seq,
+        event: body.event.clone(),
     });
-    if state.finish_fails {
+    if state.finish_fails && finish {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({ "error": "Unavailable", "message": "finish blocked for test" })),
         );
     }
-    let receipt = FinishReceipt {
-        task_id: TaskId::new(task_id.clone()),
-        task_status: TaskStatus::Finished,
-        changed: true,
+    let receipt = LifecycleReceipt {
+        task_id: TaskId::new(task_id),
+        seq: body.seq,
+        duplicate: false,
     };
     (
         StatusCode::OK,
-        Json(serde_json::to_value(receipt).expect("finish receipt json")),
+        Json(serde_json::to_value(receipt).expect("lifecycle receipt json")),
     )
 }
 
@@ -176,7 +183,6 @@ pub(super) async fn activity(
             connection_id: connection_of(&headers),
             items: request.items,
             run: request.run,
-            summary: request.summary,
             body_bytes,
             accepted,
         });
@@ -307,7 +313,6 @@ pub(super) async fn task_read(
         task,
         related: Vec::new(),
         related_truncated: false,
-        execution_state: None,
     };
     (
         StatusCode::OK,
@@ -329,7 +334,7 @@ pub(super) fn stub_task(
         id: task_id.clone(),
         root_task_id: task_id.clone(),
         depth: 1,
-        state: protocol::TaskState::Execution(TaskStatus::Dispatched),
+        state: protocol::TaskState::Execution(TaskStatus::Idle),
         owner_worker_id: None,
         created_at_ms: 1,
         updated_at_ms: 1,
@@ -342,10 +347,14 @@ pub(super) fn stub_task(
         slot_id: Some(slot_id.clone()),
         executor_kind: Some(executor_kind),
         claimed_at_ms: Some(2),
+        claim_released_at_ms: None,
+        worker_online: true,
+        control_available: false,
         cancel_state: None,
         cancel_reason: None,
+        last_rejected_request_id: None,
         deliverable: Default::default(),
-        progress: None,
+        rounds: Default::default(),
         activity_count: 0,
         run: None,
         subtree: Default::default(),

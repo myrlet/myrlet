@@ -311,11 +311,12 @@ impl RuntimeCore {
         .map_err(RuntimeError::Wss)
     }
 
-    /// The heartbeat body: connection liveness plus the live manual executions sampled from
-    /// in-memory state only, so a heartbeat never waits on native acknowledgement.
+    /// The heartbeat body: connection liveness plus the current freshness of the Worker's live
+    /// interactive executions. It carries no business state; the Hub derives actionable idle
+    /// from the last committed lifecycle plus this freshness, never from a heartbeat.
     fn heartbeat_payload(&self) -> WorkerHeartbeatPayload {
         WorkerHeartbeatPayload {
-            execution_states: super::control::execution_states(self),
+            live_task_ids: super::control::live_control_task_ids(self),
         }
     }
 

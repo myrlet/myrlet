@@ -26,8 +26,8 @@ use std::time::{Duration, Instant};
 use execution::{ExecutorAdapter, HandlingEnded, HarnessCliAdapter, HarnessKind, SubmitRequest};
 use protocol::{
     ActivityData, AppendDelivery, CompletionPolicy, ControlOperation, ControlOutcome,
-    ExecutionState, LifecyclePhase, LifecycleScope, MessageRole, RunEndOutcome, TaskControlPayload,
-    TaskDefinition, TaskId,
+    LifecyclePhase, LifecycleScope, MessageRole, RunEndOutcome, TaskControlPayload, TaskDefinition,
+    TaskId,
 };
 use tokio::sync::mpsc;
 
@@ -43,6 +43,7 @@ fn append(id: &str, message: &str) -> TaskControlPayload {
         operation: ControlOperation::Append,
         message: Some(message.to_owned()),
         delivery: Some(AppendDelivery::FollowUp),
+        after_round: None,
     }
 }
 
@@ -73,6 +74,7 @@ async fn smoke(kind: HarnessKind) {
                 startup_prompt: PROMPT.to_owned(),
                 hub_url: None,
                 hub_ca_file: None,
+                lifecycle: support::lifecycle(),
             },
             on_exit,
         )
@@ -159,6 +161,7 @@ fn manual_append(id: &str, message: &str) -> TaskControlPayload {
         operation: ControlOperation::Append,
         message: Some(message.to_owned()),
         delivery: Some(AppendDelivery::FollowUp),
+        after_round: None,
     }
 }
 
@@ -169,23 +172,58 @@ fn close(task_id: &TaskId) -> TaskControlPayload {
         operation: ControlOperation::Close,
         message: None,
         delivery: None,
+        after_round: None,
     }
 }
 
-/// Wait until the adapter observes the execution as idle, or panic after `limit`.
-async fn wait_idle(adapter: &HarnessCliAdapter, what: &str) {
+/// Send an idle-continuation Append, retrying with fresh request IDs until the execution is
+/// genuinely usable idle and accepts it; the adapter's serialized observation is the fact.
+async fn append_when_idle(
+    adapter: &HarnessCliAdapter,
+    execution_ref: &protocol::ExecutionRef,
+    prefix: &str,
+    message: &str,
+) -> protocol::ControlAnswer {
+    let deadline = Instant::now() + Duration::from_secs(240);
+    let mut last = None;
+    for attempt in 0..10_000 {
+        let answer = adapter
+            .control(
+                execution_ref,
+                &manual_append(&format!("{prefix}-{attempt}"), message),
+            )
+            .await;
+        if answer.outcome == ControlOutcome::Accepted {
+            return answer;
+        }
+        last = Some(answer);
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for a usable idle: {last:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    panic!("the execution never became usable idle: {last:?}");
+}
+
+/// Poll the matching parser until at least `turns` turns have each produced a terminal record
+/// (the adapter accepted a later continuation, so their bytes are complete) or time out.
+async fn wait_turns_settled(task_dir: &Path, kind: HarnessKind, turns: usize) -> ParsedTimeline {
     let deadline = Instant::now() + Duration::from_secs(240);
     loop {
-        if adapter
-            .execution_states(&|_| false)
+        let timeline = parsed_timeline(task_dir, kind);
+        let complete = timeline
+            .turns
             .iter()
-            .any(|(_, state)| *state == ExecutionState::Idle)
-        {
-            return;
+            .filter(|turn| turn.terminal.is_some())
+            .count();
+        if complete >= turns {
+            return timeline;
         }
         assert!(
             Instant::now() < deadline,
-            "timed out waiting for {what} to reach idle"
+            "{kind:?}: timed out waiting for {turns} settled turns; saw {}",
+            timeline.turns.len()
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
@@ -223,6 +261,7 @@ async fn manual_idle(kind: HarnessKind) {
                 ),
                 hub_url: None,
                 hub_ca_file: None,
+                lifecycle: support::lifecycle(),
             },
             on_exit,
         )
@@ -230,8 +269,20 @@ async fn manual_idle(kind: HarnessKind) {
         .expect("submit");
     eprintln!("[{kind:?}] manual submit in {:?}", started.elapsed());
 
-    wait_idle(&adapter, "the first turn").await;
-    // Capture turn one's evidence immediately: identity and a successful terminal record.
+    // A settled manual execution becomes genuinely usable idle; that is the adapter's own
+    // serialized observation, so the continuation never races the terminal record's write.
+    let recalled = append_when_idle(
+        &adapter,
+        &execution_ref,
+        "smoke-recall",
+        "Reply with only the token I gave you.",
+    )
+    .await;
+    assert_eq!(recalled.outcome, ControlOutcome::Accepted, "{kind:?}");
+    assert!(recalled.starts_round, "{kind:?}");
+    assert_eq!(recalled.round_number, Some(2), "{kind:?}");
+    // Capture turn one's evidence once turn two is running: the first turn's terminal record
+    // can only be complete after the driver accepted the continuation.
     let after_one = parsed_timeline(&task_dir, kind);
     check_provider_block(&after_one, kind);
     assert!(
@@ -248,10 +299,9 @@ async fn manual_idle(kind: HarnessKind) {
         !after_one.native_session_id.is_empty(),
         "{kind:?}: the provider record carries a nonempty Session identity"
     );
-    assert_eq!(
-        after_one.turns.len(),
-        1,
-        "{kind:?}: exactly turn one is parsed so far: {:?}",
+    assert!(
+        !after_one.turns.is_empty(),
+        "{kind:?}: turn one is parsed: {:?}",
         after_one.turn_starts
     );
     assert!(
@@ -270,29 +320,25 @@ async fn manual_idle(kind: HarnessKind) {
     );
 
     // Turn two reads the earlier conversation back: it must return the startup token.
-    let reply = adapter
-        .control(
-            &execution_ref,
-            &manual_append("smoke-recall", "Reply with only the token I gave you."),
-        )
-        .await;
-    assert_eq!(
-        reply.outcome,
-        ControlOutcome::Accepted,
-        "{kind:?}: {reply:?}"
-    );
-    wait_idle(&adapter, "turn two").await;
-    // Parse with this Harness's own parser rather than searching the raw file: only a parsed
-    // assistant message item can prove the second turn produced output.
-    let after_two = parsed_timeline(&task_dir, kind);
+    let second = append_when_idle(
+        &adapter,
+        &execution_ref,
+        "smoke-recall-2",
+        "Reply with only the token I gave you.",
+    )
+    .await;
+    assert_eq!(second.outcome, ControlOutcome::Accepted, "{kind:?}");
+    assert_eq!(second.round_number, Some(2), "{kind:?}");
+    // Once turn two is accepted its predecessor is durably settled; that is the only point at
+    // which the first two turns' records are complete.
+    let after_two = wait_turns_settled(&task_dir, kind, 2).await;
     check_provider_block(&after_two, kind);
     assert_eq!(
         after_two.session_id, after_one.session_id,
         "{kind:?}: turns one and two share one nonempty native Session"
     );
-    assert_eq!(
-        after_two.turns.len(),
-        2,
+    assert!(
+        after_two.turns.len() >= 2,
         "{kind:?}: turn two's own start is parsed: {:?}",
         after_two.turn_starts
     );
@@ -324,35 +370,35 @@ async fn manual_idle(kind: HarnessKind) {
     );
 
     // Turn three on the same native Session and process.
-    let reply = adapter
-        .control(
-            &execution_ref,
-            &manual_append("smoke-third", "Now say the word THIRD."),
-        )
-        .await;
+    let third = append_when_idle(
+        &adapter,
+        &execution_ref,
+        "smoke-third",
+        "Now say the word THIRD.",
+    )
+    .await;
     assert_eq!(
-        reply.outcome,
+        third.outcome,
         ControlOutcome::Accepted,
-        "{kind:?}: {reply:?}"
+        "{kind:?}: {third:?}"
     );
-    wait_idle(&adapter, "turn three").await;
+    assert_eq!(third.round_number, Some(3), "{kind:?}");
+    let final_timeline = wait_turns_settled(&task_dir, kind, 3).await;
 
     // Parse the whole capture with the matching Harness parser; a substring search could
     // match the startup prompt or the first turn, and `None == None` could pass for a
     // missing identity.
-    let final_timeline = parsed_timeline(&task_dir, kind);
     check_provider_block(&final_timeline, kind);
     assert_eq!(
         final_timeline.session_id, after_one.session_id,
         "{kind:?}: one nonempty native Session identity across all three turns"
     );
-    assert_eq!(
-        final_timeline.turns.len(),
-        3,
+    assert!(
+        final_timeline.turns.len() >= 3,
         "{kind:?}: three turn starts: {:?}",
         final_timeline.turn_starts
     );
-    for (index, turn) in final_timeline.turns.iter().enumerate() {
+    for (index, turn) in final_timeline.turns.iter().take(3).enumerate() {
         assert!(
             !turn.assistant_text.is_empty(),
             "{kind:?}: turn {index} produced parsed assistant output"
@@ -516,7 +562,7 @@ fn parsed_timeline(task_dir: &Path, kind: HarnessKind) -> ParsedTimeline {
     for line in events.lines() {
         projected.extend(parser.push_line(line));
     }
-    projected.extend(parser.finish());
+    parser.finish();
     let facts = parser.facts();
     let session_id = facts.session_id.clone().unwrap_or_default();
     let final_outcome = facts.end_outcome;
@@ -524,13 +570,9 @@ fn parsed_timeline(task_dir: &Path, kind: HarnessKind) -> ParsedTimeline {
 
     let mut turns: Vec<ParsedTurn> = Vec::new();
     let mut turn_starts = Vec::new();
-    let mut items = 0_usize;
-    let mut seq = 0_u64;
+    let items = projected.len();
     let mut provider_failure = None;
-    for item in projected {
-        let execution::Projected::Item(item) = item else {
-            continue;
-        };
+    for (seq, item) in projected.into_iter().enumerate() {
         if provider_failure.is_none() {
             if let ActivityData::Error(data) = &item.data {
                 provider_failure = Some(data.text.clone());
@@ -540,7 +582,7 @@ fn parsed_timeline(task_dir: &Path, kind: HarnessKind) -> ParsedTimeline {
             ActivityData::Lifecycle(data)
                 if data.scope == LifecycleScope::Turn && data.phase == LifecyclePhase::Start =>
             {
-                turn_starts.push(seq);
+                turn_starts.push(seq as u64);
                 turns.push(ParsedTurn {
                     assistant_text: String::new(),
                     terminal: None,
@@ -569,8 +611,6 @@ fn parsed_timeline(task_dir: &Path, kind: HarnessKind) -> ParsedTimeline {
             }
             _ => {}
         }
-        items += 1;
-        seq += 1;
     }
     ParsedTimeline {
         turns,

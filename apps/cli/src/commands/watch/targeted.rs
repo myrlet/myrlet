@@ -1,26 +1,37 @@
-//! Targeted `watch`: wait for any named Task to reach `finished` or `cancelled`.
+//! Targeted waits: the shared polling loop behind `watch` and `append --wait`.
+//!
+//! `watch` supports three conditions: terminal (`finished`/`cancelled`), the current
+//! actionable Idle, and durable settlement of an exact Round number. `append --wait`
+//! correlates one accepted control request with the Round it actually affected. Every
+//! decision comes from an authoritative Hub read, never from an SSE hint, a heartbeat sample,
+//! or a previous Idle.
 //!
 use std::future::Future;
 use std::io::Write;
 use std::time::Duration;
 
-use client::Client;
-use protocol::{TaskId, TaskReadResponse, TaskState};
 use tokio::time::Instant;
 
-use super::{runtime, Backoff};
-use crate::output::{self, WatchDecision, WatchTerminal};
+use client::{Client, ClientError};
+use protocol::{TaskId, TaskReadResponse, TaskState};
+
+use super::{runtime, Backoff, Target};
+use crate::output::{self, AppendOutcome, WatchDecision, WatchTerminal};
 use crate::CliError;
+
+/// Fixed bound for `append --wait` when the caller supplies no `--timeout`.
+const APPEND_WAIT_BOUND: Duration = Duration::from_secs(300);
 
 pub(super) async fn watch<W: Write>(
     client: &Client,
     targets: Vec<String>,
+    target: Target,
     timeout_seconds: Option<u64>,
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
     let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
-    let decision = match wait(client, &targets, deadline).await {
+    let decision = match wait(client, &targets, target, deadline).await {
         Ok(decision) => decision,
         // The deadline can elapse during a read or a pause.
         Err(CliError::Timeout) => WatchDecision::timeout(targets.clone()),
@@ -28,39 +39,86 @@ pub(super) async fn watch<W: Write>(
     };
     output::watch_decision(stdout, &decision, json)
         .map_err(|error| CliError::Runtime(error.to_string()))?;
-    if decision.timed_out() {
-        Err(CliError::Timeout)
-    } else {
-        Ok(())
+    match decision.outcome {
+        output::WatchOutcome::Timeout => Err(CliError::Timeout),
+        output::WatchOutcome::Unavailable => {
+            Err(CliError::Runtime(decision.reason.clone().unwrap_or_else(
+                || "the requested condition can no longer occur".to_string(),
+            )))
+        }
+        _ => Ok(()),
     }
 }
 
-/// A transient error for one target must not prevent observing another target finish.
-/// Back off when the whole Hub is unreachable. Otherwise poll every target each second.
+/// One poll of one target.
+enum Observation {
+    /// The requested condition was observed.
+    Reached(WatchTerminal),
+    /// The condition has not been observed yet, but may still occur.
+    Pending,
+    /// No authoritative response arrived. Back off without resubmitting control.
+    Retry,
+    /// The condition can no longer occur.
+    Impossible(Impossible),
+}
+
+/// Why a requested condition can never occur.
+enum Impossible {
+    /// The exact input was durably rejected without starting work.
+    Rejected(String),
+    /// The Task became terminal without the requested start or settlement.
+    Terminal(String),
+    /// The read cannot prove the condition (for example, a one-hop related summary).
+    Unavailable(String),
+}
+
+impl Impossible {
+    fn reason(&self) -> &str {
+        match self {
+            Self::Rejected(reason) | Self::Terminal(reason) | Self::Unavailable(reason) => reason,
+        }
+    }
+}
+
+/// A transient error for one target must not prevent observing another target reach the
+/// condition. Back off only when every target read failed. Otherwise poll once per second.
 async fn wait(
     client: &Client,
     targets: &[String],
+    target: Target,
     deadline: Option<Instant>,
 ) -> Result<WatchDecision, CliError> {
     let mut backoff = Backoff::new();
     loop {
-        let mut statuses = vec![None; targets.len()];
-        for (target, status) in targets.iter().zip(&mut statuses) {
-            let id = TaskId::new(target.as_str());
-            match before(deadline, client.get_task(&id)).await {
-                Ok(Ok(read)) => *status = Some(read_status(&read)),
-                Ok(Err(error)) if error.is_retryable() => continue,
-                Ok(Err(error)) => return Err(runtime(error)),
-                // Keep terminal observations even if the deadline interrupts a later read.
+        let mut matched: Vec<Option<WatchTerminal>> = vec![None; targets.len()];
+        let mut reached_hub = false;
+        let mut impossible = Vec::new();
+        for (index, id) in targets.iter().enumerate() {
+            let observation = match before(deadline, observe(client, id, target)).await {
+                Ok(observation) => observation,
                 Err(CliError::Timeout) => break,
                 Err(error) => return Err(error),
+            };
+            reached_hub |= !matches!(observation, Observation::Retry);
+            match observation {
+                Observation::Reached(entry) => matched[index] = Some(entry),
+                Observation::Pending | Observation::Retry => {}
+                Observation::Impossible(reason) => {
+                    impossible.push(reason.reason().to_string());
+                }
             }
         }
-        let (terminal, remaining) = split(targets, &statuses);
-        if !terminal.is_empty() {
-            return Ok(WatchDecision::terminal(terminal, remaining));
+        if impossible.len() == targets.len() {
+            return Ok(WatchDecision::unavailable(
+                targets.to_vec(),
+                impossible.join(", "),
+            ));
         }
-        let delay = if statuses.iter().any(Option::is_some) {
+        let (found, remaining) = split(targets, &matched);
+        if !found.is_empty() {
+            return Ok(WatchDecision::matched(found, remaining));
+        }
+        let delay = if reached_hub {
             backoff.reset();
             Duration::from_secs(1)
         } else {
@@ -70,40 +128,299 @@ async fn wait(
     }
 }
 
+/// Read one watch target once.
+async fn observe(client: &Client, id: &str, target: Target) -> Result<Observation, CliError> {
+    let task_id = TaskId::new(id);
+    match target {
+        Target::Terminal | Target::Idle => match client.get_task(&task_id).await {
+            Ok(read) => Ok(state_observation(&read, target)),
+            Err(error) if error.is_retryable() => Ok(Observation::Retry),
+            Err(error) => Err(runtime(error)),
+        },
+        Target::Round(number) => match client.round(&task_id, number).await {
+            // A Round is durably settled only once it carries an end time; an open Round
+            // never satisfies the wait.
+            Ok(detail) if detail.summary.ended_at_ms.is_some() => Ok(Observation::Reached(
+                WatchTerminal::round(id.to_string(), number),
+            )),
+            Ok(_) => impossible_if_terminal(client, &task_id, number, "settle").await,
+            Err(error) if is_not_found(&error) => {
+                impossible_if_terminal(client, &task_id, number, "start").await
+            }
+            Err(error) if error.is_retryable() => Ok(Observation::Retry),
+            Err(error) => Err(runtime(error)),
+        },
+    }
+}
+
+/// A terminal Task can never start or settle the named Round; report that instead of waiting
+/// for a deadline that cannot succeed.
+async fn impossible_if_terminal(
+    client: &Client,
+    task_id: &TaskId,
+    number: u32,
+    verb: &str,
+) -> Result<Observation, CliError> {
+    match client.get_task(task_id).await {
+        Ok(read) => {
+            let state = read_state(&read);
+            if matches!(&read, TaskReadResponse::Related { .. }) {
+                return Ok(Observation::Impossible(Impossible::Unavailable(format!(
+                    "Round {number} requires full Task access"
+                ))));
+            }
+            if state.is_terminal()
+                && !matches!(&read,TaskReadResponse::Full{task,..} if task.claimed_worker_id.is_some() && task.claim_released_at_ms.is_none() && task.rounds.current == Some(number))
+            {
+                Ok(Observation::Impossible(Impossible::Terminal(format!(
+                    "Round {number} cannot {verb}: the Task is already {}",
+                    state.as_str()
+                ))))
+            } else {
+                Ok(Observation::Pending)
+            }
+        }
+        Err(error) if error.is_retryable() => Ok(Observation::Retry),
+        Err(error) => Err(runtime(error)),
+    }
+}
+
+fn state_observation(read: &TaskReadResponse, target: Target) -> Observation {
+    match target {
+        Target::Terminal => {
+            let state = read_state(read);
+            if state.is_terminal() {
+                Observation::Reached(WatchTerminal::task(read_id(read), state))
+            } else {
+                Observation::Pending
+            }
+        }
+        _ => match read {
+            // Actionable Idle requires the Hub to prove a usable live control channel from
+            // current-connection freshness data; a related summary never proves control.
+            TaskReadResponse::Full { task, .. }
+                if matches!(task.state, TaskState::Execution(protocol::TaskStatus::Idle))
+                    && task.control_available =>
+            {
+                Observation::Reached(WatchTerminal::task(task.id.to_string(), task.state))
+            }
+            TaskReadResponse::Full { task, .. }
+                if task.state.is_terminal()
+                    || matches!(
+                        task.state,
+                        TaskState::Execution(protocol::TaskStatus::Closing)
+                    ) =>
+            {
+                Observation::Impossible(Impossible::Terminal(format!(
+                    "Task {} is {} and cannot become idle",
+                    task.id,
+                    task.state.as_str()
+                )))
+            }
+            TaskReadResponse::Related { .. } => Observation::Impossible(Impossible::Unavailable(
+                "Waiting for Idle requires full Task access".to_owned(),
+            )),
+            _ => Observation::Pending,
+        },
+    }
+}
+
+/// The result of correlating one accepted `append` with the Round it affected.
+pub(crate) struct AppendWaitResult {
+    pub outcome: AppendOutcome,
+    pub round_number: Option<u32>,
+    pub reason: Option<String>,
+}
+
+/// Correlate one accepted control request with the Round it actually affected.
+///
+/// Success always requires the exact Round to be durably settled; an open Round never
+/// satisfies `--wait`. With `starts_round == true` the settled Round must carry this exact
+/// `requestId`; a different request that started the anticipated Round, a durable
+/// `lastRejectedRequestId` match, or a terminal Task that never settled it is a distinct
+/// nonzero outcome, never a success and never inferred from a previous Idle. With
+/// `starts_round == false` the wait requires the exact returned active Round to settle. The
+/// wait is bounded by `timeout_seconds`, or the fixed bound when none is supplied.
+pub(crate) async fn wait_for_append(
+    client: &Client,
+    task_id: &TaskId,
+    request_id: &str,
+    round_number: Option<u32>,
+    starts_round: bool,
+    timeout_seconds: Option<u64>,
+) -> Result<AppendWaitResult, CliError> {
+    let Some(number) = round_number else {
+        return Ok(AppendWaitResult {
+            outcome: AppendOutcome::Unavailable,
+            round_number: None,
+            reason: Some("the Hub reply named no Round to correlate".to_string()),
+        });
+    };
+    let bound = timeout_seconds.map_or(APPEND_WAIT_BOUND, Duration::from_secs);
+    let deadline = Instant::now() + bound;
+    let mut backoff = Backoff::new();
+    loop {
+        let observation = before(
+            Some(deadline),
+            poll_append(client, task_id, number, request_id, starts_round),
+        )
+        .await;
+        match observation {
+            Ok(Observation::Reached(_)) => {
+                return Ok(AppendWaitResult {
+                    outcome: AppendOutcome::Settled,
+                    round_number: Some(number),
+                    reason: None,
+                });
+            }
+            Ok(wait @ (Observation::Pending | Observation::Retry)) => {
+                let delay = if matches!(wait, Observation::Retry) {
+                    backoff.take()
+                } else {
+                    backoff.reset();
+                    Duration::from_secs(1)
+                };
+                if pause(Some(deadline), delay).await.is_err() {
+                    return Ok(AppendWaitResult {
+                        outcome: AppendOutcome::Timeout,
+                        round_number: Some(number),
+                        reason: Some(format!(
+                            "Round {number} was not observed within the bounded wait"
+                        )),
+                    });
+                }
+            }
+            Ok(Observation::Impossible(reason)) => {
+                let outcome = match reason {
+                    Impossible::Rejected(_) => AppendOutcome::Rejected,
+                    Impossible::Terminal(_) => AppendOutcome::Terminal,
+                    Impossible::Unavailable(_) => AppendOutcome::Unavailable,
+                };
+                return Ok(AppendWaitResult {
+                    outcome,
+                    round_number: Some(number),
+                    reason: Some(reason.reason().to_string()),
+                });
+            }
+            // The deadline can elapse during a poll; report it as a timeout outcome.
+            Err(CliError::Timeout) => {
+                return Ok(AppendWaitResult {
+                    outcome: AppendOutcome::Timeout,
+                    round_number: Some(number),
+                    reason: Some(format!(
+                        "Round {number} was not observed within the bounded wait"
+                    )),
+                });
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// One poll of an append correlation.
+///
+/// `--wait` never succeeds on an open Round: it requires the exact Round to be durably
+/// settled. With `starts_round == true` the Round must also carry this exact `requestId`; a
+/// different request that started the same anticipated Round cannot satisfy this input.
+async fn poll_append(
+    client: &Client,
+    task_id: &TaskId,
+    number: u32,
+    request_id: &str,
+    starts_round: bool,
+) -> Result<Observation, CliError> {
+    let read = match client.get_task(task_id).await {
+        Ok(read) => read,
+        Err(error) if error.is_retryable() => return Ok(Observation::Retry),
+        Err(error) => return Err(runtime(error)),
+    };
+    let TaskReadResponse::Full { task, .. } = read else {
+        return Ok(Observation::Impossible(Impossible::Unavailable(
+            "the Task is readable only as a one-hop summary, so no Round can be correlated"
+                .to_string(),
+        )));
+    };
+    // Durable proof that this exact input was rejected without starting work.
+    if task.last_rejected_request_id.as_deref() == Some(request_id) {
+        return Ok(Observation::Impossible(Impossible::Rejected(format!(
+            "the input {request_id} was rejected without starting a Round"
+        ))));
+    }
+    let round = match client.round(task_id, number).await {
+        Ok(detail) => Some(detail.summary),
+        Err(error) if is_not_found(&error) => None,
+        Err(error) if error.is_retryable() => return Ok(Observation::Retry),
+        Err(error) => return Err(runtime(error)),
+    };
+    if let Some(summary) = round {
+        if starts_round && summary.request_id.as_deref() != Some(request_id) {
+            // The anticipated Round was started by a different input; our accepted input can
+            // never be proven to have started it.
+            return Ok(Observation::Impossible(Impossible::Rejected(format!(
+                "Round {number} was started by a different request, not {request_id}"
+            ))));
+        }
+        if summary.ended_at_ms.is_some() {
+            return Ok(Observation::Reached(WatchTerminal::round(
+                task_id.to_string(),
+                number,
+            )));
+        }
+    }
+    if task.state.is_terminal() {
+        return Ok(Observation::Impossible(Impossible::Terminal(format!(
+            "the Task reached {} without settling Round {number}",
+            task.state.as_str()
+        ))));
+    }
+    Ok(Observation::Pending)
+}
+
+fn read_id(read: &TaskReadResponse) -> String {
+    match read {
+        TaskReadResponse::Full { task, .. } => task.id.to_string(),
+        TaskReadResponse::Related { summary } => summary.id.to_string(),
+    }
+}
+
 /// The authoritative status carried by a full or limited one-hop Task read.
-fn read_status(read: &TaskReadResponse) -> TaskState {
+fn read_state(read: &TaskReadResponse) -> TaskState {
     match read {
         TaskReadResponse::Full { task, .. } => task.state,
         TaskReadResponse::Related { summary } => summary.state,
     }
 }
 
-/// Partition targets into verified terminal entries and remaining IDs, in argument order.
-fn split(targets: &[String], statuses: &[Option<TaskState>]) -> (Vec<WatchTerminal>, Vec<String>) {
-    let mut terminal = Vec::new();
+fn is_not_found(error: &ClientError) -> bool {
+    matches!(error, ClientError::Http { status: 404, .. })
+}
+
+/// Partition targets into matched entries and remaining IDs, in argument order.
+fn split(
+    targets: &[String],
+    matched: &[Option<WatchTerminal>],
+) -> (Vec<WatchTerminal>, Vec<String>) {
+    let mut found = Vec::new();
     let mut remaining = Vec::new();
-    for (id, status) in targets.iter().zip(statuses) {
-        match status {
-            Some(status) if status.is_terminal() => terminal.push(WatchTerminal {
-                id: id.clone(),
-                status: *status,
-            }),
-            _ => remaining.push(id.clone()),
+    for (id, matched) in targets.iter().zip(matched) {
+        match matched {
+            Some(entry) => found.push(entry.clone()),
+            None => remaining.push(id.clone()),
         }
     }
-    (terminal, remaining)
+    (found, remaining)
 }
 
 /// Await one operation, failing with [`CliError::Timeout`] when the whole-command deadline passes.
 async fn before<T>(
     deadline: Option<Instant>,
-    future: impl Future<Output = T>,
+    future: impl Future<Output = Result<T, CliError>>,
 ) -> Result<T, CliError> {
     match deadline {
-        None => Ok(future.await),
+        None => future.await,
         Some(deadline) => tokio::time::timeout_at(deadline, future)
             .await
-            .map_err(|_| CliError::Timeout),
+            .map_err(|_| CliError::Timeout)?,
     }
 }
 

@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use crate::id::{SlotId, TaskId, WorkerId};
 use crate::inventory::WorkerInventory;
 use crate::task::CancelState;
-
 /// Maximum accepted WSS frame size (512 KiB).
 pub const MAX_WS_FRAME_BYTES: usize = 512 * 1024;
 
@@ -83,45 +82,21 @@ pub struct HubWelcomePayload {
     pub lease_ttl_ms: u64,
 }
 
-/// The Worker-observed availability of one live manual execution.
+/// `worker.heartbeat`: connection liveness plus the current freshness of the Worker's live
+/// interactive executions. It never resends inventory, Task IDs, or a lifecycle state.
 ///
-/// This is an ephemeral observation projected onto Task detail reads, not a Task status and
-/// not a business verdict. `running` has an active native turn or accepted work pending;
-/// `idle` has usable native control with no active turn or pending work; `closing` has an
-/// accepted graceful Close draining, or native closing already started. Unknown is absent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ExecutionState {
-    Running,
-    Idle,
-    Closing,
-}
-
-wire_tokens! {
-    ExecutionState {
-        Running => "running",
-        Idle => "idle",
-        Closing => "closing",
-    }
-}
-
-/// One bounded execution-state sample in a `worker.heartbeat`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ExecutionStateSample {
-    pub task_id: TaskId,
-    pub state: ExecutionState,
-}
-
-/// `worker.heartbeat`: connection liveness, optionally carrying the current sample of the
-/// Worker's own live manual executions. It never resends inventory or Task IDs.
+/// `liveTaskIds` is freshness data only: the Task IDs for which this connection currently
+/// proves a usable live interactive control channel with no active turn or pending work. It
+/// carries no business state and is not a lifecycle transition; the Hub derives an
+/// actionable `idle` from the last committed lifecycle plus this freshness, never from a
+/// heartbeat.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkerHeartbeatPayload {
-    /// One entry per live manual execution, bounded by the Worker's own live executions;
-    /// omitted entirely when the Worker holds none.
+    /// Task IDs with a usable live interactive execution on this connection; omitted
+    /// entirely when the Worker holds none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub execution_states: Vec<ExecutionStateSample>,
+    pub live_task_ids: Vec<TaskId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -293,7 +268,7 @@ mod tests {
     }
 
     #[test]
-    fn heartbeat_is_an_empty_liveness_payload_or_a_bounded_observation() {
+    fn heartbeat_is_an_empty_liveness_payload_or_a_bounded_freshness_list() {
         let heartbeat: WorkerHeartbeatPayload = serde_json::from_str("{}").unwrap();
         assert_eq!(heartbeat, WorkerHeartbeatPayload::default());
         assert!(
@@ -302,30 +277,22 @@ mod tests {
         assert!(
             serde_json::to_value(WorkerHeartbeatPayload::default())
                 .unwrap()
-                .get("executionStates")
+                .get("liveTaskIds")
                 .is_none(),
-            "an empty observation is omitted from the wire"
+            "an empty freshness list is omitted from the wire"
         );
 
         let sample = WorkerHeartbeatPayload {
-            execution_states: vec![ExecutionStateSample {
-                task_id: TaskId::new("task_1"),
-                state: ExecutionState::Idle,
-            }],
+            live_task_ids: vec![TaskId::new("task_1")],
         };
         let value = serde_json::to_value(&sample).unwrap();
-        assert_eq!(value["executionStates"][0]["taskId"], "task_1");
-        assert_eq!(value["executionStates"][0]["state"], "idle");
+        assert_eq!(value["liveTaskIds"][0], "task_1");
+        assert!(
+            value.get("executionStates").is_none(),
+            "a heartbeat carries no business state"
+        );
         let decoded: WorkerHeartbeatPayload = serde_json::from_value(value).unwrap();
         assert_eq!(decoded, sample);
-        assert!(serde_json::from_str::<ExecutionState>(r#""hold""#).is_err());
-        for state in [
-            ExecutionState::Running,
-            ExecutionState::Idle,
-            ExecutionState::Closing,
-        ] {
-            assert_eq!(ExecutionState::parse(state.as_str()), Some(state));
-        }
     }
 
     #[test]

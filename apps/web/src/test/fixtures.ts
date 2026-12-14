@@ -7,6 +7,7 @@
 import type {
   CoordinationState,
   Deliverable,
+  RoundStats,
   SnapshotTaskSummaryFields,
   SnapshotTaskSummary,
   TaskDefinition,
@@ -31,7 +32,21 @@ function stateOf(override: TaskStateOverride): TaskState {
 }
 
 export function makeDeliverable(overrides: Partial<Deliverable> = {}): Deliverable {
-  return { summary: null, result: null, artifacts: [], links: [], ...overrides };
+  return { result: null, artifacts: [], links: [], ...overrides };
+}
+
+/** Round statistics with nothing observed yet. */
+export function emptyRoundStats(overrides: Partial<RoundStats> = {}): RoundStats {
+  return {
+    current: null,
+    observed: 0,
+    settled: 0,
+    completedSteps: 0,
+    knownSteps: 0,
+    activeMs: 0,
+    usage: null,
+    ...overrides,
+  };
 }
 
 function definition(overrides: Partial<TaskDefinition> = {}): TaskDefinition {
@@ -76,10 +91,24 @@ export function makeSnapshot(id: string, overrides: SnapshotOverrides = {}): Sna
     claimedWorkerId: null,
     slotId: null,
     executorKind: null,
+    claimReleasedAtMs: null,
     cancelState: null,
-    progressSummary: null,
+    rounds: emptyRoundStats(),
+    workerOnline: false,
+    controlAvailable: false,
     activityCount: 0,
-    subtree: { total: 1, draft: 0, held: 0, queued: 1, dispatched: 0, finished: 0, cancelled: 0 },
+    subtree: {
+      total: 1,
+      draft: 0,
+      held: 0,
+      queued: 1,
+      starting: 0,
+      running: 0,
+      idle: 0,
+      closing: 0,
+      finished: 0,
+      cancelled: 0,
+    },
     ...overrides,
     ...stateOf(overrides),
   };
@@ -115,14 +144,29 @@ export function makeTaskRecord(
     slotId: null,
     executorKind: null,
     claimedAtMs: null,
+    claimReleasedAtMs: null,
     cancelState: null,
     cancelReason: null,
-    progress: null,
+    rounds: emptyRoundStats(),
+    workerOnline: false,
+    controlAvailable: false,
+    lastRejectedRequestId: null,
     blockedBy: [],
     deliverable: makeDeliverable(),
     activityCount: 0,
     run: null,
-    subtree: { total: 1, draft: 0, held: 0, queued: 1, dispatched: 0, finished: 0, cancelled: 0 },
+    subtree: {
+      total: 1,
+      draft: 0,
+      held: 0,
+      queued: 1,
+      starting: 0,
+      running: 0,
+      idle: 0,
+      closing: 0,
+      finished: 0,
+      cancelled: 0,
+    },
     ...recordOverrides,
     ...state,
   };

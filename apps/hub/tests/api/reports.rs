@@ -56,14 +56,23 @@ async fn activity_starts_at_seq_zero_and_the_first_page_paginates_without_a_prom
 }
 
 #[tokio::test]
-async fn claim_hold_finish_and_progress_drive_the_task_to_finished() {
+async fn claim_begin_settle_finish_and_progress_drive_the_task_to_finished() {
     let hub = start().await;
     let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
     let task_id = hub
         .claim_one(&mut socket, &credential, &connection, "flow")
         .await;
 
+    // A committed claim enters `starting`; only the serialized driver's Begin opens round 1.
+    let detail = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(detail.1["task"]["status"], "starting");
+    begin(&hub, &credential, &connection, &task_id, 1, 1).await;
+    let detail = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(detail.1["task"]["status"], "running");
+    assert_eq!(detail.1["task"]["rounds"]["current"], 1);
+
     let progress = json!({
+        "roundNumber": 1,
         "observedAtMs": 1_000,
         "progress": [{ "index": 1, "title": "Run the build", "status": "running", "estimateMin": 5 }]
     });
@@ -73,12 +82,25 @@ async fn claim_hold_finish_and_progress_drive_the_task_to_finished() {
         .await;
     assert_eq!(reported.0, 200, "{}", reported.1);
     assert_eq!(reported.1["duplicate"], false);
+    assert_eq!(reported.1["roundNumber"], 1);
 
     let task_path = format!("/v1/tasks/{task_id}");
     let detail = hub.get_admin(&task_path).await;
-    assert_eq!(detail.1["task"]["status"], "dispatched");
-    assert_eq!(detail.1["task"]["progress"][0]["title"], "Run the build");
-    assert_eq!(detail.1["task"]["progress"][0]["status"], "running");
+    assert_eq!(detail.1["task"]["status"], "running");
+    assert_eq!(detail.1["task"]["rounds"]["current"], 1);
+    assert_eq!(detail.1["task"]["rounds"]["knownSteps"], 1);
+    assert_eq!(detail.1["task"]["rounds"]["completedSteps"], 0);
+    // Round Progress is read from the Round detail, never carried on the Task record.
+    assert!(
+        detail.1["task"].get("progress").is_none(),
+        "the Task record carries derived Round stats, not raw steps"
+    );
+    let round = hub
+        .get_admin(&format!("/v1/tasks/{task_id}/rounds/1"))
+        .await;
+    assert_eq!(round.0, 200, "{}", round.1);
+    assert_eq!(round.1["progress"][0]["title"], "Run the build");
+    assert_eq!(round.1["progress"][0]["status"], "running");
     let summary = hub.get_admin("/v1/tasks").await;
     let listed = summary.1["tasks"]
         .as_array()
@@ -86,25 +108,28 @@ async fn claim_hold_finish_and_progress_drive_the_task_to_finished() {
         .iter()
         .find(|task| task["id"] == task_id.as_str())
         .expect("the task summary");
-    assert_eq!(listed["progressSummary"]["resolvedSteps"], 0);
-    assert_eq!(listed["progressSummary"]["totalSteps"], 1);
-    assert_eq!(listed["progressSummary"]["percentage"], 0);
+    assert_eq!(listed["rounds"]["current"], 1);
+    assert_eq!(listed["rounds"]["knownSteps"], 1);
+    assert_eq!(listed["rounds"]["completedSteps"], 0);
     assert!(
-        listed.get("progress").is_none(),
-        "a list summary carries only progressSummary"
+        listed.get("progressSummary").is_none(),
+        "a list summary carries derived Round stats, not a legacy Progress summary"
     );
 
-    let finished = hub
-        .post_worker(
-            &format!("/v1/worker/tasks/{task_id}/finish"),
-            &credential,
-            &connection,
-            "{}",
-        )
-        .await;
+    // Settle round 1, then Finish: the Task becomes `finished` with no open Round.
+    let _ = settle(&hub, &credential, &connection, &task_id, 2, 1).await;
+    let finished = finish(&hub, &credential, &connection, &task_id, 3).await;
     assert_eq!(finished.0, 200, "{}", finished.1);
-    assert_eq!(finished.1["taskStatus"], "finished");
-    assert_eq!(finished.1["changed"], true);
+    assert_eq!(finished.1["seq"], 3);
+    assert_eq!(finished.1["duplicate"], false);
+    let detail = hub.get_admin(&task_path).await;
+    assert_eq!(detail.1["task"]["status"], "finished");
+    assert_eq!(
+        detail.1["task"]["rounds"]["current"],
+        serde_json::Value::Null
+    );
+    assert_eq!(detail.1["task"]["rounds"]["settled"], 1);
+    assert!(!detail.1["task"]["claimReleasedAtMs"].is_null());
 }
 
 #[tokio::test]
@@ -114,12 +139,14 @@ async fn a_newer_progress_stamp_is_stored_even_when_the_report_is_unchanged() {
     let task_id = hub
         .claim_one(&mut socket, &credential, &connection, "watermark")
         .await;
+    begin(&hub, &credential, &connection, &task_id, 1, 1).await;
     let path = format!("/v1/worker/tasks/{task_id}/progress");
 
     // The same report at 10 and then at 30. The Hub check is the stamp alone: equal is a
     // duplicate, older is stale, newer is accepted — the Worker filters unchanged content.
     let report = |observed: i64| {
         json!({
+            "roundNumber": 1,
             "observedAtMs": observed,
             "progress": [{ "index": 1, "title": "Same", "status": "running", "estimateMin": 1 }]
         })
@@ -242,16 +269,12 @@ async fn cancellation_fences_the_worker_and_survives_a_late_finish() {
     assert_eq!(ack["payload"]["taskId"], task_id);
     assert_eq!(ack["payload"]["recorded"], true);
 
-    let late = hub
-        .post_worker(
-            &format!("/v1/worker/tasks/{task_id}/finish"),
-            &credential,
-            &connection,
-            "{}",
-        )
-        .await;
-    assert_eq!(late.1["taskStatus"], "cancelled");
-    assert_eq!(late.1["changed"], false);
+    // A late Finish after cancellation records actual termination (and releases the claim)
+    // but never reopens or overwrites the terminal `cancelled` status.
+    let late = finish(&hub, &credential, &connection, &task_id, 1).await;
+    assert_eq!(late.0, 200, "{}", late.1);
+    let detail = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(detail.1["task"]["status"], "cancelled");
 }
 
 #[tokio::test]
@@ -364,14 +387,7 @@ async fn result_reconciles_latest_content_and_clears_when_absent() {
 
     // Finish is independent, and an explicit absence clears the stored value.
     assert_eq!(
-        hub.post_worker(
-            &format!("/v1/worker/tasks/{task_id}/finish"),
-            &credential,
-            &connection,
-            "{}"
-        )
-        .await
-        .0,
+        finish(&hub, &credential, &connection, &task_id, 1).await.0,
         200
     );
     let cleared = hub
@@ -466,10 +482,82 @@ async fn stats_report_worker_and_task_counts() {
     assert_eq!(stats.0, 200, "{}", stats.1);
     assert_eq!(stats.1["workers"]["online"], 1);
     assert_eq!(stats.1["workers"]["pendingApproval"], 0);
-    assert_eq!(stats.1["tasks"]["dispatched"], 1);
+    assert_eq!(stats.1["tasks"]["starting"], 1);
     assert_eq!(stats.1["tasks"]["queued"], 1);
     assert_eq!(stats.1["queued"]["count"], 1);
     assert_eq!(stats.1["totals"]["tasks"], 2);
+}
+
+/// Report one `Begin` lifecycle transition, opening `round_number`.
+async fn begin(
+    hub: &common::Hub,
+    credential: &str,
+    connection: &str,
+    task_id: &str,
+    seq: u64,
+    round_number: u32,
+) -> (u16, Value) {
+    let body = json!({
+        "seq": seq,
+        "observedAtMs": seq as i64,
+        "event": { "kind": "begin", "roundNumber": round_number },
+    });
+    hub.post_worker(
+        &format!("/v1/worker/tasks/{task_id}/lifecycle"),
+        credential,
+        connection,
+        &body.to_string(),
+    )
+    .await
+}
+
+/// Report one `Settle` lifecycle transition, closing `round_number` with reason `idle`.
+async fn settle(
+    hub: &common::Hub,
+    credential: &str,
+    connection: &str,
+    task_id: &str,
+    seq: u64,
+    round_number: u32,
+) -> (u16, Value) {
+    let body = json!({
+        "seq": seq,
+        "observedAtMs": seq as i64,
+        "event": {
+            "kind": "settle",
+            "roundNumber": round_number,
+            "reason": "closed",
+        },
+    });
+    hub.post_worker(
+        &format!("/v1/worker/tasks/{task_id}/lifecycle"),
+        credential,
+        connection,
+        &body.to_string(),
+    )
+    .await
+}
+
+/// Report the terminal `Finish` lifecycle transition.
+async fn finish(
+    hub: &common::Hub,
+    credential: &str,
+    connection: &str,
+    task_id: &str,
+    seq: u64,
+) -> (u16, Value) {
+    let body = json!({
+        "seq": seq,
+        "observedAtMs": seq as i64,
+        "event": { "kind": "finish" },
+    });
+    hub.post_worker(
+        &format!("/v1/worker/tasks/{task_id}/lifecycle"),
+        credential,
+        connection,
+        &body.to_string(),
+    )
+    .await
 }
 
 async fn socket_send(socket: &mut common::Socket, frame: &serde_json::Value) {

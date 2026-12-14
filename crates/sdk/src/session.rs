@@ -122,7 +122,7 @@ fn validate_welcome(
     Ok(())
 }
 
-/// Build one `myrlet.worker/1` envelope with a fresh message id and Worker-clock stamp.
+/// Build one `myrlet.worker/2` envelope with a fresh message id and Worker-clock stamp.
 pub fn envelope<T>(
     worker_id: &WorkerId,
     kind: WorkerWireKind,

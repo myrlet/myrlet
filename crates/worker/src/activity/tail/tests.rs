@@ -39,11 +39,21 @@ fn assert_file_read(item: &ActivityItem) {
     assert!(matches!(&item.data, ActivityData::ToolCall(data) if data.name=="Read"));
 }
 
+/// A tailer whose first Round is already open at byte 0, so a direct file poll (with no
+/// driver signal) still reads and attributes the fixture bytes.
+fn test_tailer(kind: HarnessKind, checkpoint: ActivityCheckpoint) -> ActivityTailer {
+    let mut tailer = ActivityTailer::new(kind, checkpoint);
+    if tailer.open_round().is_none() {
+        tailer.begin_round(1, 0);
+    }
+    tailer
+}
+
 #[test]
 fn a_tool_start_progress_and_completion_keep_one_seq() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
     append(
         &events,
         &json!({"type":"assistant","message":{"content":[
@@ -90,7 +100,7 @@ fn a_tool_start_progress_and_completion_keep_one_seq() {
 fn an_unpaired_start_is_re_emitted_once_as_incomplete_when_handling_ends() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
     append(
         &events,
         &json!({"type":"assistant","message":{"content":[
@@ -113,7 +123,7 @@ fn an_unpaired_start_is_re_emitted_once_as_incomplete_when_handling_ends() {
 fn duplicate_events_do_not_create_duplicate_rows() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
     let completion = json!({"type":"user","message":{"content":[
         {"type":"tool_result","tool_use_id":"t1","tool_name":"Read","content":"body","is_error":false}
     ]},"parent_tool_use_id":null});
@@ -133,7 +143,7 @@ fn partial_lines_are_deferred_and_a_persisted_offset_resumes() {
         "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"one\"}]},\"parent_tool_use_id\":null}\n{\"type\":\"assis",
     )
     .unwrap();
-    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
     let batch = tailer.poll(&events);
     assert_eq!(batch.items.len(), 1);
     assert_message(&batch.items[0], "one");
@@ -149,7 +159,7 @@ fn partial_lines_are_deferred_and_a_persisted_offset_resumes() {
         next_seq: 1,
         ..ActivityCheckpoint::fresh()
     };
-    let mut resumed = ActivityTailer::new(HarnessKind::Claude, checkpoint);
+    let mut resumed = test_tailer(HarnessKind::Claude, checkpoint);
     let next = resumed.poll(&events);
     assert_eq!(next.items.len(), 1);
     assert_eq!(next.items[0].seq, 1);
@@ -158,7 +168,6 @@ fn partial_lines_are_deferred_and_a_persisted_offset_resumes() {
     let upload = ActivityUploadRequest {
         run: None,
         items: next.items,
-        summary: next.summary,
     };
     assert!(serde_json::to_value(upload).unwrap()["items"].is_array());
 }
@@ -227,7 +236,7 @@ fn a_final_read_error_is_retried_instead_of_ending() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
     std::fs::create_dir(&events).unwrap();
-    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
 
     let failed = tailer.finish(&events);
     assert!(!failed.ended, "a failed final read is not EOF");
@@ -254,7 +263,7 @@ fn oversized_partial_line_keeps_its_checkpoint_until_the_newline_arrives() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
     std::fs::write(&events, "x".repeat(POLL_READ_LIMIT as usize + 1)).unwrap();
-    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
     for _ in 0..2 {
         let batch = tailer.poll(&events);
         assert!(batch.items.is_empty());
@@ -280,7 +289,7 @@ fn oversized_partial_line_keeps_its_checkpoint_until_the_newline_arrives() {
     let checkpoint = tailer.checkpoint();
     assert_eq!(checkpoint.offset, POLL_READ_LIMIT + 2);
 
-    let mut resumed = ActivityTailer::new(HarnessKind::Claude, checkpoint);
+    let mut resumed = test_tailer(HarnessKind::Claude, checkpoint);
     let next = resumed.poll(&events);
     assert_eq!(next.items.len(), 1);
     assert_eq!(next.items[0].seq, 1);
@@ -291,7 +300,7 @@ fn oversized_partial_line_keeps_its_checkpoint_until_the_newline_arrives() {
 fn a_checkpoint_keeps_the_open_keys_and_next_seq() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
     append(
         &events,
         &json!({"type":"assistant","message":{"content":[
@@ -311,7 +320,7 @@ fn a_checkpoint_keeps_the_open_keys_and_next_seq() {
 fn a_file_change_start_and_completion_keep_identity_and_evidence() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
     append(
         &events,
         &json!({"type":"assistant","message":{"content":[
@@ -346,7 +355,7 @@ fn a_file_change_start_and_completion_keep_identity_and_evidence() {
 fn a_failed_edit_keeps_its_error() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
     append(
         &events,
         &json!({"type":"assistant","message":{"content":[
@@ -374,7 +383,7 @@ fn a_failed_edit_keeps_its_error() {
 fn pi_streaming_deltas_coalesce_and_an_interrupted_message_stays_incomplete() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let mut tailer = ActivityTailer::new(HarnessKind::Pi, ActivityCheckpoint::fresh());
+    let mut tailer = test_tailer(HarnessKind::Pi, ActivityCheckpoint::fresh());
     append(&events, &json!({"type":"session","id":"s"}));
     append(
         &events,
@@ -413,7 +422,7 @@ fn pi_streaming_deltas_coalesce_and_an_interrupted_message_stays_incomplete() {
 fn pi_repeated_snapshots_do_not_append_messages_or_double_count_usage() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let mut tailer = ActivityTailer::new(HarnessKind::Pi, ActivityCheckpoint::fresh());
+    let mut tailer = test_tailer(HarnessKind::Pi, ActivityCheckpoint::fresh());
     append(&events, &json!({"type":"session","id":"s"}));
     append(
         &events,
@@ -457,7 +466,7 @@ fn pi_repeated_snapshots_do_not_append_messages_or_double_count_usage() {
 fn pi_snapshot_reconciles_a_tool_result_without_a_second_row() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let mut tailer = ActivityTailer::new(HarnessKind::Pi, ActivityCheckpoint::fresh());
+    let mut tailer = test_tailer(HarnessKind::Pi, ActivityCheckpoint::fresh());
     append(
         &events,
         &json!({"type":"tool_execution_start","toolCallId":"b1","toolName":"bash","args":{"command":"echo hi"}}),
@@ -496,7 +505,7 @@ fn pi_snapshot_reconciles_a_tool_result_without_a_second_row() {
 fn an_interrupted_tool_keeps_its_bounded_progress_and_becomes_incomplete() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let mut tailer = ActivityTailer::new(HarnessKind::Pi, ActivityCheckpoint::fresh());
+    let mut tailer = test_tailer(HarnessKind::Pi, ActivityCheckpoint::fresh());
     append(
         &events,
         &json!({"type":"tool_execution_start","toolCallId":"b1","toolName":"bash","args":{"command":"sleep"}}),
@@ -538,7 +547,7 @@ fn drain(tailer: &mut ActivityTailer, events: &Path) -> ActivityBatch {
     let mut batch = tailer.poll(events);
     while !batch.is_empty() && batch.offset > 0 {
         let next = tailer.poll(events);
-        if next.items.is_empty() && next.summary.is_none() {
+        if next.items.is_empty() {
             break;
         }
         batch = next;
@@ -550,7 +559,7 @@ fn drain(tailer: &mut ActivityTailer, events: &Path) -> ActivityBatch {
 /// accepted prefix exactly as the Worker does on startup.
 fn restart(kind: HarnessKind, tailer: &ActivityTailer, _events: &Path) -> ActivityTailer {
     let checkpoint = tailer.checkpoint();
-    ActivityTailer::new(kind, checkpoint)
+    test_tailer(kind, checkpoint)
 }
 
 fn assert_pi_usage(
@@ -571,7 +580,7 @@ fn assert_pi_usage(
 fn pi_restart_preserves_usage_and_does_not_duplicate_items() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let mut tailer = ActivityTailer::new(HarnessKind::Pi, ActivityCheckpoint::fresh());
+    let mut tailer = test_tailer(HarnessKind::Pi, ActivityCheckpoint::fresh());
     append(&events, &json!({"type": "session", "id": "s"}));
     append(
         &events,
@@ -618,7 +627,7 @@ fn pi_restart_preserves_usage_and_does_not_duplicate_items() {
 fn claude_restart_sums_result_usage_once_across_turns() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
     append(
         &events,
         &json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
@@ -629,18 +638,31 @@ fn claude_restart_sums_result_usage_once_across_turns() {
                 "usage":{"input_tokens":10,"output_tokens":2,"cache_read_input_tokens":4,"cache_creation_input_tokens":1}}),
     );
     let first = drain(&mut tailer, &events);
-    assert_eq!(first.summary.as_deref(), Some("one"));
+    assert!(
+        first
+            .items
+            .iter()
+            .all(|item| !matches!(item.data, ActivityData::Message(_))),
+        "a result record is not an Activity message"
+    );
+    assert!(
+        first
+            .items
+            .iter()
+            .any(|item| matches!(item.data, ActivityData::Lifecycle(_))),
+        "the init still opens its Session and Turn lifecycle items"
+    );
 
     let mut resumed = restart(HarnessKind::Claude, &tailer, &events);
     assert_eq!(resumed.facts().usage.input_tokens, Some(10));
-    // A second turn's result adds to the total, and its Summary is the latest.
+    // A second turn's result adds to the total; the trailing text is not uploaded.
     append(
         &events,
         &json!({"type":"result","subtype":"success","is_error":false,"result":"two","session_id":"s",
                 "usage":{"input_tokens":7,"output_tokens":3,"cache_read_input_tokens":2,"cache_creation_input_tokens":0}}),
     );
     let next = drain(&mut resumed, &events);
-    assert_eq!(next.summary.as_deref(), Some("two"));
+    assert!(next.items.is_empty());
     let finished = resumed.finish(&events);
     assert!(
         finished
@@ -660,7 +682,7 @@ fn claude_restart_sums_result_usage_once_across_turns() {
 fn codex_restart_counts_last_usage_once_and_ignores_the_resumed_baseline() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let mut tailer = ActivityTailer::new(HarnessKind::Codex, ActivityCheckpoint::fresh());
+    let mut tailer = test_tailer(HarnessKind::Codex, ActivityCheckpoint::fresh());
     append(
         &events,
         &json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
@@ -710,7 +732,7 @@ fn codex_restart_counts_last_usage_once_and_ignores_the_resumed_baseline() {
 fn restart_before_the_accepted_prefix_does_not_drop_a_later_completion() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
     append(
         &events,
         &json!({"type":"assistant","message":{"content":[
@@ -740,7 +762,7 @@ fn restart_before_the_accepted_prefix_does_not_drop_a_later_completion() {
 fn a_final_turn_failure_survives_restart_replay() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let mut tailer = ActivityTailer::new(HarnessKind::Codex, ActivityCheckpoint::fresh());
+    let mut tailer = test_tailer(HarnessKind::Codex, ActivityCheckpoint::fresh());
     append(
         &events,
         &json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
@@ -769,7 +791,7 @@ fn a_final_turn_failure_survives_restart_replay() {
 fn an_inconclusive_ending_after_restart_reports_no_outcome() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let mut tailer = ActivityTailer::new(HarnessKind::Codex, ActivityCheckpoint::fresh());
+    let mut tailer = test_tailer(HarnessKind::Codex, ActivityCheckpoint::fresh());
     append(
         &events,
         &json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
@@ -784,4 +806,226 @@ fn an_inconclusive_ending_after_restart_reports_no_outcome() {
     // The process is gone: the open turn never completed, so there is no conclusive ending.
     resumed.finish(&events);
     assert_eq!(resumed.facts().end_outcome, None);
+}
+
+// ---------------------------------------------------------------------------
+// Round-scoped evidence: the real capture's native turns stay distinct inside one Round,
+// the Round output is the complete observed assistant message (never a trailing result
+// text or a bounded snapshot), parent correlation survives, and a late observation from an
+// older Round never leaks into the open Round.
+// ---------------------------------------------------------------------------
+
+/// The retained Claude Code capture (two native turns plus an interrupt exchange).
+const CLAUDE_CAPTURE: &str = include_str!("../../../tests/fixtures/activity/claude.jsonl");
+
+#[test]
+fn a_real_capture_with_multiple_native_turns_keeps_its_complete_round_output() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    std::fs::write(&events, CLAUDE_CAPTURE).unwrap();
+    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    let batch = drain(&mut tailer, &events);
+
+    let turns = |phase| {
+        batch
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(&item.data, ActivityData::Lifecycle(data)
+                    if data.scope == protocol::LifecycleScope::Turn && data.phase == phase)
+            })
+            .count()
+    };
+    assert_eq!(
+        turns(protocol::LifecyclePhase::Start),
+        2,
+        "both native turns remain distinct inside one Round"
+    );
+    assert_eq!(turns(protocol::LifecyclePhase::End), 2);
+    assert!(
+        batch.items.iter().all(|item| item.round_number == Some(1)),
+        "every observed item belongs to the open Round"
+    );
+
+    let output = tailer
+        .latest_assistant(1)
+        .expect("the complete final assistant message is retained");
+    match &output.data {
+        ActivityData::Message(data) => {
+            assert_eq!(data.status, ActivityStatus::Completed);
+            assert_eq!(
+                data.text, "BYE",
+                "the captured output is the real assistant message, not the result record"
+            );
+        }
+        other => panic!("unexpected output item: {other:?}"),
+    }
+    assert_eq!(
+        batch
+            .items
+            .iter()
+            .filter(|item| matches!(&item.data, ActivityData::Message(data)
+                if data.role == protocol::MessageRole::Assistant
+                    && data.status == ActivityStatus::Completed
+                    && data.text == "BYE"))
+            .count(),
+        1,
+        "the result record adds no second message; the assistant item is retained once"
+    );
+}
+
+#[test]
+fn a_result_records_trailing_text_never_masquerades_as_the_round_output() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    append(
+        &events,
+        &json!({"type":"assistant","message":{"content":[
+            {"type":"text","text":"the complete final message"}
+        ]},"uuid":"u1"}),
+    );
+    // A `result` may carry a shortened or rewritten trailing text; it is not Activity.
+    append(
+        &events,
+        &json!({"type":"result","subtype":"success","is_error":false,
+                "result":"short tail","session_id":"s",
+                "usage":{"input_tokens":1,"output_tokens":1}}),
+    );
+    drain(&mut tailer, &events);
+
+    let output = tailer
+        .latest_assistant(1)
+        .expect("observed assistant output");
+    assert!(
+        matches!(&output.data, ActivityData::Message(data)
+            if data.text == "the complete final message"),
+        "a result's text never replaces the real observed message: {output:?}"
+    );
+}
+
+#[test]
+fn nested_native_items_keep_their_parent_sequence() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    append(
+        &events,
+        &json!({"type":"assistant","message":{"content":[
+            {"type":"tool_use","id":"toolu_1","name":"Task","input":{"description":"sub"}}
+        ]},"parent_tool_use_id":null,"uuid":"u1"}),
+    );
+    append(
+        &events,
+        &json!({"type":"assistant","message":{"content":[
+            {"type":"text","text":"nested result"}
+        ]},"parent_tool_use_id":"toolu_1","uuid":"u2"}),
+    );
+    let batch = tailer.poll(&events);
+
+    let tool = batch
+        .items
+        .iter()
+        .find(|item| matches!(&item.data, ActivityData::ToolCall(data) if data.name == "Task"))
+        .expect("the parent tool call");
+    let child = batch
+        .items
+        .iter()
+        .find(|item| {
+            matches!(&item.data, ActivityData::Message(data)
+            if data.text == "nested result")
+        })
+        .expect("the nested item");
+    assert_eq!(
+        child.parent_seq,
+        Some(tool.seq),
+        "parent_tool_use_id resolves to the tool call's sequence"
+    );
+}
+
+#[test]
+fn a_late_line_from_an_older_round_never_leaks_into_the_open_round() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    tailer.begin_round(1, 0);
+    append(
+        &events,
+        &json!({"type":"assistant","message":{"content":[{"type":"text","text":"round one"}]},"uuid":"u1"}),
+    );
+    // The driver settles Round 1 and opens Round 2 before this line was drained: the line is
+    // late but its byte span still belongs to Round 1.
+    let round_one_end = std::fs::metadata(&events).unwrap().len();
+    tailer.settle_round(1, round_one_end);
+    tailer.begin_round(2, round_one_end);
+
+    let late = tailer.poll(&events);
+    assert_eq!(late.items.len(), 1);
+    assert_eq!(
+        late.items[0].round_number,
+        Some(1),
+        "the late line keeps its own Round"
+    );
+    assert!(
+        tailer.latest_assistant(2).is_none(),
+        "a late older-Round line is not the open Round's output"
+    );
+
+    append(
+        &events,
+        &json!({"type":"assistant","message":{"content":[{"type":"text","text":"round two"}]},"uuid":"u2"}),
+    );
+    tailer.poll(&events);
+    let output = tailer.latest_assistant(2).expect("Round 2 output");
+    assert!(matches!(&output.data, ActivityData::Message(data) if data.text == "round two"));
+}
+
+#[test]
+fn round_usage_does_not_require_a_baseline_or_carry_over_missing_fields() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("events.jsonl");
+    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    for (number, input) in [(1, Some(9)), (2, None), (3, Some(0))] {
+        if number > 1 {
+            tailer.begin_round(number, std::fs::metadata(&path).unwrap().len());
+        }
+        append(
+            &path,
+            &json!({"type":"result","subtype":"success","usage":{"input_tokens":input}}),
+        );
+        let end = std::fs::metadata(&path).unwrap().len();
+        tailer.poll_until(&path, end);
+        tailer.settle_round(number, end);
+        assert_eq!(
+            tailer.round_usage(number).and_then(|u| u.input_tokens),
+            input
+        );
+        assert_eq!(tailer.round_usage(number).is_none(), input.is_none());
+    }
+}
+
+#[test]
+fn codex_usage_follows_the_round_that_observed_the_native_turn() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = test_tailer(HarnessKind::Codex, ActivityCheckpoint::fresh());
+    append(
+        &events,
+        &json!({"method":"thread/started","params":{"thread":{"id":"th"}}}),
+    );
+    let turn =
+        |id: &str| json!({"method":"turn/started","params":{"threadId":"th","turn":{"id":id}}});
+    let usage = |id: &str, n: u32| json!({"method":"thread/tokenUsage/updated","params":{"threadId":"th","turnId":id,"tokenUsage":{"last":{"outputTokens":n}}}});
+    append(&events, &turn("a"));
+    append(&events, &turn("b"));
+    append(&events, &usage("a", 10));
+    let first = tailer.poll(&events);
+    assert_eq!(tailer.round_usage(1).unwrap().output_tokens, Some(10));
+    tailer.settle_round(1, first.offset);
+    tailer.begin_round(2, first.offset);
+    append(&events, &turn("c"));
+    append(&events, &usage("b", 90));
+    append(&events, &usage("c", 4));
+    tailer.poll(&events);
+    assert_eq!(tailer.round_usage(2).unwrap().output_tokens, Some(4));
 }

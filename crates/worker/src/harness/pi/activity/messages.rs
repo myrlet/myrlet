@@ -5,7 +5,7 @@ use protocol as p;
 use super::{absorb_usage, BlockState, FinalStop, MessageState, PiParser};
 use crate::activity::{
     bounded, error_event, first_string, first_u64, message_event, reasoning_event, string_field,
-    ActivityEvent, ActivityStatus, Projected, RunFacts,
+    ActivityEvent, ActivityStatus, RunFacts,
 };
 
 impl PiParser {
@@ -29,7 +29,11 @@ impl PiParser {
         });
     }
 
-    pub(super) fn update_message(&mut self, obj: &Map<String, Value>, out: &mut Vec<Projected>) {
+    pub(super) fn update_message(
+        &mut self,
+        obj: &Map<String, Value>,
+        out: &mut Vec<ActivityEvent>,
+    ) {
         if self.message.is_none() {
             self.start_message(obj);
         }
@@ -57,7 +61,7 @@ impl PiParser {
     }
 
     /// The native RPC `assistantMessageEvent`: text/thinking/tool-call start, delta and end.
-    fn apply_assistant_event(&mut self, event: &Map<String, Value>, out: &mut Vec<Projected>) {
+    fn apply_assistant_event(&mut self, event: &Map<String, Value>, out: &mut Vec<ActivityEvent>) {
         let index = event.get("contentIndex").and_then(Value::as_u64);
         match string_field(event, "type") {
             Some("text_delta") => {
@@ -108,7 +112,7 @@ impl PiParser {
         }
     }
 
-    fn ensure_thinking_block(&mut self, index: Option<u64>, out: &mut Vec<Projected>) {
+    fn ensure_thinking_block(&mut self, index: Option<u64>, out: &mut Vec<ActivityEvent>) {
         let index = index.unwrap_or(0) as usize;
         let Some((msg_key, suppressed, role)) = self
             .message
@@ -133,7 +137,7 @@ impl PiParser {
             }
         }
         let key = format!("pi-think:{msg_key}:{index}");
-        out.push(Projected::Item(reasoning_event(
+        out.push(reasoning_event(
             Some(key),
             p::ReasoningData {
                 status: ActivityStatus::Running,
@@ -142,10 +146,10 @@ impl PiParser {
                 duration_ms: None,
                 estimated_tokens: None,
             },
-        )));
+        ));
     }
 
-    fn replace_text_block(&mut self, index: usize, text: &str, out: &mut Vec<Projected>) {
+    fn replace_text_block(&mut self, index: usize, text: &str, out: &mut Vec<ActivityEvent>) {
         let Some((msg_key, role, suppressed, tool_result)) = self.message.as_ref().map(|message| {
             (
                 message.key.clone(),
@@ -173,10 +177,10 @@ impl PiParser {
         if let p::ActivityData::Message(data) = &mut event.data {
             data.status = ActivityStatus::Completed;
         }
-        out.push(Projected::Item(event));
+        out.push(event);
     }
 
-    fn apply_delta(&mut self, index: Option<u64>, delta: &Value, out: &mut Vec<Projected>) {
+    fn apply_delta(&mut self, index: Option<u64>, delta: &Value, out: &mut Vec<ActivityEvent>) {
         let Some((msg_key, role, suppressed, tool_result)) = self.message.as_ref().map(|message| {
             (
                 message.key.clone(),
@@ -234,7 +238,7 @@ impl PiParser {
                 data.status = ActivityStatus::Running;
             }
             event.status = Some(ActivityStatus::Running);
-            out.push(Projected::Item(event));
+            out.push(event);
         }
     }
 
@@ -243,7 +247,7 @@ impl PiParser {
         index: usize,
         block: &Map<String, Value>,
         final_block: bool,
-        out: &mut Vec<Projected>,
+        out: &mut Vec<ActivityEvent>,
     ) {
         let Some((msg_key, role, suppressed, tool_result)) = self.message.as_ref().map(|message| {
             (
@@ -292,7 +296,7 @@ impl PiParser {
                         data.status = status;
                     }
                     event.status = Some(status);
-                    out.push(Projected::Item(event));
+                    out.push(event);
                 }
             }
             "thinking" => {
@@ -333,7 +337,7 @@ impl PiParser {
                 } else {
                     ActivityStatus::Running
                 };
-                out.push(Projected::Item(reasoning_event(
+                out.push(reasoning_event(
                     Some(key),
                     p::ReasoningData {
                         status,
@@ -342,7 +346,7 @@ impl PiParser {
                         duration_ms: duration,
                         estimated_tokens: None,
                     },
-                )));
+                ));
             }
             "toolCall" => {
                 let (Some(id), Some(name)) = (
@@ -367,7 +371,7 @@ impl PiParser {
                 event.key = Some(key);
                 event.source_type = Some("message".to_owned());
                 event.source_subtype = Some(other.to_owned());
-                out.push(Projected::Item(event));
+                out.push(event);
             }
         }
     }
@@ -376,7 +380,7 @@ impl PiParser {
         &mut self,
         obj: &Map<String, Value>,
         facts: &mut RunFacts,
-        out: &mut Vec<Projected>,
+        out: &mut Vec<ActivityEvent>,
     ) {
         if self.message.is_none() {
             self.start_message(obj);
@@ -404,8 +408,7 @@ impl PiParser {
         if let Some(key) = &message_key {
             if self.counted_messages.insert(key.clone()) {
                 if let Some(usage) = msg.get("usage").and_then(Value::as_object) {
-                    absorb_usage(&mut self.usage, usage);
-                    facts.usage = self.usage;
+                    absorb_usage(&mut facts.usage, usage);
                 }
             }
         }
@@ -414,7 +417,7 @@ impl PiParser {
             let detail = string_field(msg, "errorMessage")
                 .or_else(|| string_field(msg, "rawStopReason"))
                 .unwrap_or("the Harness reported an error");
-            out.push(Projected::Item(error_event(detail)));
+            out.push(error_event(detail));
         }
         // The final assistant `stopReason` is this turn's terminal evidence; only a recognized
         // terminal value is conclusive, and only `agent_settled` settles the run.
@@ -428,11 +431,6 @@ impl PiParser {
                         self.apply_block(index, block, true, out);
                     }
                 }
-            }
-        }
-        if self.message.as_ref().map(|message| message.role) == Some(p::MessageRole::Assistant) {
-            if let Some(text) = self.message.as_ref().and_then(last_text) {
-                self.last_text = Some(text);
             }
         }
         self.message = None;
@@ -457,11 +455,4 @@ fn message_key(obj: &Map<String, Value>, turn: u64, index: u64) -> String {
         Some(id) => format!("pi-message:{id}"),
         None => format!("pi-message:{turn}:{index}"),
     }
-}
-
-fn last_text(message: &MessageState) -> Option<String> {
-    message.blocks.iter().rev().find_map(|block| match block {
-        BlockState::Text { text } if !text.is_empty() => Some(text.clone()),
-        _ => None,
-    })
 }

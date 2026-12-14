@@ -125,14 +125,18 @@ async fn web_detail_observation(kind: &'static str) {
     // The detail read carries Task and Delivery facts, never a live-control state.
     let detail = web.task(&id).await;
     let task = &detail["task"];
-    assert_eq!(task["status"], "dispatched", "detail: {detail}");
+    assert_eq!(task["status"], "running", "detail: {detail}");
     assert!(
         task.get("control").is_none(),
         "Task detail has no live-control state"
     );
+    assert_eq!(
+        task["rounds"]["current"], 1,
+        "the open Round is projected on the Task: {detail}"
+    );
     eprintln!(
-        "[evidence] {kind}: web detail observation: status {} activityCount {}",
-        task["status"], task["activityCount"]
+        "[evidence] {kind}: web detail observation: status {} activityCount {} round {}",
+        task["status"], task["activityCount"], task["rounds"]["current"]
     );
 
     // The read-only status route is gone; the Web UI cannot poll it.

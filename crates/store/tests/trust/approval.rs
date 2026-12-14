@@ -79,7 +79,7 @@ async fn approval_alone_admits_a_claim() {
         .unwrap();
     assert_eq!(
         store.get_task(claimed.task_id.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Dispatched)
+        protocol::TaskState::Execution(TaskStatus::Starting)
     );
 }
 

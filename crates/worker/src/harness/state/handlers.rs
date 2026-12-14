@@ -16,19 +16,22 @@ impl Machine {
         if result == Written::Ok {
             match purpose {
                 Purpose::Prompt if !self.profile.acks_prompt => {
-                    // Claude acknowledges no user message: the handover is the acceptance.
-                    self.on_response(op, Ok(NativeReply::default()));
+                    // Claude acknowledges no user message, and handing the message to the pipe
+                    // is not execution evidence: the turn stays active, but no Round opens.
+                    self.corroborate_turn(op);
+                    self.inflight.remove(&op);
                 }
-                Purpose::IdleAppend { call } if !self.profile.acks_prompt => {
-                    // The user message is on the native pipe; only the next settlement
-                    // proves the turn ran. Delivery is the honest acceptance here.
+                Purpose::IdleAppend { call, .. } if !self.profile.acks_prompt => {
+                    // The user message is on the native pipe; only a native record proves the
+                    // turn ran. Delivery is the honest acceptance, with an anticipated Round.
+                    self.corroborate_turn(op);
+                    self.inflight.remove(&op);
                     self.reply(
                         call,
                         ControlOutcome::Accepted,
                         Some(AppendDelivery::FollowUp),
                         None,
                     );
-                    self.on_response(op, Ok(NativeReply::default()));
                 }
                 _ => self.arm(Timer::Response(op), RESPONSE_BOUND),
             }
@@ -56,10 +59,11 @@ impl Machine {
                     Some(ControlReason::NativeDeliveryUnknown),
                 );
             }
-            Purpose::IdleAppend { call } => {
+            Purpose::IdleAppend { call, .. } => {
                 // The prompt never reached the Harness, so no turn started. Preserve the
                 // uncertain delivery, roll the turn bookkeeping back, and end the execution.
                 self.release_owned_turn(op);
+                self.reject_idle(op, None);
                 self.reply(
                     call,
                     ControlOutcome::Uncertain,
@@ -67,11 +71,12 @@ impl Machine {
                     Some(ControlReason::NativeDeliveryUnknown),
                 );
             }
-            _ => {}
+            Purpose::Prompt => {}
         }
         // Only a failed write means the pipe is gone; `NoActiveTurn` is a codec refusal with
         // the channel intact, so it must not force closing.
         if result == Written::Failed {
+            self.control_lost = true;
             self.start_closing();
         }
         self.advance();
@@ -83,33 +88,41 @@ impl Machine {
         };
         match purpose {
             Purpose::Prompt => match result {
-                Ok(reply) if !reply.handled => self.corroborate_turn(op),
-                Ok(_) => {
-                    // `handled` means no run started, but the ACK may be older than a newer
-                    // turn: settle only the turn this prompt still owns.
+                Ok(reply) if !reply.handled => {
+                    // A native acceptance of the startup prompt proves the run started, but a
+                    // late ACK after the turn already settled must not open a new Round.
                     if self.owns_turn(op) {
-                        self.on_settled();
+                        self.ensure_round();
+                    }
+                    self.corroborate_turn(op);
+                }
+                Ok(_) => {
+                    // `handled` means no run started: no Round is opened or settled.
+                    if self.owns_turn(op) {
+                        self.no_run();
                     }
                 }
                 Err(error) => {
                     tracing::warn!(%error, "the Harness rejected a prompt; no turn started");
                     if self.owns_turn(op) {
-                        self.on_settled();
+                        self.no_run();
                     }
                 }
             },
             // A prompt from settled manual idle is a new turn, not a settlement. A native
-            // acceptance proves the turn started; a rejection that started no turn is not
-            // a completed turn and must not manufacture one, but the still-usable execution
-            // remains available for the next Append. Pi's `handled` disposition means the
-            // Harness processed the command without starting a run (a slash or extension
-            // command), so that prompt's turn never became active and must not leave the
-            // machine stuck as `running`.
-            Purpose::IdleAppend { call } if !timed_out => match result {
+            // acceptance proves a run started, so it is execution evidence and opens the
+            // anticipated Round; the request ID was recorded when the Append was accepted, so
+            // the Round carries the exact correlation. A rejection that started no turn is
+            // not a completed turn and must not manufacture one, but the still-usable
+            // execution remains available for the next Append. Pi's `handled` disposition
+            // means the Harness processed the command without starting a run (a slash or
+            // extension command), so it is reported as a rejected input with no Round.
+            Purpose::IdleAppend { call, request_id } if !timed_out => match result {
                 Ok(reply) if reply.handled => {
                     // Definitive no-run: release the turn only while this prompt still owns
                     // it, so an older ACK can never clear a newer turn.
                     self.release_owned_turn(op);
+                    self.reject_idle(op, Some(request_id));
                     self.reply(
                         call,
                         ControlOutcome::Accepted,
@@ -119,8 +132,11 @@ impl Machine {
                     self.advance();
                 }
                 Ok(_) => {
-                    // Native acceptance corroborates the turn this prompt started; its
-                    // settlement (not this ACK) ends it.
+                    // Native acceptance is execution evidence: open the Round before its own
+                    // settlement can be observed, unless a newer turn already took ownership.
+                    if self.owns_turn(op) {
+                        self.ensure_round();
+                    }
                     self.corroborate_turn(op);
                     self.reply(
                         call,
@@ -132,26 +148,39 @@ impl Machine {
                 Err(error) => {
                     tracing::warn!(%error, "the Harness rejected an idle append; no turn started");
                     self.release_owned_turn(op);
+                    self.reject_idle(op, Some(request_id));
                     self.reply(
                         call,
                         ControlOutcome::Uncertain,
                         None,
                         Some(ControlReason::NativeRejected),
                     );
+                    // The input never started a run: report the no-start without a Round.
                     self.advance();
                 }
             },
-            Purpose::IdleAppend { .. } => {
+            Purpose::IdleAppend { request_id, .. } => {
                 // Timed out waiting for acceptance: the request was already answered
                 // `uncertain`, and absence of an ACK is uncertainty, never settlement, so
                 // the turn stays active without evidence. A late response reconciles only
                 // its own prompt: a definitive rejection or handled-no-run releases that
-                // prompt's turn (letting a latched Close drain), while acceptance only
-                // corroborates it. It never erases a newer turn and is never replayed.
+                // prompt's turn (letting a latched Close drain), while acceptance opens the
+                // anticipated Round. It never erases a newer turn and is never replayed.
                 match result {
-                    Ok(reply) if reply.handled => self.release_owned_turn(op),
-                    Ok(_) => self.corroborate_turn(op),
-                    Err(_) => self.release_owned_turn(op),
+                    Ok(reply) if reply.handled => {
+                        self.release_owned_turn(op);
+                        self.reject_idle(op, Some(request_id));
+                    }
+                    Ok(_) => {
+                        if self.owns_turn(op) {
+                            self.ensure_round();
+                        }
+                        self.corroborate_turn(op);
+                    }
+                    Err(_) => {
+                        self.release_owned_turn(op);
+                        self.reject_idle(op, Some(request_id));
+                    }
                 }
             }
             Purpose::Steer { call } if !timed_out => match result {
@@ -191,13 +220,28 @@ impl Machine {
     }
 
     pub(super) fn on_turn_started(&mut self) {
+        if self.is_usable_idle() && self.open_round.is_none() {
+            return;
+        }
+        // A native turn-start record is the authoritative proof that actual work began.
+        self.ensure_round();
         self.turn_active = true;
         self.turn_ready = true;
         // Native turn evidence now owns the active turn, not an optimistic prompt write.
         self.optimistic_prompt = None;
     }
 
+    /// One native record that proves actual execution without changing turn state (for
+    /// example a Claude assistant message). It opens the Round before the record's own work
+    /// is attributed.
+    pub(super) fn on_observation(&mut self) {
+        self.ensure_round();
+    }
+
     pub(super) fn on_settled(&mut self) {
+        // The settling record can itself be the first evidence of the Round (a turn that
+        // started and ended between observations). Open it before it is settled.
+        self.ensure_round();
         self.turn_active = false;
         self.turn_ready = false;
         // Settlement is authoritative for the turn it ends, including an optimistic one.
@@ -224,13 +268,14 @@ impl Machine {
     /// whole-execution timeout) ends it. An unresolved prompt ends the execution through the
     /// ordinary close path, exactly as control loss does, so Closing converges and Finish and
     /// Slot release follow. The prompt is never replayed and a missing ACK is never treated
-    /// as settlement.
+    /// as settlement, and no Round is opened or settled from the uncertainty.
     fn reconcile_timed_out(&mut self, op: Op) {
         if !self.owns_turn(op) {
             // Native evidence reconciled this prompt (start or settlement); nothing to do.
             return;
         }
         tracing::warn!("native prompt state was never established; ending the execution");
+        self.control_lost = true;
         self.start_closing();
         self.advance();
     }
@@ -252,7 +297,7 @@ impl Machine {
                     Some(ControlReason::NativeDeliveryUnknown),
                 );
             }
-            Purpose::IdleAppend { call } => {
+            Purpose::IdleAppend { call, .. } => {
                 // A missing ACK is uncertainty, not settlement: the write may have started a
                 // turn whose records have not been observed yet. Keep the turn active so no
                 // later prompt overlaps it and no usable idle is advertised. A settlement or

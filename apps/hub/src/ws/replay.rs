@@ -204,15 +204,16 @@ mod replay_tests {
 
     /// Seed `count` cancelled Tasks claimed by the replay Worker, all awaiting an answer.
     async fn seed_cancels(state: &HubState, count: usize) -> Vec<TaskId> {
-        let mut sql = String::new();
+        let mut sql = format!("INSERT INTO workers (worker_id,token_sha256,revoked,approval,permission_tier,roles_json,created_at_ms) VALUES ('{REPLAY_WORKER}','fixture',0,'approved','worker','[]',1);");
         let mut ids = Vec::with_capacity(count);
         for index in 0..count {
             let id = format!("task_replay_{index:04}");
             sql.push_str(&format!(
                 "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
-                 status, claimed_worker_id, cancel_state, claimed_at_ms, created_at_ms, \
-                 updated_at_ms) VALUES ('{id}', '{id}', 1, 'general', 't', '{{}}', 'cancelled', \
-                 '{REPLAY_WORKER}', NULL, 1, 1, 1);"
+                 status, cancel_state, created_at_ms, updated_at_ms) \
+                 VALUES ('{id}', '{id}', 1, 'general', 't', '{{}}', 'cancelled', NULL, 1, 1); \
+                 INSERT INTO task_claims(task_id, worker_id, slot_id, executor_kind, claimed_at_ms, claimed_context_json) \
+                 VALUES ('{id}', '{REPLAY_WORKER}', 'slot-{}', 'process', 1, '{{}}');", index+1
             ));
             ids.push(TaskId::new(id));
         }

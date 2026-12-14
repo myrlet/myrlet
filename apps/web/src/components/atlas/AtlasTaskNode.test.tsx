@@ -4,13 +4,19 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { SnapshotTaskSummary } from "../../api/types";
 import { formatDuration } from "../../format";
 
-import { makeSnapshot, makeWorker } from "../../test/fixtures";
+import { makeSnapshot, makeWorker, emptyRoundStats } from "../../test/fixtures";
+import type { RoundStats } from "../../api/types";
 import { AtlasTaskNode } from "./AtlasTaskNode";
 
 afterEach(cleanup);
 
 const NOOP = (): void => undefined;
 const CREATED_MS = 1_700_000_000_000;
+
+/** Derived Round statistics with a reported step count. */
+function rounds(completedSteps: number, knownSteps: number): RoundStats {
+  return emptyRoundStats({ current: null, observed: 1, settled: 1, completedSteps, knownSteps });
+}
 
 function cardElement(task: SnapshotTaskSummary, selected: boolean) {
   return (
@@ -55,20 +61,20 @@ function visibleFacts(container: HTMLElement): readonly string[] {
 }
 
 describe("Atlas Task card information allocation", () => {
-  it("renders dispatched cards with a state anchor, explicit status label, and accessible name", () => {
+  it("renders running cards with a state anchor, explicit status label, and accessible name", () => {
     const task = makeSnapshot("task-status", {
       title: "Status marker",
-      status: "dispatched",
+      status: "running",
     });
     const { container } = renderCard(task);
     const state = container.querySelector(".triage-head > span:nth-child(2)");
     const anchor = container.querySelector(".task-card-status");
     const node = container.querySelector(".triage-open");
 
-    expect(anchor?.getAttribute("data-status")).toBe("dispatched");
-    expect(state?.textContent).toBe("Dispatched");
-    expect(anchor?.getAttribute("aria-label")).toBe("Dispatched");
-    expect(node?.getAttribute("aria-label")).toContain("Dispatched");
+    expect(anchor?.getAttribute("data-status")).toBe("running");
+    expect(state?.textContent).toBe("Running");
+    expect(anchor?.getAttribute("aria-label")).toBe("Running");
+    expect(node?.getAttribute("aria-label")).toContain("Running");
   });
 
   it("renders a draft as captured but not released, never as a held execution", () => {
@@ -115,17 +121,13 @@ describe("Atlas Task card information allocation", () => {
     expect(selectedNode?.style.height).toBe("208px");
   });
 
-  it("moves from Progress counts to compact elapsed archive when the Snapshot finishes", () => {
+  it("moves from Round step counts to compact elapsed archive when the Snapshot finishes", () => {
     const dispatched = makeSnapshot("task-running", {
       title: "Long running",
-      status: "dispatched",
+      status: "running",
       createdAtMs: CREATED_MS,
       updatedAtMs: CREATED_MS + 30_000,
-      progressSummary: {
-        resolvedSteps: 3,
-        totalSteps: 5,
-        percentage: 60,
-      },
+      rounds: rounds(3, 5),
     });
 
     const view = renderCard(dispatched, true);
@@ -161,13 +163,13 @@ describe("Atlas Task card information allocation", () => {
   it("surfaces activity count, subtree progress, and an offline Worker honestly", () => {
     const task = makeSnapshot("task-rich", {
       title: "Rich snapshot card",
-      status: "dispatched",
+      status: "running",
       claimedWorkerId: "DWK66XEHX3X2QJ67",
       slotId: "slot-2",
       executorKind: "codex",
       activityCount: 113,
       sourceTaskId: "task-prev",
-      subtree: { total: 5, draft: 0, finished: 2, dispatched: 1, queued: 1, held: 1, cancelled: 0 },
+      subtree: { total: 5, draft: 0, finished: 2, starting: 0, running: 0, idle: 0, closing: 0, queued: 1, held: 1, cancelled: 0 },
     });
     const { container } = render(
       <AtlasTaskNode
@@ -196,7 +198,7 @@ describe("Atlas Task card information allocation", () => {
 
     expect(container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("Slot 2");
 
-    expect(textOf(container, ".triage-body")).toBe("Worker offline · last observed");
+    expect(textOf(container, ".triage-body")).toBe("Running · Worker offline");
   });
 
   it("never fabricates a cancelled duration and formats a recorded one once", () => {
@@ -238,7 +240,7 @@ describe("Atlas Task card information allocation", () => {
       createdAtMs: CREATED_MS,
       finishedAtMs: CREATED_MS + 125_000,
       archivedAtMs: CREATED_MS + 130_000,
-      progressSummary: { resolvedSteps: 4, totalSteps: 5, percentage: 80 },
+      rounds: rounds(4, 5),
     });
     const { container } = render(
       <AtlasTaskNode
@@ -268,7 +270,7 @@ describe("Atlas Task card information allocation", () => {
       title: "Micro with steps",
       status: "finished",
       executorKind: "codex",
-      progressSummary: { resolvedSteps: 4, totalSteps: 5, percentage: 80 },
+      rounds: rounds(4, 5),
     });
     const view1 = renderCard(withSteps);
     expect(textOf(view1.container, ".triage-footer")).toContain("4/5 steps");
@@ -280,7 +282,7 @@ describe("Atlas Task card information allocation", () => {
       title: "Micro without steps",
       status: "finished",
       executorKind: null,
-      progressSummary: null,
+      rounds: emptyRoundStats(),
     });
     const view2 = renderCard(withoutSteps);
     expect(view2.container.querySelector(".task-card-steps")).toBeNull();
@@ -291,7 +293,7 @@ describe("Atlas Task card information allocation", () => {
     const heldBlocked = makeSnapshot("task-micro-held", {
       title: "Held waiting on dep",
       status: "held",
-      blockedBy: [{ taskId: "dep-alpha-001", status: "dispatched" }],
+      blockedBy: [{ taskId: "dep-alpha-001", status: "running" }],
     });
     const view3 = renderCard(heldBlocked);
     expect(view3.container.querySelector(".triage-body")?.textContent).toContain("Blocked by");
@@ -301,7 +303,7 @@ describe("Atlas Task card information allocation", () => {
       title: "Cancelled after 6/6 steps",
       status: "cancelled",
       cancelState: "uncertain",
-      progressSummary: { resolvedSteps: 6, totalSteps: 6, percentage: 100 },
+      rounds: rounds(6, 6),
     });
     const view4 = renderCard(cancelledWithSteps);
     expect(view4.container.querySelector(".atlas-cancel-label")?.textContent).toBe("Uncertain");
@@ -343,7 +345,7 @@ describe("Atlas Task card information allocation", () => {
       kind: "coordination",
       status: "finished",
       title: "Release group",
-      subtree: { total: 2, draft: 0, held: 0, queued: 0, dispatched: 0, finished: 1, cancelled: 1 },
+      subtree: { total: 2, draft: 0, held: 0, queued: 0, starting: 0, running: 0, idle: 0, closing: 0, finished: 1, cancelled: 1 },
     });
     const { container } = renderCard(task);
     const label = container.querySelector(".triage-open")?.getAttribute("aria-label") ?? "";
@@ -362,7 +364,7 @@ describe("Atlas Task card information allocation", () => {
       kind: "coordination",
       status: "pending",
       title: "Empty group",
-      subtree: { total: 0, draft: 0, held: 0, queued: 0, dispatched: 0, finished: 0, cancelled: 0 },
+      subtree: { total: 0, draft: 0, held: 0, queued: 0, starting: 0, running: 0, idle: 0, closing: 0, finished: 0, cancelled: 0 },
     });
     const { container } = renderCard(task);
 

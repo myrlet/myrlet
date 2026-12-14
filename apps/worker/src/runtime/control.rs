@@ -91,20 +91,22 @@ impl RuntimeCore {
 }
 
 /// Sample each configured adapter once without waiting on native I/O.
-pub(super) fn execution_states(core: &RuntimeCore) -> Vec<protocol::ExecutionStateSample> {
+///
+/// Only the serialized driver's `control_available` flag is sampled — never an Execution
+/// state — so a heartbeat carries freshness (the Task IDs whose native control channel is
+/// currently usable) rather than a business transition.
+pub(super) fn live_control_task_ids(core: &RuntimeCore) -> Vec<protocol::TaskId> {
     let registry = &core.registry;
     let control_lost = |task_id: &protocol::TaskId| {
         registry
             .get(task_id)
             .is_some_and(|entry| entry.control_lost())
     };
-    let mut samples = Vec::new();
+    let mut ids = Vec::new();
     for adapter in core.adapters.values() {
-        for (task_id, state) in adapter.execution_states(&control_lost) {
-            samples.push(protocol::ExecutionStateSample { task_id, state });
-        }
+        ids.extend(adapter.live_control_task_ids(&control_lost));
     }
-    samples
+    ids
 }
 
 async fn bounded_control(

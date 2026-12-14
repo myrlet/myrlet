@@ -21,6 +21,7 @@ mod tests;
 
 pub(crate) use paths::TaskPaths;
 pub use record::{
-    CancelReport, LocalTaskRecord, PendingArtifact, PendingLink, PendingProgress, PendingResult,
+    CancelReport, LifecycleQueue, LocalRound, LocalTaskRecord, PendingArtifact, PendingLink,
+    PendingProgress, PendingResult, RoundProgress, RECORD_VERSION,
 };
 pub use store::{StoreError, TaskStore};

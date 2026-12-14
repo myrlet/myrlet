@@ -12,7 +12,7 @@ it("names only visible live cards and clears names when the transition finishes"
   const stage = document.createElement("div");
   stage.className = "atlas-stage";
   document.body.append(stage);
-  const cards = ["queued", "held", "draft", "dispatched", "finished", "cancelled", "queued"].map((status, index) => {
+  const cards = ["queued", "held", "draft", "running", "finished", "cancelled", "queued"].map((status, index) => {
     const card = document.createElement("div");
     card.className = "atlas-node";
     card.dataset.status = status;

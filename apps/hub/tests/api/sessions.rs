@@ -98,7 +98,7 @@ async fn same_worker_recovers_claim_after_reconnect() {
         200
     );
     let committed = hub.get_admin(&format!("/v1/tasks/{id}")).await.1["task"].clone();
-    assert_eq!(committed["status"], "dispatched");
+    assert_eq!(committed["status"], "starting");
     let (_socket, newer) = hub.connect(&worker, &cred).await;
     let (code, replay) = hub
         .post_worker("/v1/worker/claim", &cred, &newer, &claim)

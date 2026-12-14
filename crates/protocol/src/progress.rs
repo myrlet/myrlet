@@ -1,13 +1,14 @@
-//! Progress and Finish reporting: the Harness-authored step snapshot, its normalized
-//! report, derived summary, and the latest-value wire form.
+//! Round-local Progress reporting: the Harness-authored step snapshot, its normalized
+//! report, and the latest-value wire form.
 //!
 //! The Worker owns full Progress validation and normalization at the file boundary.
 //! The Hub only checks the HTTP envelope and bounds the normalized report it stores.
 //! Every Worker write is bound to the current connection by the `Myrlet-Connection-Id`
-//! header, not by an epoch field in the body; the body carries only Task-scoped facts.
+//! header, not by an epoch field in the body; the body carries only Task- and Round-scoped
+//! facts. A Task's derived Progress view is the set of its Round snapshots, never a stored
+//! Task-level value.
 
 use crate::id::TaskId;
-use crate::task::TaskStatus;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -135,10 +136,8 @@ impl ProgressFileDocument {
         serde_json::to_vec(self).map_err(ProgressValidationError::Encode)
     }
 
-    /// Derived read summary for Task lists and the Global Snapshot.
-    ///
-    /// `percentage` is the integer floor of `100 × resolved / total`, or `null` for an
-    /// empty plan.
+    /// Step counts for one Round snapshot. It is a Round-local observation: the Task-level
+    /// aggregate is [`crate::round::RoundStats`], derived across Rounds.
     pub fn summary(&self) -> ProgressSummary {
         let total_steps = self.progress.len() as u32;
         let resolved_steps = self
@@ -156,13 +155,13 @@ impl ProgressFileDocument {
     }
 }
 
-/// Derived per-Task Progress counts carried by Task lists and Snapshot summaries.
+/// Step counts for one Round's latest accepted Progress snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProgressSummary {
     /// Steps whose status is `done` or `skipped`.
     pub resolved_steps: u32,
-    /// Every step in the latest accepted report.
+    /// Every step in the latest accepted report for this Round.
     pub total_steps: u32,
     /// Integer floor of `100 × resolvedSteps / totalSteps`; `null` for an empty plan.
     pub percentage: Option<u32>,
@@ -170,12 +169,13 @@ pub struct ProgressSummary {
 
 /// Worker HTTP Progress report: one flat envelope around a normalized step report.
 ///
-/// The Worker is the Task's single Progress writer: each accepted report replaces the
-/// Hub's one stored value. There is no Progress history and no clear operation.
+/// The Worker is the Task's single Progress writer, but a Progress snapshot is Round-local:
+/// each report names the Round it belongs to and replaces that Round's one latest value.
+/// There is no Progress history and no clear operation, and no Task-level aggregate.
 ///
-/// The HTTP envelope stays wire-shape strict: only `observedAtMs` plus the flattened
-/// report members are accepted, and any other top-level member (a stale `epoch` or
-/// legacy `text`, say) is rejected. Unknown *step* members remain tolerated because
+/// The HTTP envelope stays wire-shape strict: only `observedAtMs`, `roundNumber`, plus the
+/// flattened report members are accepted, and any other top-level member (a stale `epoch`
+/// or legacy `text`, say) is rejected. Unknown *step* members remain tolerated because
 /// `ProgressStep` owns that file-boundary contract; the Worker normalizes them away
 /// before forwarding. `#[serde(flatten)]` cannot be combined with `deny_unknown_fields`,
 /// so the manual `Deserialize` below enforces the closed envelope for reads while the
@@ -183,8 +183,10 @@ pub struct ProgressSummary {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProgressReportRequest {
-    /// Monotonic Worker stamp; the Hub rejects a value older than the stored one.
+    /// Monotonic Worker stamp; the Hub rejects a value older than the Round's stored one.
     pub observed_at_ms: i64,
+    /// The Task-local Round this snapshot belongs to. Step indices are Round-local.
+    pub round_number: u32,
     /// The validated report, flattened onto the wire beside `observedAtMs`.
     #[serde(flatten)]
     pub report: ProgressFileDocument,
@@ -200,12 +202,14 @@ impl<'de> Deserialize<'de> for ProgressReportRequest {
         #[serde(rename_all = "camelCase", deny_unknown_fields)]
         struct Envelope {
             observed_at_ms: i64,
+            round_number: u32,
             progress: Vec<ProgressStep>,
         }
 
         let envelope = Envelope::deserialize(deserializer)?;
         Ok(ProgressReportRequest {
             observed_at_ms: envelope.observed_at_ms,
+            round_number: envelope.round_number,
             report: ProgressFileDocument {
                 progress: envelope.progress,
             },
@@ -214,9 +218,12 @@ impl<'de> Deserialize<'de> for ProgressReportRequest {
 }
 
 impl ProgressReportRequest {
-    /// Hub-side minimal check: only the normalized known-report bound. Full step
-    /// validation and normalization run once at the Worker boundary.
+    /// Hub-side minimal check: a positive Round number and only the normalized known-report
+    /// bound. Full step validation and normalization run once at the Worker boundary.
     pub fn validate(&self) -> Result<(), ProgressValidationError> {
+        if self.round_number == 0 {
+            return Err(ProgressValidationError::ZeroRound);
+        }
         if self.report.canonical_bytes()?.len() > MAX_PROGRESS_REPORT_BYTES {
             return Err(ProgressValidationError::ReportTooLarge);
         }
@@ -224,30 +231,18 @@ impl ProgressReportRequest {
     }
 }
 
-/// Acknowledgement of an accepted Progress report; `duplicate` marks an equal replay.
+/// Acknowledgement of an accepted Round Progress report; `duplicate` marks an equal replay.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProgressReceipt {
     pub task_id: TaskId,
+    /// The Round the accepted snapshot belongs to.
+    pub round_number: u32,
     pub accepted_at_ms: i64,
-    /// Immutable Hub receipt time of the first accepted Progress report; it marks receipt
-    /// of that report, not the Harness execution start.
+    /// Immutable Hub receipt time of the Round's first accepted Progress report; it marks
+    /// receipt of that report, not the Harness execution start.
     pub first_accepted_at_ms: i64,
     pub duplicate: bool,
-}
-
-/// Worker HTTP Finish report. Outcome-free: no success/failure flag or summary.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FinishReportRequest {}
-
-/// Acknowledgement of a Finish report; `changed: false` marks an idempotent replay.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FinishReceipt {
-    pub task_id: TaskId,
-    pub task_status: TaskStatus,
-    pub changed: bool,
 }
 
 /// Rejection reasons for a Progress file or report.
@@ -259,6 +254,8 @@ pub enum ProgressValidationError {
     InvalidJson(#[source] serde_json::Error),
     #[error("normalized progress report exceeds the maximum size")]
     ReportTooLarge,
+    #[error("progress reports name a Round starting at 1")]
+    ZeroRound,
     #[error("progress step index must be a positive integer")]
     ZeroIndex,
     #[error("progress step index {0} is duplicated")]

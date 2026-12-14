@@ -1,5 +1,5 @@
 //! Authenticated outbound WSS transport to Hub: verified TLS, bearer upgrade request,
-//! and bounded `myrlet.worker/1` frame encode/decode helpers.
+//! and bounded `myrlet.worker/2` frame encode/decode helpers.
 
 use std::io;
 use std::pin::Pin;
@@ -228,9 +228,9 @@ pub enum WssError {
     FrameTooLarge(usize),
     #[error("frame is not a UTF-8 JSON document: {0}")]
     Frame(String),
-    #[error("frame does not use myrlet.worker/1 (got {0:?})")]
+    #[error("frame does not use myrlet.worker/2 (got {0:?})")]
     Protocol(String),
-    #[error("frame is not a valid myrlet.worker/1 envelope")]
+    #[error("frame is not a valid myrlet.worker/2 envelope")]
     Decode(#[source] serde_json::Error),
     #[error("frame could not be encoded")]
     Encode(#[source] serde_json::Error),

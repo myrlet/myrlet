@@ -1,7 +1,8 @@
-//! The stored Task row: every column read back into one typed struct.
+//! The stored Task row plus its one retained claim.
 //!
-//! The row carries the claim, the latest Result, the activity Summary, and the one run
-//! record as typed JSON; `storage.md#tables` owns that shape.
+//! Claim facts live on `task_claims`, not on the Task row. A released claim stays readable
+//! for history, so authorization and presentation both join the last claim. `storage.md`
+//! owns this shape.
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -15,26 +16,64 @@ use crate::error::StoreError;
 macro_rules! task_columns {
     ($($extra:literal),* $(,)?) => {
         concat!(
-            "id, parent_task_id, root_task_id, depth, source_task_id, space_id, \
-             title, status, trigger_at_ms, repeat_every_seconds, owner_worker_id, claimed_worker_id, slot_id, executor_kind, \
-             claimed_at_ms, cancel_state, cancel_reason, deliverable_result_sha256, \
-             deliverable_result_observed_at_ms, deliverable_result_recorded_at_ms, \
-             created_at_ms, updated_at_ms, \
-             finished_at_ms, terminal_at_ms, archived_at_ms"
+            "t.id, t.parent_task_id, t.root_task_id, t.depth, t.source_task_id, t.space_id, \
+             t.title, t.status, t.trigger_at_ms, t.repeat_every_seconds, t.owner_worker_id, \
+             t.cancel_state, t.cancel_reason, t.deliverable_result_sha256, \
+             t.deliverable_result_observed_at_ms, t.deliverable_result_recorded_at_ms, \
+             t.created_at_ms, t.updated_at_ms, \
+             t.finished_at_ms, t.terminal_at_ms, t.archived_at_ms"
             $(, ", ", $extra)*
         )
     };
 }
 
+/// Claim columns every projection reads; the full projection adds the context snapshot.
+pub(crate) const CLAIM_SUMMARY_COLUMNS: &str = "c.worker_id, c.slot_id, c.executor_kind, \
+     c.claimed_at_ms, c.lifecycle_seq, c.lifecycle_digest, c.pending_start_request_id, \
+     c.last_rejected_request_id, c.released_at_ms";
+
+pub(crate) const CLAIM_FULL_COLUMNS: &str = "c.worker_id, c.slot_id, c.executor_kind, \
+     c.claimed_at_ms, c.claimed_context_json, c.lifecycle_seq, c.lifecycle_digest, \
+     c.pending_start_request_id, c.last_rejected_request_id, c.run_json, c.released_at_ms";
+
 /// Columns every summary projection reads; full rows append the stored definition and
 /// Deliverable bodies to the same base list.
 pub(crate) const TASK_SUMMARY_COLUMNS: &str = task_columns!();
-pub(crate) const TASK_COLUMNS: &str = task_columns!(
-    "run_json",
-    "definition_json",
-    "deliverable_result_markdown",
-    "deliverable_summary"
-);
+pub(crate) const TASK_COLUMNS: &str =
+    task_columns!("t.definition_json", "t.deliverable_result_markdown");
+
+/// `SELECT ... FROM tasks t LEFT JOIN task_claims c` for summary projections.
+pub(crate) fn summary_select() -> String {
+    format!("SELECT {TASK_SUMMARY_COLUMNS}, {CLAIM_SUMMARY_COLUMNS} FROM tasks t LEFT JOIN task_claims c ON c.task_id = t.id")
+}
+
+/// The full projection, including the stored definition, Result body, and claim context.
+pub(crate) fn full_select() -> String {
+    format!("SELECT {TASK_COLUMNS}, {CLAIM_FULL_COLUMNS} FROM tasks t LEFT JOIN task_claims c ON c.task_id = t.id")
+}
+
+/// One retained claim row, released or active.
+#[derive(Debug, Clone)]
+pub struct ClaimRow {
+    pub worker_id: WorkerId,
+    pub slot_id: SlotId,
+    pub executor_kind: ExecutorKind,
+    pub claimed_at_ms: i64,
+    pub context_json: Option<String>,
+    pub lifecycle_seq: u64,
+    pub lifecycle_digest: Option<String>,
+    pub pending_start_request_id: Option<String>,
+    pub last_rejected_request_id: Option<String>,
+    pub run: Option<RunRecord>,
+    pub released_at_ms: Option<i64>,
+}
+
+impl ClaimRow {
+    /// Whether the claim still owns its Slot (Finish has not proven execution gone).
+    pub fn is_active(&self) -> bool {
+        self.released_at_ms.is_none()
+    }
+}
 
 /// Stored Task row before derived enrichment.
 #[derive(Debug, Clone)]
@@ -52,10 +91,7 @@ pub struct TaskRow {
     /// NULL denotes the coordination kind. Its display state only exists on reads.
     pub status: Option<TaskStatus>,
     pub owner_worker_id: Option<WorkerId>,
-    pub claimed_worker_id: Option<WorkerId>,
-    pub slot_id: Option<SlotId>,
-    pub executor_kind: Option<ExecutorKind>,
-    pub claimed_at_ms: Option<i64>,
+    pub claim: Option<ClaimRow>,
     pub cancel_state: Option<CancelState>,
     pub cancel_reason: Option<String>,
     pub deliverable_result_markdown: Option<String>,
@@ -63,8 +99,6 @@ pub struct TaskRow {
     /// The Worker stamp ordering Result writes; never exposed on the wire.
     pub deliverable_result_observed_at_ms: Option<i64>,
     pub deliverable_result_recorded_at_ms: Option<i64>,
-    pub deliverable_summary: Option<String>,
-    pub run: Option<RunRecord>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     pub finished_at_ms: Option<i64>,
@@ -81,6 +115,27 @@ impl TaskRow {
             status: self.status,
             owner_worker_id: self.owner_worker_id,
         }
+    }
+
+    /// The claiming Worker for reads and authorization, even after release.
+    pub fn claimed_worker_id(&self) -> Option<&WorkerId> {
+        self.claim.as_ref().map(|claim| &claim.worker_id)
+    }
+
+    pub fn slot_id(&self) -> Option<&SlotId> {
+        self.claim.as_ref().map(|claim| &claim.slot_id)
+    }
+
+    pub fn executor_kind(&self) -> Option<ExecutorKind> {
+        self.claim.as_ref().map(|claim| claim.executor_kind)
+    }
+
+    pub fn claimed_at_ms(&self) -> Option<i64> {
+        self.claim.as_ref().map(|claim| claim.claimed_at_ms)
+    }
+
+    pub fn run(&self) -> Option<&RunRecord> {
+        self.claim.as_ref().and_then(|claim| claim.run.as_ref())
     }
 
     pub(crate) fn claim_definition(&self, conn: &Connection) -> Result<TaskDefinition, StoreError> {
@@ -108,7 +163,7 @@ pub(crate) fn task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
     read_row(row, true)
 }
 
-/// Summary queries omit the three large text fields from the projection. Never use this for full reads.
+/// Summary queries omit the large text fields from the projection. Never use for full reads.
 pub(crate) fn summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
     read_row(row, false)
 }
@@ -132,11 +187,7 @@ fn read_row(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<TaskRow> {
                 .ok_or_else(|| corrupt("cancel_state", format!("unknown cancel state {raw}")))
         })
         .transpose()?;
-    let executor_kind: Option<String> = row.get("executor_kind")?;
-    let executor_kind = executor_kind
-        .as_deref()
-        .map(|raw| parse_executor_kind("executor_kind", raw))
-        .transpose()?;
+    let claim = read_claim(row, full)?;
     Ok(TaskRow {
         id: TaskId::new(row.get::<_, String>("id")?),
         parent_task_id: row
@@ -160,12 +211,7 @@ fn read_row(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<TaskRow> {
         owner_worker_id: row
             .get::<_, Option<String>>("owner_worker_id")?
             .map(WorkerId::new),
-        claimed_worker_id: row
-            .get::<_, Option<String>>("claimed_worker_id")?
-            .map(WorkerId::new),
-        slot_id: row.get::<_, Option<String>>("slot_id")?.map(SlotId::new),
-        executor_kind,
-        claimed_at_ms: row.get("claimed_at_ms")?,
+        claim,
         cancel_state,
         cancel_reason: row.get("cancel_reason")?,
         deliverable_result_markdown: if full {
@@ -176,26 +222,52 @@ fn read_row(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<TaskRow> {
         deliverable_result_sha256: row.get("deliverable_result_sha256")?,
         deliverable_result_observed_at_ms: row.get("deliverable_result_observed_at_ms")?,
         deliverable_result_recorded_at_ms: row.get("deliverable_result_recorded_at_ms")?,
-        deliverable_summary: if full {
-            row.get("deliverable_summary")?
-        } else {
-            None
-        },
-        run: if full {
-            row.get::<_, Option<String>>("run_json")?
-                .map(|json| {
-                    serde_json::from_str(&json).map_err(|e| corrupt("run_json", e.to_string()))
-                })
-                .transpose()?
-        } else {
-            None
-        },
         created_at_ms: row.get("created_at_ms")?,
         updated_at_ms: row.get("updated_at_ms")?,
         finished_at_ms: row.get("finished_at_ms")?,
         terminal_at_ms: row.get("terminal_at_ms")?,
         archived_at_ms: row.get("archived_at_ms")?,
     })
+}
+
+fn read_claim(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<Option<ClaimRow>> {
+    let Some(worker_id) = row.get::<_, Option<String>>("worker_id")? else {
+        return Ok(None);
+    };
+    let executor_kind: String = row.get("executor_kind")?;
+    let executor_kind = ExecutorKind::parse(&executor_kind).ok_or_else(|| {
+        corrupt(
+            "executor_kind",
+            format!("unknown executor kind {executor_kind}"),
+        )
+    })?;
+    let lifecycle_seq: i64 = row.get("lifecycle_seq")?;
+    let lifecycle_seq = u64::try_from(lifecycle_seq)
+        .map_err(|_| corrupt("lifecycle_seq", "stored lifecycle sequence is negative"))?;
+    let run = if full {
+        row.get::<_, Option<String>>("run_json")?
+            .map(|json| serde_json::from_str(&json).map_err(|e| corrupt("run_json", e.to_string())))
+            .transpose()?
+    } else {
+        None
+    };
+    Ok(Some(ClaimRow {
+        worker_id: WorkerId::new(worker_id),
+        slot_id: SlotId::new(row.get::<_, String>("slot_id")?),
+        executor_kind,
+        claimed_at_ms: row.get("claimed_at_ms")?,
+        context_json: if full {
+            row.get("claimed_context_json")?
+        } else {
+            None
+        },
+        lifecycle_seq,
+        lifecycle_digest: row.get("lifecycle_digest")?,
+        pending_start_request_id: row.get("pending_start_request_id")?,
+        last_rejected_request_id: row.get("last_rejected_request_id")?,
+        run,
+        released_at_ms: row.get("released_at_ms")?,
+    }))
 }
 
 /// A stored value that no longer parses: reported as SQLite conversion failure so the
@@ -225,12 +297,8 @@ fn corrupt(column: &'static str, message: impl Into<String>) -> rusqlite::Error 
     )
 }
 
-fn parse_executor_kind(column: &'static str, raw: &str) -> rusqlite::Result<ExecutorKind> {
-    ExecutorKind::parse(raw).ok_or_else(|| corrupt(column, format!("unknown executor kind {raw}")))
-}
-
 pub fn load_task(conn: &Connection, task_id: &TaskId) -> Result<TaskRow, StoreError> {
-    let sql = format!("SELECT {TASK_COLUMNS} FROM tasks WHERE id = ?1");
+    let sql = format!("{} WHERE t.id = ?1", full_select());
     conn.query_row(&sql, params![task_id.as_str()], task_row)
         .optional()?
         .ok_or(StoreError::NotFound)
@@ -253,7 +321,8 @@ pub(crate) fn list_task_rows(conn: &Connection, limit: usize) -> Result<Vec<Task
 
 fn all_task_rows_sql() -> String {
     format!(
-        "SELECT {TASK_SUMMARY_COLUMNS} FROM tasks ORDER BY created_at_ms DESC, id DESC LIMIT ?1"
+        "{} ORDER BY t.created_at_ms DESC, t.id DESC LIMIT ?1",
+        summary_select()
     )
 }
 

@@ -41,6 +41,14 @@ export interface ActivityTabViewProps {
   readonly onOpenWide?: (seq: number | null) => void;
   readonly initialErrors?: boolean;
   readonly focusSeq?: number | null;
+  /** When set, the timeline is one Round's page and never claims a Task-wide total. */
+  readonly round?: number | null;
+  /**
+   * Mark items whose reported `parentSeq` is visible above them as native
+   * children of that parent. Grouping is presentation only: seq order, counts,
+   * cursors and expansion are unchanged.
+   */
+  readonly groupNative?: boolean;
 }
 
 export function ActivityTabView(props: ActivityTabViewProps) {
@@ -54,8 +62,11 @@ function ActivityTimeline({
   onOpenWide,
   focusSeq = null,
   initialErrors = false,
+  round = null,
+  groupNative = false,
 }: ActivityTabViewProps) {
   const hasTimeline = task.activityCount > 0 || activity.items.length > 0;
+  const roundScoped = round !== null;
   /*
    * A captured timeline that is not read yet is pending on the first paint too:
    * `activityCount` already proves items exist, so an opened tab states that it
@@ -124,6 +135,31 @@ function ActivityTimeline({
     () => activity.items.filter((item) => matchesFilter(item, filter) && matchesSearch(item, trimmedQuery)),
     [activity.items, filter, trimmedQuery],
   );
+  // Group only complete, observed native turn spans. A missing boundary, a second
+  // start, or conflicting native IDs leaves those rows directly under the Round.
+  const nativeChildren = useMemo(() => {
+    const children = new Set<number>();
+    if (!groupNative) return children;
+    const visible = new Set(shownItems.map((item) => item.seq));
+    let start: ActivityItem | null = null;
+    let entries: number[] = [];
+    for (const item of activity.items) {
+      if (item.parentSeq != null && item.parentSeq < item.seq && visible.has(item.parentSeq)) children.add(item.seq);
+      if (item.kind === "lifecycle" && item.data.scope === "turn") {
+        if (item.data.phase === "start") {
+          start = item;
+        } else {
+          if (start && visible.has(start.seq) && visible.has(item.seq) &&
+              (start.sourceId == null || item.sourceId == null || start.sourceId === item.sourceId)) {
+            for (const seq of entries) children.add(seq);
+          }
+          start = null;
+        }
+        entries = [];
+      } else if (start !== null) entries.push(item.seq);
+    }
+    return children;
+  }, [activity.items, groupNative, shownItems]);
 
   const showContext = (seq: number): void => {
     setFilter("all");
@@ -241,8 +277,7 @@ function ActivityTimeline({
   }
   return (
     <section className="detail-section detail-section-inline log-stream">
-      <div ref={controlsRef} className="activity-controls activity-controls-unified">
-        <div className="log-controls">
+      <div ref={controlsRef} className="activity-controls activity-controls-unified">        <div className="log-controls">
           <div className="log-filters" role="group" aria-label="Filter Activity">
             {ACTIVITY_FILTERS.map((entry) => (
               <button
@@ -261,11 +296,17 @@ function ActivityTimeline({
           </div>
           <span
             className="activity-count tabular"
-            title={`Loaded ${activity.items.length} of ${task.activityCount}`}
+            title={
+              roundScoped
+                ? `Loaded ${activity.items.length} entries from Round ${round}`
+                : `Loaded ${activity.items.length} of ${task.activityCount}`
+            }
           >
-            {jumpToLatest && activity.hasMore
-              ? `Loading ${activity.items.length}/${task.activityCount}`
-              : `${shownItems.length}/${task.activityCount}`}
+            {roundScoped
+              ? `${shownItems.length} in Round ${round}`
+              : jumpToLatest && activity.hasMore
+                ? `Loading ${activity.items.length}/${task.activityCount}`
+                : `${shownItems.length}/${task.activityCount}`}
           </span>
           <div className="activity-toolbar-utilities">
             <button
@@ -362,7 +403,9 @@ function ActivityTimeline({
                 ? "Loading Activity…"
                 : hasTimeline
                   ? "Activity is not loaded yet."
-                  : "No Activity captured yet."}
+                  : roundScoped
+                    ? `No Activity was captured for Round ${round}.`
+                    : "No Activity captured yet."}
             </p>
           </div>
         )
@@ -397,6 +440,7 @@ function ActivityTimeline({
                   <ActivityRow
                     key={entry.item.seq}
                     item={entry.item}
+                    nativeChild={nativeChildren.has(entry.item.seq)}
                     expanded={expanded.has(entry.item.seq)}
                     onToggle={toggle}
                     onCopyText={onCopyText}
@@ -427,6 +471,7 @@ function ActivityTimeline({
                           <ActivityRow
                             key={item.seq}
                             item={item}
+                            nativeChild={nativeChildren.has(item.seq)}
                             expanded={expanded.has(item.seq)}
                             onToggle={toggle}
                             onCopyText={onCopyText}
@@ -470,7 +515,7 @@ function ActivityTimeline({
           </button>
         </div>
       ) : null}
-      {task.status === "dispatched" && task.run?.endedAtMs == null && away && (
+      {task.status === "running" && task.run?.endedAtMs == null && away && (
         <button className="jump-live" onClick={jumpToLive}>
           ↓ Jump to live{offscreenNewCount ? ` · ${offscreenNewCount}` : ""}
         </button>

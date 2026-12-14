@@ -6,7 +6,7 @@ use rusqlite::Connection;
 use protocol::{TaskArchiveFilter, TaskCursor, TaskListQuery};
 
 use crate::error::StoreError;
-use crate::task_row::{summary_row, TaskRow, TASK_SUMMARY_COLUMNS};
+use crate::task_row::{summary_row, TaskRow, CLAIM_SUMMARY_COLUMNS, TASK_SUMMARY_COLUMNS};
 
 /// The cursor continuation, applied only to the list page and never to the count.
 const CURSOR_CLAUSE: &str = "(t.created_at_ms < ? OR (t.created_at_ms = ? AND t.id < ?))";
@@ -32,7 +32,9 @@ fn base_filter(query: &TaskListQuery) -> (Vec<&'static str>, Vec<Value>) {
         values.push(Value::Text(space_id.as_str().to_owned()));
     }
     if let Some(worker) = &query.claimed_worker_id {
-        clauses.push("t.claimed_worker_id = ?");
+        clauses.push(
+            "EXISTS (SELECT 1 FROM task_claims c WHERE c.task_id = t.id AND c.worker_id = ?)",
+        );
         values.push(Value::Text(worker.as_str().to_owned()));
     }
     if let Some(worker) = &query.owner_worker_id {
@@ -89,7 +91,8 @@ pub fn list_filtered_task_rows(
 /// The Task List page statement: user filters plus the cursor continuation, newest first.
 fn list_sql(clauses: &[&str]) -> String {
     format!(
-        "SELECT {TASK_SUMMARY_COLUMNS} FROM tasks t{} \
+        "SELECT {TASK_SUMMARY_COLUMNS}, {CLAIM_SUMMARY_COLUMNS} FROM tasks t \
+         LEFT JOIN task_claims c ON c.task_id = t.id{} \
          ORDER BY t.created_at_ms DESC, t.id DESC LIMIT ?",
         where_clause(clauses)
     )

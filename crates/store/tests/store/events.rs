@@ -22,21 +22,17 @@ async fn a_mutation_returns_every_event_its_transaction_committed_after_commit()
     assert_eq!(kinds, ["task.created", "task.queued"]);
     assert_eq!(events[0].payload["status"], "queued");
     assert_eq!(events[0].payload["taskId"], root.id.as_str());
-    // A dependency completed by `/finish` promotes it and returns its `task.queued` event
+    // A dependency completed by a lifecycle Finish promotes it and returns its `task.queued` event
     // after the `task.finished` one, so the live stream sees the promoted Task too.
     let prerequisite = submit(&store, "prereq", child("prereq", &root.id)).await;
-    let dispatched = store
+    let claimed = store
         .claim_task(worker(), claim(&prerequisite.id), T0)
         .await
         .unwrap()
         .0;
     assert_eq!(
-        store
-            .get_task(dispatched.task_id.clone())
-            .await
-            .unwrap()
-            .state,
-        protocol::TaskState::Execution(TaskStatus::Dispatched)
+        store.get_task(claimed.task_id.clone()).await.unwrap().state,
+        protocol::TaskState::Execution(TaskStatus::Starting)
     );
     let mut dependent_definition = child("dependent", &root.id);
     dependent_definition.dependencies = vec![prerequisite.id.clone()];
@@ -47,14 +43,18 @@ async fn a_mutation_returns_every_event_its_transaction_committed_after_commit()
     );
 
     let (_, finish_events) = store
-        .record_finish(worker(), dispatched.task_id.clone(), finish(), T0)
+        .report_lifecycle(worker(), claimed.task_id.clone(), finish_at(1, T0), T0)
         .await
         .unwrap();
     let finish_kinds: Vec<&str> = finish_events
         .iter()
         .map(|event| event.kind.as_str())
         .collect();
-    assert_eq!(finish_kinds, ["task.finished", "task.queued"]);
+    assert_eq!(
+        finish_kinds,
+        ["task.finished", "task.queued"],
+        "a completed Finish publishes task.finished, not a redundant lifecycle hint"
+    );
     assert_eq!(
         finish_events[1].payload["taskId"].as_str(),
         Some(dependent.id.as_str()),
@@ -159,7 +159,7 @@ async fn a_cancellation_report_for_a_non_cancelled_task_is_not_recorded() {
     let task = store.get_task(record.id).await.unwrap();
     assert_eq!(
         task.state,
-        protocol::TaskState::Execution(TaskStatus::Dispatched)
+        protocol::TaskState::Execution(TaskStatus::Running)
     );
     assert_eq!(
         task.cancel_state, None,

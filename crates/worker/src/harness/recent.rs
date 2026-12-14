@@ -15,6 +15,9 @@ pub struct Fingerprint {
     /// The append message. Required for the only live operation.
     pub message: String,
     pub delivery: Option<AppendDelivery>,
+    /// The compare-and-act Round guard, part of the request identity so a repeated ID with a
+    /// different guard is a different request.
+    pub after_round: Option<u32>,
 }
 
 /// The result of registering a mutating request ID before any native write.
@@ -89,6 +92,7 @@ mod tests {
             operation: ControlOperation::Append,
             message: message.to_owned(),
             delivery: None,
+            after_round: None,
         }
     }
 
@@ -107,7 +111,7 @@ mod tests {
     }
 
     #[test]
-    fn a_changed_delivery_is_a_reused_id() {
+    fn a_changed_delivery_or_after_round_is_a_reused_id() {
         let mut recent = Recent::default();
         let mut steer = print("x");
         steer.delivery = Some(AppendDelivery::Steer);
@@ -118,6 +122,13 @@ mod tests {
             recent.register("a", follow),
             Registered::Reused,
             "the same ID with another delivery is a different request"
+        );
+        let mut guarded = print("x");
+        guarded.after_round = Some(2);
+        assert_eq!(
+            recent.register("a", guarded),
+            Registered::Reused,
+            "the after-round guard is part of the request identity"
         );
     }
 

@@ -59,20 +59,21 @@ export function slotLabel(slotId: string | null): string | null {
   return `Slot ${slotId.replace(/^slot-/, "")}`;
 }
 
-function ProgressSegments({ progress }: { readonly progress: TaskProgressPresentation }) {
+function ProgressMeter({ progress }: { readonly progress: TaskProgressPresentation }) {
   return (
     <span
       className="task-card-steps"
       role="progressbar"
-      aria-label="Progress"
+      aria-label="Reported Round steps"
       aria-valuemin={0}
-      aria-valuemax={progress.totalSteps}
-      aria-valuenow={progress.resolvedSteps}
+      aria-valuemax={progress.knownSteps}
+      aria-valuenow={progress.completedSteps}
       aria-valuetext={progress.ariaText}
     >
-      {progress.segments.map((state, index) => (
-        <span key={index} className="task-card-step" data-state={state} />
-      ))}
+      {Array.from({ length: Math.min(progress.knownSteps, 12) }, (_, index) => {
+        const filled = index < Math.ceil((progress.completedSteps / Math.max(1, progress.knownSteps)) * Math.min(progress.knownSteps, 12));
+        return <span key={index} className="task-card-step" data-state={filled ? "filled" : "pending"} />;
+      })}
     </span>
   );
 }
@@ -121,44 +122,24 @@ function CardCopy({ id }: { id: string }) {
   );
 }
 
-function compactMinutes(minutes: number) {
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return hours >= 24 || !rest ? `${Math.round(minutes / 60)}h` : `${hours}h ${rest}m`;
-}
-
 function TriageBody({ model: m }: { model: TaskPresentation }) {
-  const { progress, activeStep, downstreamTasks, upstreamTasks, signal } = m;
+  const { progress, downstreamTasks, upstreamTasks, signal } = m;
   // A group finished state is derived from children, so it never shows execution output.
   const status = m.kind === "execution" ? m.status : null;
-  if (status === "dispatched")
+  if (status === "starting" || status === "running" || status === "idle" || status === "closing") {
+    const roundText = m.roundNumber === null ? "" : `Round ${m.roundNumber} · `;
     return (
       <div className="triage-plan">
         {progress.kind === "steps" ? (
           <div className="triage-line mono">
-            {progress.resolvedSteps}/{progress.totalSteps} steps
-            <ProgressSegments progress={progress} />
+            {roundText}
+            {progress.completedSteps}/{progress.knownSteps} steps
+            <ProgressMeter progress={progress} />
           </div>
         ) : (
-          <span>{m.worker.online === false ? "Worker offline · last observed" : "Running…"}</span>
+          <span>{m.signal.text}</span>
         )}
-        {activeStep && (
-          <div className="triage-line">
-            <span className="truncate" title={activeStep.title}>
-              • Step {activeStep.index}: {activeStep.title}
-            </span>
-            {m.elapsedMin !== null && (
-              <span
-                className="pace-label mono"
-                data-overrun={m.isOverrun}
-                title={`${m.elapsedMin}m elapsed${activeStep.estimateMin == null ? "" : ` / estimated ${activeStep.estimateMin}m`}`}
-              >
-                {compactMinutes(m.elapsedMin)}{activeStep.estimateMin != null && ` / ${compactMinutes(activeStep.estimateMin)}`}
-              </span>
-            )}
-          </div>
-        )}
+        {status === "idle" && !progress.knownSteps && <span className="triage-line">{italicIdle(m)}</span>}
         {!!downstreamTasks.length && (
           <div className="truncate" title={downstreamTasks[0].title}>
             ↳ Blocks: {downstreamTasks[0].title}
@@ -167,8 +148,9 @@ function TriageBody({ model: m }: { model: TaskPresentation }) {
         )}
       </div>
     );
+  }
   const first = upstreamTasks[0];
-  const summary = first?.progressSummary;
+  const rounds = first?.rounds;
   return (
     <>
       <div className="triage-excerpt">{status === "finished" ? m.resultExcerpt : m.promptExcerpt}</div>
@@ -190,7 +172,7 @@ function TriageBody({ model: m }: { model: TaskPresentation }) {
         <span className="triage-chip" title={first.title}>
           <Lock size={12} />
           <span className="truncate">Blocked by: {first.title}</span>
-          {!!summary?.totalSteps && ` · ${summary.resolvedSteps}/${summary.totalSteps}`}
+          {!!rounds?.knownSteps && ` · ${rounds.completedSteps}/${rounds.knownSteps}`}
         </span>
       ) : status === "draft" ? null : (
         <span className="truncate" title={signal.ariaText}>
@@ -201,6 +183,12 @@ function TriageBody({ model: m }: { model: TaskPresentation }) {
   );
 }
 
+/** One plain reading of Idle for a card; never "finished" or "waiting". */
+function italicIdle(m: TaskPresentation): string {
+  if (m.worker.online === false) return "Idle · Worker offline";
+  return "Idle · holding the claim between Rounds";
+}
+
 export const TaskCard = memo(function TaskCard({
   presentation: m,
   slot,
@@ -209,7 +197,7 @@ export const TaskCard = memo(function TaskCard({
   const { worker, executorKind } = m;
   const status = m.kind === "execution" ? m.status : null;
   const facts = status === "finished"
-    ? [m.progress.totalSteps > 0 && `${m.progress.resolvedSteps}/${m.progress.totalSteps} steps`, m.duration].filter(Boolean).join(" · ")
+    ? [m.progress.knownSteps > 0 && `${m.progress.completedSteps}/${m.progress.knownSteps} steps`, m.duration].filter(Boolean).join(" · ")
     : status === "held" ? m.requiredCapabilities[0] : null;
   return (
     <div

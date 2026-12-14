@@ -28,8 +28,8 @@ use serde_json::{Map, Value};
 use protocol as p;
 
 use crate::activity::{
-    error_event, lifecycle_event, string_field, u64_field, ActivityEvent, Projected, RunEndOutcome,
-    RunFacts, Usage,
+    error_event, lifecycle_event, string_field, u64_field, ActivityEvent, RunEndOutcome, RunFacts,
+    Usage,
 };
 
 mod items;
@@ -47,17 +47,16 @@ pub struct CodexParser {
     session_started: bool,
     unknown: HashMap<String, u64>,
     unknown_seen: HashMap<String, u64>,
-    usage: Usage,
-    last_message: Option<String>,
     /// Turn ids started (`turn/start` reply, `turn/started`) or completed in this stream.
-    turns: HashSet<String>,
+    turns: HashMap<String, u32>,
+    round: u32,
     /// A turn is open (started and not yet completed); an open final turn leaves the run
     /// outcome unknown instead of inheriting an earlier turn's.
     turn_open: bool,
 }
 
 impl CodexParser {
-    pub(crate) fn new(usage: Usage) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             thread_id: None,
             started: HashMap::new(),
@@ -67,21 +66,31 @@ impl CodexParser {
             session_started: false,
             unknown: HashMap::new(),
             unknown_seen: HashMap::new(),
-            usage,
-            last_message: None,
-            turns: HashSet::new(),
+            turns: HashMap::new(),
+            round: 0,
             turn_open: false,
         }
     }
 
-    pub(crate) fn push(&mut self, value: &Value, facts: &mut RunFacts, out: &mut Vec<Projected>) {
+    /// A late update from a different Turn in this Round still contributes Usage.
+    /// Observations from settled Rounds never mutate the current output or counters.
+    pub(crate) fn begin_round(&mut self, number: u32) {
+        self.round = number;
+    }
+
+    pub(crate) fn push(
+        &mut self,
+        value: &Value,
+        facts: &mut RunFacts,
+        out: &mut Vec<ActivityEvent>,
+    ) {
         let Some(obj) = value.as_object() else {
             return;
         };
         if self.thread_id.is_none() {
             self.thread_id.clone_from(&facts.session_id);
             if let Some(turn) = &facts.turn_id {
-                self.turns.insert(turn.clone());
+                self.turns.entry(turn.clone()).or_insert(self.round);
             }
         }
         // A JSON-RPC response has `id` and `result`/`error`. A server-to-client request also
@@ -115,6 +124,15 @@ impl CodexParser {
             .and_then(Value::as_object)
             .and_then(|turn| string_field(turn, "id"))
             .is_some();
+        if let Some(id) = result
+            .get("turn")
+            .and_then(Value::as_object)
+            .and_then(|turn| string_field(turn, "id"))
+        {
+            if self.turns.contains_key(id) {
+                return;
+            }
+        }
         self.note_turn(result, facts);
         if started_turn {
             self.turn_open = true;
@@ -142,7 +160,7 @@ impl CodexParser {
         &mut self,
         obj: &Map<String, Value>,
         facts: &mut RunFacts,
-        out: &mut Vec<Projected>,
+        out: &mut Vec<ActivityEvent>,
     ) {
         let Some(method) = string_field(obj, "method") else {
             return;
@@ -152,6 +170,21 @@ impl CodexParser {
         if addressed.is_some_and(|thread| !self.is_own(thread)) {
             return; // another thread's turn, item or usage
         }
+        // A delayed item or usage notification for an earlier Turn must never be
+        // folded into the current Round. Missing IDs stay ungrouped.
+        let turn_id = params.and_then(|p| {
+            string_field(p, "turnId").or_else(|| {
+                p.get("turn")
+                    .and_then(Value::as_object)
+                    .and_then(|t| string_field(t, "id"))
+            })
+        });
+        if let Some(id) = turn_id {
+            if self.turns.get(id).is_some_and(|round| *round != self.round) {
+                return;
+            }
+        }
+        let before = out.len();
         match method {
             "thread/started" | "thread/resume" => {
                 if let Some(thread) = params
@@ -169,10 +202,10 @@ impl CodexParser {
                 }
                 if !self.session_started {
                     self.session_started = true;
-                    out.push(Projected::Item(lifecycle_event(
+                    out.push(lifecycle_event(
                         p::LifecycleScope::Session,
                         p::LifecyclePhase::Start,
-                    )));
+                    ));
                 }
             }
             "turn/started" => {
@@ -182,10 +215,10 @@ impl CodexParser {
                 // A new turn voids the previous turn's outcome until its own completion.
                 self.turn_open = true;
                 facts.end_outcome = None;
-                out.push(Projected::Item(lifecycle_event(
+                out.push(lifecycle_event(
                     p::LifecycleScope::Turn,
                     p::LifecyclePhase::Start,
-                )));
+                ));
             }
             "turn/completed" => {
                 if let Some(params) = params {
@@ -199,10 +232,10 @@ impl CodexParser {
                     self.push_turn_outcome(turn, out);
                     facts.end_outcome = classify_turn(turn);
                 }
-                out.push(Projected::Item(lifecycle_event(
+                out.push(lifecycle_event(
                     p::LifecycleScope::Turn,
                     p::LifecyclePhase::End,
-                )));
+                ));
             }
             "item/started" => {
                 if let Some(item) = params.and_then(|params| params.get("item")) {
@@ -227,11 +260,9 @@ impl CodexParser {
             "error" => {
                 if let Some(params) = params {
                     if let Some(error) = params.get("error").and_then(Value::as_object) {
-                        out.push(Projected::Item(error_event(error_text(error))));
+                        out.push(error_event(error_text(error)));
                     } else {
-                        out.push(Projected::Item(error_event(
-                            "the Harness reported an error".to_owned(),
-                        )));
+                        out.push(error_event("the Harness reported an error".to_owned()));
                     }
                 }
             }
@@ -243,6 +274,16 @@ impl CodexParser {
             | "item/reasoning/summaryPartAdded"
             | "item/reasoning/textDelta" => {}
             other => self.unknown_type(other, None, out),
+        }
+        for event in &mut out[before..] {
+            if let p::ActivityData::Lifecycle(lifecycle) = &event.data {
+                event.source_type = Some(method.to_owned());
+                event.source_id = match lifecycle.scope {
+                    p::LifecycleScope::Turn => turn_id.map(str::to_owned),
+                    p::LifecycleScope::Session => self.thread_id.clone(),
+                    _ => None,
+                };
+            }
         }
     }
 
@@ -261,7 +302,7 @@ impl CodexParser {
     }
 
     /// A failed or interrupted turn carries its reason; a completed one does not.
-    fn push_turn_outcome(&mut self, turn: &Map<String, Value>, out: &mut Vec<Projected>) {
+    fn push_turn_outcome(&mut self, turn: &Map<String, Value>, out: &mut Vec<ActivityEvent>) {
         match string_field(turn, "status") {
             Some("failed") | Some("interrupted") => {
                 let detail = turn
@@ -274,7 +315,7 @@ impl CodexParser {
                             string_field(turn, "status").unwrap_or("did not complete")
                         )
                     });
-                out.push(Projected::Item(error_event(detail)));
+                out.push(error_event(detail));
             }
             _ => {}
         }
@@ -288,7 +329,7 @@ impl CodexParser {
             .and_then(|turn| string_field(turn, "id"));
         if let Some(id) = id {
             facts.turn_id = Some(id.to_owned());
-            self.turns.insert(id.to_owned());
+            self.turns.insert(id.to_owned(), self.round);
         }
     }
 
@@ -297,7 +338,9 @@ impl CodexParser {
             return;
         };
         // A resumed thread re-announces an earlier turn's usage; it is not this Task's.
-        if string_field(params, "turnId").is_some_and(|turn| !self.turns.contains(turn)) {
+        if string_field(params, "turnId")
+            .is_some_and(|turn| self.turns.get(turn) != Some(&self.round))
+        {
             return;
         }
         let token_usage = params.get("tokenUsage").and_then(Value::as_object);
@@ -317,11 +360,10 @@ impl CodexParser {
             cache_write_tokens: u64_field(last, "cacheWriteInputTokens"),
             reasoning_tokens: u64_field(last, "reasoningOutputTokens"),
         };
-        self.usage.accumulate(&turn);
-        facts.usage = self.usage;
+        facts.usage.accumulate(&turn);
     }
 
-    fn unknown_type(&mut self, kind: &str, subtype: Option<&str>, out: &mut Vec<Projected>) {
+    fn unknown_type(&mut self, kind: &str, subtype: Option<&str>, out: &mut Vec<ActivityEvent>) {
         let key = format!("unk:{kind}:{}", subtype.unwrap_or("-"));
         let count = self.unknown.entry(key.clone()).or_insert(0);
         *count += 1;
@@ -330,18 +372,14 @@ impl CodexParser {
         event.key = Some(key);
         event.source_type = Some(kind.to_owned());
         event.source_subtype = subtype.map(str::to_owned);
-        out.push(Projected::Item(event));
+        out.push(event);
     }
 
-    /// Emit the Summary (the last completed agent message) once the stream ends. A turn still
-    /// open at handling end proves no terminal behavior for the final turn, so any earlier
-    /// turn's outcome must not stand.
-    pub(crate) fn finish(&mut self, facts: &mut RunFacts, out: &mut Vec<Projected>) {
+    /// A turn still open at handling end proves no terminal behavior for the final turn, so
+    /// any earlier turn's outcome must not stand.
+    pub(crate) fn finish(&mut self, facts: &mut RunFacts) {
         if self.turn_open {
             facts.end_outcome = None;
-        }
-        if let Some(text) = self.last_message.take() {
-            out.push(crate::activity::summary(text));
         }
     }
 }

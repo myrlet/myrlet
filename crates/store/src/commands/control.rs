@@ -33,7 +33,11 @@ pub fn control_target(
     let row = load_task(conn, task_id)?;
     Ok(ControlTarget {
         status: row.status.ok_or(StoreError::InvalidTransition)?,
-        claimed_worker_id: row.claimed_worker_id,
-        executor_kind: row.executor_kind,
+        claimed_worker_id: row
+            .claim
+            .as_ref()
+            .filter(|claim| claim.is_active())
+            .map(|claim| claim.worker_id.clone()),
+        executor_kind: row.executor_kind(),
     })
 }

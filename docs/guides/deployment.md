@@ -10,10 +10,11 @@ Set `MYRLET_HOME` to an absolute path on a local filesystem outside any checkout
 
 | To inspect | Where to look |
 | --- | --- |
-| Tasks, Activity, Progress, and the latest Result | Hub, in `hub/hub.sqlite` |
+| Tasks, Rounds, per-Round Progress, Task Result, and Activity | Hub, in `hub/hub.sqlite` |
 | Raw Harness stdout and stderr | Claiming Worker, in `worker/tasks/<taskId>/events.jsonl` and `stderr.log` |
+| Per-Round Progress and Task Result | Claiming Worker, in `worker/tasks/<taskId>/rounds/<number>/progress.json` and `result.md` |
 
-The Hub stores parsed Activity, so a tool call remains readable after the Worker-local raw log is pruned. The Worker keeps a Task's directory at least until the Hub marks the Task archived (24 hours after its first terminal observation) and a further 72 hours have passed, and only once the Finish is acknowledged, no Deliverable write is pending, staged Artifact files are gone, and the stdout archive is confirmed. Plan for roughly 96 hours plus sweep intervals; the exact gates are owned by [Worker Task-directory retention](../architecture/storage.md#worker-task-directory-retention).
+The Hub stores parsed Activity, so a tool call remains readable after the Worker-local raw log is pruned. The Worker keeps a Task's directory at least until the Hub marks the Task archived (24 hours after its first terminal observation) and a further 72 hours have passed, and only once the Finish is acknowledged, no lifecycle report or Deliverable write is pending, staged Artifact files are gone, and the stdout archive is confirmed. Plan for roughly 96 hours plus sweep intervals; the exact gates are owned by [Worker Task-directory retention](../architecture/storage.md#worker-task-directory-retention).
 
 ## Build from source
 

@@ -1,6 +1,9 @@
 //! Cross-process resilience: FIFO queue auto-dispatch and restart resync replay, over real
 //! `hub`, `worker`, and `myrlet` binaries. Scenarios are grouped by recovery surface so each
-//! module reads on its own.
+//! module reads on its own. Tasks follow the durable Round lifecycle: a claim enters
+//! `starting`, actual execution opens a Round in `running`, a settled manual execution is
+//! `idle`, Close/auto settlement is `closing` then `finished`, and the claim is released only
+//! after confirmed Finish.
 
 mod all_in_one;
 
@@ -22,5 +25,6 @@ mod owner_loop;
 mod progress;
 mod real_harness;
 mod result_boundary;
+mod review_fix;
 mod scheduled_inbox;
 mod sse_shutdown;

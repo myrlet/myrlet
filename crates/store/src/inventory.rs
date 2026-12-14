@@ -154,21 +154,18 @@ pub fn update_worker_attributes(
 
 fn active_tasks(conn: &rusqlite::Connection, worker_id: &WorkerId) -> Result<u64, StoreError> {
     let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM tasks WHERE claimed_worker_id = ?1 AND status = 'dispatched'",
+        "SELECT COUNT(*) FROM task_claims c WHERE c.worker_id = ?1 AND c.released_at_ms IS NULL",
         params![worker_id.as_str()],
         |row| row.get(0),
     )?;
     Ok(u64::try_from(count).unwrap_or(0))
 }
 
-/// Dispatched Task counts for every Worker in one grouped read.
-fn dispatched_task_counts(
-    conn: &rusqlite::Connection,
-) -> Result<HashMap<WorkerId, u64>, StoreError> {
+/// Active claimed-Task counts for every Worker in one grouped read.
+fn claimed_task_counts(conn: &rusqlite::Connection) -> Result<HashMap<WorkerId, u64>, StoreError> {
     let mut stmt = conn.prepare(
-        "SELECT claimed_worker_id, COUNT(*) FROM tasks \
-         WHERE status = 'dispatched' AND claimed_worker_id IS NOT NULL \
-         GROUP BY claimed_worker_id",
+        "SELECT c.worker_id, COUNT(*) FROM task_claims c WHERE c.released_at_ms IS NULL \
+         GROUP BY c.worker_id",
     )?;
     let rows = stmt.query_map([], |row| {
         Ok((
@@ -241,7 +238,7 @@ fn into_snapshot_projected(
     row: WorkerRow,
     online_map: &HashSet<WorkerId>,
     listed: &HashSet<String>,
-    dispatched: &HashMap<WorkerId, u64>,
+    claimed: &HashMap<WorkerId, u64>,
     latest_metrics: &HashMap<WorkerId, WorkerMetricSampleRecord>,
     now_ms: i64,
 ) -> Result<SnapshotWorker, StoreError> {
@@ -267,7 +264,7 @@ fn into_snapshot_projected(
         approval: row.status(),
         permission_tier: row.permission_tier,
         last_seen_at_ms: row.last_seen_at_ms,
-        active_tasks: dispatched.get(&row.worker_id).copied().unwrap_or(0),
+        active_tasks: claimed.get(&row.worker_id).copied().unwrap_or(0),
         inventory,
         unknown_capabilities: unknown,
         name: row.name,
@@ -311,7 +308,7 @@ pub fn scheduling_workers(
 
 /// Every enrolled Worker with connectivity derived from the live connection map.
 ///
-/// The Hub capability list and dispatched-Task counts load once per Snapshot. Each Worker's
+/// The Hub capability list and claimed-Task counts load once per Snapshot. Each Worker's
 /// latest metric sample is its own indexed top-1 lookup, so the projection never scans the
 /// retained history; freshness uses the same `nowMs` for the whole projection.
 pub fn list_workers(
@@ -319,7 +316,7 @@ pub fn list_workers(
     online_map: &HashSet<WorkerId>,
 ) -> Result<Vec<SnapshotWorker>, StoreError> {
     let listed = listed_capabilities(conn)?;
-    let dispatched = dispatched_task_counts(conn)?;
+    let claimed = claimed_task_counts(conn)?;
     let rows = list_worker_rows(conn)?;
     let mut latest_metrics = HashMap::with_capacity(rows.len());
     for row in &rows {
@@ -334,7 +331,7 @@ pub fn list_workers(
             row,
             online_map,
             &listed,
-            &dispatched,
+            &claimed,
             &latest_metrics,
             now_ms,
         )?);

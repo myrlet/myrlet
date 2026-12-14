@@ -89,6 +89,8 @@ async fn append_round_trips_and_a_duplicate_request_is_forwarded_unchanged() {
             (
                 Duration::ZERO,
                 ControlAnswer {
+                    round_number: Some(1),
+                    starts_round: false,
                     outcome: ControlOutcome::Accepted,
                     delivery: Some(AppendDelivery::FollowUp),
                     reason: None,
@@ -223,7 +225,12 @@ async fn recovery_ends_a_readopted_interactive_execution() {
     );
     let finish = tokio::time::timeout(Duration::from_secs(15), async {
         loop {
-            if let Report::Finish { task_id, .. } = hub.next_report().await {
+            if let Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                task_id,
+                ..
+            } = hub.next_report().await
+            {
                 if task_id == TASK {
                     return;
                 }

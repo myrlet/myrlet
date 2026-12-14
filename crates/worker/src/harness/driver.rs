@@ -1,45 +1,53 @@
 //! The per-execution driver task: the single serialized loop over native records, control
 //! requests, timers and the execution's exit.
+//!
+//! Native bytes are the only source of truth for Round boundaries: each decoded record is
+//! applied with its exact `events.jsonl` interval, so a Round begins before the record that
+//! proves work and settles after the record that drains it. Every emitted lifecycle signal is
+//! handed to the runtime and awaited boundedly before the caller's answer is released.
 
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
-use protocol::{ControlAnswer, ExecutionRef, ExecutionState, TaskId};
+use protocol::{ControlAnswer, ExecutionRef, LifecycleEvent, TaskId};
 use tokio::io::AsyncWriteExt;
 use tokio::process::ChildStdin;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use super::codec::Codec;
-use super::state::{Action, Call, Machine, Timer, Written, RESPONSE_BOUND};
-use super::{follow, open};
+use super::follow::Record;
+use super::state::{Action, Call, Machine, Span, Timer, Written, RESPONSE_BOUND};
+use super::{follow, open, RoundSignal};
 use crate::adapter::runner::{ExecutionPhase, ProcessRunner};
 use crate::harness::control::{ControlMsg, NativeLaunch, Opened};
 use crate::harness::Harness;
 
-/// Publish the machine's observation only when it changed, so a heartbeat never sees a
-/// transient value and an ended execution stops reporting. The watch channel is in memory
-/// only; the driver's locked mirror backs the periodic heartbeat sample.
-fn publish(machine: &Machine, published: &watch::Sender<Option<ExecutionState>>) {
-    let next = machine.execution_state();
+/// A lost checkpoint confirmation ends native control without acknowledging the caller.
+const PERSIST_BOUND: Duration = Duration::from_secs(5);
+
+/// Publish the machine's control availability only when it changed, so a heartbeat never sees
+/// a transient value and an ended execution stops reporting.
+fn publish(machine: &Machine, published: &watch::Sender<Option<bool>>) {
+    let next = machine.control_available();
     published.send_if_modified(|current| {
-        if *current == next {
+        if *current == Some(next) {
             false
         } else {
-            *current = next;
+            *current = Some(next);
             true
         }
     });
 }
 
 pub(crate) struct Driver {
-    /// The latest execution observation, published after every state-changing input.
-    pub(super) published: watch::Sender<Option<ExecutionState>>,
+    /// The latest control availability, published after every state-changing input.
+    pub(super) published: watch::Sender<Option<bool>>,
     pub(super) task_id: TaskId,
     pub(super) execution_ref: ExecutionRef,
     pub(super) codec: Codec,
     pub(super) stdin: Option<ChildStdin>,
-    pub(super) lines: mpsc::Receiver<Vec<u8>>,
+    pub(super) lines: mpsc::Receiver<Record>,
     pub(super) phase: watch::Receiver<ExecutionPhase>,
     pub(super) runner: ProcessRunner,
     machine: Machine,
@@ -52,13 +60,18 @@ pub(crate) struct Driver {
     /// Bound for one stdin write: the open bound while the Harness may still be booting
     /// (the startup prompt can exceed the pipe buffer), then the response bound.
     write_bound: Duration,
+    /// Where lifecycle signals go; absent when no runtime reports Rounds.
+    lifecycle: Option<mpsc::UnboundedSender<RoundSignal>>,
+    /// Set once a persistence confirmation was lost: the driver stops accepting native work.
+    persistence_lost: bool,
+    processed: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 pub(crate) async fn run(
     launch: NativeLaunch,
     mut commands: mpsc::Receiver<ControlMsg>,
     opened: oneshot::Sender<Opened>,
-    published: watch::Sender<Option<ExecutionState>>,
+    published: watch::Sender<Option<bool>>,
 ) {
     let NativeLaunch {
         harness,
@@ -73,7 +86,7 @@ pub(crate) async fn run(
     let task_dir = task_dir.clone();
     let model = model.clone();
     let startup_prompt = startup_prompt.clone();
-    let lines = follow::follow(events_path.clone(), *start_offset);
+    let lines = follow::follow(events_path.clone(), *start_offset, launch.phase.clone());
     let mut driver = Driver::new(launch, published, lines);
     if let Err(failure) = open_session(
         &mut driver,
@@ -92,7 +105,8 @@ pub(crate) async fn run(
         return;
     }
     driver.write_bound = RESPONSE_BOUND;
-    // The first real observation is available as soon as the startup prompt was handed over.
+    // The native Session is open and usable; publishing `true` here is not execution evidence
+    // and opens no Round.
     publish(&driver.machine, &driver.published);
     let _ = opened.send(Opened::Ready);
     driver.serve(&mut commands).await;
@@ -102,8 +116,8 @@ impl Driver {
     /// The one driver for `launch`, following `lines` from its socket list.
     fn new(
         launch: NativeLaunch,
-        published: watch::Sender<Option<ExecutionState>>,
-        lines: mpsc::Receiver<Vec<u8>>,
+        published: watch::Sender<Option<bool>>,
+        lines: mpsc::Receiver<Record>,
     ) -> Self {
         Self {
             published,
@@ -121,6 +135,9 @@ impl Driver {
             terminating: false,
             blind: false,
             write_bound: open::OPEN_BOUND,
+            lifecycle: launch.lifecycle,
+            persistence_lost: false,
+            processed: Default::default(),
         }
     }
 }
@@ -147,6 +164,8 @@ async fn open_session(
             }
         }
     }
+    // Handing over the startup prompt is not execution evidence: only a native record opens
+    // the first Round, so no `Starting` lifecycle signal is emitted for the launch itself.
     let actions = driver.machine.start(startup_prompt);
     driver.perform(actions).await;
     if driver.stdin.is_none() {
@@ -163,6 +182,16 @@ impl Driver {
             tokio::select! {
                 biased;
                 _ = stopped(&mut self.phase) => {
+                    // A short-lived process can write its final result and exit within
+                    // one follower poll. Drain complete records, never infer settlement
+                    // from EOF. A live descendant cannot hold this loop indefinitely.
+                    self.published.send_replace(None);
+                    let drain = async {
+                        while let Some(record) = self.lines.recv().await {
+                            self.on_record(&record).await;
+                        }
+                    };
+                    let _ = tokio::time::timeout(PERSIST_BOUND, drain).await;
                     let actions = self.machine.exited();
                     self.perform(actions).await;
                     return;
@@ -172,6 +201,12 @@ impl Driver {
                     None => self.on_follower_lost().await,
                 },
                 Some(message) = commands.recv() => {
+                    if self.persistence_lost {
+                        // The durable state is unknown: fail closed with no ACK. Dropping the
+                        // sender makes the caller observe uncertainty, never acceptance.
+                        drop(message);
+                        continue;
+                    }
                     self.next_call += 1;
                     let call = self.next_call;
                     self.replies.insert(call, message.reply);
@@ -189,7 +224,8 @@ impl Driver {
     /// settle or close the execution, so end it. Admission and observation are gated first:
     /// the control channel can no longer be reconciled, so no further native work may be
     /// accepted and no usable idle may be advertised while termination converges. Termination
-    /// itself stays the ordinary bounded ProcessRunner cancel path.
+    /// itself stays the ordinary bounded ProcessRunner cancel path, and no Round is settled
+    /// here because termination is not yet proven.
     async fn on_follower_lost(&mut self) {
         tracing::warn!(task = %self.task_id, "native stdout is no longer followed; ending the execution");
         self.blind = true;
@@ -198,8 +234,17 @@ impl Driver {
         self.terminate();
     }
 
-    pub(super) async fn on_record(&mut self, record: &[u8]) {
-        let decoded = self.codec.decode(record);
+    pub(super) async fn on_record(&mut self, record: &Record) {
+        let Some(bytes) = record.bytes.as_ref() else {
+            // An oversized frame is a real byte interval but no native evidence: it advances
+            // the offset without opening or settling a Round.
+            return;
+        };
+        self.machine.observe(Span {
+            start: record.start,
+            end: record.end,
+        });
+        let decoded = self.codec.decode(bytes);
         let mut reply_lost = false;
         for reply in decoded.replies {
             // A broken pipe also surfaces as the execution ending; a failed reply means the
@@ -216,6 +261,8 @@ impl Driver {
             let actions = self.machine.native(event);
             self.perform(actions).await;
         }
+        self.processed
+            .store(record.end, std::sync::atomic::Ordering::Release);
     }
 
     async fn fire_timers(&mut self) {
@@ -234,6 +281,11 @@ impl Driver {
         while let Some(action) = queue.pop_front() {
             match action {
                 Action::Native { op, command } => {
+                    if self.persistence_lost {
+                        // Never start native work whose lifecycle boundary could not be made
+                        // durable: fail closed instead.
+                        continue;
+                    }
                     let result = match self.codec.encode(op, &command) {
                         None => Written::NoActiveTurn,
                         Some(bytes) if self.write(&bytes).await => Written::Ok,
@@ -247,17 +299,65 @@ impl Driver {
                 }
                 Action::Terminate => self.terminate(),
                 Action::Reply { call, answer } => {
+                    // After a lost persistence confirmation the durable state is unknown, so
+                    // no caller is acknowledged: dropping the sender resolves the wait as
+                    // uncertain instead of falsely reporting an accepted transition.
+                    if self.persistence_lost {
+                        continue;
+                    }
                     if let Some(reply) = self.replies.remove(&call) {
-                        // A waiting caller may sample the driver as soon as the reply wakes
-                        // it. Never expose the previous turn's idle state after accepting input.
                         publish(&self.machine, &self.published);
                         let _ = reply.send(answer);
                     }
                 }
                 Action::Arm { timer, after } => self.timers.push((Instant::now() + after, timer)),
+                Action::Lifecycle { event, end_offset } => {
+                    self.emit_lifecycle(event, end_offset).await;
+                    if self.persistence_lost {
+                        self.replies.clear();
+                        self.published.send_replace(None);
+                        self.stdin = None;
+                        self.terminate();
+                        return;
+                    }
+                }
             }
         }
         publish(&self.machine, &self.published);
+    }
+
+    /// Hand one lifecycle event to the runtime and await its durable confirmation boundedly
+    /// before any later action (and therefore any reply) is performed.
+    ///
+    /// A lost confirmation is unsafe: the durable state is unknown, so the driver stops
+    /// accepting native work and converges through the ordinary close path.
+    async fn emit_lifecycle(&mut self, event: LifecycleEvent, end_offset: u64) {
+        let Some(lifecycle) = self.lifecycle.as_ref() else {
+            return;
+        };
+        let (persisted, confirmed) = oneshot::channel();
+        let signal = RoundSignal {
+            processed: self.processed.clone(),
+            event,
+            observed_at_ms: protocol::now_ms(),
+            end_offset,
+            persisted,
+        };
+        if lifecycle.send(signal).is_err() {
+            tracing::warn!(task = %self.task_id, "lifecycle runtime is gone; state is unknown");
+            self.persistence_lost = true;
+            return;
+        }
+        match tokio::time::timeout(PERSIST_BOUND, confirmed).await {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) | Err(_) => {
+                tracing::warn!(
+                    task = %self.task_id,
+                    "lifecycle persistence was not confirmed; no further native work is accepted"
+                );
+                self.persistence_lost = true;
+            }
+        }
     }
 
     /// Write one framed record within the response bound.
@@ -316,14 +416,14 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
-    use protocol::{CompletionPolicy, ExecutionRef, ExecutionState, TaskId};
+    use protocol::{CompletionPolicy, ExecutionRef, LifecycleEvent, TaskId};
     use tokio::sync::{mpsc, oneshot, watch};
 
     use crate::adapter::runner::{ExecutionPhase, ProcessRunner};
     use crate::adapter::{SpawnSpec, StdinMode};
     use crate::harness::control::{NativeLaunch, Opened, Registry};
     use crate::harness::driver::Driver;
-    use crate::harness::HarnessKind;
+    use crate::harness::{HarnessKind, RoundSignal};
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_stopped_stdout_follower_ends_the_execution() {
@@ -349,7 +449,7 @@ mod tests {
         let execution_ref: ExecutionRef = spawned.execution_ref.clone();
         let registry = Arc::new(Registry::default());
         // The follower cannot open its file, so no native record will ever arrive.
-        let opened = registry.start(NativeLaunch {
+        let (opened, _driver) = registry.start(NativeLaunch {
             harness: HarnessKind::Claude.harness(),
             task_id,
             execution_ref: execution_ref.clone(),
@@ -362,6 +462,7 @@ mod tests {
             completion_policy: CompletionPolicy::Auto,
             task_dir: dir.clone(),
             runner,
+            lifecycle: None,
         });
         assert_eq!(opened.await.unwrap(), Opened::Ready);
         let ended = tokio::time::timeout(std::time::Duration::from_secs(15), exited.recv())
@@ -372,10 +473,8 @@ mod tests {
     }
 
     /// Once the stdout follower is lost, admission closes deterministically before any process
-    /// termination: the driver publishes `closing` while the execution is still live, rejects a
-    /// fresh Append with `Closing`, never advertises idle, and never writes the append natively.
-    // Run admission on the current thread. The spawned termination task cannot race
-    // these synchronous transitions, and gets to run as soon as we await the exit.
+    /// termination: the driver publishes no usable control, rejects a fresh Append with
+    /// `Closing`, settles no Round from the uncertainty, and never writes the append natively.
     #[tokio::test]
     async fn a_lost_stdout_follower_gates_admission_before_termination() {
         use protocol::{ControlOperation, ControlOutcome, ControlReason, TaskControlPayload};
@@ -405,8 +504,9 @@ mod tests {
         let task_id = TaskId::new("task_blind_admission");
         let spawned = runner.spawn("sh", &task_id, spec, on_exit).unwrap();
         let execution_ref: ExecutionRef = spawned.execution_ref.clone();
-        let (state_tx, published) = watch::channel(Some(ExecutionState::Running));
+        let (control_tx, published) = watch::channel(Some(true));
         let (_records_tx, lines) = mpsc::channel(1);
+        let (lifecycle_tx, mut lifecycle) = mpsc::unbounded_channel::<RoundSignal>();
         let launch = NativeLaunch {
             harness: HarnessKind::Claude.harness(),
             task_id: task_id.clone(),
@@ -420,8 +520,9 @@ mod tests {
             completion_policy: CompletionPolicy::Manual,
             task_dir: dir.clone(),
             runner,
+            lifecycle: Some(lifecycle_tx),
         };
-        let mut driver = Driver::new(launch, state_tx.clone(), lines);
+        let mut driver = Driver::new(launch, control_tx.clone(), lines);
         // Hand over the startup prompt exactly as `open_session` does, then observe the loss.
         let actions = driver.machine.start("go".into());
         driver.perform(actions).await;
@@ -434,14 +535,13 @@ mod tests {
         .await
         .expect("the live process recorded its startup input");
         driver.on_follower_lost().await;
-
-        // The pre-termination window: Closing is published, the process is still running, and
-        // no usable idle was ever published.
-        assert_eq!(
-            *published.borrow(),
-            Some(ExecutionState::Closing),
-            "follower loss publishes Closing, never Idle"
+        assert!(
+            lifecycle.try_recv().is_err(),
+            "follower loss settles no Round"
         );
+
+        // The pre-termination window: control is unavailable, the process is still running.
+        assert_eq!(*published.borrow(), Some(false));
         assert_eq!(*driver.phase.borrow(), ExecutionPhase::Running);
 
         // A fresh Append is rejected with Closing through the same admission path the driver
@@ -456,9 +556,9 @@ mod tests {
                 operation: ControlOperation::Append,
                 message: Some("must not be accepted".into()),
                 delivery: None,
+                after_round: None,
             },
         );
-        // Simulate the driver's reply delivery for this call so the answer is observable.
         let (reply_tx, reply_rx) = oneshot::channel();
         driver.replies.insert(call, reply_tx);
         driver.perform(actions).await;
@@ -481,5 +581,96 @@ mod tests {
         assert_eq!(*driver.phase.borrow(), ExecutionPhase::Ended);
         let stdin = std::fs::read_to_string(log).unwrap();
         assert!(!stdin.contains("must not be accepted"), "{stdin:?}");
+    }
+
+    /// A driver emits a `Begin` before the evidence record and a `Settle` after the draining
+    /// record, each pinned to the exact observed bytes, and does not continue until the
+    /// runtime confirms each event is durable.
+    #[tokio::test]
+    async fn lifecycle_signals_carry_exact_offsets_and_await_persistence() {
+        use crate::harness::state::{Native, Span};
+
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("task");
+        protocol::ensure_private_dir(&dir).unwrap();
+        let runner = ProcessRunner::new();
+        let (on_exit, _exited) = mpsc::channel(1);
+        let args = ["-c".to_owned(), "exec sleep 30".to_owned()];
+        let spec = SpawnSpec {
+            program: Path::new("/bin/sh"),
+            args: &args,
+            stdin: StdinMode::Control,
+            current_dir: Some(&dir),
+            stdout_path: &dir.join("events.jsonl"),
+            stderr_path: &dir.join("stderr.log"),
+            timeout: None,
+            hub_url: None,
+            hub_ca_file: None,
+        };
+        let task_id = TaskId::new("task_offsets");
+        let spawned = runner.spawn("sh", &task_id, spec, on_exit).unwrap();
+        let (control_tx, _published) = watch::channel(Some(true));
+        let (_records_tx, lines) = mpsc::channel(1);
+        let (lifecycle_tx, mut lifecycle) = mpsc::unbounded_channel::<RoundSignal>();
+        let launch = NativeLaunch {
+            harness: HarnessKind::Pi.harness(),
+            task_id,
+            execution_ref: spawned.execution_ref.clone(),
+            stdin: spawned.control_stdin.unwrap(),
+            phase: spawned.phase,
+            events_path: dir.join("events.jsonl"),
+            start_offset: 0,
+            startup_prompt: "go".into(),
+            model: None,
+            completion_policy: CompletionPolicy::Manual,
+            task_dir: dir.clone(),
+            runner,
+            lifecycle: Some(lifecycle_tx),
+        };
+        let mut driver = Driver::new(launch, control_tx, lines);
+        // Open the execution exactly as `open_session` does, so a manual settlement can
+        // reach genuine idle.
+        let start = driver.machine.start("go".into());
+        driver.perform(start).await;
+
+        driver.machine.observe(Span { start: 0, end: 12 });
+        let begin = driver.machine.native(Native::TurnStarted);
+        let perform = driver.perform(begin);
+        let received = async {
+            let signal = lifecycle.recv().await.expect("a Begin is emitted");
+            assert_eq!(signal.end_offset, 0, "Begin pins the start of its record");
+            assert!(matches!(
+                signal.event,
+                LifecycleEvent::Begin {
+                    round_number: 1,
+                    ..
+                }
+            ));
+            // Confirm durability; the driver only proceeds after this.
+            signal.persisted.send(()).unwrap();
+        };
+        tokio::join!(perform, received);
+
+        driver.machine.observe(Span { start: 12, end: 40 });
+        let settle = driver.machine.native(Native::Settled);
+        let perform = driver.perform(settle);
+        let received = async {
+            let signal = lifecycle.recv().await.expect("a Settle is emitted");
+            assert_eq!(signal.end_offset, 40, "Settle pins the end of its record");
+            assert!(matches!(
+                signal.event,
+                LifecycleEvent::Settle {
+                    round_number: 1,
+                    ..
+                }
+            ));
+            // Dropping the confirmation models a runtime that never confirmed durability.
+            drop(signal.persisted);
+        };
+        tokio::join!(perform, received);
+        assert!(
+            driver.persistence_lost,
+            "an unconfirmed lifecycle event stops further admission"
+        );
     }
 }

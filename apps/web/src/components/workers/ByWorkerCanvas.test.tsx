@@ -45,7 +45,7 @@ describe("ByWorkerCanvas", () => {
     });
     const dispatched = makeSnapshot("t_disp", {
       title: "Run integration suite",
-      status: "dispatched",
+      status: "running",
       claimedWorkerId: "w_mac",
       slotId: "slot-1",
       executorKind: "claude",
@@ -53,7 +53,7 @@ describe("ByWorkerCanvas", () => {
     const held = makeSnapshot("t_held", {
       title: "Publish artifacts",
       status: "held",
-      blockedBy: [{ taskId: "t_disp", status: "dispatched" }],
+      blockedBy: [{ taskId: "t_disp", status: "running" }],
     });
     const queued = makeSnapshot("t_queue", { title: "Wait for a slot", status: "queued" });
 
@@ -85,8 +85,8 @@ describe("ByWorkerCanvas", () => {
     expect(cluster).not.toBeNull();
     expect(within(cluster as HTMLElement).getByText("1/2 slots active")).toBeTruthy();
 
-    // Only dispatched Tasks become lane cards; held/queued stay in Staging.
-    const laneCards = container.querySelectorAll<HTMLElement>(".slot-task-card[data-status=dispatched]");
+    // Only claimed (running) Tasks become lane cards; held/queued stay in Staging.
+    const laneCards = container.querySelectorAll<HTMLElement>(".slot-task-card[data-status=running]");
     expect(laneCards.length).toBe(1);
     expect(laneCards[0]?.dataset.taskId).toBe("t_disp");
     expect(screen.queryByText("Slot 2 · Idle")).toBeNull();
@@ -124,7 +124,7 @@ describe("ByWorkerCanvas", () => {
     expect(view?.dataset.stagingEmpty).toBe("true");
     expect(screen.getByText("0 held · 0 queued")).toBeTruthy();
     expect(screen.getByText("3 free slots · Pi ready")).toBeTruthy();
-    expect(container.querySelectorAll(".slot-task-card[data-status=dispatched]").length).toBe(0);
+    expect(container.querySelectorAll(".slot-task-card[data-status=running]").length).toBe(0);
 
     const segments = container.querySelectorAll<HTMLElement>(".worker-cluster .worker-slot-segment");
     expect(segments.length).toBe(3);
@@ -192,7 +192,7 @@ describe("ByWorkerCanvas", () => {
     });
     const dispatched = makeSnapshot("t_live", {
       title: "Still running",
-      status: "dispatched",
+      status: "running",
       claimedWorkerId: "w_stale",
     });
 
@@ -207,13 +207,59 @@ describe("ByWorkerCanvas", () => {
     expect(screen.queryByText(/^W /)).toBeNull();
   });
 
+  it("keeps an Idle Task in its Worker lane because it still occupies a Slot", () => {
+    const worker = makeWorker("w_idle", { name: "idle-box", online: true, activeTasks: 1 });
+    const idle = makeSnapshot("t_idle", {
+      title: "Between rounds",
+      status: "idle",
+      claimedWorkerId: "w_idle",
+      slotId: "slot-1",
+    });
+    const { container } = render(
+      <ByWorkerCanvas tasks={[idle]} workers={[worker]} selectedTaskId={null} onSelectTask={() => undefined} />,
+    );
+    const laneCards = container.querySelectorAll<HTMLElement>(".slot-task-card[data-status=idle]");
+    expect(laneCards).toHaveLength(1);
+    expect(laneCards[0].dataset.taskId).toBe("t_idle");
+    expect(container.querySelector(".worker-cluster")).not.toBeNull();
+  });
+
+  it("keeps a cancelled Task's protected claim in its Worker lane until release", () => {
+    const worker = makeWorker("w_protect", { name: "protect-box", online: true, activeTasks: 1 });
+    const protectedClaim = makeSnapshot("t_protected", {
+      title: "Cancelled but claimed",
+      status: "cancelled",
+      claimedWorkerId: "w_protect",
+      claimReleasedAtMs: null,
+      slotId: "slot-1",
+    });
+    const released = makeSnapshot("t_released", {
+      title: "Cancelled and released",
+      status: "cancelled",
+      claimedWorkerId: "w_protect",
+      claimReleasedAtMs: 5_000,
+      slotId: "slot-2",
+    });
+    const { container } = render(
+      <ByWorkerCanvas
+        tasks={[protectedClaim, released]}
+        workers={[worker]}
+        selectedTaskId={null}
+        onSelectTask={() => undefined}
+      />,
+    );
+    const lane = container.querySelectorAll<HTMLElement>(".slot-task-card");
+    expect(Array.from(lane, (card) => card.dataset.taskId)).toEqual(["t_protected"]);
+    expect(lane[0].dataset.status).toBe("cancelled");
+  });
+
   it("orders Active Slots numerically by Slot ID, independent of Snapshot order", () => {
     const worker = makeWorker("w_multi", { name: "multi", online: true, activeTasks: 4 });
     // Snapshot order that an unordered wire payload can legitimately produce.
     const tasks = ["slot-3", "slot-1", "slot-4", "slot-2"].map((slotId, index) =>
       makeSnapshot(`t_${index}`, {
         title: `Task in ${slotId}`,
-        status: "dispatched",
+        status: "running",
         claimedWorkerId: "w_multi",
         slotId,
       }),
@@ -225,7 +271,7 @@ describe("ByWorkerCanvas", () => {
 
     const labels = () =>
       Array.from(
-        container.querySelectorAll(".slot-task-card[data-status=dispatched] .triage-owner"),
+        container.querySelectorAll(".slot-task-card[data-status=running] .triage-owner"),
         (card) => card.textContent,
       );
     expect(labels()).toEqual([1, 2, 3, 4].map((slot) => `Slot ${slot}`));

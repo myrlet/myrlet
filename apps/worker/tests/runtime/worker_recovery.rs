@@ -34,7 +34,10 @@ async fn saw_finish_within(hub: &mut support::StubHub, bound: Duration) -> bool 
             return false;
         }
         match tokio::time::timeout(left, hub.next_report()).await {
-            Ok(Report::Finish { .. }) => return true,
+            Ok(Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }) => return true,
             Ok(_) => {}
             Err(_) => return false,
         }
@@ -96,11 +99,11 @@ async fn a_stale_write_triggers_a_reconnect_and_retry_with_the_new_token() {
     let mut hub = support::start_with_stale_first_connection().await;
     let (_directory, home) = temp_home();
     // The harness writes a Progress file that the Worker will try to relay while the token
-    // is still the superseded one.
+    // is still the superseded one. Progress is Round-local under the versioned layout.
     let progress = home
         .worker_tasks_dir()
         .join("C7Z53M9WYRYB2GWT")
-        .join("progress.json");
+        .join("rounds/1/progress.json");
     let script = format!(
         "umask 077; mkdir -p {}; printf '{{\"progress\":[{{\"index\":1,\"title\":\"first\",\"status\":\"running\",\"estimateMin\":1}}]}}' > {}; sleep 30",
         progress.parent().unwrap().display(),
@@ -186,6 +189,18 @@ async fn an_ambiguous_timed_out_result_write_replays_without_dropping_the_sessio
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("2RBH2BPNT2FDEEFP"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    // The serialized driver publishes the opening Begin after actual startup; consume it so
+    // the Result intents below are matched in order.
+    assert!(matches!(
+        hub.next_report().await,
+        Report::Lifecycle {
+            event: protocol::LifecycleEvent::Begin {
+                round_number: 1,
+                ..
+            },
+            ..
+        }
+    ));
 
     protocol::ensure_private_dir(result.parent().unwrap()).unwrap();
     std::fs::OpenOptions::new()
@@ -292,6 +307,12 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
     );
     record.execution_ref = None;
     record.activity = ActivityCheckpoint {
+        open_round: Some(1),
+        rounds: vec![execution::RoundSpan {
+            number: 1,
+            start_offset: 0,
+            end_offset: None,
+        }],
         offset: accepted.len() as u64,
         next_seq: 3,
         pending: vec![PendingCorrelation {
@@ -305,6 +326,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
             usage: Default::default(),
             end_outcome: None,
         },
+        ..Default::default()
     };
     TaskStore::open(home.worker_tasks_dir())
         .expect("store")
@@ -446,7 +468,10 @@ async fn saw_finish_and_activity_within(
             return (finished, activity);
         }
         match tokio::time::timeout(left, hub.next_report()).await {
-            Ok(Report::Finish { .. }) => finished = true,
+            Ok(Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }) => finished = true,
             Ok(Report::Activity { .. }) => activity = true,
             Ok(_) => {}
             Err(_) => return (finished, activity),

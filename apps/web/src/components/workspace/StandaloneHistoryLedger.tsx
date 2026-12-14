@@ -11,7 +11,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Ban, CheckCircle2, ChevronRight, Search, X } from "lucide-react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
-import { CANCEL_STATE_LABELS, formatDuration, taskStateMeta } from "../../format";
+import { CANCEL_STATE_LABELS, formatDuration, formatRoundStepCounts, taskStateMeta } from "../../format";
 import { workerLabel } from "../../model/workerPresence";
 import { shortId } from "../../model/shortId";
 import { selectTaskPresentation } from "../../model/taskPresentation";
@@ -94,7 +94,7 @@ export function StandaloneHistoryLedger({
     const Icon = cancelled ? Ban : CheckCircle2;
     const warning = task.cancelState === "failed" || task.cancelState === "uncertain" ? task.cancelState : null;
     const model = selectTaskPresentation(task, context);
-    const steps = model.progress;
+    const steps = task.rounds;
     return <li key={task.id}>
       <button type="button" className="history-ledger-row" data-task-id={task.id} data-selected={task.id === selectedTaskId || undefined}
         onClick={() => {
@@ -110,7 +110,7 @@ export function StandaloneHistoryLedger({
           <span>{model.title}</span> {warning && <small className="history-ledger-warn" title={CANCEL_STATE_LABELS[warning]}>{warning === "uncertain" ? "Uncertain" : "Failed"}</small>}
         </span>
         <span className="history-ledger-worker truncate" title={task.claimedWorkerId ?? undefined}>{model.worker.kind === "preferred" ? `Pref ${model.worker.label}` : workerName(task)}</span>
-        <span className="history-ledger-meta">{steps?.totalSteps ? `${steps.resolvedSteps}/${steps.totalSteps}` : "—"}</span>
+        <span className="history-ledger-meta">{steps.knownSteps > 0 ? formatRoundStepCounts(steps) : "—"}</span>
         <span className="history-ledger-meta">{durationText(task) ?? "—"}</span>
         <span className="history-ledger-meta">{model.relativeTime}</span>
       </button>

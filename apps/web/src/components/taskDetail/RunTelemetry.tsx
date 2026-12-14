@@ -60,8 +60,10 @@ function TokenBar({ usage }: { usage: TokenUsage }) {
 export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
   const run = task.run;
   const executorKind = run?.executorKind ?? task.executorKind ?? null;
+  const rounds = task.rounds;
+  const usage = rounds.usage;
 
-  const isLiveRunning = task.status === "dispatched" && run?.startedAtMs != null && run.endedAtMs == null;
+  const isLiveRunning = task.status === "running" && run?.startedAtMs != null && run.endedAtMs == null;
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
     if (!isLiveRunning) return;
@@ -81,7 +83,7 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
         ? "—"
         : formatDuration(run.startedAtMs, run.endedAtMs);
 
-  const tokens = tokenCount(run?.usage);
+  const tokens = tokenCount(usage);
 
   // The final native turn's ending, observed by the Harness's adapter. Absent is unknown and
   // stays unshown: it is never a success or failure verdict for the Task or its Deliverable.
@@ -113,13 +115,24 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
       </div>
       <div className="flex flex-wrap gap-2 text-xs text-secondary">
         {executorKind && <span>{harnessName(executorKind)}</span>}
-        {!!tokens && <span className="tabular">{NUMBER_FMT.format(tokens)} tok</span>}
+        {tokens === null ? (
+          <span title="No usage was reported for any Round">usage not reported</span>
+        ) : (
+          <span className="tabular">{NUMBER_FMT.format(tokens)} tok</span>
+        )}
       </div>
-      {run?.usage && <TokenBar usage={run.usage} />}
+      {usage && <TokenBar usage={usage} />}
       <div className="run-telemetry-popover-grid">
         <span className="run-telemetry-detail">
           <span className="run-telemetry-label">Slot</span>
           <span className="run-telemetry-value">{task.slotId ?? "—"}</span>
+        </span>
+        <span className="run-telemetry-detail">
+          <span className="run-telemetry-label">Rounds</span>
+          <span className="run-telemetry-value tabular" title="Settled / observed Rounds">
+            {`${rounds.settled}/${rounds.observed}`}
+            {rounds.current === null ? "" : ` · Round ${rounds.current} open`}
+          </span>
         </span>
         <span className="run-telemetry-detail">
           <span className="run-telemetry-label">Duration</span>
@@ -141,6 +154,16 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
           <span className="run-telemetry-label">Claimed at</span>
           <span className="run-telemetry-value mono">
             {task.claimedAtMs === null ? <span className="cell-empty">—</span> : formatTimestamp(task.claimedAtMs)}
+          </span>
+        </span>
+        <span className="run-telemetry-detail">
+          <span className="run-telemetry-label">Claim</span>
+          <span className="run-telemetry-value">
+            {task.claimedWorkerId === null
+              ? "No claim"
+              : task.claimReleasedAtMs === null
+                ? "Protected"
+                : `Released ${formatTimestamp(task.claimReleasedAtMs)}`}
           </span>
         </span>
         {endFact === null ? null : (

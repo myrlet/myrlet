@@ -24,7 +24,7 @@ describe('finished prefix of a long execution plan', () => {
       'done', 'skipped', 'done', 'running', 'pending',
       'done', 'pending', 'pending', 'pending', 'pending',
     ]);
-    const view = render(<PlanSection status="dispatched" steps={steps} />);
+    const view = render(<PlanSection status="running" steps={steps} />);
     const folded = foldedPrefix(view.container)!;
 
     expect(folded.open).toBe(false);
@@ -43,25 +43,25 @@ describe('finished prefix of a long execution plan', () => {
   it('does not fold a resolved prefix shorter than two steps or an all-resolved plan', () => {
     const oneResolved = longPlan(['done', 'running', 'pending', 'pending', 'pending',
       'pending', 'pending', 'pending', 'pending', 'pending']);
-    const first = render(<PlanSection status="dispatched" steps={oneResolved} />);
+    const first = render(<PlanSection status="running" steps={oneResolved} />);
     expect(foldedPrefix(first.container)).toBeNull();
     expect(stepIndexes(screen.getByRole('list', {name: 'Harness reported steps'}))).toHaveLength(10);
     first.unmount();
 
     const allResolved = longPlan(Array(10).fill('done'));
-    const second = render(<PlanSection status="dispatched" steps={allResolved} />);
+    const second = render(<PlanSection status="running" steps={allResolved} />);
     expect(foldedPrefix(second.container)).toBeNull();
   });
 
-  it('keeps a manually opened prefix open across refreshes of the same dispatched plan', () => {
+  it('keeps a manually opened prefix open across refreshes of the same running plan', () => {
     const steps = longPlan(['done', 'done', 'running', 'pending', 'pending',
       'pending', 'pending', 'pending', 'pending', 'pending']);
-    const view = render(<PlanSection status="dispatched" steps={steps} />);
+    const view = render(<PlanSection status="running" steps={steps} />);
     const folded = foldedPrefix(view.container)!;
     fireEvent.click(folded.querySelector('summary')!);
     expect(folded.open).toBe(true);
 
-    view.rerender(<PlanSection status="dispatched" steps={steps.map(step => ({...step}))} />);
+    view.rerender(<PlanSection status="running" steps={steps.map(step => ({...step}))} />);
     expect(foldedPrefix(view.container)?.open).toBe(true);
     expect(stepIndexes(foldedPrefix(view.container)!)).toEqual(['1', '2']);
   });
@@ -71,7 +71,7 @@ describe('finished prefix of a long execution plan', () => {
       {index: 1, title: 'Build', status: 'done', startedAtMs: 0, estimateMin: 2, endedAtMs: 180_000},
       {index: 2, title: 'Ship', estimateMin: 1, status: 'running'},
     ];
-    const view = render(<PlanSection status="dispatched" steps={steps} />);
+    const view = render(<PlanSection status="running" steps={steps} />);
     const row = view.container.querySelector<HTMLElement>('[data-step-index="1"]')!;
 
     expect(row.querySelector('.overview-plan-duration')?.textContent).toBe('3m / Est. 2m');
@@ -86,6 +86,6 @@ it('starts a completed six-step plan folded and opens a plan with a blocked step
   expect(disclosure.open).toBe(false);
   fireEvent.click(screen.getByText('Steps'));
   expect(disclosure.open).toBe(true);
-  view.rerender(<PlanSection status="dispatched" steps={longPlan([...Array(5).fill('done'), 'blocked'])} />);
+  view.rerender(<PlanSection status="running" steps={longPlan([...Array(5).fill('done'), 'blocked'])} />);
   expect(view.container.querySelector<HTMLDetailsElement>('.overview-plan-disclosure')?.open).toBe(true);
 });

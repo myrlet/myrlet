@@ -42,7 +42,6 @@ describe("artifact classification", () => {
   it("projects the deliverable into typed Artifacts with file metadata", () => {
     const task = makeTaskRecord("typed", {
       deliverable: {
-        summary: null,
         result: null,
         artifacts: [
           { id: "a1", name: "report.md", mediaType: "text/markdown", sizeBytes: 10, sha256: "a".repeat(64) },

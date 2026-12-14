@@ -1,4 +1,10 @@
 //! Durable per-Task record and the state transitions it permits.
+//!
+//! The record is **versioned** (`storage.md#worker-per-task-directory-and-taskjson`): a
+//! record written by any other layout is rejected instead of guessed at. It carries the
+//! ordered durable lifecycle queue (`lifecycle`), the Task-local Round facts, the pending
+//! Task Result intent, the backend cancel answer, the per-Round Progress state, and the
+//! Activity checkpoint.
 
 use crate::activity::tail::ActivityCheckpoint;
 use crate::progress_watch::ProgressSnapshot;
@@ -6,6 +12,8 @@ use crate::task_store::TaskPaths;
 use protocol::CancelState;
 use protocol::ClaimContextSnapshot;
 use protocol::ExecutorKind;
+use protocol::LifecycleEvent;
+use protocol::LifecycleReport;
 use protocol::TaskDefinition;
 use protocol::{
     ExecutionRef, SlotId, TaskId, TASK_ARCHIVE_AFTER_TERMINAL_MS,
@@ -15,15 +23,18 @@ use protocol::{ProgressFileDocument, ProgressReportRequest};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// Current on-disk record layout. Any other value is rejected.
+pub const RECORD_VERSION: u32 = 2;
+
 /// One Progress write the Worker has decided to send and not yet had acknowledged.
 ///
-/// The intent stores the whole normalized report, so a replay after a lost acknowledgement or
-/// a Worker restart sends exactly the same body under the same `observedAtMs` without
-/// depending on the current `progress.json`. A newer valid snapshot from the file supersedes
-/// it with a newer stamp.
+/// Progress is Round-scoped: the report names the Round it belongs to. The intent stores the
+/// whole normalized report, so a replay after a lost acknowledgement or a Worker restart sends
+/// exactly the same body under the same `observedAtMs`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PendingProgress {
+    pub round_number: u32,
     pub observed_at_ms: i64,
     /// Lowercase hex SHA-256 of the canonical report encoding.
     pub sha256: String,
@@ -33,8 +44,9 @@ pub struct PendingProgress {
 
 impl PendingProgress {
     /// Build the durable intent for one validated snapshot at a fixed stamp.
-    pub fn new(observed_at_ms: i64, snapshot: &ProgressSnapshot) -> Self {
+    pub fn new(round_number: u32, observed_at_ms: i64, snapshot: &ProgressSnapshot) -> Self {
         Self {
+            round_number,
             observed_at_ms,
             sha256: snapshot.sha256.clone(),
             report: snapshot.document.clone(),
@@ -44,6 +56,7 @@ impl PendingProgress {
     /// The HTTP report this intent sends: the exact stored report under its stored stamp.
     pub fn report(&self) -> ProgressReportRequest {
         ProgressReportRequest {
+            round_number: self.round_number,
             observed_at_ms: self.observed_at_ms,
             report: self.report.clone(),
         }
@@ -54,9 +67,7 @@ impl PendingProgress {
 ///
 /// The intent stores the exact body (`text`, and the digest of that text) under the exact
 /// `observedAtMs` so a replay after a crash, a lost acknowledgement, or a Worker restart
-/// sends byte-identical content instead of inventing a newer stamp. A crash after the Hub
-/// committed but before the local acknowledgement therefore replays the same intent (an
-/// idempotent duplicate) rather than letting a stale local hash skip a needed write.
+/// sends byte-identical content instead of inventing a newer stamp.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PendingResult {
@@ -104,9 +115,6 @@ pub struct CancelReport {
 }
 
 /// One explicitly registered Artifact staged locally until the Hub confirms it.
-///
-/// The staged copy is a private snapshot of the Harness file, so restart recovery never
-/// depends on the original source path. It is released only after Hub confirmation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PendingArtifact {
@@ -138,6 +146,99 @@ pub struct PendingLink {
     pub remove_pending: bool,
 }
 
+/// Reports are numbered inside the same local write that records the observed facts.
+/// A lost ACK leaves the exact report at the head for replay on the next connection.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LifecycleQueue {
+    next_seq: u64,
+    pending: std::collections::VecDeque<LifecycleReport>,
+}
+
+impl Default for LifecycleQueue {
+    fn default() -> Self {
+        Self {
+            next_seq: 1,
+            pending: Default::default(),
+        }
+    }
+}
+
+impl LifecycleQueue {
+    pub fn enqueue(&mut self, event: LifecycleEvent, observed_at_ms: i64) {
+        let seq = self.next_seq;
+        self.next_seq = seq.checked_add(1).expect("lifecycle sequence exhausted");
+        self.pending.push_back(LifecycleReport {
+            seq,
+            observed_at_ms,
+            event,
+        });
+    }
+
+    pub fn head(&self) -> Option<&LifecycleReport> {
+        self.pending.front()
+    }
+
+    /// An out-of-order receipt cannot consume a different report.
+    pub fn acknowledge(&mut self, seq: u64) -> Option<LifecycleEvent> {
+        if self.head()?.seq != seq {
+            return None;
+        }
+        self.pending.pop_front().map(|report| report.event)
+    }
+}
+
+/// One Task-local Round as the Worker observed it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocalRound {
+    /// Task-local, monotonic, starting at 1.
+    pub number: u32,
+    /// When the Worker observed the Round begin.
+    pub started_at_ms: i64,
+    /// When the Worker observed the Round settle.
+    #[serde(default)]
+    pub ended_at_ms: Option<i64>,
+    /// The idle input request ID that produced this Round, when known.
+    #[serde(default)]
+    pub request_id: Option<String>,
+    /// Final output Activity `seq` of this Round, when one was captured.
+    #[serde(default)]
+    pub output_seq: Option<u64>,
+    /// Usage observed for this Round; unknown stays absent.
+    #[serde(default)]
+    pub usage: Option<protocol::Usage>,
+}
+
+/// One Round's Progress reconciliation state: the latest acknowledged digest, the durable
+/// pending intent, and the observation high-water mark. Progress is Round-local, so a new
+/// Round never inherits an earlier Round's stamp or digest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoundProgress {
+    pub round_number: u32,
+    /// SHA-256 of the Progress snapshot the Hub confirmed for this Round.
+    #[serde(default)]
+    pub acked_sha256: Option<String>,
+    /// The observation stamp and digest persisted **before** sending.
+    #[serde(default)]
+    pub pending: Option<PendingProgress>,
+    /// Highest `observedAtMs` already persisted for this Round's Progress.
+    #[serde(default)]
+    pub last_observed_ms: Option<i64>,
+}
+
+impl RoundProgress {
+    pub fn new(round_number: u32) -> Self {
+        Self {
+            round_number,
+            acked_sha256: None,
+            pending: None,
+            last_observed_ms: None,
+        }
+    }
+}
+
 /// One locally retained Task: durable correlation, pending report intent, and the last
 /// content hashes and Activity offset reconciled with the Hub.
 ///
@@ -145,10 +246,13 @@ pub struct PendingLink {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LocalTaskRecord {
+    /// On-disk layout version; any other value (or a missing one) is rejected on load.
+    pub version: u32,
     pub task_id: TaskId,
     pub slot_id: SlotId,
     pub executor_kind: ExecutorKind,
-    /// `worker/tasks/<taskId>/`; the Harness writes `progress.json` and `result.md` here.
+    /// `worker/tasks/<taskId>/`; the Harness writes `result.md` here and per-Round files
+    /// under `rounds/<number>/`.
     pub task_dir: PathBuf,
     /// Durable identity of the submitted Harness process group.
     pub execution_ref: Option<ExecutionRef>,
@@ -157,26 +261,26 @@ pub struct LocalTaskRecord {
     /// The Worker itself observed the original process group disappear, so its Slot may be
     /// reused even before the Finish is acknowledged.
     pub group_observed_gone: bool,
+    /// Ordered durable lifecycle queue (`storage.md`, `worker-protocol.md`).
+    pub lifecycle: LifecycleQueue,
     /// SHA-256 of the Result text the Hub confirmed; `None` means "Hub holds no Result".
     pub result_acked_sha256: Option<String>,
     /// The exact Result body persisted **before** sending. It is cleared only in the same
     /// durable write that records the confirmed digest, so a crash in between replays it.
     pub result_pending: Option<PendingResult>,
-    /// SHA-256 of the Progress snapshot the Hub confirmed.
-    pub progress_acked_sha256: Option<String>,
-    /// The observation stamp and digest persisted **before** sending, so a lost
-    /// acknowledgement replays byte-identically. Advanced only on a newer snapshot.
-    pub progress_pending: Option<PendingProgress>,
-    /// Highest `observedAtMs` already persisted for a Progress write.
-    pub last_progress_observed_ms: Option<i64>,
     /// Highest `observedAtMs` already used for a Result report; the Hub rejects regressions.
     pub last_result_observed_ms: Option<i64>,
+    /// Per-Round Progress reconciliation state, ordered by Round number.
+    #[serde(default)]
+    pub round_progress: Vec<RoundProgress>,
     /// Backend cancel answer (and optional reason) kept until acknowledged.
     pub cancel: Option<CancelReport>,
     /// Durable Activity progress: accepted byte offset, next free `seq`, unresolved tool
-    /// calls, and run facts. Persisted after every accepted upload so a restart resumes
-    /// without reusing a `seq` or losing a pending tool completion.
+    /// calls, Round byte spans, and run facts. Persisted after every accepted upload.
     pub activity: ActivityCheckpoint,
+    /// Task-local Rounds the Worker observed, ordered by number.
+    #[serde(default)]
+    pub rounds: Vec<LocalRound>,
     /// Whether the Hub verified and confirmed the exact Harness stdout archive. The local
     /// directory is retained until this becomes true.
     pub archive_confirmed: bool,
@@ -186,30 +290,20 @@ pub struct LocalTaskRecord {
     /// Explicitly registered Links still owed to the Hub.
     #[serde(default)]
     pub deliverable_links: Vec<PendingLink>,
-    /// The three scoped Prompt texts captured by the first committed claim. The
-    /// execution-local CLI reads this snapshot; it never follows later Prompt edits.
+    /// The three scoped Prompt texts captured by the first committed claim.
     pub claim_context_snapshot: Option<ClaimContextSnapshot>,
-    /// The `TaskDefinition` captured with the claim, stored beside the snapshot so the
-    /// execution-local Context is complete and immutable without the Hub.
+    /// The `TaskDefinition` captured with the claim.
     pub task_definition: Option<TaskDefinition>,
-    /// Why the local Adapter could not start the Harness, kept for diagnosis. The Task is
-    /// still converged through the ordinary Finish report; this is an observation, never a
-    /// success/failure verdict.
+    /// Why the local Adapter could not start the Harness, kept for diagnosis.
     pub submit_error: Option<String>,
-    /// When this Task's local handling reached its terminal report. Used only as a local
-    /// probe gate; it never decides cleanup by itself.
+    /// When this Task's local handling reached its terminal report.
     pub terminal_at_ms: Option<i64>,
     /// The Hub's authoritative archive stamp, persisted so cleanup survives a restart.
-    ///
-    /// `None` until the Worker reads it from the Hub. A Task whose directory may be removed
-    /// must carry this stamp; local terminal time is never used as a fallback.
     #[serde(default)]
     pub archived_at_ms: Option<i64>,
-    /// When the Worker spawned the Harness, observed locally at submit time. Persisted so a
-    /// recovered Task still reports its real start instead of `startedAtMs: None`.
+    /// When the Worker spawned the Harness, observed locally at submit time.
     pub started_at_ms: Option<i64>,
-    /// When the Worker observed local handling end (exit, group gone, or start failure),
-    /// persisted so the run record's `endedAtMs` never reflects a later upload attempt.
+    /// When the Worker observed local handling end.
     pub ended_at_ms: Option<i64>,
 }
 
@@ -222,6 +316,7 @@ impl LocalTaskRecord {
         task_dir: PathBuf,
     ) -> Self {
         Self {
+            version: RECORD_VERSION,
             task_id,
             slot_id,
             executor_kind,
@@ -229,14 +324,14 @@ impl LocalTaskRecord {
             execution_ref: None,
             finish: None,
             group_observed_gone: false,
+            lifecycle: LifecycleQueue::default(),
             result_acked_sha256: None,
             result_pending: None,
-            progress_acked_sha256: None,
-            progress_pending: None,
-            last_progress_observed_ms: None,
             last_result_observed_ms: None,
+            round_progress: Vec::new(),
             cancel: None,
             activity: ActivityCheckpoint::fresh(),
+            rounds: Vec::new(),
             archive_confirmed: false,
             deliverable_artifacts: Vec::new(),
             deliverable_links: Vec::new(),
@@ -250,12 +345,7 @@ impl LocalTaskRecord {
         }
     }
 
-    /// Harness-authored Progress file.
-    pub fn progress_path(&self) -> PathBuf {
-        TaskPaths::new(&self.task_dir).progress_path()
-    }
-
-    /// Harness-authored Markdown Result file.
+    /// Harness-authored Markdown Task Result file, appended or replaced across Rounds.
     pub fn result_path(&self) -> PathBuf {
         TaskPaths::new(&self.task_dir).result_path()
     }
@@ -268,6 +358,49 @@ impl LocalTaskRecord {
     /// Captured Harness stderr.
     pub fn stderr_path(&self) -> PathBuf {
         TaskPaths::new(&self.task_dir).stderr_path()
+    }
+
+    /// The open Round, if the Worker observed one begin and no settle.
+    pub fn open_round(&self) -> Option<&LocalRound> {
+        self.rounds
+            .iter()
+            .rev()
+            .find(|round| round.ended_at_ms.is_none())
+    }
+
+    /// The Round number the next begin will use.
+    pub fn next_round_number(&self) -> u32 {
+        self.rounds
+            .last()
+            .map_or(1, |round| round.number.saturating_add(1))
+    }
+
+    /// `worker/tasks/<taskId>/rounds/<number>/progress.json` for one explicit Round.
+    pub fn round_progress_path(&self, round_number: u32) -> PathBuf {
+        TaskPaths::new(&self.task_dir).round_progress_path(round_number)
+    }
+
+    /// The Progress reconciliation state for `round_number`, creating it on first use.
+    pub fn round_progress_mut(&mut self, round_number: u32) -> &mut RoundProgress {
+        let index = match self
+            .round_progress
+            .iter()
+            .position(|round| round.round_number == round_number)
+        {
+            Some(index) => index,
+            None => {
+                self.round_progress.push(RoundProgress::new(round_number));
+                self.round_progress.len() - 1
+            }
+        };
+        &mut self.round_progress[index]
+    }
+
+    /// The Progress reconciliation state for `round_number`, if one exists.
+    pub fn round_progress(&self, round_number: u32) -> Option<&RoundProgress> {
+        self.round_progress
+            .iter()
+            .find(|round| round.round_number == round_number)
     }
 
     /// Whether local handling has ended and the Finish report is still owed.
@@ -288,10 +421,6 @@ impl LocalTaskRecord {
     }
 
     /// Record end of handling together with the locally observed time, once.
-    ///
-    /// The timestamp is the moment the Worker saw the Harness end, not the moment a later
-    /// upload attempt happens to run, so a retried or post-restart Activity upload still
-    /// reports the observed run window.
     pub fn mark_finish_pending_at(&mut self, ended_at_ms: i64) {
         self.mark_finish_pending();
         self.ended_at_ms.get_or_insert(ended_at_ms);
@@ -308,22 +437,43 @@ impl LocalTaskRecord {
         !self.finish_acked() && !self.group_observed_gone
     }
 
-    /// Whether nothing is still owed to the Hub for this Task: the Finish is acknowledged
-    /// and no Progress intent, Result intent, Deliverable operation, or unacked cancel
-    /// remains. Only a settled Task may be pruned, so a running, recovering, or
-    /// still-reporting Task directory is never removed.
+    /// A pending Round Progress intent, if any.
+    pub fn progress_pending(&self) -> Option<&PendingProgress> {
+        self.round_progress
+            .iter()
+            .find_map(|round| round.pending.as_ref())
+    }
+
+    /// Whether this Task needs no further progress polling: its Finish is acknowledged, or
+    /// a Finish report is already durable in the lifecycle queue.
+    pub fn finish_acknowledged_or_owed(&self) -> bool {
+        self.finish_acked() || self.lifecycle_is_finishing()
+    }
+
+    /// Whether the lifecycle queue's newest report is Finish (handling has been concluded).
+    pub fn lifecycle_is_finishing(&self) -> bool {
+        matches!(
+            self.lifecycle.pending.back().map(|pending| &pending.event),
+            Some(LifecycleEvent::Finish)
+        )
+    }
+
+    /// Whether nothing is still owed to the Hub: the Finish is acknowledged, the lifecycle
+    /// queue is empty, and no Result intent, Deliverable operation, or unacked cancel
+    /// remains.
     pub fn settled(&self) -> bool {
         self.finish_acked()
-            && self.progress_pending.is_none()
+            && self.lifecycle.head().is_none()
             && self.result_pending.is_none()
+            && self
+                .round_progress
+                .iter()
+                .all(|round| round.pending.is_none())
             && self.cancel.as_ref().is_none_or(|cancel| cancel.acked)
             && self.deliverable_settled()
     }
 
     /// Whether every Deliverable operation is acknowledged and no staged copy remains owed.
-    ///
-    /// An unconfirmed Artifact or unregistered Link blocks pruning, and so does a pending
-    /// removal: the Hub has not yet confirmed that the entry is gone.
     pub fn deliverable_settled(&self) -> bool {
         self.deliverable_artifacts
             .iter()
@@ -339,16 +489,12 @@ impl LocalTaskRecord {
         self.submit_error.is_none() && crate::HarnessKind::for_kind(self.executor_kind).is_some()
     }
 
-    /// Whether the archive no longer blocks local pruning. A required archive that was never
-    /// confirmed keeps the directory even after a permanent delivery failure.
+    /// Whether the archive no longer blocks local pruning.
     pub fn archive_settled(&self) -> bool {
         !self.archive_required() || self.archive_confirmed
     }
 
     /// Whether the Hub's archive stamp is old enough to remove the local runtime directory.
-    ///
-    /// This is the only cleanup clock: a Task without the Hub's `archived_at_ms` is never due,
-    /// so a missing stamp always defers cleanup instead of falling back to local time.
     pub fn cleanup_due(&self, now_ms: i64) -> bool {
         self.archived_at_ms.is_some_and(|archived_at_ms| {
             now_ms >= archived_at_ms.saturating_add(TASK_LOCAL_CLEANUP_AFTER_ARCHIVE_MS)
@@ -356,10 +502,6 @@ impl LocalTaskRecord {
     }
 
     /// Whether it is time to ask the Hub for this Task's archive stamp.
-    ///
-    /// The local terminal stamp is only a cheap lower bound on when the Hub can have marked
-    /// the Task Archived; the cleanup decision itself uses only the Hub's `archived_at_ms`.
-    /// A record without the local stamp is probed immediately.
     pub fn archive_probe_due(&self, now_ms: i64) -> bool {
         self.archived_at_ms.is_none()
             && self.terminal_at_ms.is_none_or(|terminal_at_ms| {

@@ -34,7 +34,9 @@ credential:<id>, message:<id>, policy, webtoken, or password. --local selects Hu
 HTTP. Results go to stdout; diagnostics go to stderr.
 
 Examples:
-  myrlet list tasks --status dispatched
+  myrlet list tasks --status idle
+  myrlet show <task-id> --round 2
+  myrlet rounds <task-id>
   myrlet show prompt:hub
   myrlet update prompt:space:myrlet --file prompts/spaces/myrlet.md
   myrlet context <task-id>
@@ -88,15 +90,19 @@ enum Verb {
     /// List tasks, messages, workers, spaces, prompts, capabilities, or devices
     #[command(subcommand, arg_required_else_help = false)]
     List(ListCommand),
-    /// Show one Task, worker:<id>, message:<id>, space:<id>, prompt:<scope>, or policy
+    /// Show one Task, one Round, worker:<id>, message:<id>, space:<id>, prompt:<scope>, or policy
     ///
     /// A prompt prints its Markdown, or the full record including isDefault with --json.
+    /// `--round <n>` prints that Round's summary, latest Progress, and Result.
     ///
     /// Credential: Worker, Owner, or Admin for a Task or Inbox message; Owner or Admin otherwise.
     Show {
         /// <task-id>, worker:<id>, message:<id>, space:<id>, prompt:<scope>, or policy
         #[arg(value_parser = Target::parse)]
         target: Target,
+        /// With a Task target, show this Round number
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+        round: Option<u32>,
     },
     /// Download one confirmed Artifact to --output <path>
     ///
@@ -227,6 +233,22 @@ enum Verb {
         after: Option<u64>,
         #[arg(long, value_name = "N")]
         limit: Option<usize>,
+        /// Only one Round's items
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+        round: Option<u32>,
+    },
+    /// The Task's durable Rounds, ascending
+    ///
+    /// Credential: Worker, Owner, or Admin.
+    Rounds {
+        #[arg(value_parser = task_target)]
+        task_id: String,
+        /// Resume after this Round number
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+        after: Option<u32>,
+        /// Page size (default 20, maximum 100)
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=100))]
+        limit: Option<u32>,
     },
     /// Whether a Task is claimable now and which prerequisites block it
     ///
@@ -237,9 +259,8 @@ enum Verb {
     },
     /// Append to an Inbox message or send input to a live Task
     ///
-    /// Accepted never means consumed; a settled manual Task accepts a follow-up as the next
-    /// turn in the same native Session. Exits 1 unless accepted; repeat an uncertain request
-    /// with the same --request-id.
+    /// Accepted never means consumed; an idle manual Task accepts the input as the next
+    /// Round. Exits 1 unless accepted; repeat an uncertain request with the same --request-id.
     ///
     /// Credential: Owner or Admin for live input. Only the sender can append Inbox text.
     Append {
@@ -247,7 +268,7 @@ enum Verb {
         #[arg(value_parser = Target::parse)]
         target: Target,
         /// Inbox only. Reuse on retries to avoid duplicate text.
-        #[arg(long, conflicts_with_all = ["steer", "request_id"])]
+        #[arg(long, conflicts_with_all = ["steer", "request_id", "after_round", "wait", "timeout"])]
         idempotency_key: Option<String>,
         #[arg(long, allow_hyphen_values = true)]
         message: String,
@@ -257,6 +278,16 @@ enum Verb {
         /// Correlation ID (default: fresh)
         #[arg(long, value_name = "ID", value_parser = task::request_id)]
         request_id: Option<String>,
+        /// Match the open Round while running or the last settled Round while idle.
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+        after_round: Option<u32>,
+        /// Task only. Wait for the Round this input actually affects, correlated by request id.
+        #[arg(long)]
+        wait: bool,
+        /// Task only. Whole-wait bound for --wait in seconds (default 300).
+        #[arg(long, value_name = "SECONDS", requires = "wait",
+              value_parser = clap::value_parser!(u64).range(1..=86_400))]
+        timeout: Option<u64>,
     },
     /// Gracefully close a live execution, draining accepted work first
     ///
@@ -271,11 +302,12 @@ enum Verb {
         #[arg(long, value_name = "ID", value_parser = task::request_id)]
         request_id: Option<String>,
     },
-    /// Follow the Hub event stream, or wait for named Tasks to finish
+    /// Follow the Hub event stream, or wait for named Tasks to change
     ///
     /// Without targets, follow the Snapshot and event stream until --limit events. With bare
-    /// Task IDs, wait until any named Task is finished or cancelled; --timeout bounds the
-    /// whole wait and reaching it exits 8.
+    /// Task IDs, wait until any named Task is finished or cancelled, with --until idle until
+    /// it is actionable idle, or with --round <n> until that Round is durably settled;
+    /// --timeout bounds the whole wait and reaching it exits 8.
     ///
     /// Credential: Owner or Admin.
     Watch {
@@ -284,6 +316,14 @@ enum Verb {
         /// Events to print before exiting (no-target stream only)
         #[arg(long, value_name = "N", conflicts_with = "task_ids")]
         limit: Option<usize>,
+        /// Wait for the current actionable Idle instead of a terminal state
+        #[arg(long, value_name = "STATE", requires = "task_ids",
+              value_parser = tokens(&["idle"], |raw| (raw == "idle").then(|| raw.to_string())))]
+        until: Option<String>,
+        /// Wait for this Round to be durably settled
+        #[arg(long, value_name = "N", requires = "task_ids", conflicts_with = "until",
+              value_parser = clap::value_parser!(u32).range(1..))]
+        round: Option<u32>,
         /// Whole-wait bound in seconds (targeted wait only)
         #[arg(long, value_name = "SECONDS", requires = "task_ids",
               value_parser = clap::value_parser!(u64).range(1..=86_400))]
@@ -299,11 +339,17 @@ enum Verb {
     ///
     /// Credential: none; uses the Worker control socket.
     Context(LocalTask),
-    /// Ask the Worker to reconcile progress.json
+    /// Ask the Worker to reconcile the current Round's progress.json
+    ///
+    /// The Worker resolves the open Round and reads
+    /// $MYRLET_HOME/worker/tasks/<task-id>/rounds/<number>/progress.json.
     ///
     /// Credential: none; uses the Worker control socket.
     Progress(LocalTask),
-    /// Reconcile the Result copy; --check for advice, --status to compare
+    /// Reconcile the Task Result copy; --check for advice, --status to compare
+    ///
+    /// The Task-wide result.md is appended to or replaced through the local file, then
+    /// reconciled with `myrlet result`.
     ///
     /// Credential: none; uses the Worker control socket.
     Result {

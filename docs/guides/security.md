@@ -71,17 +71,17 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 - Give the service account ownership and keep directories private (`0700`); Myrlet-created files are `0600` where required.
 - Do not symlink the database, credentials, locks, state directories, `worker.yaml`, or Task directories.
 - Myrlet fails closed on unsafe paths or modes instead of changing operator files. Fix the path or mode yourself; do not work around the check.
-- Harness-written `progress.json` and `result.md` should be created with mode `0600`; the editable Hub Prompt tells the Harness how to replace them atomically.
+- Harness-written `rounds/<number>/progress.json` and `result.md` should be created with mode `0600`; the editable Hub Prompt tells the Harness how to replace them atomically.
 
 The path and lock rules are owned by [Transport and Filesystem Safety](../architecture/authorization.md#transport-and-filesystem-safety) and [Single-instance locks](../architecture/storage.md#single-instance-locks).
 
 ## Treat captured content as sensitive
 
-Progress, Summary, Activity, tool inputs and outputs, and the run record are untrusted text and are not redacted. They follow the Task's read scope (claimed Worker, Owner, Admin). Result Markdown is rendered by the Web UI with raw HTML disabled and no remote image loading.
+Per-Round Progress, Round Results, the Task Result, Activity, tool inputs and outputs, and the run record are untrusted text and are not redacted. They follow the Task's read scope (claimed Worker, Owner, Admin). The Task Result Markdown is rendered by the Web UI with raw HTML disabled and no remote image loading.
 
 - Do not put credentials or secrets in Task prompts, Prompts configured in the Hub, or Harness output you expect to be captured.
 - Keep Harness Provider Credentials outside `MYRLET_HOME`; Myrlet never stores or injects them.
-- Restrict Admin and Owner access accordingly; Owner and Admin can read all Task data and may see captured secrets.
+- Restrict Admin and Owner access accordingly; Owner and Admin can read all Task data and may see captured secrets. A previous Round's Result and Progress remain part of the Task's history and are readable by the same audience.
 
 ## Rotate and revoke credentials
 

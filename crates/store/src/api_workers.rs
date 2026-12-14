@@ -3,12 +3,12 @@
 use std::collections::HashSet;
 
 use protocol::{
-    CreateEnrollmentCodeResponse, FinishReceipt, FinishReportRequest, HubEventEnvelope,
-    PairWorkerRequest, ProgressReceipt, ProgressReportRequest, ResultReceipt, ResultReportRequest,
-    SecurityTrustSettings, SnapshotWorker, TaskCancelledPayload, TaskId,
-    UpdateSecurityTrustRequest, WorkerCredentials, WorkerDetailView, WorkerId, WorkerInventory,
-    WorkerMetricsHistoryResponse, WorkerMetricsReportReceipt, WorkerMetricsReportRequest,
-    WorkerResultView, WorkerUpdateRequest, WorkerUpdateResponse,
+    CreateEnrollmentCodeResponse, HubEventEnvelope, PairWorkerRequest, ProgressReceipt,
+    ProgressReportRequest, ResultReceipt, ResultReportRequest, SecurityTrustSettings,
+    SnapshotWorker, TaskCancelledPayload, TaskId, UpdateSecurityTrustRequest, WorkerCredentials,
+    WorkerDetailView, WorkerId, WorkerInventory, WorkerMetricsHistoryResponse,
+    WorkerMetricsReportReceipt, WorkerMetricsReportRequest, WorkerResultView, WorkerUpdateRequest,
+    WorkerUpdateResponse,
 };
 
 use crate::{
@@ -112,11 +112,6 @@ store_facade! {
         -> (ProgressReceipt, Option<HubEventEnvelope>)
     {
         progress::record_progress(conn, &worker_id, &task_id, &request, now_ms)
-    }
-    record_finish(worker_id: WorkerId, task_id: TaskId, request: FinishReportRequest, now_ms: i64)
-        -> (FinishReceipt, Vec<HubEventEnvelope>)
-    {
-        progress::record_finish(conn, &worker_id, &task_id, &request, now_ms)
     }
     record_result(worker_id: WorkerId, task_id: TaskId, request: ResultReportRequest, now_ms: i64)
         -> (ResultReceipt, Option<HubEventEnvelope>)

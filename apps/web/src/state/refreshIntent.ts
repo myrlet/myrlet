@@ -78,14 +78,14 @@ export function refreshIntentFor(
       return { selected, settings: false, snapshot: false };
     case "task.activity":
     case "task.progress":
-      // The Snapshot carries activityCount and progressSummary, including on other cards.
+    case "task.lifecycle":
+      // The Snapshot carries activityCount and derived Round stats, including on other cards.
       return { selected, settings: false, snapshot: true };
     case "settings.security_trust":
       // A second Admin can change the policy; only the policy read is affected.
       return { selected: "none", settings: true, snapshot: false };
     case "task.created":
     case "task.queued":
-    case "task.dispatched":
     case "task.finished":
     case "task.cancelled":
     case "task.cancel_reported":

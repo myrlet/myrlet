@@ -162,6 +162,12 @@ impl TaskStore {
             // A no-op poll never rewrites `task.json`.
             return Ok(Some(next));
         }
+        if let Some(round) = next.open_round().filter(|_| record.open_round().is_none()) {
+            verify_private_dir(&next.task_dir)?;
+            let paths = super::TaskPaths::new(&next.task_dir);
+            ensure_private_dir(&paths.rounds_dir())?;
+            ensure_private_dir(&paths.round_dir(round.number))?;
+        }
         self.write(&next)?;
         index.insert(next.clone());
         Ok(Some(next))
@@ -407,6 +413,13 @@ pub enum StoreError {
         path: PathBuf,
         #[source]
         source: serde_json::Error,
+    },
+    /// A record written by a different on-disk layout is rejected instead of adopted.
+    #[error("task record at {path:?} has version {found}, expected {expected}")]
+    UnsupportedRecordVersion {
+        path: PathBuf,
+        found: u32,
+        expected: u32,
     },
     #[error("task store I/O error at {path:?}: {source}")]
     Io {

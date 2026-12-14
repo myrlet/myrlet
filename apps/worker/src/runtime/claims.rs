@@ -62,17 +62,6 @@ impl RuntimeCore {
 
     /// Only the WSS session drives claims. Until the Hub gives a definite answer, keep the
     /// original Task and Slot and retry with the current connection token.
-    ///
-    /// [`SessionCoordinator::begin_attempt`] only *selects* the attempt and captures the
-    /// connection token; it commits nothing. The claim becomes `Attempting` at the first poll
-    /// of the reporter request, under the same lock that sets drain. If drain won that race,
-    /// the first poll drops the claim and the reporter future is never polled at all:
-    ///
-    /// - A claim that was already attempted (outcome unknown) is always replayed — it may
-    ///   have committed, so abandoning it would leak a delivery.
-    /// - A never-attempted claim is dropped when drain is observed before its first poll,
-    ///   without touching the Hub.
-    /// - If no connection token exists, the claim stays unsent, so drain can still drop it.
     pub(super) async fn retry_pending_claim(self: &Arc<Self>) -> Result<(), RuntimeError> {
         // Select the attempt synchronously; whether it is actually sent is decided by the
         // first poll below.
@@ -107,9 +96,6 @@ impl RuntimeCore {
                 if error.is_retryable()
                     || matches!(error, worker_sdk::reporting::ReportError::Decode(_)) =>
             {
-                // The outcome is unknown: keep the same Task and Slot so
-                // the session replays this claim after reconnecting. An undecodable success
-                // reply is also unknown — the Hub may have committed it.
                 self.session.mark_outcome_unknown();
                 return Err(error.into());
             }
@@ -119,9 +105,6 @@ impl RuntimeCore {
                 return Err(error.into());
             }
             Err(error) if error.is_context_too_large() => {
-                // A definite refusal: nothing was committed, so the pending claim is cleared
-                // like any other refusal, but the cause is actionable. The Hub stops hinting
-                // this Task to this Worker until the Context fits again.
                 tracing::warn!(
                     %error,
                     task = %request.task_id,
@@ -157,9 +140,6 @@ impl RuntimeCore {
                 pending = %pending_request.task_id,
                 "committed claim reply does not match the pending Task"
             );
-            // The reply cannot be admitted, but it may have committed the original claim.
-            // Treat the mismatch like any other ambiguous admission failure so the pending
-            // claim is not stranded in `Attempting` and later wakeups are not ignored.
             self.session.mark_outcome_unknown();
             self.retry_committed_admission();
             return;
@@ -197,10 +177,6 @@ impl RuntimeCore {
         // finds the local Task and cannot launch a second execution.
         self.session.take_pending();
         let Some(adapter) = adapter else {
-            // The Hub committed this kind from the inventory reported with the claim, but the
-            // snapshot no longer offers it. Launching another kind would make the Task and
-            // Activity metadata lie, so this is a local start failure that converges through
-            // the ordinary Finish path.
             tracing::warn!(
                 task = %task_id,
                 kind = kind.as_str(),
@@ -217,9 +193,7 @@ impl RuntimeCore {
             return;
         };
         let entry = self.registry.entry(&task_id);
-        // Render the complete Context once before launching anything: a Harness must never
-        // start without a Context the local CLI can return in full. The record cannot change
-        // after this point, so the rendered Context is exactly what `myrlet context` reads.
+        // Render the complete Context once before launching anything.
         let complete = match self.store.get(&task_id) {
             Some(record) => context::build_context(&record),
             None => Err("the registered Task record disappeared".to_string()),
@@ -231,8 +205,6 @@ impl RuntimeCore {
             self.record_start_failure(&task_id, diagnostic).await;
             return;
         }
-        // The rest (Session admission, prompt, submit) can take tens of seconds, so it runs
-        // off the session loop; heartbeats, cancellation and control keep flowing meanwhile.
         self.spawn_launch(
             &entry,
             Launch {
@@ -247,17 +219,19 @@ impl RuntimeCore {
         .await;
     }
 
-    /// Persist a post-registration start failure and drop any seeded Activity.
+    /// Persist a post-registration start failure and append the closing lifecycle reports.
     ///
-    /// The local observation is kept for diagnosis and the Task converges through the
-    /// ordinary Finish path. No Harness received the startup prompt, so no Activity or
-    /// archive is uploaded, and the Slot is released once observing the group gone or the
-    /// Finish acknowledgement lands.
+    /// No Harness received the startup prompt, so no Round began: only Finish is reported,
+    /// which the Hub accepts as a start that never opened a Round. The Slot is released once
+    /// observing the group gone or the Finish acknowledgement lands.
     pub(super) async fn record_start_failure(&self, task_id: &TaskId, message: String) {
         match blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
             record.submit_error = Some(message);
             record.mark_finish_pending_at(crate::now_ms());
             record.group_observed_gone = true;
+            record
+                .lifecycle
+                .enqueue(protocol::LifecycleEvent::Finish, crate::now_ms());
         })
         .await
         {
@@ -278,9 +252,7 @@ impl RuntimeCore {
         self.reconnect.notify_one();
     }
 
-    /// The lowest free Slot and the exact adapters advertised by the configuration that
-    /// selected it, from one configuration read and one store read. `None` means no Slot is
-    /// free or no Executor is configured.
+    /// The lowest free Slot, from one configuration read and one store read.
     fn select_slot(&self) -> Option<SlotId> {
         let occupied = self.store.occupied_slots();
         self.config

@@ -67,7 +67,11 @@ async fn wait_for_claim(hub: &mut support::StubHub, task: &str) {
 async fn wait_finished(hub: &mut support::StubHub, home: &protocol::MyrletHome, task: &str) {
     loop {
         match next_report(hub, &format!("the Finish report for {task}")).await {
-            Report::Finish { task_id, .. } if task_id == task => break,
+            Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                task_id,
+                ..
+            } if task_id == task => break,
             _ => continue,
         }
     }

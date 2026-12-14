@@ -30,6 +30,7 @@ mod context;
 mod control;
 mod deliverables;
 mod intent;
+mod lifecycle;
 mod local;
 mod maintenance;
 mod metrics;

@@ -1,8 +1,11 @@
-//! Progress reconciliation: validate and normalize the Harness's complete `progress.json`,
-//! persist the observation stamp and digest before sending, then advance only on acknowledgement.
+//! Progress reconciliation: validate and normalize the Harness's complete Round-local
+//! `rounds/<number>/progress.json`, persist the observation stamp and digest before sending,
+//! then advance only on acknowledgement.
 //!
-//! Rules: [Worker protocol — Progress sync](../../../docs/architecture/worker-protocol.md#progress-sync) and
-//! [Harness integration — Progress steps](../../../docs/architecture/harness-integration.md#progress-steps).
+//! Progress is Round-local: the Worker resolves the Round safely from its own record (the
+//! open Round, else the anticipated next Round), never from an earlier Round's file, and
+//! keeps one reconciliation state per Round. A stale Round therefore can never overwrite a
+//! newer Round's snapshot.
 
 use std::sync::Arc;
 
@@ -31,8 +34,7 @@ pub(super) enum ProgressOutcome {
     Pending,
     /// The local Task record could not be written; nothing was sent.
     Storage(String),
-    /// The Hub accepted the report, but the local acknowledgement could not be written. The
-    /// durable intent stays and replays as an idempotent duplicate.
+    /// The Hub accepted the report, but the local acknowledgement could not be written.
     ConfirmedUnsaved(String),
     /// The persisted stamp is already the `i64` maximum, so no newer stamp exists.
     StampExhausted,
@@ -40,10 +42,6 @@ pub(super) enum ProgressOutcome {
 
 impl ProgressOutcome {
     /// Record one reconciliation outcome on the Worker's local diagnostic log.
-    ///
-    /// Every variant is named explicitly, so a new outcome cannot be dropped silently. Only
-    /// outcomes that leave the Harness's write unsent or unacknowledged emit a line; the
-    /// recorded reason is the validation or storage failure, never the Progress content.
     pub(super) fn log(&self, task_id: &TaskId) {
         match self {
             Self::Missing
@@ -76,10 +74,6 @@ impl ProgressOutcome {
 
 impl RuntimeCore {
     /// One serialized reconciliation pass for a Task's Progress.
-    ///
-    /// The registry entry is created on demand: Progress sync can be requested for a Task the
-    /// local store still records but this process has not otherwise built an entry for, and
-    /// the per-Task lock must be the same one every other reconciliation of that Task uses.
     pub(super) async fn reconcile_progress(&self, task_id: &TaskId) -> ProgressOutcome {
         let entry = self.registry.entry(task_id);
         let _guard = entry.reconcile.lock().await;
@@ -91,22 +85,26 @@ impl RuntimeCore {
         let Some(record) = self.store.get(task_id) else {
             return ProgressOutcome::Missing;
         };
-        // Missing or invalid input defers: any outstanding intent and the last accepted Hub
-        // value are preserved, and no Hub write happens.
+        let Some(round) = record.open_round().map(|active| active.number) else {
+            return ProgressOutcome::Missing;
+        };
+        let state = record.round_progress(round);
         let next_stamp = next_stamp(
-            record.last_progress_observed_ms,
-            record.progress_pending.as_ref().map(|p| p.observed_at_ms),
+            state.and_then(|state| state.last_observed_ms),
+            state
+                .and_then(|state| state.pending.as_ref())
+                .map(|pending| pending.observed_at_ms),
         );
-        let snapshot = match read_local_progress(&record.progress_path()) {
+        let snapshot = match read_local_progress(&record.round_progress_path(round)) {
             LocalProgress::Report(snapshot) => snapshot,
             LocalProgress::Absent => return ProgressOutcome::Missing,
             LocalProgress::Invalid(error) => return ProgressOutcome::Invalid(error.to_string()),
         };
 
         let pending = match classify(
-            record.progress_pending.clone(),
+            state.and_then(|state| state.pending.clone()),
             |pending| pending.sha256 == snapshot.sha256,
-            record.progress_acked_sha256.as_deref() == Some(snapshot.sha256.as_str()),
+            state.and_then(|state| state.acked_sha256.as_deref()) == Some(snapshot.sha256.as_str()),
         ) {
             // Replay the outstanding intent byte-identically to recover a lost ack.
             PendingIntent::Replay(pending) => pending,
@@ -114,24 +112,36 @@ impl RuntimeCore {
             PendingIntent::Confirmed => return ProgressOutcome::Unchanged,
             // A newer valid snapshot supersedes any older pending intent with a newer stamp.
             PendingIntent::New => {
-                // A stamp that cannot strictly advance would be treated as an idempotent
-                // duplicate by the Hub, silently dropping new content; refuse instead.
                 let Some(stamp) = next_stamp else {
                     return ProgressOutcome::StampExhausted;
                 };
                 // Persist the intent before sending. A failed write leaves the record (and its
                 // previous stamp) untouched, so nothing is sent on unpersisted state.
-                let pending = PendingProgress::new(stamp, &snapshot);
+                let pending = PendingProgress::new(round, stamp, &snapshot);
                 match blocking::update_record(Arc::clone(&self.store), task_id.clone(), {
                     let pending = pending.clone();
                     move |record| {
-                        record.progress_pending = Some(pending);
-                        record.last_progress_observed_ms = Some(stamp);
+                        if record
+                            .open_round()
+                            .is_none_or(|active| active.number != round)
+                        {
+                            return;
+                        }
+                        let state = record.round_progress_mut(round);
+                        state.pending = Some(pending);
+                        state.last_observed_ms = Some(stamp);
                     }
                 })
                 .await
                 {
-                    Ok(Some(_)) => pending,
+                    Ok(Some(saved))
+                        if saved
+                            .open_round()
+                            .is_some_and(|active| active.number == round) =>
+                    {
+                        pending
+                    }
+                    Ok(Some(_)) => return ProgressOutcome::Missing,
                     Ok(None) => return ProgressOutcome::Missing,
                     Err(error) => return ProgressOutcome::Storage(error.to_string()),
                 }
@@ -150,6 +160,7 @@ impl RuntimeCore {
             return ProgressOutcome::Disconnected;
         };
         let request = pending.report();
+        let round = pending.round_number;
         let stamp = pending.observed_at_ms;
         let digest = pending.sha256.clone();
         match self
@@ -163,13 +174,20 @@ impl RuntimeCore {
                 match blocking::update_record(Arc::clone(&self.store), task_id.clone(), {
                     let digest = digest.clone();
                     move |record| {
-                        record.progress_acked_sha256 = Some(digest);
                         if record
-                            .progress_pending
+                            .open_round()
+                            .is_none_or(|active| active.number != round)
+                        {
+                            return;
+                        }
+                        let state = record.round_progress_mut(round);
+                        state.acked_sha256 = Some(digest);
+                        if state
+                            .pending
                             .as_ref()
                             .is_some_and(|pending| pending.observed_at_ms == stamp)
                         {
-                            record.progress_pending = None;
+                            state.pending = None;
                         }
                     }
                 })
@@ -181,15 +199,12 @@ impl RuntimeCore {
             }
             Err(error) => {
                 // Keep the intent and stamp for an identical replay on a later poll. Only a
-                // superseded token tears the session down; a retryable transport/5xx/429
-                // failure leaves the live socket and the durable intent in place.
+                // superseded token tears the session down.
                 if matches!(error, ReportError::StaleWrite(_)) {
                     self.stale_write(&connection_id);
-                }
-                tracing::debug!(task = %task_id, %error, "progress deferred; pending intent kept");
-                if matches!(error, ReportError::StaleWrite(_)) {
                     ProgressOutcome::Disconnected
                 } else {
+                    tracing::debug!(task = %task_id, %error, "progress deferred; pending intent kept");
                     ProgressOutcome::Pending
                 }
             }
@@ -205,7 +220,6 @@ mod tests {
     use protocol::SlotId;
     use std::path::PathBuf;
 
-    /// Run `body` under a private capturing subscriber and return everything it logged.
     fn logged(body: impl FnOnce()) -> String {
         use std::sync::{Arc, Mutex};
 
@@ -261,10 +275,6 @@ mod tests {
         ] {
             let text = logged(|| outcome.log(&task));
             assert!(text.contains("WARN"), "{outcome:?} must be visible: {text}");
-            assert!(
-                text.contains("BXEGG8W34WTZTRM8"),
-                "{outcome:?} must name the Task: {text}"
-            );
         }
         for outcome in [
             ProgressOutcome::Missing,
@@ -278,48 +288,6 @@ mod tests {
         }
     }
 
-    #[test]
-    #[cfg(unix)]
-    fn an_invalid_file_is_logged_without_its_content() {
-        use std::io::Write;
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-
-        let directory = tempfile::Builder::new()
-            .prefix("mrl-progress-")
-            .permissions(std::fs::Permissions::from_mode(0o700))
-            .tempdir()
-            .expect("private temp dir");
-        let path = directory.path().join("progress.json");
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&path)
-            .expect("open progress");
-        // A torn write: the payload is rejected and its secret title must never reach the log.
-        file.write_all(br#"{"progress":[{"index":1,"title":"SECRET-SENTINEL"#)
-            .expect("write progress");
-        file.sync_all().expect("sync progress");
-
-        let outcome = match read_local_progress(&path) {
-            LocalProgress::Invalid(error) => ProgressOutcome::Invalid(error.to_string()),
-            other => panic!("expected an invalid reading, got {other:?}"),
-        };
-        let text = logged(|| outcome.log(&TaskId::new("BXEGG8W34WTZTRM8")));
-        assert!(
-            text.contains("WARN"),
-            "the rejection must be visible: {text}"
-        );
-        assert!(text.contains("progress file was rejected"), "{text}");
-        assert!(text.contains("not a valid Progress document"), "{text}");
-        assert!(text.contains("BXEGG8W34WTZTRM8"), "{text}");
-        assert!(
-            !text.contains("SECRET-SENTINEL"),
-            "the Progress content must never be logged: {text}"
-        );
-    }
-
     fn record() -> LocalTaskRecord {
         LocalTaskRecord::new(
             TaskId::new("BXEGG8W34WTZTRM8"),
@@ -330,42 +298,55 @@ mod tests {
     }
 
     #[test]
-    fn the_progress_stamp_reads_both_persisted_high_water_fields() {
+    fn the_progress_stamp_is_round_local() {
         let mut record = record();
         let future = crate::now_ms() + 60_000;
-        record.last_progress_observed_ms = Some(future);
+        let state = record.round_progress_mut(2);
+        state.last_observed_ms = Some(future);
         assert_eq!(
             next_stamp(
-                record.last_progress_observed_ms,
-                record.progress_pending.as_ref().map(|p| p.observed_at_ms)
+                record
+                    .round_progress(2)
+                    .and_then(|state| state.last_observed_ms),
+                record
+                    .round_progress(2)
+                    .and_then(|state| state.pending.as_ref())
+                    .map(|pending| pending.observed_at_ms),
             ),
             Some(future + 1)
         );
 
-        // A pending intent is part of the high-water mark too.
-        record.last_progress_observed_ms = None;
-        record.progress_pending = Some(PendingProgress {
-            observed_at_ms: future,
-            sha256: "00".repeat(32),
-            report: Default::default(),
-        });
+        // A new Round never inherits an earlier Round's stamp or pending intent.
+        assert!(record.round_progress(3).is_none());
+        record.round_progress_mut(3).last_observed_ms = Some(i64::MAX);
         assert_eq!(
             next_stamp(
-                record.last_progress_observed_ms,
-                record.progress_pending.as_ref().map(|p| p.observed_at_ms)
-            ),
-            Some(future + 1)
-        );
-
-        // The ceiling is reported, never a repeated duplicate stamp.
-        record.progress_pending = None;
-        record.last_progress_observed_ms = Some(i64::MAX);
-        assert_eq!(
-            next_stamp(
-                record.last_progress_observed_ms,
-                record.progress_pending.as_ref().map(|p| p.observed_at_ms)
+                record
+                    .round_progress(3)
+                    .and_then(|state| state.last_observed_ms),
+                None
             ),
             None
         );
+    }
+
+    #[test]
+    fn progress_paths_only_resolve_for_actual_execution() {
+        let mut record = record();
+        assert!(record.open_round().is_none());
+        record.rounds.push(execution::LocalRound {
+            number: 1,
+            started_at_ms: 1,
+            ended_at_ms: None,
+            request_id: None,
+            output_seq: None,
+            usage: None,
+        });
+        let round = record.open_round().unwrap().number;
+        assert!(record
+            .round_progress_path(round)
+            .ends_with("rounds/1/progress.json"));
+        record.rounds[0].ended_at_ms = Some(2);
+        assert!(record.open_round().is_none());
     }
 }

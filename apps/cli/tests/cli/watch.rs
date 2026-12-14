@@ -37,7 +37,7 @@ fn delay_task_read(hub: &Hub, id: &str, delay: Duration) {
 }
 
 /// Targeted stdout carries exactly one compact decision object; nothing else leaks.
-fn decision(out: &str) -> Value {
+fn parse_decision(out: &str) -> Value {
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(
         lines.len(),
@@ -51,7 +51,7 @@ fn decision(out: &str) -> Value {
 async fn an_already_terminal_target_returns_without_opening_the_stream() {
     let hub = Hub::default();
     set_status(&hub, "VDEF9MW1430B91M0", "finished");
-    set_status(&hub, "B1HVFTVC1MGC2PSK", "dispatched");
+    set_status(&hub, "B1HVFTVC1MGC2PSK", "running");
     let url = start(hub.clone()).await;
 
     let (out, err) = ok(
@@ -60,7 +60,7 @@ async fn an_already_terminal_target_returns_without_opening_the_stream() {
     )
     .await;
     assert_eq!(err, "");
-    let decision = decision(&out);
+    let decision = parse_decision(&out);
     assert_eq!(decision["outcome"], "terminal");
     assert_eq!(
         decision["terminal"],
@@ -77,7 +77,7 @@ async fn authoritative_poll_observes_a_later_terminal_state_without_sse() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     let id = "VDEF9MW1430B91M0";
-    set_status(&hub, id, "dispatched");
+    set_status(&hub, id, "running");
     let args = ["--json", "watch", id, "--timeout", "4"];
     let (result, _) = tokio::join!(ok(&args, &url), async {
         tokio::time::timeout(Duration::from_secs(2), async {
@@ -90,7 +90,7 @@ async fn authoritative_poll_observes_a_later_terminal_state_without_sse() {
         tokio::time::sleep(Duration::from_millis(100)).await;
         set_status(&hub, id, "finished");
     });
-    assert_eq!(decision(&result.0)["terminal"][0]["id"], id);
+    assert_eq!(parse_decision(&result.0)["terminal"][0]["id"], id);
     assert!(task_reads(&hub, id) >= 2);
     assert_eq!(event_requests(&hub), 0);
 }
@@ -100,7 +100,7 @@ async fn a_retryable_failure_does_not_starve_other_targets() {
     let hub = Hub::default();
     let healthy = "VDEF9MW1430B91M0";
     let offline = "B1HVFTVC1MGC2PSK";
-    set_status(&hub, healthy, "dispatched");
+    set_status(&hub, healthy, "running");
     hub.unavailable_tasks.lock().unwrap().insert(offline.into());
     let url = start(hub.clone()).await;
     let args = ["--json", "watch", healthy, offline, "--timeout", "4"];
@@ -114,7 +114,7 @@ async fn a_retryable_failure_does_not_starve_other_targets() {
         .unwrap();
         set_status(&hub, healthy, "finished");
     });
-    let decision = decision(&result.0);
+    let decision = parse_decision(&result.0);
     assert_eq!(decision["terminal"][0]["id"], healthy);
     assert_eq!(decision["remaining"], json!([offline]));
 }
@@ -122,7 +122,7 @@ async fn a_retryable_failure_does_not_starve_other_targets() {
 #[tokio::test]
 async fn an_explicit_timeout_exits_8_and_reports_outstanding_targets() {
     let hub = Hub::default();
-    set_status(&hub, "VDEF9MW1430B91M0", "dispatched");
+    set_status(&hub, "VDEF9MW1430B91M0", "running");
     set_status(&hub, "B1HVFTVC1MGC2PSK", "queued");
     let url = start(hub.clone()).await;
 
@@ -142,7 +142,7 @@ async fn an_explicit_timeout_exits_8_and_reports_outstanding_targets() {
     .await;
     assert_eq!(code, ExitCode::from(8u8), "{err}");
     assert_eq!(err, "");
-    let decision = decision(&out);
+    let decision = parse_decision(&out);
     assert_eq!(decision["outcome"], "timeout");
     assert_eq!(decision["terminal"], json!([]));
     assert_eq!(
@@ -163,7 +163,7 @@ async fn an_explicit_timeout_exits_8_and_reports_outstanding_targets() {
 async fn a_later_read_timeout_keeps_an_already_confirmed_terminal_target() {
     let hub = Hub::default();
     set_status(&hub, "VDEF9MW1430B91M0", "finished");
-    set_status(&hub, "B1HVFTVC1MGC2PSK", "dispatched");
+    set_status(&hub, "B1HVFTVC1MGC2PSK", "running");
     // The second target read outlives the whole-command deadline.
     delay_task_read(&hub, "B1HVFTVC1MGC2PSK", Duration::from_secs(5));
     let url = start(hub.clone()).await;
@@ -182,7 +182,7 @@ async fn a_later_read_timeout_keeps_an_already_confirmed_terminal_target() {
     .await;
     assert_eq!(err, "");
     // The `any` condition was already satisfied, so the deadline must not override it.
-    let decision = decision(&out);
+    let decision = parse_decision(&out);
     assert_eq!(decision["outcome"], "terminal");
     assert_eq!(
         decision["terminal"],
@@ -195,7 +195,7 @@ async fn a_later_read_timeout_keeps_an_already_confirmed_terminal_target() {
 #[tokio::test]
 async fn a_deadline_during_a_later_read_without_a_terminal_target_still_times_out() {
     let hub = Hub::default();
-    set_status(&hub, "VDEF9MW1430B91M0", "dispatched");
+    set_status(&hub, "VDEF9MW1430B91M0", "running");
     delay_task_read(&hub, "B1HVFTVC1MGC2PSK", Duration::from_secs(5));
     let url = start(hub.clone()).await;
 
@@ -214,7 +214,7 @@ async fn a_deadline_during_a_later_read_without_a_terminal_target_still_times_ou
     .await;
     assert_eq!(code, ExitCode::from(8u8), "{err}");
     assert_eq!(err, "");
-    let decision = decision(&out);
+    let decision = parse_decision(&out);
     assert_eq!(decision["outcome"], "timeout");
     assert_eq!(decision["terminal"], json!([]));
     assert_eq!(
@@ -304,10 +304,133 @@ async fn targeted_watch_usage_errors_never_reach_the_hub() {
         vec!["watch", "worker:0000000000000000"],
         vec!["watch", "VDEF9MW1430B91M0", "--timeout", "0"],
         vec!["watch", "VDEF9MW1430B91M0", "--timeout", "86401"],
+        vec!["watch", "--until", "idle"],
+        vec!["watch", "VDEF9MW1430B91M0", "--until", "running"],
+        vec!["watch", "VDEF9MW1430B91M0", "--round", "0"],
+        vec![
+            "watch",
+            "VDEF9MW1430B91M0",
+            "--round",
+            "2",
+            "--until",
+            "idle",
+        ],
     ] {
         let (code, out, err) = ok_err(&args, &url).await;
         assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
         assert!(out.is_empty(), "{args:?}: {out}");
     }
     assert!(hub.all().is_empty(), "usage errors never reach the Hub");
+}
+
+#[tokio::test]
+async fn until_idle_waits_for_an_actionable_idle_only() {
+    let hub = Hub::default();
+    let id = "VDEF9MW1430B91M0";
+    // A running Task is not idle, so the wait must keep polling until the status changes.
+    set_status(&hub, id, "running");
+    let url = start(hub.clone()).await;
+    let args = ["--json", "watch", id, "--until", "idle", "--timeout", "4"];
+    let (result, _) = tokio::join!(ok(&args, &url), async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while task_reads(&hub, id) == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        set_status(&hub, id, "idle");
+    });
+    let decision = parse_decision(&result.0);
+    assert_eq!(decision["outcome"], "idle");
+    assert_eq!(
+        decision["terminal"],
+        json!([{ "kind":"execution", "id": id, "status": "idle" }])
+    );
+}
+
+#[tokio::test]
+async fn an_open_round_never_satisfies_a_round_wait() {
+    let hub = Hub::default();
+    let id = "VDEF9MW1430B91M0";
+    // Round 2 is open, so the wait must time out rather than report success.
+    hub.open_rounds
+        .lock()
+        .unwrap()
+        .entry(id.to_string())
+        .or_default()
+        .insert(2);
+    let url = start(hub.clone()).await;
+
+    let (code, out, err) = run(
+        &["--json", "watch", id, "--round", "2", "--timeout", "1"],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(8u8), "{err}");
+    assert_eq!(err, "");
+    assert_eq!(parse_decision(&out)["outcome"], "timeout");
+}
+
+#[tokio::test]
+async fn a_round_that_can_no_longer_settle_is_unavailable() {
+    let hub = Hub::default();
+    let id = "VDEF9MW1430B91M0";
+    // The Task is already terminal but Round 9 cannot settle.
+    set_status(&hub, id, "cancelled");
+    let url = start(hub.clone()).await;
+
+    let (code, out, err) = run(
+        &["--json", "watch", id, "--round", "9", "--timeout", "5"],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "unavailable", "{out}");
+    assert_eq!(decision["remaining"], json!([id]));
+}
+
+#[tokio::test]
+async fn round_watch_distinguishes_settled_and_not_yet_observed() {
+    let hub = Hub::default();
+    let id = "VDEF9MW1430B91M0";
+    let url = start(hub.clone()).await;
+
+    // An already settled Round returns from one authoritative Round read without reading the
+    // Task's status, so a previous idle can never be mistaken for the requested Round.
+    let (out, err) = ok(&["--json", "watch", id, "--round", "1"], &url).await;
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "round");
+    assert_eq!(decision["terminal"], json!([{ "id": id, "round": 1 }]));
+    assert_eq!(
+        task_reads(&hub, id),
+        0,
+        "a Round wait reads Rounds, not status"
+    );
+    assert_eq!(
+        hub.all().pop().unwrap().path,
+        format!("/v1/tasks/{id}/rounds/1")
+    );
+
+    // A Round the Hub has not observed keeps waiting instead of failing.
+    set_status(&hub, id, "idle");
+    let (code, out, err) = run(
+        &["--json", "watch", id, "--round", "9", "--timeout", "1"],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(8u8), "{err}");
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "timeout");
+    assert!(hub
+        .all()
+        .iter()
+        .any(|request| request.path == format!("/v1/tasks/{id}/rounds/9")));
 }

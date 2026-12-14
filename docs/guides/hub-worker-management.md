@@ -149,7 +149,7 @@ myrlet --json delete prompt:worker:<worker-id>
 - Deleting the Hub Prompt leaves it empty: a restart does not restore the default or substitute hidden text. Existing installations are not auto-merged with the default; their current Prompts are preserved.
 - Prompt text is UTF-8 Markdown up to 64 KiB and must not contain secrets; it is execution context readable by the Harness, not a security boundary. These rules and the exact field bounds are owned by [Scoped Prompts and Context](../architecture/context.md#scoped-prompts); this guide does not restate them.
 
-The first committed claim snapshots the three Prompt texts together with the Task definition and stores them on the Task; editing or deleting a Prompt changes only future claims. The claim then returns the complete Context through `myrlet context <task-id>`. Skills are no longer stored by the Hub: install a Skill, including the shipped Myrlet Agent Skill, natively in each Harness. See [Scoped Prompts and Context](../architecture/context.md#removed-catalog-and-skills).
+The first committed claim snapshots the three Prompt texts together with the Task definition and stores them on the Task for the life of the claim, across every Round; editing or deleting a Prompt changes only future claims. The claim then returns the complete Context through `myrlet context <task-id>`. Skills are no longer stored by the Hub: install a Skill, including the shipped Myrlet Agent Skill, natively in each Harness. See [Scoped Prompts and Context](../architecture/context.md#removed-catalog-and-skills).
 
 ## Worker configuration
 

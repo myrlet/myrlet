@@ -37,13 +37,6 @@ async fn activity_upserts_by_seq_and_merges_the_run_record() {
         started_at_ms: Some(T0),
         ended_at_ms: None,
         end_outcome: Some(protocol::RunEndOutcome::Failed),
-        usage: Some(Usage {
-            input_tokens: Some(12),
-            output_tokens: None,
-            cache_read_tokens: None,
-            cache_write_tokens: None,
-            reasoning_tokens: None,
-        }),
     };
     let second = store
         .record_activity(
@@ -52,7 +45,6 @@ async fn activity_upserts_by_seq_and_merges_the_run_record() {
             ActivityUploadRequest {
                 run: Some(run.clone()),
                 items: vec![completed],
-                summary: Some("done".into()),
             },
             T0 + 1,
         )
@@ -60,9 +52,8 @@ async fn activity_upserts_by_seq_and_merges_the_run_record() {
         .unwrap();
     assert!(second.0.changed);
 
-    // A later run record without a usage value keeps the stored usage.
+    // A later partial run record keeps the stored known fields.
     let partial = RunRecord {
-        usage: None,
         ended_at_ms: Some(T0 + 5),
         ..run
     };
@@ -73,7 +64,6 @@ async fn activity_upserts_by_seq_and_merges_the_run_record() {
             ActivityUploadRequest {
                 run: Some(partial),
                 items: Vec::new(),
-                summary: None,
             },
             T0 + 2,
         )
@@ -82,13 +72,14 @@ async fn activity_upserts_by_seq_and_merges_the_run_record() {
 
     let detail = store.get_task(record.id.clone()).await.unwrap();
     assert_eq!(detail.activity_count, 2);
-    assert_eq!(detail.deliverable.summary.as_deref(), Some("done"));
     let run = detail.run.expect("run record");
     assert_eq!(run.model.as_deref(), Some("claude-test"));
     assert_eq!(run.ended_at_ms, Some(T0 + 5));
-    assert_eq!(run.usage.unwrap().input_tokens, Some(12));
 
-    let page = store.task_activity(record.id, None, 100).await.unwrap();
+    let page = store
+        .task_activity(record.id, None, 100, None)
+        .await
+        .unwrap();
     assert_eq!(page.items.len(), 2);
     assert!(matches!(page.items[0].data, ActivityData::Message(_)));
     assert!(matches!(
@@ -107,7 +98,6 @@ async fn reasoning_text_and_display_summary_round_trip_and_upsert_by_seq() {
 
     let stored = ActivityItem {
         seq: 0,
-
         data: ActivityData::Reasoning(ReasoningData {
             status: ActivityStatus::Completed,
             text: Some("Inspect the configuration before changing it".into()),
@@ -120,6 +110,7 @@ async fn reasoning_text_and_display_summary_round_trip_and_upsert_by_seq() {
         source_id: None,
         parent_seq: None,
         timestamp_ms: None,
+        round_number: None,
     };
     store
         .record_activity(
@@ -132,7 +123,7 @@ async fn reasoning_text_and_display_summary_round_trip_and_upsert_by_seq() {
         .unwrap();
 
     let page = store
-        .task_activity(record.id.clone(), None, 10)
+        .task_activity(record.id.clone(), None, 10, None)
         .await
         .unwrap();
     assert_eq!(page.items, vec![stored.clone()]);
@@ -152,7 +143,10 @@ async fn reasoning_text_and_display_summary_round_trip_and_upsert_by_seq() {
         )
         .await
         .unwrap();
-    let page = store.task_activity(record.id, None, 10).await.unwrap();
+    let page = store
+        .task_activity(record.id, None, 10, None)
+        .await
+        .unwrap();
     assert_eq!(page.items, vec![revised]);
 }
 
@@ -167,14 +161,14 @@ async fn activity_pages_are_ordered_and_truncated() {
         .await
         .unwrap();
     let page = store
-        .task_activity(record.id.clone(), None, 2)
+        .task_activity(record.id.clone(), None, 2, None)
         .await
         .unwrap();
     assert_eq!(page.items.len(), 2);
     assert!(page.truncated);
     assert_eq!(page.next_seq, Some(1));
     let next = store
-        .task_activity(record.id, page.next_seq, 2)
+        .task_activity(record.id, page.next_seq, 2, None)
         .await
         .unwrap();
     assert_eq!(next.items[0].seq, 2);
@@ -198,7 +192,7 @@ async fn activity_rejects_out_of_range_sequence_without_partial_writes() {
         .await;
     assert!(matches!(out_of_range_seq, Err(StoreError::InvalidInput(_))));
     let page = store
-        .task_activity(record.id.clone(), None, 100)
+        .task_activity(record.id.clone(), None, 100, None)
         .await
         .unwrap();
     assert!(page.items.is_empty(), "the earlier item rolled back");
@@ -210,7 +204,6 @@ async fn activity_rejects_out_of_range_sequence_without_partial_writes() {
             .activity_count,
         0
     );
-    // JSON preserves unsigned counters without SQLite signed integer narrowing.
     let run = RunRecord {
         executor_kind: protocol::ExecutorKind::Claude,
         model: None,
@@ -218,13 +211,6 @@ async fn activity_rejects_out_of_range_sequence_without_partial_writes() {
         started_at_ms: None,
         ended_at_ms: None,
         end_outcome: None,
-        usage: Some(Usage {
-            input_tokens: Some(u64::MAX),
-            output_tokens: None,
-            cache_read_tokens: None,
-            cache_write_tokens: None,
-            reasoning_tokens: None,
-        }),
     };
     store
         .record_activity(
@@ -233,23 +219,16 @@ async fn activity_rejects_out_of_range_sequence_without_partial_writes() {
             ActivityUploadRequest {
                 run: Some(run),
                 items: vec![prompt(1, "stored")],
-                summary: None,
             },
             T0 + 1,
         )
         .await
         .unwrap();
+    let stored = store.get_task(record.id).await.unwrap();
+    assert_eq!(stored.activity_count, 1);
     assert_eq!(
-        store
-            .get_task(record.id)
-            .await
-            .unwrap()
-            .run
-            .unwrap()
-            .usage
-            .unwrap()
-            .input_tokens,
-        Some(u64::MAX)
+        stored.run.expect("run record").executor_kind,
+        protocol::ExecutorKind::Claude
     );
 }
 
@@ -268,12 +247,10 @@ async fn run_end_outcome_persists_merges_and_never_clears_on_absence() {
         started_at_ms: Some(T0),
         ended_at_ms: ended,
         end_outcome: outcome,
-        usage: None,
     };
     let upload = |run: RunRecord| ActivityUploadRequest {
         run: Some(run),
         items: Vec::new(),
-        summary: None,
     };
 
     // An ended Task reports its conclusive failure; history without the field reads `None`.
@@ -343,4 +320,45 @@ async fn activity_requires_the_claiming_worker() {
         )
         .await;
     assert!(matches!(refused, Err(StoreError::Unauthorized)));
+}
+
+#[tokio::test]
+async fn activity_is_filtered_by_round() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("rounds"), "rounds").await;
+
+    let mut first = prompt(0, "round one");
+    first.round_number = Some(1);
+    let mut second = prompt(1, "round one again");
+    second.round_number = Some(1);
+    let mut unscoped = prompt(2, "no round");
+    unscoped.round_number = None;
+    store
+        .record_activity(
+            worker(),
+            record.id.clone(),
+            activity(vec![first, second, unscoped]),
+            T0,
+        )
+        .await
+        .unwrap();
+
+    let round_one = store
+        .task_activity(record.id.clone(), None, 100, Some(1))
+        .await
+        .unwrap();
+    assert_eq!(
+        round_one
+            .items
+            .iter()
+            .map(|item| item.seq)
+            .collect::<Vec<_>>(),
+        vec![0, 1]
+    );
+    let all = store
+        .task_activity(record.id, None, 100, None)
+        .await
+        .unwrap();
+    assert_eq!(all.items.len(), 3, "no filter returns every Round");
 }

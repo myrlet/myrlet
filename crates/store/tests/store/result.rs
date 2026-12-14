@@ -76,15 +76,12 @@ async fn result_reconciles_latest_content_and_clears_on_explicit_absence() {
     );
     assert_eq!(
         detail.state,
-        protocol::TaskState::Execution(TaskStatus::Dispatched),
+        protocol::TaskState::Execution(TaskStatus::Running),
         "result is not a verdict"
     );
 
     // Finish does not erase it, and sync keeps working afterwards.
-    store
-        .record_finish(worker(), record.id.clone(), finish(), T0 + 4)
-        .await
-        .unwrap();
+    settle(&store, &record.id, T0 + 4).await;
     let after_finish = store
         .record_result(
             worker(),

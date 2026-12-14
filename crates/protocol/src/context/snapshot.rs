@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::id::{SpaceId, TaskId, WorkerId};
 use crate::task::TaskDefinition;
 
+use super::facts::TaskRuntimeFacts;
 use super::prompt::PromptScope;
 
 /// Fixed bound on the serialized claim snapshot plus the serialized `TaskDefinition`,
@@ -51,7 +52,10 @@ impl ContextSection {
 pub struct ContextTask {
     pub definition: TaskDefinition,
     pub task_directory: String,
-    pub progress_file: String,
+    /// The open Round's Progress file; `null` before a Round opens, so a stale write cannot
+    /// be attributed to a later Round.
+    pub progress_file: Option<String>,
+    /// The one Task-wide Markdown Result file, maintained across Rounds.
     pub result_file: String,
     /// Worker-owned runtime facts (Markdown), never behavioral policy.
     pub runtime_facts: String,
@@ -69,17 +73,14 @@ pub struct TaskContext {
 }
 
 impl TaskContext {
-    /// Combine the claim snapshot, the claimed definition, and the Worker-local paths.
+    /// Combine the claim snapshot, the claimed definition, and the Worker-local layout.
     pub fn new(
         task_id: TaskId,
         snapshot: &ClaimContextSnapshot,
         definition: TaskDefinition,
-        task_directory: String,
-        progress_file: String,
-        result_file: String,
+        facts: TaskRuntimeFacts,
     ) -> Self {
-        let runtime_facts =
-            super::render::task_runtime_facts(&task_directory, &progress_file, &result_file);
+        let runtime_facts = super::render::task_runtime_facts(&facts);
         Self {
             hub: ContextSection::new(PromptScope::Hub, snapshot.hub_prompt.clone()),
             space: ContextSection::new(
@@ -92,9 +93,9 @@ impl TaskContext {
             ),
             task: ContextTask {
                 definition,
-                task_directory,
-                progress_file,
-                result_file,
+                task_directory: facts.task_directory,
+                progress_file: facts.progress_file,
+                result_file: facts.result_file,
                 runtime_facts,
             },
             task_id,

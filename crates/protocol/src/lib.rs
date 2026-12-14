@@ -39,6 +39,7 @@ mod deliverable;
 mod id;
 mod inbox;
 mod inventory;
+mod lifecycle;
 mod local;
 mod local_admin;
 mod lock;
@@ -47,6 +48,7 @@ mod password;
 mod paths;
 mod progress;
 mod result;
+mod round;
 mod snapshot;
 mod space;
 mod task;
@@ -56,7 +58,7 @@ mod worker_api;
 mod ws;
 
 /// Protocol version identifier for the Myrlet Worker WSS channel.
-pub const WORKER_PROTOCOL_VERSION: &str = "myrlet.worker/1";
+pub const WORKER_PROTOCOL_VERSION: &str = "myrlet.worker/2";
 
 /// Schema version identifier for `GET /v1/snapshot`.
 pub const SNAPSHOT_SCHEMA_VERSION: &str = "myrlet.snapshot/v1";
@@ -74,6 +76,7 @@ pub use deliverable::*;
 pub use id::*;
 pub use inbox::*;
 pub use inventory::*;
+pub use lifecycle::*;
 pub use local::*;
 pub use local_admin::*;
 pub use lock::*;
@@ -82,6 +85,7 @@ pub use password::*;
 pub use paths::*;
 pub use progress::*;
 pub use result::*;
+pub use round::*;
 pub use snapshot::*;
 pub use space::*;
 pub use task::*;

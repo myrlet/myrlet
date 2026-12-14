@@ -4,26 +4,31 @@
     "requestId": "req_7f3c",
     "operation": "append",
     "outcome": "unsupported",
-    "reason": "notSupported"
+    "reason": "notSupported",
+    "startsRound": false
   },
   {
     "taskId": "ABCDEFGHJKMNPQ02",
     "requestId": "req_idle_1",
     "operation": "append",
     "outcome": "accepted",
-    "delivery": "followUp"
+    "delivery": "followUp",
+    "roundNumber": 2,
+    "startsRound": true
   },
   {
     "taskId": "ABCDEFGHJKMNPQ02",
     "requestId": "req_busy_1",
     "operation": "append",
     "outcome": "rejected",
-    "reason": "controlBusy"
+    "reason": "controlBusy",
+    "startsRound": false
   },
   {
     "taskId": "ABCDEFGHJKMNPQ02",
     "requestId": "req_close_1",
     "operation": "close",
-    "outcome": "accepted"
+    "outcome": "accepted",
+    "startsRound": false
   }
 ]

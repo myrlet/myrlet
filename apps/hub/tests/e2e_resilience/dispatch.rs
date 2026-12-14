@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use crate::fixtures::{
-    bare_yaml, clear_trust_gates, create_task, finished, finished_with_progress,
+    bare_yaml, claimed, clear_trust_gates, create_task, finished, finished_with_progress,
     gpu_two_executor_yaml, gpu_yaml, line_count, resync_yaml, show, show_status, status,
     submit_task_preferring,
 };
@@ -76,13 +76,16 @@ async fn a_queued_task_waits_for_a_compatible_worker_to_claim_it() {
         online(&cli)
     });
 
-    // Finish and Progress are reconciled independently, so wait for both facts.
+    // Finish and Progress are reconciled independently, so wait for both facts. The derived
+    // Round aggregate replaces the removed Task-level progress summary.
     let summary = poll("the queued task to finish", Duration::from_secs(15), || {
         finished_with_progress(&cli, &task, "gpu queued ok")
     });
-    assert_eq!(summary["progressSummary"]["resolvedSteps"], 1);
-    assert_eq!(summary["progressSummary"]["totalSteps"], 1);
-    assert_eq!(summary["progressSummary"]["percentage"], 100);
+    let rounds = &summary["rounds"];
+    assert_eq!(rounds["observed"], 1, "{summary}");
+    assert_eq!(rounds["settled"], 1, "{summary}");
+    assert_eq!(rounds["completedSteps"], 1, "{summary}");
+    assert_eq!(rounds["knownSteps"], 1, "{summary}");
 
     shutdown(&mut worker_guard.0, "worker");
     shutdown(&mut hub_guard.0, "hub");
@@ -127,11 +130,11 @@ async fn worker_restart_resync_prevents_double_submit_and_replays_offline_cancel
     });
     assert_eq!(line_count(&counter), 1, "Task A must run exactly once");
 
-    // Task B soft-prefers the long-running `pi` Executor so it is still dispatched when the
+    // Task B soft-prefers the long-running `pi` Executor so it still holds its claim when the
     // Worker is killed; capabilities and Slots are Worker-level, so no Slot is pinned.
     let sleeping = submit_task_preferring(&cli, "resync-b", "Sleep", "shell", "pi");
     poll("Task B to be claimed", Duration::from_secs(15), || {
-        (show_status(&show(&cli, &sleeping)) == "dispatched").then_some(())
+        claimed(&cli, &sleeping).then_some(())
     });
     let tasks_dir = home.join("worker/tasks");
     poll("Task B registered", Duration::from_secs(10), || {
@@ -210,13 +213,13 @@ async fn a_task_preferring_the_non_default_executor_runs_on_that_kind() {
     clear_trust_gates(&cli);
 
     let id = submit_task_preferring(&cli, "non-default-kind", "Prefer pi", "gpu", "pi");
-    let claimed = poll("the preferred-kind claim", Duration::from_secs(10), || {
+    let kind = poll("the preferred-kind claim", Duration::from_secs(10), || {
         let shown = show(&cli, &id);
         let task = record(&shown)?;
         task["executorKind"].as_str().map(|kind| kind.to_owned())
     });
     assert_eq!(
-        claimed, "pi",
+        kind, "pi",
         "the soft preference selects the reported kind over the default"
     );
 

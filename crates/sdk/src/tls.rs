@@ -80,7 +80,7 @@ pub fn build_tls_config(ca_file: Option<&Path>) -> Result<Arc<rustls::ClientConf
     Ok(Arc::new(config))
 }
 
-/// Build the reqwest client used for Pairing and Progress/Finish reporting. Certificate
+/// Build the reqwest client used for Pairing and Progress/Lifecycle/Result reporting. Certificate
 /// verification is always on; `ca_file` only *adds* a trusted root. HTTP and WSS share one
 /// TLS configuration, one PEM parser, no environment proxy, and no redirect following.
 pub fn build_http_client(ca_file: Option<&Path>) -> Result<reqwest::Client, TlsError> {

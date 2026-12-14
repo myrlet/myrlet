@@ -42,7 +42,7 @@ pub fn load_claimed_context(
 ) -> Result<ClaimContextSnapshot, StoreError> {
     let raw: Option<String> = conn
         .query_row(
-            "SELECT claimed_context_json FROM tasks WHERE id = ?1",
+            "SELECT claimed_context_json FROM task_claims WHERE task_id = ?1",
             params![task_id.as_str()],
             |row| row.get(0),
         )

@@ -1,9 +1,10 @@
 //! Batched derived Task read data keyed by one bounded Task-ID set.
 //!
-//! Every read model first loads its Task rows, collects the unique Task IDs, and then
-//! fetches all derived data in a fixed number of statements per ID chunk: blocking
-//! dependencies, latest Progress documents, Activity counts, and subtree counts. Query count therefore stays constant
-//! as the page grows, apart from explicit parameter chunking at [`PARAM_CHUNK`].
+//! Every read model first loads its Task rows (already joined to the retained claim), then
+//! collects the unique Task IDs and fetches all derived data in a fixed number of statements
+//! per ID chunk: blocking dependencies, Round rows (with their stored Progress), Activity
+//! counts, and subtree counts. Query count therefore stays constant as the page grows, apart
+//! from explicit parameter chunking at [`PARAM_CHUNK`].
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -12,12 +13,12 @@ use rusqlite::{params_from_iter, Connection};
 
 use protocol::{
     ArtifactMetadata, BlockingDependency, Deliverable, DeliverableResult, LinkMetadata,
-    ProgressFileDocument, RelatedTaskSummary, SnapshotTaskSummary, SubtreeCounts, TaskId,
-    TaskRecord, TaskStatus,
+    RelatedTaskSummary, SnapshotTaskSummary, SubtreeCounts, TaskId, TaskRecord, TaskStatus,
 };
 
 use crate::error::StoreError;
 use crate::reads::PARAM_CHUNK;
+use crate::rounds::{load_round_rows, round_stats, RoundRow};
 use crate::task_row::{summary_row, task_row, TaskRow, TASK_COLUMNS, TASK_SUMMARY_COLUMNS};
 
 /// Every derived field one bounded page or tree needs, fetched in batch.
@@ -26,7 +27,7 @@ pub(crate) struct Derived {
     groups: HashMap<TaskId, protocol::CoordinationState>,
     dependencies: HashMap<TaskId, Vec<TaskId>>,
     blocked_by: HashMap<TaskId, Vec<BlockingDependency>>,
-    documents: HashMap<TaskId, ProgressFileDocument>,
+    rounds: HashMap<TaskId, Vec<RoundRow>>,
     activity_counts: HashMap<TaskId, u64>,
     subtrees: HashMap<TaskId, SubtreeCounts>,
     artifacts: HashMap<TaskId, Vec<ArtifactMetadata>>,
@@ -42,7 +43,6 @@ pub(crate) enum Projection {
 
 impl Derived {
     /// Fetch every derived field for the unique IDs of `rows`.
-    ///
     pub(crate) fn load(
         conn: &Connection,
         rows: &[TaskRow],
@@ -57,7 +57,7 @@ impl Derived {
             groups: coordination_states(conn, rows)?,
             dependencies: load_dependencies(conn, &ids)?,
             blocked_by: load_blocked_dependencies(conn, &ids)?,
-            documents: load_progress_documents(conn, &ids)?,
+            rounds: load_round_rows(conn, &ids)?,
             activity_counts: load_activity_counts(conn, &ids)?,
             subtrees: load_subtree_counts(conn, &ids)?,
             artifacts: if is_record {
@@ -73,8 +73,14 @@ impl Derived {
         })
     }
 
-    fn summary(&mut self, row: &TaskRow) -> SnapshotTaskSummary {
+    fn summary(
+        &mut self,
+        row: &TaskRow,
+        freshness: Option<&crate::reads::Freshness>,
+    ) -> SnapshotTaskSummary {
         let id = &row.id;
+        let rounds = self.rounds.remove(id).unwrap_or_default();
+        let stats = round_stats(&rounds).unwrap_or_default();
         SnapshotTaskSummary {
             id: row.id.clone(),
             parent_task_id: row.parent_task_id.clone(),
@@ -92,18 +98,29 @@ impl Derived {
             updated_at_ms: row.updated_at_ms,
             finished_at_ms: row.finished_at_ms,
             archived_at_ms: row.archived_at_ms,
-            claimed_worker_id: row.claimed_worker_id.clone(),
-            slot_id: row.slot_id.clone(),
-            executor_kind: row.executor_kind,
+            claimed_worker_id: row.claimed_worker_id().cloned(),
+            slot_id: row.slot_id().cloned(),
+            executor_kind: row.executor_kind(),
+            claim_released_at_ms: row.claim.as_ref().and_then(|claim| claim.released_at_ms),
+            worker_online: connectivity(row, freshness),
+            control_available: row.status == Some(TaskStatus::Idle)
+                && connectivity(row, freshness)
+                && freshness.is_some_and(|freshness| freshness.is_live(row)),
             cancel_state: row.cancel_state,
-            progress_summary: self.documents.remove(id).map(|document| document.summary()),
+            rounds: stats,
             activity_count: self.activity_counts.remove(id).unwrap_or(0),
             subtree: self.subtrees.remove(id).unwrap_or_default(),
         }
     }
 
-    fn record(&mut self, row: &TaskRow) -> Result<TaskRecord, StoreError> {
+    fn record(
+        &mut self,
+        row: &TaskRow,
+        freshness: Option<&crate::reads::Freshness>,
+    ) -> Result<TaskRecord, StoreError> {
         let id = &row.id;
+        let rounds = self.rounds.remove(id).unwrap_or_default();
+        let stats = round_stats(&rounds)?;
         Ok(TaskRecord {
             id: row.id.clone(),
             root_task_id: row.root_task_id.clone(),
@@ -120,23 +137,43 @@ impl Derived {
                 ..row.definition()?
             },
             blocked_by: self.blocked_by.remove(id).unwrap_or_default(),
-            claimed_worker_id: row.claimed_worker_id.clone(),
-            slot_id: row.slot_id.clone(),
-            executor_kind: row.executor_kind,
-            claimed_at_ms: row.claimed_at_ms,
+            claimed_worker_id: row.claimed_worker_id().cloned(),
+            slot_id: row.slot_id().cloned(),
+            executor_kind: row.executor_kind(),
+            claimed_at_ms: row.claimed_at_ms(),
+            claim_released_at_ms: row.claim.as_ref().and_then(|claim| claim.released_at_ms),
+            worker_online: connectivity(row, freshness),
+            // Freshness only: an actionable idle exists when the *claiming* Worker's current
+            // connection lists this Task among its live interactive executions. The lookup is
+            // keyed by (workerId, taskId), so a live id reported by another Worker never
+            // makes this Task controllable; it is never inferred from status or Activity.
+            control_available: row.status == Some(TaskStatus::Idle)
+                && connectivity(row, freshness)
+                && freshness.is_some_and(|freshness| freshness.is_live(row)),
             cancel_state: row.cancel_state,
             cancel_reason: row.cancel_reason.clone(),
+            last_rejected_request_id: row
+                .claim
+                .as_ref()
+                .and_then(|claim| claim.last_rejected_request_id.clone()),
             deliverable: Deliverable {
-                summary: row.deliverable_summary.clone(),
                 result: result_projection(row)?,
                 artifacts: self.artifacts.remove(id).unwrap_or_default(),
                 links: self.links.remove(id).unwrap_or_default(),
             },
-            progress: self.documents.remove(id).map(|document| document.progress),
+            rounds: stats,
             activity_count: self.activity_counts.remove(id).unwrap_or(0),
-            run: row.run.clone(),
+            run: row.run().cloned(),
             subtree: self.subtrees.remove(id).unwrap_or_default(),
         })
+    }
+}
+
+/// Whether the claiming Worker is a live connection.
+fn connectivity(row: &TaskRow, freshness: Option<&crate::reads::Freshness>) -> bool {
+    match (row.claimed_worker_id(), freshness) {
+        (Some(worker), Some(freshness)) => freshness.is_online(worker),
+        _ => false,
     }
 }
 
@@ -144,21 +181,43 @@ impl Derived {
 pub(crate) fn summaries(
     conn: &Connection,
     rows: &[TaskRow],
+    online: &HashSet<protocol::WorkerId>,
 ) -> Result<Vec<SnapshotTaskSummary>, StoreError> {
+    let freshness = crate::reads::Freshness {
+        online: online.clone(),
+        live: HashSet::new(),
+    };
     let mut derived = Derived::load(conn, rows, Projection::Summary)?;
-    Ok(rows.iter().map(|row| derived.summary(row)).collect())
+    Ok(rows
+        .iter()
+        .map(|row| derived.summary(row, Some(&freshness)))
+        .collect())
 }
 
 /// Authoritative Task records for one bounded page of rows, in row order.
-pub(crate) fn records(conn: &Connection, rows: &[TaskRow]) -> Result<Vec<TaskRecord>, StoreError> {
+pub(crate) fn records(
+    conn: &Connection,
+    rows: &[TaskRow],
+    freshness: Option<&crate::reads::Freshness>,
+) -> Result<Vec<TaskRecord>, StoreError> {
     let mut derived = Derived::load(conn, rows, Projection::Record)?;
-    rows.iter().map(|row| derived.record(row)).collect()
+    rows.iter()
+        .map(|row| derived.record(row, freshness))
+        .collect()
 }
 
 /// One Task record assembled from batched derived data.
-pub(crate) fn record(conn: &Connection, row: &TaskRow) -> Result<TaskRecord, StoreError> {
+///
+/// `freshness` carries the current-connection proof keyed by `(workerId, taskId)`: a live
+/// control channel is only ever credited to the Worker that actually claims the Task, never
+/// to a live id reported under an unrelated current Worker.
+pub(crate) fn record(
+    conn: &Connection,
+    row: &TaskRow,
+    freshness: Option<&crate::reads::Freshness>,
+) -> Result<TaskRecord, StoreError> {
     let mut derived = Derived::load(conn, std::slice::from_ref(row), Projection::Record)?;
-    derived.record(row)
+    derived.record(row, freshness)
 }
 
 /// Declared dependencies of `task_id` that are not yet `finished`, ordered by ID.
@@ -208,13 +267,18 @@ pub(crate) fn load_rows_by_ids(
             Projection::Record => (TASK_COLUMNS, task_row),
             Projection::Summary => (TASK_SUMMARY_COLUMNS, summary_row),
         };
+    let claim_columns = match projection {
+        Projection::Record => crate::task_row::CLAIM_FULL_COLUMNS,
+        Projection::Summary => crate::task_row::CLAIM_SUMMARY_COLUMNS,
+    };
     if ids.is_empty() {
         return Ok(Vec::new());
     }
     let mut by_id = HashMap::with_capacity(ids.len());
     for chunk in ids.chunks(PARAM_CHUNK) {
         let sql = format!(
-            "SELECT {columns} FROM tasks WHERE id IN ({})",
+            "SELECT {columns}, {claim_columns} FROM tasks t \
+             LEFT JOIN task_claims c ON c.task_id = t.id WHERE t.id IN ({})",
             placeholders(chunk.len())
         );
         let mut stmt = conn.prepare(&sql)?;
@@ -242,7 +306,7 @@ fn unique_task_ids(rows: &[TaskRow]) -> Vec<TaskId> {
 }
 
 /// `?,?,?` for one `IN (...)` clause.
-fn placeholders(count: usize) -> String {
+pub(crate) fn placeholders(count: usize) -> String {
     let mut clause = String::with_capacity(count * 2);
     for index in 0..count {
         if index > 0 {
@@ -254,14 +318,14 @@ fn placeholders(count: usize) -> String {
 }
 
 /// Declared dependency IDs per Task, ascending.
-pub(super) fn load_dependencies(
+pub(crate) fn load_dependencies(
     conn: &Connection,
     ids: &[TaskId],
 ) -> Result<HashMap<TaskId, Vec<TaskId>>, StoreError> {
     let mut map: HashMap<TaskId, Vec<TaskId>> = HashMap::new();
     for chunk in ids.chunks(PARAM_CHUNK) {
         let sql = format!(
-            "SELECT task_id, depends_on_task_id FROM task_deps WHERE task_id IN ({}) \
+            "SELECT task_id, depends_on_task_id FROM task_dependencies WHERE task_id IN ({}) \
              ORDER BY task_id ASC, depends_on_task_id ASC",
             placeholders(chunk.len())
         );
@@ -288,7 +352,7 @@ fn load_blocked_dependencies(
     let mut map: HashMap<TaskId, Vec<BlockingDependency>> = HashMap::new();
     for chunk in ids.chunks(PARAM_CHUNK) {
         let sql = format!(
-            "SELECT d.task_id, t.id, t.status FROM task_deps d \
+            "SELECT d.task_id, t.id, t.status FROM task_dependencies d \
              JOIN tasks t ON t.id = d.depends_on_task_id \
              WHERE d.task_id IN ({}) ORDER BY d.task_id ASC, t.id ASC",
             placeholders(chunk.len())
@@ -314,30 +378,6 @@ fn load_blocked_dependencies(
                         status,
                     });
             }
-        }
-    }
-    Ok(map)
-}
-
-/// Latest canonical Progress document per Task; a corrupt document is an error.
-fn load_progress_documents(
-    conn: &Connection,
-    ids: &[TaskId],
-) -> Result<HashMap<TaskId, ProgressFileDocument>, StoreError> {
-    let mut map = HashMap::new();
-    for chunk in ids.chunks(PARAM_CHUNK) {
-        let sql = format!(
-            "SELECT task_id, document_json FROM task_progress WHERE task_id IN ({}) \
-             ORDER BY task_id ASC",
-            placeholders(chunk.len())
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        for row in rows {
-            let (task_id, document_json) = row?;
-            map.insert(TaskId::new(task_id), serde_json::from_str(&document_json)?);
         }
     }
     Ok(map)
@@ -496,7 +536,7 @@ fn coordination_states(
         let mut stmt = conn.prepare(&format!("WITH RECURSIVE branch(root,id,status) AS (
             SELECT parent_task_id,id,status FROM tasks WHERE parent_task_id IN ({marks})
             UNION ALL SELECT b.root,t.id,t.status FROM branch b JOIN tasks t ON t.parent_task_id=b.id WHERE b.status IS NULL
-        ) SELECT root, MAX(status IS 'dispatched'), MIN(COALESCE(status IN ('finished','cancelled'),0)) FROM branch b
+        ) SELECT root, MAX(status IN ('starting','running','idle','closing')), MIN(COALESCE(status IN ('finished','cancelled'),0)) FROM branch b
           WHERE status IS NOT NULL OR NOT EXISTS (SELECT 1 FROM tasks t WHERE t.parent_task_id=b.id)
           GROUP BY root"))?;
         let values = stmt.query_map(params_from_iter(chunk), |r| {
@@ -545,36 +585,37 @@ fn load_subtree_counts(
                     COALESCE(SUM(t.status = 'draft'), 0), \
                     COALESCE(SUM(t.status = 'held'), 0), \
                     COALESCE(SUM(t.status = 'queued'), 0), \
-                    COALESCE(SUM(t.status = 'dispatched'), 0), \
+                    COALESCE(SUM(t.status = 'starting'), 0), \
+                    COALESCE(SUM(t.status = 'running'), 0), \
+                    COALESCE(SUM(t.status = 'idle'), 0), \
+                    COALESCE(SUM(t.status = 'closing'), 0), \
                     COALESCE(SUM(t.status = 'finished'), 0), \
                     COALESCE(SUM(t.status = 'cancelled'), 0) \
              FROM subtree s JOIN tasks t ON t.id = s.id GROUP BY s.root_id",
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, i64>(3)?,
-                row.get::<_, i64>(4)?,
-                row.get::<_, i64>(5)?,
-                row.get::<_, i64>(6)?,
-                row.get::<_, i64>(7)?,
-            ))
+            let mut counts = [0i64; 10];
+            for (index, slot) in counts.iter_mut().enumerate() {
+                *slot = row.get(index + 1)?;
+            }
+            Ok((row.get::<_, String>(0)?, counts))
         })?;
         for row in rows {
-            let (root_id, total, draft, held, queued, dispatched, finished, cancelled) = row?;
+            let (root_id, counts) = row?;
             map.insert(
                 TaskId::new(root_id),
                 SubtreeCounts {
-                    total: u64::try_from(total).unwrap_or(0),
-                    draft: u64::try_from(draft).unwrap_or(0),
-                    held: u64::try_from(held).unwrap_or(0),
-                    queued: u64::try_from(queued).unwrap_or(0),
-                    dispatched: u64::try_from(dispatched).unwrap_or(0),
-                    finished: u64::try_from(finished).unwrap_or(0),
-                    cancelled: u64::try_from(cancelled).unwrap_or(0),
+                    total: u64::try_from(counts[0]).unwrap_or(0),
+                    draft: u64::try_from(counts[1]).unwrap_or(0),
+                    held: u64::try_from(counts[2]).unwrap_or(0),
+                    queued: u64::try_from(counts[3]).unwrap_or(0),
+                    starting: u64::try_from(counts[4]).unwrap_or(0),
+                    running: u64::try_from(counts[5]).unwrap_or(0),
+                    idle: u64::try_from(counts[6]).unwrap_or(0),
+                    closing: u64::try_from(counts[7]).unwrap_or(0),
+                    finished: u64::try_from(counts[8]).unwrap_or(0),
+                    cancelled: u64::try_from(counts[9]).unwrap_or(0),
                 },
             );
         }

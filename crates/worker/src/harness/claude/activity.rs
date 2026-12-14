@@ -4,8 +4,9 @@
 //! Assistant text, thinking and tool-use blocks each seed their own item. `tool_use`,
 //! `tool_result` and `tool_progress` pair by tool ID. Tool names are native. Background task starts and completions pair by task ID, and
 //! `system/code_change_published` is a standalone notification. Each `result` closes one turn
-//! (so a multi-turn process has several), contributes the turn's Summary, and adds that turn's
-//! usage to the Task total. An error `result` emits an error instead of a Summary.
+//! (so a multi-turn process has several) and adds that turn's usage to the Round total. Its
+//! `result` text is not Activity: the Round Result is the real observed assistant message.
+//! An error `result` emits an error item.
 //!
 //! `control_request` and `control_response` are protocol exchanges, and
 //! `system/session_state_changed` is a connection-state notice: none produce Activity and none
@@ -25,8 +26,8 @@ use protocol as p;
 
 use crate::activity::{
     background_task_event, bool_field, bounded, error_event, first_string, first_u64,
-    lifecycle_event, message_event, notification_event, reasoning_event, string_field, summary,
-    u64_field, ActivityEvent, ActivityStatus, Pending, Projected, RunEndOutcome, RunFacts,
+    lifecycle_event, message_event, notification_event, reasoning_event, string_field, u64_field,
+    ActivityEvent, ActivityStatus, Pending, RunEndOutcome, RunFacts,
 };
 
 mod tools;
@@ -61,17 +62,18 @@ pub struct ClaudeParser {
     session_started: bool,
     /// A native turn is open (a Turn Start was emitted and its Turn End not yet).
     turn_open: bool,
-    usage: p::Usage,
 }
 
 impl ClaudeParser {
-    pub(crate) fn new(usage: p::Usage) -> Self {
-        Self {
-            usage,
-            ..Self::default()
-        }
+    pub(crate) fn new() -> Self {
+        Self::default()
     }
-    pub(crate) fn push(&mut self, value: &Value, facts: &mut RunFacts, out: &mut Vec<Projected>) {
+    pub(crate) fn push(
+        &mut self,
+        value: &Value,
+        facts: &mut RunFacts,
+        out: &mut Vec<ActivityEvent>,
+    ) {
         let Some(obj) = value.as_object() else {
             return;
         };
@@ -103,7 +105,7 @@ impl ClaudeParser {
         obj: &Map<String, Value>,
         facts: &mut RunFacts,
         parent: Option<&str>,
-        out: &mut Vec<Projected>,
+        out: &mut Vec<ActivityEvent>,
     ) {
         let Some(subtype) = string_field(obj, "subtype") else {
             return;
@@ -121,14 +123,14 @@ impl ClaudeParser {
                 // is opened once, like `thread/started` for Codex.
                 if !self.session_started {
                     self.session_started = true;
-                    out.push(Projected::Item(with_parent(
+                    out.push(with_parent(
                         lifecycle_event(p::LifecycleScope::Session, p::LifecyclePhase::Start),
                         parent,
                         "system",
                         Some("init"),
                         None,
                         None,
-                    )));
+                    ));
                 }
                 // The bidirectional process opens a native turn per `init`; the Session stays
                 // open across all of them. Opening a turn voids the previous turn's outcome
@@ -136,14 +138,14 @@ impl ClaudeParser {
                 if !self.turn_open {
                     self.turn_open = true;
                     facts.end_outcome = None;
-                    out.push(Projected::Item(with_parent(
+                    out.push(with_parent(
                         lifecycle_event(p::LifecycleScope::Turn, p::LifecyclePhase::Start),
                         parent,
                         "system",
                         Some("init"),
                         None,
                         None,
-                    )));
+                    ));
                 }
             }
             "task_started" => {
@@ -162,7 +164,7 @@ impl ClaudeParser {
                 );
                 tag(&mut event, "system", Some("task_started"), Some(task_id));
                 attach_parent(&mut event, parent);
-                out.push(Projected::Item(event));
+                out.push(event);
             }
             "task_notification" => {
                 let task_id = first_string(obj, &["task_id", "taskId"]);
@@ -180,7 +182,7 @@ impl ClaudeParser {
                 );
                 tag(&mut event, "system", Some("task_notification"), task_id);
                 attach_parent(&mut event, parent);
-                out.push(Projected::Item(event));
+                out.push(event);
             }
             "code_change_published" => {
                 let provider = first_string(obj, &["provider"]);
@@ -201,7 +203,7 @@ impl ClaudeParser {
                 });
                 tag(&mut event, "system", Some("code_change_published"), None);
                 attach_parent(&mut event, parent);
-                out.push(Projected::Item(event));
+                out.push(event);
             }
             "thinking_tokens" => {
                 // Estimates are only attributable when the event names a block. Otherwise the
@@ -221,7 +223,7 @@ impl ClaudeParser {
                         );
                         tag(&mut event, "system", Some("thinking_tokens"), Some(block));
                         attach_parent(&mut event, parent);
-                        out.push(Projected::Item(event));
+                        out.push(event);
                     }
                 }
             }
@@ -234,7 +236,7 @@ impl ClaudeParser {
         &mut self,
         obj: &Map<String, Value>,
         parent: Option<&str>,
-        out: &mut Vec<Projected>,
+        out: &mut Vec<ActivityEvent>,
     ) {
         let uuid = string_field(obj, "uuid").map(str::to_owned);
         let Some(blocks) = content_blocks(obj) else {
@@ -254,7 +256,7 @@ impl ClaudeParser {
                                 message_event(key, p::MessageRole::Assistant, text.to_owned());
                             tag(&mut event, "assistant", Some("text"), None);
                             attach_parent(&mut event, parent);
-                            out.push(Projected::Item(event));
+                            out.push(event);
                         }
                     }
                 }
@@ -281,7 +283,7 @@ impl ClaudeParser {
                     );
                     tag(&mut event, "assistant", Some("thinking"), None);
                     attach_parent(&mut event, parent);
-                    out.push(Projected::Item(event));
+                    out.push(event);
                 }
                 // The encrypted block and its signature are hidden payloads, never Activity.
                 "redacted_thinking" => {}
@@ -291,12 +293,7 @@ impl ClaudeParser {
                     else {
                         continue;
                     };
-                    out.push(Projected::Item(self.start_tool(
-                        id,
-                        name,
-                        block.get("input"),
-                        parent,
-                    )));
+                    out.push(self.start_tool(id, name, block.get("input"), parent));
                 }
                 other => {
                     self.unknown_event("assistant", Some(other), parent, out);
@@ -309,7 +306,7 @@ impl ClaudeParser {
         &mut self,
         obj: &Map<String, Value>,
         parent: Option<&str>,
-        out: &mut Vec<Projected>,
+        out: &mut Vec<ActivityEvent>,
     ) {
         let uuid = string_field(obj, "uuid").map(str::to_owned);
         // `--replay-user-messages` echoes each user message the Worker sent. The first is the
@@ -345,7 +342,7 @@ impl ClaudeParser {
                     }
                     tag(&mut event, "user", Some("text"), None);
                     attach_parent(&mut event, parent);
-                    out.push(Projected::Item(event));
+                    out.push(event);
                 }
                 Some(other) => {
                     self.unknown_event("user", Some(other), parent, out);
@@ -359,7 +356,7 @@ impl ClaudeParser {
         &mut self,
         obj: &Map<String, Value>,
         facts: &mut RunFacts,
-        out: &mut Vec<Projected>,
+        out: &mut Vec<ActivityEvent>,
     ) {
         // The result of the initial `init` is the authoritative session id; an interrupted
         // turn's result must not move the run onto a different session.
@@ -389,7 +386,7 @@ impl ClaudeParser {
                 data.will_retry = bool_field(obj, "will_retry");
                 data.aborted = bool_field(obj, "aborted");
             }
-            out.push(Projected::Item(boundary));
+            out.push(boundary);
         }
         // This turn is now the last one that ran, so its terminal state is the run outcome.
         // `terminal_reason` is authoritative; `subtype` is not (a provider failure still
@@ -401,14 +398,10 @@ impl ClaudeParser {
                 .filter(|text| !text.is_empty())
                 .or_else(|| stop_reason.clone())
                 .unwrap_or_else(|| "the Harness reported an error".to_owned());
-            out.push(Projected::Item(error_event(detail)));
-        } else if let Some(text) = text {
-            if !text.is_empty() {
-                out.push(summary(text));
-            }
+            out.push(error_event(detail));
         }
         if let Some(usage) = obj.get("usage").and_then(Value::as_object) {
-            // Each `result.usage` is a per-turn delta, so turns are summed into the Task total.
+            // Each `result.usage` is a per-turn delta, so turns are summed into the Round total.
             // An `error_during_execution` result reports zero usage for a turn that produced
             // nothing (an interrupt); it adds nothing.
             let turn = p::Usage {
@@ -418,8 +411,7 @@ impl ClaudeParser {
                 cache_write_tokens: u64_field(usage, "cache_creation_input_tokens"),
                 reasoning_tokens: None,
             };
-            self.usage.accumulate(&turn);
-            facts.usage = self.usage;
+            facts.usage.accumulate(&turn);
         }
     }
 
@@ -430,7 +422,7 @@ impl ClaudeParser {
         source_type: &str,
         subtype: Option<&str>,
         parent: Option<&str>,
-        out: &mut Vec<Projected>,
+        out: &mut Vec<ActivityEvent>,
     ) {
         let scope = parent.unwrap_or("-");
         let key = format!("unknown:{scope}:{source_type}:{}", subtype.unwrap_or("-"));
@@ -442,13 +434,12 @@ impl ClaudeParser {
         event.source_type = Some(source_type.to_owned());
         event.source_subtype = subtype.map(str::to_owned);
         attach_parent(&mut event, parent);
-        out.push(Projected::Item(event));
+        out.push(event);
     }
 
-    /// Claude declares its Summary in the `result` event, so it has nothing to flush. A turn
-    /// still open at handling end proves no terminal behavior for the final turn, so any
-    /// earlier turn's outcome must not stand.
-    pub(crate) fn finish(&mut self, facts: &mut RunFacts, _out: &mut Vec<Projected>) {
+    /// A turn still open at handling end proves no terminal behavior for the final turn, so
+    /// any earlier turn's outcome must not stand.
+    pub(crate) fn finish(&mut self, facts: &mut RunFacts) {
         if self.turn_open {
             facts.end_outcome = None;
         }

@@ -87,9 +87,21 @@
   background: var(--bg-well);
   color: var(--text-secondary);
 }
-.triage[data-status="dispatched"] .task-card-status {
-  background: var(--status-dispatched-bg);
-  color: var(--status-dispatched-fg);
+.triage[data-status="starting"] .task-card-status {
+  background: var(--status-starting-bg);
+  color: var(--status-starting-fg);
+}
+.triage[data-status="running"] .task-card-status {
+  background: var(--status-running-bg);
+  color: var(--status-running-fg);
+}
+.triage[data-status="idle"] .task-card-status {
+  background: var(--status-idle-bg);
+  color: var(--status-idle-fg);
+}
+.triage[data-status="closing"] .task-card-status {
+  background: var(--status-closing-bg);
+  color: var(--status-closing-fg);
 }
 .triage[data-status="queued"] .task-card-status {
   background: var(--status-queued-bg);

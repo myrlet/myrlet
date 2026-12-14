@@ -1,10 +1,11 @@
 //! Worker claims: the atomic eligibility recheck and the single committed claim.
 //!
-//! A claim writes the Worker, Slot, Executor kind, and stamp onto the `queued` Task and
-//! moves it to `dispatched`. There is no separate Delivery identity: a Task is claimed at
-//! most once, and the Slot range, capabilities, and Executor kind are hard constraints.
+//! The claim is one `task_claims` row, unique per Task and, while active, per
+//! `(worker_id, slot_id)`. Committing it moves the Task `queued -> starting`. There is no
+//! separate Delivery identity: a Task is claimed at most once, and the Slot range,
+//! capabilities, and Executor kind are hard constraints.
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::{
     ClaimTaskRequest, ClaimTaskResponse, ExecutorKind, HubEventEnvelope, SlotId, TaskDefinition,
@@ -15,7 +16,7 @@ use crate::context::{load_claimed_context, resolve_context_snapshot};
 use crate::error::StoreError;
 use crate::events::invalidation;
 use crate::task_row::load_task;
-use crate::tasks::{are_dependencies_satisfied, EVENT_TASK_DISPATCHED};
+use crate::tasks::{are_dependencies_satisfied, EVENT_TASK_LIFECYCLE};
 use crate::workers::load_worker;
 
 /// Resolve the Executor kind a claim runs: the requested kind (when compatible), else the
@@ -47,13 +48,31 @@ fn slot_in_range(slot_id: &SlotId, inventory: &WorkerInventory) -> bool {
         .is_some_and(|index| index <= inventory.slots)
 }
 
+/// Whether another Task holds an active claim on `(worker_id, slot_id)`.
+fn slot_busy(
+    conn: &Connection,
+    worker_id: &WorkerId,
+    slot_id: &SlotId,
+    task_id: &protocol::TaskId,
+) -> Result<bool, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM task_claims WHERE worker_id = ?1 AND slot_id = ?2 \
+             AND released_at_ms IS NULL AND task_id != ?3)",
+            params![worker_id.as_str(), slot_id.as_str(), task_id.as_str()],
+            |row| row.get::<_, bool>(0),
+        )
+        .optional()?
+        .unwrap_or(false))
+}
+
 /// Commit one claim: the Hub rechecks readiness, approval, Slot range, capability and
-/// Executor-kind fit, and claim uniqueness, then records the claim on the Task itself.
+/// Executor-kind fit, Slot exclusivity, and claim uniqueness, then records the claim.
 ///
-/// A competing claim for the same Task loses the transaction (`AlreadyClaimed`), so
-/// exactly one winner commits. The winning Worker replaying its claim after losing the
-/// acknowledgement receives the already committed Task and immutable context again instead
-/// of a second claim.
+/// A competing claim for the same Task loses the transaction (`AlreadyClaimed`), so exactly
+/// one winner commits. A busy Slot is a conflict too: one Slot runs one Task. The winning
+/// Worker replaying its claim after losing the acknowledgement receives the already
+/// committed Task and immutable context again instead of a second claim.
 pub fn claim_task(
     conn: &mut Connection,
     worker_id: &WorkerId,
@@ -66,23 +85,23 @@ pub fn claim_task(
         return Err(StoreError::Unauthorized);
     }
     let row = load_task(&tx, &request.task_id)?;
-    if let Some(claimed_worker_id) = &row.claimed_worker_id {
+    if let Some(claim) = &row.claim {
         // A lost claim acknowledgement is recovered by replaying the same claim: the
-        // owning Worker gets its committed Task and byte-identical context back.
-        let replay = row.status == Some(TaskStatus::Dispatched)
-            && claimed_worker_id == worker_id
-            && row.slot_id.as_ref() == Some(&request.slot_id);
+        // owning Worker gets its committed Task and byte-identical context back. An active
+        // retained claim only replays while the Task is still in its claimed lifecycle;
+        // once cancelled or finished, a repeat is no longer the same claim.
+        let replay = claim.is_active()
+            && claim.worker_id == *worker_id
+            && claim.slot_id == request.slot_id
+            && row.status.is_some_and(|status| status.is_claimed());
         if replay {
             let task = row.claim_definition(&tx)?;
-            let executor_kind = row
-                .executor_kind
-                .ok_or_else(|| StoreError::corrupt("claim without executor"))?;
             let context = load_claimed_context(&tx, &request.task_id)?;
             return Ok((
                 ClaimTaskResponse {
                     task_id: row.id,
                     slot_id: request.slot_id.clone(),
-                    executor_kind,
+                    executor_kind: claim.executor_kind,
                     task,
                     context,
                 },
@@ -102,11 +121,12 @@ pub fn claim_task(
     let definition = row.claim_definition(&tx)?;
     let executor_kind = resolve_executor_kind(request, &definition, &inventory)
         .ok_or(StoreError::InvalidTransition)?;
-    // Slot range, capability fit, and Executor kind are conflicts with the Task's current
-    // eligibility, not malformed input, so the Hub reports `409 InvalidTransition`.
+    // Slot range, capability fit, Executor kind, and Slot exclusivity are conflicts with the
+    // Task's current eligibility, not malformed input, so the Hub reports `409`.
     if !slot_in_range(&request.slot_id, &inventory)
         || !definition.is_supported_by(&inventory)
         || !inventory.has_executor(executor_kind)
+        || slot_busy(&tx, worker_id, &request.slot_id, &request.task_id)?
     {
         return Err(StoreError::InvalidTransition);
     }
@@ -115,40 +135,36 @@ pub fn claim_task(
     let context = resolve_context_snapshot(&tx, &definition.space_id, worker_id, &definition)?;
     let context_json = serde_json::to_string(&context)?;
     tx.execute(
-        "UPDATE tasks SET status = ?1, claimed_worker_id = ?2, slot_id = ?3, \
-         executor_kind = ?4, claimed_at_ms = ?5, claimed_context_json = ?6, \
-         updated_at_ms = ?5 WHERE id = ?7",
+        "INSERT INTO task_claims (task_id, worker_id, slot_id, executor_kind, claimed_at_ms, \
+         claimed_context_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
-            TaskStatus::Dispatched.as_str(),
+            request.task_id.as_str(),
             worker_id.as_str(),
             request.slot_id.as_str(),
             executor_kind.as_str(),
             now_ms,
-            context_json,
-            request.task_id.as_str()
+            context_json
         ],
     )?;
-    // A replayed claim recomputes this same context from the committed rows, so it
-    // never depends on when the snapshot was first taken.
+    crate::tasks::transition_task(&tx, &row, TaskStatus::Starting, now_ms)?;
     let event = invalidation(
-        EVENT_TASK_DISPATCHED,
+        EVENT_TASK_LIFECYCLE,
         serde_json::json!({
             "taskId": request.task_id.as_str(),
             "workerId": worker_id.as_str(),
             "slotId": request.slot_id.as_str(),
             "executorKind": executor_kind.as_str(),
-            "status": TaskStatus::Dispatched.as_str(),
+            "status": TaskStatus::Starting.as_str(),
         }),
         now_ms,
     );
-    let task = definition;
     tx.commit()?;
     Ok((
         ClaimTaskResponse {
             task_id: row.id,
             slot_id: request.slot_id.clone(),
             executor_kind,
-            task,
+            task: definition,
             context,
         },
         Some(event),

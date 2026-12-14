@@ -5,8 +5,16 @@
 //! byte offset and turns them into an ordered Activity timeline: `seq` is assigned in order of
 //! first observation starting at `0`. An event with a correlation key updates one logical item,
 //! so a start, a progress heartbeat and a completion keep the same `seq`; an item still open
-//! when handling ends is re-emitted as `incomplete`. The exact raw bytes, including an
-//! unterminated final line, are preserved separately in the Task archive.
+//! when handling ends is re-emitted as `incomplete`.
+//!
+//! **Round attribution is byte-exact and never overruns the serialized boundary.**
+//! `safe_offset` is the furthest byte the serialized driver has proven attributable. Ordinary
+//! polling reads only up to it, so a line is never attributed before its Round boundary is
+//! known; the driver's own `Begin`/`Settle` signals raise it. An item belongs to the Round
+//! whose `[startOffset, endOffset)` span contains its line's end offset. While a Round is open
+//! the tailer keeps its latest complete assistant item, so a settle output is real observed
+//! evidence rather than a derived or truncated tail; a late line attributed to an older Round
+//! never replaces the open Round's capture. The open Round accumulates native usage deltas.
 //!
 //! The tailer keeps parser state and never re-uploads. Reading advances the in-memory offset as
 //! soon as complete lines are seen; that offset is only a candidate checkpoint. Persist it only
@@ -16,47 +24,84 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use protocol::{ActivityItem, ActivityStatus};
+use protocol::{ActivityData, ActivityItem, ActivityStatus, MAX_OUTPUT_TEXT_BYTES};
 
-use super::{message_event, ActivityEvent, ActivityParser, Projected, RunFacts};
+use super::{message_event, ActivityEvent, ActivityParser, RunFacts, Usage};
 use crate::HarnessKind;
+
+/// One Round's byte span inside `events.jsonl`, as the serialized driver observed it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoundSpan {
+    pub number: u32,
+    pub start_offset: u64,
+    /// Byte offset just past the Round's settlement record; absent while the Round is open.
+    #[serde(default)]
+    pub end_offset: Option<u64>,
+}
+
+impl RoundSpan {
+    fn contains(&self, offset: u64) -> bool {
+        offset > self.start_offset && self.end_offset.is_none_or(|end| offset <= end)
+    }
+}
+
+/// Also the latest complete assistant item of each Round.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoundAssistant {
+    pub round_number: u32,
+    pub item: ActivityItem,
+}
 
 /// One poll's worth of newly observed Activity plus the state to persist after upload.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ActivityBatch {
     /// Items to upsert by `(taskId, seq)`.
     pub items: Vec<ActivityItem>,
-    /// The latest Summary text observed (once handling ends).
-    pub summary: Option<String>,
     /// Highest `seq` this batch teaches the Hub about.
     pub last_seq: Option<u64>,
     /// Byte offset to persist once the Hub accepts the batch.
     pub offset: u64,
     /// Next `seq` to assign.
     pub next_seq: u64,
-    /// Whether handling ended and the Summary / open items were finalized.
+    /// Whether handling ended and open items were finalized.
     pub ended: bool,
 }
 
 impl ActivityBatch {
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty() && self.summary.is_none()
+        self.items.is_empty()
     }
 }
 
-/// A display checkpoint. Restart resumes from the observed offset with the
-/// last run facts and outstanding identities. Never replay historical bytes.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// A display checkpoint. Restart resumes from the observed offset with the last run facts and
+/// outstanding identities. Never replay historical bytes.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ActivityCheckpoint {
-    /// Bytes of `events.jsonl` the Hub has accepted.
+    /// Bytes of `events.jsonl` the tailer has parsed.
     pub offset: u64,
+    /// The furthest byte the serialized driver has proven attributable. Ordinary polling never
+    /// reads past it, so no line is attributed before its Round boundary is known.
+    #[serde(default)]
+    pub safe_offset: u64,
     /// The next free sequence number (monotonic; never reused).
     pub next_seq: u64,
     /// Logical items started but not yet completed, with the seq they already hold.
     pub pending: Vec<PendingCorrelation>,
     /// Run facts observed so far (model, session, usage).
     pub facts: RunFacts,
+    /// Round byte spans the serialized driver observed, ordered by number.
+    #[serde(default)]
+    pub rounds: Vec<RoundSpan>,
+    /// The Round whose begin was observed and whose settle is still owed.
+    #[serde(default)]
+    pub open_round: Option<u32>,
+    /// The latest complete assistant item of the open Round only, so a settle output is real
+    /// evidence without persisting a growing per-Round list.
+    #[serde(default)]
+    pub latest_assistant: Option<RoundAssistant>,
 }
 
 /// One started-but-unpaired logical item, so a completion after a restart lands on its seq.
@@ -72,10 +117,31 @@ impl ActivityCheckpoint {
     pub fn fresh() -> Self {
         Self {
             offset: 0,
+            safe_offset: 0,
             next_seq: 0,
             pending: Vec::new(),
             facts: RunFacts::default(),
+            rounds: Vec::new(),
+            open_round: None,
+            latest_assistant: None,
         }
+    }
+
+    /// The Round a line ending at `offset` belongs to.
+    pub fn round_at(&self, offset: u64) -> Option<u32> {
+        self.rounds
+            .iter()
+            .rev()
+            .find(|round| round.contains(offset))
+            .map(|round| round.number)
+    }
+
+    /// The latest complete assistant item observed in `round_number`.
+    pub fn latest_assistant(&self, round_number: u32) -> Option<&ActivityItem> {
+        self.latest_assistant
+            .as_ref()
+            .filter(|assistant| assistant.round_number == round_number)
+            .map(|assistant| &assistant.item)
     }
 }
 
@@ -95,6 +161,11 @@ pub struct ActivityTailer {
     oversized_scan: Option<u64>,
     next_seq: u64,
     finalized: bool,
+    /// The furthest byte the serialized driver has proven attributable.
+    safe_offset: u64,
+    rounds: Vec<RoundSpan>,
+    open_round: Option<u32>,
+    latest_assistant: Option<RoundAssistant>,
 }
 
 impl ActivityTailer {
@@ -112,6 +183,10 @@ impl ActivityTailer {
             oversized_scan: None,
             next_seq: checkpoint.next_seq,
             finalized: false,
+            safe_offset: checkpoint.safe_offset.max(checkpoint.offset),
+            rounds: checkpoint.rounds,
+            open_round: checkpoint.open_round,
+            latest_assistant: checkpoint.latest_assistant,
         }
     }
 
@@ -129,9 +204,13 @@ impl ActivityTailer {
         pending.sort_by_key(|entry| entry.seq);
         ActivityCheckpoint {
             offset: self.offset,
+            safe_offset: self.safe_offset,
             next_seq: self.next_seq,
             pending,
             facts: self.parser.facts().clone(),
+            rounds: self.rounds.clone(),
+            open_round: self.open_round,
+            latest_assistant: self.latest_assistant.clone(),
         }
     }
 
@@ -140,36 +219,125 @@ impl ActivityTailer {
         self.parser.facts()
     }
 
+    /// Observe a Round's begin at its start byte offset, raising the attributable boundary to
+    /// it, resetting the single-Round output/counter state to the new Round, and recording the
+    /// Round attribution. Idempotent for a replayed signal.
+    pub fn begin_round(&mut self, number: u32, start_offset: u64) {
+        self.safe_offset = self.safe_offset.max(start_offset);
+        if !self.rounds.iter().any(|round| round.number == number) {
+            self.rounds.push(RoundSpan {
+                number,
+                start_offset,
+                end_offset: None,
+            });
+        }
+        if self.open_round != Some(number) {
+            // All adapters emit per-call deltas. Keep absent counters unknown and
+            // distinguish a reported zero from no update in this Round.
+            self.parser.begin_round(number);
+            self.latest_assistant = None;
+        }
+        self.open_round = Some(number);
+    }
+
+    /// Close the Round span at its observed end byte offset. The caller drains the bytes up to
+    /// this offset first, so every line is attributed and the latest assistant observed before
+    /// the span closes.
+    pub fn settle_round(&mut self, number: u32, end_offset: u64) {
+        self.safe_offset = self.safe_offset.max(end_offset);
+        if let Some(round) = self.rounds.iter_mut().find(|round| round.number == number) {
+            round.end_offset = Some(end_offset);
+        }
+        if self.open_round == Some(number) {
+            self.open_round = None;
+        }
+    }
+
+    /// The Round whose begin was observed and whose settle is still owed.
+    pub fn open_round(&self) -> Option<u32> {
+        self.open_round
+    }
+
     /// Read one bounded chunk of complete lines. A trailing partial line is deferred.
-    /// The candidate checkpoint is persisted only after the resulting upload is accepted.
+    ///
+    /// While a Round is open every later byte belongs to that Round, so reading may continue to
+    /// the end of the file. Between Rounds (or before the first Round) reading stops at the last
+    /// driver-proven boundary, so a line that may belong to the next Round is never attributed
+    /// before that Round's `Begin` names its start offset. Before any Round exists there is
+    /// nothing to mis-attribute, so the whole file is read with no Round attribution.
     pub fn poll(&mut self, events_path: &Path) -> ActivityBatch {
-        self.poll_chunk(events_path).0
+        let limit = if self.open_round.is_some() {
+            u64::MAX
+        } else {
+            self.safe_offset
+        };
+        self.poll_chunk(events_path, limit).0
+    }
+
+    /// Drain exactly up to the driver's signal offset, then raise the safe boundary so ordinary
+    /// polling may never attribute a later line before its boundary is known.
+    pub fn poll_until(&mut self, events_path: &Path, end: u64) -> ActivityBatch {
+        let mut batch = ActivityBatch::default();
+        // Parse the fixed interval even when it crosses multiple upload windows. Keep
+        // only one bounded window of best-effort events, independently of final output.
+        while self.offset < end {
+            let before = (self.offset, self.oversized_scan);
+            let (next, more) = self.poll_chunk(events_path, end);
+            batch = next;
+            if !more || (self.offset, self.oversized_scan) == before {
+                break;
+            }
+        }
+        self.safe_offset = self.safe_offset.max(self.offset);
+        self.fill_state(batch)
+    }
+
+    /// The Round a line ending at `offset` belongs to.
+    pub fn round_at(&self, offset: u64) -> Option<u32> {
+        self.rounds
+            .iter()
+            .rev()
+            .find(|round| round.contains(offset))
+            .map(|round| round.number)
+    }
+
+    /// The latest complete assistant item observed in `round_number`.
+    pub fn latest_assistant(&self, round_number: u32) -> Option<&ActivityItem> {
+        self.latest_assistant
+            .as_ref()
+            .filter(|assistant| assistant.round_number == round_number)
+            .map(|assistant| &assistant.item)
+    }
+
+    /// The usage attributable to `round_number`, from the current running total.
+    pub fn round_usage(&self, round_number: u32) -> Option<Usage> {
+        let usage = self.parser.facts().usage;
+        (self.rounds.last()?.number == round_number && usage != Usage::default()).then_some(usage)
     }
 
     fn apply_chunk(&mut self, chunk: ReadChunk) -> ActivityBatch {
         let mut batch = ActivityBatch::default();
-        let mut events = Vec::new();
-        if chunk.omitted {
-            events.push(Projected::Item(omitted_record_event()));
+        let mut events: Vec<(ActivityEvent, u64)> = Vec::new();
+        if let Some(end) = chunk.oversized_end {
+            events.push((omitted_record_event(), end));
         }
         if let Some(text) = chunk.text {
-            for line in text.lines() {
-                events.extend(self.parser.push_line(line));
+            let mut line_end = chunk.base;
+            for line in text.split_inclusive('\n') {
+                line_end = line_end.saturating_add(line.len() as u64);
+                for event in self.parser.push_line(line.trim_end_matches('\n')) {
+                    events.push((event, line_end));
+                }
             }
         }
         self.assign(events, &mut batch);
         self.fill_state(batch)
     }
 
-    fn poll_chunk(&mut self, events_path: &Path) -> (ActivityBatch, bool) {
-        match read_new_lines(
-            events_path,
-            &mut self.offset,
-            &mut self.oversized_scan,
-            u64::MAX,
-        ) {
+    fn poll_chunk(&mut self, events_path: &Path, end: u64) -> (ActivityBatch, bool) {
+        match read_new_lines(events_path, &mut self.offset, &mut self.oversized_scan, end) {
             Ok(chunk) => {
-                if chunk.omitted {
+                if chunk.oversized_end.is_some() {
                     tracing::warn!(path = %events_path.display(), offset = self.offset, "oversized events.jsonl record omitted");
                 }
                 let more = chunk.more;
@@ -183,8 +351,8 @@ impl ActivityTailer {
         }
     }
 
-    /// Drain one chunk of the ended stream. Finalize the Summary and open items only once
-    /// there are no more complete events to read. Call again while `ended` is false.
+    /// Drain one chunk of the ended stream. Unpaired calls are finalized only once there are
+    /// no more complete events to read. Call again while `ended` is false.
     pub fn finish(&mut self, events_path: &Path) -> ActivityBatch {
         if self.finalized {
             return self.fill_state(ActivityBatch {
@@ -192,13 +360,12 @@ impl ActivityTailer {
                 ..ActivityBatch::default()
             });
         }
-        let (mut batch, more) = self.poll_chunk(events_path);
+        let (mut batch, more) = self.poll_chunk(events_path, u64::MAX);
         if more {
             return batch;
         }
         self.finalized = true;
-        let tail = self.parser.finish();
-        self.assign(tail, &mut batch);
+        self.parser.finish();
         self.finalize_open(&mut batch);
         batch.ended = true;
         self.fill_state(batch)
@@ -212,45 +379,74 @@ impl ActivityTailer {
             .map(|(_, item)| (item.seq, item.event))
             .collect();
         open.sort_by_key(|(seq, _)| *seq);
+        let offset = self.offset;
         for (seq, event) in open {
-            self.emit(event.into_incomplete(), seq, batch);
+            self.emit(event.into_incomplete(), seq, offset, batch);
         }
     }
 
-    /// Assign `seq` values and update correlation state for a batch of parsed events.
-    ///
-    fn assign(&mut self, events: Vec<Projected>, batch: &mut ActivityBatch) {
+    /// Assign `seq` values and update correlation state for parsed events.
+    fn assign(&mut self, events: Vec<(ActivityEvent, u64)>, batch: &mut ActivityBatch) {
         let mut positions: HashMap<u64, usize> = HashMap::new();
-        for projected in events {
-            match projected {
-                Projected::Summary(text) => {
-                    batch.summary = Some(text);
-                }
-                Projected::Item(event) => {
-                    let seq = match &event.key {
-                        Some(key) => match self.seq_by_key.get(key) {
-                            Some(seq) => *seq,
-                            None => {
-                                let seq = self.take_seq();
-                                self.seq_by_key.insert(key.clone(), seq);
-                                seq
-                            }
-                        },
-                        None => self.take_seq(),
-                    };
-                    self.track_open(&event, seq);
-                    {
-                        let item = to_item(event, seq, &self.seq_by_key);
-                        match positions.get(&seq) {
-                            Some(index) => batch.items[*index] = item,
-                            None => {
-                                positions.insert(seq, batch.items.len());
-                                batch.items.push(item);
-                            }
-                        }
-                        batch.last_seq = Some(batch.last_seq.map_or(seq, |stored| stored.max(seq)));
+        for (event, offset) in events {
+            let seq = match &event.key {
+                Some(key) => match self.seq_by_key.get(key) {
+                    Some(seq) => *seq,
+                    None => {
+                        let seq = self.take_seq();
+                        self.seq_by_key.insert(key.clone(), seq);
+                        seq
+                    }
+                },
+                None => self.take_seq(),
+            };
+            self.track_open(&event, seq);
+            {
+                let item = self.to_item(event, seq, offset);
+                self.observe_assistant(&item);
+                match positions.get(&seq) {
+                    Some(index) => batch.items[*index] = item,
+                    None => {
+                        positions.insert(seq, batch.items.len());
+                        batch.items.push(item);
                     }
                 }
+                batch.last_seq = Some(batch.last_seq.map_or(seq, |stored| stored.max(seq)));
+            }
+        }
+    }
+
+    /// Keep the latest complete assistant message of the open Round, so a settle output is
+    /// real. An observation attributed to any other Round (a late line from an earlier Round)
+    /// leaves the open Round's capture untouched.
+    fn observe_assistant(&mut self, item: &ActivityItem) {
+        let Some(round) = item.round_number else {
+            return;
+        };
+        if self.open_round != Some(round) || item.parent_seq.is_some() {
+            return;
+        }
+        let ActivityData::Message(message) = &item.data else {
+            return;
+        };
+        if message.role != protocol::MessageRole::Assistant
+            || message.text.trim().is_empty()
+            || message.text.len() > protocol::MAX_OUTPUT_TEXT_BYTES
+            || message.status != ActivityStatus::Completed
+        {
+            return;
+        }
+        match &mut self.latest_assistant {
+            Some(entry) if entry.round_number == round => {
+                if item.seq >= entry.item.seq {
+                    entry.item = item.clone();
+                }
+            }
+            _ => {
+                self.latest_assistant = Some(RoundAssistant {
+                    round_number: round,
+                    item: item.clone(),
+                })
             }
         }
     }
@@ -288,8 +484,8 @@ impl ActivityTailer {
     }
 
     /// Emit one already-numbered item, coalescing a repeated `seq` within this batch.
-    fn emit(&self, event: ActivityEvent, seq: u64, batch: &mut ActivityBatch) {
-        let item = to_item(event, seq, &self.seq_by_key);
+    fn emit(&self, event: ActivityEvent, seq: u64, offset: u64, batch: &mut ActivityBatch) {
+        let item = self.to_item(event, seq, offset);
         if let Some(existing) = batch.items.iter_mut().find(|item| item.seq == seq) {
             *existing = item;
         } else {
@@ -309,22 +505,24 @@ impl ActivityTailer {
         self.next_seq += 1;
         seq
     }
-}
 
-/// Convert a parsed event and its assigned sequence into the canonical wire item.
-fn to_item(event: ActivityEvent, seq: u64, seq_by_key: &HashMap<String, u64>) -> ActivityItem {
-    let parent_seq = event
-        .parent_key
-        .as_ref()
-        .and_then(|key| seq_by_key.get(key).copied());
-    ActivityItem {
-        seq,
-        data: event.data,
-        source_type: event.source_type,
-        source_subtype: event.source_subtype,
-        source_id: event.source_id,
-        parent_seq,
-        timestamp_ms: event.timestamp_ms,
+    /// Convert a parsed event and its assigned sequence into the canonical wire item, with the
+    /// Round its byte offset belongs to.
+    fn to_item(&self, event: ActivityEvent, seq: u64, offset: u64) -> ActivityItem {
+        let parent_seq = event
+            .parent_key
+            .as_ref()
+            .and_then(|key| self.seq_by_key.get(key).copied());
+        ActivityItem {
+            seq,
+            data: event.data,
+            round_number: self.round_at(offset),
+            source_type: event.source_type,
+            source_subtype: event.source_subtype,
+            source_id: event.source_id,
+            parent_seq,
+            timestamp_ms: event.timestamp_ms,
+        }
     }
 }
 
@@ -340,6 +538,19 @@ fn omitted_record_event() -> ActivityEvent {
     event
 }
 
+/// Only a complete UTF-8 output inside the reporting limit can be a process Round Result.
+pub fn process_output(path: &Path) -> Option<String> {
+    let mut text = String::new();
+    let file = crate::private_file::open_private_readonly(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    file.take(MAX_OUTPUT_TEXT_BYTES as u64 + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    (text.len() <= MAX_OUTPUT_TEXT_BYTES && !text.trim().is_empty()).then_some(text)
+}
+
 /// Maximum bytes one poll may read, so a large or continuously growing file never turns a
 /// single reconciliation tick into an unbounded read.
 const POLL_READ_LIMIT: u64 = 4 * 1024 * 1024;
@@ -347,14 +558,18 @@ const POLL_READ_LIMIT: u64 = 4 * 1024 * 1024;
 #[derive(Debug, Default)]
 struct ReadChunk {
     text: Option<String>,
+    /// Byte offset the chunk's first line starts at.
+    base: u64,
     more: bool,
-    omitted: bool,
+    /// Byte offset just past an oversized record's newline, when one was scanned.
+    oversized_end: Option<u64>,
 }
 
 /// Read at most one chunk, advancing the candidate offset only past complete lines.
 /// If a raw line exceeds the chunk, scan it incrementally without buffering it. Keep the
 /// checkpoint at the start of that line until its newline is found, so a restart can
-/// reproduce the omission and sequence number.
+/// reproduce the omission and sequence number. `end` bounds the read: no byte at or past it is
+/// consumed.
 fn read_new_lines(
     path: &Path,
     offset: &mut u64,
@@ -373,7 +588,8 @@ fn read_new_lines(
         Err(error) => return Err(error),
     };
     let start = oversized_scan.unwrap_or(*offset);
-    // Fail before replaying a large known-short prefix on every retry.
+    // The safe boundary never extends past a byte the driver has not proven. A short file at
+    // `end` means the settlement record has not yet been flushed; retry on the next poll.
     let required = if end == u64::MAX { start } else { end };
     if required > 0 && file.metadata()?.len() < required {
         return Err(std::io::ErrorKind::UnexpectedEof.into());
@@ -389,13 +605,15 @@ fn read_new_lines(
             *offset = start + newline as u64 + 1;
             *oversized_scan = None;
             return Ok(ReadChunk {
+                base: *offset,
                 more: true,
-                omitted: true,
+                oversized_end: Some(*offset),
                 ..ReadChunk::default()
             });
         }
         *oversized_scan = Some(start + bytes.len() as u64);
         return Ok(ReadChunk {
+            base: *offset,
             more: full,
             ..ReadChunk::default()
         });
@@ -403,17 +621,20 @@ fn read_new_lines(
 
     if let Some(newline) = bytes.iter().rposition(|byte| *byte == b'\n') {
         let complete = &bytes[..=newline];
+        let base = start;
         *offset += complete.len() as u64;
         return Ok(ReadChunk {
             text: Some(String::from_utf8_lossy(complete).into_owned()),
+            base,
             more: full,
-            omitted: false,
+            oversized_end: None,
         });
     }
     if full {
         *oversized_scan = Some(start + bytes.len() as u64);
     }
     Ok(ReadChunk {
+        base: start,
         more: full,
         ..ReadChunk::default()
     })

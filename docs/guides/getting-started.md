@@ -163,14 +163,14 @@ export MYRLET_HUB_URL='http://127.0.0.1:4140'
 "$REPO/target/release/myrlet" watch
 ```
 
-Submission authorizes execution. With no earlier prerequisites the Task becomes `queued`, the Hub wakes an eligible Worker, and that Worker claims it for a free Slot. A `draft` is the exception: `myrlet create task --title …` captures it without authorizing execution, and `myrlet trigger <task-id>` or an [authorized schedule](tasks.md#schedule-a-draft) releases it. The six statuses and their readiness rules are owned by the [Task model](../architecture/task-model.md#lifecycle). `finished` means handling ended; it is not a success or failure verdict.
+Submission authorizes execution. With no earlier prerequisites the Task becomes `queued`, the Hub wakes an eligible Worker, and that Worker claims it for a free Slot: the claim moves it to `starting`, actual execution opens Round 1 and moves it to `running`, and a settled Round can leave it `idle` or close it to `finished`. A `draft` is the exception: `myrlet create task --title …` captures it without authorizing execution, and `myrlet trigger <task-id>` or an [authorized schedule](tasks.md#schedule-a-draft) releases it. The lifecycle and readiness rules are owned by the [Task model](../architecture/task-model.md#lifecycle). `finished` means handling ended; it is not a success or failure verdict.
 
-A Harness can publish execution steps to `progress.json` and a Markdown report to `result.md` in the Task directory. The Worker reconciles both to the Hub, and `myrlet show <task-id>` lists the steps and latest Result even if the Worker later disconnects. The exact file rules are owned by [Harness integration — Progress and Result files](../architecture/harness-integration.md#progress-and-result-files).
+A Harness can publish per-Round execution steps to `rounds/<number>/progress.json` and a Task-wide Markdown report to `result.md` in the Task directory. The Worker reconciles both to the Hub, and `myrlet show <task-id>`, `myrlet rounds <task-id>`, and `myrlet show <task-id> --round <number>` show the Rounds, Round results, and Task Result even if the Worker later disconnects. The exact file rules are owned by [Harness integration — Progress and Result files](../architecture/harness-integration.md#progress-and-result-files).
 
 ## Next steps
 
 - [Deployment](deployment.md) covers published images, containers, TLS, and multi-host installs.
 - [Hub and Worker management](hub-worker-management.md) covers approval, tiers, capabilities, Spaces, and scoped Prompts.
-- [Task workflow](tasks.md) covers dependencies, edits, in-flight `append`, cancellation, follow-up Tasks, retries, and bundles.
+- [Task workflow](tasks.md) covers dependencies, edits, Rounds, in-flight `append`, cancellation, follow-up Tasks, retries, bundles, and an owner-driven Review/Fix example.
 - [Owner Agent guide](agent-integration.md) shows how your coding Harness coordinates and evaluates cross-host work over `myrlet`.
 - [Operations](operations.md) covers monitoring, drain, shutdown, and troubleshooting.

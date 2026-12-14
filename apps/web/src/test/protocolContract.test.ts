@@ -19,20 +19,23 @@ import { describe, expect, it } from "vitest";
 
 import type {
   ActivityKind,
-  TaskActivityResponse,
   CancelState,
+  CoordinationState,
   ExecutorKind,
   GlobalSnapshot,
   HubEventEnvelope,
   HubEventKind,
-  MetricsFreshness,
   MetricScope,
+  MetricsFreshness,
   PermissionTier,
+  RoundDetail,
+  RoundEndReason,
+  RoundPage,
   SnapshotTaskSummary,
+  TaskActivityResponse,
+  TaskListResponse,
   TaskReadResponse,
   TaskRecord,
-  TaskListResponse,
-  CoordinationState,
   TaskStatus,
   WorkerApprovalStatus,
   WorkerInventory,
@@ -40,10 +43,12 @@ import type {
 
 import activityFixture from "./fixtures/protocol/activity-page.json";
 import hubEventFixtures from "./fixtures/protocol/hub-event.json";
+import roundDetailFixture from "./fixtures/protocol/round-detail.json";
+import roundPageFixture from "./fixtures/protocol/round-page.json";
 import snapshotFixture from "./fixtures/protocol/snapshot.json";
 import snapshotTaskSummaryFixture from "./fixtures/protocol/snapshot-task-summary.json";
-import taskReadFixtures from "./fixtures/protocol/task-read.json";
 import taskListFixture from "./fixtures/protocol/task-list.json";
+import taskReadFixtures from "./fixtures/protocol/task-read.json";
 import coordinationFixture from "./fixtures/protocol/task-record-coordination.json";
 import taskRecordFixture from "./fixtures/protocol/task-record.json";
 import workerInventoryFixture from "./fixtures/protocol/worker-inventory.json";
@@ -72,6 +77,8 @@ const snapshot: WireShape<GlobalSnapshot> = snapshotFixture;
 const hubEvents: readonly WireShape<HubEventEnvelope>[] = hubEventFixtures;
 const workerInventory: WireShape<WorkerInventory> = workerInventoryFixture;
 const taskReads: readonly WireShape<TaskReadResponse>[] = taskReadFixtures;
+const roundPage: WireShape<RoundPage> = roundPageFixture;
+const roundDetail: WireShape<RoundDetail> = roundDetailFixture;
 
 /**
  * Every Hub event kind the store can publish. The typed record fails
@@ -82,7 +89,7 @@ const HUB_EVENT_KIND_COVERAGE: Record<HubEventKind, true> = {
   "task.created": true,
   "task.queued": true,
   "task.updated": true,
-  "task.dispatched": true,
+  "task.lifecycle": true,
   "task.finished": true,
   "task.cancelled": true,
   "task.cancel_reported": true,
@@ -119,7 +126,10 @@ const TASK_STATUSES: Record<TaskStatus, true> = {
   draft: true,
   held: true,
   queued: true,
-  dispatched: true,
+  starting: true,
+  running: true,
+  idle: true,
+  closing: true,
   finished: true,
   cancelled: true,
 };
@@ -163,6 +173,14 @@ const METRICS_FRESHNESS: Record<MetricsFreshness, true> = {
   neverReported: true,
 };
 
+const ROUND_END_REASONS: Record<RoundEndReason, true> = {
+  idle: true,
+  closed: true,
+  terminated: true,
+  cancelled: true,
+  timeout: true,
+};
+
 const ACTIVITY_KINDS: Record<ActivityKind, true> = {
   lifecycle: true,
   message: true,
@@ -173,6 +191,7 @@ const ACTIVITY_KINDS: Record<ActivityKind, true> = {
   notification: true,
   error: true,
   unknown: true,
+  output: true,
 };
 
 function expectLiteral<T extends string>(
@@ -184,15 +203,17 @@ function expectLiteral<T extends string>(
 }
 
 describe("protocol fixtures match the Web wire interfaces", () => {
-  it("TaskRecord carries the lifecycle stamps and execution preference", () => {
+  it("TaskRecord carries Round stats, the protected claim, and no Task-level progress or summary", () => {
     expect(keysOf(taskRecord)).toEqual([
       "activityCount",
       "archivedAtMs",
       "blockedBy",
       "cancelReason",
       "cancelState",
+      "claimReleasedAtMs",
       "claimedAtMs",
       "claimedWorkerId",
+      "controlAvailable",
       "createdAtMs",
       "deliverable",
       "depth",
@@ -200,9 +221,10 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "finishedAtMs",
       "id",
       "kind",
+      "lastRejectedRequestId",
       "ownerWorkerId",
-      "progress",
       "rootTaskId",
+      "rounds",
       "run",
       "slotId",
       "status",
@@ -210,6 +232,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "task",
       "terminalAtMs",
       "updatedAtMs",
+      "workerOnline",
     ]);
     expect(keysOf(taskRecord.task)).toEqual([
       "clientRef",
@@ -233,17 +256,30 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "preferredModel",
       "timeoutSeconds",
     ]);
-    expect(keysOf(taskRecord.deliverable)).toEqual([
-      "artifacts",
-      "links",
-      "result",
-      "summary",
+    // Round stats replace a stored Task-level progress/summary.
+    expect(taskRecord).not.toHaveProperty("progress");
+    expect(keysOf(taskRecord.rounds)).toEqual([
+      "activeMs",
+      "completedSteps",
+      "current",
+      "knownSteps",
+      "observed",
+      "settled",
+      "usage",
     ]);
+    // Task Result is the only Deliverable content; there is no separate Summary.
+    expect(keysOf(taskRecord.deliverable)).toEqual(["artifacts", "links", "result"]);
+    expect(taskRecord.deliverable).not.toHaveProperty("summary");
+    // RunRecord keeps no usage; usage is normalized per Round.
+    expect(taskRecord.run).not.toBeNull();
+    expect(keysOf(taskRecord.run!)).not.toContain("usage");
+    // The claim-release fact is a first-class record member, not derived from status.
+    expect(taskRecord.claimReleasedAtMs).toBe(1797120298000);
     expect(taskRecord.terminalAtMs).not.toBeNull();
     expect(taskRecord.archivedAtMs).not.toBeNull();
   });
 
-  it("distinguishes a derived group from a finished execution and preserves paging", () => {
+  it("distinguishes a derived group from an execution and preserves paging", () => {
     expect(taskRecord.kind).toBe("execution");
     expect(group.kind).toBe("coordination");
     expect(group.task.kind).toBe(group.kind);
@@ -285,17 +321,24 @@ describe("protocol fixtures match the Web wire interfaces", () => {
     for (const executor of worker.inventory!.executors) {
       expectLiteral(EXECUTOR_KINDS, executor.kind, "ExecutorInventory.kind");
     }
+    for (const round of roundPage.rounds) {
+      if (round.reason !== null) expectLiteral(ROUND_END_REASONS, round.reason, "RoundSummary.reason");
+    }
     // The Activity timeline's closed kind set is part of the same wire contract.
-    expect(activityPage.items.map(({ kind }) => kind).sort()).toEqual(Object.keys(ACTIVITY_KINDS).sort());
+    expect(activityPage.items.map(({ kind }) => kind).sort()).toEqual(
+      Object.keys(ACTIVITY_KINDS).sort(),
+    );
   });
 
-  it("SnapshotTaskSummary exposes the archive stamp but not the detail-only terminal stamp", () => {
+  it("SnapshotTaskSummary exposes Round stats, connectivity and claim release without detail-only fields", () => {
     expect(keysOf(snapshotTaskSummary)).toEqual([
       "activityCount",
       "archivedAtMs",
       "blockedBy",
       "cancelState",
+      "claimReleasedAtMs",
       "claimedWorkerId",
+      "controlAvailable",
       "createdAtMs",
       "dependencies",
       "depth",
@@ -304,8 +347,8 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "id",
       "kind",
       "parentTaskId",
-      "progressSummary",
       "rootTaskId",
+      "rounds",
       "slotId",
       "sourceTaskId",
       "spaceId",
@@ -313,13 +356,14 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "subtree",
       "title",
       "updatedAtMs",
+      "workerOnline",
     ]);
-    expect(snapshotTaskSummary).toHaveProperty("archivedAtMs");
-    expect(
-      snapshotTaskSummary.archivedAtMs === null ||
-        typeof snapshotTaskSummary.archivedAtMs === "number",
-    ).toBe(true);
     expect(snapshotTaskSummary).not.toHaveProperty("terminalAtMs");
+    // Progress is derived per Round; there is no Task-level progress summary.
+    expect(snapshotTaskSummary).not.toHaveProperty("progressSummary");
+    expect(keysOf(snapshotTaskSummary.rounds)).toEqual(keysOf(taskRecord.rounds));
+    expect(typeof snapshotTaskSummary.workerOnline).toBe("boolean");
+    expect(typeof snapshotTaskSummary.controlAvailable).toBe("boolean");
   });
 
   it("GlobalSnapshot carries the worker and bounded Task read models", () => {
@@ -378,9 +422,9 @@ describe("protocol fixtures match the Web wire interfaces", () => {
     expect(keysOf(snapshot.tasks[0])).toEqual(keysOf(snapshotTaskSummary));
   });
 
-  it("TaskReadResponse models the Rust untagged full/related union", () => {
+  it("TaskReadResponse models the Rust untagged full/related union without executionState", () => {
     const [full, related] = taskReads;
-    expect(keysOf(full)).toEqual(["executionState", "related", "relatedTruncated", "task"]);
+    expect(keysOf(full)).toEqual(["related", "relatedTruncated", "task"]);
     expect(keysOf(related)).toEqual(["summary"]);
     expect("summary" in full).toBe(false);
     expect("summary" in related).toBe(true);
@@ -389,7 +433,39 @@ describe("protocol fixtures match the Web wire interfaces", () => {
     }
     expect(keysOf(full.task)).toEqual(keysOf(taskRecord));
     expect(full.task.task.execution.completionPolicy).toBe("manual");
-    expect(full.executionState).toBe("idle");
+    expect(full).not.toHaveProperty("executionState");
+  });
+
+  it("RoundPage keeps the ascending summary shape", () => {
+    expect(keysOf(roundPage)).toEqual(["nextAfter", "rounds"]);
+    expect(keysOf(roundPage.rounds[0])).toEqual([
+      "completedSteps",
+      "endedAtMs",
+      "hasResult",
+      "knownSteps",
+      "number",
+      "reason",
+      "requestId",
+      "startedAtMs",
+      "taskId",
+      "usage",
+    ]);
+    expect(roundPage.rounds.map((round) => round.number)).toEqual([1, 2]);
+    expect(roundPage.rounds[0].reason).toBe("idle");
+    expect(roundPage.rounds[1].endedAtMs).toBeNull();
+    expect(roundPage.nextAfter).toBe(2);
+  });
+
+  it("RoundDetail flattens its RoundSummary and adds Round-local progress and result", () => {
+    const summaryKeys = keysOf(roundPage.rounds[0]);
+    expect(keysOf(roundDetail)).toEqual(summaryKeys.concat(["progress", "result"]).sort());
+    expect(roundDetail.number).toBe(roundPage.rounds[0].number);
+    expect(roundDetail.taskId).toBe(roundPage.rounds[0].taskId);
+    expect(roundDetail.reason).toBe("idle");
+    expect(roundDetail.progress).not.toBeNull();
+    expect(roundDetail.progress!.map((step) => step.index)).toEqual([1, 2]);
+    expect(roundDetail.progress![0].status).toBe("done");
+    expect(roundDetail.result).toBe("# Round 1\n\nVerification complete.");
   });
 
   it("WorkerInventory keeps its camelCase keys", () => {
@@ -410,6 +486,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       expect(keysOf(event)).toEqual(["createdAtMs", "kind", "payload"]);
     }
     const kinds = new Set(hubEvents.map((event) => event.kind));
+    expect(kinds.has("task.lifecycle")).toBe(true);
     expect(kinds.has("task.archive")).toBe(true);
     expect(kinds.has("settings.security_trust")).toBe(true);
   });

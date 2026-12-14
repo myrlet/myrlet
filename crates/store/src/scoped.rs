@@ -17,7 +17,7 @@ use protocol::{
 
 use crate::activity;
 use crate::error::StoreError;
-use crate::reads;
+use crate::reads::{self, Freshness};
 use crate::task_row::load_task;
 
 /// Maximum number of one-hop related Tasks returned with a Worker-scoped read.
@@ -29,14 +29,14 @@ pub const MAX_RELATED_SUMMARIES: usize = 200;
 /// parent, direct children, declared dependencies, and direct dependents. Shared verbatim
 /// with [`explain_assignment_lookup`] so a test plans the production statement.
 const RELATED_TO_ASSIGNMENT_SQL: &str = "SELECT EXISTS ( \
-     SELECT 1 FROM tasks claimed JOIN tasks t ON t.id = ?2 \
-     WHERE claimed.claimed_worker_id = ?1 AND ( \
-         t.parent_task_id = claimed.id \
-         OR claimed.parent_task_id = t.id \
-         OR EXISTS (SELECT 1 FROM task_deps \
-                    WHERE task_id = t.id AND depends_on_task_id = claimed.id) \
-         OR EXISTS (SELECT 1 FROM task_deps \
-                    WHERE task_id = claimed.id AND depends_on_task_id = t.id) \
+     SELECT 1 FROM task_claims claimed JOIN tasks t ON t.id = ?2 \
+     WHERE claimed.worker_id = ?1 AND ( \
+         t.parent_task_id = claimed.task_id \
+         OR (SELECT parent_task_id FROM tasks WHERE id = claimed.task_id) = t.id \
+         OR EXISTS (SELECT 1 FROM task_dependencies \
+                    WHERE task_id = t.id AND depends_on_task_id = claimed.task_id) \
+         OR EXISTS (SELECT 1 FROM task_dependencies \
+                    WHERE task_id = claimed.task_id AND depends_on_task_id = t.id) \
      ) \
  )";
 
@@ -46,8 +46,8 @@ const RELATED_TO_ASSIGNMENT_SQL: &str = "SELECT EXISTS ( \
 const RELATED_IDS_SQL: &str = "WITH related(id) AS ( \
      SELECT parent_task_id FROM tasks WHERE id = ?1 AND parent_task_id IS NOT NULL \
      UNION SELECT id FROM tasks WHERE parent_task_id = ?1 \
-     UNION SELECT depends_on_task_id FROM task_deps WHERE task_id = ?1 \
-     UNION SELECT task_id FROM task_deps WHERE depends_on_task_id = ?1 \
+     UNION SELECT depends_on_task_id FROM task_dependencies WHERE task_id = ?1 \
+     UNION SELECT task_id FROM task_dependencies WHERE depends_on_task_id = ?1 \
  ) \
  SELECT t.id FROM tasks t JOIN related r ON r.id = t.id \
  WHERE t.id != ?1 \
@@ -61,7 +61,7 @@ pub fn worker_claimed(
     task_id: &TaskId,
 ) -> Result<bool, StoreError> {
     let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM tasks WHERE id = ?1 AND claimed_worker_id = ?2",
+        "SELECT COUNT(*) FROM task_claims WHERE task_id = ?1 AND worker_id = ?2",
         params![task_id.as_str(), worker_id.as_str()],
         |row| row.get(0),
     )?;
@@ -137,14 +137,14 @@ pub fn task_read_for_worker(
     conn: &Connection,
     worker_id: &WorkerId,
     task_id: &TaskId,
+    freshness: &Freshness,
 ) -> Result<Option<TaskReadResponse>, StoreError> {
     if worker_claimed(conn, worker_id, task_id)? {
         let (related, related_truncated) = related_summaries(conn, task_id)?;
         return Ok(Some(TaskReadResponse::Full {
-            task: reads::get_task(conn, task_id)?,
+            task: reads::record(conn, &load_task(conn, task_id)?, Some(freshness))?,
             related,
             related_truncated,
-            execution_state: None,
         }));
     }
     if !related_to_assignment(conn, worker_id, task_id)? {
@@ -161,6 +161,7 @@ pub fn task_tree_for_worker(
     conn: &Connection,
     worker_id: &WorkerId,
     task_id: &TaskId,
+    freshness: &Freshness,
 ) -> Result<Option<TaskTreeResponse>, StoreError> {
     if !worker_claimed(conn, worker_id, task_id)? {
         return Ok(None);
@@ -169,7 +170,7 @@ pub fn task_tree_for_worker(
     let (related, related_truncated) = related_summaries(conn, task_id)?;
     Ok(Some(TaskTreeResponse {
         root_task_id: row.root_task_id.clone(),
-        tasks: vec![crate::reads::record(conn, &row)?],
+        tasks: vec![crate::reads::record(conn, &row, Some(freshness))?],
         related,
         related_truncated,
         truncated: false,
@@ -199,11 +200,39 @@ pub fn activity_for_worker(
     task_id: &TaskId,
     after: Option<u64>,
     limit: usize,
+    round: Option<u32>,
 ) -> Result<Option<protocol::ActivityPage>, StoreError> {
     if !worker_claimed(conn, worker_id, task_id)? {
         return Ok(None);
     }
-    activity::read_activity(conn, task_id, after, limit).map(Some)
+    activity::read_activity(conn, task_id, after, limit, round).map(Some)
+}
+
+/// Worker-tier Round reads: only the Task's own Worker may page its Rounds.
+pub fn rounds_for_worker(
+    conn: &Connection,
+    worker_id: &WorkerId,
+    task_id: &TaskId,
+    after: Option<u32>,
+    limit: usize,
+) -> Result<Option<protocol::RoundPage>, StoreError> {
+    if !worker_claimed(conn, worker_id, task_id)? {
+        return Ok(None);
+    }
+    crate::rounds::read_rounds(conn, task_id, after, limit).map(Some)
+}
+
+/// Worker-tier single-Round read; `None` when the Task is outside the boundary.
+pub fn round_for_worker(
+    conn: &Connection,
+    worker_id: &WorkerId,
+    task_id: &TaskId,
+    number: u32,
+) -> Result<Option<protocol::RoundDetail>, StoreError> {
+    if !worker_claimed(conn, worker_id, task_id)? {
+        return Ok(None);
+    }
+    crate::rounds::read_round_detail(conn, task_id, number).map(Some)
 }
 
 /// `EXPLAIN QUERY PLAN` for the bounded related-page query.

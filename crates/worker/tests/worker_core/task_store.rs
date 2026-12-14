@@ -81,7 +81,7 @@ fn a_failed_disk_write_leaves_the_in_memory_record_unchanged() {
     std::fs::create_dir(&record_path).unwrap();
     let result = store.update(&TaskId::new("R1DX502S605EFK24"), |record| {
         record.mark_finish_pending();
-        record.progress_acked_sha256 = Some("deadbeef".to_owned());
+        record.round_progress_mut(1).acked_sha256 = Some("deadbeef".to_owned());
     });
     assert!(result.is_err(), "a failed write is reported, not ignored");
     let unchanged = store.get(&TaskId::new("R1DX502S605EFK24")).unwrap();
@@ -89,14 +89,19 @@ fn a_failed_disk_write_leaves_the_in_memory_record_unchanged() {
         !unchanged.finish_pending(),
         "memory never claims state that was not durably written"
     );
-    assert_eq!(unchanged.progress_acked_sha256, None);
+    assert_eq!(
+        unchanged
+            .round_progress(1)
+            .and_then(|state| state.acked_sha256.as_deref()),
+        None
+    );
 
     // Restoring the path (private mode included) lets the same update succeed.
     std::fs::remove_dir(&record_path).unwrap();
     protocol::write_private_file_atomic(&record_path, &before).unwrap();
     store
         .update(&TaskId::new("R1DX502S605EFK24"), |record| {
-            record.progress_acked_sha256 = Some("cafebabe".to_owned())
+            record.round_progress_mut(1).acked_sha256 = Some("cafebabe".to_owned())
         })
         .unwrap()
         .expect("registered Task");
@@ -104,8 +109,8 @@ fn a_failed_disk_write_leaves_the_in_memory_record_unchanged() {
         store
             .get(&TaskId::new("R1DX502S605EFK24"))
             .unwrap()
-            .progress_acked_sha256
-            .as_deref(),
+            .round_progress(1)
+            .and_then(|state| state.acked_sha256.as_deref()),
         Some("cafebabe")
     );
 }

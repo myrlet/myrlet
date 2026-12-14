@@ -5,10 +5,12 @@
 //! Task into one [`TaskContext`] returned by `myrlet context <task-id>`
 //! (`docs/architecture/context.md`).
 
+mod facts;
 mod prompt;
 mod render;
 mod snapshot;
 
+pub use facts::TaskRuntimeFacts;
 pub use prompt::{
     is_default_prompt, validate_prompt_text, DeletePromptResponse, Prompt, PromptListResponse,
     PromptScope, PromptSummary, PromptValidationError, PutPromptRequest, DEFAULT_HUB_PROMPT,

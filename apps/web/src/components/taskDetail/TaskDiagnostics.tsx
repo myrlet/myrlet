@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, Check, ChevronRight, GitBranch, TriangleAlert, X } from "lucide-react";
 import type { SnapshotTaskSummary, TaskRecord, TaskTreeResponse, WorkerRecord } from "../../api/types";
-import { formatDuration, formatProgressCounts, formatRelativeTime } from "../../format";
+import { formatDuration, formatRelativeTime, formatRoundStepCounts } from "../../format";
 import { shortId } from "../../model/shortId";
 import { matchCapabilities } from "../../model/taskRouting";
-import { progressSummaryOf } from "../../model/taskProgress";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { TaskStatusBadge } from "../StatusBadge";
 
@@ -67,13 +66,13 @@ export function BlockerDiagnostic({ task, tree, snapshots, labels, onSelect, con
         const snapshot = summaries.get(id);
         const latest = record && (!snapshot || record.updatedAtMs > snapshot.updatedAtMs) ? record : snapshot;
         const name = snapshot?.title || record?.task.title || tree?.related.find(t => t.id === id)?.title || labels?.get(id);
-        const progress = latest && progressSummaryOf(latest);
+        const rounds = latest ? latest.rounds : null;
         const cached = factsById.get(id);
         const started = record?.run?.startedAtMs ?? cached?.startedAtMs;
         const ended = record?.run?.endedAtMs ?? cached?.endedAtMs;
         const worker = latest?.claimedWorkerId ? workerById.get(latest.claimedWorkerId) : null;
-        const hasSteps = progress && progress.totalSteps > 0;
-        const running = connected && status === "dispatched" && ended == null && worker?.online !== false;
+        const hasSteps = rounds != null && rounds.knownSteps > 0;
+        const running = connected && status === "running" && ended == null && worker?.online !== false;
         const time = hasSteps && running && started != null ? formatDuration(started, now)
           : latest ? formatRelativeTime(latest.updatedAtMs, now) : null;
         return <button className="blocker-link" type="button" key={id} title={id}
@@ -82,7 +81,7 @@ export function BlockerDiagnostic({ task, tree, snapshots, labels, onSelect, con
             <TaskStatusBadge state={{ kind: "execution", status }} compact />
             <span className="truncate">{name || shortId(id)}</span>
             {(hasSteps || time) && <span className="blocker-progress">
-              {[hasSteps && `${formatProgressCounts(progress)} steps`, time].filter(Boolean).join(" · ")}
+              {[hasSteps && `${formatRoundStepCounts(rounds)} steps`, time].filter(Boolean).join(" · ")}
             </span>}
           </span>
           {name && <span className="mono blocker-id">{shortId(id)}</span>}

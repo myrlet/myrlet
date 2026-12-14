@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use crate::fixtures::{
-    clear_trust_gates, create_task, create_task_with_timeout, finished_with_result, line_count,
-    show, show_status, silent_long_yaml,
+    claimed, clear_trust_gates, create_task, create_task_with_timeout, finished_with_result,
+    line_count, show, show_status, silent_long_yaml,
 };
 use crate::harness::{
     binaries, cli, enroll_and_pair, hub_url, online, poll, record, register_capability, shutdown,
@@ -58,10 +58,13 @@ async fn a_silent_long_task_without_progress_finishes_with_its_own_result() {
         .iter()
         .find(|candidate| candidate["id"] == task.as_str())
         .expect("the finished task summary");
-    assert!(
-        listed["progressSummary"].is_null(),
-        "no Progress was ever written: {listed}"
-    );
+    // No Progress was ever written, so the Round aggregate reports zero known steps and
+    // default usage is unknown rather than zero.
+    assert_eq!(listed["rounds"]["knownSteps"], 0, "{listed}");
+    assert_eq!(listed["rounds"]["completedSteps"], 0, "{listed}");
+    assert_eq!(listed["rounds"]["observed"], 1, "{listed}");
+    assert_eq!(listed["rounds"]["settled"], 1, "{listed}");
+    assert!(listed["rounds"]["usage"].is_null(), "{listed}");
     assert_eq!(
         record(&shown).expect("task record")["deliverable"]["result"]["markdown"],
         "# Long task result\n\nNo progress was ever written.\n"
@@ -77,8 +80,8 @@ async fn a_silent_long_task_without_progress_finishes_with_its_own_result() {
 }
 
 /// A Task configured with a >2h execution timeout must behave exactly like any other long
-/// task for its whole logical lifetime: it stays `dispatched` after claiming, writes no
-/// Progress, then naturally writes its Result and finishes. This is a fast integration
+/// task for its whole logical lifetime: it stays claimed and running after claiming, writes
+/// no Progress, then naturally writes its Result and finishes. This is a fast integration
 /// exercise of the configured-bound path, not a real two-hour wall-clock run.
 #[tokio::test]
 async fn a_task_configured_for_more_than_two_hours_is_not_timed_out_early() {
@@ -108,14 +111,14 @@ async fn a_task_configured_for_more_than_two_hours_is_not_timed_out_early() {
         create_task_with_timeout(&cli, "long-2h", "Two-hour long task", TWO_HOURS_10_MINUTES);
     // Claimed and running: the Task must not be finished by any timeout sweep.
     poll(
-        "the long task to be claimed",
+        "the long task to be running",
         Duration::from_secs(15),
-        || (show_status(&show(&cli, &task)) == "dispatched").then_some(()),
+        || (show_status(&show(&cli, &task)) == "running").then_some(()),
     );
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(
         show_status(&show(&cli, &task)),
-        "dispatched",
+        "running",
         "a >2h timeout must not be shortened by any intermediate fence"
     );
 
@@ -197,8 +200,9 @@ async fn a_real_duration_long_task_runs_and_finishes_once() {
     shutdown(&mut hub_guard.0, "hub");
 }
 
-/// The Hub is lost while a silent long task runs and exits. On reconnect the new epoch
-/// replays both the Result and the Finish, and the task is never launched a second time.
+/// The Hub is lost while a silent long task runs and exits. On reconnect the Worker replays
+/// the durable ordered lifecycle reports (one Round, Result and Finish), and the task is
+/// never launched a second time.
 #[tokio::test]
 async fn transport_disconnect_across_process_exit_replays_result_and_finish_once() {
     let (hub_bin, worker_bin, cli_bin) = binaries();
@@ -224,7 +228,7 @@ async fn transport_disconnect_across_process_exit_replays_result_and_finish_once
 
     let task = create_task(&cli, "long-outage", "Long task across outage", "shell");
     poll("the task to be claimed", Duration::from_secs(15), || {
-        (show_status(&show(&cli, &task)) == "dispatched").then_some(())
+        claimed(&cli, &task).then_some(())
     });
     poll("the task to launch once", Duration::from_secs(10), || {
         (line_count(&launches) == 1).then_some(())

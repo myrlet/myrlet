@@ -60,9 +60,18 @@ pub(super) fn load_record(
     };
     let record: LocalTaskRecord =
         serde_json::from_slice(&bytes).map_err(|source| StoreError::Record {
-            path: record_path,
+            path: record_path.clone(),
             source,
         })?;
+    // Only the current on-disk layout is accepted. An older or unknown format is rejected
+    // safely instead of being guessed at (`storage.md#worker-per-task-directory-and-taskjson`).
+    if record.version != super::record::RECORD_VERSION {
+        return Err(StoreError::UnsupportedRecordVersion {
+            path: record_path,
+            found: record.version,
+            expected: super::record::RECORD_VERSION,
+        });
+    }
     // The stored identity and `taskDir` must agree with the directory name and the
     // canonical private path derived from `tasks_dir`; any mismatch fails closed.
     if record.task_id != task_id {

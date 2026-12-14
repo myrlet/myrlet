@@ -1,7 +1,7 @@
 use super::{attach_parent, tag, ClaudeParser};
 use crate::activity::{
     first_string, first_u64, input_value, string_field, text_content, tool_call_event,
-    ActivityEvent, ActivityStatus, Projected,
+    ActivityEvent, ActivityStatus,
 };
 use protocol::ToolCallData;
 use serde_json::{Map, Value};
@@ -29,7 +29,7 @@ impl ClaudeParser {
         attach_parent(&mut event, parent);
         event
     }
-    pub(super) fn finish_tool(&mut self, block: &Map<String, Value>, out: &mut Vec<Projected>) {
+    pub(super) fn finish_tool(&mut self, block: &Map<String, Value>, out: &mut Vec<ActivityEvent>) {
         let Some(id) = string_field(block, "tool_use_id") else {
             return;
         };
@@ -47,9 +47,9 @@ impl ClaudeParser {
         data.is_error = block.get("is_error").and_then(Value::as_bool);
         let mut event = tool_call_event(Some(format!("tool:{id}")), data);
         tag(&mut event, "user", Some("tool_result"), Some(id.into()));
-        out.push(Projected::Item(event));
+        out.push(event);
     }
-    pub(super) fn push_progress(&mut self, obj: &Map<String, Value>, out: &mut Vec<Projected>) {
+    pub(super) fn push_progress(&mut self, obj: &Map<String, Value>, out: &mut Vec<ActivityEvent>) {
         let Some(id) = string_field(obj, "tool_use_id") else {
             return;
         };
@@ -69,6 +69,6 @@ impl ClaudeParser {
             Some(&data.name),
             Some(id.into()),
         );
-        out.push(Projected::Item(event));
+        out.push(event);
     }
 }

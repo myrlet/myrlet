@@ -7,10 +7,11 @@ use protocol::EligibilityDiagnostics;
 use protocol::{
     ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, ArchiveReceipt,
     ArtifactUploadReceipt, CancelTaskRequest, CapabilityListResponse, ClaimTaskRequest,
-    ClaimTaskResponse, GlobalSnapshot, HubEventEnvelope, LinkRegistrationReceipt,
-    LinkRegistrationRequest, PendingTaskUpdate, StatsResponse, TaskBundleImportRequest, TaskCursor,
-    TaskDefinition, TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse,
-    TaskRecord, TaskTreeDirection, TaskTreeResponse, TriggerTaskRequest, WorkerId,
+    ClaimTaskResponse, GlobalSnapshot, HubEventEnvelope, LifecycleReceipt, LifecycleReport,
+    LinkRegistrationReceipt, LinkRegistrationRequest, PendingTaskUpdate, RoundDetail, RoundPage,
+    StatsResponse, TaskBundleImportRequest, TaskCursor, TaskDefinition, TaskEligibility, TaskId,
+    TaskListQuery, TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection,
+    TaskTreeResponse, TriggerTaskRequest, WorkerId,
 };
 
 use crate::access::Coordinator;
@@ -105,18 +106,41 @@ store_facade! {
 
     // Worker-scoped reads.
     worker_task_read(worker_id: WorkerId, task_id: TaskId) -> Option<TaskReadResponse> {
-        scoped::task_read_for_worker(conn, &worker_id, &task_id)
+        scoped::task_read_for_worker(conn, &worker_id, &task_id, &reads::Freshness::default())
     }
     worker_task_tree(worker_id: WorkerId, task_id: TaskId) -> Option<TaskTreeResponse> {
-        scoped::task_tree_for_worker(conn, &worker_id, &task_id)
+        scoped::task_tree_for_worker(conn, &worker_id, &task_id, &reads::Freshness::default())
     }
-    worker_task_activity(worker_id: WorkerId, task_id: TaskId, after: Option<u64>, limit: usize)
-        -> Option<ActivityPage>
+    worker_task_activity(
+        worker_id: WorkerId,
+        task_id: TaskId,
+        after: Option<u64>,
+        limit: usize,
+        round: Option<u32>,
+    ) -> Option<ActivityPage>
     {
-        scoped::activity_for_worker(conn, &worker_id, &task_id, after, limit)
+        scoped::activity_for_worker(conn, &worker_id, &task_id, after, limit, round)
     }
-    task_activity(task_id: TaskId, after: Option<u64>, limit: usize) -> ActivityPage {
-        activity::read_activity(conn, &task_id, after, limit)
+    worker_task_rounds(worker_id: WorkerId, task_id: TaskId, after: Option<u32>, limit: usize)
+        -> Option<RoundPage>
+    {
+        scoped::rounds_for_worker(conn, &worker_id, &task_id, after, limit)
+    }
+    worker_task_round(worker_id: WorkerId, task_id: TaskId, number: u32)
+        -> Option<RoundDetail>
+    {
+        scoped::round_for_worker(conn, &worker_id, &task_id, number)
+    }
+    task_activity(task_id: TaskId, after: Option<u64>, limit: usize, round: Option<u32>)
+        -> ActivityPage
+    {
+        activity::read_activity(conn, &task_id, after, limit, round)
+    }
+    task_rounds(task_id: TaskId, after: Option<u32>, limit: usize) -> RoundPage {
+        crate::rounds::read_rounds(conn, &task_id, after, limit)
+    }
+    task_round(task_id: TaskId, number: u32) -> RoundDetail {
+        crate::rounds::read_round_detail(conn, &task_id, number)
     }
     worker_task_eligibility(worker_id: WorkerId, task_id: TaskId, online_map: HashSet<WorkerId>, now_ms: i64)
         -> Option<TaskEligibility>
@@ -139,6 +163,15 @@ store_facade! {
         -> (ActivityUploadReceipt, Vec<HubEventEnvelope>)
     {
         activity::record_activity(conn, &worker_id, &task_id, &request, now_ms)
+    }
+    report_lifecycle(
+        worker_id: WorkerId,
+        task_id: TaskId,
+        report: LifecycleReport,
+        now_ms: i64,
+    ) -> (LifecycleReceipt, Vec<HubEventEnvelope>)
+    {
+        crate::lifecycle::record_lifecycle(conn, &worker_id, &task_id, &report, now_ms)
     }
 
     // Raw Harness stdout archive reporting and reads.

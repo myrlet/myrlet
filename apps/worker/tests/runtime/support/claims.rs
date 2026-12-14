@@ -12,6 +12,7 @@ pub fn progress_report(
 ) -> ProgressReportRequest {
     ProgressReportRequest {
         observed_at_ms,
+        round_number: 1,
         report: ProgressFileDocument {
             progress: vec![protocol::ProgressStep {
                 index,

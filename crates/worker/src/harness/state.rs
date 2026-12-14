@@ -4,13 +4,18 @@
 //! execution exit) is applied in one serialized place and answers with [`Action`]s for the
 //! driver to perform. Nothing here does I/O or reads a clock, so append acceptance,
 //! settlement and closing are ordered exactly as they are fed in.
+//!
+//! Rounds open only on actual native execution evidence, never on accepting a prompt or
+//! handing one to the Harness (and never on Claude's pipe write). A settlement that is itself
+//! the first evidence still opens — and immediately settles — its Round, so an interrupted
+//! turn leaves no invented boundary.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use protocol::{
     AppendDelivery, CompletionPolicy, ControlAnswer, ControlOperation, ControlOutcome,
-    ControlReason, ExecutionState, TaskControlPayload, NATIVE_CONTROL_BOUND_MS,
+    ControlReason, RoundEndReason, TaskControlPayload, NATIVE_CONTROL_BOUND_MS,
 };
 
 use super::recent::{Fingerprint, Recent, Registered};
@@ -27,9 +32,14 @@ pub const RECONCILE_BOUND: Duration = Duration::from_secs(60);
 pub const CLOSE_GRACE: Duration = Duration::from_secs(10);
 const _: () = assert!(RESPONSE_BOUND.as_millis() < NATIVE_CONTROL_BOUND_MS as u128);
 
+mod control;
+mod handlers;
+mod turns;
 mod types;
 
-pub use types::{Action, Call, Command, Native, NativeReply, Op, Profile, Timer, Written};
+pub use types::{
+    Action, Call, Command, Correlation, Native, NativeReply, Op, Profile, Span, Timer, Written,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Purpose {
@@ -39,6 +49,7 @@ enum Purpose {
     /// request is answered from the native prompt outcome.
     IdleAppend {
         call: Call,
+        request_id: String,
     },
     Steer {
         call: Call,
@@ -62,6 +73,13 @@ struct InFlight {
     timed_out: bool,
 }
 
+/// What one outstanding call answers, and how its answer correlates with a Round.
+#[derive(Debug)]
+pub(super) struct PendingAnswer {
+    pub(super) request_id: String,
+    pub(super) correlation: Correlation,
+}
+
 /// One execution's serialized control state.
 #[derive(Debug)]
 pub struct Machine {
@@ -81,17 +99,29 @@ pub struct Machine {
     close_requested: bool,
     closing: bool,
     ended: bool,
+    /// The native control channel is unusable (stdin loss or a failed reply). The execution
+    /// never becomes usable idle again; it converges through the ordinary close path.
+    control_lost: bool,
     inflight: HashMap<Op, InFlight>,
     next_op: Op,
-    /// Outstanding calls and the request ID each answers.
-    calls: HashMap<Call, String>,
+    /// Outstanding calls and what each answers.
+    calls: HashMap<Call, PendingAnswer>,
     recent: Recent,
     out: Vec<Action>,
+    /// The exact byte interval of the native record currently being applied.
+    span: Span,
+    /// The one open Round; at most one exists per Task.
+    open_round: Option<u32>,
+    /// The Task-local number the next Round will take; Rounds start at 1.
+    next_round: u32,
+    /// The accepted idle input that anticipates the next Round and has not begun one yet.
+    pending_idle_request: Option<String>,
+    /// The operation whose idle input anticipates that Round, so a stale no-run for an older
+    /// op can never reject a newer anticipated Round.
+    pending_idle_op: Option<Op>,
+    /// Whether the one Closing transition has been published.
+    closing_announced: bool,
 }
-
-mod control;
-mod handlers;
-mod turns;
 
 impl Machine {
     pub fn new(profile: Profile, completion_policy: CompletionPolicy) -> Self {
@@ -106,19 +136,38 @@ impl Machine {
             close_requested: false,
             closing: false,
             ended: false,
+            control_lost: false,
             inflight: HashMap::new(),
             next_op: 0,
             calls: HashMap::new(),
             recent: Recent::default(),
             out: Vec::new(),
+            span: Span { start: 0, end: 0 },
+            open_round: None,
+            next_round: 1,
+            pending_idle_request: None,
+            pending_idle_op: None,
+            closing_announced: false,
         }
+    }
+
+    /// Record the exact `events.jsonl` interval of the input being applied, so a Round begins
+    /// before the first evidence byte and settles after the draining record.
+    pub fn observe(&mut self, span: Span) {
+        self.span = span;
+    }
+
+    /// The open Round, if any (test observation of the serialized boundary).
+    #[cfg(test)]
+    pub fn open_round(&self) -> Option<u32> {
+        self.open_round
     }
 
     /// Deliver the startup prompt exactly once.
     pub fn start(&mut self, prompt: String) -> Vec<Action> {
         if !self.started && !self.ended {
             self.started = true;
-            self.begin_turn(Purpose::Prompt, prompt);
+            self.begin_prompt(Purpose::Prompt, prompt);
         }
         self.take()
     }
@@ -134,6 +183,7 @@ impl Machine {
             operation: request.operation,
             message: request.message.clone().unwrap_or_default(),
             delivery,
+            after_round: request.after_round,
         };
         // Registered before any native write, so a repeat can never apply twice.
         let early = match self.recent.register(&request.request_id, fingerprint) {
@@ -143,27 +193,30 @@ impl Machine {
                 ControlOutcome::Uncertain,
                 None,
                 Some(ControlReason::RequestInFlight),
+                running_correlation(self.open_round),
             )),
             Registered::Reused => Some(self.answer(
                 ControlOutcome::Rejected,
                 None,
                 Some(ControlReason::RequestIdReused),
+                running_correlation(self.open_round),
             )),
         };
         if let Some(answer) = early {
             self.out.push(Action::Reply { call, answer });
             return self.take();
         }
-        self.calls.insert(call, request.request_id.clone());
         match request.operation {
             ControlOperation::Append => {
                 self.on_append(
                     call,
+                    &request.request_id,
                     request.message.clone().unwrap_or_default(),
                     request.delivery,
+                    request.after_round,
                 );
             }
-            ControlOperation::Close => self.on_close(call),
+            ControlOperation::Close => self.on_close(call, &request.request_id),
         }
         self.take()
     }
@@ -175,6 +228,7 @@ impl Machine {
                 Native::Response { op, result } => self.on_response(op, result),
                 Native::TurnStarted => self.on_turn_started(),
                 Native::Settled => self.on_settled(),
+                Native::Observed => self.on_observation(),
                 Native::QueueChanged(count) => {
                     self.native_queued = count;
                     self.advance();
@@ -203,10 +257,11 @@ impl Machine {
     /// closed outside an owned operation). The execution is not available for input any more:
     /// enter the ordinary bounded close path immediately instead of reporting a usable idle.
     ///
-    /// Delivery uncertainty of any outstanding request is preserved; the answer paths treat
-    /// it exactly like a failed prompt write.
+    /// An open Round is deliberately not settled here: the termination is uncertain, so the
+    /// runtime ends it only once the process group is proven gone.
     pub fn control_lost(&mut self) -> Vec<Action> {
         if !self.ended && !self.closing {
+            self.control_lost = true;
             self.start_closing();
             self.advance();
         }
@@ -214,6 +269,9 @@ impl Machine {
     }
 
     /// The execution is stopping: settle every outstanding answer honestly.
+    ///
+    /// An open Round is deliberately left open here too: the runtime settles it once the
+    /// process group is proven gone, so uncertain termination never manufactures Idle.
     pub fn exited(&mut self) -> Vec<Action> {
         if self.ended {
             return Vec::new();
@@ -239,30 +297,13 @@ impl Machine {
         std::mem::take(&mut self.out)
     }
 
-    /// The Worker-observed execution availability, derived only from serialized facts.
+    /// Whether the driver still holds a usable live native control channel.
     ///
-    /// `None` means the execution has not started or has ended, so no observation exists.
-    /// A rejected native prompt that never started a turn leaves no active turn and no
-    /// pending work, which reads as `idle` exactly as an ordinary settled turn does.
-    pub fn execution_state(&self) -> Option<ExecutionState> {
-        if self.ended || !self.started {
-            return None;
-        }
-        if self.closing || self.close_requested {
-            return Some(ExecutionState::Closing);
-        }
-        if self.turn_active {
-            return Some(ExecutionState::Running);
-        }
-        let busy = self
-            .inflight
-            .values()
-            .any(|flight| !flight.timed_out && flight.purpose.may_add_work());
-        if self.native_queued > 0 || busy {
-            Some(ExecutionState::Running)
-        } else {
-            Some(ExecutionState::Idle)
-        }
+    /// This is the one observation the heartbeat samples for actionable idle: a live,
+    /// interactive execution not already draining. It is never a Task status and never
+    /// derived from missing events.
+    pub fn control_available(&self) -> bool {
+        self.started && !self.ended && !self.closing && !self.close_requested && !self.control_lost
     }
 
     fn answer(
@@ -270,11 +311,14 @@ impl Machine {
         outcome: ControlOutcome,
         delivery: Option<AppendDelivery>,
         reason: Option<ControlReason>,
+        correlation: Correlation,
     ) -> ControlAnswer {
         ControlAnswer {
             outcome,
             delivery,
             reason,
+            round_number: correlation.round_number,
+            starts_round: correlation.starts_round,
         }
     }
 
@@ -286,11 +330,11 @@ impl Machine {
         delivery: Option<AppendDelivery>,
         reason: Option<ControlReason>,
     ) {
-        let Some(request_id) = self.calls.remove(&call) else {
+        let Some(pending) = self.calls.remove(&call) else {
             return;
         };
-        let answer = self.answer(outcome, delivery, reason);
-        self.recent.record(&request_id, answer.clone());
+        let answer = self.answer(outcome, delivery, reason, pending.correlation);
+        self.recent.record(&pending.request_id, answer.clone());
         self.out.push(Action::Reply { call, answer });
     }
 
@@ -305,6 +349,120 @@ impl Machine {
             },
         );
         self.out.push(Action::Native { op, command });
+    }
+
+    /// Whether the execution is genuinely usable idle and the anticipated Round is `number`.
+    fn idle_anticipates(&self, number: u32) -> bool {
+        self.is_usable_idle() && self.next_round == number
+    }
+
+    /// Whether an `afterRound` guard matches what this execution can actually accept now.
+    ///
+    /// The guard never infers from a stale prior idle: a message that starts a new Round must
+    /// name the Round it expects to follow, and a message into the running Round must name
+    /// that running Round.
+    fn guard_matches(&self, after_round: Option<u32>) -> bool {
+        match (after_round, self.open_round) {
+            (None, _) => true,
+            // `afterRound == current`: append into the Round that is genuinely running.
+            (Some(guard), Some(open)) => guard == open,
+            // `afterRound == last settled`: only a genuine usable idle anticipates the next.
+            (Some(guard), None) => self.idle_anticipates(guard.saturating_add(1)),
+        }
+    }
+
+    /// Open the next Round before the currently observed evidence record begins.
+    fn ensure_round(&mut self) {
+        if self.open_round.is_some()
+            || self.ended
+            || !self.turn_active && self.native_queued == 0
+            || (self.next_round > 1 && self.pending_idle_request.is_none())
+        {
+            return;
+        }
+        let number = self.next_round;
+        self.next_round = self.next_round.saturating_add(1);
+        self.open_round = Some(number);
+        let request_id = self.pending_idle_request.take();
+        self.pending_idle_op = None;
+        self.out.push(Action::Lifecycle {
+            event: protocol::LifecycleEvent::Begin {
+                round_number: number,
+                request_id,
+            },
+            end_offset: self.span.start,
+        });
+    }
+
+    /// End the open Round at the end of the record that drained the work.
+    fn settle_round(&mut self, reason: RoundEndReason) {
+        let Some(number) = self.open_round.take() else {
+            return;
+        };
+        self.pending_idle_request = None;
+        self.out.push(Action::Lifecycle {
+            event: protocol::LifecycleEvent::Settle {
+                round_number: number,
+                reason,
+                output: None,
+                usage: None,
+                progress: None,
+            },
+            end_offset: self.span.end,
+        });
+    }
+
+    /// Publish the one Closing transition exactly once, before the caller is woken or any
+    /// termination begins. Close, control loss and reconciliation all converge here.
+    fn announce_closing(&mut self) {
+        if self.closing_announced || self.ended {
+            return;
+        }
+        self.closing_announced = true;
+        self.out.push(Action::Lifecycle {
+            event: protocol::LifecycleEvent::Closing,
+            end_offset: self.span.end,
+        });
+    }
+
+    /// A conclusively rejected input that started no Round leaves the execution idle without
+    /// inventing a boundary. Only the op that still owns the anticipated Round may reject it;
+    /// a stale no-run for an older input never clears a newer anticipation.
+    fn reject_idle(&mut self, op: Op, request_id: Option<String>) {
+        if self.pending_idle_op != Some(op) {
+            return;
+        }
+        self.pending_idle_request = None;
+        self.pending_idle_op = None;
+        // A latched Close already moved the Task to closing; a late no-run must not report a
+        // return to idle.
+        if self.close_requested || self.closing || self.ended {
+            return;
+        }
+        if let Some(request_id) = request_id {
+            self.out.push(Action::Lifecycle {
+                event: protocol::LifecycleEvent::Rejected {
+                    request_id: Some(request_id),
+                },
+                end_offset: self.span.end,
+            });
+        }
+    }
+
+    /// A definitive no-run for the startup prompt: the execution stays usable idle with no
+    /// Round. Auto retains its settlement behavior; manual stays available for the next
+    /// explicit Append.
+    fn no_run(&mut self) {
+        if !self.close_requested {
+            self.out.push(Action::Lifecycle {
+                event: protocol::LifecycleEvent::Rejected { request_id: None },
+                end_offset: self.span.end,
+            });
+        }
+        self.turn_active = false;
+        self.turn_ready = false;
+        self.optimistic_prompt = None;
+        self.advance();
     }
 
     /// The active turn is the one `op`'s prompt optimistically started and no native record
@@ -329,6 +487,23 @@ impl Machine {
             self.turn_active = false;
             self.turn_ready = false;
         }
+    }
+}
+
+/// A correlation for an answer that names the running Round only.
+fn running_correlation(round_number: Option<u32>) -> Correlation {
+    Correlation {
+        round_number,
+        starts_round: false,
+    }
+}
+
+/// A correlation for an accepted idle input: the anticipated next Round starts only for this
+/// exact request.
+fn anticipated_correlation(round_number: Option<u32>) -> Correlation {
+    Correlation {
+        round_number,
+        starts_round: true,
     }
 }
 

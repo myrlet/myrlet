@@ -9,6 +9,7 @@ mod deliverable;
 mod drafts;
 mod events;
 mod graph;
+mod lifecycle;
 mod reports;
 mod result;
 mod scheduled;
