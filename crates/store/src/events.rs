@@ -1,4 +1,7 @@
 //! Best-effort invalidations. Handlers publish only after the transaction commits.
+//!
+//! Presence is the one kind this list carries without a store emitter: the Hub's connection
+//! state owns that transition, while the list stays the one canonical wire-kind set.
 use protocol::HubEventEnvelope;
 use serde_json::Value;
 
@@ -24,6 +27,7 @@ pub const EMITTED_EVENT_KINDS: &[&str] = &[
     crate::workers::EVENT_WORKER_APPROVED,
     crate::workers::EVENT_WORKER_UPDATED,
     crate::workers::EVENT_WORKER_INVENTORY_REPORTED,
+    crate::workers::EVENT_WORKER_PRESENCE,
     crate::metrics::EVENT_WORKER_METRICS_REPORTED,
     crate::space::EVENT_SPACE_CHANGED,
     crate::settings::EVENT_SECURITY_TRUST_UPDATED,

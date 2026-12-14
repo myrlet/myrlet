@@ -813,6 +813,7 @@ export type HubEventKind =
   | "worker.approved"
   | "worker.updated"
   | "worker.inventory_reported"
+  | "worker.presence"
   | "worker.metrics_reported"
   | "settings.security_trust"
   | "admin.credential_revoked"
