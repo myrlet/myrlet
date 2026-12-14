@@ -25,6 +25,7 @@ import { roundOutcomeLabel, formatRoundTotals } from "../../model/taskRounds";
 import { tokenCount } from "../../model/triage";
 import { useRoundDetail, useRoundHistory } from "../../state/useRoundHistory";
 import { useActivityAutoRead } from "../../state/useActivityAutoRead";
+import type { ActivityHint } from "../../state/useTaskActivity";
 import { useTaskActivity } from "../../state/useTaskActivity";
 import { DetailSection } from "./DetailSection";
 import { MarkdownText } from "./MarkdownText";
@@ -73,11 +74,13 @@ function RoundDetailView({
   task,
   number,
   clientRef,
+  activityHint,
   onCopyText,
 }: {
   readonly task: TaskRecord;
   readonly number: number;
   readonly clientRef: RefObject<HubClient | null>;
+  readonly activityHint: ActivityHint | null;
   readonly onCopyText: (label: string, text: string) => void;
 }) {
   const { detail, loading, error } = useRoundDetail({
@@ -91,7 +94,7 @@ function RoundDetailView({
     taskId: task.id,
     activityCount: task.activityCount,
     active: true,
-    hint: null,
+    hint: activityHint,
   });
 
   if (loading && detail === null) {
@@ -158,10 +161,12 @@ function RoundDetailView({
 export function RoundHistoryView({
   task,
   clientRef,
+  activityHint = null,
   onCopyText,
 }: {
   readonly task: TaskRecord;
   readonly clientRef: RefObject<HubClient | null>;
+  readonly activityHint?: ActivityHint | null;
   readonly onCopyText: (label: string, text: string) => void;
 }) {
   const { rounds, loading, loadingMore, error, hasMore, loadMore, retry, awaitingFirstPage } = useRoundHistory({
@@ -233,6 +238,7 @@ export function RoundHistoryView({
             task={task}
             number={selectedNumber}
             clientRef={clientRef}
+            activityHint={activityHint}
             onCopyText={onCopyText}
           />
         )}

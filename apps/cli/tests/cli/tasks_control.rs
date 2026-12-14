@@ -427,6 +427,11 @@ async fn append_wait_reports_a_terminal_task_that_never_started_the_round() {
         .lock()
         .unwrap()
         .insert("R1DX502S605EFK24".into(), "cancelled".into());
+    // The cancelled Task's claim is released, so the Round can no longer settle.
+    hub.released_claims
+        .lock()
+        .unwrap()
+        .insert("R1DX502S605EFK24".into());
     let url = start(hub.clone()).await;
 
     let (code, out, err) = run(
@@ -449,6 +454,41 @@ async fn append_wait_reports_a_terminal_task_that_never_started_the_round() {
     assert_eq!(code, ExitCode::from(1u8), "{err}");
     let receipt: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(receipt["outcome"], "terminal", "{out}");
+}
+
+#[tokio::test]
+async fn append_wait_keeps_waiting_while_a_cancelled_task_retains_its_claim() {
+    let hub = Hub::default();
+    hub.task_statuses
+        .lock()
+        .unwrap()
+        .insert("R1DX502S605EFK24".into(), "cancelled".into());
+    let url = start(hub.clone()).await;
+
+    let (code, out, err) = run(
+        &[
+            "--json",
+            "append",
+            "R1DX502S605EFK24",
+            "--message",
+            "START_ROUND",
+            "--request-id",
+            "req_idle",
+            "--wait",
+            "--timeout",
+            "1",
+        ],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(8u8), "{err}");
+    let receipt: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        receipt["outcome"], "timeout",
+        "a protected claim may still report and settle the Round"
+    );
+    assert_eq!(receipt["round"], 3);
 }
 
 #[tokio::test]

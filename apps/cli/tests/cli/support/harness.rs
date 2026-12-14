@@ -82,6 +82,8 @@ pub(crate) struct Hub {
     pub(crate) round_request_ids: Arc<Mutex<HashMap<String, String>>>,
     /// The durable `lastRejectedRequestId` a Task reports on its full read.
     pub(crate) rejected_request_ids: Arc<Mutex<HashMap<String, String>>>,
+    /// Task IDs whose protected claim the stub reports as released.
+    pub(crate) released_claims: Arc<Mutex<HashSet<String>>>,
 }
 
 /// A confirmed Artifact the stub advertises and serves.
@@ -194,6 +196,7 @@ pub(crate) fn router(hub: Hub) -> Router {
     let download_artifact = Arc::clone(&hub.artifact);
     let snapshot_failures = Arc::clone(&hub.snapshot_failures);
     let rejected_request_ids = Arc::clone(&hub.rejected_request_ids);
+    let released_claims = Arc::clone(&hub.released_claims);
     let round_open = Arc::clone(&hub.open_rounds);
     let round_requests = Arc::clone(&hub.round_request_ids);
     Router::new()
@@ -520,6 +523,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                 let task_input = Arc::clone(&task_input);
                 let artifact = Arc::clone(&task_read_artifact);
                 let rejected_request_ids = Arc::clone(&rejected_request_ids);
+                let released_claims = Arc::clone(&released_claims);
                 async move {
                     let delay = task_read_delays.lock().unwrap().get(&id).copied();
                     if let Some(delay) = delay {
@@ -566,6 +570,9 @@ pub(crate) fn router(hub: Hub) -> Router {
                     read["task"]["controlAvailable"] = json!(status == "idle");
                     if let Some(request_id) = rejected_request_ids.lock().unwrap().get(&id) {
                         read["task"]["lastRejectedRequestId"] = json!(request_id);
+                    }
+                    if released_claims.lock().unwrap().contains(&id) {
+                        read["task"]["claimReleasedAtMs"] = json!(999);
                     }
                     if let Some(input) = task_input.lock().unwrap().clone() {
                         read["task"]["task"]["input"] = input;

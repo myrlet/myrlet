@@ -92,9 +92,14 @@ impl ActivityTracker {
     }
 
     /// Parse up to `end`, queueing attributed items.
-    pub(crate) fn poll_until(&mut self, end: u64) {
+    ///
+    /// Returns whether the boundary was actually reached. A lifecycle transition remains
+    /// authoritative when it was not; the caller only withholds evidence it could not read.
+    pub(crate) fn poll_until(&mut self, end: u64) -> bool {
         let batch = self.tailer.poll_until(&self.events_path, end);
+        let reached = batch.reached;
         self.enqueue(batch.items);
+        reached
     }
 
     /// Parse new complete lines, or finalize the stream once handling has ended.

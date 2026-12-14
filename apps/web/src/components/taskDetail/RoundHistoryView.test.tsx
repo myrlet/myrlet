@@ -98,6 +98,45 @@ it("lists Rounds ascending, labels the Open Round, and reads a selected Round's 
   expect(hub.getTaskRound).toHaveBeenLastCalledWith("t_rounds", 1, expect.anything());
 });
 
+it("re-reads round-filtered Activity on an invalidation hint even when the count is unchanged", async () => {
+  let text = "Round 2 activity";
+  const hub = client();
+  (hub.getTaskActivity as ReturnType<typeof vi.fn>).mockImplementation(
+    async (_task: string, _after: unknown, _limit: unknown, _signal: unknown, round?: number | null) => ({
+      taskId: "t_rounds",
+      items: [
+        {
+          seq: round === 1 ? 1 : 40,
+          kind: "message",
+          data: { role: "assistant", status: "completed", text },
+          roundNumber: round ?? null,
+        },
+      ],
+      nextSeq: null,
+      truncated: false,
+    }) as TaskActivityResponse,
+  );
+  const clientRef = { current: hub };
+  const { rerender } = render(
+    <RoundHistoryView task={task()} clientRef={clientRef} activityHint={null} onCopyText={vi.fn()} />,
+  );
+  expect(await screen.findByText("Round 2 activity")).toBeTruthy();
+  const reads = (hub.getTaskActivity as ReturnType<typeof vi.fn>).mock.calls.length;
+
+  // The same `activityCount`; only an in-place item changed. The SSE hint must refresh it.
+  text = "Round 2 activity, completed";
+  rerender(
+    <RoundHistoryView
+      task={task()}
+      clientRef={clientRef}
+      activityHint={{ taskId: "t_rounds", revision: 1 }}
+      onCopyText={vi.fn()}
+    />,
+  );
+  expect(await screen.findByText("Round 2 activity, completed")).toBeTruthy();
+  expect((hub.getTaskActivity as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(reads);
+});
+
 it("states the empty history honestly for a Task with no Rounds", async () => {
   const clientRef = {
     current: {

@@ -195,12 +195,15 @@ CREATE TABLE IF NOT EXISTS task_activity (
         DEFERRABLE INITIALLY DEFERRED
 );
 
--- The parent key for Round -> canonical output and Activity -> Round references.
+-- The parent key for Round -> canonical output and Activity -> Round references. The
+-- unique index also serves every `(task_id, round_number, seq)` lookup; a second
+-- non-unique index on the same columns would only add write cost.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_task_activity_round_seq
     ON task_activity(task_id, round_number, seq);
 
-CREATE INDEX IF NOT EXISTS idx_task_activity_round
-    ON task_activity(task_id, round_number, seq);
+-- Fresh installations never create the former duplicate index; a development database that
+-- predates this cutover may still carry it, so remove it once on open.
+DROP INDEX IF EXISTS idx_task_activity_round;
 
 -- The canonical final output of a Round is frozen once referenced: replay may not rewrite it.
 CREATE TRIGGER IF NOT EXISTS task_activity_result_frozen

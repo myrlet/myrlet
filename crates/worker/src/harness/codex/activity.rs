@@ -53,6 +53,11 @@ pub struct CodexParser {
     /// A turn is open (started and not yet completed); an open final turn leaves the run
     /// outcome unknown instead of inheriting an earlier turn's.
     turn_open: bool,
+    /// Resumed from a saved checkpoint. Turn ids observed before the restart are no longer in
+    /// `turns`; only the persisted current turn is restored. Turn-scoped observations naming
+    /// any other unknown turn therefore belong to an earlier Round and are omitted (the raw
+    /// archive still retains them) instead of contaminating the current Round.
+    restored: bool,
 }
 
 impl CodexParser {
@@ -69,7 +74,18 @@ impl CodexParser {
             turns: HashMap::new(),
             round: 0,
             turn_open: false,
+            restored: false,
         }
+    }
+
+    /// Resume attribution at the Round that is still open after a restart.
+    ///
+    /// The persisted current turn (`RunFacts::turn_id`) is mapped to this same Round on the
+    /// first observation, so late updates for it stay in the open Round while any other turn
+    /// id seen before the restart stays unattributable. Counters are not reset.
+    pub(crate) fn restore_round(&mut self, number: u32) {
+        self.round = number;
+        self.restored = true;
     }
 
     /// A late update from a different Turn in this Round still contributes Usage.
@@ -181,6 +197,13 @@ impl CodexParser {
         });
         if let Some(id) = turn_id {
             if self.turns.get(id).is_some_and(|round| *round != self.round) {
+                return;
+            }
+            // After a restart, only the persisted current turn is known. A turn-scoped
+            // observation for any other turn names work from an earlier Round: leave it to
+            // the raw archive rather than attribute it to the open Round. A `turn/started`
+            // for a new turn is not turn-scoped filtering: it registers that turn below.
+            if self.restored && !self.turns.contains_key(id) && is_turn_scoped(method) {
                 return;
             }
         }
@@ -399,6 +422,20 @@ fn classify_turn(turn: &Map<String, Value>) -> Option<RunEndOutcome> {
         }
         None => None,
     }
+}
+
+/// Notifications whose payload belongs to one native turn. After a restart an unknown turn
+/// id can only name work from a Round this stream no longer attributes.
+fn is_turn_scoped(method: &str) -> bool {
+    matches!(
+        method,
+        "item/started"
+            | "item/completed"
+            | "item/agentMessage/delta"
+            | "thread/tokenUsage/updated"
+            | "turn/completed"
+            | "error"
+    )
 }
 
 /// Connection, environment and protocol notices that carry no Activity kind.

@@ -130,6 +130,7 @@ async fn a_manual_task_idles_then_runs_a_delayed_append_and_closes_on_request() 
     );
 
     // A delayed Append starts the next turn in the same native Session.
+    wait_rounds_settled(&running.home, 1).await;
     let (frame, _) = control_frame("req_idle", "append", Some("address the review comments"));
     hub.send_frame(frame);
     let reply = control_reply(&mut hub, "req_idle", Duration::from_secs(10)).await;
@@ -344,7 +345,7 @@ exec sleep 120\n",
     // Wait for the Worker's own observation of settlement, not the raw `result` line: the
     // record can be on disk while the driver still holds the turn active, and an Append in
     // that window is legitimately a held follow-up rather than a dead-pipe write.
-    wait_heartbeat_idle(&mut hub).await;
+    wait_rounds_settled(&running.home, 1).await;
 
     // Append into the now-dead pipe: the write fails, so the execution must not stay idle.
     let (frame, _) = control_frame("req_dead", "append", Some("this write will fail"));
@@ -396,21 +397,29 @@ async fn claim_until(hub: &mut StubHub) {
 /// This is the Worker's own serialized observation that the turn settled and the execution is
 /// available for input, so a test that appends afterwards acts on a settled execution rather
 /// than racing the raw stdout record. Frames that are not the awaited heartbeat are skipped.
-async fn wait_heartbeat_idle(hub: &mut StubHub) {
-    tokio::time::timeout(Duration::from_secs(15), async {
-        loop {
-            let frame = hub.next_frame_within(Duration::from_secs(15)).await;
-            if frame["kind"] == "worker.heartbeat" {
-                if let Some(ids) = frame["payload"]["liveTaskIds"].as_array() {
-                    if ids.iter().any(|id| id.as_str() == Some(TASK)) {
-                        return;
-                    }
-                }
-            }
-        }
-    })
-    .await
-    .expect("a heartbeat proves the settled manual execution has usable control");
+/// Wait until the Worker has durably observed `rounds` settled Rounds with none open.
+///
+/// A heartbeat's `liveTaskIds` only proves that a native control channel exists; it is also
+/// advertised while a turn is still running. Treating that sample as settlement raced the
+/// native pipe closing and could make an Append land before the execution was idle. The local
+/// record is written in the same durable checkpoint as the settlement, before the driver
+/// acknowledges it, and reading it does not consume Hub report frames needed later.
+async fn wait_rounds_settled(home: &protocol::MyrletHome, rounds: usize) {
+    assert!(
+        support::eventually(
+            || support::stored_record(home, TASK).is_some_and(|record| {
+                record.rounds.len() >= rounds
+                    && record
+                        .rounds
+                        .iter()
+                        .all(|round| round.ended_at_ms.is_some())
+                    && record.open_round().is_none()
+            }),
+            Duration::from_secs(15),
+        )
+        .await,
+        "the Worker observed {rounds} settled Round(s) and no open Round"
+    );
 }
 
 /// The whole-execution timeout is a single wall-clock limit: an idle manual execution is
@@ -654,6 +663,7 @@ async fn a_hub_disconnect_keeps_the_manual_execution_and_observation() {
     );
 
     // A further Append after reconnect runs another turn on the same process.
+    wait_rounds_settled(&running.home, 1).await;
     let (frame, _) = control_frame("req_after_reconnect", "append", Some("keep going"));
     hub.send_frame(frame);
     let reply = control_reply(&mut hub, "req_after_reconnect", Duration::from_secs(10)).await;
@@ -714,6 +724,7 @@ async fn the_timeout_is_not_reset_by_a_later_turn() {
         .await,
         "the first turn settled"
     );
+    wait_rounds_settled(&running.home, 1).await;
     // Start a turn that never settles, before the deadline; it must not buy a new deadline.
     let (frame, _) = control_frame("req_run", "append", Some("a long turn"));
     hub.send_frame(frame);
@@ -766,6 +777,7 @@ async fn the_timeout_bounds_a_graceful_drain() {
         .await,
         "the first turn settled"
     );
+    wait_rounds_settled(&running.home, 1).await;
     // Start a non-settling turn, then accept a graceful Close that drains it.
     let (frame, _) = control_frame("req_run", "append", Some("a long turn"));
     hub.send_frame(frame);
@@ -848,7 +860,7 @@ done\n",
         support::eventually(|| turns_received(&dir) >= 1, Duration::from_secs(15)).await,
         "the startup prompt reached the native process"
     );
-    wait_heartbeat_idle(&mut hub).await;
+    wait_rounds_settled(&running.home, 1).await;
 
     // A delayed Append runs the next turn of the same manual execution.
     let (frame, _) = control_frame("req_turn_two", "append", Some("second turn"));
@@ -861,7 +873,7 @@ done\n",
         support::eventually(|| turns_received(&dir) >= 2, Duration::from_secs(10)).await,
         "the appended turn ran"
     );
-    wait_heartbeat_idle(&mut hub).await;
+    wait_rounds_settled(&running.home, 2).await;
 
     // Close drains and ends the execution, so the final Activity flush and archive follow.
     let (frame, _) = control_frame("req_close", "close", None);

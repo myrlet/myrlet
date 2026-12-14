@@ -378,8 +378,9 @@ async fn an_open_round_never_satisfies_a_round_wait() {
 async fn a_round_that_can_no_longer_settle_is_unavailable() {
     let hub = Hub::default();
     let id = "VDEF9MW1430B91M0";
-    // The Task is already terminal but Round 9 cannot settle.
+    // The Task is terminal and its claim is released, so no later report can settle Round 9.
     set_status(&hub, id, "cancelled");
+    hub.released_claims.lock().unwrap().insert(id.into());
     let url = start(hub.clone()).await;
 
     let (code, out, err) = run(
@@ -392,6 +393,27 @@ async fn a_round_that_can_no_longer_settle_is_unavailable() {
     let decision = parse_decision(&out);
     assert_eq!(decision["outcome"], "unavailable", "{out}");
     assert_eq!(decision["remaining"], json!([id]));
+}
+
+#[tokio::test]
+async fn a_cancelled_task_with_a_protected_claim_keeps_waiting_for_its_round() {
+    let hub = Hub::default();
+    let id = "VDEF9MW1430B91M0";
+    // Cancellation is terminal immediately, but this claim still protects the Slot until the
+    // Worker proves termination. Work accepted before cancellation may still settle a Round,
+    // so the wait stays honest instead of declaring the Round impossible.
+    set_status(&hub, id, "cancelled");
+    let url = start(hub.clone()).await;
+
+    let (code, out, err) = run(
+        &["--json", "watch", id, "--round", "9", "--timeout", "1"],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(8u8), "{err}");
+    assert_eq!(err, "");
+    assert_eq!(parse_decision(&out)["outcome"], "timeout");
 }
 
 #[tokio::test]

@@ -21,6 +21,11 @@ use super::registry::TaskEntry;
 use super::{RuntimeCore, PROGRESS_FALLBACK_POLL, REPORT_POLL};
 use worker_sdk::reporting::ReportError;
 
+/// How long finalization waits for a live driver to checkpoint its last observation. It sits
+/// just above the driver's own persistence bound; a driver that cannot finish still yields to
+/// the proven group disappearance instead of holding the Slot indefinitely.
+const DRIVER_DRAIN_BOUND: std::time::Duration = std::time::Duration::from_secs(6);
+
 impl RuntimeCore {
     /// Record end of handling, settle the open Round, and report Finish.
     pub(super) async fn run_exit_handler(self: Arc<Self>) {
@@ -34,6 +39,10 @@ impl RuntimeCore {
         };
         while let Some(ended) = receiver.recv().await {
             let entry = self.registry.entry(&ended.task_id);
+            // The process watcher can report the group gone while the driver is still applying
+            // its final records. Wait (bounded) before recording the end of handling, so this
+            // path cannot close the door on an observation the driver has not checkpointed.
+            entry.await_driver_finished(DRIVER_DRAIN_BOUND).await;
             let admission = entry.admission.lock().await;
             if let Err(error) =
                 blocking::update_record(Arc::clone(&self.store), ended.task_id.clone(), {
@@ -114,6 +123,10 @@ impl RuntimeCore {
                 if super::recovery::probe(execution_ref.as_str()) != Probe::Gone {
                     continue;
                 }
+                // The process group is gone, but the active driver may still be applying and
+                // checkpointing its last native records. Finalizing first would settle the
+                // Round under the driver and could append Finish before its final Settle.
+                entry.await_driver_finished(DRIVER_DRAIN_BOUND).await;
                 let settled = blocking::update_record(
                     Arc::clone(&self.store),
                     task_id.clone(),
@@ -125,9 +138,10 @@ impl RuntimeCore {
                     None
                 });
                 if settled.is_some() {
+                    // Convergence is the same as the adapter exit path: the durable end of
+                    // handling plus the open Round's settlement and Finish. No extra wake.
                     self.conclude_handling(&task_id, RoundEndReason::Terminated)
                         .await;
-                    self.mark_ended(&task_id).await;
                 }
             }
         }
@@ -137,6 +151,11 @@ impl RuntimeCore {
     /// then Finish. Both are observed facts; neither is invented when the Round already
     /// settled or never began.
     pub(super) async fn conclude_handling(&self, task_id: &TaskId, reason: RoundEndReason) {
+        // A driver may still be checkpointing its final authoritative observation. Wait for
+        // it (bounded) so finalization never overtakes it; no driver means immediate.
+        if let Some(entry) = self.registry.get(task_id) {
+            entry.await_driver_finished(DRIVER_DRAIN_BOUND).await;
+        }
         let Some(record) = self.store.get(task_id) else {
             return;
         };
@@ -144,37 +163,35 @@ impl RuntimeCore {
         if open.is_none() && record.lifecycle_is_finishing() {
             return;
         }
-        // Exit may race the last periodic poll. Read only the final complete bytes of
-        // the proven-dead execution before collecting the terminal Round evidence.
-        if open.is_some() {
-            if let Some(entry) = self.registry.get(task_id) {
-                if let Ok(meta) = std::fs::symlink_metadata(record.events_path()) {
-                    if meta.is_file() {
-                        entry.with_activity(|tracker| tracker.poll_until(meta.len()));
-                    }
-                }
-            }
-        }
-        let output = open.and_then(|n| {
-            self.registry
-                .get(task_id)
-                .and_then(|entry| {
-                    entry
-                        .with_activity(|tracker| tracker.latest_assistant(n))
-                        .flatten()
+        // Exit may race the last periodic poll. Read only the final complete bytes of the
+        // proven-dead execution before collecting the terminal Round evidence. Evidence is
+        // used only when that final read actually reached the end of the stream; a short or
+        // failed read leaves the result and Usage absent instead of freezing an earlier item.
+        let (reached, assistant, usage) = match (open, self.registry.get(task_id)) {
+            (Some(number), Some(entry)) => entry
+                .with_activity(|tracker| {
+                    let reached = std::fs::symlink_metadata(record.events_path())
+                        .ok()
+                        .filter(|meta| meta.is_file())
+                        .is_some_and(|meta| tracker.poll_until(meta.len()));
+                    (
+                        reached,
+                        tracker.latest_assistant(number),
+                        tracker.round_usage(number),
+                    )
                 })
-                .map(Box::new)
-                .or_else(|| self.final_output(&record))
-        });
+                .unwrap_or((false, None, None)),
+            _ => (false, None, None),
+        };
+        let output = open
+            .and_then(|_| reached.then_some(assistant).flatten())
+            .map(Box::new)
+            .or_else(|| self.final_output(&record));
         let reason = match (record.executor_kind, reason) {
             (protocol::ExecutorKind::Process, RoundEndReason::Terminated) => RoundEndReason::Closed,
             _ => reason,
         };
-        let usage = open.and_then(|n| {
-            self.registry
-                .get(task_id)?
-                .with_activity(|tracker| tracker.round_usage(n))?
-        });
+        let usage = reached.then_some(usage).flatten();
         let now = crate::now_ms();
         if let Err(error) =
             blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
