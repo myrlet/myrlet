@@ -52,8 +52,8 @@ store_facade! {
     {
         commands::trigger_task(conn, &idempotency_key, &task_id, &request, &caller, now_ms)
     }
-    due_draft_ids(now_ms: i64) -> Vec<TaskId> {
-        commands::due_draft_ids(conn, now_ms)
+    due_draft_ids(now_ms: i64, after: Option<commands::DueDraftCursor>) -> commands::DueDraftPage {
+        commands::due_draft_ids(conn, now_ms, after.as_ref())
     }
     trigger_due_draft(task_id: TaskId, now_ms: i64) -> Vec<HubEventEnvelope> {
         commands::trigger_due_draft(conn, &task_id, now_ms)

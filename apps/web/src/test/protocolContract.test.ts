@@ -106,6 +106,7 @@ const HUB_EVENT_KIND_COVERAGE: Record<HubEventKind, true> = {
   "worker.approved": true,
   "worker.updated": true,
   "worker.inventory_reported": true,
+  "worker.presence": true,
   "worker.metrics_reported": true,
   "settings.security_trust": true,
   "admin.credential_revoked": true,

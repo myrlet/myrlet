@@ -66,6 +66,7 @@ describe("refreshIntentFor", () => {
       "worker.approved",
       "worker.updated",
       "worker.inventory_reported",
+      "worker.presence",
     ] as const) {
       expect(refreshIntentFor(kind)).toEqual(SNAPSHOT_ONLY);
     }

@@ -16,6 +16,50 @@ async fn stream_only_invalidates_live_writes_and_snapshot_recovers_prior_state()
     assert!(first.get("seq").is_none());
 }
 
+/// Presence is a live Hub fact: connecting, losing the socket, and reconnecting each publish
+/// one invalidation, so an idle Web view never keeps a stale online/offline state.
+#[tokio::test]
+async fn worker_presence_is_invalidated_on_connect_disconnect_and_reconnect() {
+    let hub = start().await;
+    let mut stream = open_events(&hub, ADMIN).await;
+    let (worker_id, credential) = hub.pair().await;
+
+    let (socket, _connection) = hub.connect(&worker_id, &credential).await;
+    assert!(
+        next_presence(&mut stream, &worker_id, DELIVERY_BOUND).await,
+        "installation publishes an online hint"
+    );
+
+    drop(socket);
+    assert!(
+        !next_presence(&mut stream, &worker_id, DELIVERY_BOUND).await,
+        "the removed connection publishes an offline hint"
+    );
+
+    // The same-inventory reconnect publishes one online hint and no stale offline one.
+    let (_socket, _connection) = hub.connect(&worker_id, &credential).await;
+    assert!(
+        next_presence(&mut stream, &worker_id, DELIVERY_BOUND).await,
+        "reconnecting publishes an online hint"
+    );
+}
+
+/// The next presence frame for `worker_id`, decoded as its online flag.
+async fn next_presence(stream: &mut SseStream, worker_id: &str, bound: Duration) -> bool {
+    loop {
+        let event = stream
+            .next(bound)
+            .await
+            .expect("a presence invalidation")
+            .expect("the stream stays open");
+        if event["kind"] == "worker.presence" && event["payload"]["workerId"] == worker_id {
+            return event["payload"]["online"]
+                .as_bool()
+                .expect("the presence payload carries online");
+        }
+    }
+}
+
 #[tokio::test]
 async fn demoting_an_owner_terminates_its_global_stream() {
     let hub = start().await;

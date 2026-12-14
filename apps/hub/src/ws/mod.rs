@@ -149,12 +149,12 @@ async fn run(state: HubState, worker_id: WorkerId, token: String, mut socket: We
             close(&mut socket, 1008, "worker credential is no longer valid").await;
             return;
         }
-        match state
+        let inventory_event = match state
             .store
             .record_inventory(worker_id.clone(), inventory, admitted_at_ms)
             .await
         {
-            Ok(event) => state.publish_event(event),
+            Ok(event) => event,
             Err(error) => {
                 tracing::warn!(%error, %worker_id, "worker connection refused");
                 drop(fence);
@@ -169,6 +169,9 @@ async fn run(state: HubState, worker_id: WorkerId, token: String, mut socket: We
                 tx,
             },
         );
+        // Publish the inventory hint only after this session is installed, so a subscriber
+        // refreshing on it already reads the Worker as online.
+        state.publish_event(inventory_event);
         drop(fence);
     }
     let welcome = HubWelcomePayload {

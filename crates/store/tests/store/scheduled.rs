@@ -164,14 +164,15 @@ async fn a_due_draft_releases_once_and_blocks_a_later_manual_trigger() {
 
     // Nothing is due before the instant.
     assert!(store
-        .due_draft_ids(T0)
+        .due_draft_ids(T0, None)
         .await
         .unwrap()
+        .ids
         .into_iter()
         .all(|id| id != created.id));
     let now = T0 + 1_000;
     assert_eq!(
-        store.due_draft_ids(now).await.unwrap(),
+        store.due_draft_ids(now, None).await.unwrap().ids,
         vec![created.id.clone()]
     );
     let events = store
@@ -190,7 +191,7 @@ async fn a_due_draft_releases_once_and_blocks_a_later_manual_trigger() {
     );
 
     // The second pass finds nothing; a later manual trigger is InvalidTransition.
-    assert!(store.due_draft_ids(now).await.unwrap().is_empty());
+    assert!(store.due_draft_ids(now, None).await.unwrap().ids.is_empty());
     assert!(matches!(
         store
             .trigger_task(
@@ -233,7 +234,12 @@ async fn a_manual_trigger_early_consumes_the_scheduled_occurrence() {
         .0;
     assert_eq!(response.status, TaskStatus::Queued);
     let successor = response.next_draft_id.expect("one successor");
-    assert!(store.due_draft_ids(T0 + 1_000).await.unwrap().is_empty());
+    assert!(store
+        .due_draft_ids(T0 + 1_000, None)
+        .await
+        .unwrap()
+        .ids
+        .is_empty());
     let next = store.get_task(successor).await.unwrap();
     assert_eq!(
         next.state,
@@ -325,7 +331,12 @@ async fn an_invalid_due_definition_disarms_without_releasing() {
     );
     assert_eq!(read.task.trigger_at_ms, None);
     assert_eq!(read.task.repeat_every_seconds, None);
-    assert!(store.due_draft_ids(T0 + 5_000).await.unwrap().is_empty());
+    assert!(store
+        .due_draft_ids(T0 + 5_000, None)
+        .await
+        .unwrap()
+        .ids
+        .is_empty());
 }
 
 /// A failed successor insert rolls the release back, including the cleared schedule and
@@ -494,10 +505,52 @@ async fn cancelling_a_scheduled_draft_clears_its_grant() {
     assert_eq!(read.task.trigger_at_ms, None);
     assert_eq!(read.task.repeat_every_seconds, None);
     assert!(store
-        .due_draft_ids(T0 + 3_600_000)
+        .due_draft_ids(T0 + 3_600_000, None)
         .await
         .unwrap()
+        .ids
         .is_empty());
+}
+
+/// A persistently failing earliest candidate must not starve later due work: each bounded
+/// pass resumes after the last candidate it returned instead of restarting from the top.
+#[tokio::test]
+async fn the_due_scan_resumes_past_failing_candidates_to_healthy_due_work() {
+    let store = HubStore::open_in_memory().unwrap();
+    let owner = direct_owner(&store).await;
+    let mut armed = Vec::new();
+    for offset in 0..33i64 {
+        let (receipt, _, _) = store
+            .create_draft(
+                format!("arm-{offset}"),
+                scheduled_draft(&format!("due-{offset}"), T0 + offset, false, None),
+                owner.clone(),
+                T0,
+            )
+            .await
+            .unwrap();
+        armed.push(receipt.id);
+    }
+    let now = T0 + 1_000;
+    let first = store.due_draft_ids(now, None).await.unwrap();
+    assert_eq!(first.ids, armed[..32]);
+    let resume = first
+        .resume_after
+        .expect("a full page resumes after its last id");
+    // The first page's candidates keep failing (their schedules stay armed), so a scan that
+    // always restarted from the earliest rows would never reach the healthy one.
+    let next = store
+        .due_draft_ids(now, Some(resume.clone()))
+        .await
+        .unwrap();
+    assert_eq!(next.ids, vec![armed[32].clone()]);
+    assert_eq!(next.resume_after, None, "a short page ends the pass");
+
+    let events = store
+        .trigger_due_draft(armed[32].clone(), now)
+        .await
+        .unwrap();
+    assert!(events.iter().any(|event| event.kind == "task.queued"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -569,7 +622,13 @@ async fn edits_fence_an_already_selected_candidate() {
         )
         .await
         .unwrap();
-    let id = store.due_draft_ids(T0).await.unwrap().pop().unwrap();
+    let id = store
+        .due_draft_ids(T0, None)
+        .await
+        .unwrap()
+        .ids
+        .pop()
+        .unwrap();
     assert_eq!(receipt.id, id);
     edit(
         &store,
