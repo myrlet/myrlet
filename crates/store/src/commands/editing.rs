@@ -92,7 +92,10 @@ pub fn update_task(
     let row = load_task(&tx, task_id)?;
     // A claimed or terminal Task keeps the execution context it was claimed with, so an
     // edit that races a claim fails here.
-    if row.status.is_some_and(|s| s.is_terminal() || s.is_claimed()) {
+    if row
+        .status
+        .is_some_and(|s| s.is_terminal() || s.is_claimed())
+    {
         return Err(StoreError::InvalidTransition);
     }
     let mut def = row.definition()?;

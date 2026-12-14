@@ -164,9 +164,7 @@ fn active_tasks(conn: &rusqlite::Connection, worker_id: &WorkerId) -> Result<u64
 }
 
 /// Active claimed-Task counts for every Worker in one grouped read.
-fn claimed_task_counts(
-    conn: &rusqlite::Connection,
-) -> Result<HashMap<WorkerId, u64>, StoreError> {
+fn claimed_task_counts(conn: &rusqlite::Connection) -> Result<HashMap<WorkerId, u64>, StoreError> {
     let mut stmt = conn.prepare(
         "SELECT c.worker_id, COUNT(*) FROM task_claims c JOIN tasks t ON t.id = c.task_id \
          WHERE c.released_at_ms IS NULL AND t.status IN ('starting','running','idle','closing') \

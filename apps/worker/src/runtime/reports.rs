@@ -51,9 +51,8 @@ impl RuntimeCore {
             drop(admission);
             // The process group is proven gone: settle any Round the driver never settled,
             // then Finish. Both are durable before a single byte leaves the Worker.
-            self.conclude_handling(&ended.task_id, ended.reason)
-                .await;
-            self.reconcile(&ended.task_id).await;
+            self.conclude_handling(&ended.task_id, ended.reason).await;
+            // Network and file reconciliation run on the existing bounded report loop.
         }
     }
 
@@ -146,33 +145,70 @@ impl RuntimeCore {
             return;
         }
         let output = open.and_then(|n| {
-            self.registry.get(task_id).and_then(|entry|entry.with_activity(|tracker|tracker.latest_assistant(n)).flatten()).map(Box::new).or_else(||self.final_output(&record))
+            self.registry
+                .get(task_id)
+                .and_then(|entry| {
+                    entry
+                        .with_activity(|tracker| tracker.latest_assistant(n))
+                        .flatten()
+                })
+                .map(Box::new)
+                .or_else(|| self.final_output(&record))
         });
         let reason = match (record.executor_kind, reason) {
             (protocol::ExecutorKind::Process, RoundEndReason::Terminated) => RoundEndReason::Closed,
             _ => reason,
         };
-        let usage = open.and_then(|n| self.registry.get(task_id)?.with_activity(|tracker|tracker.round_usage(n))?);
+        let usage = open.and_then(|n| {
+            self.registry
+                .get(task_id)?
+                .with_activity(|tracker| tracker.round_usage(n))?
+        });
         let progress = open.and_then(|number| {
-            let state=record.round_progress(number);
-            if let execution::LocalProgress::Report(snapshot) = execution::read_local_progress(&record.round_progress_path(number)) {
-                let observed_at_ms=super::intent::next_stamp(state.and_then(|s|s.last_observed_ms),None)?;
-                Some(protocol::ProgressReportRequest{round_number:number,observed_at_ms,report:snapshot.document})
-            } else {state?.pending.as_ref().map(|intent|intent.report())}
+            let state = record.round_progress(number);
+            if let execution::LocalProgress::Report(snapshot) =
+                execution::read_local_progress(&record.round_progress_path(number))
+            {
+                let observed_at_ms =
+                    super::intent::next_stamp(state.and_then(|s| s.last_observed_ms), None)?;
+                Some(protocol::ProgressReportRequest {
+                    round_number: number,
+                    observed_at_ms,
+                    report: snapshot.document,
+                })
+            } else {
+                state?.pending.as_ref().map(|intent| intent.report())
+            }
         });
         let now = crate::now_ms();
-        if let Err(error) = blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
-            if record.finish_acknowledged_or_owed() { return; }
-            if let Some(round) = record.rounds.last_mut().filter(|round|round.ended_at_ms.is_none()) {
-                round.ended_at_ms = Some(now);
-                round.usage = usage;
-                round.output_seq = output.as_ref().map(|item|item.seq);
-                record.round_progress.clear();
-                record.lifecycle.enqueue(LifecycleEvent::Settle{round_number:round.number,reason,output,usage,progress},now);
-            }
-            record.lifecycle.enqueue(LifecycleEvent::Finish,now);
-        })
-        .await
+        if let Err(error) =
+            blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
+                if record.finish_acknowledged_or_owed() {
+                    return;
+                }
+                if let Some(round) = record
+                    .rounds
+                    .last_mut()
+                    .filter(|round| round.ended_at_ms.is_none())
+                {
+                    round.ended_at_ms = Some(now);
+                    round.usage = usage;
+                    round.output_seq = output.as_ref().map(|item| item.seq);
+                    record.round_progress.clear();
+                    record.lifecycle.enqueue(
+                        LifecycleEvent::Settle {
+                            round_number: round.number,
+                            reason,
+                            output,
+                            usage,
+                            progress,
+                        },
+                        now,
+                    );
+                }
+                record.lifecycle.enqueue(LifecycleEvent::Finish, now);
+            })
+            .await
         {
             tracing::warn!(task = %task_id, %error, "closing lifecycle reports were not saved");
         }
@@ -196,12 +232,6 @@ impl RuntimeCore {
         Some(Box::new(item))
     }
 
-    /// Serialize all reconciliation of one Task behind its own lock, so the poll loop, the
-    /// exit handler, and a manual command never overlap for one Task.
-    async fn reconcile(&self, task_id: &TaskId) {
-        self.reconcile_with(task_id, true).await;
-    }
-
     /// The shared lock, connection, and record lookup for both reconciliation paths.
     async fn reconcile_with(&self, task_id: &TaskId, with_progress: bool) {
         // A shutdown makes no new Hub report: the drain records what it observed locally and
@@ -223,13 +253,18 @@ impl RuntimeCore {
         }
         let ended = record.finish_pending();
         if ended && !record.finish_acknowledged_or_owed() {
-            self.conclude_handling(task_id, RoundEndReason::Terminated).await;
+            self.conclude_handling(task_id, RoundEndReason::Terminated)
+                .await;
         }
         // Establish Round identity before sending observations that reference it.
         // Drain all currently queued transitions even for a live, reconnected Task.
-        if !record.lifecycle_is_finishing() || record.lifecycle.head().is_some_and(|head| !matches!(head.event,LifecycleEvent::Finish)) {
-            while self.store.get(task_id).is_some_and(|r|r.lifecycle.head().is_some_and(|head|!matches!(head.event,LifecycleEvent::Finish))) {
-                if !matches!(self.flush_lifecycle(task_id).await,Flush::Accepted) { return; }
+        while self.store.get(task_id).is_some_and(|r| {
+            r.lifecycle
+                .head()
+                .is_some_and(|head| !matches!(head.event, LifecycleEvent::Finish))
+        }) {
+            if !matches!(self.flush_lifecycle(task_id).await, Flush::Accepted) {
+                return;
             }
         }
         let activity = async {
@@ -245,10 +280,10 @@ impl RuntimeCore {
             if !record.finish_acked() || record.result_pending.is_some() {
                 self.sync_result(&record, &connection_id).await;
             }
-            if with_progress || record.progress_pending().is_some() {
-                if record.open_round().is_some() || record.progress_pending().is_some() {
-                    self.reconcile_progress_locked(task_id).await.log(task_id);
-                }
+            if record.open_round().is_some()
+                && (with_progress || record.progress_pending().is_some())
+            {
+                self.reconcile_progress_locked(task_id).await.log(task_id);
             }
         };
         let lifecycle = async {
@@ -264,14 +299,11 @@ impl RuntimeCore {
         let (acknowledged, ()) = tokio::join!(lifecycle, files);
         if acknowledged {
             entry.drop_activity();
-            if let Err(error) = blocking::update_record(
-                self.store.clone(),
-                task_id.clone(),
-                |record| {
+            if let Err(error) =
+                blocking::update_record(self.store.clone(), task_id.clone(), |record| {
                     record.terminal_at_ms.get_or_insert_with(crate::now_ms);
-                },
-            )
-            .await
+                })
+                .await
             {
                 tracing::warn!(%task_id,%error,"terminal stamp was not saved");
             }

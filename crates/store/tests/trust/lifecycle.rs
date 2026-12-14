@@ -3,9 +3,7 @@
 
 use std::collections::HashSet;
 
-use protocol::{
-    LifecycleEvent, LifecycleReport, ProgressReportRequest, ResultReportRequest,
-};
+use protocol::{LifecycleEvent, LifecycleReport, ProgressReportRequest, ResultReportRequest};
 use store::HubStore;
 
 use super::helpers::{

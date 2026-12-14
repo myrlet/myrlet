@@ -41,12 +41,11 @@ pub(super) async fn watch<W: Write>(
         .map_err(|error| CliError::Runtime(error.to_string()))?;
     match decision.outcome {
         output::WatchOutcome::Timeout => Err(CliError::Timeout),
-        output::WatchOutcome::Unavailable => Err(CliError::Runtime(
-            decision
-                .reason
-                .clone()
-                .unwrap_or_else(|| "the requested condition can no longer occur".to_string()),
-        )),
+        output::WatchOutcome::Unavailable => {
+            Err(CliError::Runtime(decision.reason.clone().unwrap_or_else(
+                || "the requested condition can no longer occur".to_string(),
+            )))
+        }
         _ => Ok(()),
     }
 }

@@ -5,7 +5,7 @@ use protocol as p;
 use super::{PiParser, ToolState};
 use crate::activity::{
     bounded, first_string, first_u64, input_value, string_field, text_content, tool_call_event,
-    ActivityEvent, ActivityStatus, Projected,
+    ActivityEvent, ActivityStatus,
 };
 
 impl PiParser {
@@ -14,7 +14,7 @@ impl PiParser {
     pub(super) fn reconcile_tool_result(
         &mut self,
         msg: &Map<String, Value>,
-        out: &mut Vec<Projected>,
+        out: &mut Vec<ActivityEvent>,
     ) {
         let Some(id) =
             string_field(msg, "toolCallId").or_else(|| string_field(msg, "tool_call_id"))
@@ -31,11 +31,11 @@ impl PiParser {
             self.tool_event(id, ActivityStatus::Completed, output, is_error, duration)
         {
             self.completed_tools.insert(id.to_owned());
-            out.push(Projected::Item(event));
+            out.push(event);
         }
     }
 
-    pub(super) fn tool_start(&mut self, obj: &Map<String, Value>, out: &mut Vec<Projected>) {
+    pub(super) fn tool_start(&mut self, obj: &Map<String, Value>, out: &mut Vec<ActivityEvent>) {
         let (Some(id), Some(name)) = (
             string_field(obj, "toolCallId").or_else(|| string_field(obj, "id")),
             string_field(obj, "toolName").or_else(|| string_field(obj, "name")),
@@ -50,7 +50,7 @@ impl PiParser {
         self.upsert_tool(id, name, &args, ActivityStatus::Running, out);
     }
 
-    pub(super) fn tool_update(&mut self, obj: &Map<String, Value>, out: &mut Vec<Projected>) {
+    pub(super) fn tool_update(&mut self, obj: &Map<String, Value>, out: &mut Vec<ActivityEvent>) {
         let Some(id) = string_field(obj, "toolCallId").or_else(|| string_field(obj, "id")) else {
             return;
         };
@@ -66,11 +66,11 @@ impl PiParser {
             state.progress = Some(progress);
         }
         if let Some(event) = self.tool_event(id, ActivityStatus::Running, None, None, None) {
-            out.push(Projected::Item(event));
+            out.push(event);
         }
     }
 
-    pub(super) fn tool_end(&mut self, obj: &Map<String, Value>, out: &mut Vec<Projected>) {
+    pub(super) fn tool_end(&mut self, obj: &Map<String, Value>, out: &mut Vec<ActivityEvent>) {
         let Some(id) = string_field(obj, "toolCallId").or_else(|| string_field(obj, "id")) else {
             return;
         };
@@ -98,7 +98,7 @@ impl PiParser {
             self.tool_event(id, ActivityStatus::Completed, output, is_error, duration)
         {
             self.completed_tools.insert(id.to_owned());
-            out.push(Projected::Item(event));
+            out.push(event);
         }
     }
 
@@ -109,13 +109,13 @@ impl PiParser {
         name: &str,
         args: &Value,
         status: ActivityStatus,
-        out: &mut Vec<Projected>,
+        out: &mut Vec<ActivityEvent>,
     ) {
         if !self.tools.contains_key(id) {
             self.tools.insert(id.to_owned(), tool_state(name, args));
         }
         if let Some(event) = self.tool_event(id, status, None, None, None) {
-            out.push(Projected::Item(event));
+            out.push(event);
         }
     }
 
@@ -177,7 +177,7 @@ impl PiParser {
     pub(super) fn reconcile_snapshot(
         &mut self,
         obj: &Map<String, Value>,
-        out: &mut Vec<Projected>,
+        out: &mut Vec<ActivityEvent>,
     ) {
         let Some(messages) = obj.get("messages").and_then(Value::as_array) else {
             return;
@@ -217,7 +217,7 @@ impl PiParser {
                     self.tool_event(id, ActivityStatus::Completed, output, is_error, None)
                 {
                     self.completed_tools.insert(id.to_owned());
-                    out.push(Projected::Item(event));
+                    out.push(event);
                 }
             }
         }

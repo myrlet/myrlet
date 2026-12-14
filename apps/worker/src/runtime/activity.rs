@@ -580,6 +580,7 @@ mod outcome_tests {
             ActivityTailer::new(HarnessKind::Codex, ActivityCheckpoint::fresh()),
             path.clone(),
         );
+        tracker.begin_round(1, 0);
         tracker.refresh(false);
         assert_eq!(tracker.facts().end_outcome, Some(RunEndOutcome::Failed));
         let batch = tracker

@@ -127,7 +127,10 @@ async fn a_lost_finish_ack_is_recoverable_after_the_claim_is_released() {
         .0;
     assert!(!first.duplicate);
     let detail = store.get_task(record.id.clone()).await.unwrap();
-    assert_eq!(detail.state, protocol::TaskState::Execution(TaskStatus::Finished));
+    assert_eq!(
+        detail.state,
+        protocol::TaskState::Execution(TaskStatus::Finished)
+    );
     assert_eq!(detail.claim_released_at_ms, Some(T0));
 
     // The ACK was lost: replaying the exact same report must still succeed as a duplicate and
@@ -169,7 +172,10 @@ async fn rejected_idle_input_creates_no_round_and_returns_to_idle() {
         .await
         .unwrap();
     let detail = store.get_task(id.clone()).await.unwrap();
-    assert_eq!(detail.state, protocol::TaskState::Execution(TaskStatus::Idle));
+    assert_eq!(
+        detail.state,
+        protocol::TaskState::Execution(TaskStatus::Idle)
+    );
     assert_eq!(detail.last_rejected_request_id.as_deref(), Some("req-1"));
     let rounds = store.task_rounds(id, None, 20).await.unwrap();
     assert_eq!(rounds.rounds.len(), 1, "rejected input opens no Round");
@@ -236,12 +242,7 @@ async fn close_drains_accepted_work_and_never_returns_to_idle() {
         .await
         .unwrap();
     store
-        .report_lifecycle(
-            worker(),
-            id.clone(),
-            begin(5, 2, Some("req-drain"), T0),
-            T0,
-        )
+        .report_lifecycle(worker(), id.clone(), begin(5, 2, Some("req-drain"), T0), T0)
         .await
         .unwrap();
     let detail = store.get_task(id.clone()).await.unwrap();
@@ -291,7 +292,10 @@ async fn finish_requires_no_open_round_even_after_cancellation_and_keeps_the_cla
     assert_eq!(outcome.0.status, Some(TaskStatus::Cancelled));
     // Cancellation keeps the protective claim, so the Slot stays busy.
     let detail = store.get_task(id.clone()).await.unwrap();
-    assert_eq!(detail.state, protocol::TaskState::Execution(TaskStatus::Cancelled));
+    assert_eq!(
+        detail.state,
+        protocol::TaskState::Execution(TaskStatus::Cancelled)
+    );
     assert_eq!(detail.claim_released_at_ms, None);
     // No new input can be accepted after cancellation.
     let begin_after = store
@@ -322,8 +326,15 @@ async fn finish_requires_no_open_round_even_after_cancellation_and_keeps_the_cla
         .await
         .unwrap();
     let after = store.get_task(id).await.unwrap();
-    assert_eq!(after.state, protocol::TaskState::Execution(TaskStatus::Cancelled));
-    assert_eq!(after.claim_released_at_ms, Some(T0), "Finish releases the Slot");
+    assert_eq!(
+        after.state,
+        protocol::TaskState::Execution(TaskStatus::Cancelled)
+    );
+    assert_eq!(
+        after.claim_released_at_ms,
+        Some(T0),
+        "Finish releases the Slot"
+    );
 }
 
 #[tokio::test]
@@ -371,7 +382,13 @@ async fn settle_carries_the_canonical_same_round_output() {
         .report_lifecycle(
             worker(),
             id.clone(),
-            settle_event(2, 1, RoundEndReason::Idle, Some(output(12, "final answer")), T0),
+            settle_event(
+                2,
+                1,
+                RoundEndReason::Idle,
+                Some(output(12, "final answer")),
+                T0,
+            ),
             T0,
         )
         .await
@@ -390,10 +407,7 @@ async fn settle_carries_the_canonical_same_round_output() {
         )
         .await;
     assert!(matches!(rewrite, Err(StoreError::LifecycleConflict)));
-    let page = store
-        .task_activity(id, None, 20, Some(1))
-        .await
-        .unwrap();
+    let page = store.task_activity(id, None, 20, Some(1)).await.unwrap();
     assert_eq!(page.items[0].round_number, Some(1));
 }
 
@@ -418,7 +432,13 @@ async fn settlement_may_complete_an_earlier_partial_output_identity() {
         .report_lifecycle(
             worker(),
             id.clone(),
-            settle_event(2, 1, RoundEndReason::Idle, Some(prompt_for(7, 1, "complete")), T0),
+            settle_event(
+                2,
+                1,
+                RoundEndReason::Idle,
+                Some(prompt_for(7, 1, "complete")),
+                T0,
+            ),
             T0,
         )
         .await
@@ -467,7 +487,12 @@ async fn rounds_page_ascending_and_derive_task_stats() {
         .await
         .unwrap();
     store
-        .report_lifecycle(worker(), id.clone(), begin(4, 2, Some("req"), T0 + 1), T0 + 1)
+        .report_lifecycle(
+            worker(),
+            id.clone(),
+            begin(4, 2, Some("req"), T0 + 1),
+            T0 + 1,
+        )
         .await
         .unwrap();
 
@@ -475,7 +500,10 @@ async fn rounds_page_ascending_and_derive_task_stats() {
     assert_eq!(page.rounds.len(), 1);
     assert_eq!(page.rounds[0].number, 1);
     assert_eq!(page.next_after, Some(1));
-    let next = store.task_rounds(id.clone(), page.next_after, 20).await.unwrap();
+    let next = store
+        .task_rounds(id.clone(), page.next_after, 20)
+        .await
+        .unwrap();
     assert_eq!(next.rounds[0].number, 2);
     assert!(next.rounds[0].ended_at_ms.is_none());
 
@@ -518,10 +546,21 @@ async fn a_round_output_from_another_task_is_never_associated() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let first = running(&store, "first-task").await;
-    store.record_inventory(worker(), inventory(&["shell"], 2), T0).await.unwrap();
-    let second = submit(&store,"second-task",definition("second-task")).await.id;
-    store.claim_task(worker(),claim_slot(&second,"slot-2"),T0).await.unwrap();
-    store.report_lifecycle(worker(),second.clone(),begin_first(T0),T0).await.unwrap();
+    store
+        .record_inventory(worker(), inventory(&["shell"], 2), T0)
+        .await
+        .unwrap();
+    let second = submit(&store, "second-task", definition("second-task"))
+        .await
+        .id;
+    store
+        .claim_task(worker(), claim_slot(&second, "slot-2"), T0)
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(worker(), second.clone(), begin_first(T0), T0)
+        .await
+        .unwrap();
     // Activity rows are keyed by (taskId, seq), so the same seq in another Task is independent.
     store
         .record_activity(

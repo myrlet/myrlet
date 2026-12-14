@@ -58,7 +58,7 @@ fn settled_requires_acknowledged_finish_and_no_pending_intent() {
     store
         .update(&TaskId::new("VNVTTHBDERW3RZQY"), |record| {
             record.round_progress_mut(1).pending = Some(PendingProgress {
-        round_number: 1,
+                round_number: 1,
                 observed_at_ms: 1,
                 sha256: "00".repeat(32),
                 report: Default::default(),

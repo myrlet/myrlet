@@ -122,13 +122,13 @@ impl Machine {
                     // Definitive no-run: release the turn only while this prompt still owns
                     // it, so an older ACK can never clear a newer turn.
                     self.release_owned_turn(op);
+                    self.reject_idle(op, Some(request_id));
                     self.reply(
                         call,
                         ControlOutcome::Accepted,
                         Some(AppendDelivery::FollowUp),
                         None,
                     );
-                    self.reject_idle(op, Some(request_id));
                     self.advance();
                 }
                 Ok(_) => {
@@ -148,6 +148,7 @@ impl Machine {
                 Err(error) => {
                     tracing::warn!(%error, "the Harness rejected an idle append; no turn started");
                     self.release_owned_turn(op);
+                    self.reject_idle(op, Some(request_id));
                     self.reply(
                         call,
                         ControlOutcome::Uncertain,
@@ -155,7 +156,6 @@ impl Machine {
                         Some(ControlReason::NativeRejected),
                     );
                     // The input never started a run: report the no-start without a Round.
-                    self.reject_idle(op, Some(request_id));
                     self.advance();
                 }
             },

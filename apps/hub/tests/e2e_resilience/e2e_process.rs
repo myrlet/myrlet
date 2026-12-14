@@ -92,7 +92,7 @@ async fn cross_process_hub_worker_cli_end_to_end() {
         directory.path(),
         "sleep.sh",
         &format!(
-            "#!/bin/sh\n: > '{}'\nexec sleep 30\n",
+            "#!/bin/sh\n: > '{}'\nprintf '%s\\n' '{{\"type\":\"agent_start\"}}'\nexec sleep 30\n",
             shell_quote(&started)
         ),
     );
@@ -199,12 +199,16 @@ async fn cross_process_hub_worker_cli_end_to_end() {
     assert_eq!(show_status(&shown), "cancelled", "show 2: {shown}");
     // Cancellation is terminal immediately but the live work still holds its claim until
     // the Worker confirms real termination and reports Finish.
-    poll("the cancelled execution's claim to release", Duration::from_secs(10), || {
-        let task = &show(&cli, &second)["task"];
-        (!crate::fixtures::is_claimed_status(task["status"].as_str().unwrap_or(""))
-            && task["claimReleasedAtMs"].is_number())
-        .then_some(())
-    });
+    poll(
+        "the cancelled execution's claim to release",
+        Duration::from_secs(10),
+        || {
+            let task = &show(&cli, &second)["task"];
+            (!crate::fixtures::is_claimed_status(task["status"].as_str().unwrap_or(""))
+                && task["claimReleasedAtMs"].is_number())
+            .then_some(())
+        },
+    );
 
     // Once the Hub has the result, reading it requires no connection to the producer.
     poll("Markdown result to sync", Duration::from_secs(10), || {

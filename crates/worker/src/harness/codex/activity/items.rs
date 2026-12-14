@@ -5,7 +5,7 @@ use protocol as p;
 use super::CodexParser;
 use crate::activity::{
     bounded, error_event, first_string, input_value, message_event, reasoning_event, string_field,
-    text_content, tool_call_event, ActivityEvent, ActivityStatus, Projected,
+    text_content, tool_call_event, ActivityEvent, ActivityStatus,
 };
 
 impl CodexParser {
@@ -13,7 +13,7 @@ impl CodexParser {
         &mut self,
         item_id: &str,
         delta: &str,
-        out: &mut Vec<Projected>,
+        out: &mut Vec<ActivityEvent>,
     ) {
         if delta.is_empty() {
             return;
@@ -38,10 +38,15 @@ impl CodexParser {
         if let p::ActivityData::Message(data) = &mut snapshot.data {
             data.text = bounded(std::mem::take(&mut data.text), 64 * 1024);
         }
-        out.push(Projected::Item(snapshot));
+        out.push(snapshot);
     }
 
-    pub(super) fn push_item(&mut self, item: &Value, completed: bool, out: &mut Vec<Projected>) {
+    pub(super) fn push_item(
+        &mut self,
+        item: &Value,
+        completed: bool,
+        out: &mut Vec<ActivityEvent>,
+    ) {
         let Some(item) = item.as_object() else {
             return;
         };
@@ -98,9 +103,6 @@ impl CodexParser {
                     .filter(|text| !text.is_empty())
                     .or_else(|| message_text(&fallback))
                     .unwrap_or_default();
-                if completed && !text.is_empty() {
-                    self.last_message = Some(text.clone());
-                }
                 let mut event = message_event(Some(key), p::MessageRole::Assistant, text);
                 if let p::ActivityData::Message(data) = &mut event.data {
                     data.status = status;
@@ -175,7 +177,7 @@ impl CodexParser {
         let mut event = event;
         event.source_type = Some(kind.to_owned());
         event.source_id = Some(id.to_owned());
-        out.push(Projected::Item(event));
+        out.push(event);
     }
 
     fn unknown_item(
@@ -183,7 +185,7 @@ impl CodexParser {
         kind: &str,
         id: &str,
         status: ActivityStatus,
-        out: &mut Vec<Projected>,
+        out: &mut Vec<ActivityEvent>,
     ) {
         let seen_key = format!("{kind}:{id}");
         let count = if self.unknown_seen.insert(seen_key, 1).is_none() {
@@ -204,7 +206,7 @@ impl CodexParser {
             None
         };
         // `ActivityData::Unknown` has no status field; the event-level status tracks pairing.
-        out.push(Projected::Item(event));
+        out.push(event);
     }
 }
 

@@ -110,7 +110,12 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
             onKeyDown={(event) => {
               if (!mode) return;
               const i = modes.indexOf(mode);
-              const next = { Home: 0, End: 1, ArrowLeft: 1 - i, ArrowRight: 1 - i }[event.key];
+              const next =
+                event.key === "ArrowLeft"
+                  ? (i + modes.length - 1) % modes.length
+                  : event.key === "ArrowRight"
+                    ? (i + 1) % modes.length
+                    : { Home: 0, End: modes.length - 1 }[event.key];
               if (next === undefined) return;
               event.preventDefault();
               changeMode(modes[next]);

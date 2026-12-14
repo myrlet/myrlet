@@ -147,11 +147,13 @@ async fn context_returns_all_four_sections_from_the_claim_snapshot() {
     assert_eq!(context.task.definition.space_id.as_str(), SPACE_ID);
     assert!(context.task.task_directory.ends_with(TASK_ID));
     let dir = &context.task.task_directory;
-    assert_eq!(context.task.result_file,format!("{dir}/result.md"));
+    assert_eq!(context.task.result_file, format!("{dir}/result.md"));
     let round_facts = if let Some(progress) = &context.task.progress_file {
         assert_eq!(progress, &format!("{dir}/rounds/1/progress.json"));
         format!("Current Round: 1\nProgress file: {progress}\n")
-    } else { "Current Round: none\n".to_owned() };
+    } else {
+        "Current Round: none\n".to_owned()
+    };
     assert_eq!(context.task.runtime_facts, format!("Task directory: {dir}\nRounds directory: {dir}/rounds\n{round_facts}Result file: {dir}/result.md\n"));
 
     // The Markdown rendering has exactly the four fixed headings in order.
@@ -217,9 +219,9 @@ async fn context_is_identical_offline_and_after_a_worker_restart() {
     let original = context(&home, TASK_ID);
     let original_context = original.context.clone().expect("context");
     assert_eq!(
-        context(&home, TASK_ID).context,
-        original.context,
-        "repeat reads are identical"
+        stable_context(&context(&home, TASK_ID).context.expect("context")),
+        stable_context(&original_context),
+        "repeat reads of the claim-captured input are identical"
     );
 
     // Stop the Worker, then read again with the Hub unavailable: the record alone answers.
@@ -237,17 +239,44 @@ async fn context_is_identical_offline_and_after_a_worker_restart() {
     );
 
     // Restart with an unreachable Hub: the control socket still serves the reloaded record
-    // and never contacts the Hub, so the Context is identical offline.
+    // and never contacts the Hub, so the immutable Context is identical offline.
     let (worker, shutdown) = spawn_worker_at(&home, "http://127.0.0.1:9");
     wait_for_socket(&home).await;
-    let after_restart = context(&home, TASK_ID);
-    assert!(after_restart.local_receipt, "{:?}", after_restart.outcome);
+    // Restart recovery observes the ended execution and settles its Round. Wait for that
+    // durable transition before reading: an idle Task exposes no current Round Progress path.
+    let after_restart = {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let candidate = context(&home, TASK_ID);
+            assert!(candidate.local_receipt, "{:?}", candidate.outcome);
+            let candidate = candidate.context.expect("context");
+            if candidate.task.progress_file.is_none() {
+                break candidate;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the ended execution never settled its Round: {}",
+                candidate.task.runtime_facts
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
     assert_eq!(
-        after_restart.context.expect("context"),
-        original_context,
-        "the Context is identical offline after a restart"
+        stable_context(&after_restart),
+        stable_context(&original_context),
+        "the claim-captured input is identical offline after a restart"
     );
     support::stop_worker(worker, shutdown).await;
+}
+
+/// The immutable claim-captured input: scoped Prompts, Task definition, and system-owned
+/// paths. Runtime facts are intentionally excluded because the open Round (and therefore the
+/// Round-local Progress path) legitimately changes as the execution starts and settles.
+fn stable_context(context: &protocol::TaskContext) -> protocol::TaskContext {
+    let mut stable = context.clone();
+    stable.task.progress_file = None;
+    stable.task.runtime_facts = String::new();
+    stable
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -260,10 +289,14 @@ async fn a_claim_replay_does_not_change_the_stored_snapshot() {
     let original = context(&home, TASK_ID).context.expect("context");
 
     // A replayed wakeup names an already-registered Task; the Worker must ignore it and keep
-    // the stored snapshot, even if the Hub's current snapshot text differs.
+    // the stored snapshot, even if the Hub's current snapshot text differs. Runtime facts are
+    // excluded because the open Round legitimately changes with actual execution.
     hub.send_frame(support::wakeup_frame(TASK_ID));
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(context(&home, TASK_ID).context.expect("context"), original);
+    assert_eq!(
+        stable_context(&context(&home, TASK_ID).context.expect("context")),
+        stable_context(&original)
+    );
 
     support::stop_worker(worker, shutdown).await;
 }

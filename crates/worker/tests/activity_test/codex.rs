@@ -4,12 +4,11 @@
 use protocol as p;
 use serde_json::json;
 
-use super::support::{events, parse, stream, summaries, usage, CODEX};
+use super::support::{parse, stream, usage, CODEX};
 
 #[test]
 fn codex_stream_projects_turns_items_and_command_exit() {
-    let (projected, facts) = parse(execution::HarnessKind::Codex, CODEX);
-    let events = events(projected.clone());
+    let (events, facts) = parse(execution::HarnessKind::Codex, CODEX);
 
     // Two turns: started and completed each.
     assert_eq!(
@@ -63,8 +62,24 @@ fn codex_stream_projects_turns_items_and_command_exit() {
         "startup prompt excluded, later user input kept"
     );
 
-    // The latest completed agent message is the Summary.
-    assert_eq!(summaries(&projected), vec!["BYE"]);
+    // The latest completed agent message is the observed Round output; a turn's trailing
+    // text is never projected as a separate item.
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                &event.data,
+                p::ActivityData::Message(data)
+                    if data.role == p::MessageRole::Assistant
+                        && data.status == p::ActivityStatus::Completed
+            ))
+            .filter_map(|event| match &event.data {
+                p::ActivityData::Message(data) => Some(data.text.as_str()),
+                _ => None,
+            })
+            .next_back(),
+        Some("BYE")
+    );
     assert_eq!(facts.model.as_deref(), Some("group/deepseek"));
     assert_eq!(
         facts.session_id.as_deref(),
@@ -80,7 +95,7 @@ fn codex_stream_projects_turns_items_and_command_exit() {
 }
 
 #[test]
-fn codex_errors_and_unknown_item_types_are_projected_without_becoming_a_summary() {
+fn codex_errors_and_unknown_item_types_are_projected_without_becoming_messages() {
     let stream = [
         json!({"method":"thread/started","params":{"thread":{"id":"th","model":"gpt-1"}}}),
         json!({"method":"item/completed","params":{"item":{"id":"e1","type":"error","message":"bad tool"},"threadId":"th","turnId":"tu"}}),
@@ -92,8 +107,7 @@ fn codex_errors_and_unknown_item_types_are_projected_without_becoming_a_summary(
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, facts) = parse(execution::HarnessKind::Codex, &stream);
-    let events = events(projected);
+    let (events, facts) = parse(execution::HarnessKind::Codex, &stream);
 
     assert!(events.iter().any(|event| matches!(
         &event.data,
@@ -126,8 +140,8 @@ fn codex_reasoning_has_unknown_duration_and_never_projects_lying_text() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, _) = parse(execution::HarnessKind::Codex, &stream);
-    let reasoning = events(projected)
+    let (events, _) = parse(execution::HarnessKind::Codex, &stream);
+    let reasoning = events
         .into_iter()
         .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
         .expect("a reasoning item");
@@ -155,8 +169,8 @@ fn codex_reasoning_projects_the_app_server_string_summary_and_never_raw_content(
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, _) = parse(execution::HarnessKind::Codex, &stream);
-    let reasoning = events(projected)
+    let (events, _) = parse(execution::HarnessKind::Codex, &stream);
+    let reasoning = events
         .into_iter()
         .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
         .expect("a reasoning item");
@@ -189,8 +203,7 @@ fn codex_responses_and_server_requests_never_become_activity() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, facts) = parse(execution::HarnessKind::Codex, &stream);
-    let events = events(projected);
+    let (events, facts) = parse(execution::HarnessKind::Codex, &stream);
     super::shared::assert_no_control_activity(&events);
     assert!(events.is_empty(), "no Activity from protocol records");
     assert_eq!(facts.session_id.as_deref(), Some("th"));
@@ -247,7 +260,7 @@ fn codex_run_facts_follow_only_the_opened_thread() {
     ]
     .map(|line| line.to_string())
     .join("\n");
-    let (projected, facts) = parse(execution::HarnessKind::Codex, &lines);
+    let (events, facts) = parse(execution::HarnessKind::Codex, &lines);
     assert_eq!(facts.session_id.as_deref(), Some("th_main"));
     assert_eq!(facts.model.as_deref(), Some("m-main"));
     assert_eq!(
@@ -256,7 +269,6 @@ fn codex_run_facts_follow_only_the_opened_thread() {
         "only this thread's usage"
     );
     assert_eq!(facts.usage.output_tokens, Some(2));
-    let events = events(projected);
     let turn_starts = events
         .iter()
         .filter(|event| {
@@ -290,8 +302,7 @@ fn codex_agent_delta_targeting_a_non_message_item_is_ignored() {
         // Same item id, but the item that was started is a command, not a message.
         json!({"method":"item/agentMessage/delta","params":{"itemId":"c1","delta":"leaked text","threadId":"th","turnId":"tu"}}),
     ];
-    let (projected, _) = parse(execution::HarnessKind::Codex, &stream(&records));
-    let events = events(projected);
+    let (events, _) = parse(execution::HarnessKind::Codex, &stream(&records));
 
     let command_events: Vec<_> = events
         .iter()
@@ -324,9 +335,9 @@ fn codex_agent_delta_for_an_unknown_item_id_emits_nothing() {
     let records = [
         json!({"method":"item/agentMessage/delta","params":{"itemId":"never-started","delta":"x","threadId":"th","turnId":"tu"}}),
     ];
-    let (projected, _) = parse(execution::HarnessKind::Codex, &stream(&records));
+    let (events, _) = parse(execution::HarnessKind::Codex, &stream(&records));
     assert!(
-        events(projected).is_empty(),
+        events.is_empty(),
         "a delta for an unknown item yields no Activity event"
     );
 }
@@ -342,8 +353,8 @@ fn codex_consecutive_agent_deltas_accumulate_into_the_completed_message() {
         json!({"method":"item/agentMessage/delta","params":{"itemId":"m1","delta":"world","threadId":"th","turnId":"tu"}}),
         json!({"method":"item/completed","params":{"item":{"id":"m1","type":"agentMessage","text":"Hello, world"},"threadId":"th","turnId":"tu"}}),
     ];
-    let (projected, _) = parse(execution::HarnessKind::Codex, &stream(&records));
-    let messages: Vec<_> = events(projected)
+    let (events, _) = parse(execution::HarnessKind::Codex, &stream(&records));
+    let messages: Vec<_> = events
         .into_iter()
         .filter_map(|event| match event.data {
             p::ActivityData::Message(data) if data.role == p::MessageRole::Assistant => {
@@ -380,8 +391,8 @@ fn codex_agent_delta_bounds_the_snapshot_but_keeps_the_complete_message() {
         json!({"method":"item/agentMessage/delta","params":{"itemId":"m1","delta":second,"threadId":"th","turnId":"tu"}}),
         json!({"method":"item/completed","params":{"item":{"id":"m1","type":"agentMessage","text":total},"threadId":"th","turnId":"tu"}}),
     ];
-    let (projected, _) = parse(execution::HarnessKind::Codex, &stream(&records));
-    let messages: Vec<(String, p::ActivityStatus)> = events(projected)
+    let (events, _) = parse(execution::HarnessKind::Codex, &stream(&records));
+    let messages: Vec<(String, p::ActivityStatus)> = events
         .into_iter()
         .filter_map(|event| match event.data {
             p::ActivityData::Message(data) if data.role == p::MessageRole::Assistant => {

@@ -88,7 +88,7 @@ pub(crate) async fn run(
     let task_dir = task_dir.clone();
     let model = model.clone();
     let startup_prompt = startup_prompt.clone();
-    let lines = follow::follow(events_path.clone(), *start_offset);
+    let lines = follow::follow(events_path.clone(), *start_offset, launch.phase.clone());
     let mut driver = Driver::new(launch, published, lines);
     if let Err(failure) = open_session(
         &mut driver,
@@ -183,6 +183,16 @@ impl Driver {
             tokio::select! {
                 biased;
                 _ = stopped(&mut self.phase) => {
+                    // A short-lived process can write its final result and exit within
+                    // one follower poll. Drain complete records, never infer settlement
+                    // from EOF. A live descendant cannot hold this loop indefinitely.
+                    self.published.send_replace(None);
+                    let drain = async {
+                        while let Some(record) = self.lines.recv().await {
+                            self.on_record(&record).await;
+                        }
+                    };
+                    let _ = tokio::time::timeout(PERSIST_BOUND, drain).await;
                     let actions = self.machine.exited();
                     self.perform(actions).await;
                     return;
@@ -295,12 +305,20 @@ impl Driver {
                         continue;
                     }
                     if let Some(reply) = self.replies.remove(&call) {
+                        publish(&self.machine, &self.published);
                         let _ = reply.send(answer);
                     }
                 }
                 Action::Arm { timer, after } => self.timers.push((Instant::now() + after, timer)),
                 Action::Lifecycle { event, end_offset } => {
                     self.emit_lifecycle(event, end_offset).await;
+                    if self.persistence_lost {
+                        self.replies.clear();
+                        self.published.send_replace(None);
+                        self.stdin = None;
+                        self.terminate();
+                        return;
+                    }
                 }
             }
         }
@@ -429,7 +447,7 @@ mod tests {
         let execution_ref: ExecutionRef = spawned.execution_ref.clone();
         let registry = Arc::new(Registry::default());
         // The follower cannot open its file, so no native record will ever arrive.
-        let opened = registry.start(NativeLaunch {
+        let (opened, _driver) = registry.start(NativeLaunch {
             harness: HarnessKind::Claude.harness(),
             task_id,
             execution_ref: execution_ref.clone(),

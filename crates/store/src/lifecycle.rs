@@ -9,8 +9,8 @@
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use protocol::{
-    ActivityData, ActivityItem, ActivityStatus, HubEventEnvelope, LifecycleEvent,
-    LifecycleReceipt, LifecycleReport, MessageRole, RoundEndReason, TaskId, TaskStatus, WorkerId,
+    ActivityData, ActivityItem, ActivityStatus, HubEventEnvelope, LifecycleEvent, LifecycleReceipt,
+    LifecycleReport, MessageRole, RoundEndReason, TaskId, TaskStatus, WorkerId,
 };
 
 use crate::error::StoreError;
@@ -41,7 +41,8 @@ pub fn record_lifecycle(
     crate::access::require_claimant(&tx, &task, worker_id)?;
     let claim = task.claim.as_ref().ok_or(StoreError::InvalidTransition)?;
     // Exact retry first: a lost ACK must be recoverable even after Finish released the claim.
-    if report.seq == claim.lifecycle_seq && claim.lifecycle_digest.as_deref() == Some(digest.as_str())
+    if report.seq == claim.lifecycle_seq
+        && claim.lifecycle_digest.as_deref() == Some(digest.as_str())
     {
         return Ok((
             LifecycleReceipt {
@@ -159,7 +160,9 @@ fn apply(
             // an accepted idle input) or from `closing` for a previously accepted pending
             // start. It is never legal directly from `idle` or `running`.
             match task.status {
-                Some(TaskStatus::Starting) | Some(TaskStatus::Closing) | Some(TaskStatus::Cancelled) => {}
+                Some(TaskStatus::Starting)
+                | Some(TaskStatus::Closing)
+                | Some(TaskStatus::Cancelled) => {}
                 _ => return Err(StoreError::InvalidTransition),
             }
             if !matches_pending(claim, request_id.as_deref()) {
@@ -273,7 +276,9 @@ fn apply(
                 // Cancelled already: release the claim, never rewrite the terminal status.
             } else {
                 match task.status {
-                    Some(TaskStatus::Starting) | Some(TaskStatus::Idle) | Some(TaskStatus::Closing) => {
+                    Some(TaskStatus::Starting)
+                    | Some(TaskStatus::Idle)
+                    | Some(TaskStatus::Closing) => {
                         transition_task(tx, task, TaskStatus::Finished, observed)?;
                         task.status = Some(TaskStatus::Finished);
                     }
@@ -311,7 +316,11 @@ fn validate_output(item: &ActivityItem, round_number: u32) -> Result<(), StoreEr
             if message.role == MessageRole::Assistant
                 && message.status == ActivityStatus::Completed => {}
         ActivityData::Output(_) => {}
-        _ => return Err(StoreError::invalid("the Round output is not a complete final output")),
+        _ => {
+            return Err(StoreError::invalid(
+                "the Round output is not a complete final output",
+            ))
+        }
     }
     Ok(())
 }

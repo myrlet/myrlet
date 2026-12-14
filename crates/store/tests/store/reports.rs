@@ -202,7 +202,10 @@ async fn round_progress_distinguishes_unreported_empty_and_skipped_plans() {
         .into_iter()
         .find(|task| task.id == record.id)
         .unwrap();
-    assert_eq!((listed.rounds.known_steps, listed.rounds.completed_steps), (0, 0));
+    assert_eq!(
+        (listed.rounds.known_steps, listed.rounds.completed_steps),
+        (0, 0)
+    );
 
     // An accepted plan has two terminal steps of three.
     let plan: ProgressReportRequest = serde_json::from_value(serde_json::json!({
@@ -226,7 +229,10 @@ async fn round_progress_distinguishes_unreported_empty_and_skipped_plans() {
         vec![1, 2, 3],
         "detail keeps every distinct status in index order"
     );
-    assert_eq!((round.summary.completed_steps, round.summary.known_steps), (2, 3));
+    assert_eq!(
+        (round.summary.completed_steps, round.summary.known_steps),
+        (2, 3)
+    );
     let listed = store
         .list_tasks(list_limit(10))
         .await
@@ -254,7 +260,10 @@ async fn round_progress_distinguishes_unreported_empty_and_skipped_plans() {
         .unwrap();
     let round = store.task_round(record.id, 1).await.unwrap();
     assert_eq!(round.progress.as_deref(), Some(&[][..]));
-    assert_eq!((round.summary.completed_steps, round.summary.known_steps), (0, 0));
+    assert_eq!(
+        (round.summary.completed_steps, round.summary.known_steps),
+        (0, 0)
+    );
 }
 
 #[tokio::test]
@@ -350,7 +359,10 @@ async fn progress_and_result_are_independent_latest_values() {
         .await
         .unwrap();
     let round = store.task_round(record.id.clone(), 1).await.unwrap();
-    assert_eq!((round.summary.completed_steps, round.summary.known_steps), (0, 1));
+    assert_eq!(
+        (round.summary.completed_steps, round.summary.known_steps),
+        (0, 1)
+    );
     let detail = store.get_task(record.id.clone()).await.unwrap();
     assert_eq!(
         detail

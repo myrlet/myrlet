@@ -51,6 +51,19 @@ export function isLiveState(task: TaskState): boolean {
 }
 
 /**
+ * Whether a Task still holds the Worker/Slot claim. A live Task holds it; a
+ * terminal Task whose cancellation or finish is not yet safely confirmed keeps
+ * a protected claim until the release stamp exists. Occupancy must follow this,
+ * not the display status.
+ */
+export function holdsClaim(task: {
+  readonly claimedWorkerId: string | null;
+  readonly claimReleasedAtMs: number | null;
+}): boolean {
+  return task.claimedWorkerId !== null && task.claimReleasedAtMs === null;
+}
+
+/**
  * Whether the reported state describes live execution that may still do work.
  * `idle` is availability between Rounds, `closing` drains accepted work, and
  * `starting` may begin; none proves completion. Terminal states never do.

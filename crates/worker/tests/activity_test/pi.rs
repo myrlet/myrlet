@@ -5,12 +5,11 @@
 use protocol as p;
 use serde_json::json;
 
-use super::support::{events, parse, summaries, usage, PI};
+use super::support::{parse, usage, PI};
 
 #[test]
 fn pi_stream_reconciles_tool_representations_and_counts_completed_edits() {
-    let (projected, facts) = parse(execution::HarnessKind::Pi, PI);
-    let events = events(projected.clone());
+    let (events, facts) = parse(execution::HarnessKind::Pi, PI);
 
     // Session, agent and turn boundaries.
     for scope in [
@@ -99,8 +98,23 @@ fn pi_stream_reconciles_tool_representations_and_counts_completed_edits() {
         "protocol records are not Activity"
     );
 
-    // The Summary is the latest assistant message, across turns.
-    assert_eq!(summaries(&projected), vec!["BYE"]);
+    // The latest completed assistant message across turns is the observed Round output.
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                &event.data,
+                p::ActivityData::Message(data)
+                    if data.role == p::MessageRole::Assistant
+                        && data.status == p::ActivityStatus::Completed
+            ))
+            .filter_map(|event| match &event.data {
+                p::ActivityData::Message(data) => Some(data.text.as_str()),
+                _ => None,
+            })
+            .next_back(),
+        Some("BYE")
+    );
     assert_eq!(facts.model.as_deref(), Some("group/deepseek"));
     // The session id comes from the `get_state` reply.
     assert_eq!(
@@ -146,8 +160,7 @@ fn pi_message_roles_follow_the_native_role_and_the_startup_prompt_is_excluded() 
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, _) = parse(execution::HarnessKind::Pi, &stream);
-    let events = events(projected.clone());
+    let (events, _) = parse(execution::HarnessKind::Pi, &stream);
 
     let roles = |text: &str| {
         events
@@ -200,8 +213,24 @@ fn pi_message_roles_follow_the_native_role_and_the_startup_prompt_is_excluded() 
     assert_eq!(roles("All done."), vec![p::MessageRole::Assistant]);
     assert_eq!(roles("Thanks."), vec![p::MessageRole::User]);
 
-    // Only the latest assistant text is eligible as the Deliverable Summary.
-    assert_eq!(summaries(&projected), vec!["All done."]);
+    // Only a complete assistant message is the observed Round output; the earlier turn's text
+    // is not carried forward.
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                &event.data,
+                p::ActivityData::Message(data)
+                    if data.role == p::MessageRole::Assistant
+                        && data.status == p::ActivityStatus::Completed
+            ))
+            .filter_map(|event| match &event.data {
+                p::ActivityData::Message(data) => Some(data.text.as_str()),
+                _ => None,
+            })
+            .next_back(),
+        Some("All done.")
+    );
 }
 
 #[test]
@@ -216,8 +245,8 @@ fn pi_thinking_without_a_designated_summary_projects_no_display_text() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, _) = parse(execution::HarnessKind::Pi, &stream);
-    let reasoning: Vec<_> = events(projected)
+    let (events, _) = parse(execution::HarnessKind::Pi, &stream);
+    let reasoning: Vec<_> = events
         .into_iter()
         .filter(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
         .collect();
@@ -247,8 +276,7 @@ fn pi_completion_only_observation_is_still_visible_with_its_native_name() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, _) = parse(execution::HarnessKind::Pi, &stream);
-    let events = events(projected);
+    let (events, _) = parse(execution::HarnessKind::Pi, &stream);
     let command = events
         .iter()
         .find(|event| matches!(event.data, p::ActivityData::ToolCall(_)))
@@ -277,8 +305,7 @@ fn pi_protocol_records_supply_facts_but_never_become_activity() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, facts) = parse(execution::HarnessKind::Pi, &stream);
-    let events = events(projected);
+    let (events, facts) = parse(execution::HarnessKind::Pi, &stream);
     super::shared::assert_no_control_activity(&events);
     assert_eq!(
         facts.session_id.as_deref(),

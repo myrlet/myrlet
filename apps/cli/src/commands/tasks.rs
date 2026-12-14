@@ -218,9 +218,7 @@ pub(super) async fn coordinate<W: Write>(
                 .rounds(&TaskId::new(id), after, limit)
                 .await
                 .map_err(runtime)?;
-            render(stdout, &page, json, |out| {
-                output::round_list(out, &page)
-            })
+            render(stdout, &page, json, |out| output::round_list(out, &page))
         }
         TasksCommand::Eligibility { id } => {
             let eligibility = client
@@ -445,7 +443,8 @@ fn validate_control_reply(
     task_id: &TaskId,
     request: &protocol::TaskControlRequest,
 ) -> Result<(), CliError> {
-    if &reply.task_id != task_id || reply.request_id != request.request_id
+    if &reply.task_id != task_id
+        || reply.request_id != request.request_id
         || reply.operation != request.operation
     {
         return Err(CliError::Runtime(

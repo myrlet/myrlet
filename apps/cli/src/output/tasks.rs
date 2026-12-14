@@ -53,7 +53,10 @@ pub fn task_read<W: Write>(out: &mut W, read: &TaskReadResponse) -> io::Result<(
 
 /// Print one Round page, ascending by number.
 pub fn round_list<W: Write>(out: &mut W, page: &RoundPage) -> io::Result<()> {
-    writeln!(out, "NUMBER | STATE | STARTED-AT-MS | ENDED-AT-MS | STEPS | REQUEST")?;
+    writeln!(
+        out,
+        "NUMBER | STATE | STARTED-AT-MS | ENDED-AT-MS | STEPS | REQUEST"
+    )?;
     for round in &page.rounds {
         let state = round
             .reason
@@ -343,7 +346,10 @@ fn write_claim<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()> {
 
 /// Print the bounded Task summary page.
 pub fn task_list<W: Write>(out: &mut W, page: &TaskListResponse) -> io::Result<()> {
-    writeln!(out, "ID | STATUS | CLAIM | ROUNDS | ACTIVITY | SPACE | TITLE")?;
+    writeln!(
+        out,
+        "ID | STATUS | CLAIM | ROUNDS | ACTIVITY | SPACE | TITLE"
+    )?;
     for task in &page.tasks {
         let claim = task
             .claimed_worker_id
@@ -523,11 +529,9 @@ fn activity_item<W: Write>(out: &mut W, item: &ActivityItem) -> io::Result<()> {
         ActivityData::Error(data) => {
             writeln!(out, "  [{seq}] error {}", sanitize_terminal(&data.text))
         }
-        ActivityData::Output(data) => writeln!(
-            out,
-            "  [{seq}] output {}",
-            sanitize_terminal(&data.text)
-        ),
+        ActivityData::Output(data) => {
+            writeln!(out, "  [{seq}] output {}", sanitize_terminal(&data.text))
+        }
         ActivityData::Unknown(data) => writeln!(
             out,
             "  [{seq}] unknown {} count={}",

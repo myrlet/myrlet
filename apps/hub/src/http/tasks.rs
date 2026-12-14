@@ -247,8 +247,8 @@ fn presence(
     };
     let online = state.is_online(worker);
     // A released claim, or a terminal Task, can never expose a live control channel.
-    let actionable = claim_released_at_ms.is_none()
-        && state_kind.is_some_and(|kind| !kind.is_terminal());
+    let actionable =
+        claim_released_at_ms.is_none() && state_kind.is_some_and(|kind| !kind.is_terminal());
     let control = actionable && state.proves_live_control(worker, task_id);
     (online, control)
 }
@@ -270,7 +270,10 @@ pub async fn task_activity(
         } = query::task_activity(query)?;
         let task_id = ids::task_id(task_id)?;
         if caller.is_global() {
-            let page = state.store.task_activity(task_id, after, limit, round).await?;
+            let page = state
+                .store
+                .task_activity(task_id, after, limit, round)
+                .await?;
             return Ok(Json(page).into_response());
         }
         let worker_id = caller.worker_scope()?;

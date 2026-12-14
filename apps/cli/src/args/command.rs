@@ -159,13 +159,26 @@ pub enum ListCommand {
 
 /// `show <target>`.
 pub enum ShowCommand {
-    Message { id: String },
-    Task { id: String },
+    Message {
+        id: String,
+    },
+    Task {
+        id: String,
+    },
     /// One Round of a Task, with its latest Progress and Result.
-    Round { id: String, number: u32 },
-    Worker { id: String },
-    Space { id: String },
-    Prompt { id: String },
+    Round {
+        id: String,
+        number: u32,
+    },
+    Worker {
+        id: String,
+    },
+    Space {
+        id: String,
+    },
+    Prompt {
+        id: String,
+    },
     Policy,
 }
 

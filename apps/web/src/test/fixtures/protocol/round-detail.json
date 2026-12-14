@@ -1,0 +1,33 @@
+{
+  "taskId": "ABCDEFGHJKMNPQ02",
+  "number": 1,
+  "startedAtMs": 1797120311000,
+  "endedAtMs": 1797120331000,
+  "reason": "idle",
+  "requestId": null,
+  "usage": {
+    "inputTokens": 1000,
+    "outputTokens": 500,
+    "cacheReadTokens": null,
+    "cacheWriteTokens": null,
+    "reasoningTokens": null
+  },
+  "completedSteps": 1,
+  "knownSteps": 3,
+  "hasResult": true,
+  "progress": [
+    {
+      "index": 1,
+      "title": "Download",
+      "status": "done",
+      "estimateMin": 1
+    },
+    {
+      "index": 2,
+      "title": "Verify checksum",
+      "status": "running",
+      "estimateMin": 2
+    }
+  ],
+  "result": "# Round 1\n\nVerification complete."
+}

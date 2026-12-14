@@ -13,10 +13,13 @@ impl Machine {
         delivery: Option<AppendDelivery>,
         after_round: Option<u32>,
     ) {
-        self.calls.insert(call, PendingAnswer {
-            request_id: request_id.to_owned(),
-            correlation: running_correlation(self.open_round),
-        });
+        self.calls.insert(
+            call,
+            PendingAnswer {
+                request_id: request_id.to_owned(),
+                correlation: running_correlation(self.open_round),
+            },
+        );
         let steer = delivery == Some(AppendDelivery::Steer);
         // The Hub rejects a blank message before relaying, so this is a contract guard for
         // a malformed payload rather than an ordinary client path.
@@ -114,10 +117,13 @@ impl Machine {
     /// accepted follow-ups through the ordinary `advance` path. A repeated Close is
     /// idempotent: it never reopens or interrupts the execution.
     pub(super) fn on_close(&mut self, call: Call, request_id: &str) {
-        self.calls.insert(call, PendingAnswer {
-            request_id: request_id.to_owned(),
-            correlation: running_correlation(self.open_round),
-        });
+        self.calls.insert(
+            call,
+            PendingAnswer {
+                request_id: request_id.to_owned(),
+                correlation: running_correlation(self.open_round),
+            },
+        );
         if self.ended {
             self.reply(
                 call,

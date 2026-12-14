@@ -103,7 +103,9 @@ impl Owner<'_> {
             .expect("run owner myrlet cli");
         (
             output.status.code().unwrap_or(-1),
-            serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{args:?}: {}", String::from_utf8_lossy(&output.stderr))),
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|_| {
+                panic!("{args:?}: {}", String::from_utf8_lossy(&output.stderr))
+            }),
         )
     }
 
@@ -138,12 +140,7 @@ impl Owner<'_> {
 ///
 /// `request_id` is the exact accepted idle input that started the Round, or `None` for the
 /// initial launch. Re-read the original message and Progress even after later Rounds.
-fn assert_round(
-    owner: &Owner<'_>,
-    task: &str,
-    round: u32,
-    request_id: Option<&str>,
-) -> Value {
+fn assert_round(owner: &Owner<'_>, task: &str, round: u32, request_id: Option<&str>) -> Value {
     let detail = owner.round(task, round);
     assert_eq!(detail["taskId"], json!(task), "detail: {detail}");
     assert_eq!(detail["number"], json!(round), "detail: {detail}");
@@ -155,7 +152,10 @@ fn assert_round(
         "the Round names the exact input that began it: {detail}"
     );
     // Round Result is this Round's actual final output, never carried over.
-    assert_eq!(detail["result"], format!("REVIEWFIX-MARKER {task} round {round}"));
+    assert_eq!(
+        detail["result"],
+        format!("REVIEWFIX-MARKER {task} round {round}")
+    );
     // Round-local Progress is the latest snapshot of this Round.
     assert_eq!(
         detail["progress"][0]["title"],
@@ -227,15 +227,38 @@ async fn owner_drives_three_round_review_fix_on_two_manual_live_tasks() {
         "--permission-tier",
         "owner",
     ]);
-    let owner = Owner { cli: cli(&cli_bin, &home, &hub_url) };
+    let owner = Owner {
+        cli: cli(&cli_bin, &home, &hub_url),
+    };
     let submit = |role: &str, prompt: &str| {
-        let receipt = owner.run(&["submit", "--idempotency-key", role, "--title", role, "--prompt", prompt,
-            "--capability", "review", "--completion-policy", "manual", "--timeout-seconds", "300"]);
+        let receipt = owner.run(&[
+            "submit",
+            "--idempotency-key",
+            role,
+            "--title",
+            role,
+            "--prompt",
+            prompt,
+            "--capability",
+            "review",
+            "--completion-policy",
+            "manual",
+            "--timeout-seconds",
+            "300",
+        ]);
         assert_eq!(receipt["ownerWorkerId"], worker_id);
         let id = receipt["id"].as_str().unwrap().to_owned();
         let (code, result) = owner.try_run(&["watch", &id, "--until", "idle", "--timeout", "15"]);
         let state = owner.show(&id);
-        assert_eq!(code, 0, "{result}: status={} rounds={} online={} control={}",state["task"]["status"],state["task"]["rounds"],state["task"]["workerOnline"],state["task"]["controlAvailable"]);
+        assert_eq!(
+            code,
+            0,
+            "{result}: status={} rounds={} online={} control={}",
+            state["task"]["status"],
+            state["task"]["rounds"],
+            state["task"]["workerOnline"],
+            state["task"]["controlAvailable"]
+        );
         assert_eq!(result["outcome"], "idle");
         let task = owner.show(&id)["task"].clone();
         assert!(task["claimReleasedAtMs"].is_null());
@@ -243,57 +266,85 @@ async fn owner_drives_three_round_review_fix_on_two_manual_live_tasks() {
         assert_eq!(task["workerOnline"], true);
         assert_round(&owner, &id, 1, None);
         assert_eq!(owner.result(&id), format!("# Review {id}\n\n- round 1\n"));
-        (id,task["slotId"].clone())
+        (id, task["slotId"].clone())
     };
     let (dev, dev_slot) = submit("Developer", "Implement the change");
     let first = owner.round(&dev, 1);
-    let (reviewer, rev_slot) = submit("Reviewer", &format!("Review {}", first["result"].as_str().unwrap()));
+    let (reviewer, rev_slot) = submit(
+        "Reviewer",
+        &format!("Review {}", first["result"].as_str().unwrap()),
+    );
     assert_ne!(dev_slot, rev_slot);
     let append = |id: &str, prior: u32, message: String| {
         let next = prior + 1;
         let request = format!("{id}-{next}");
-        let receipt = owner.run(&["append",id,"--message",&message,"--request-id",&request,"--after-round",&prior.to_string(),"--wait","--timeout","40"]);
+        let receipt = owner.run(&[
+            "append",
+            id,
+            "--message",
+            &message,
+            "--request-id",
+            &request,
+            "--after-round",
+            &prior.to_string(),
+            "--wait",
+            "--timeout",
+            "40",
+        ]);
         assert_eq!(receipt["outcome"], "settled", "{receipt}");
-        assert_eq!(receipt["requestId"],request);
+        assert_eq!(receipt["requestId"], request);
         assert_eq!(receipt["round"], next);
-        assert_eq!(owner.watch(id,&["--round",&next.to_string()],"10")["outcome"], "round");
-        let round = assert_round(&owner,id,next,Some(&request));
-        let expected = if next == 2 {format!("# Review {id}\n\n- round 1\n- round 2 appended\n")} else {format!("# Review {id} final\n")};
+        assert_eq!(
+            owner.watch(id, &["--round", &next.to_string()], "10")["outcome"],
+            "round"
+        );
+        let round = assert_round(&owner, id, next, Some(&request));
+        let expected = if next == 2 {
+            format!("# Review {id}\n\n- round 1\n- round 2 appended\n")
+        } else {
+            format!("# Review {id} final\n")
+        };
         assert_eq!(owner.result(id), expected);
         round["result"].as_str().unwrap().to_owned()
     };
-    let mut findings = owner.round(&reviewer,1)["result"].as_str().unwrap().to_owned();
+    let mut findings = owner.round(&reviewer, 1)["result"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     for prior in 1..=2 {
-        let revised = append(&dev,prior,format!("Fix these findings: {findings}"));
-        findings = append(&reviewer,prior,format!("Review this revision: {revised}"));
+        let revised = append(&dev, prior, format!("Fix these findings: {findings}"));
+        findings = append(&reviewer, prior, format!("Review this revision: {revised}"));
     }
-    let (code, stale) = owner.try_run(&["append",&dev,"--message","stale","--after-round","1"]);
-    assert_ne!(code,0);
-    assert_eq!(stale["outcome"],"rejected");
-    assert_eq!(stale["reason"],"roundMismatch");
-    for id in [&dev,&reviewer] {
-        assert_eq!(owner.run(&["close",id])["outcome"],"accepted");
+    let (code, stale) =
+        owner.try_run(&["append", &dev, "--message", "stale", "--after-round", "1"]);
+    assert_ne!(code, 0);
+    assert_eq!(stale["outcome"], "rejected");
+    assert_eq!(stale["reason"], "roundMismatch");
+    for id in [&dev, &reviewer] {
+        assert_eq!(owner.run(&["close", id])["outcome"], "accepted");
     }
-    for (id, slot) in [(&dev,dev_slot),(&reviewer,rev_slot)] {
-        assert_eq!(owner.watch(id,&[],"30")["outcome"],"terminal");
-        let task=owner.show(id)["task"].clone();
-        assert_eq!(task["status"],"finished");
-        assert_eq!(task["slotId"],slot);
+    for (id, slot) in [(&dev, dev_slot), (&reviewer, rev_slot)] {
+        assert_eq!(owner.watch(id, &[], "30")["outcome"], "terminal");
+        let task = owner.show(id)["task"].clone();
+        assert_eq!(task["status"], "finished");
+        assert_eq!(task["slotId"], slot);
         assert!(task["claimReleasedAtMs"].is_number());
         assert!(task["rounds"]["current"].is_null());
-        for key in ["observed","settled","completedSteps","knownSteps"] {assert_eq!(task["rounds"][key],3,"{task}");}
-        assert_eq!(task["rounds"]["usage"]["inputTokens"],600);
-        assert_eq!(task["rounds"]["usage"]["outputTokens"],60);
-        let page=owner.rounds(id);
+        for key in ["observed", "settled", "completedSteps", "knownSteps"] {
+            assert_eq!(task["rounds"][key], 3, "{task}");
+        }
+        assert_eq!(task["rounds"]["usage"]["inputTokens"], 600);
+        assert_eq!(task["rounds"]["usage"]["outputTokens"], 60);
+        let page = owner.rounds(id);
         assert!(page["nextAfter"].is_null());
-        assert_eq!(page["rounds"].as_array().unwrap().len(),3);
+        assert_eq!(page["rounds"].as_array().unwrap().len(), 3);
         for n in 1..=3 {
-            assert_eq!(page["rounds"][n-1]["number"], n);
-            let request=(n>1).then(||format!("{id}-{n}"));
-            assert_round(&owner,id,n as u32,request.as_deref());
+            assert_eq!(page["rounds"][n - 1]["number"], n);
+            let request = (n > 1).then(|| format!("{id}-{n}"));
+            assert_round(&owner, id, n as u32, request.as_deref());
         }
     }
-    assert_eq!(crate::harness::worker_json(&admin)["activeTasks"],0);
-    shutdown(&mut worker.0,"worker");
-    shutdown(&mut hub_guard.0,"hub");
+    assert_eq!(crate::harness::worker_json(&admin)["activeTasks"], 0);
+    shutdown(&mut worker.0, "worker");
+    shutdown(&mut hub_guard.0, "hub");
 }

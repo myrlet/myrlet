@@ -224,6 +224,35 @@ describe("ByWorkerCanvas", () => {
     expect(container.querySelector(".worker-cluster")).not.toBeNull();
   });
 
+  it("keeps a cancelled Task's protected claim in its Worker lane until release", () => {
+    const worker = makeWorker("w_protect", { name: "protect-box", online: true, activeTasks: 1 });
+    const protectedClaim = makeSnapshot("t_protected", {
+      title: "Cancelled but claimed",
+      status: "cancelled",
+      claimedWorkerId: "w_protect",
+      claimReleasedAtMs: null,
+      slotId: "slot-1",
+    });
+    const released = makeSnapshot("t_released", {
+      title: "Cancelled and released",
+      status: "cancelled",
+      claimedWorkerId: "w_protect",
+      claimReleasedAtMs: 5_000,
+      slotId: "slot-2",
+    });
+    const { container } = render(
+      <ByWorkerCanvas
+        tasks={[protectedClaim, released]}
+        workers={[worker]}
+        selectedTaskId={null}
+        onSelectTask={() => undefined}
+      />,
+    );
+    const lane = container.querySelectorAll<HTMLElement>(".slot-task-card");
+    expect(Array.from(lane, (card) => card.dataset.taskId)).toEqual(["t_protected"]);
+    expect(lane[0].dataset.status).toBe("cancelled");
+  });
+
   it("orders Active Slots numerically by Slot ID, independent of Snapshot order", () => {
     const worker = makeWorker("w_multi", { name: "multi", online: true, activeTasks: 4 });
     // Snapshot order that an unordered wire payload can legitimately produce.

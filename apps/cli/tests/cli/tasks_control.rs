@@ -7,7 +7,8 @@ fn last(hub: &Hub) -> Recorded {
 }
 
 #[tokio::test]
-async fn append_sends_one_request_with_a_generated_or_explicit_request_id() {    let hub = Hub::default();
+async fn append_sends_one_request_with_a_generated_or_explicit_request_id() {
+    let hub = Hub::default();
     let url = start(hub.clone()).await;
     let (human, _) = ok(
         &[
@@ -205,10 +206,7 @@ async fn a_guarded_append_sends_after_round_and_reports_a_mismatch() {
     assert_eq!(code, ExitCode::from(1u8), "{err}");
     assert!(out.contains("Outcome: rejected"), "{out}");
     assert!(out.contains("Reason: roundMismatch"), "{out}");
-    assert!(
-        err.contains("--after-round 1 guard did not match"),
-        "{err}"
-    );
+    assert!(err.contains("--after-round 1 guard did not match"), "{err}");
     assert!(err.contains("myrlet rounds"), "{err}");
     assert!(!err.contains("repeat it with --request-id"), "{err}");
 }
@@ -346,7 +344,10 @@ async fn append_wait_refuses_a_round_started_by_a_different_request() {
     let receipt: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(receipt["outcome"], "rejected", "{out}");
     assert!(
-        receipt["reason"].as_str().unwrap().contains("different request"),
+        receipt["reason"]
+            .as_str()
+            .unwrap()
+            .contains("different request"),
         "{out}"
     );
 }
@@ -462,7 +463,14 @@ async fn append_wait_flags_are_task_only() {
             "x",
             "--wait",
         ],
-        vec!["append", "R1DX502S605EFK24", "--message", "x", "--timeout", "5"],
+        vec![
+            "append",
+            "R1DX502S605EFK24",
+            "--message",
+            "x",
+            "--timeout",
+            "5",
+        ],
         vec!["close", "R1DX502S605EFK24", "--wait"],
     ] {
         let (code, _, err) = ok_err(&args, &url).await;

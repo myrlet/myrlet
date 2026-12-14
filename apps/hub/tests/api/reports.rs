@@ -124,7 +124,10 @@ async fn claim_begin_settle_finish_and_progress_drive_the_task_to_finished() {
     assert_eq!(finished.1["duplicate"], false);
     let detail = hub.get_admin(&task_path).await;
     assert_eq!(detail.1["task"]["status"], "finished");
-    assert_eq!(detail.1["task"]["rounds"]["current"], serde_json::Value::Null);
+    assert_eq!(
+        detail.1["task"]["rounds"]["current"],
+        serde_json::Value::Null
+    );
     assert_eq!(detail.1["task"]["rounds"]["settled"], 1);
     assert!(!detail.1["task"]["claimReleasedAtMs"].is_null());
 }
@@ -383,7 +386,10 @@ async fn result_reconciles_latest_content_and_clears_when_absent() {
     );
 
     // Finish is independent, and an explicit absence clears the stored value.
-    assert_eq!(finish(&hub, &credential, &connection, &task_id, 1).await.0, 200);
+    assert_eq!(
+        finish(&hub, &credential, &connection, &task_id, 1).await.0,
+        200
+    );
     let cleared = hub
         .post_worker(
             &path,

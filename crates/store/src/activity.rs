@@ -44,12 +44,24 @@ fn upsert_item(
 ) -> Result<bool, StoreError> {
     let seq = stored_i64(item.seq, "sequence")?;
     if let Some(number) = item.round_number {
-        if !conn.query_row("SELECT EXISTS(SELECT 1 FROM task_rounds WHERE task_id=?1 AND number=?2)", params![task_id.as_str(),number], |row| row.get::<_,bool>(0))? {
+        if !conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM task_rounds WHERE task_id=?1 AND number=?2)",
+            params![task_id.as_str(), number],
+            |row| row.get::<_, bool>(0),
+        )? {
             return Err(StoreError::InvalidTransition);
         }
     }
-    let previous: Option<Option<u32>> = conn.query_row("SELECT round_number FROM task_activity WHERE task_id=?1 AND seq=?2",params![task_id.as_str(),seq],|row|row.get(0)).optional()?;
-    if previous.is_some_and(|round|round != item.round_number) {return Err(StoreError::LifecycleConflict);}
+    let previous: Option<Option<u32>> = conn
+        .query_row(
+            "SELECT round_number FROM task_activity WHERE task_id=?1 AND seq=?2",
+            params![task_id.as_str(), seq],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if previous.is_some_and(|round| round != item.round_number) {
+        return Err(StoreError::LifecycleConflict);
+    }
     let payload = payload_json(item)?;
     let frozen: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM task_rounds r \

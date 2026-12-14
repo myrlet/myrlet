@@ -8,11 +8,11 @@ pub(crate) use std::sync::Arc;
 
 pub(crate) use protocol::{
     ActivityData, ActivityItem, ActivityStatus, ActivityUploadRequest, CancelTaskRequest,
-    ClaimTaskRequest, LifecycleEvent, LifecycleReport, MessageData, MessageRole,
-    PairWorkerRequest, PendingTaskUpdate, PermissionTier, ProgressReportRequest,
-    ResultReportRequest, RoundEndReason, RunRecord, TaskBundleImportRequest, TaskCancelledPayload,
-    TaskDefinition, TaskId, TaskOwnerChangedPayload, TaskRecord, TaskStatus, TaskTreeDirection,
-    ToolCallData, WorkerId, WorkerInventory,
+    ClaimTaskRequest, LifecycleEvent, LifecycleReport, MessageData, MessageRole, PairWorkerRequest,
+    PendingTaskUpdate, PermissionTier, ProgressReportRequest, ResultReportRequest, RoundEndReason,
+    RunRecord, TaskBundleImportRequest, TaskCancelledPayload, TaskDefinition, TaskId,
+    TaskOwnerChangedPayload, TaskRecord, TaskStatus, TaskTreeDirection, ToolCallData, WorkerId,
+    WorkerInventory,
 };
 pub(crate) use store::access::Coordinator;
 pub(crate) use store::{HubStore, StoreError};
@@ -62,7 +62,11 @@ pub(crate) fn update_request(dependencies: Vec<TaskId>) -> PendingTaskUpdate {
 }
 
 /// One Round-local step snapshot: `text` is the single step title.
-pub(crate) fn progress_for(observed_at_ms: i64, round_number: u32, text: &str) -> ProgressReportRequest {
+pub(crate) fn progress_for(
+    observed_at_ms: i64,
+    round_number: u32,
+    text: &str,
+) -> ProgressReportRequest {
     serde_json::from_value(serde_json::json!({
         "observedAtMs": observed_at_ms,
         "roundNumber": round_number,

@@ -85,7 +85,7 @@ impl RuntimeCore {
         let Some(record) = self.store.get(task_id) else {
             return ProgressOutcome::Missing;
         };
-        let Some(round) = record.open_round().map(|active|active.number) else {
+        let Some(round) = record.open_round().map(|active| active.number) else {
             return ProgressOutcome::Missing;
         };
         let state = record.round_progress(round);
@@ -104,8 +104,7 @@ impl RuntimeCore {
         let pending = match classify(
             state.and_then(|state| state.pending.clone()),
             |pending| pending.sha256 == snapshot.sha256,
-            state.and_then(|state| state.acked_sha256.as_deref())
-                == Some(snapshot.sha256.as_str()),
+            state.and_then(|state| state.acked_sha256.as_deref()) == Some(snapshot.sha256.as_str()),
         ) {
             // Replay the outstanding intent byte-identically to recover a lost ack.
             PendingIntent::Replay(pending) => pending,
@@ -122,7 +121,12 @@ impl RuntimeCore {
                 match blocking::update_record(Arc::clone(&self.store), task_id.clone(), {
                     let pending = pending.clone();
                     move |record| {
-                        if record.open_round().is_none_or(|active| active.number != round) { return; }
+                        if record
+                            .open_round()
+                            .is_none_or(|active| active.number != round)
+                        {
+                            return;
+                        }
                         let state = record.round_progress_mut(round);
                         state.pending = Some(pending);
                         state.last_observed_ms = Some(stamp);
@@ -163,7 +167,12 @@ impl RuntimeCore {
                 match blocking::update_record(Arc::clone(&self.store), task_id.clone(), {
                     let digest = digest.clone();
                     move |record| {
-                        if record.open_round().is_none_or(|active| active.number != round) { return; }
+                        if record
+                            .open_round()
+                            .is_none_or(|active| active.number != round)
+                        {
+                            return;
+                        }
                         let state = record.round_progress_mut(round);
                         state.acked_sha256 = Some(digest);
                         if state

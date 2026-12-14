@@ -2,7 +2,7 @@ import { useWorkspaceStore } from "../../state/useWorkspaceStore";
 import { useMemo } from "react";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { compareSlotOrder } from "../../model/taskRouting";
-import { isClaimedState, isLiveState } from "../../model/taskState";
+import { holdsClaim, isLiveState } from "../../model/taskState";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
 import { useTaskCardFacts, useTaskPresentation } from "../../state/TaskCardFacts";
 import { TaskCard, taskCardAriaParts, slotLabel } from "../TaskCard";
@@ -49,7 +49,7 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
     const active = new Map<string, SnapshotTaskSummary[]>();
     // Idle and closing Tasks still occupy a Slot, so they stay in the Worker's lane.
     for (const task of tasks) {
-      if (!isClaimedState(task) || !task.claimedWorkerId) continue;
+      if (!holdsClaim(task) || !task.claimedWorkerId) continue;
       const group = active.get(task.claimedWorkerId) ?? [];
       group.push(task);
       active.set(task.claimedWorkerId, group);

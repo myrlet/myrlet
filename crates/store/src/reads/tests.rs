@@ -211,8 +211,12 @@ fn diagnostics_load_one_task_and_ignore_monitoring_tables() {
     let diagnose = |conn: &Connection| {
         crate::eligibility::diagnose(conn, &TaskId::new("task_00000000"), &online, 1)
     };
-    let (report, reads) =
-        count_statements_containing(&conn, "FROM tasks t LEFT JOIN task_claims c ON c.task_id = t.id WHERE t.id =", diagnose).unwrap();
+    let (report, reads) = count_statements_containing(
+        &conn,
+        "FROM tasks t LEFT JOIN task_claims c ON c.task_id = t.id WHERE t.id =",
+        diagnose,
+    )
+    .unwrap();
     assert_eq!(report.diagnostics.online_eligible_worker_count, 1);
     assert_eq!(reads, 1);
     let (_, metric_reads) =
@@ -608,11 +612,7 @@ fn summary_reads_select_only_the_narrow_projection() {
     schema::initialize(&conn, false).unwrap();
     seed(&conn, 0, 2, 1);
     let ids = vec![TaskId::new("task_00000000"), TaskId::new("task_00000001")];
-    for needle in [
-        "definition_json",
-        "run_json",
-        "deliverable_result_markdown",
-    ] {
+    for needle in ["definition_json", "run_json", "deliverable_result_markdown"] {
         let (snapshot, count) = count_statements_containing(&conn, needle, |conn| {
             list_snapshot(conn, &HashSet::new(), 1_000, 1)
         })

@@ -3,12 +3,11 @@
 
 use protocol as p;
 
-use super::support::{events, parse, summaries, usage, CLAUDE};
+use super::support::{parse, usage, CLAUDE};
 
 #[test]
 fn claude_stream_projects_native_tool_calls_and_turns() {
-    let (projected, facts) = parse(execution::HarnessKind::Claude, CLAUDE);
-    let events = events(projected.clone());
+    let (events, facts) = parse(execution::HarnessKind::Claude, CLAUDE);
 
     // One Session boundary from the first `system/init`, even though the process re-emits init
     // every turn; each turn opens and closes its own Turn boundary.
@@ -121,10 +120,11 @@ fn claude_stream_projects_native_tool_calls_and_turns() {
         "later genuine input is projected: {user_text:?}"
     );
 
-    // The latest successful result supplies the Summary; the earlier one is superseded.
+    // The complete assistant message is the Round evidence; a `result` record's trailing text
+    // is never projected as a second message.
     assert_eq!(
-        summaries(&projected).last().map(String::as_str),
-        Some("BYE")
+        assistant_text.iter().filter(|text| **text == "BYE").count(),
+        1
     );
     assert!(events
         .iter()

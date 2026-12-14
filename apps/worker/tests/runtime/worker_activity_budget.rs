@@ -420,40 +420,99 @@ async fn an_individually_oversized_record_becomes_a_placeholder_and_later_items_
     support::stop_worker(worker, shutdown).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_final_summary_and_run_record_are_uploaded_before_finish() {
-    let mut hub = support::start().await;
-    let (_directory, home) = temp_home();
-    seed_finished_claude_task(
-        &home,
-        "E5ECBYVY3873H38W",
-        "prompt",
-        &[message_line("working"), result_line("final summary")],
+/// Start a live fake `claude` whose stdout is the given shell body, then complete the
+/// handshake. Used by tests that need a genuinely observed native settle.
+async fn start_live_claude(
+    hub: &mut support::StubHub,
+    home: &MyrletHome,
+    body: &str,
+) -> (
+    tokio::task::JoinHandle<Result<(), worker::RuntimeError>>,
+    watch::Sender<bool>,
+) {
+    use std::os::unix::fs::PermissionsExt;
+    let fake = home.worker_dir().join("fake-claude");
+    std::fs::write(
+        &fake,
+        format!("#!/bin/sh\nIFS= read -r prompt || exit 1\n{body}\ncat >/dev/null\n"),
+    )
+    .expect("write fake claude");
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    write_config(
+        home,
+        &support::claude_yaml(&hub.url, 1, fake.to_str().expect("utf-8 path")),
     );
-    let (worker, shutdown) = start_worker(&mut hub, &home).await;
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    hub.complete_handshake().await;
+    (worker, shutdown)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_final_assistant_output_and_run_record_are_uploaded_before_finish() {
+    let mut hub = support::start_with_claude_executor().await;
+    let (_directory, home) = temp_home();
+    let body = format!(
+        "printf '%s\\n' '{}' '{}' '{}'",
+        message_line("working"),
+        message_line("final answer"),
+        result_line("native summary"),
+    );
+    let (worker, shutdown) = start_live_claude(&mut hub, &home, &body).await;
+    hub.send_frame(support::wakeup_frame("E5ECBYVY3873H38W"));
     let reports = collect_until_finish(&mut hub).await;
 
+    // The Round's canonical output is its last complete assistant message, published on the
+    // settle lifecycle report rather than as a separate Summary upload.
+    let output = settle_output(&reports).expect("the settling Round carries its final output");
+    assert!(
+        matches!(
+            &output.data,
+            protocol::ActivityData::Message(data) if data.text == "final answer"
+        ),
+        "the real final assistant output is canonical: {output:?}"
+    );
+    assert!(
+        !reports.iter().any(|report| matches!(
+            report,
+            Report::Activity {
+                summary: Some(_),
+                ..
+            }
+        )),
+        "no native Summary is uploaded as a separate deliverable"
+    );
     let final_upload = reports
         .iter()
         .rev()
         .find_map(|report| match report {
-            Report::Activity { summary, run, .. } => Some((summary.clone(), run.clone())),
+            Report::Activity { run, .. } => run.clone(),
             _ => None,
         })
         .expect("an Activity upload");
-    assert_eq!(
-        final_upload.0.as_deref(),
-        Some("final summary"),
-        "the Summary reaches the Hub"
-    );
     assert!(
-        final_upload
-            .1
-            .is_some_and(|run: RunRecord| run.ended_at_ms.is_some()
-                && run.end_outcome == Some(protocol::RunEndOutcome::Completed)),
+        final_upload.ended_at_ms.is_some()
+            && final_upload.end_outcome == Some(protocol::RunEndOutcome::Completed),
         "the finalized run record reaches the Hub with the observed native ending"
     );
     support::stop_worker(worker, shutdown).await;
+}
+
+/// The canonical final output of the settling Round, as published on its ordered report.
+fn settle_output(reports: &[Report]) -> Option<ActivityItem> {
+    reports.iter().find_map(|report| match report {
+        Report::Lifecycle {
+            event:
+                protocol::LifecycleEvent::Settle {
+                    output: Some(output),
+                    ..
+                },
+            ..
+        } => Some((**output).clone()),
+        _ => None,
+    })
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -582,48 +641,54 @@ async fn a_recovered_task_reports_its_observed_run_window_not_the_upload_time() 
     );
 }
 
-/// A final Summary larger than the Hub's request bound must not produce a permanently rejected
-/// POST. The Worker replaces it with an explicit note, keeps every request within the bound,
-/// and still converges Finish (review finding on #75).
+/// A native `result` far larger than the Hub's request bound cannot become a fabricated
+/// Summary. The Round's real assistant output stays canonical, every request stays within the
+/// bound, and Finish still converges.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_oversized_summary_is_bounded_and_finish_still_converges() {
-    let mut hub = support::start().await;
+async fn an_oversized_native_summary_is_absent_and_finish_still_converges() {
+    let mut hub = support::start_with_claude_executor().await;
     let (_directory, home) = temp_home();
     let huge = "s".repeat(3 * 1024 * 1024);
-    seed_finished_claude_task(
-        &home,
-        "ZJ4NM3DJZM5FK991",
-        "startup prompt",
-        &[message_line("kept message"), result_line(&huge)],
+    // The 3 MiB native `result` exceeds the Hub request bound, but it is not a deliverable:
+    // the Round's canonical output remains the real assistant message.
+    let body = format!(
+        "printf '%s\\n' '{}' '{}'",
+        message_line("kept message"),
+        result_line(&huge),
     );
-
-    let (worker, shutdown) = start_worker(&mut hub, &home).await;
+    let (worker, shutdown) = start_live_claude(&mut hub, &home, &body).await;
+    hub.send_frame(support::wakeup_frame("ZJ4NM3DJZM5FK991"));
     let reports = collect_until_finish(&mut hub).await;
     support::stop_worker(worker, shutdown).await;
 
-    let mut saw_summary_note = false;
     for report in &reports {
-        if let Report::Activity {
-            body_bytes,
-            summary,
-            ..
-        } = report
-        {
+        if let Report::Activity { body_bytes, .. } = report {
             assert!(
                 *body_bytes <= support::MAX_BODY_BYTES,
                 "every Activity request stays within the Hub bound: {body_bytes}"
             );
-            if summary
-                .as_deref()
-                .is_some_and(|summary| summary.contains("summary omitted by Worker"))
-            {
-                saw_summary_note = true;
-            }
         }
+        assert!(
+            !matches!(
+                report,
+                Report::Activity {
+                    summary: Some(_),
+                    ..
+                }
+            ),
+            "an oversized native summary is never uploaded or replaced by a fabricated note"
+        );
     }
+
+    // The optional final output is the real complete assistant message, not the oversized
+    // native summary and not a placeholder for it.
+    let output = settle_output(&reports).expect("the settling Round carries its final output");
     assert!(
-        saw_summary_note,
-        "the oversized Summary is replaced by an explicit, diagnosable note"
+        matches!(
+            &output.data,
+            protocol::ActivityData::Message(data) if data.text == "kept message"
+        ),
+        "the oversized native summary is absent, leaving real assistant output: {output:?}"
     );
 }
 

@@ -92,7 +92,10 @@ fn lifecycle(actions: &[Action]) -> Vec<(&LifecycleEvent, u64)> {
 }
 
 fn lifecycle_events(actions: &[Action]) -> Vec<LifecycleEvent> {
-    lifecycle(actions).into_iter().map(|(event, _)| event.clone()).collect()
+    lifecycle(actions)
+        .into_iter()
+        .map(|(event, _)| event.clone())
+        .collect()
 }
 
 /// The Settle events (and their end offsets) in `actions`.
@@ -157,9 +160,13 @@ fn started_policy(kind: HarnessKind, policy: CompletionPolicy) -> Machine {
         let ack = machine.native(ok(op));
         // A native acceptance is the first evidence and opens Round 1.
         assert_eq!(machine.open_round(), Some(1), "{kind:?}");
-        assert!(lifecycle_events(&ack)
-            .iter()
-            .any(|event| matches!(event, LifecycleEvent::Begin { round_number: 1, .. })));
+        assert!(lifecycle_events(&ack).iter().any(|event| matches!(
+            event,
+            LifecycleEvent::Begin {
+                round_number: 1,
+                ..
+            }
+        )));
     }
     if kind == HarnessKind::Codex {
         assert!(machine.native(Native::TurnStarted).is_empty());
@@ -253,10 +260,15 @@ fn a_round_opens_only_on_native_evidence_and_settles_after_the_record() {
 
 #[test]
 fn settlement_before_the_first_ack_still_opens_and_settles_one_round() {
-    let mut machine =
-        Machine::new(HarnessKind::Claude.harness().profile, CompletionPolicy::Manual);
+    let mut machine = Machine::new(
+        HarnessKind::Claude.harness().profile,
+        CompletionPolicy::Manual,
+    );
     let _ = drive!(machine, machine.start("startup".into()));
-    machine.observe(Span { start: 100, end: 210 });
+    machine.observe(Span {
+        start: 100,
+        end: 210,
+    });
     // The `result` record is the very first evidence of this execution.
     let actions = machine.native(Native::Settled);
     assert_eq!(
@@ -282,8 +294,10 @@ fn settlement_before_the_first_ack_still_opens_and_settles_one_round() {
 #[test]
 fn an_observation_opens_the_round_before_its_work() {
     // Claude emits assistant records before its `result`; the first one opens the Round.
-    let mut machine =
-        Machine::new(HarnessKind::Claude.harness().profile, CompletionPolicy::Manual);
+    let mut machine = Machine::new(
+        HarnessKind::Claude.harness().profile,
+        CompletionPolicy::Manual,
+    );
     let _ = drive!(machine, machine.start("startup".into()));
     machine.observe(Span { start: 5, end: 60 });
     let actions = machine.native(Native::Observed);
@@ -311,7 +325,10 @@ fn an_interrupted_first_prompt_leaves_no_round() {
         result: Err("busy".into()),
     });
     assert_eq!(machine.open_round(), None);
-    assert!(lifecycle(&rejected).is_empty());
+    assert_eq!(
+        lifecycle_events(&rejected),
+        [LifecycleEvent::Rejected { request_id: None }]
+    );
 }
 
 #[test]
@@ -380,10 +397,7 @@ fn a_running_close_drains_then_settles_the_round_to_closed() {
             Action::Terminate => "terminate",
         })
         .collect();
-    assert_eq!(
-        lifecycle_events(&actions),
-        vec![LifecycleEvent::Closing]
-    );
+    assert_eq!(lifecycle_events(&actions), vec![LifecycleEvent::Closing]);
     assert!(
         kinds.iter().position(|kind| *kind == "lifecycle")
             < kinds.iter().position(|kind| *kind == "reply"),
@@ -443,7 +457,10 @@ fn repeated_close_is_idempotent_and_does_not_reopen_or_duplicate_closing() {
         ControlOutcome::Accepted,
         "a repeated close acknowledges the accepted drain request"
     );
-    assert!(!closes(&second), "the execution is not re-closed or reopened");
+    assert!(
+        !closes(&second),
+        "the execution is not re-closed or reopened"
+    );
     assert!(!has_close_grace(&second), "no duplicate close timer");
     assert!(
         lifecycle_events(&second).is_empty(),
@@ -485,7 +502,10 @@ fn explicit_close_also_works_under_auto() {
     let mut machine = started(HarnessKind::Pi);
     let close_actions = machine.control(1, &close("c"));
     assert_eq!(reply(&close_actions, 1).outcome, ControlOutcome::Accepted);
-    assert!(!closes(&close_actions), "the active turn is not interrupted");
+    assert!(
+        !closes(&close_actions),
+        "the active turn is not interrupted"
+    );
     assert!(closes(&machine.native(Native::Settled)));
 }
 
@@ -736,8 +756,7 @@ fn reusing_a_request_id_across_operations_is_rejected() {
 
 #[test]
 fn a_steer_waits_for_the_codex_turn_id() {
-    let mut machine =
-        Machine::new(HarnessKind::Codex.harness().profile, CompletionPolicy::Auto);
+    let mut machine = Machine::new(HarnessKind::Codex.harness().profile, CompletionPolicy::Auto);
     let actions = drive!(machine, machine.start("startup".into()));
     let (op, _) = commands(&actions)[0].clone();
     let rejected = machine.control(1, &steer("s", "x"));
@@ -769,7 +788,10 @@ fn a_rejected_prompt_starts_no_turn_and_does_not_fabricate_settlement() {
         result: Err("busy".into()),
     });
     assert!(!closes(&rejected));
-    assert!(lifecycle_events(&rejected).is_empty());
+    assert_eq!(
+        lifecycle_events(&rejected),
+        [LifecycleEvent::Rejected { request_id: None }]
+    );
     assert!(machine.control_available());
     assert_eq!(machine.open_round(), None);
 
@@ -821,7 +843,10 @@ fn a_failed_write_ends_the_execution_instead_of_reporting_idle() {
         reply(&answer, 2).reason,
         Some(ControlReason::NativeDeliveryUnknown)
     );
-    assert!(closes(&answer), "a broken control pipe closes the execution");
+    assert!(
+        closes(&answer),
+        "a broken control pipe closes the execution"
+    );
     assert!(has_close_grace(&answer));
     assert!(!machine.control_available());
 }
@@ -1025,10 +1050,7 @@ fn a_late_rejection_after_close_and_timeout_drains_the_latched_close() {
         "a definitive no-run releases the optimistic turn and drains the Close"
     );
     assert!(!machine.control_available());
-    assert!(
-        settles(&late).is_empty(),
-        "a no-run never settles a Round"
-    );
+    assert!(settles(&late).is_empty(), "a no-run never settles a Round");
     assert!(
         lifecycle_events(&late).is_empty(),
         "a Close already latched: a late no-run does not report a return to idle"
@@ -1095,7 +1117,10 @@ fn a_settlement_before_the_ack_keeps_the_execution_idle() {
     machine.native(Native::Settled);
     assert_eq!(machine.open_round(), None);
     let late = machine.native(ok(op));
-    assert!(commands(&late).is_empty(), "the late ACK starts no new turn");
+    assert!(
+        commands(&late).is_empty(),
+        "the late ACK starts no new turn"
+    );
     assert_eq!(reply(&late, 1).outcome, ControlOutcome::Accepted);
     // Close still drains a genuinely idle execution.
     let closed = machine.control(2, &close("c"));
@@ -1140,7 +1165,10 @@ fn a_close_latched_on_an_unresolved_prompt_converges_without_a_task_timeout() {
     machine.timer(Timer::Response(op));
     let closed = machine.control(2, &close("c"));
     assert_eq!(reply(&closed, 2).outcome, ControlOutcome::Accepted);
-    assert!(!closes(&closed), "the unresolved turn is not closed prematurely");
+    assert!(
+        !closes(&closed),
+        "the unresolved turn is not closed prematurely"
+    );
     assert!(closes(&machine.timer(Timer::Reconcile(op))));
     assert_eq!(machine.timer(Timer::CloseGrace), vec![Action::Terminate]);
 }
@@ -1162,7 +1190,10 @@ fn a_late_definitive_response_reconciles_before_the_reconcile_bound() {
                 Err("no free turn".into())
             },
         });
-        assert!(!closes(&late), "{handled}: a definitive no-run does not close");
+        assert!(
+            !closes(&late),
+            "{handled}: a definitive no-run does not close"
+        );
         let idle = machine.timer(Timer::Reconcile(op));
         assert!(
             idle.is_empty(),
@@ -1227,7 +1258,10 @@ fn an_after_round_guard_matches_the_running_round() {
     wrong.after_round = Some(9);
     let rejected = machine.control(2, &wrong);
     assert_eq!(reply(&rejected, 2).outcome, ControlOutcome::Rejected);
-    assert_eq!(reply(&rejected, 2).reason, Some(ControlReason::RoundMismatch));
+    assert_eq!(
+        reply(&rejected, 2).reason,
+        Some(ControlReason::RoundMismatch)
+    );
     assert!(commands(&rejected).is_empty());
 }
 
@@ -1255,7 +1289,10 @@ fn an_after_round_guard_never_satisfies_a_stale_idle() {
     stale.after_round = Some(0);
     let rejected = machine.control(1, &stale);
     assert_eq!(reply(&rejected, 1).outcome, ControlOutcome::Rejected);
-    assert_eq!(reply(&rejected, 1).reason, Some(ControlReason::RoundMismatch));
+    assert_eq!(
+        reply(&rejected, 1).reason,
+        Some(ControlReason::RoundMismatch)
+    );
     assert!(commands(&rejected).is_empty());
     // A guard into a non-usable execution is likewise rejected.
     let mut closing = idle_manual(HarnessKind::Pi);

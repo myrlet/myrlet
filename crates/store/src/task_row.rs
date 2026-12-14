@@ -39,10 +39,8 @@ pub(crate) const CLAIM_FULL_COLUMNS: &str = "c.worker_id, c.slot_id, c.executor_
 /// Columns every summary projection reads; full rows append the stored definition and
 /// Deliverable bodies to the same base list.
 pub(crate) const TASK_SUMMARY_COLUMNS: &str = task_columns!();
-pub(crate) const TASK_COLUMNS: &str = task_columns!(
-    "t.definition_json",
-    "t.deliverable_result_markdown"
-);
+pub(crate) const TASK_COLUMNS: &str =
+    task_columns!("t.definition_json", "t.deliverable_result_markdown");
 
 /// `SELECT ... FROM tasks t LEFT JOIN task_claims c` for summary projections.
 pub(crate) fn summary_select() -> String {
@@ -237,8 +235,12 @@ fn read_claim(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<Option<Cl
         return Ok(None);
     };
     let executor_kind: String = row.get("executor_kind")?;
-    let executor_kind = ExecutorKind::parse(&executor_kind)
-        .ok_or_else(|| corrupt("executor_kind", format!("unknown executor kind {executor_kind}")))?;
+    let executor_kind = ExecutorKind::parse(&executor_kind).ok_or_else(|| {
+        corrupt(
+            "executor_kind",
+            format!("unknown executor kind {executor_kind}"),
+        )
+    })?;
     let lifecycle_seq: i64 = row.get("lifecycle_seq")?;
     let lifecycle_seq = u64::try_from(lifecycle_seq)
         .map_err(|_| corrupt("lifecycle_seq", "stored lifecycle sequence is negative"))?;

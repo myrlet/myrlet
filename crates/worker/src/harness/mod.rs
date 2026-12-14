@@ -32,7 +32,7 @@ pub(crate) mod pi;
 pub(crate) mod recent;
 pub(crate) mod state;
 
-use crate::activity::{Inner, Usage};
+use crate::activity::Inner;
 
 /// One Worker-observed lifecycle transition handed from the driver to the runtime, pinned to
 /// the exact `events.jsonl` byte offset that proves it.
@@ -143,7 +143,7 @@ pub enum Handshake {
 pub struct Events {
     pub codec: fn() -> codec::Codec,
     /// A parser seeded with a running usage total, so a resumed Task adds to it.
-    pub parser: fn(Usage) -> Inner,
+    pub parser: fn() -> Inner,
 }
 
 /// Resolve `kind`'s launch arguments, with the requested model where it takes one.

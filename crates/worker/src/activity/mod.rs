@@ -36,15 +36,6 @@ pub struct ActivityEvent {
     pub timestamp_ms: Option<i64>,
 }
 
-/// What one parsed line produced: a timeline item, or a trailing summary line the Worker
-/// deliberately does not deliver (`#302` removes the Summary deliverable; the text is kept
-/// only so the existing Harness parsers keep one uniform output type).
-#[derive(Debug, Clone, PartialEq)]
-pub enum Projected {
-    Item(ActivityEvent),
-    Summary(String),
-}
-
 impl ActivityEvent {
     /// An event whose status comes from its typed payload.
     pub(crate) fn new(data: protocol::ActivityData) -> Self {
@@ -128,15 +119,14 @@ impl ActivityParser {
 
     /// A parser resuming from persisted run facts.
     ///
-    /// Each parser keeps its own running usage total seeded from `facts.usage`, so a delta
-    /// observed after a restart adds to the persisted total instead of replacing it.
+    /// A restart preserves Usage already attributed to the open Round.
     pub fn with_facts(kind: HarnessKind, facts: RunFacts) -> Self {
-        let inner = (kind.harness().events.parser)(facts.usage);
+        let inner = (kind.harness().events.parser)();
         Self { facts, inner }
     }
 
     /// Parse one line. Unparsable or non-object lines produce nothing and never panic.
-    pub fn push_line(&mut self, line: &str) -> Vec<Projected> {
+    pub fn push_line(&mut self, line: &str) -> Vec<ActivityEvent> {
         let Some(value) = parse_line(line) else {
             return Vec::new();
         };
@@ -149,20 +139,17 @@ impl ActivityParser {
         out
     }
 
-    /// Flush items only known once the stream has ended (for Harnesses whose Summary is their
-    /// last assistant text) and settle the final-turn outcome. Call after the last line.
+    /// Settle the final-turn outcome once the stream has ended. Call after the last line.
     ///
     /// An outcome is conclusive only when the **last turn that ran** produced its terminal
     /// record. A still-open final turn (cancel, kill, truncation) clears any earlier turn's
     /// outcome: an earlier `completed` must not be inherited by an inconclusive later turn.
-    pub fn finish(&mut self) -> Vec<Projected> {
-        let mut out = Vec::new();
+    pub fn finish(&mut self) {
         match &mut self.inner {
-            Inner::Claude(parser) => parser.finish(&mut self.facts, &mut out),
-            Inner::Codex(parser) => parser.finish(&mut self.facts, &mut out),
-            Inner::Pi(parser) => parser.finish(&mut self.facts, &mut out),
+            Inner::Claude(parser) => parser.finish(&mut self.facts),
+            Inner::Codex(parser) => parser.finish(&mut self.facts),
+            Inner::Pi(parser) => parser.finish(&mut self.facts),
         }
-        out
     }
 
     /// Run facts observed so far.
@@ -285,13 +272,6 @@ pub(crate) fn error_event(text: impl Into<String>) -> ActivityEvent {
 
 pub(crate) fn notification_event(data: protocol::NotificationData) -> ActivityEvent {
     ActivityEvent::new(protocol::ActivityData::Notification(data))
-}
-
-/// The trailing-summary projection. `#302` removes the Summary deliverable, so the activity
-/// pipeline drops this value at the Round boundary; it stays only because each Harness parser
-/// emits one uniform `Projected` type.
-pub(crate) fn summary(text: impl Into<String>) -> Projected {
-    Projected::Summary(text.into())
 }
 
 /// A command item. `output` is the combined stream when separate ones are unavailable.

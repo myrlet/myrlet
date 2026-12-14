@@ -61,7 +61,7 @@ async fn the_process_executor_reports_end_of_handling_and_confirms_cancel() {
     assert_eq!(
         ended,
         execution::HandlingEnded {
-                reason: protocol::RoundEndReason::Cancelled,
+            reason: protocol::RoundEndReason::Cancelled,
             task_id: TaskId::new("R1DX502S605EFK24"),
             execution_ref: execution_ref.clone(),
         }

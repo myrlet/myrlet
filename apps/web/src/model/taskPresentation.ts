@@ -306,7 +306,10 @@ function availabilityOf(task: TaskTreeSource): TaskAvailability {
   if (task.kind === "coordination") {
     return { workerOnline: null, controlAvailable: null };
   }
-  return { workerOnline: task.workerOnline, controlAvailable: task.controlAvailable };
+  return {
+    workerOnline: typeof task.workerOnline === "boolean" ? task.workerOnline : null,
+    controlAvailable: typeof task.controlAvailable === "boolean" ? task.controlAvailable : null,
+  };
 }
 
 export function selectTaskPresentation(

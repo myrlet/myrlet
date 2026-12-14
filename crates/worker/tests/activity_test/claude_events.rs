@@ -6,7 +6,7 @@ use execution::ActivityParser;
 use protocol as p;
 use serde_json::json;
 
-use super::support::{assert_archive_roundtrip, events, parse, usage};
+use super::support::{assert_archive_roundtrip, parse, usage};
 
 #[test]
 fn claude_background_tasks_publish_and_errors_map_to_their_kinds() {
@@ -21,8 +21,7 @@ fn claude_background_tasks_publish_and_errors_map_to_their_kinds() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, facts) = parse(execution::HarnessKind::Claude, &stream);
-    let events = events(projected);
+    let (events, facts) = parse(execution::HarnessKind::Claude, &stream);
 
     let task_items: Vec<_> = events
         .iter()
@@ -67,8 +66,8 @@ fn claude_reasoning_keeps_emitted_text_and_the_display_summary_distinct() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, _) = parse(execution::HarnessKind::Claude, &stream);
-    let reasoning = events(projected)
+    let (events, _) = parse(execution::HarnessKind::Claude, &stream);
+    let reasoning = events
         .into_iter()
         .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
         .expect("a reasoning item");
@@ -105,8 +104,8 @@ fn claude_projects_non_redacted_thinking_text_and_ignores_redacted_blocks() {
         "\"signature\":\"redacted-signature-token\"}]},\"uuid\":\"u1\"}\r\n",
         "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"DONE\"}"
     );
-    let (projected, _) = parse(execution::HarnessKind::Claude, raw);
-    let reasoning: Vec<_> = events(projected)
+    let (events, _) = parse(execution::HarnessKind::Claude, raw);
+    let reasoning: Vec<_> = events
         .into_iter()
         .filter(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
         .collect();
@@ -151,8 +150,8 @@ fn claude_thinking_text_is_bounded_with_an_explicit_truncation_marker() {
         "type":"thinking","thinking":oversized
     }]},"uuid":"u1"})
     .to_string();
-    let (projected, _) = parse(execution::HarnessKind::Claude, &stream);
-    let reasoning = events(projected)
+    let (events, _) = parse(execution::HarnessKind::Claude, &stream);
+    let reasoning = events
         .into_iter()
         .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
         .expect("a reasoning item");
@@ -185,8 +184,8 @@ fn claude_summary_only_thinking_never_becomes_emitted_text() {
         "type":"thinking","summary":"Provider-designated summary"
     }]},"uuid":"u1"})
     .to_string();
-    let (projected, _) = parse(execution::HarnessKind::Claude, &stream);
-    let reasoning = events(projected)
+    let (events, _) = parse(execution::HarnessKind::Claude, &stream);
+    let reasoning = events
         .into_iter()
         .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
         .expect("a reasoning item");
@@ -219,7 +218,7 @@ fn an_unpaired_tool_start_is_emitted_running() {
         "parent_tool_use_id": null
     });
 
-    let events = events(parser.push_line(&start.to_string()));
+    let events = parser.push_line(&start.to_string());
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].status, Some(p::ActivityStatus::Running));
     assert!(matches!(
@@ -246,7 +245,7 @@ fn a_completion_without_a_start_stays_visible() {
         "parent_tool_use_id": null
     });
 
-    let events = events(parser.push_line(&result.to_string()));
+    let events = parser.push_line(&result.to_string());
     assert_eq!(events.len(), 1);
     assert!(matches!(
         &events[0].data,
@@ -266,8 +265,7 @@ fn repeated_unknown_native_types_share_one_item_and_grow_their_count() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, _) = parse(execution::HarnessKind::Claude, &stream);
-    let unknown = events(projected);
+    let (unknown, _) = parse(execution::HarnessKind::Claude, &stream);
     assert_eq!(unknown.len(), 2, "both observations are emitted");
     assert_eq!(
         unknown[0].key, unknown[1].key,
@@ -290,8 +288,8 @@ fn ambiguous_keyless_observations_stay_independent() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, _) = parse(execution::HarnessKind::Claude, &stream);
-    let messages: Vec<_> = events(projected)
+    let (events, _) = parse(execution::HarnessKind::Claude, &stream);
+    let messages: Vec<_> = events
         .into_iter()
         .filter(|event| matches!(event.data, p::ActivityData::Message(_)))
         .collect();
@@ -312,8 +310,7 @@ fn claude_control_exchanges_never_become_activity() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, facts) = parse(execution::HarnessKind::Claude, &stream);
-    let events = events(projected);
+    let (events, facts) = parse(execution::HarnessKind::Claude, &stream);
     super::shared::assert_no_control_activity(&events);
     assert!(events.is_empty(), "no Activity from protocol records");
     assert_eq!(facts, execution::RunFacts::default());

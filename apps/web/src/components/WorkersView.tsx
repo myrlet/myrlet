@@ -14,7 +14,7 @@ import type {
 import { WorkerRow } from "./workers/WorkerCard";
 import { WorkerDetailCanvas } from "./workers/WorkerSummary";
 import type { FetchWorkerMetricsHistory } from "./workers/useWorkerMetricsHistory";
-import { isClaimedState } from "../model/taskState";
+import { holdsClaim } from "../model/taskState";
 import {
   WORKER_FILTERS,
   sortWorkers,
@@ -107,7 +107,7 @@ export function WorkersView(props: WorkersViewProps) {
     const claims = new Map<string, SnapshotTaskSummary[]>();
     for (const task of tasks ?? NO_TASKS) {
       // Idle and closing claims still occupy a Slot; only terminal states free one.
-      if (task.claimedWorkerId === null || !isClaimedState(task)) continue;
+      if (task.claimedWorkerId === null || !holdsClaim(task)) continue;
       const entry = claims.get(task.claimedWorkerId) ?? [];
       entry.push(task);
       claims.set(task.claimedWorkerId, entry);

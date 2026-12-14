@@ -103,7 +103,10 @@ impl std::fmt::Debug for ControlMsg {
 impl Registry {
     /// Start the driver of one spawned execution; resolves once the Session opened (and the
     /// startup prompt was handed over) or failed.
-    pub fn start(self: &Arc<Self>, launch: NativeLaunch) -> oneshot::Receiver<Opened> {
+    pub fn start(
+        self: &Arc<Self>,
+        launch: NativeLaunch,
+    ) -> (oneshot::Receiver<Opened>, tokio::task::JoinHandle<()>) {
         let (opened_tx, opened) = oneshot::channel();
         let (commands_tx, commands) = mpsc::channel(8);
         let (control_tx, control) = watch::channel(None);
@@ -119,11 +122,11 @@ impl Registry {
             },
         );
         let registry = Arc::clone(self);
-        tokio::spawn(async move {
+        let driver = tokio::spawn(async move {
             driver::run(launch, commands, opened_tx, control_tx).await;
             registry.finished(&execution_ref);
         });
-        opened
+        (opened, driver)
     }
 
     /// The Task IDs of live executions whose native control channel is currently usable, for
@@ -137,7 +140,10 @@ impl Registry {
         state
             .live
             .values()
-            .filter(|live| matches!(*live.phase.borrow(), ExecutionPhase::Running) && *live.control.borrow() == Some(true))
+            .filter(|live| {
+                matches!(*live.phase.borrow(), ExecutionPhase::Running)
+                    && *live.control.borrow() == Some(true)
+            })
             .map(|live| live.task_id.clone())
             .collect()
     }

@@ -23,7 +23,7 @@ mod shared;
 use protocol as p;
 use serde_json::json;
 
-use support::{events, parse, usage};
+use support::{parse, usage};
 
 #[test]
 fn unparsable_lines_are_skipped_for_every_harness() {
@@ -54,8 +54,8 @@ fn a_stream_without_a_reasoning_block_projects_no_reasoning_item() {
     .map(ToString::to_string)
     .collect::<Vec<_>>()
     .join("\n");
-    let (projected, _) = parse(execution::HarnessKind::Claude, &stream);
-    assert!(events(projected)
+    let (events, _) = parse(execution::HarnessKind::Claude, &stream);
+    assert!(events
         .iter()
         .all(|event| !matches!(event.data, p::ActivityData::Reasoning(_))));
 }
@@ -63,10 +63,11 @@ fn a_stream_without_a_reasoning_block_projects_no_reasoning_item() {
 #[test]
 fn facts_accumulate_incrementally() {
     let mut parser = execution::ActivityParser::new(execution::HarnessKind::Pi);
-    assert!(parser
-        .push_line(r#"{"type":"session","id":"s1"}"#)
-        .into_iter()
-        .all(|entry| matches!(entry, execution::Projected::Item(_))));
+    assert_eq!(
+        parser.push_line(r#"{"type":"session","id":"s1"}"#).len(),
+        1,
+        "the session record opens one Session lifecycle item"
+    );
     assert_eq!(parser.facts().session_id.as_deref(), Some("s1"));
     assert_eq!(parser.facts().model, None);
 
@@ -79,7 +80,7 @@ fn facts_accumulate_incrementally() {
             "usage": { "input": 3, "output": 4, "cacheRead": 5, "cacheWrite": 6, "reasoning": 7 }
         }
     });
-    let events = events(parser.push_line(&assistant.to_string()));
+    let events = parser.push_line(&assistant.to_string());
     assert!(matches!(
         &events[0].data,
         p::ActivityData::Message(data) if data.text == "working"

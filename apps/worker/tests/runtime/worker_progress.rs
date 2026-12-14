@@ -20,8 +20,15 @@ use tokio::sync::watch;
 use worker::runtime::WorkerRuntime;
 
 /// Write the Harness-owned Progress file with a private mode, as a Harness would.
+///
+/// The versioned layout is `rounds/<number>/progress.json`, so both private parents are
+/// created: a Harness may write before the Worker has opened the Round directory itself.
 fn write_progress(path: &Path, body: &str) {
-    ensure_private_dir(path.parent().unwrap()).expect("task dir");
+    let round_dir = path.parent().expect("round dir");
+    if let Some(rounds_dir) = round_dir.parent() {
+        ensure_private_dir(rounds_dir).expect("rounds dir");
+    }
+    ensure_private_dir(round_dir).expect("round dir");
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -62,17 +69,41 @@ fn seed_task(home: &MyrletHome, task_id: &str) {
     ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
     let dir = home.worker_tasks_dir().join(task_id);
     ensure_private_dir(&dir).expect("task dir");
-    let record = LocalTaskRecord::new(
+    let mut record = LocalTaskRecord::new(
         TaskId::new(task_id),
         protocol::SlotId::new("slot-1"),
         protocol::ExecutorKind::Process,
-        dir,
+        dir.clone(),
     );
-    // A registered, still-running Task: the Slot is occupied and no Finish was posted.
+    // A registered, still-running Task: the Slot is occupied and no Finish was posted. Its
+    // first Round is open, which is the Round a local Progress report resolves.
+    record.rounds.push(execution::LocalRound {
+        number: 1,
+        started_at_ms: 1,
+        ended_at_ms: None,
+        request_id: None,
+        output_seq: None,
+        usage: None,
+    });
     execution::TaskStore::open(home.worker_tasks_dir())
         .expect("store")
         .register_if_absent(record)
         .expect("seed record");
+    ensure_private_dir(&dir.join("rounds")).expect("rounds dir");
+    ensure_private_dir(&dir.join("rounds/1")).expect("round dir");
+}
+
+/// Consume the ordered `Begin` the serialized driver publishes once actual execution starts.
+///
+/// The Round directory and the durable execution identity exist only after that transition,
+/// so a test that writes `rounds/1/progress.json` or relies on the owned process group must
+/// wait for it rather than race the launch.
+async fn wait_for_begin(hub: &mut support::StubHub, task_id: &str) {
+    let report = hub.next_report().await;
+    assert!(
+        matches!(&report,Report::Lifecycle{task_id:reported,event:protocol::LifecycleEvent::Begin{round_number:1,..},..} if reported==task_id),
+        "expected Begin for {task_id}, got {report:?}"
+    );
 }
 
 /// Drive a Worker against a stub Hub: claim `CDD5NYYMD1MVK3KK`, welcome, and wait for the claim.
@@ -96,7 +127,8 @@ async fn start_worker(
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
-    // Wait until the Task record exists before driving Progress.
+    // Wait for the durable record, then the observed start that opens Round 1. Only after
+    // that transition do the Round directory and the Progress path exist.
     let deadline = Instant::now() + Duration::from_secs(5);
     while !home
         .worker_tasks_dir()
@@ -105,6 +137,21 @@ async fn start_worker(
     {
         assert!(Instant::now() < deadline, "Task was never registered");
         tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    wait_for_begin(hub, "CDD5NYYMD1MVK3KK").await;
+    // The stub sees the POST before the Worker saves its receipt. Fault injection
+    // must wait for the Begin ACK to reach disk so it affects only Progress.
+    let store_path = home.worker_tasks_dir();
+    while execution::TaskStore::open(store_path.clone())
+        .unwrap()
+        .get(&TaskId::new("CDD5NYYMD1MVK3KK"))
+        .unwrap()
+        .lifecycle
+        .head()
+        .is_some()
+    {
+        assert!(Instant::now() < deadline, "Begin receipt was not saved");
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
     if report_on_start {
         write_progress(
@@ -117,9 +164,9 @@ async fn start_worker(
     (worker, shutdown)
 }
 
-/// Start a Worker that already owns a persisted record. It reconnects the record instead
-/// of consuming a fresh wakeup, so this waits for hello/welcome and lets the periodic
-/// Progress poll recover the file.
+/// Start a Worker that already owns a persisted record, reusing the configured drain bound.
+/// It reconnects the record instead of consuming a fresh wakeup, so this waits for
+/// hello/welcome and lets the periodic Progress poll recover the file.
 async fn restart_worker_with_persisted_task(
     hub: &mut support::StubHub,
     home: &MyrletHome,
@@ -127,7 +174,6 @@ async fn restart_worker_with_persisted_task(
     tokio::task::JoinHandle<Result<(), worker::RuntimeError>>,
     watch::Sender<bool>,
 ) {
-    write_config(home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
     let (shutdown, rx) = watch::channel(false);
@@ -137,7 +183,7 @@ async fn restart_worker_with_persisted_task(
         let frame = hub.next_frame().await;
         match frame["kind"].as_str() {
             Some("worker.hello") => break,
-            Some("worker.heartbeat") => continue,
+            Some("worker.heartbeat" | "worker.bye") => continue,
             other => panic!("expected worker.hello, got {other:?}"),
         }
     }
@@ -608,7 +654,20 @@ async fn an_offline_sync_receipts_locally_and_keeps_the_file_for_the_next_flush(
 async fn a_stopped_worker_recovers_the_latest_progress_file_after_restart() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
-    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
+    // A Harness that ignores TERM keeps running when the Worker stops, so the crash-like
+    // restart leaves Round 1 open and its Progress file attributable to that Round. The short
+    // drain budget keeps the TERM-immune group from holding the test for a full ack bound.
+    let pid_file = home.worker_dir().join("leader.pid");
+    let script = format!(
+        "trap '' TERM; echo $$ > {}; while :; do sleep 0.05; done",
+        pid_file.display()
+    );
+    let yaml = format!(
+        "hub: {}\nshutdownTimeoutMs: 2000\nslots: 1\nexecutors:\n  - kind: process\n    path: /bin/sh\n    args: [\"-c\", {}]\n",
+        hub.url,
+        serde_json::to_string(&script).expect("script string")
+    );
+    write_config(&home, &yaml);
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     worker_sdk::credentials::save_credentials(
         &home.worker_credentials(),
@@ -633,6 +692,11 @@ async fn a_stopped_worker_recovers_the_latest_progress_file_after_restart() {
         assert!(Instant::now() < deadline, "Task was never registered");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    wait_for_begin(&mut hub, "CDD5NYYMD1MVK3KK").await;
+    // Hold the Harness group alive across the simulated crash, then reap it when the test ends.
+    let leader = poll_pid(&pid_file);
+    let _guard = support::KillOnDrop(leader);
+
     let path = home
         .worker_tasks_dir()
         .join("CDD5NYYMD1MVK3KK/rounds/1/progress.json");
@@ -648,6 +712,9 @@ async fn a_stopped_worker_recovers_the_latest_progress_file_after_restart() {
         Report::Progress { ref report, .. }
             if report.progress[0].status == protocol::StepStatus::Running
     ));
+
+    // A draining stop signals the group but records no settlement, so the open Round and its
+    // execution identity survive for recovery; the TERM-immune group is still alive.
     support::stop_worker(worker, shutdown).await;
     assert_progress_unavailable(&home);
 
@@ -657,9 +724,6 @@ async fn a_stopped_worker_recovers_the_latest_progress_file_after_restart() {
     let latest_bytes = std::fs::read(&path).expect("read latest progress");
     assert_ne!(latest_bytes, original);
 
-    // `stop_worker` asks for a clean shutdown, so its final `worker.bye` can still be queued
-    // on the stub. Consume that old-session frame before treating the next hello as recovery.
-    while hub.next_frame().await["kind"] != "worker.bye" {}
     let (worker, shutdown) = restart_worker_with_persisted_task(&mut hub, &home).await;
 
     // No sync command is sent while offline, and no manual reconnect call is made here:
@@ -692,6 +756,20 @@ async fn a_stopped_worker_recovers_the_latest_progress_file_after_restart() {
         "Worker recovery must leave the Harness-owned file byte-identical"
     );
     support::stop_worker(worker, shutdown).await;
+}
+
+/// Poll for the leader PID written by a process fixture.
+fn poll_pid(path: &Path) -> i32 {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if let Ok(pid) = text.trim().parse() {
+                return pid;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("the process fixture never wrote its PID");
 }
 
 #[tokio::test(flavor = "multi_thread")]

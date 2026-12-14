@@ -22,9 +22,9 @@ pub mod config;
 
 pub use activity::tail::{
     bounded_output, ActivityCheckpoint, ActivityTailer, PendingCorrelation, RoundAssistant,
-    RoundSpan, RoundUsage,
+    RoundSpan,
 };
-pub use activity::{ActivityEvent, ActivityParser, Projected, RunFacts};
+pub use activity::{ActivityEvent, ActivityParser, RunFacts};
 pub use adapter::harness::HarnessCliAdapter;
 pub use adapter::process::ProcessAdapter;
 pub use adapter::runner::ProcessRunner;
@@ -40,7 +40,6 @@ pub use process_group::{group_alive, probe_identity, Probe, ProcessIdentity, CAN
 pub use progress_watch::{read_local_progress, LocalProgress, ProgressSnapshot};
 pub use result_watch::{read_result, LocalResult, LocalResultError};
 pub use task_store::{
-    CancelReport, LifecycleQueue, LocalRound, LocalTaskRecord, PendingArtifact,
-    PendingLink, PendingProgress, PendingResult, RoundProgress, StoreError,
-    TaskStore, RECORD_VERSION,
+    CancelReport, LifecycleQueue, LocalRound, LocalTaskRecord, PendingArtifact, PendingLink,
+    PendingProgress, PendingResult, RoundProgress, StoreError, TaskStore, RECORD_VERSION,
 };

@@ -19,7 +19,7 @@ import type {
   TaskState,
   TaskStatus,
 } from "../api/types";
-import { formatDuration } from "../format";
+import { ROUND_END_REASON_LABELS, formatDuration } from "../format";
 import { isLiveStatus } from "./taskState";
 
 /** The open Round number, if one is open. */
@@ -124,20 +124,7 @@ export function roundOutcomeLabel(
   endedAtMs: number | null,
 ): string {
   if (endedAtMs === null) return "Open";
-  switch (reason) {
-    case "idle":
-      return "Settled · Idle";
-    case "closed":
-      return "Settled · Closed";
-    case "terminated":
-      return "Settled · Terminated";
-    case "cancelled":
-      return "Settled · Cancelled";
-    case "timeout":
-      return "Settled · Timeout";
-    default:
-      return "Settled";
-  }
+  return reason === null ? "Settled" : `Settled · ${ROUND_END_REASON_LABELS[reason]}`;
 }
 
 /** Sort a Round page's summaries ascending by number, without dropping any. */

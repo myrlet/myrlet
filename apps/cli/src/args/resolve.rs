@@ -132,9 +132,9 @@ impl Verb {
                         request: protocol::UpdateMessageRequest::Append(message),
                     }))
                 }
-                Target::Message(_) => {
-                    Err(usage("--request-id, --steer, --after-round and --wait apply only to live Tasks"))
-                }
+                Target::Message(_) => Err(usage(
+                    "--request-id, --steer, --after-round and --wait apply only to live Tasks",
+                )),
                 _ => Err(usage("append requires a bare Task ID or message:<id>")),
             },
             Self::Close {

@@ -70,21 +70,18 @@ wait_for absent-continue
 
 # Stage B: one complete report with mixed statuses and per-step estimates.
 printf '%s\n' '{"progress":MIXED_STEPS}' >"$progress"
-sleep 0.1
 sync sync-mixed.json
 touch "$dir/mixed-done"
 wait_for mixed-continue
 
 # Stage C: the same steps with a revised per-step estimate.
 printf '%s\n' '{"progress":REVISED_STEPS}' >"$progress"
-sleep 0.1
 sync sync-zero.json
 touch "$dir/zero-done"
 wait_for zero-continue
 
 # Stage D: an explicitly empty plan, valid after a non-empty report.
 printf '{"progress":[]}\n' >"$progress"
-sleep 0.1
 sync sync-empty.json
 touch "$dir/empty-done"
 wait_for empty-continue
@@ -112,13 +109,16 @@ fn sync_reply(signals: &Path, name: &str) -> Value {
     })
 }
 
-/// Wait for one stage the Harness announces, then release it.
-fn pass_stage(signals: &Path, done: &str, next: &str) {
+/// Hold the Harness at each stage until all projections have been checked.
+fn await_stage(signals: &Path, done: &str) {
     poll(
         &format!("the Harness stage {done}"),
         Duration::from_secs(30),
         || signals.join(done).exists().then_some(()),
     );
+}
+
+fn release_stage(signals: &Path, next: &str) {
     std::fs::write(signals.join(next), b"continue\n").expect("release the Harness stage");
 }
 
@@ -223,11 +223,11 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
 
     // Stage A: before the first report both projections are `null`, not an empty plan, and
     // the sync is honest that it sent nothing.
-    pass_stage(&signals, "absent-done", "absent-continue");
+    await_stage(&signals, "absent-done");
     assert_receipt(&sync_reply(&signals, "sync-absent.json"), &task, false);
-    let shown=poll("observed execution",Duration::from_secs(10),|| {
-        let shown = show(&client,&task);
-        (show_status(&shown)=="running").then_some(shown)
+    let shown = poll("observed execution", Duration::from_secs(10), || {
+        let shown = show(&client, &task);
+        (show_status(&shown) == "running").then_some(shown)
     });
     assert_eq!(
         detail_steps(&client, &task),
@@ -250,7 +250,8 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
 
     // Stage B: a complete mixed report. The CLI confirms Hub storage, and both read
     // projections expose the same ordered steps and derived aggregate.
-    pass_stage(&signals, "mixed-done", "mixed-continue");
+    release_stage(&signals, "absent-continue");
+    await_stage(&signals, "mixed-done");
     assert_receipt(&sync_reply(&signals, "sync-mixed.json"), &task, true);
     let steps = detail_steps(&client, &task).expect("reported steps");
     let step_array = steps.as_array().expect("step array");
@@ -300,7 +301,8 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
 
     // Stage C: only the Test step's estimate changes. The Harness supplies the full snapshot,
     // so the already-done Build step retains its actual end and the revised estimate is exposed.
-    pass_stage(&signals, "zero-done", "zero-continue");
+    release_stage(&signals, "mixed-continue");
+    await_stage(&signals, "zero-done");
     assert_receipt(&sync_reply(&signals, "sync-zero.json"), &task, true);
     let revised = detail_steps(&client, &task).expect("revised steps");
     let revised_array = revised.as_array().expect("step array");
@@ -324,7 +326,8 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
 
     // Stage D: an explicitly empty plan is valid after a non-empty report. The Round detail
     // becomes `[]` and the aggregate counts zero steps.
-    pass_stage(&signals, "empty-done", "empty-continue");
+    release_stage(&signals, "zero-continue");
+    await_stage(&signals, "empty-done");
     assert_receipt(&sync_reply(&signals, "sync-empty.json"), &task, true);
     assert_eq!(
         detail_steps(&client, &task),
@@ -342,6 +345,7 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
         "the Snapshot derives the empty plan"
     );
 
+    release_stage(&signals, "empty-continue");
     // The Harness exits; only then does the Worker observe end of handling, settle the Round,
     // and finish.
     poll("the Task to finish", Duration::from_secs(20), || {

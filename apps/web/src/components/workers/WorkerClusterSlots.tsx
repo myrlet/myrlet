@@ -12,7 +12,7 @@ import { useMemo } from "react";
 
 import type { ExecutorKind, SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { EXECUTOR_KIND_LABELS } from "../../format";
-import { isClaimedState } from "../../model/taskState";
+import { holdsClaim } from "../../model/taskState";
 import { isWorkerSchedulable } from "../../model/workerPresence";
 
 const COLORED_KINDS = ["claude", "codex", "pi"] as const;
@@ -61,7 +61,7 @@ export function buildClusterSlots(
   const taskKindsByWorker = new Map<string, Record<ColoredKind, number>>();
   for (const task of tasks) {
     if (
-      !isClaimedState(task) ||
+      !holdsClaim(task) ||
       task.claimedWorkerId === null ||
       task.executorKind === null ||
       !isColoredKind(task.executorKind)

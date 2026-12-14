@@ -240,8 +240,9 @@ pub fn list_tasks(
 ) -> Result<TaskListResponse, StoreError> {
     let total_tasks = count_filtered_tasks(conn, query)?;
     let (rows, truncated) = list::list_filtered_task_rows(conn, query)?;
-    let tasks =
-        bounded_page(&rows, PARAM_CHUNK, |chunk| batch::summaries(conn, chunk, &HashSet::new()))?;
+    let tasks = bounded_page(&rows, PARAM_CHUNK, |chunk| {
+        batch::summaries(conn, chunk, &HashSet::new())
+    })?;
     let truncated = truncated || tasks.len() < rows.len();
     let next_cursor = tasks.last().filter(|_| truncated).map(|task| {
         TaskCursor {

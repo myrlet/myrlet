@@ -88,7 +88,11 @@ pub(crate) fn finished_with_progress(
     }
     let summary = summary_of(cli, id)?;
     let detail = round_detail(cli, id, 1);
-    let title = detail["progress"].as_array()?.first()?.get("title")?.as_str()?;
+    let title = detail["progress"]
+        .as_array()?
+        .first()?
+        .get("title")?
+        .as_str()?;
     (title == expected_title).then_some(summary)
 }
 

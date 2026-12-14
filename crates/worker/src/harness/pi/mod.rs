@@ -18,7 +18,7 @@ pub(super) fn harness() -> Harness {
         },
         events: Events {
             codec: || super::codec::Codec::Pi(codec::Codec::default()),
-            parser: |usage| Inner::Pi(activity::PiParser::new(usage)),
+            parser: || Inner::Pi(activity::PiParser::new()),
         },
     }
 }

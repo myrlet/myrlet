@@ -181,7 +181,9 @@ impl Codec {
         match self.turn_id.as_deref() {
             Some(active) if active != turn => false,
             Some(_) => true,
-            None => self.adopted_seq.is_none_or(|seq| seq > self.last_settled_seq),
+            None => self
+                .adopted_seq
+                .is_none_or(|seq| seq > self.last_settled_seq),
         }
     }
 
@@ -222,7 +224,10 @@ impl Codec {
                     // A notification carries no request sequence; it advances the lifetime
                     // fence past anything already settled so it can only ever describe the
                     // next turn, never one that already settled.
-                    let seq = self.next_turn_seq.max(self.last_settled_seq).saturating_add(1);
+                    let seq = self
+                        .next_turn_seq
+                        .max(self.last_settled_seq)
+                        .saturating_add(1);
                     if self.adopt(turn, seq) {
                         decoded.events.push(Native::TurnStarted);
                     }
@@ -234,7 +239,10 @@ impl Codec {
                 // superseded or unknown turn's completion is a stale record. A completion
                 // that precedes the start evidence still settles, because the id is the one
                 // the active turn will own.
-                if completed.as_deref().is_some_and(|turn| self.completes(turn)) {
+                if completed
+                    .as_deref()
+                    .is_some_and(|turn| self.completes(turn))
+                {
                     if let Some(turn) = completed {
                         self.mark_settled(&turn);
                     }

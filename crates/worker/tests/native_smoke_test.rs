@@ -26,8 +26,8 @@ use std::time::{Duration, Instant};
 use execution::{ExecutorAdapter, HandlingEnded, HarnessCliAdapter, HarnessKind, SubmitRequest};
 use protocol::{
     ActivityData, AppendDelivery, CompletionPolicy, ControlOperation, ControlOutcome,
-    LifecyclePhase, LifecycleScope, MessageRole, RunEndOutcome, TaskControlPayload,
-    TaskDefinition, TaskId,
+    LifecyclePhase, LifecycleScope, MessageRole, RunEndOutcome, TaskControlPayload, TaskDefinition,
+    TaskId,
 };
 use tokio::sync::mpsc;
 
@@ -212,7 +212,11 @@ async fn wait_turns_settled(task_dir: &Path, kind: HarnessKind, turns: usize) ->
     let deadline = Instant::now() + Duration::from_secs(240);
     loop {
         let timeline = parsed_timeline(task_dir, kind);
-        let complete = timeline.turns.iter().filter(|turn| turn.terminal.is_some()).count();
+        let complete = timeline
+            .turns
+            .iter()
+            .filter(|turn| turn.terminal.is_some())
+            .count();
         if complete >= turns {
             return timeline;
         }
@@ -558,7 +562,7 @@ fn parsed_timeline(task_dir: &Path, kind: HarnessKind) -> ParsedTimeline {
     for line in events.lines() {
         projected.extend(parser.push_line(line));
     }
-    projected.extend(parser.finish());
+    parser.finish();
     let facts = parser.facts();
     let session_id = facts.session_id.clone().unwrap_or_default();
     let final_outcome = facts.end_outcome;
@@ -566,13 +570,9 @@ fn parsed_timeline(task_dir: &Path, kind: HarnessKind) -> ParsedTimeline {
 
     let mut turns: Vec<ParsedTurn> = Vec::new();
     let mut turn_starts = Vec::new();
-    let mut items = 0_usize;
-    let mut seq = 0_u64;
+    let items = projected.len();
     let mut provider_failure = None;
-    for item in projected {
-        let execution::Projected::Item(item) = item else {
-            continue;
-        };
+    for (seq, item) in projected.into_iter().enumerate() {
         if provider_failure.is_none() {
             if let ActivityData::Error(data) = &item.data {
                 provider_failure = Some(data.text.clone());
@@ -582,7 +582,7 @@ fn parsed_timeline(task_dir: &Path, kind: HarnessKind) -> ParsedTimeline {
             ActivityData::Lifecycle(data)
                 if data.scope == LifecycleScope::Turn && data.phase == LifecyclePhase::Start =>
             {
-                turn_starts.push(seq);
+                turn_starts.push(seq as u64);
                 turns.push(ParsedTurn {
                     assistant_text: String::new(),
                     terminal: None,
@@ -611,8 +611,6 @@ fn parsed_timeline(task_dir: &Path, kind: HarnessKind) -> ParsedTimeline {
             }
             _ => {}
         }
-        items += 1;
-        seq += 1;
     }
     ParsedTimeline {
         turns,

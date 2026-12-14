@@ -639,8 +639,18 @@ fn claude_restart_sums_result_usage_once_across_turns() {
     );
     let first = drain(&mut tailer, &events);
     assert!(
-        first.items.is_empty(),
-        "a result record is not a Summary deliverable or an Activity message"
+        first
+            .items
+            .iter()
+            .all(|item| !matches!(item.data, ActivityData::Message(_))),
+        "a result record is not an Activity message"
+    );
+    assert!(
+        first
+            .items
+            .iter()
+            .any(|item| matches!(item.data, ActivityData::Lifecycle(_))),
+        "the init still opens its Session and Turn lifecycle items"
     );
 
     let mut resumed = restart(HarnessKind::Claude, &tailer, &events);
@@ -796,4 +806,200 @@ fn an_inconclusive_ending_after_restart_reports_no_outcome() {
     // The process is gone: the open turn never completed, so there is no conclusive ending.
     resumed.finish(&events);
     assert_eq!(resumed.facts().end_outcome, None);
+}
+
+// ---------------------------------------------------------------------------
+// Round-scoped evidence: the real capture's native turns stay distinct inside one Round,
+// the Round output is the complete observed assistant message (never a trailing result
+// text or a bounded snapshot), parent correlation survives, and a late observation from an
+// older Round never leaks into the open Round.
+// ---------------------------------------------------------------------------
+
+/// The retained Claude Code capture (two native turns plus an interrupt exchange).
+const CLAUDE_CAPTURE: &str = include_str!("../../../tests/fixtures/activity/claude.jsonl");
+
+#[test]
+fn a_real_capture_with_multiple_native_turns_keeps_its_complete_round_output() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    std::fs::write(&events, CLAUDE_CAPTURE).unwrap();
+    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    let batch = drain(&mut tailer, &events);
+
+    let turns = |phase| {
+        batch
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(&item.data, ActivityData::Lifecycle(data)
+                    if data.scope == protocol::LifecycleScope::Turn && data.phase == phase)
+            })
+            .count()
+    };
+    assert_eq!(
+        turns(protocol::LifecyclePhase::Start),
+        2,
+        "both native turns remain distinct inside one Round"
+    );
+    assert_eq!(turns(protocol::LifecyclePhase::End), 2);
+    assert!(
+        batch.items.iter().all(|item| item.round_number == Some(1)),
+        "every observed item belongs to the open Round"
+    );
+
+    let output = tailer
+        .latest_assistant(1)
+        .expect("the complete final assistant message is retained");
+    match &output.data {
+        ActivityData::Message(data) => {
+            assert_eq!(data.status, ActivityStatus::Completed);
+            assert_eq!(
+                data.text, "BYE",
+                "the captured output is the real assistant message, not the result record"
+            );
+        }
+        other => panic!("unexpected output item: {other:?}"),
+    }
+    assert_eq!(
+        batch
+            .items
+            .iter()
+            .filter(|item| matches!(&item.data, ActivityData::Message(data)
+                if data.role == protocol::MessageRole::Assistant
+                    && data.status == ActivityStatus::Completed
+                    && data.text == "BYE"))
+            .count(),
+        1,
+        "the result record adds no second message; the assistant item is retained once"
+    );
+}
+
+#[test]
+fn a_result_records_trailing_text_never_masquerades_as_the_round_output() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    append(
+        &events,
+        &json!({"type":"assistant","message":{"content":[
+            {"type":"text","text":"the complete final message"}
+        ]},"uuid":"u1"}),
+    );
+    // A `result` may carry a shortened or rewritten trailing text; it is not Activity.
+    append(
+        &events,
+        &json!({"type":"result","subtype":"success","is_error":false,
+                "result":"short tail","session_id":"s",
+                "usage":{"input_tokens":1,"output_tokens":1}}),
+    );
+    drain(&mut tailer, &events);
+
+    let output = tailer
+        .latest_assistant(1)
+        .expect("observed assistant output");
+    assert!(
+        matches!(&output.data, ActivityData::Message(data)
+            if data.text == "the complete final message"),
+        "a result's text never replaces the real observed message: {output:?}"
+    );
+}
+
+#[test]
+fn nested_native_items_keep_their_parent_sequence() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    append(
+        &events,
+        &json!({"type":"assistant","message":{"content":[
+            {"type":"tool_use","id":"toolu_1","name":"Task","input":{"description":"sub"}}
+        ]},"parent_tool_use_id":null,"uuid":"u1"}),
+    );
+    append(
+        &events,
+        &json!({"type":"assistant","message":{"content":[
+            {"type":"text","text":"nested result"}
+        ]},"parent_tool_use_id":"toolu_1","uuid":"u2"}),
+    );
+    let batch = tailer.poll(&events);
+
+    let tool = batch
+        .items
+        .iter()
+        .find(|item| matches!(&item.data, ActivityData::ToolCall(data) if data.name == "Task"))
+        .expect("the parent tool call");
+    let child = batch
+        .items
+        .iter()
+        .find(|item| {
+            matches!(&item.data, ActivityData::Message(data)
+            if data.text == "nested result")
+        })
+        .expect("the nested item");
+    assert_eq!(
+        child.parent_seq,
+        Some(tool.seq),
+        "parent_tool_use_id resolves to the tool call's sequence"
+    );
+}
+
+#[test]
+fn a_late_line_from_an_older_round_never_leaks_into_the_open_round() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    tailer.begin_round(1, 0);
+    append(
+        &events,
+        &json!({"type":"assistant","message":{"content":[{"type":"text","text":"round one"}]},"uuid":"u1"}),
+    );
+    // The driver settles Round 1 and opens Round 2 before this line was drained: the line is
+    // late but its byte span still belongs to Round 1.
+    let round_one_end = std::fs::metadata(&events).unwrap().len();
+    tailer.settle_round(1, round_one_end);
+    tailer.begin_round(2, round_one_end);
+
+    let late = tailer.poll(&events);
+    assert_eq!(late.items.len(), 1);
+    assert_eq!(
+        late.items[0].round_number,
+        Some(1),
+        "the late line keeps its own Round"
+    );
+    assert!(
+        tailer.latest_assistant(2).is_none(),
+        "a late older-Round line is not the open Round's output"
+    );
+
+    append(
+        &events,
+        &json!({"type":"assistant","message":{"content":[{"type":"text","text":"round two"}]},"uuid":"u2"}),
+    );
+    tailer.poll(&events);
+    let output = tailer.latest_assistant(2).expect("Round 2 output");
+    assert!(matches!(&output.data, ActivityData::Message(data) if data.text == "round two"));
+}
+
+#[test]
+fn round_usage_does_not_require_a_baseline_or_carry_over_missing_fields() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("events.jsonl");
+    let mut tailer = test_tailer(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    for (number, input) in [(1, Some(9)), (2, None), (3, Some(0))] {
+        if number > 1 {
+            tailer.begin_round(number, std::fs::metadata(&path).unwrap().len());
+        }
+        append(
+            &path,
+            &json!({"type":"result","subtype":"success","usage":{"input_tokens":input}}),
+        );
+        let end = std::fs::metadata(&path).unwrap().len();
+        tailer.poll_until(&path, end);
+        tailer.settle_round(number, end);
+        assert_eq!(
+            tailer.round_usage(number).and_then(|u| u.input_tokens),
+            input
+        );
+        assert_eq!(tailer.round_usage(number).is_none(), input.is_none());
+    }
 }

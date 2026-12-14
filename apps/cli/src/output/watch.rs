@@ -154,13 +154,7 @@ pub fn watch_decision<W: Write>(
         decision
             .terminal
             .iter()
-            .map(|seen| {
-                format!(
-                    "{} {}",
-                    sanitize_terminal(&seen.id),
-                    seen.describe()
-                )
-            })
+            .map(|seen| format!("{} {}", sanitize_terminal(&seen.id), seen.describe()))
             .collect::<Vec<_>>()
             .join(", ")
     };

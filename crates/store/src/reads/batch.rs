@@ -13,16 +13,13 @@ use rusqlite::{params_from_iter, Connection};
 
 use protocol::{
     ArtifactMetadata, BlockingDependency, Deliverable, DeliverableResult, LinkMetadata,
-    RelatedTaskSummary, SnapshotTaskSummary, SubtreeCounts, TaskId, TaskRecord,
-    TaskStatus,
+    RelatedTaskSummary, SnapshotTaskSummary, SubtreeCounts, TaskId, TaskRecord, TaskStatus,
 };
 
 use crate::error::StoreError;
 use crate::reads::PARAM_CHUNK;
 use crate::rounds::{load_round_rows, round_stats, RoundRow};
-use crate::task_row::{
-    summary_row, task_row, TaskRow, TASK_COLUMNS, TASK_SUMMARY_COLUMNS,
-};
+use crate::task_row::{summary_row, task_row, TaskRow, TASK_COLUMNS, TASK_SUMMARY_COLUMNS};
 
 /// Every derived field one bounded page or tree needs, fetched in batch.
 #[derive(Default)]
@@ -76,7 +73,11 @@ impl Derived {
         })
     }
 
-    fn summary(&mut self, row: &TaskRow, freshness: Option<&crate::reads::Freshness>) -> SnapshotTaskSummary {
+    fn summary(
+        &mut self,
+        row: &TaskRow,
+        freshness: Option<&crate::reads::Freshness>,
+    ) -> SnapshotTaskSummary {
         let id = &row.id;
         let rounds = self.rounds.remove(id).unwrap_or_default();
         let stats = round_stats(&rounds).unwrap_or_default();
@@ -100,10 +101,7 @@ impl Derived {
             claimed_worker_id: row.claimed_worker_id().cloned(),
             slot_id: row.slot_id().cloned(),
             executor_kind: row.executor_kind(),
-            claim_released_at_ms: row
-                .claim
-                .as_ref()
-                .and_then(|claim| claim.released_at_ms),
+            claim_released_at_ms: row.claim.as_ref().and_then(|claim| claim.released_at_ms),
             worker_online: connectivity(row, freshness),
             control_available: row.status == Some(TaskStatus::Idle)
                 && connectivity(row, freshness)
@@ -143,10 +141,7 @@ impl Derived {
             slot_id: row.slot_id().cloned(),
             executor_kind: row.executor_kind(),
             claimed_at_ms: row.claimed_at_ms(),
-            claim_released_at_ms: row
-                .claim
-                .as_ref()
-                .and_then(|claim| claim.released_at_ms),
+            claim_released_at_ms: row.claim.as_ref().and_then(|claim| claim.released_at_ms),
             worker_online: connectivity(row, freshness),
             // Freshness only: an actionable idle exists when the *claiming* Worker's current
             // connection lists this Task among its live interactive executions. The lookup is
@@ -206,7 +201,9 @@ pub(crate) fn records(
     freshness: Option<&crate::reads::Freshness>,
 ) -> Result<Vec<TaskRecord>, StoreError> {
     let mut derived = Derived::load(conn, rows, Projection::Record)?;
-    rows.iter().map(|row| derived.record(row, freshness)).collect()
+    rows.iter()
+        .map(|row| derived.record(row, freshness))
+        .collect()
 }
 
 /// One Task record assembled from batched derived data.

@@ -38,9 +38,10 @@ impl RoundRow {
         match &self.progress_json {
             None => Ok(None),
             Some(raw) => {
-                let document: ProgressFileDocument = serde_json::from_str(raw).map_err(|error| {
-                    StoreError::corrupt(format!("stored Round progress is unreadable: {error}"))
-                })?;
+                let document: ProgressFileDocument =
+                    serde_json::from_str(raw).map_err(|error| {
+                        StoreError::corrupt(format!("stored Round progress is unreadable: {error}"))
+                    })?;
                 Ok(Some(document.progress))
             }
         }
@@ -85,7 +86,9 @@ fn parse_reason(raw: Option<String>) -> rusqlite::Result<Option<RoundEndReason>>
             rusqlite::Error::FromSqlConversionFailure(
                 0,
                 rusqlite::types::Type::Text,
-                Box::new(StoredRoundError(format!("unknown stored Round reason {value}"))),
+                Box::new(StoredRoundError(format!(
+                    "unknown stored Round reason {value}"
+                ))),
             )
         })
     })
@@ -349,16 +352,13 @@ pub fn load_round(
     task_id: &TaskId,
     number: u32,
 ) -> Result<RoundRow, StoreError> {
-    Ok(conn
-        .query_row(
-            &format!(
-                "SELECT {ROUND_COLUMNS} FROM task_rounds WHERE task_id = ?1 AND number = ?2"
-            ),
-            params![task_id.as_str(), i64::from(number)],
-            round_row,
-        )
-        .optional()?
-        .ok_or(StoreError::NotFound)?)
+    conn.query_row(
+        &format!("SELECT {ROUND_COLUMNS} FROM task_rounds WHERE task_id = ?1 AND number = ?2"),
+        params![task_id.as_str(), i64::from(number)],
+        round_row,
+    )
+    .optional()?
+    .ok_or(StoreError::NotFound)
 }
 
 /// One ascending Round page after `after`, bounded by `limit` (1..=100).
@@ -392,7 +392,9 @@ pub fn read_rounds(
     for round in &rounds {
         summaries.push(round.summary()?);
     }
-    let next_after = more.then(|| rounds.last().map(|round| round.number)).flatten();
+    let next_after = more
+        .then(|| rounds.last().map(|round| round.number))
+        .flatten();
     Ok(RoundPage {
         rounds: summaries,
         next_after,
@@ -468,7 +470,10 @@ pub(crate) fn load_round_rows(
             crate::reads::placeholders(chunk.len())
         );
         let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), round_row)?;
+        let rows = stmt.query_map(
+            params_from_iter(chunk.iter().map(TaskId::as_str)),
+            round_row,
+        )?;
         for row in rows {
             let round = row?;
             map.entry(round.task_id.clone()).or_default().push(round);
@@ -490,14 +495,17 @@ pub(crate) fn round_stats(rounds: &[RoundRow]) -> Result<RoundStats, StoreError>
         stats.known_steps = stats.known_steps.saturating_add(known);
         if let Some(ended) = round.ended_at_ms {
             stats.settled = stats.settled.saturating_add(1);
-            stats.active_ms = stats
-                .active_ms
-                .saturating_add(u64::try_from(ended.saturating_sub(round.started_at_ms)).unwrap_or(0));
+            stats.active_ms = stats.active_ms.saturating_add(
+                u64::try_from(ended.saturating_sub(round.started_at_ms)).unwrap_or(0),
+            );
         } else {
             stats.current = Some(round.number);
         }
         if let Some(usage) = &round.usage {
-            stats.usage.get_or_insert_with(Usage::default).accumulate(usage);
+            stats
+                .usage
+                .get_or_insert_with(Usage::default)
+                .accumulate(usage);
         }
     }
     Ok(stats)

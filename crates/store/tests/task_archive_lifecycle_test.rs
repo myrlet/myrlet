@@ -4,8 +4,7 @@
 use std::collections::HashSet;
 
 use protocol::{
-    CancelTaskRequest, LifecycleEvent, LifecycleReport, TaskArchiveFilter, TaskId,
-    TaskListQuery,
+    CancelTaskRequest, LifecycleEvent, LifecycleReport, TaskArchiveFilter, TaskId, TaskListQuery,
     TASK_ARCHIVE_AFTER_TERMINAL_MS,
 };
 use store::HubStore;

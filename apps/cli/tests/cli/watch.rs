@@ -307,7 +307,14 @@ async fn targeted_watch_usage_errors_never_reach_the_hub() {
         vec!["watch", "--until", "idle"],
         vec!["watch", "VDEF9MW1430B91M0", "--until", "running"],
         vec!["watch", "VDEF9MW1430B91M0", "--round", "0"],
-        vec!["watch", "VDEF9MW1430B91M0", "--round", "2", "--until", "idle"],
+        vec![
+            "watch",
+            "VDEF9MW1430B91M0",
+            "--round",
+            "2",
+            "--until",
+            "idle",
+        ],
     ] {
         let (code, out, err) = ok_err(&args, &url).await;
         assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
@@ -400,7 +407,11 @@ async fn round_watch_distinguishes_settled_and_not_yet_observed() {
     let decision = parse_decision(&out);
     assert_eq!(decision["outcome"], "round");
     assert_eq!(decision["terminal"], json!([{ "id": id, "round": 1 }]));
-    assert_eq!(task_reads(&hub, id), 0, "a Round wait reads Rounds, not status");
+    assert_eq!(
+        task_reads(&hub, id),
+        0,
+        "a Round wait reads Rounds, not status"
+    );
     assert_eq!(
         hub.all().pop().unwrap().path,
         format!("/v1/tasks/{id}/rounds/1")

@@ -226,10 +226,7 @@ async fn multi_thread_store_calls_serialize_overlapping_claims_and_progress() {
             );
         }
     }
-    let round = store
-        .task_round(record.id, 1)
-        .await
-        .unwrap();
+    let round = store.task_round(record.id, 1).await.unwrap();
     let progress = round.progress.expect("the Progress report was stored");
     assert_eq!(progress.len(), 1);
     assert_eq!(

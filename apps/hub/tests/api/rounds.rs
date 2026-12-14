@@ -73,7 +73,9 @@ async fn ordered_begin_settle_finish_opens_and_closes_rounds() {
     assert_eq!(rounds.1["rounds"][0]["taskId"], task_id);
     assert!(rounds.1["rounds"][0]["endedAtMs"].is_null());
     assert!(rounds.1["nextAfter"].is_null());
-    let detail = hub.get_admin(&format!("/v1/tasks/{task_id}/rounds/1")).await;
+    let detail = hub
+        .get_admin(&format!("/v1/tasks/{task_id}/rounds/1"))
+        .await;
     assert_eq!(detail.0, 200, "{}", detail.1);
     assert_eq!(detail.1["number"], 1);
     assert!(detail.1["progress"].is_null());
@@ -85,16 +87,24 @@ async fn ordered_begin_settle_finish_opens_and_closes_rounds() {
         &credential,
         &connection,
         &task_id,
-        report(2, json!({ "kind": "settle", "roundNumber": 1, "reason": "idle" })),
+        report(
+            2,
+            json!({ "kind": "settle", "roundNumber": 1, "reason": "idle" }),
+        ),
     )
     .await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["seq"], 2);
     let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
     assert_eq!(shown.1["task"]["status"], "idle");
-    assert_eq!(shown.1["task"]["rounds"]["current"], serde_json::Value::Null);
+    assert_eq!(
+        shown.1["task"]["rounds"]["current"],
+        serde_json::Value::Null
+    );
     assert_eq!(shown.1["task"]["rounds"]["settled"], 1);
-    let settled = hub.get_admin(&format!("/v1/tasks/{task_id}/rounds/1")).await;
+    let settled = hub
+        .get_admin(&format!("/v1/tasks/{task_id}/rounds/1"))
+        .await;
     assert_eq!(settled.1["reason"], "idle");
     assert!(!settled.1["endedAtMs"].is_null());
 
@@ -112,11 +122,16 @@ async fn ordered_begin_settle_finish_opens_and_closes_rounds() {
         &credential,
         &connection,
         &task_id,
-        report(4, json!({ "kind": "begin", "roundNumber": 2, "requestId": "req_1" })),
+        report(
+            4,
+            json!({ "kind": "begin", "roundNumber": 2, "requestId": "req_1" }),
+        ),
     )
     .await;
     assert_eq!(status, 200);
-    let rounds = hub.get_admin(&format!("/v1/tasks/{task_id}/rounds?limit=1")).await;
+    let rounds = hub
+        .get_admin(&format!("/v1/tasks/{task_id}/rounds?limit=1"))
+        .await;
     assert_eq!(rounds.1["rounds"].as_array().unwrap().len(), 1);
     assert_eq!(rounds.1["rounds"][0]["number"], 1);
     assert_eq!(rounds.1["nextAfter"], 1);
@@ -133,7 +148,10 @@ async fn ordered_begin_settle_finish_opens_and_closes_rounds() {
         &credential,
         &connection,
         &task_id,
-        report(5, json!({ "kind": "settle", "roundNumber": 2, "reason": "idle" })),
+        report(
+            5,
+            json!({ "kind": "settle", "roundNumber": 2, "reason": "idle" }),
+        ),
     )
     .await;
     assert_eq!(status, 200, "{body}");
@@ -281,9 +299,14 @@ async fn a_non_harness_worker_reports_rounds_without_native_turns() {
     let (status, body) = lifecycle(&hub, &credential, &connection, &task_id, settle).await;
     assert_eq!(status, 200, "{body}");
 
-    let detail = hub.get_admin(&format!("/v1/tasks/{task_id}/rounds/1")).await;
+    let detail = hub
+        .get_admin(&format!("/v1/tasks/{task_id}/rounds/1"))
+        .await;
     assert_eq!(detail.0, 200, "{}", detail.1);
-    assert_eq!(detail.1["result"], "done", "the Round Result is the real output");
+    assert_eq!(
+        detail.1["result"], "done",
+        "the Round Result is the real output"
+    );
     assert!(detail.1["usage"].is_null(), "unknown usage is not zero");
 
     // Round-scoped Activity read returns the same item.
@@ -311,9 +334,7 @@ async fn rounds_are_claim_authorized_and_related_only_tasks_never_see_them() {
         .post_admin(
             "/v1/tasks",
             Some("auth-sibling"),
-            Some(
-                &json!({ "title": "Sibling", "prompt": "p", "parentTaskId": root }).to_string(),
-            ),
+            Some(&json!({ "title": "Sibling", "prompt": "p", "parentTaskId": root }).to_string()),
         )
         .await
         .1["task"]["id"]
@@ -324,9 +345,7 @@ async fn rounds_are_claim_authorized_and_related_only_tasks_never_see_them() {
         .post_admin(
             "/v1/tasks",
             Some("auth-claimed"),
-            Some(
-                &json!({ "title": "Claimed", "prompt": "p", "parentTaskId": root }).to_string(),
-            ),
+            Some(&json!({ "title": "Claimed", "prompt": "p", "parentTaskId": root }).to_string()),
         )
         .await
         .1["task"]["id"]

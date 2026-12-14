@@ -47,9 +47,16 @@ enum Purpose {
     Prompt,
     /// An Append from settled manual idle that starts the next native turn. Its control
     /// request is answered from the native prompt outcome.
-    IdleAppend { call: Call, request_id: String },
-    Steer { call: Call },
-    FollowUp { call: Call },
+    IdleAppend {
+        call: Call,
+        request_id: String,
+    },
+    Steer {
+        call: Call,
+    },
+    FollowUp {
+        call: Call,
+    },
 }
 
 impl Purpose {
@@ -296,11 +303,7 @@ impl Machine {
     /// interactive execution not already draining. It is never a Task status and never
     /// derived from missing events.
     pub fn control_available(&self) -> bool {
-        self.started
-            && !self.ended
-            && !self.closing
-            && !self.close_requested
-            && !self.control_lost
+        self.started && !self.ended && !self.closing && !self.close_requested && !self.control_lost
     }
 
     fn answer(
@@ -370,7 +373,7 @@ impl Machine {
 
     /// Open the next Round before the currently observed evidence record begins.
     fn ensure_round(&mut self) {
-        if self.open_round.is_some() || self.ended {
+        if self.open_round.is_some() || self.ended || !self.turn_active && self.native_queued == 0 {
             return;
         }
         let number = self.next_round;
@@ -446,6 +449,12 @@ impl Machine {
     /// Round. Auto retains its settlement behavior; manual stays available for the next
     /// explicit Append.
     fn no_run(&mut self) {
+        if !self.close_requested && self.completion_policy == CompletionPolicy::Manual {
+            self.out.push(Action::Lifecycle {
+                event: protocol::LifecycleEvent::Rejected { request_id: None },
+                end_offset: self.span.end,
+            });
+        }
         self.turn_active = false;
         self.turn_ready = false;
         self.optimistic_prompt = None;

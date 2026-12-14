@@ -32,7 +32,9 @@ fn base_filter(query: &TaskListQuery) -> (Vec<&'static str>, Vec<Value>) {
         values.push(Value::Text(space_id.as_str().to_owned()));
     }
     if let Some(worker) = &query.claimed_worker_id {
-        clauses.push("EXISTS (SELECT 1 FROM task_claims c WHERE c.task_id = t.id AND c.worker_id = ?)");
+        clauses.push(
+            "EXISTS (SELECT 1 FROM task_claims c WHERE c.task_id = t.id AND c.worker_id = ?)",
+        );
         values.push(Value::Text(worker.as_str().to_owned()));
     }
     if let Some(worker) = &query.owner_worker_id {

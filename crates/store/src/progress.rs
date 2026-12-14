@@ -64,12 +64,8 @@ pub fn record_progress(
                     ProgressReceipt {
                         task_id: task_id.clone(),
                         round_number,
-                        accepted_at_ms: crate::rounds::received_at_ms(
-                            &tx,
-                            task_id,
-                            round_number,
-                        )?
-                        .unwrap_or(now_ms),
+                        accepted_at_ms: crate::rounds::received_at_ms(&tx, task_id, round_number)?
+                            .unwrap_or(now_ms),
                         first_accepted_at_ms: crate::rounds::first_accepted_at_ms(
                             &tx,
                             task_id,

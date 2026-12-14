@@ -235,13 +235,17 @@ fn every_command_parses_to_its_operation() {
         ),
         (&["rounds", "R1DX502S605EFK24"], "rounds"),
         (
-            &["rounds", "R1DX502S605EFK24", "--after", "1", "--limit", "50"],
+            &[
+                "rounds",
+                "R1DX502S605EFK24",
+                "--after",
+                "1",
+                "--limit",
+                "50",
+            ],
             "rounds",
         ),
-        (
-            &["show", "R1DX502S605EFK24", "--round", "2"],
-            "show round",
-        ),
+        (&["show", "R1DX502S605EFK24", "--round", "2"], "show round"),
         (&["eligibility", "R1DX502S605EFK24"], "eligibility"),
         (
             &[

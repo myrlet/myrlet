@@ -9,9 +9,9 @@ use std::path::PathBuf;
 
 use protocol::{
     ActivityItem, ActivityPage, CancelState, CoordinationState, ExecutorKind, GlobalSnapshot,
-    HubEventEnvelope, PermissionTier, RoundEndReason, RoundPage, RoundStats, RoundSummary,
-    RunEndOutcome, SnapshotTaskSummary, TaskCursor, TaskKind, TaskListResponse, TaskReadResponse,
-    TaskRecord, TaskState, TaskStatus, WorkerApprovalStatus, WorkerInventory,
+    HubEventEnvelope, PermissionTier, RoundDetail, RoundEndReason, RoundPage, RoundStats,
+    RoundSummary, RunEndOutcome, SnapshotTaskSummary, TaskCursor, TaskKind, TaskListResponse,
+    TaskReadResponse, TaskRecord, TaskState, TaskStatus, WorkerApprovalStatus, WorkerInventory,
     SNAPSHOT_SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
@@ -275,4 +275,25 @@ fn round_page_fixtures_match_the_rust_wire_shape() {
     let summary: RoundSummary = page.rounds[0].clone();
     assert_eq!(summary.task_id, page.rounds[1].task_id);
     assert!(summary.has_result);
+}
+
+#[test]
+fn round_detail_fixture_matches_the_flattened_rust_wire_shape() {
+    let detail: RoundDetail = assert_round_trip("round-detail.json");
+    assert_eq!(detail.summary.number, 1);
+    assert_eq!(detail.summary.task_id.as_str(), "ABCDEFGHJKMNPQ02");
+    assert_eq!(detail.summary.reason, Some(RoundEndReason::Idle));
+    assert!(detail.summary.has_result);
+    let progress = detail
+        .progress
+        .as_ref()
+        .expect("the fixture Round has progress");
+    assert_eq!(
+        progress.iter().map(|step| step.index).collect::<Vec<_>>(),
+        [1, 2]
+    );
+    assert_eq!(
+        detail.result.as_deref(),
+        Some("# Round 1\n\nVerification complete.")
+    );
 }

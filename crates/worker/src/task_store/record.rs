@@ -157,7 +157,10 @@ pub struct LifecycleQueue {
 
 impl Default for LifecycleQueue {
     fn default() -> Self {
-        Self { next_seq: 1, pending: Default::default() }
+        Self {
+            next_seq: 1,
+            pending: Default::default(),
+        }
     }
 }
 
@@ -165,7 +168,11 @@ impl LifecycleQueue {
     pub fn enqueue(&mut self, event: LifecycleEvent, observed_at_ms: i64) {
         let seq = self.next_seq;
         self.next_seq = seq.checked_add(1).expect("lifecycle sequence exhausted");
-        self.pending.push_back(LifecycleReport {seq, observed_at_ms, event});
+        self.pending.push_back(LifecycleReport {
+            seq,
+            observed_at_ms,
+            event,
+        });
     }
 
     pub fn head(&self) -> Option<&LifecycleReport> {
@@ -174,7 +181,9 @@ impl LifecycleQueue {
 
     /// An out-of-order receipt cannot consume a different report.
     pub fn acknowledge(&mut self, seq: u64) -> Option<LifecycleEvent> {
-        if self.head()?.seq != seq { return None; }
+        if self.head()?.seq != seq {
+            return None;
+        }
         self.pending.pop_front().map(|report| report.event)
     }
 }
@@ -358,7 +367,10 @@ impl LocalTaskRecord {
 
     /// The open Round, if the Worker observed one begin and no settle.
     pub fn open_round(&self) -> Option<&LocalRound> {
-        self.rounds.iter().rev().find(|round| round.ended_at_ms.is_none())
+        self.rounds
+            .iter()
+            .rev()
+            .find(|round| round.ended_at_ms.is_none())
     }
 
     /// The Round number the next begin will use.
@@ -470,7 +482,10 @@ impl LocalTaskRecord {
         self.finish_acked()
             && self.lifecycle.head().is_none()
             && self.result_pending.is_none()
-            && self.round_progress.iter().all(|round| round.pending.is_none())
+            && self
+                .round_progress
+                .iter()
+                .all(|round| round.pending.is_none())
             && self.cancel.as_ref().is_none_or(|cancel| cancel.acked)
             && self.deliverable_settled()
     }

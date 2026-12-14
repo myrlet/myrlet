@@ -35,17 +35,26 @@ pub struct Record {
 }
 
 /// Start following `path` from byte `offset`; the task stops when the receiver is dropped.
-pub fn follow(path: PathBuf, offset: u64) -> mpsc::Receiver<Record> {
+pub fn follow(
+    path: PathBuf,
+    offset: u64,
+    phase: tokio::sync::watch::Receiver<crate::adapter::runner::ExecutionPhase>,
+) -> mpsc::Receiver<Record> {
     let (tx, rx) = mpsc::channel(CHANNEL);
     tokio::spawn(async move {
-        if let Err(error) = run(&path, offset, &tx).await {
+        if let Err(error) = run(&path, offset, &tx, phase).await {
             tracing::warn!(%error, path = %path.display(), "native stdout follower stopped");
         }
     });
     rx
 }
 
-async fn run(path: &PathBuf, offset: u64, tx: &mpsc::Sender<Record>) -> std::io::Result<()> {
+async fn run(
+    path: &PathBuf,
+    offset: u64,
+    tx: &mpsc::Sender<Record>,
+    phase: tokio::sync::watch::Receiver<crate::adapter::runner::ExecutionPhase>,
+) -> std::io::Result<()> {
     let mut file = tokio::fs::File::open(path).await?;
     file.seek(std::io::SeekFrom::Start(offset)).await?;
     let mut framer = Framer::new(offset);
@@ -53,7 +62,13 @@ async fn run(path: &PathBuf, offset: u64, tx: &mpsc::Sender<Record>) -> std::io:
     loop {
         let read = file.read(&mut chunk).await?;
         if read == 0 {
-            if tx.is_closed() {
+            if tx.is_closed()
+                || matches!(
+                    *phase.borrow(),
+                    crate::adapter::runner::ExecutionPhase::Ended
+                        | crate::adapter::runner::ExecutionPhase::Unresolved
+                )
+            {
                 return Ok(());
             }
             tokio::time::sleep(POLL).await;

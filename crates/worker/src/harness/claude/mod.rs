@@ -19,7 +19,7 @@ pub(super) fn harness() -> Harness {
         },
         events: Events {
             codec: || super::codec::Codec::Claude(codec::Codec),
-            parser: |usage| Inner::Claude(activity::ClaudeParser::new(usage)),
+            parser: || Inner::Claude(activity::ClaudeParser::new()),
         },
     }
 }

@@ -16,10 +16,7 @@
 use std::sync::Arc;
 
 use execution::LocalTaskRecord;
-use protocol::{
-    ActivityItem, LifecycleEvent, ProgressFileDocument, ProgressReportRequest,
-    Usage,
-};
+use protocol::{ActivityItem, LifecycleEvent, ProgressFileDocument, ProgressReportRequest, Usage};
 
 use super::blocking;
 use super::registry::TaskEntry;
@@ -81,7 +78,6 @@ impl RuntimeCore {
                 .await
             {
                 Ok(()) => {
-                    // Wake the serialized driver only after the durable write succeeded.
                     let _ = persisted.send(());
                 }
                 Err(error) => {
@@ -111,15 +107,14 @@ impl RuntimeCore {
         // lock and no network: the checkpoint below therefore covers exactly the bytes the
         // signal attributes.
         let observed = entry.with_activity(|tracker| {
-            let _ = match &event {
+            match &event {
                 LifecycleEvent::Begin { round_number, .. } => {
                     tracker.begin_round(*round_number, end_offset);
                     tracker.poll_until(end_offset)
                 }
                 LifecycleEvent::Settle { round_number, .. } => {
-                    let batch = tracker.poll_until(end_offset);
+                    tracker.poll_until(end_offset);
                     tracker.settle_round(*round_number, end_offset);
-                    batch
                 }
                 _ => tracker.poll_until(end_offset),
             };
@@ -191,12 +186,20 @@ impl RuntimeCore {
                     );
                     return Flush::Deferred;
                 }
-                let saved = blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
-                    if matches!(record.lifecycle.acknowledge(seq), Some(LifecycleEvent::Finish)) {
-                        record.mark_finish_acked();
-                        record.terminal_at_ms.get_or_insert_with(crate::now_ms);
-                    }
-                }).await;
+                let saved = blocking::update_record(
+                    Arc::clone(&self.store),
+                    task_id.clone(),
+                    move |record| {
+                        if matches!(
+                            record.lifecycle.acknowledge(seq),
+                            Some(LifecycleEvent::Finish)
+                        ) {
+                            record.mark_finish_acked();
+                            record.terminal_at_ms.get_or_insert_with(crate::now_ms);
+                        }
+                    },
+                )
+                .await;
                 match saved {
                     Ok(Some(_)) => Flush::Accepted,
                     Ok(None) => Flush::NoTask,
@@ -216,8 +219,6 @@ impl RuntimeCore {
             }
         }
     }
-
-
 }
 
 /// The evidence captured at one serialized boundary, before the store lock is taken.
@@ -310,9 +311,16 @@ fn enrich_event(event: LifecycleEvent, observed: Option<&ObservedEvent>) -> Life
 
 /// The tailer owns one monotonically advancing checkpoint. An older upload must never
 /// overwrite a later boundary at the same byte offset, including an empty Round.
-pub(super) fn merge_activity(stored: &mut execution::ActivityCheckpoint, incoming: execution::ActivityCheckpoint) {
-    let position = |c: &execution::ActivityCheckpoint| (c.rounds.len(),c.open_round.is_none(),c.offset,c.next_seq);
-    if position(&incoming) >= position(stored) { *stored = incoming; }
+pub(super) fn merge_activity(
+    stored: &mut execution::ActivityCheckpoint,
+    incoming: execution::ActivityCheckpoint,
+) {
+    let position = |c: &execution::ActivityCheckpoint| {
+        (c.rounds.len(), c.open_round.is_none(), c.offset, c.next_seq)
+    };
+    if position(&incoming) >= position(stored) {
+        *stored = incoming;
+    }
 }
 
 /// Apply a Begin/Settle event to the Task's local Round facts.
@@ -357,7 +365,9 @@ fn apply_round_event(
             if round.ended_at_ms.is_some() {
                 return false;
             }
-            record.round_progress.retain(|state|state.round_number != *round_number);
+            record
+                .round_progress
+                .retain(|state| state.round_number != *round_number);
             round.ended_at_ms = Some(observed_at_ms);
             round.usage = *usage;
             if let Some(item) = output {

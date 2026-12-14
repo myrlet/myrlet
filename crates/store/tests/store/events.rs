@@ -31,11 +31,7 @@ async fn a_mutation_returns_every_event_its_transaction_committed_after_commit()
         .unwrap()
         .0;
     assert_eq!(
-        store
-            .get_task(claimed.task_id.clone())
-            .await
-            .unwrap()
-            .state,
+        store.get_task(claimed.task_id.clone()).await.unwrap().state,
         protocol::TaskState::Execution(TaskStatus::Starting)
     );
     let mut dependent_definition = child("dependent", &root.id);

@@ -87,15 +87,16 @@ impl ExecutorAdapter for HarnessCliAdapter {
             hub_url: req.hub_url.as_deref(),
             hub_ca_file: req.hub_ca_file.as_deref(),
         };
+        let (exit_tx, mut exit_rx) = tokio::sync::mpsc::channel(1);
         let spawned = self
             .runner
-            .spawn(self.kind.program(), &req.task_id, spec, on_exit)?;
+            .spawn(self.kind.program(), &req.task_id, spec, exit_tx)?;
         let execution_ref = spawned.execution_ref.clone();
         let Some(stdin) = spawned.control_stdin else {
             let _ = self.runner.cancel(&execution_ref).await;
             return Err(self.start_error("the native control pipe was not created"));
         };
-        let opened = self.sessions.start(NativeLaunch {
+        let (opened, driver) = self.sessions.start(NativeLaunch {
             harness,
             task_id: req.task_id.clone(),
             execution_ref: execution_ref.clone(),
@@ -109,6 +110,14 @@ impl ExecutorAdapter for HarnessCliAdapter {
             task_dir: req.task_dir,
             runner: self.runner.clone(),
             lifecycle: Some(req.lifecycle),
+        });
+        // Only the process watcher can prove termination. Delay its notification until
+        // the driver has consumed and checkpointed the final native records.
+        tokio::spawn(async move {
+            if let Some(ended) = exit_rx.recv().await {
+                let _ = driver.await;
+                let _ = on_exit.send(ended).await;
+            }
         });
         match tokio::time::timeout(OPEN_REPLY_MARGIN, opened).await {
             Ok(Ok(Opened::Failed {

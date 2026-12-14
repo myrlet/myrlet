@@ -11,10 +11,11 @@
 //! `safe_offset` is the furthest byte the serialized driver has proven attributable. Ordinary
 //! polling reads only up to it, so a line is never attributed before its Round boundary is
 //! known; the driver's own `Begin`/`Settle` signals raise it. An item belongs to the Round
-//! whose `[startOffset, endOffset)` span contains its line's end offset. The tailer also keeps
-//! the latest complete assistant item of each Round, so a settle output is a real observed
-//! message, and records the cumulative usage total at each Round's begin, so a Round reports
-//! only the usage attributable to it.
+//! whose `[startOffset, endOffset)` span contains its line's end offset. While a Round is open
+//! the tailer keeps its latest complete assistant item, so a settle output is real observed
+//! evidence rather than a derived or truncated tail; a late line attributed to an older Round
+//! never replaces the open Round's capture. It also records the cumulative usage total at each
+//! Round's begin, so a Round reports only the usage attributable to it.
 //!
 //! The tailer keeps parser state and never re-uploads. Reading advances the in-memory offset as
 //! soon as complete lines are seen; that offset is only a candidate checkpoint. Persist it only
@@ -26,7 +27,7 @@ use std::path::Path;
 
 use protocol::{ActivityData, ActivityItem, ActivityStatus, MAX_OUTPUT_TEXT_BYTES};
 
-use super::{message_event, ActivityEvent, ActivityParser, Projected, RunFacts, Usage};
+use super::{message_event, ActivityEvent, ActivityParser, RunFacts, Usage};
 use crate::HarnessKind;
 
 /// One Round's byte span inside `events.jsonl`, as the serialized driver observed it.
@@ -42,7 +43,7 @@ pub struct RoundSpan {
 
 impl RoundSpan {
     fn contains(&self, offset: u64) -> bool {
-        offset >= self.start_offset && self.end_offset.is_none_or(|end| offset < end)
+        offset > self.start_offset && self.end_offset.is_none_or(|end| offset <= end)
     }
 }
 
@@ -52,14 +53,6 @@ impl RoundSpan {
 pub struct RoundAssistant {
     pub round_number: u32,
     pub item: ActivityItem,
-}
-
-/// The cumulative native usage total recorded when one Round began.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RoundUsage {
-    pub round_number: u32,
-    pub usage: Usage,
 }
 
 /// One poll's worth of newly observed Activity plus the state to persist after upload.
@@ -110,9 +103,6 @@ pub struct ActivityCheckpoint {
     /// evidence without persisting a growing per-Round list.
     #[serde(default)]
     pub latest_assistant: Option<RoundAssistant>,
-    /// The cumulative usage total recorded when the open Round began.
-    #[serde(default)]
-    pub usage_at_begin: Option<RoundUsage>,
 }
 
 /// One started-but-unpaired logical item, so a completion after a restart lands on its seq.
@@ -135,7 +125,6 @@ impl ActivityCheckpoint {
             rounds: Vec::new(),
             open_round: None,
             latest_assistant: None,
-            usage_at_begin: None,
         }
     }
 
@@ -154,53 +143,6 @@ impl ActivityCheckpoint {
             .as_ref()
             .filter(|assistant| assistant.round_number == round_number)
             .map(|assistant| &assistant.item)
-    }
-
-    /// The usage attributable to `round_number`: the delta between the running total at its
-    /// settle and the total recorded at its begin. `None` when the Harness reported none.
-    pub fn round_usage(&self, round_number: u32, settled_total: &Usage) -> Option<Usage> {
-        let at_begin = self
-            .usage_at_begin
-            .as_ref()
-            .filter(|entry| entry.round_number == round_number)
-            .map(|entry| &entry.usage)?;
-        let mut delta = Usage::default();
-        fn sub(target: &mut Option<u64>, end: Option<u64>, begin: Option<u64>) {
-            if let Some(end) = end {
-                *target = Some(end.saturating_sub(begin.unwrap_or(0)));
-            }
-        }
-        sub(
-            &mut delta.input_tokens,
-            settled_total.input_tokens,
-            at_begin.input_tokens,
-        );
-        sub(
-            &mut delta.output_tokens,
-            settled_total.output_tokens,
-            at_begin.output_tokens,
-        );
-        sub(
-            &mut delta.cache_read_tokens,
-            settled_total.cache_read_tokens,
-            at_begin.cache_read_tokens,
-        );
-        sub(
-            &mut delta.cache_write_tokens,
-            settled_total.cache_write_tokens,
-            at_begin.cache_write_tokens,
-        );
-        sub(
-            &mut delta.reasoning_tokens,
-            settled_total.reasoning_tokens,
-            at_begin.reasoning_tokens,
-        );
-        let reported = delta.input_tokens.is_some()
-            || delta.output_tokens.is_some()
-            || delta.cache_read_tokens.is_some()
-            || delta.cache_write_tokens.is_some()
-            || delta.reasoning_tokens.is_some();
-        reported.then_some(delta)
     }
 }
 
@@ -225,7 +167,6 @@ pub struct ActivityTailer {
     rounds: Vec<RoundSpan>,
     open_round: Option<u32>,
     latest_assistant: Option<RoundAssistant>,
-    usage_at_begin: Option<RoundUsage>,
 }
 
 impl ActivityTailer {
@@ -247,7 +188,6 @@ impl ActivityTailer {
             rounds: checkpoint.rounds,
             open_round: checkpoint.open_round,
             latest_assistant: checkpoint.latest_assistant,
-            usage_at_begin: checkpoint.usage_at_begin,
         }
     }
 
@@ -272,7 +212,6 @@ impl ActivityTailer {
             rounds: self.rounds.clone(),
             open_round: self.open_round,
             latest_assistant: self.latest_assistant.clone(),
-            usage_at_begin: self.usage_at_begin.clone(),
         }
     }
 
@@ -293,15 +232,10 @@ impl ActivityTailer {
                 end_offset: None,
             });
         }
-        if self
-            .usage_at_begin
-            .as_ref()
-            .is_none_or(|entry| entry.round_number != number)
-        {
-            self.usage_at_begin = Some(RoundUsage {
-                round_number: number,
-                usage: self.parser.facts().usage,
-            });
+        if self.open_round != Some(number) {
+            // All adapters emit per-call deltas. Keep absent counters unknown and
+            // distinguish a reported zero from no update in this Round.
+            self.parser.facts.usage = Usage::default();
             self.latest_assistant = None;
         }
         self.open_round = Some(number);
@@ -368,8 +302,8 @@ impl ActivityTailer {
 
     /// The usage attributable to `round_number`, from the current running total.
     pub fn round_usage(&self, round_number: u32) -> Option<Usage> {
-        self.checkpoint()
-            .round_usage(round_number, &self.parser.facts().usage)
+        let usage = self.parser.facts().usage;
+        (self.rounds.last()?.number == round_number && usage != Usage::default()).then_some(usage)
     }
 
     fn apply_chunk(&mut self, chunk: ReadChunk) -> ActivityBatch {
@@ -382,14 +316,8 @@ impl ActivityTailer {
             let mut line_end = chunk.base;
             for line in text.split_inclusive('\n') {
                 line_end = line_end.saturating_add(line.len() as u64);
-                for projected in self.parser.push_line(line.trim_end_matches('\n')) {
-                    match projected {
-                        Projected::Item(event) => events.push((event, line_end)),
-                        // `#302` removes the Summary deliverable; the trailing text is not
-                        // uploaded. The Round's canonical output is the real observed assistant
-                        // item, captured at the settle boundary.
-                        Projected::Summary(_) => {}
-                    }
+                for event in self.parser.push_line(line.trim_end_matches('\n')) {
+                    events.push((event, line_end));
                 }
             }
         }
@@ -398,12 +326,7 @@ impl ActivityTailer {
     }
 
     fn poll_chunk(&mut self, events_path: &Path, end: u64) -> (ActivityBatch, bool) {
-        match read_new_lines(
-            events_path,
-            &mut self.offset,
-            &mut self.oversized_scan,
-            end,
-        ) {
+        match read_new_lines(events_path, &mut self.offset, &mut self.oversized_scan, end) {
             Ok(chunk) => {
                 if chunk.oversized_end.is_some() {
                     tracing::warn!(path = %events_path.display(), offset = self.offset, "oversized events.jsonl record omitted");
@@ -433,17 +356,7 @@ impl ActivityTailer {
             return batch;
         }
         self.finalized = true;
-        let offset = self.offset;
-        let tail: Vec<_> = self
-            .parser
-            .finish()
-            .into_iter()
-            .filter_map(|projected| match projected {
-                Projected::Item(event) => Some((event, offset)),
-                Projected::Summary(_) => None,
-            })
-            .collect();
-        self.assign(tail, &mut batch);
+        self.parser.finish();
         self.finalize_open(&mut batch);
         batch.ended = true;
         self.fill_state(batch)
@@ -494,15 +407,22 @@ impl ActivityTailer {
         }
     }
 
-    /// Keep the latest complete assistant message of its Round, so a settle output is real.
+    /// Keep the latest complete assistant message of the open Round, so a settle output is
+    /// real. An observation attributed to any other Round (a late line from an earlier Round)
+    /// leaves the open Round's capture untouched.
     fn observe_assistant(&mut self, item: &ActivityItem) {
         let Some(round) = item.round_number else {
             return;
         };
+        if self.open_round != Some(round) || item.parent_seq.is_some() {
+            return;
+        }
         let ActivityData::Message(message) = &item.data else {
             return;
         };
         if message.role != protocol::MessageRole::Assistant
+            || message.text.trim().is_empty()
+            || message.text.len() > protocol::MAX_OUTPUT_TEXT_BYTES
             || message.status != ActivityStatus::Completed
         {
             return;
