@@ -716,7 +716,7 @@ async fn ownership_and_activity_use_the_task_scoped_routes() {
     assert_eq!(requests[1].0, "GET");
     assert_eq!(
         requests[1].1,
-        "/v1/tasks/ABCDEFGHJKMNPQRS/activity?after=4&limit=10&round=2"
+        "/v1/tasks/ABCDEFGHJKMNPQRS/activity?after=4&limit=10"
     );
 }
 
