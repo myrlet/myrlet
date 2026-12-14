@@ -123,6 +123,11 @@
     "payload": { "workerId": "0123456789ABCDEF" }
   },
   {
+    "kind": "worker.presence",
+    "createdAtMs": 1797110006000,
+    "payload": { "workerId": "0123456789ABCDEF", "online": true }
+  },
+  {
     "kind": "worker.metrics_reported",
     "createdAtMs": 1797120591000,
     "payload": {
