@@ -12,11 +12,13 @@
 
 use std::sync::Arc;
 
-use execution::{read_result, LocalResultError, LocalTaskRecord, PendingResult};
+use execution::{read_result, LocalResult, LocalResultError, LocalTaskRecord, PendingResult};
 use protocol::{result_sha256, ResultReceipt, ResultReportRequest, TaskId};
 
 use super::blocking;
-use super::intent::{classify, next_stamp, PendingIntent};
+use super::intent::{
+    classify, next_stamp, observe_with_retry, PendingIntent, FINAL_READ_ATTEMPTS, FINAL_READ_RETRY,
+};
 use super::RuntimeCore;
 use worker_sdk::reporting::ReportError;
 
@@ -44,9 +46,33 @@ pub(super) enum ResultSyncError {
 impl RuntimeCore {
     /// Reconcile the Hub Result with the current local content.
     pub(super) async fn sync_result(&self, record: &LocalTaskRecord, connection_id: &str) {
-        let wanted = match read_result(&record.result_path()).content() {
+        let path = record.result_path();
+        let finalizing = record.finish_pending();
+        // Handling has ended, so this is the final observation. A Harness-owned file can
+        // still be settling; retry a torn read briefly so a later complete snapshot is not
+        // dropped. Reaching the cutoff preserves the Hub value instead of inventing one.
+        let reading = if finalizing {
+            observe_with_retry(
+                FINAL_READ_ATTEMPTS,
+                FINAL_READ_RETRY,
+                || read_result(&path),
+                |reading| !matches!(reading, LocalResult::Unreadable),
+            )
+            .await
+        } else {
+            read_result(&path)
+        };
+        let wanted = match reading.content() {
             Ok(text) => text.map(str::to_owned),
-            Err(LocalResultError::Incomplete) => return,
+            Err(LocalResultError::Incomplete) => {
+                if finalizing {
+                    tracing::warn!(
+                        task = %record.task_id,
+                        "final Result read stayed incomplete within the cutoff; the Hub value is preserved"
+                    );
+                }
+                return;
+            }
         };
         let request = match classify_result(record, wanted, false) {
             Ok(Some(request)) => request,
@@ -56,6 +82,19 @@ impl RuntimeCore {
                 return;
             }
         };
+        if finalizing {
+            // Persist the final observation before the local Finish acknowledgment, but leave
+            // the Hub upload to the ordinary report loop. Finish therefore never waits on a
+            // Result post, while a late complete read inside the cutoff is still synced.
+            if let Err(error) = self.persist_result_intent(&record.task_id, &request).await {
+                tracing::debug!(
+                    task = %record.task_id,
+                    %error,
+                    "final Result intent was not saved; the report loop will retry"
+                );
+            }
+            return;
+        }
         if let Err(error) = self
             .write_result(&record.task_id, connection_id, &request)
             .await
@@ -64,17 +103,12 @@ impl RuntimeCore {
         }
     }
 
-    /// Both Result writers use the Task lock before reaching this write boundary.
-    ///
-    /// The intent (exact body, digest, and stamp) is persisted before the Hub write, so a
-    /// restart never loses it and nothing is sent on unpersisted state. A confirmed receipt
-    /// records the digest and clears the intent in one durable update.
-    async fn write_result(
+    /// Persist the exact Result intent (body and monotonic stamp) before any Hub write.
+    async fn persist_result_intent(
         &self,
         task_id: &TaskId,
-        connection_id: &str,
         request: &ResultReportRequest,
-    ) -> Result<ResultReceipt, ResultSyncError> {
+    ) -> Result<(), ResultSyncError> {
         let pending = PendingResult::new(request.observed_at_ms, request.text.clone().flatten());
         let observed_at_ms = request.observed_at_ms;
         blocking::update_record(Arc::clone(&self.store), task_id.clone(), {
@@ -92,6 +126,21 @@ impl RuntimeCore {
         .await
         .map_err(|error| ResultSyncError::Local(error.to_string()))?
         .ok_or_else(|| ResultSyncError::NoLocalTask(task_id.to_string()))?;
+        Ok(())
+    }
+
+    /// Both Result writers use the Task lock before reaching this write boundary.
+    ///
+    /// The intent (exact body, digest, and stamp) is persisted before the Hub write, so a
+    /// restart never loses it and nothing is sent on unpersisted state. A confirmed receipt
+    /// records the digest and clears the intent in one durable update.
+    async fn write_result(
+        &self,
+        task_id: &TaskId,
+        connection_id: &str,
+        request: &ResultReportRequest,
+    ) -> Result<ResultReceipt, ResultSyncError> {
+        self.persist_result_intent(task_id, request).await?;
         match self
             .reporter
             .post_result(connection_id, task_id, request)

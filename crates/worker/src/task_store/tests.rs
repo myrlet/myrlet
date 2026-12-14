@@ -344,6 +344,50 @@ fn settled_history_leaves_work_selection_and_pending_writes_reenter() {
 }
 
 #[test]
+fn pending_round_facts_keep_the_task_in_the_work_set_after_finish() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (store, id, _dir) = store(&tmp);
+    store
+        .update(&id, |record| {
+            record.mark_finish_acked();
+            record.rounds.push(LocalRound {
+                number: 1,
+                started_at_ms: 1,
+                ended_at_ms: Some(2),
+                request_id: None,
+                result_text: Some("final answer".to_owned()),
+                usage: None,
+                result_pending: true,
+                usage_pending: false,
+            });
+        })
+        .unwrap();
+    assert!(
+        !store.get(&id).unwrap().settled(),
+        "an unacknowledged Round Result is still owed"
+    );
+    assert_eq!(store.work_ids(), std::slice::from_ref(&id));
+
+    store
+        .update(&id, |record| {
+            record.rounds[0].result_pending = false;
+            record.rounds[0].usage_pending = true;
+        })
+        .unwrap();
+    assert!(
+        !store.get(&id).unwrap().settled(),
+        "an unacknowledged Round Usage is still owed"
+    );
+    assert_eq!(store.work_ids(), std::slice::from_ref(&id));
+
+    store
+        .update(&id, |record| record.rounds[0].usage_pending = false)
+        .unwrap();
+    assert!(store.get(&id).unwrap().settled());
+    assert!(store.work_ids().is_empty());
+}
+
+#[test]
 fn startup_reaps_only_unowned_private_staging_names() {
     let tmp = tempfile::tempdir().unwrap();
     let (store, _id, dir) = store(&tmp);

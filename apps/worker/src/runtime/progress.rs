@@ -13,7 +13,9 @@ use execution::{read_local_progress, LocalProgress, LocalTaskRecord, PendingProg
 use protocol::TaskId;
 
 use super::blocking;
-use super::intent::{classify, next_stamp, PendingIntent};
+use super::intent::{
+    classify, next_stamp, observe_with_retry, PendingIntent, FINAL_READ_ATTEMPTS, FINAL_READ_RETRY,
+};
 use super::RuntimeCore;
 use worker_sdk::reporting::ReportError;
 
@@ -119,7 +121,23 @@ impl RuntimeCore {
                 .and_then(|state| state.pending.as_ref())
                 .map(|pending| pending.observed_at_ms),
         );
-        let snapshot = match read_local_progress(&record.round_progress_path(round)) {
+        let path = record.round_progress_path(round);
+        // With `require_open == false` this is the final Progress observation for the Round
+        // the Hub is about to close. A file still being written is retried briefly so a
+        // later complete snapshot is not dropped; the cutoff preserves the last accepted
+        // Hub value instead of inventing a snapshot.
+        let reading = if require_open {
+            read_local_progress(&path)
+        } else {
+            observe_with_retry(
+                FINAL_READ_ATTEMPTS,
+                FINAL_READ_RETRY,
+                || read_local_progress(&path),
+                |reading| !matches!(reading, LocalProgress::Invalid(_)),
+            )
+            .await
+        };
+        let snapshot = match reading {
             LocalProgress::Report(snapshot) => snapshot,
             LocalProgress::Absent => return ProgressOutcome::Missing,
             LocalProgress::Invalid(error) => return ProgressOutcome::Invalid(error.to_string()),

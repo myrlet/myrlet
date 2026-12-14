@@ -237,6 +237,7 @@ These bounds are fixed and are not configurable.
 | Task archive uncompressed size | 128 MiB | Maximum decompressed Harness stdout archive, enforced by the Hub independently of the Worker-declared `rawLength`; a larger declaration returns `413 ArchiveTooLarge`. |
 | Snapshot page | 500 Tasks | Maximum Task summaries in one Snapshot. |
 | Task rounds page | 100 max, default 20 | Maximum `limit` for `GET /v1/tasks/{id}/rounds`; `after` continues ascending and an out-of-range value is rejected, never clamped. |
+| Final observation cutoff | 4 attempts, 150 ms apart | Bounded retry for a torn or unsafe final Round Progress or Task Result read at handling end. A later complete snapshot is synced; reaching the cutoff preserves the last Hub value and never invents absence. |
 | Progress size | 64 KiB file / 16 KiB compact report | Worker bounds each Round's raw `rounds/<number>/progress.json` and the compact UTF-8 encoding of its known fields (the ordered step array). The HTTP request body has its own bound above. |
 | Result text size | 64 KiB | Maximum Task-wide `result.md` text (Task Result). |
 | Round output text | 64 KiB UTF-8 | `Settle.output` and the canonical Round Result use the existing Activity text bound; there is no separate larger output report. |
