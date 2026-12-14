@@ -213,8 +213,9 @@
   function destination(element, width) {
     const rect = element.getBoundingClientRect();
     const top = sections[page].getBoundingClientRect().top;
+    const surface = canvas.getBoundingClientRect();
     return {
-      x: (rect.left + rect.width / 2 - canvas.clientWidth / 2) / scale,
+      x: (rect.left + rect.width / 2 - surface.left - surface.width / 2) / scale,
       y: (rect.top + rect.height / 2 - top - canvas.clientHeight / 2) / scale,
       size: width / scale,
     };
