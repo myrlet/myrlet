@@ -450,6 +450,15 @@ impl LocalTaskRecord {
         self.finish_acked() || self.lifecycle_is_finishing()
     }
 
+    /// Whether handling has been concluded, so no further Round transition may be appended.
+    ///
+    /// A late telemetry observation may still extend the persisted Activity range, but it can
+    /// never add a `Begin` or `Settle` after the durable `Finish` (or after the local end of
+    /// handling that precedes it).
+    pub fn lifecycle_concluded(&self) -> bool {
+        self.finish_pending() || self.finish_acknowledged_or_owed()
+    }
+
     /// Whether the lifecycle queue's newest report is Finish (handling has been concluded).
     pub fn lifecycle_is_finishing(&self) -> bool {
         matches!(

@@ -93,7 +93,11 @@ impl RuntimeCore {
             None
         });
         if settled.is_some() {
-            self.mark_ended(&record.task_id).await;
+            // The group is proven gone and the end of handling is durable: converge through
+            // the same finalization path the exit handler uses. There is no runner event to
+            // wait for, so no separate wake is needed.
+            self.conclude_handling(&record.task_id, protocol::RoundEndReason::Terminated)
+                .await;
         }
     }
 
@@ -127,44 +131,6 @@ impl RuntimeCore {
             });
         }
         // The one Slot probe owns disappearance detection for adopted groups too.
-    }
-
-    /// Record local end of handling and wake the exit handler.
-    pub(super) async fn mark_ended(&self, task_id: &protocol::TaskId) {
-        match blocking::update_record(Arc::clone(&self.store), task_id.clone(), |record| {
-            record.mark_finish_pending_at(crate::now_ms())
-        })
-        .await
-        {
-            Ok(Some(_)) => {}
-            Ok(None) => return,
-            Err(error) => {
-                tracing::warn!(task = %task_id, %error, "end of handling was not saved");
-                return;
-            }
-        }
-        let Some(execution_ref) = self
-            .store
-            .get(task_id)
-            .and_then(|record| record.execution_ref)
-        else {
-            return;
-        };
-        // A bounded send awaits capacity rather than dropping: the coordinator store update
-        // above already durably recorded `finish_pending`, and the report loop converges it
-        // even if this wake is delayed by a lagging consumer.
-        if self
-            .on_exit
-            .send(execution::HandlingEnded {
-                reason: protocol::RoundEndReason::Terminated,
-                task_id: task_id.clone(),
-                execution_ref,
-            })
-            .await
-            .is_err()
-        {
-            tracing::debug!(task = %task_id, "exit handler gone; Finish stays pending for the report loop");
-        }
     }
 }
 

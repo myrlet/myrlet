@@ -40,6 +40,11 @@ pub(super) struct TaskEntry {
     pub(super) control: tokio::sync::Mutex<()>,
     /// The native control channel is gone (the execution was re-adopted after a restart).
     control_lost: AtomicBool,
+    /// A live driver still owns this execution's native observations and has not yet
+    /// checkpointed its final lifecycle transition.
+    driver_running: AtomicBool,
+    /// Wakes finalization that must not overtake the driver's last checkpoint.
+    driver_done: tokio::sync::Notify,
 }
 
 impl TaskEntry {
@@ -52,7 +57,38 @@ impl TaskEntry {
             admission: Arc::default(),
             control: tokio::sync::Mutex::new(()),
             control_lost: AtomicBool::new(false),
+            driver_running: AtomicBool::new(false),
+            driver_done: tokio::sync::Notify::new(),
         }
+    }
+
+    /// The serialized driver now owns this execution's native observations.
+    pub(super) fn driver_started(&self) {
+        self.driver_running.store(true, Ordering::SeqCst);
+    }
+
+    /// The driver has emitted its last lifecycle transition and will emit none after it.
+    pub(super) fn driver_finished(&self) {
+        self.driver_running.store(false, Ordering::SeqCst);
+        self.driver_done.notify_waiters();
+    }
+
+    /// Wait (bounded) until the live driver, if any, has finished checkpointing.
+    ///
+    /// Finalization must not read the durable record before the driver's last observed
+    /// transition is there, or it could settle a Round the driver was about to settle itself.
+    /// Recovery and non-interactive executions have no driver and return immediately.
+    pub(super) async fn await_driver_finished(&self, bound: std::time::Duration) {
+        if !self.driver_running.load(Ordering::SeqCst) {
+            return;
+        }
+        let notified = self.driver_done.notified();
+        // Re-check after registering: the driver may have finished between the first check
+        // and `notified()`.
+        if !self.driver_running.load(Ordering::SeqCst) {
+            return;
+        }
+        let _ = tokio::time::timeout(bound, notified).await;
     }
 
     /// The Task this entry belongs to.
@@ -165,6 +201,40 @@ mod tests {
             entry.reconcile.try_lock().is_err(),
             "a second reconciliation of the same Task waits"
         );
+    }
+
+    /// Finalization waits for the driver that still owns native observations, then proceeds;
+    /// an execution with no driver never waits at all.
+    #[tokio::test]
+    async fn finalization_cannot_overtake_a_live_driver() {
+        let entry = Arc::new(TaskEntry::new(TaskId::new("VDEF9MW1430B91M0")));
+        entry.driver_started();
+        let (started_tx, started) = tokio::sync::oneshot::channel();
+        let waiter = {
+            let entry = Arc::clone(&entry);
+            tokio::spawn(async move {
+                let _ = started_tx.send(());
+                entry.await_driver_finished(Duration::from_secs(5)).await;
+            })
+        };
+        started.await.expect("the waiter is parked");
+        assert!(
+            !waiter.is_finished(),
+            "finalization must not pass the driver's outstanding observations"
+        );
+        entry.driver_finished();
+        tokio::time::timeout(Duration::from_secs(1), waiter)
+            .await
+            .expect("the finish wakes the waiter")
+            .expect("the waiter completed");
+
+        let idle = TaskEntry::new(TaskId::new("B1HVFTVC1MGC2PSK"));
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            idle.await_driver_finished(Duration::from_secs(5)),
+        )
+        .await
+        .expect("no driver means no wait");
     }
 
     /// A Task whose Activity timeline is still un-drained (queued items, not finalized) is not

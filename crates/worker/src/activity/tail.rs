@@ -67,6 +67,10 @@ pub struct ActivityBatch {
     pub next_seq: u64,
     /// Whether handling ended and open items were finalized.
     pub ended: bool,
+    /// Whether every byte before a requested boundary was actually consumed. A lifecycle
+    /// boundary remains authoritative even when this is false; only observed evidence
+    /// (a Round's final output and Usage) is withheld.
+    pub reached: bool,
 }
 
 impl ActivityBatch {
@@ -175,8 +179,9 @@ impl ActivityTailer {
             .into_iter()
             .map(|p| (p.key, p.seq))
             .collect();
+        let parser = ActivityParser::with_round(kind, checkpoint.facts, checkpoint.open_round);
         Self {
-            parser: ActivityParser::with_facts(kind, checkpoint.facts),
+            parser,
             seq_by_key,
             open: HashMap::new(),
             offset: checkpoint.offset,
@@ -289,6 +294,10 @@ impl ActivityTailer {
             }
         }
         self.safe_offset = self.safe_offset.max(self.offset);
+        // The boundary counts as observed only when this poll consumed every byte before it.
+        // A short or unreadable file leaves the boundary unproven, so callers must not treat
+        // the last parsed item as the Round's final output.
+        batch.reached = self.offset >= end;
         self.fill_state(batch)
     }
 

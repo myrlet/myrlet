@@ -181,6 +181,25 @@ fn finish_and_cancel_states_are_explicit_and_monotonic() {
 }
 
 #[test]
+fn a_concluded_handling_can_never_accept_another_lifecycle_transition() {
+    let mut pending = record("F6S5JKXKZZ2ZF5YT");
+    assert!(!pending.lifecycle_concluded());
+
+    pending.mark_finish_pending();
+    assert!(
+        pending.lifecycle_concluded(),
+        "local end of handling precedes the durable Finish"
+    );
+
+    let mut acked = record("G7T6KLYLAA3AG6ZW");
+    acked.mark_finish_acked();
+    assert!(
+        acked.lifecycle_concluded(),
+        "an accepted Finish accepts no further transition"
+    );
+}
+
+#[test]
 fn a_required_unconfirmed_archive_keeps_the_directory_even_after_finish_is_acked() {
     let mut record = LocalTaskRecord::new(
         TaskId::new("0SEMD2FFR0CXJFQF"),

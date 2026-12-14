@@ -114,15 +114,24 @@ pub struct ActivityParser {
 
 impl ActivityParser {
     pub fn new(kind: HarnessKind) -> Self {
-        Self::with_facts(kind, RunFacts::default())
+        Self::with_round(kind, RunFacts::default(), None)
     }
 
-    /// A parser resuming from persisted run facts.
+    /// A parser resuming from persisted run facts and the Round that is still open.
     ///
-    /// A restart preserves Usage already attributed to the open Round.
-    pub fn with_facts(kind: HarnessKind, facts: RunFacts) -> Self {
-        let inner = (kind.harness().events.parser)();
-        Self { facts, inner }
+    /// Native turn attribution needs the restored Round number; without it a parser that
+    /// associates native turns with Rounds (Codex) would attribute the surviving turn to an
+    /// imaginary Round and accept late observations from an older Round. Only attribution is
+    /// restored: no counter is reset and no event is replayed.
+    pub fn with_round(kind: HarnessKind, facts: RunFacts, open_round: Option<u32>) -> Self {
+        let mut parser = Self {
+            facts,
+            inner: (kind.harness().events.parser)(),
+        };
+        if let (Some(number), Inner::Codex(inner)) = (open_round, &mut parser.inner) {
+            inner.restore_round(number);
+        }
+        parser
     }
 
     fn begin_round(&mut self, number: u32) {

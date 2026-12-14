@@ -172,6 +172,78 @@ async fn ordered_begin_settle_finish_opens_and_closes_rounds() {
 }
 
 #[tokio::test]
+async fn cancellation_drains_the_open_round_without_authorizing_another() {
+    let hub = start().await;
+    let (worker_id, credential, _socket, task_id) = claimed(&hub).await;
+    let connection = hub
+        .state()
+        .current_connection(&WorkerId::new(&worker_id))
+        .expect("live connection");
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(1, json!({ "kind": "begin", "roundNumber": 1 })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+
+    let cancelled = hub
+        .post_admin(
+            &format!("/v1/tasks/{task_id}/cancel"),
+            Some("cancel-drain-key"),
+            Some(&json!({ "reason": "operator" }).to_string()),
+        )
+        .await;
+    assert_eq!(cancelled.0, 200, "{}", cancelled.1);
+
+    // Cancellation never fabricates an accepted idle input: a further Round cannot begin
+    // without one, and the rejected report does not advance the sequence.
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(2, json!({ "kind": "begin", "roundNumber": 2 })),
+    )
+    .await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["error"], "InvalidTransition");
+
+    // The Round that was accepted before cancellation still settles, and Finish then
+    // releases the claim without reopening the terminal status.
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(
+            2,
+            json!({ "kind": "settle", "roundNumber": 1, "reason": "terminated" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = lifecycle(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        report(3, json!({ "kind": "finish" })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+
+    let detail = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(detail.1["task"]["status"], "cancelled");
+    assert!(detail.1["task"]["claimReleasedAtMs"].is_number());
+    let rounds = hub.get_admin(&format!("/v1/tasks/{task_id}/rounds")).await;
+    assert_eq!(rounds.1["rounds"][0]["reason"], "terminated");
+    assert!(rounds.1["rounds"][0]["endedAtMs"].is_number());
+}
+
+#[tokio::test]
 async fn a_stale_gap_or_conflicting_lifecycle_report_is_rejected() {
     let hub = start().await;
     let (_worker_id, credential, _socket, task_id) = claimed(&hub).await;

@@ -50,9 +50,15 @@ impl RuntimeCore {
         entry: &Arc<TaskEntry>,
     ) -> execution::LifecycleSender {
         let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+        // The driver owns the sender for its lifetime; the pump marks the execution's
+        // observations finished when that sender is dropped.
+        entry.driver_started();
         let core = Arc::clone(self);
         let entry = Arc::clone(entry);
-        tokio::spawn(async move { core.pump_lifecycle(entry, receiver).await });
+        tokio::spawn(async move {
+            core.pump_lifecycle(Arc::clone(&entry), receiver).await;
+            entry.driver_finished();
+        });
         sender
     }
 
@@ -109,22 +115,31 @@ impl RuntimeCore {
         // lock and no network: the checkpoint below therefore covers exactly the bytes the
         // signal attributes.
         let observed = entry.with_activity(|tracker| {
-            match &event {
+            // A boundary is authoritative even when its bytes cannot be read. Only the
+            // optional evidence (final output, Usage) depends on reaching it, so a short,
+            // unreadable, or blocked stream can never stall settlement or substitute an
+            // earlier message for the Round Result.
+            let reached = match &event {
                 LifecycleEvent::Begin { round_number, .. } => {
                     // Consume any prelude outside the new Round before resetting counters.
                     tracker.poll_until(end_offset);
-                    tracker.begin_round(*round_number, end_offset, processed)
+                    tracker.begin_round(*round_number, end_offset, processed);
+                    true
                 }
                 LifecycleEvent::Settle { round_number, .. } => {
-                    tracker.poll_until(end_offset);
+                    let reached = tracker.poll_until(end_offset);
                     tracker.settle_round(*round_number, end_offset);
+                    reached
                 }
-                _ => tracker.poll_until(end_offset),
+                _ => {
+                    tracker.poll_until(end_offset);
+                    true
+                }
             };
             ObservedEvent {
                 checkpoint: tracker.checkpoint(),
-                output: settle_output(&event, tracker),
-                usage: settle_usage(&event, tracker),
+                output: reached.then(|| settle_output(&event, tracker)).flatten(),
+                usage: reached.then(|| settle_usage(&event, tracker)).flatten(),
             }
         });
         blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
@@ -142,6 +157,14 @@ impl RuntimeCore {
                     *output = evidence.output.clone().map(Box::new);
                     *usage = evidence.usage;
                 }
+            }
+            if record.lifecycle_concluded() {
+                // Handling has already been concluded. Late telemetry may still extend the
+                // observed bytes, but no Round transition may be appended after Finish.
+                if let Some(observed) = observed.as_ref() {
+                    merge_activity(&mut record.activity, observed.checkpoint.clone());
+                }
+                return;
             }
             if !apply_round_event(record, &event_for_record, observed_at_ms) {
                 // A settle for an already settled Round: keep the byte boundary but drop the
