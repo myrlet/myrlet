@@ -341,6 +341,8 @@ mod tests {
             request_id: None,
             result_text: None,
             usage: None,
+            result_pending: false,
+            usage_pending: false,
         });
         let round = record.open_round().unwrap().number;
         assert!(record

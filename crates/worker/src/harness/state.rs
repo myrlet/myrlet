@@ -121,6 +121,10 @@ pub struct Machine {
     pending_idle_op: Option<Op>,
     /// Whether the one Closing transition has been published.
     closing_announced: bool,
+    /// Latest complete assistant text observed for the open Round.
+    captured_text: Option<String>,
+    /// Usage accumulated for the open Round from native records.
+    captured_usage: protocol::Usage,
 }
 
 impl Machine {
@@ -148,6 +152,8 @@ impl Machine {
             pending_idle_request: None,
             pending_idle_op: None,
             closing_announced: false,
+            captured_text: None,
+            captured_usage: protocol::Usage::default(),
         }
     }
 
@@ -229,6 +235,7 @@ impl Machine {
                 Native::TurnStarted => self.on_turn_started(),
                 Native::Settled => self.on_settled(),
                 Native::Observed => self.on_observation(),
+                Native::Note { text, usage } => self.note(text, usage),
                 Native::QueueChanged(count) => {
                     self.native_queued = count;
                     self.advance();
@@ -394,12 +401,28 @@ impl Machine {
         });
     }
 
+    /// Remember native text and usage for the open Round. Neither opens nor settles it.
+    fn note(&mut self, text: Option<String>, usage: Option<protocol::Usage>) {
+        if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
+            self.captured_text = Some(text);
+        }
+        if let Some(usage) = usage {
+            self.captured_usage.accumulate(&usage);
+        }
+    }
+
     /// End the open Round at the end of the record that drained the work.
     fn settle_round(&mut self, reason: RoundEndReason) {
         let Some(number) = self.open_round.take() else {
             return;
         };
         self.pending_idle_request = None;
+        let text = self.captured_text.take();
+        let usage = std::mem::take(&mut self.captured_usage);
+        let usage = (usage != protocol::Usage::default()).then_some(usage);
+        if text.is_some() || usage.is_some() {
+            self.out.push(Action::RoundFacts { text, usage });
+        }
         self.out.push(Action::Lifecycle {
             event: protocol::LifecycleEvent::Settle {
                 round_number: number,

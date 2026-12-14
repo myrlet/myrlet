@@ -121,6 +121,8 @@ impl RuntimeCore {
                                 request_id: None,
                                 result_text: None,
                                 usage: None,
+                                result_pending: false,
+                                usage_pending: false,
                             });
                         }
                     },

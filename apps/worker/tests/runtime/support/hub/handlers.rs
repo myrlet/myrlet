@@ -360,3 +360,29 @@ pub(super) fn stub_task(
         subtree: Default::default(),
     }
 }
+
+pub(super) async fn round_result(
+    State(state): State<HubState>,
+    Path((task_id, _number)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    if !bearer_ok(&headers) {
+        return unauthorized();
+    }
+    if !connection_ok(&state, &headers) {
+        return stale_write();
+    }
+    let _ = state.reports.send(Report::RoundResult {
+        task_id: task_id.clone(),
+        text: body
+            .get("text")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned),
+        usage: body.get("usage").is_some(),
+    });
+    (
+        StatusCode::OK,
+        Json(json!({ "taskId": task_id, "roundNumber": 1, "duplicate": false })),
+    )
+}

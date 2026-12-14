@@ -229,6 +229,12 @@ pub struct LocalRound {
     /// Usage observed for this Round; unknown stays absent.
     #[serde(default)]
     pub usage: Option<protocol::Usage>,
+    /// The result text has not been acknowledged by the Hub.
+    #[serde(default)]
+    pub result_pending: bool,
+    /// The usage observation has not been acknowledged by the Hub.
+    #[serde(default)]
+    pub usage_pending: bool,
 }
 
 /// One Round's Progress reconciliation state: the latest acknowledged digest, the durable

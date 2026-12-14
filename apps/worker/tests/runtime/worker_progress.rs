@@ -84,6 +84,8 @@ fn seed_task(home: &MyrletHome, task_id: &str) {
         request_id: None,
         result_text: None,
         usage: None,
+        result_pending: false,
+        usage_pending: false,
     });
     execution::TaskStore::open(home.worker_tasks_dir())
         .expect("store")

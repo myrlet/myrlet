@@ -78,10 +78,11 @@ impl RuntimeCore {
                 observed_at_ms,
                 end_offset,
                 processed,
+                facts,
                 persisted,
             } = signal;
             match self
-                .checkpoint_signal(&entry, event, observed_at_ms, end_offset, processed)
+                .checkpoint_signal(&entry, event, observed_at_ms, end_offset, processed, facts)
                 .await
             {
                 Ok(()) => {
@@ -108,13 +109,14 @@ impl RuntimeCore {
         observed_at_ms: i64,
         _end_offset: u64,
         _processed: Arc<std::sync::atomic::AtomicU64>,
+        facts: Option<execution::RoundFacts>,
     ) -> Result<(), String> {
         let task_id = entry.task_id();
         blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
             if record.lifecycle_concluded() {
                 return;
             }
-            if !apply_round_event(record, &event, observed_at_ms) {
+            if !apply_round_event(record, &event, observed_at_ms, facts.as_ref()) {
                 return;
             }
             record.lifecycle.enqueue(event, observed_at_ms);
@@ -201,6 +203,7 @@ fn apply_round_event(
     record: &mut LocalTaskRecord,
     event: &LifecycleEvent,
     observed_at_ms: i64,
+    facts: Option<&execution::RoundFacts>,
 ) -> bool {
     match event {
         LifecycleEvent::Begin {
@@ -215,6 +218,8 @@ fn apply_round_event(
                     request_id: request_id.clone(),
                     result_text: None,
                     usage: None,
+                    result_pending: false,
+                    usage_pending: false,
                 });
             }
             true
@@ -231,6 +236,16 @@ fn apply_round_event(
                 return false;
             }
             round.ended_at_ms = Some(observed_at_ms);
+            if let Some(facts) = facts {
+                if let Some(text) = facts.text.clone() {
+                    round.result_text = Some(text);
+                    round.result_pending = true;
+                }
+                if let Some(usage) = facts.usage {
+                    round.usage = Some(usage);
+                    round.usage_pending = true;
+                }
+            }
             true
         }
         _ => true,

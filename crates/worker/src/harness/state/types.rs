@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use protocol::{ControlAnswer, LifecycleEvent};
+use protocol::{ControlAnswer, LifecycleEvent, Usage};
 
 /// A native operation issued by the machine.
 pub type Op = u64;
@@ -59,6 +59,11 @@ pub enum Action {
         event: LifecycleEvent,
         end_offset: u64,
     },
+    /// Native Round Result text and Usage captured for the open Round. Not a lifecycle event.
+    RoundFacts {
+        text: Option<String>,
+        usage: Option<Usage>,
+    },
 }
 
 /// A decoded native observation.
@@ -71,6 +76,12 @@ pub enum Native {
     /// A native record proves actual work without changing turn state (an assistant message).
     /// It opens the Round before that record's work is attributed.
     Observed,
+    /// Assistant text or token usage observed from the native record. It does not open or
+    /// settle a Round; the runtime reports it separately from lifecycle.
+    Note {
+        text: Option<String>,
+        usage: Option<Usage>,
+    },
     /// A native turn is running (and, for Codex, its turn id is known).
     TurnStarted,
     /// The turn settled: Pi `agent_settled`, Claude `result`, Codex `turn/completed`.

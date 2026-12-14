@@ -29,10 +29,26 @@ impl Codec {
             Some("system") if text(record, "subtype") == Some("init") => {
                 decoded.events.push(Native::TurnStarted)
             }
-            Some("result") => decoded.events.push(Native::Settled),
+            Some("result") => {
+                if let Some(usage) = claude_usage(record) {
+                    decoded.events.push(Native::Note {
+                        text: None,
+                        usage: Some(usage),
+                    });
+                }
+                decoded.events.push(Native::Settled);
+            }
             // An assistant record is the first real execution evidence when the Harness
             // produces output before any other native boundary; it opens the Round.
-            Some("assistant") => decoded.events.push(Native::Observed),
+            Some("assistant") => {
+                if let Some(text) = assistant_text(record) {
+                    decoded.events.push(Native::Note {
+                        text: Some(text),
+                        usage: None,
+                    });
+                }
+                decoded.events.push(Native::Observed);
+            }
             Some("control_request") => {
                 // A CLI-initiated request (for example a permission prompt) is answered with
                 // an explicit error so the Harness never waits for a user that is not there.
@@ -53,8 +69,41 @@ impl Codec {
     }
 }
 
+fn assistant_text(record: &Value) -> Option<String> {
+    let blocks = record.get("message")?.get("content")?.as_array()?;
+    let mut text = String::new();
+    for block in blocks {
+        if block.get("type").and_then(Value::as_str) == Some("text") {
+            if let Some(part) = block.get("text").and_then(Value::as_str) {
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(part);
+            }
+        }
+    }
+    (!text.trim().is_empty()).then_some(text)
+}
+
+fn claude_usage(record: &Value) -> Option<protocol::Usage> {
+    let usage = record.get("usage")?.as_object()?;
+    let turn = protocol::Usage {
+        input_tokens: json_u64(usage, "input_tokens"),
+        output_tokens: json_u64(usage, "output_tokens"),
+        cache_read_tokens: json_u64(usage, "cache_read_input_tokens"),
+        cache_write_tokens: json_u64(usage, "cache_creation_input_tokens"),
+        reasoning_tokens: None,
+    };
+    (turn != protocol::Usage::default()).then_some(turn)
+}
+
+fn json_u64(obj: &serde_json::Map<String, Value>, key: &str) -> Option<u64> {
+    obj.get(key).and_then(Value::as_u64)
+}
+
 #[cfg(test)]
 mod tests {
+
     use super::*;
 
     fn decode(codec: &mut Codec, raw: &str) -> Decoded {

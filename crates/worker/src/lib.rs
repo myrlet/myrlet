@@ -35,7 +35,7 @@ pub use adapter::{
 pub use archive::{compress_events, CompressedArchive};
 pub use config::WorkerConfig;
 pub use deliverable::stage_artifact;
-pub use harness::{launch_args, HarnessKind, RoundSignal};
+pub use harness::{launch_args, HarnessKind, RoundFacts, RoundSignal};
 pub use process_group::{group_alive, probe_identity, Probe, ProcessIdentity, CANCEL_ACK_BOUND};
 pub use progress_watch::{read_local_progress, LocalProgress, ProgressSnapshot};
 pub use result_watch::{read_result, LocalResult, LocalResultError};

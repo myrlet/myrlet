@@ -499,6 +499,13 @@ async fn a_final_assistant_output_and_run_record_are_uploaded_before_finish() {
         ),
         "the real final assistant output is canonical: {output:?}"
     );
+    assert!(
+        reports.iter().any(|report| matches!(
+            report,
+            support::Report::RoundResult { text: Some(text), .. } if text == "final answer"
+        )),
+        "the Round Result is reported independently of Activity"
+    );
     let final_upload = reports
         .iter()
         .rev()

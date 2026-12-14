@@ -65,6 +65,8 @@ pub(crate) struct Driver {
     /// Set once a persistence confirmation was lost: the driver stops accepting native work.
     persistence_lost: bool,
     processed: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// Native facts to attach to the next Settle signal.
+    pending_facts: Option<crate::harness::RoundFacts>,
 }
 
 pub(crate) async fn run(
@@ -137,6 +139,7 @@ impl Driver {
             write_bound: open::OPEN_BOUND,
             lifecycle: launch.lifecycle,
             persistence_lost: false,
+            pending_facts: None,
             processed: Default::default(),
         }
     }
@@ -311,6 +314,9 @@ impl Driver {
                     }
                 }
                 Action::Arm { timer, after } => self.timers.push((Instant::now() + after, timer)),
+                Action::RoundFacts { text, usage } => {
+                    self.pending_facts = Some(crate::harness::RoundFacts { text, usage });
+                }
                 Action::Lifecycle { event, end_offset } => {
                     self.emit_lifecycle(event, end_offset).await;
                     if self.persistence_lost {
@@ -335,12 +341,18 @@ impl Driver {
         let Some(lifecycle) = self.lifecycle.as_ref() else {
             return;
         };
+        let facts = if matches!(event, LifecycleEvent::Settle { .. }) {
+            self.pending_facts.take()
+        } else {
+            None
+        };
         let (persisted, confirmed) = oneshot::channel();
         let signal = RoundSignal {
             processed: self.processed.clone(),
             event,
             observed_at_ms: protocol::now_ms(),
             end_offset,
+            facts,
             persisted,
         };
         if lifecycle.send(signal).is_err() {

@@ -170,6 +170,7 @@ CREATE TABLE IF NOT EXISTS task_rounds (
     progress_received_at_ms  INTEGER,
     result_text              TEXT,
     result_observed_at_ms    INTEGER,
+    usage_observed_at_ms     INTEGER,
     PRIMARY KEY (task_id, number),
     CHECK (number > 0)
 );

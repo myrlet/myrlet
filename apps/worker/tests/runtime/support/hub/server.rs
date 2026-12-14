@@ -22,7 +22,9 @@ use super::auth::initial_connection;
 use super::claim::{claim, ClaimFixture};
 use super::deliverable::{artifact_delete, artifact_put, link_delete, link_put};
 use super::frames::{hub_frame, welcome_frame, welcome_frame_with};
-use super::handlers::{activity, lifecycle, metrics, progress, read_result, result, task_read};
+use super::handlers::{
+    activity, lifecycle, metrics, progress, read_result, result, round_result, task_read,
+};
 use super::ws::ws_handler;
 
 /// One HTTP write the Worker posted to the stub Hub.
@@ -68,6 +70,12 @@ pub enum Report {
     Metrics { samples: Vec<u64> },
     /// One `GET .../result` comparison read.
     ReadResult { task_id: String },
+    /// One Round Result / Usage report.
+    RoundResult {
+        task_id: String,
+        text: Option<String>,
+        usage: bool,
+    },
     /// One confirmed compressed stdout archive, with the declared uncompressed facts.
     Archive {
         task_id: String,
@@ -460,6 +468,10 @@ pub(super) async fn launch(options: Options) -> StubHub {
         .route("/v1/worker/metrics", post(metrics))
         .route("/v1/worker/tasks/:task_id/progress", post(progress))
         .route("/v1/worker/tasks/:task_id/lifecycle", post(lifecycle))
+        .route(
+            "/v1/worker/tasks/:task_id/rounds/:number/result",
+            post(round_result),
+        )
         .route("/v1/worker/tasks/:task_id/activity", post(activity))
         .route("/v1/worker/tasks/:task_id/archive", put(archive_put))
         .route(

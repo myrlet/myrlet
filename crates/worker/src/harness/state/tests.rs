@@ -389,6 +389,7 @@ fn a_running_close_drains_then_settles_the_round_to_closed() {
             Action::CloseStdin => "close",
             Action::Arm { .. } => "arm",
             Action::Terminate => "terminate",
+            Action::RoundFacts { .. } => "facts",
         })
         .collect();
     assert_eq!(lifecycle_events(&actions), vec![LifecycleEvent::Closing]);

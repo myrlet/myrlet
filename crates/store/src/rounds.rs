@@ -351,45 +351,69 @@ pub fn record_round_result(
     {
         return Err(StoreError::invalid("round result exceeds the output bound"));
     }
-    let row = load_round(conn, task_id, number)?;
-    let previous: Option<i64> = conn.query_row(
-        "SELECT result_observed_at_ms FROM task_rounds WHERE task_id = ?1 AND number = ?2",
+    let _ = load_round(conn, task_id, number)?;
+    let (result_stamp, usage_stamp): (Option<i64>, Option<i64>) = conn.query_row(
+        "SELECT result_observed_at_ms, usage_observed_at_ms FROM task_rounds          WHERE task_id = ?1 AND number = ?2",
         params![task_id.as_str(), i64::from(number)],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    let same_text = report.text.is_none() || report.text == row.result_text;
-    let same_usage = report.usage.is_none() || report.usage == row.usage;
-    if let Some(stored) = previous {
-        if report.observed_at_ms < stored {
-            return if same_text && same_usage {
-                Ok(false)
-            } else {
-                Err(StoreError::StaleWrite)
-            };
-        }
-        if report.observed_at_ms == stored && same_text && same_usage {
-            return Ok(false);
-        }
+    let row = load_round(conn, task_id, number)?;
+    let apply_text = field_applies(
+        report.observed_at_ms,
+        report.text.is_some(),
+        result_stamp,
+        report.text.as_ref() == row.result_text.as_ref(),
+    )?;
+    let apply_usage = field_applies(
+        report.observed_at_ms,
+        report.usage.is_some(),
+        usage_stamp,
+        report.usage.as_ref() == row.usage.as_ref(),
+    )?;
+    if !apply_text && !apply_usage {
+        return Ok(false);
     }
     let usage_json = match &report.usage {
-        Some(usage) => Some(serde_json::to_string(usage)?),
-        None => None,
+        Some(usage) if apply_usage => Some(serde_json::to_string(usage)?),
+        _ => None,
     };
     conn.execute(
-        "UPDATE task_rounds SET \
-         result_text = COALESCE(?1, result_text), \
-         usage_json = COALESCE(?2, usage_json), \
-         result_observed_at_ms = ?3 \
-         WHERE task_id = ?4 AND number = ?5",
+        "UPDATE task_rounds SET          result_text = CASE WHEN ?1 THEN ?2 ELSE result_text END,          result_observed_at_ms = CASE WHEN ?1 THEN ?3 ELSE result_observed_at_ms END,          usage_json = CASE WHEN ?4 THEN ?5 ELSE usage_json END,          usage_observed_at_ms = CASE WHEN ?4 THEN ?3 ELSE usage_observed_at_ms END          WHERE task_id = ?6 AND number = ?7",
         params![
+            apply_text,
             report.text.as_deref(),
-            usage_json,
             report.observed_at_ms,
+            apply_usage,
+            usage_json,
             task_id.as_str(),
             i64::from(number)
         ],
     )?;
-    Ok(!(same_text && same_usage))
+    Ok(true)
+}
+
+/// Whether a present field should be stored. An absent field is skipped. An older stamp that
+/// would change the stored value is stale; an identical older or equal observation is a no-op.
+fn field_applies(
+    observed_at_ms: i64,
+    present: bool,
+    stored_stamp: Option<i64>,
+    same_value: bool,
+) -> Result<bool, StoreError> {
+    if !present {
+        return Ok(false);
+    }
+    match stored_stamp {
+        Some(stamp) if observed_at_ms < stamp => {
+            if same_value {
+                Ok(false)
+            } else {
+                Err(StoreError::StaleWrite)
+            }
+        }
+        Some(stamp) if observed_at_ms == stamp && same_value => Ok(false),
+        _ => Ok(true),
+    }
 }
 
 pub fn load_round(
@@ -749,5 +773,39 @@ mod tests {
         assert!(load_round_stats(&conn, std::slice::from_ref(&id)).is_err());
         let rows = load_round_rows(&conn, std::slice::from_ref(&id)).unwrap();
         assert!(round_stats(rows.get(&id).unwrap()).is_err());
+    }
+
+    #[test]
+    fn an_older_result_is_not_blocked_by_a_newer_usage() {
+        let (conn, id) = task_connection(r#"{"progress":[]}"#, None);
+        let usage = protocol::Usage {
+            input_tokens: Some(3),
+            ..protocol::Usage::default()
+        };
+        record_round_result(
+            &conn,
+            &id,
+            1,
+            &protocol::RoundResultReport {
+                observed_at_ms: 20,
+                text: None,
+                usage: Some(usage),
+            },
+        )
+        .unwrap();
+        record_round_result(
+            &conn,
+            &id,
+            1,
+            &protocol::RoundResultReport {
+                observed_at_ms: 10,
+                text: Some("kept".into()),
+                usage: None,
+            },
+        )
+        .unwrap();
+        let detail = read_round_detail(&conn, &id, 1).unwrap();
+        assert_eq!(detail.result.as_deref(), Some("kept"));
+        assert_eq!(detail.summary.usage.unwrap().input_tokens, Some(3));
     }
 }

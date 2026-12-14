@@ -188,7 +188,10 @@ impl RuntimeCore {
                     {
                         round.ended_at_ms = Some(now);
                         if round.result_text.is_none() {
-                            round.result_text = process_result.clone();
+                            if let Some(text) = process_result.clone() {
+                                round.result_text = Some(text);
+                                round.result_pending = true;
+                            }
                         }
                     }
                     let settle = LifecycleEvent::Settle {
@@ -247,15 +250,19 @@ impl RuntimeCore {
         }
         // Establish Round identity before sending observations that reference it.
         // Drain all currently queued transitions even for a live, reconnected Task.
-        while self.store.get(task_id).is_some_and(|r| {
-            r.lifecycle
-                .head()
-                .is_some_and(|head| !matches!(head.event, LifecycleEvent::Finish))
-        }) {
-            if !matches!(self.flush_lifecycle(task_id).await, Flush::Accepted) {
-                return;
+        // Lifecycle reporting must not gate Activity. A failed or deferred head is left
+        // for the next poll; Activity and Round facts still run.
+        let lifecycle_head = async {
+            while self.store.get(task_id).is_some_and(|r| {
+                r.lifecycle
+                    .head()
+                    .is_some_and(|head| !matches!(head.event, LifecycleEvent::Finish))
+            }) {
+                if !matches!(self.flush_lifecycle(task_id).await, Flush::Accepted) {
+                    break;
+                }
             }
-        }
+        };
         let activity = async {
             // The last bounded window may take multiple uploads. Unavailable
             // telemetry never holds Finish indefinitely or delays Result.
@@ -281,7 +288,11 @@ impl RuntimeCore {
             }
             self.drain_lifecycle(task_id).await
         };
-        let (acknowledged, (), ()) = tokio::join!(lifecycle, activity, files);
+        let round_facts = async {
+            self.flush_round_facts(task_id, &connection_id).await;
+        };
+        let ((), acknowledged, (), ()) = tokio::join!(lifecycle_head, lifecycle, activity, files);
+        round_facts.await;
         if acknowledged {
             if let Err(error) =
                 blocking::update_record(self.store.clone(), task_id.clone(), |record| {
@@ -293,6 +304,56 @@ impl RuntimeCore {
             }
         }
         self.sync_deliverables(&record, &connection_id).await;
+    }
+
+    /// Post pending Round Result text and Usage. A failure leaves the intent and does not
+    /// affect lifecycle reporting.
+    async fn flush_round_facts(&self, task_id: &TaskId, connection_id: &str) {
+        let Some(record) = self.store.get(task_id) else {
+            return;
+        };
+        for round in record.rounds.clone() {
+            if !round.result_pending && !round.usage_pending {
+                continue;
+            }
+            let report = protocol::RoundResultReport {
+                observed_at_ms: round.ended_at_ms.unwrap_or_else(crate::now_ms),
+                text: round
+                    .result_pending
+                    .then(|| round.result_text.clone())
+                    .flatten(),
+                usage: round.usage_pending.then_some(round.usage).flatten(),
+            };
+            let number = round.number;
+            match self
+                .reporter
+                .post_round_result(connection_id, task_id, number, &report)
+                .await
+            {
+                Ok(_) => {
+                    let _ = blocking::update_record(
+                        self.store.clone(),
+                        task_id.clone(),
+                        move |record| {
+                            if let Some(stored) =
+                                record.rounds.iter_mut().find(|item| item.number == number)
+                            {
+                                if report.text.is_some() {
+                                    stored.result_pending = false;
+                                }
+                                if report.usage.is_some() {
+                                    stored.usage_pending = false;
+                                }
+                            }
+                        },
+                    )
+                    .await;
+                }
+                Err(error) => {
+                    tracing::debug!(%task_id, number, %error, "round facts were not acknowledged");
+                }
+            }
+        }
     }
 
     /// Submit the ordered lifecycle queue until it is drained, offline, or deferred.
