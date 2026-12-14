@@ -48,7 +48,8 @@ pub struct CodexParser {
     unknown: HashMap<String, u64>,
     unknown_seen: HashMap<String, u64>,
     /// Turn ids started (`turn/start` reply, `turn/started`) or completed in this stream.
-    turns: HashSet<String>,
+    turns: HashMap<String, u32>,
+    round: u32,
     /// A turn is open (started and not yet completed); an open final turn leaves the run
     /// outcome unknown instead of inheriting an earlier turn's.
     turn_open: bool,
@@ -65,9 +66,16 @@ impl CodexParser {
             session_started: false,
             unknown: HashMap::new(),
             unknown_seen: HashMap::new(),
-            turns: HashSet::new(),
+            turns: HashMap::new(),
+            round: 0,
             turn_open: false,
         }
+    }
+
+    /// A late update from a different Turn in this Round still contributes Usage.
+    /// Observations from settled Rounds never mutate the current output or counters.
+    pub(crate) fn begin_round(&mut self, number: u32) {
+        self.round = number;
     }
 
     pub(crate) fn push(
@@ -82,7 +90,7 @@ impl CodexParser {
         if self.thread_id.is_none() {
             self.thread_id.clone_from(&facts.session_id);
             if let Some(turn) = &facts.turn_id {
-                self.turns.insert(turn.clone());
+                self.turns.entry(turn.clone()).or_insert(self.round);
             }
         }
         // A JSON-RPC response has `id` and `result`/`error`. A server-to-client request also
@@ -116,6 +124,15 @@ impl CodexParser {
             .and_then(Value::as_object)
             .and_then(|turn| string_field(turn, "id"))
             .is_some();
+        if let Some(id) = result
+            .get("turn")
+            .and_then(Value::as_object)
+            .and_then(|turn| string_field(turn, "id"))
+        {
+            if self.turns.contains_key(id) {
+                return;
+            }
+        }
         self.note_turn(result, facts);
         if started_turn {
             self.turn_open = true;
@@ -153,6 +170,21 @@ impl CodexParser {
         if addressed.is_some_and(|thread| !self.is_own(thread)) {
             return; // another thread's turn, item or usage
         }
+        // A delayed item or usage notification for an earlier Turn must never be
+        // folded into the current Round. Missing IDs stay ungrouped.
+        let turn_id = params.and_then(|p| {
+            string_field(p, "turnId").or_else(|| {
+                p.get("turn")
+                    .and_then(Value::as_object)
+                    .and_then(|t| string_field(t, "id"))
+            })
+        });
+        if let Some(id) = turn_id {
+            if self.turns.get(id).is_some_and(|round| *round != self.round) {
+                return;
+            }
+        }
+        let before = out.len();
         match method {
             "thread/started" | "thread/resume" => {
                 if let Some(thread) = params
@@ -243,6 +275,16 @@ impl CodexParser {
             | "item/reasoning/textDelta" => {}
             other => self.unknown_type(other, None, out),
         }
+        for event in &mut out[before..] {
+            if let p::ActivityData::Lifecycle(lifecycle) = &event.data {
+                event.source_type = Some(method.to_owned());
+                event.source_id = match lifecycle.scope {
+                    p::LifecycleScope::Turn => turn_id.map(str::to_owned),
+                    p::LifecycleScope::Session => self.thread_id.clone(),
+                    _ => None,
+                };
+            }
+        }
     }
 
     /// Pin `id` as this execution's thread if none is yet; `true` when `id` is it.
@@ -287,7 +329,7 @@ impl CodexParser {
             .and_then(|turn| string_field(turn, "id"));
         if let Some(id) = id {
             facts.turn_id = Some(id.to_owned());
-            self.turns.insert(id.to_owned());
+            self.turns.insert(id.to_owned(), self.round);
         }
     }
 
@@ -296,7 +338,9 @@ impl CodexParser {
             return;
         };
         // A resumed thread re-announces an earlier turn's usage; it is not this Task's.
-        if string_field(params, "turnId").is_some_and(|turn| !self.turns.contains(turn)) {
+        if string_field(params, "turnId")
+            .is_some_and(|turn| self.turns.get(turn) != Some(&self.round))
+        {
             return;
         }
         let token_usage = params.get("tokenUsage").and_then(Value::as_object);

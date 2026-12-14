@@ -107,7 +107,11 @@ impl ActivityTracker {
     }
 
     fn enqueue(&mut self, items: Vec<ActivityItem>) {
-        let mut bytes = 0usize;
+        let mut bytes = self
+            .queue
+            .iter()
+            .map(|i| item_wire_len(i) + 1)
+            .sum::<usize>();
         for item in items {
             let size = item_wire_len(&item);
             let item = if size > protocol::MAX_REQUEST_BODY_BYTES {

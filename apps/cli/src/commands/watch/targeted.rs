@@ -90,7 +90,7 @@ async fn wait(
     loop {
         let mut matched: Vec<Option<WatchTerminal>> = vec![None; targets.len()];
         let mut reached_hub = false;
-        let mut impossible = None;
+        let mut impossible = Vec::new();
         for (index, id) in targets.iter().enumerate() {
             let observation = match before(deadline, observe(client, id, target)).await {
                 Ok(observation) => observation,
@@ -102,13 +102,15 @@ async fn wait(
                 Observation::Reached(entry) => matched[index] = Some(entry),
                 Observation::Pending => {}
                 Observation::Impossible(reason) => {
-                    impossible = Some(reason.reason().to_string());
-                    break;
+                    impossible.push(reason.reason().to_string());
                 }
             }
         }
-        if let Some(reason) = impossible {
-            return Ok(WatchDecision::unavailable(targets.to_vec(), reason));
+        if impossible.len() == targets.len() {
+            return Ok(WatchDecision::unavailable(
+                targets.to_vec(),
+                impossible.join(", "),
+            ));
         }
         let (found, remaining) = split(targets, &matched);
         if !found.is_empty() {
@@ -160,7 +162,14 @@ async fn impossible_if_terminal(
     match client.get_task(task_id).await {
         Ok(read) => {
             let state = read_state(&read);
-            if state.is_terminal() {
+            if matches!(&read, TaskReadResponse::Related { .. }) {
+                return Ok(Observation::Impossible(Impossible::Unavailable(format!(
+                    "Round {number} requires full Task access"
+                ))));
+            }
+            if state.is_terminal()
+                && !matches!(&read,TaskReadResponse::Full{task,..} if task.claimed_worker_id.is_some() && task.claim_released_at_ms.is_none() && task.rounds.current == Some(number))
+            {
                 Ok(Observation::Impossible(Impossible::Terminal(format!(
                     "Round {number} cannot {verb}: the Task is already {}",
                     state.as_str()
@@ -169,7 +178,7 @@ async fn impossible_if_terminal(
                 Ok(Observation::Pending)
             }
         }
-        Err(error) if error.is_retryable() || is_not_found(&error) => Ok(Observation::Pending),
+        Err(error) if error.is_retryable() => Ok(Observation::Pending),
         Err(error) => Err(runtime(error)),
     }
 }
@@ -193,6 +202,22 @@ fn state_observation(read: &TaskReadResponse, target: Target) -> Observation {
             {
                 Observation::Reached(WatchTerminal::task(task.id.to_string(), task.state))
             }
+            TaskReadResponse::Full { task, .. }
+                if task.state.is_terminal()
+                    || matches!(
+                        task.state,
+                        TaskState::Execution(protocol::TaskStatus::Closing)
+                    ) =>
+            {
+                Observation::Impossible(Impossible::Terminal(format!(
+                    "Task {} is {} and cannot become idle",
+                    task.id,
+                    task.state.as_str()
+                )))
+            }
+            TaskReadResponse::Related { .. } => Observation::Impossible(Impossible::Unavailable(
+                "Waiting for Idle requires full Task access".to_owned(),
+            )),
             _ => Observation::Pending,
         },
     }

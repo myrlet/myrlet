@@ -212,7 +212,7 @@ fn apply(
             }
             let claim = task.claim.as_ref().ok_or(StoreError::InvalidTransition)?;
             // A rejected input must name the same accepted idle input it claims to reject.
-            if !manual()? || !matches_pending(claim, request_id.as_deref()) {
+            if !matches_pending(claim, request_id.as_deref()) {
                 return Err(StoreError::InvalidTransition);
             }
             tx.execute(
@@ -221,8 +221,13 @@ fn apply(
                 params![request_id, task.id.as_str()],
             )?;
             if !cancelled(task) {
-                transition_task(tx, task, TaskStatus::Idle, now_ms)?;
-                task.status = Some(TaskStatus::Idle);
+                let next = if manual()? {
+                    TaskStatus::Idle
+                } else {
+                    TaskStatus::Closing
+                };
+                transition_task(tx, task, next, now_ms)?;
+                task.status = Some(next);
             }
         }
         LifecycleEvent::Closing => {
@@ -311,7 +316,7 @@ fn apply(
                         "taskId": task.id.as_str(),
                         "status": TaskStatus::Finished.as_str(),
                     }),
-                    observed,
+                    now_ms,
                 ));
                 let reloaded = load_task(tx, &task.id)?;
                 events.extend(crate::commands::promote_siblings(tx, &reloaded, now_ms)?);

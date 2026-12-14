@@ -21,7 +21,7 @@ mod task_store;
 pub mod config;
 
 pub use activity::tail::{
-    bounded_output, ActivityCheckpoint, ActivityTailer, PendingCorrelation, RoundAssistant,
+    process_output, ActivityCheckpoint, ActivityTailer, PendingCorrelation, RoundAssistant,
     RoundSpan,
 };
 pub use activity::{ActivityEvent, ActivityParser, RunFacts};

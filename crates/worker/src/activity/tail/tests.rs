@@ -1003,3 +1003,29 @@ fn round_usage_does_not_require_a_baseline_or_carry_over_missing_fields() {
         assert_eq!(tailer.round_usage(number).is_none(), input.is_none());
     }
 }
+
+#[test]
+fn codex_usage_follows_the_round_that_observed_the_native_turn() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = test_tailer(HarnessKind::Codex, ActivityCheckpoint::fresh());
+    append(
+        &events,
+        &json!({"method":"thread/started","params":{"thread":{"id":"th"}}}),
+    );
+    let turn =
+        |id: &str| json!({"method":"turn/started","params":{"threadId":"th","turn":{"id":id}}});
+    let usage = |id: &str, n: u32| json!({"method":"thread/tokenUsage/updated","params":{"threadId":"th","turnId":id,"tokenUsage":{"last":{"outputTokens":n}}}});
+    append(&events, &turn("a"));
+    append(&events, &turn("b"));
+    append(&events, &usage("a", 10));
+    let first = tailer.poll(&events);
+    assert_eq!(tailer.round_usage(1).unwrap().output_tokens, Some(10));
+    tailer.settle_round(1, first.offset);
+    tailer.begin_round(2, first.offset);
+    append(&events, &turn("c"));
+    append(&events, &usage("b", 90));
+    append(&events, &usage("c", 4));
+    tailer.poll(&events);
+    assert_eq!(tailer.round_usage(2).unwrap().output_tokens, Some(4));
+}

@@ -164,28 +164,15 @@ impl RuntimeCore {
                 .get(task_id)?
                 .with_activity(|tracker| tracker.round_usage(n))?
         });
-        let progress = open.and_then(|number| {
-            let state = record.round_progress(number);
-            if let execution::LocalProgress::Report(snapshot) =
-                execution::read_local_progress(&record.round_progress_path(number))
-            {
-                let observed_at_ms =
-                    super::intent::next_stamp(state.and_then(|s| s.last_observed_ms), None)?;
-                Some(protocol::ProgressReportRequest {
-                    round_number: number,
-                    observed_at_ms,
-                    report: snapshot.document,
-                })
-            } else {
-                state?.pending.as_ref().map(|intent| intent.report())
-            }
-        });
         let now = crate::now_ms();
         if let Err(error) =
             blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
                 if record.finish_acknowledged_or_owed() {
                     return;
                 }
+                let progress = record
+                    .open_round()
+                    .and_then(|r| lifecycle::settle_progress(record, r.number));
                 if let Some(round) = record
                     .rounds
                     .last_mut()
@@ -222,8 +209,7 @@ impl RuntimeCore {
         if execution::HarnessKind::for_kind(record.executor_kind).is_some() {
             return None;
         }
-        let bytes = std::fs::read(record.events_path()).ok()?;
-        let text = lifecycle::process_final_output(&bytes)?;
+        let text = execution::process_output(&record.events_path())?;
         let mut item = protocol::ActivityItem::new(
             0,
             protocol::ActivityData::Output(protocol::OutputData { text }),

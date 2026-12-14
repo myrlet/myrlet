@@ -95,7 +95,7 @@ impl RuntimeCore {
                 .and_then(|state| state.pending.as_ref())
                 .map(|pending| pending.observed_at_ms),
         );
-        let snapshot = match read_local_progress(&record.progress_path()) {
+        let snapshot = match read_local_progress(&record.round_progress_path(round)) {
             LocalProgress::Report(snapshot) => snapshot,
             LocalProgress::Absent => return ProgressOutcome::Missing,
             LocalProgress::Invalid(error) => return ProgressOutcome::Invalid(error.to_string()),
@@ -134,7 +134,14 @@ impl RuntimeCore {
                 })
                 .await
                 {
-                    Ok(Some(_)) => pending,
+                    Ok(Some(saved))
+                        if saved
+                            .open_round()
+                            .is_some_and(|active| active.number == round) =>
+                    {
+                        pending
+                    }
+                    Ok(Some(_)) => return ProgressOutcome::Missing,
                     Ok(None) => return ProgressOutcome::Missing,
                     Err(error) => return ProgressOutcome::Storage(error.to_string()),
                 }
@@ -324,9 +331,9 @@ mod tests {
     }
 
     #[test]
-    fn the_resolved_round_follows_the_open_round_and_then_the_next_one() {
+    fn progress_paths_only_resolve_for_actual_execution() {
         let mut record = record();
-        assert_eq!(record.progress_round_number(), 1);
+        assert!(record.open_round().is_none());
         record.rounds.push(execution::LocalRound {
             number: 1,
             started_at_ms: 1,
@@ -335,13 +342,11 @@ mod tests {
             output_seq: None,
             usage: None,
         });
-        assert_eq!(record.progress_round_number(), 1);
+        let round = record.open_round().unwrap().number;
+        assert!(record
+            .round_progress_path(round)
+            .ends_with("rounds/1/progress.json"));
         record.rounds[0].ended_at_ms = Some(2);
-        assert_eq!(
-            record.progress_round_number(),
-            2,
-            "a settled Round resolves the anticipated next Round"
-        );
-        assert!(record.progress_path().ends_with("rounds/2/progress.json"));
+        assert!(record.open_round().is_none());
     }
 }

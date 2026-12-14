@@ -449,7 +449,7 @@ impl Machine {
     /// Round. Auto retains its settlement behavior; manual stays available for the next
     /// explicit Append.
     fn no_run(&mut self) {
-        if !self.close_requested && self.completion_policy == CompletionPolicy::Manual {
+        if !self.close_requested {
             self.out.push(Action::Lifecycle {
                 event: protocol::LifecycleEvent::Rejected { request_id: None },
                 end_offset: self.span.end,

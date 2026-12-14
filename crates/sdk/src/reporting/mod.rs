@@ -125,9 +125,8 @@ impl HubReporter {
 
     /// Submit one ordered lifecycle report (`POST .../lifecycle`).
     ///
-    /// The report carries its Task-local `seq`; the Hub ACKs the latest accepted `seq` and
-    /// its digest. Serialized by the Task reconciliation lock, so reports never overlap and
-    /// a stale, gapped, or conflicting `seq` is refused rather than applied.
+    /// The caller persists and serializes reports per Task. The Hub acknowledges `seq` and
+    /// checks the stored digest when the same report is retried.
     pub async fn post_lifecycle(
         &self,
         connection_id: &str,

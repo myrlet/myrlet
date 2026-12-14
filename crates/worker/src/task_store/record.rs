@@ -305,10 +305,6 @@ pub struct LocalTaskRecord {
     pub started_at_ms: Option<i64>,
     /// When the Worker observed local handling end.
     pub ended_at_ms: Option<i64>,
-    /// The idle input request ID of the last rejected start, used to correlate a `wait`
-    /// without inferring it from a previous idle.
-    #[serde(default)]
-    pub last_rejected_request_id: Option<String>,
 }
 
 impl LocalTaskRecord {
@@ -346,7 +342,6 @@ impl LocalTaskRecord {
             archived_at_ms: None,
             started_at_ms: None,
             ended_at_ms: None,
-            last_rejected_request_id: None,
         }
     }
 
@@ -378,18 +373,6 @@ impl LocalTaskRecord {
         self.rounds
             .last()
             .map_or(1, |round| round.number.saturating_add(1))
-    }
-
-    /// The Round the Harness is expected to write Progress for: the open Round, else the
-    /// anticipated next Round (so a fresh execution resolves its first Round safely).
-    pub fn progress_round_number(&self) -> u32 {
-        self.open_round()
-            .map_or_else(|| self.next_round_number(), |round| round.number)
-    }
-
-    /// `worker/tasks/<taskId>/rounds/<number>/progress.json` for the resolved Round.
-    pub fn progress_path(&self) -> PathBuf {
-        self.round_progress_path(self.progress_round_number())
     }
 
     /// `worker/tasks/<taskId>/rounds/<number>/progress.json` for one explicit Round.

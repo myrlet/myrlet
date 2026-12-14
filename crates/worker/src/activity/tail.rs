@@ -14,8 +14,7 @@
 //! whose `[startOffset, endOffset)` span contains its line's end offset. While a Round is open
 //! the tailer keeps its latest complete assistant item, so a settle output is real observed
 //! evidence rather than a derived or truncated tail; a late line attributed to an older Round
-//! never replaces the open Round's capture. It also records the cumulative usage total at each
-//! Round's begin, so a Round reports only the usage attributable to it.
+//! never replaces the open Round's capture. The open Round accumulates native usage deltas.
 //!
 //! The tailer keeps parser state and never re-uploads. Reading advances the in-memory offset as
 //! soon as complete lines are seen; that offset is only a candidate checkpoint. Persist it only
@@ -222,7 +221,7 @@ impl ActivityTailer {
 
     /// Observe a Round's begin at its start byte offset, raising the attributable boundary to
     /// it, resetting the single-Round output/counter state to the new Round, and recording the
-    /// cumulative usage total. Idempotent for a replayed signal.
+    /// Round attribution. Idempotent for a replayed signal.
     pub fn begin_round(&mut self, number: u32, start_offset: u64) {
         self.safe_offset = self.safe_offset.max(start_offset);
         if !self.rounds.iter().any(|round| round.number == number) {
@@ -235,7 +234,7 @@ impl ActivityTailer {
         if self.open_round != Some(number) {
             // All adapters emit per-call deltas. Keep absent counters unknown and
             // distinguish a reported zero from no update in this Round.
-            self.parser.facts.usage = Usage::default();
+            self.parser.begin_round(number);
             self.latest_assistant = None;
         }
         self.open_round = Some(number);
@@ -278,9 +277,19 @@ impl ActivityTailer {
     /// Drain exactly up to the driver's signal offset, then raise the safe boundary so ordinary
     /// polling may never attribute a later line before its boundary is known.
     pub fn poll_until(&mut self, events_path: &Path, end: u64) -> ActivityBatch {
-        let batch = self.poll_chunk(events_path, end).0;
+        let mut batch = ActivityBatch::default();
+        // Parse the fixed interval even when it crosses multiple upload windows. Keep
+        // only one bounded window of best-effort events, independently of final output.
+        while self.offset < end {
+            let before = (self.offset, self.oversized_scan);
+            let (next, more) = self.poll_chunk(events_path, end);
+            batch = next;
+            if !more || (self.offset, self.oversized_scan) == before {
+                break;
+            }
+        }
         self.safe_offset = self.safe_offset.max(self.offset);
-        batch
+        self.fill_state(batch)
     }
 
     /// The Round a line ending at `offset` belongs to.
@@ -529,10 +538,17 @@ fn omitted_record_event() -> ActivityEvent {
     event
 }
 
-/// Bound the canonical final output text the settle report carries, exactly like one ordinary
-/// Activity message.
-pub fn bounded_output(text: String) -> String {
-    super::bounded(text, MAX_OUTPUT_TEXT_BYTES)
+/// Only a complete UTF-8 output inside the reporting limit can be a process Round Result.
+pub fn process_output(path: &Path) -> Option<String> {
+    let mut text = String::new();
+    let file = crate::private_file::open_private_readonly(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    file.take(MAX_OUTPUT_TEXT_BYTES as u64 + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    (text.len() <= MAX_OUTPUT_TEXT_BYTES && !text.trim().is_empty()).then_some(text)
 }
 
 /// Maximum bytes one poll may read, so a large or continuously growing file never turns a

@@ -262,7 +262,7 @@ async fn reporter_fences_progress_and_finish_with_the_connection_token() {
         .await;
     assert!(matches!(denied, Err(ReportError::Unauthorized)));
 
-    reporter
+    let receipt = reporter
         .post_lifecycle(
             CONNECTION_ID,
             &task_id,
@@ -283,13 +283,9 @@ async fn reporter_fences_progress_and_finish_with_the_connection_token() {
             event: protocol::LifecycleEvent::Finish,
         } if task_id == "Q8DVKZVVB8V065P9" && connection == CONNECTION_ID
     ));
-    assert!(matches!(
-        hub.next_report().await,
-        Report::Lifecycle {
-            event: protocol::LifecycleEvent::Finish,
-            ..
-        }
-    ));
+    assert_eq!(receipt.task_id, task_id);
+    assert_eq!(receipt.seq, 1);
+    assert!(!receipt.duplicate);
 }
 
 #[tokio::test]

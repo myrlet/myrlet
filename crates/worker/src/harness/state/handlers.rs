@@ -220,6 +220,9 @@ impl Machine {
     }
 
     pub(super) fn on_turn_started(&mut self) {
+        if self.is_usable_idle() && self.open_round.is_none() {
+            return;
+        }
         // A native turn-start record is the authoritative proof that actual work began.
         self.ensure_round();
         self.turn_active = true;

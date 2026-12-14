@@ -23,10 +23,7 @@ use crate::adapter::runner::{ExecutionPhase, ProcessRunner};
 use crate::harness::control::{ControlMsg, NativeLaunch, Opened};
 use crate::harness::Harness;
 
-/// How long the driver waits for the runtime to confirm a lifecycle event is durable before
-/// it answers the caller anyway. Bounded so a stalled runtime never deadlocks a live turn;
-/// a lost persistence confirmation is treated as unsafe, so no further native work is
-/// accepted after it.
+/// A lost checkpoint confirmation ends native control without acknowledging the caller.
 const PERSIST_BOUND: Duration = Duration::from_secs(5);
 
 /// Publish the machine's control availability only when it changed, so a heartbeat never sees

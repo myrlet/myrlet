@@ -16,7 +16,7 @@
 use std::sync::Arc;
 
 use execution::LocalTaskRecord;
-use protocol::{ActivityItem, LifecycleEvent, ProgressFileDocument, ProgressReportRequest, Usage};
+use protocol::{ActivityItem, LifecycleEvent, ProgressReportRequest, Usage};
 
 use super::blocking;
 use super::registry::TaskEntry;
@@ -122,18 +122,24 @@ impl RuntimeCore {
                 checkpoint: tracker.checkpoint(),
                 output: settle_output(&event, tracker),
                 usage: settle_usage(&event, tracker),
-                progress: None,
             }
         });
-        // The Round-local Progress snapshot is read from the Round's own file, never from an
-        // earlier Round, and only for a Settle.
-        let progress = settle_progress(&event, &self.store, &task_id);
-        let observed = observed.map(|mut observed| {
-            observed.progress = progress;
-            observed
-        });
-        let event_for_record = enrich_event(event, observed.as_ref());
         blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
+            let mut event_for_record = event;
+            if let LifecycleEvent::Settle {
+                round_number,
+                progress,
+                output,
+                usage,
+                ..
+            } = &mut event_for_record
+            {
+                *progress = settle_progress(record, *round_number);
+                if let Some(evidence) = &observed {
+                    *output = evidence.output.clone().map(Box::new);
+                    *usage = evidence.usage;
+                }
+            }
             if !apply_round_event(record, &event_for_record, observed_at_ms) {
                 // A settle for an already settled Round: keep the byte boundary but drop the
                 // duplicate transition.
@@ -227,7 +233,6 @@ struct ObservedEvent {
     checkpoint: execution::ActivityCheckpoint,
     output: Option<ActivityItem>,
     usage: Option<Usage>,
-    progress: Option<ProgressFileDocument>,
 }
 
 /// The real latest complete assistant item of the settling Round, if any.
@@ -257,56 +262,25 @@ fn settle_usage(
 /// Only the named Round's file is read; a missing or invalid file yields no snapshot rather
 /// than falling back to a previous Round's value.
 pub(super) fn settle_progress(
-    event: &LifecycleEvent,
-    store: &execution::TaskStore,
-    task_id: &protocol::TaskId,
-) -> Option<ProgressFileDocument> {
-    let LifecycleEvent::Settle { round_number, .. } = event else {
-        return None;
+    record: &LocalTaskRecord,
+    round_number: u32,
+) -> Option<ProgressReportRequest> {
+    let state = record.round_progress(round_number);
+    let pending = state.and_then(|state| state.pending.as_ref());
+    let execution::LocalProgress::Report(snapshot) =
+        execution::read_local_progress(&record.round_progress_path(round_number))
+    else {
+        return pending.map(|intent| intent.report());
     };
-    let record = store.get(task_id)?;
-    let path = record.round_progress_path(*round_number);
-    match execution::read_local_progress(&path) {
-        execution::LocalProgress::Report(snapshot) => Some(snapshot.document),
-        _ => None,
-    }
-}
-
-/// Enrich a Settle with the observed output, usage, and Progress before it is stored.
-fn enrich_event(event: LifecycleEvent, observed: Option<&ObservedEvent>) -> LifecycleEvent {
-    let Some(observed) = observed else {
-        return event;
-    };
-    match event {
-        LifecycleEvent::Settle {
-            round_number,
-            reason,
-            output,
-            usage,
-            progress,
-        } => {
-            let observed_output = output.or_else(|| observed.output.clone().map(Box::new));
-            let observed_usage = usage.or(observed.usage);
-            let observed_progress = progress.or_else(|| {
-                observed
-                    .progress
-                    .clone()
-                    .map(|report| ProgressReportRequest {
-                        round_number,
-                        observed_at_ms: crate::now_ms(),
-                        report,
-                    })
-            });
-            LifecycleEvent::Settle {
-                round_number,
-                reason,
-                output: observed_output,
-                usage: observed_usage,
-                progress: observed_progress,
-            }
-        }
-        other => other,
-    }
+    let stamp = super::intent::next_stamp(
+        state.and_then(|s| s.last_observed_ms),
+        pending.map(|p| p.observed_at_ms),
+    )?;
+    Some(ProgressReportRequest {
+        round_number,
+        observed_at_ms: stamp,
+        report: snapshot.document,
+    })
 }
 
 /// The tailer owns one monotonically advancing checkpoint. An older upload must never
@@ -377,17 +351,4 @@ fn apply_round_event(
         }
         _ => true,
     }
-}
-
-/// The real final output of a non-Harness execution: its complete captured stdout, trimmed and
-/// bounded by the existing Activity text bound. A plain process has no native message stream,
-/// so its whole real output is the evidence — never a fabricated assistant message and never
-/// just the last line. `None` when the process wrote nothing meaningful.
-pub(super) fn process_final_output(events: &[u8]) -> Option<String> {
-    let text = String::from_utf8_lossy(events);
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    Some(execution::bounded_output(trimmed.to_owned()))
 }
