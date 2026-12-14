@@ -70,12 +70,10 @@ function RoundDetailView({
   task,
   number,
   clientRef,
-  onCopyText,
 }: {
   readonly task: TaskRecord;
   readonly number: number;
   readonly clientRef: RefObject<HubClient | null>;
-  readonly onCopyText: (label: string, text: string) => void;
 }) {
   const { detail, loading, error } = useRoundDetail({
     taskId: task.id,
@@ -144,11 +142,9 @@ function RoundDetailView({
 export function RoundHistoryView({
   task,
   clientRef,
-  onCopyText,
 }: {
   readonly task: TaskRecord;
   readonly clientRef: RefObject<HubClient | null>;
-  readonly onCopyText: (label: string, text: string) => void;
 }) {
   const { rounds, loading, loadingMore, error, hasMore, loadMore, retry, awaitingFirstPage } = useRoundHistory({
     taskId: task.id,
@@ -212,14 +208,13 @@ export function RoundHistoryView({
       </section>
       <section className="round-history-detail" aria-label="Selected Round">
         {selectedNumber === null ? (
-          <p className="reading-empty" role="status">Select a Round to read its plan, result and Activity.</p>
+          <p className="reading-empty" role="status">Select a Round to read its plan and result.</p>
         ) : (
           <RoundDetailView
             key={`${task.id}:${selectedNumber}`}
             task={task}
             number={selectedNumber}
             clientRef={clientRef}
-            onCopyText={onCopyText}
           />
         )}
       </section>
