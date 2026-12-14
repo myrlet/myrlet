@@ -278,8 +278,7 @@ enum Verb {
         /// Correlation ID (default: fresh)
         #[arg(long, value_name = "ID", value_parser = task::request_id)]
         request_id: Option<String>,
-        /// Task only. Act only if this is the latest settled Round; never a guarantee that
-        /// the input starts a new Round.
+        /// Match the open Round while running or the last settled Round while idle.
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
         after_round: Option<u32>,
         /// Task only. Wait for the Round this input actually affects, correlated by request id.

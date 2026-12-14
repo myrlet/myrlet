@@ -88,6 +88,7 @@ describe("useRoundHistory", () => {
     rerender();
     // The previous session's range never renders under the new client.
     expect(result.current.rounds).toEqual([]);
+    await waitFor(() => expect(result.current.rounds.map((round) => round.number)).toEqual([9]));
   });
 
   it("reports an absent Task as no read", async () => {

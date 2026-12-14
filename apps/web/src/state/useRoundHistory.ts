@@ -134,21 +134,15 @@ export function useRoundHistory({
     [clientRef, taskId],
   );
 
-  // A new Task, session, or derived-stats revision starts from the head again.
-  const resetRef = useRef<string>("");
+  // A reconnected session may replace one non-null client with another.
+  const session = clientRef.current;
   useEffect(() => {
-    const key = `${taskId ?? "none"}\n${revision}\n${clientRef.current !== null}`;
-    if (resetRef.current === key) return;
-    resetRef.current = key;
     abortRef.current?.abort();
-    abortRef.current = null;
     tokenRef.current += 1;
-    setHistory((current) => (current !== null && current.taskId === taskId && current.client === clientRef.current ? current : null));
+    setHistory((current) => current?.taskId === taskId && current.client === session ? current : null);
     setError(null);
-    if (taskId !== null && clientRef.current !== null) {
-      void load("first");
-    }
-  }, [clientRef, load, revision, taskId]);
+    if (taskId !== null && session !== null) void load("first");
+  }, [session, load, revision, taskId]);
 
   const loadMore = useCallback(() => load("more"), [load]);
   const retry = useCallback(() => load("first"), [load]);
@@ -190,7 +184,8 @@ export function useRoundDetail({
   readonly loading: boolean;
   readonly error: string | null;
 } {
-  const [detail, setDetail] = useState<RoundDetail | null>(null);
+  const [detail, setDetail] = useState<{client: HubClient; round: RoundDetail} | null>(null);
+  const session = clientRef.current;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const tokenRef = useRef(0);
@@ -214,7 +209,7 @@ export function useRoundDetail({
       .getTaskRound(taskId, number, controller.signal)
       .then((read) => {
         if (tokenRef.current !== token || controller.signal.aborted) return;
-        setDetail(read);
+        if (clientRef.current === client) setDetail({client, round: read});
       })
       .catch((loadError: unknown) => {
         if (tokenRef.current !== token || isAbortError(loadError)) return;
@@ -225,7 +220,8 @@ export function useRoundDetail({
         if (tokenRef.current === token) setLoading(false);
       });
     return () => controller.abort();
-  }, [clientRef, number, revision, taskId]);
+  }, [clientRef, session, number, revision, taskId]);
 
-  return { detail, loading, error };
+  const current = detail?.client === session && detail.round.taskId === taskId && detail.round.number === number;
+  return { detail: current ? detail.round : null, loading, error };
 }

@@ -98,8 +98,8 @@ While a Task is `running` or `idle` on a Harness Executor:
 
 - **Minor course correction**: send one in-flight message with `myrlet --json append '<task-id>' --message '...'` (queued follow-up by default, or `--steer` where active-turn steering is supported). Repeat an `uncertain` request with the same `--request-id`.
 - **Next interaction after idle**: again `append`; accepted idle input moves the Task to `starting`, and actual work opens the next Round in the same native Session.
-- **Guard against drift**: add `--after-round <n>` to apply the message only if the current or anticipated Round still matches the Round you reviewed. A mismatch returns `RoundMismatch` and applies nothing. `--wait` then correlates the exact request ID with the Round that actually starts; an earlier idle never satisfies it.
-- **Nothing live**: `TaskNotLive` or `controlAvailable: false` means the current connection cannot prove a usable control channel. Do not infer a hidden replay or a reopened stdin.
+- **Guard against drift**: add `--after-round <n>` to apply the message only if the open Round (running) or last settled Round (idle) still matches the Round you reviewed. A mismatch returns `roundMismatch` and applies nothing. `--wait` then correlates the exact request ID with the Round that actually starts; an earlier idle never satisfies it.
+- **Nothing live**: `taskNotLive` or `controlAvailable: false` means the current connection cannot prove a usable control channel. Do not infer a hidden replay or a reopened stdin.
 - **Wrong direction or time to rethink**: do not leave remote Slots running or try to park them—run `myrlet --json cancel '<task-id>'`, inspect the already-captured Round Results, Task Result, and `activity` output to retain useful discoveries, align on the revised approach locally, and submit a clean Task linked with `--source-task-id '<task-id>'`.
 
 ### 7. Evaluate outside the Hub
@@ -155,8 +155,8 @@ An idle Task holds its Slot and stays controllable only while the current connec
 - **`409 Conflict` / `409 InvalidTransition` on an edit**: the Task was claimed while you were editing. The claim keeps the context it committed with. Re-read the Task before deciding again; see [Edits to an unclaimed Task](../architecture/task-model.md#edits-to-an-unclaimed-task).
 - **Lost owner**: if the owner Worker was revoked or demoted, its writes are rejected. Take ownership or let the Admin act.
 - **Lost response**: repeat the exact request with the **same `Idempotency-Key`**. Never invent a new key because a response timed out.
-- **`RoundMismatch` on append**: the Task moved past the Round you guarded with `--after-round`. Re-read `rounds` and `show --round`, then decide again. Nothing was applied.
-- **`TaskNotLive` on append or close**: the current connection cannot prove a live control channel. Do not treat that as proof the process stopped; inspect connectivity, the last settled Round, and Activity, then wait or submit a separate Task.
+- **`roundMismatch` on append**: the Task moved past the Round you guarded with `--after-round`. Re-read `rounds` and `show --round`, then decide again. Nothing was applied.
+- **`taskNotLive` on append or close**: the current connection cannot prove a live control channel. Do not treat that as proof the process stopped; inspect connectivity, the last settled Round, and Activity, then wait or submit a separate Task.
 - **Offline Worker or missing Progress**: absence of Progress is not failure or termination. Inspect the Task's `updatedAtMs` and `activityCount` (`myrlet --json show <task-id>`) or read the Activity timeline (`myrlet --json activity <task-id>`), then decide whether to wait, cancel, or create a separate retry Task.
 - **Cancellation**: `cancelled` is terminal for the Task immediately and is not proof that a remote process or side effect stopped. It never becomes `finished` later, and the claim stays until the Worker confirms Finish.
 

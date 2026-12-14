@@ -473,20 +473,22 @@ fn control_exit(
         reply.operation.as_str(),
         output::control_outcome(reply)
     );
-    if let Some(round) = after_round {
+    if let Some(round) =
+        after_round.filter(|_| reply.reason == Some(protocol::ControlReason::RoundMismatch))
+    {
         message.push_str(&format!(
             "\nthe --after-round {round} guard did not match the current Round"
         ));
     }
     if reply.reason == Some(protocol::ControlReason::RoundMismatch) {
         message.push_str(&format!(
-            "\nread the settled Rounds with `myrlet rounds {task_id}` before re-sending"
+            "\ncheck the open or last settled Round with `myrlet rounds {task_id}` before re-sending"
         ));
         return Err(CliError::Runtime(message));
     }
     if reply.outcome == ControlOutcome::Uncertain {
         message.push_str(&format!(
-            "\nthe request may or may not have taken effect; repeat it with --request-id {}",
+            "\ndelivery is uncertain. Inspect the Task before retrying request {}",
             reply.request_id
         ));
     }

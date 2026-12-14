@@ -138,7 +138,7 @@ myrlet --json retry '<task-id>'    # new Task linked by sourceTaskId
 ```
 
 - **Round-scoped follow-up**: `append --after-round <n>` is a compare-and-act guard enforced at
-  the serialized Worker boundary. It applies only while `<n>` is still the latest settled Round;
+  the serialized Worker boundary. It applies only when `<n>` matches the open Round while running or the last settled Round while idle;
   a mismatch is `rejected (roundMismatch)`. It is not a guarantee that the input starts a new
   Round. When the reply is accepted for an anticipated new Round it carries `roundNumber` and
   `startsRound`; correlate the actual start through that Round's `requestId` (e.g.
@@ -152,7 +152,7 @@ myrlet --json retry '<task-id>'    # new Task linked by sourceTaskId
 - **Minor in-flight adjustment** (`running`/`idle` Task): send one message with `append`
   (next-turn follow-up by default, or `--steer` where the Harness supports active-turn
   steering). During an active turn only Pi supports native follow-up; Claude and Codex require
-  actionable idle for the next prompt. Repeat an `uncertain` call with the same `--request-id`.
+  actionable idle for the next prompt. Inspect `uncertain` outcomes before any retry. Deduplication covers only the last 128 request IDs of a live execution.
   A Task either keeps running or is cancelled; never synthesize a pause/resume loop.
 - **Major course change or continuation**: `cancel` the running Task if needed, read
   `show '<task-id>'` and `activity '<task-id>'` to preserve what was discovered, and

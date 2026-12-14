@@ -56,6 +56,8 @@ enum Observation {
     Reached(WatchTerminal),
     /// The condition has not been observed yet, but may still occur.
     Pending,
+    /// No authoritative response arrived. Back off without resubmitting control.
+    Retry,
     /// The condition can no longer occur.
     Impossible(Impossible),
 }
@@ -97,10 +99,10 @@ async fn wait(
                 Err(CliError::Timeout) => break,
                 Err(error) => return Err(error),
             };
-            reached_hub = true;
+            reached_hub |= !matches!(observation, Observation::Retry);
             match observation {
                 Observation::Reached(entry) => matched[index] = Some(entry),
-                Observation::Pending => {}
+                Observation::Pending | Observation::Retry => {}
                 Observation::Impossible(reason) => {
                     impossible.push(reason.reason().to_string());
                 }
@@ -132,7 +134,7 @@ async fn observe(client: &Client, id: &str, target: Target) -> Result<Observatio
     match target {
         Target::Terminal | Target::Idle => match client.get_task(&task_id).await {
             Ok(read) => Ok(state_observation(&read, target)),
-            Err(error) if error.is_retryable() => Ok(Observation::Pending),
+            Err(error) if error.is_retryable() => Ok(Observation::Retry),
             Err(error) => Err(runtime(error)),
         },
         Target::Round(number) => match client.round(&task_id, number).await {
@@ -145,7 +147,7 @@ async fn observe(client: &Client, id: &str, target: Target) -> Result<Observatio
             Err(error) if is_not_found(&error) => {
                 impossible_if_terminal(client, &task_id, number, "start").await
             }
-            Err(error) if error.is_retryable() => Ok(Observation::Pending),
+            Err(error) if error.is_retryable() => Ok(Observation::Retry),
             Err(error) => Err(runtime(error)),
         },
     }
@@ -178,7 +180,7 @@ async fn impossible_if_terminal(
                 Ok(Observation::Pending)
             }
         }
-        Err(error) if error.is_retryable() => Ok(Observation::Pending),
+        Err(error) if error.is_retryable() => Ok(Observation::Retry),
         Err(error) => Err(runtime(error)),
     }
 }
@@ -256,6 +258,7 @@ pub(crate) async fn wait_for_append(
     };
     let bound = timeout_seconds.map_or(APPEND_WAIT_BOUND, Duration::from_secs);
     let deadline = Instant::now() + bound;
+    let mut backoff = Backoff::new();
     loop {
         let observation = before(
             Some(deadline),
@@ -270,8 +273,14 @@ pub(crate) async fn wait_for_append(
                     reason: None,
                 });
             }
-            Ok(Observation::Pending) => {
-                if pause(Some(deadline), Duration::from_secs(1)).await.is_err() {
+            Ok(wait @ (Observation::Pending | Observation::Retry)) => {
+                let delay = if matches!(wait, Observation::Retry) {
+                    backoff.take()
+                } else {
+                    backoff.reset();
+                    Duration::from_secs(1)
+                };
+                if pause(Some(deadline), delay).await.is_err() {
                     return Ok(AppendWaitResult {
                         outcome: AppendOutcome::Timeout,
                         round_number: Some(number),
@@ -322,7 +331,7 @@ async fn poll_append(
 ) -> Result<Observation, CliError> {
     let read = match client.get_task(task_id).await {
         Ok(read) => read,
-        Err(error) if error.is_retryable() => return Ok(Observation::Pending),
+        Err(error) if error.is_retryable() => return Ok(Observation::Retry),
         Err(error) => return Err(runtime(error)),
     };
     let TaskReadResponse::Full { task, .. } = read else {
@@ -340,7 +349,7 @@ async fn poll_append(
     let round = match client.round(task_id, number).await {
         Ok(detail) => Some(detail.summary),
         Err(error) if is_not_found(&error) => None,
-        Err(error) if error.is_retryable() => return Ok(Observation::Pending),
+        Err(error) if error.is_retryable() => return Ok(Observation::Retry),
         Err(error) => return Err(runtime(error)),
     };
     if let Some(summary) = round {

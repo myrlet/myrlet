@@ -236,8 +236,8 @@ myrlet --json append '<task-id>' --message 'Address the review findings.' --afte
 
 - Round 打开期间，如果 Harness 无需 Idle 边界即可消费，已接受的后续消息留在同一个 Round。真正开启新 Round 的消息报告 `startsRound: true` 和预期的 `roundNumber`；已打开 Round 报告 `startsRound: false`。只在请求与 Round 精确匹配时等待，绝不从之前的 idle 推断。
 - 已接受的 idle 输入会把任务移到 `starting`；实际工作会打开下一个 Round。被明确拒绝的输入会让任务回到 `idle` 且不创建 Round，并记录为 claim 的最后被拒请求 ID。
-- `--after-round <n>` 是在串行化的 Worker 驱动内部执行的 compare-and-act 保护，而不仅是 CLI 检查。若当前或预期 Round 不匹配，答复携带原因 `RoundMismatch`，不会应用任何内容。
-- `--wait` 等待关联结果：必须观测到完全相同的请求 ID 开启了预期的 Round。之前的 idle 或更早的 Round 绝不满足它。原因 `TaskNotLive` 表示当前连接无法证明实时控制。
+- `--after-round <n>` 是在串行化的 Worker 驱动内部执行的 compare-and-act 保护，而不仅是 CLI 检查。若运行中的当前 Round 或空闲时最后结算的 Round 不匹配，答复携带原因 `roundMismatch`，不会应用任何内容。
+- `--wait` 等待回执指定的 Round 结算。新 Round 还须匹配本次 `requestId`。执行中追加消息时，当前 Round 保留原来的启动请求。旧的空闲状态不能满足这两种等待。
 - `rejected`、`unsupported` 和 `unavailable` 表示没有向 Harness 发送任何内容（例如在不支持活动轮次转向的 Harness 上使用 `--steer`、任务已在关闭，或 Worker 离线）。
 - `uncertain` 表示在超时或断开前无法确认投递，Myrlet 绝不会自动重试。用相同的 `--request-id` 重复命令，以便 Worker 返回任何已记录的答案，而不会把消息应用两次。
 

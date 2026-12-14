@@ -114,11 +114,10 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
     let task_id = command.task_id().clone();
     // A process can invoke the bootstrap command as soon as stdin closes. Wait for its
     // admission write so Context cannot expose a missing Round path after successful spawn.
-    let entry = core.registry.entry(&task_id);
-    let admission = entry.admission.lock().await;
-    let current = core.store.get(&task_id);
-    drop(admission);
-    let Some(record) = current else {
+    if let Some(entry) = core.registry.get(&task_id) {
+        drop(entry.admission.lock().await);
+    }
+    let Some(record) = core.store.get(&task_id) else {
         return LocalReply::rejected(
             &command,
             "no locally recorded Task has this ID on this Worker",

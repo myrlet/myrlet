@@ -340,3 +340,56 @@ fn startup_reaps_only_unowned_private_staging_names() {
     assert!(!abandoned.exists());
     assert_eq!(std::fs::read(&other).unwrap(), b"evidence");
 }
+
+#[test]
+fn restart_replays_the_exact_unacknowledged_settlement_in_order() {
+    use protocol::{ActivityData, ActivityItem, LifecycleEvent, OutputData, RoundEndReason};
+    let temp = tempfile::tempdir().unwrap();
+    let (local, id, dir) = store(&temp);
+    let mut output = ActivityItem::new(
+        0,
+        ActivityData::Output(OutputData {
+            text: "checked".into(),
+        }),
+    );
+    output.round_number = Some(1);
+    let settle = LifecycleEvent::Settle {
+        round_number: 1,
+        reason: RoundEndReason::Closed,
+        output: Some(Box::new(output)),
+        progress: None,
+        usage: None,
+    };
+    let saved = local
+        .update(&id, |record| {
+            record.lifecycle.enqueue(
+                LifecycleEvent::Begin {
+                    round_number: 1,
+                    request_id: None,
+                },
+                10,
+            );
+            record.lifecycle.enqueue(settle.clone(), 11);
+            record.lifecycle.enqueue(LifecycleEvent::Finish, 12);
+            assert!(record.lifecycle.acknowledge(2).is_none());
+            assert!(record.lifecycle.acknowledge(1).is_some());
+        })
+        .unwrap()
+        .unwrap();
+    let digest = saved.lifecycle.head().unwrap().digest();
+    drop(local);
+    let reopened = TaskStore::open(dir.parent().unwrap().to_owned()).unwrap();
+    reopened
+        .update(&id, |record| {
+            let head = record.lifecycle.head().unwrap();
+            assert_eq!(head.digest(), digest);
+            assert_eq!(head.seq, 2);
+            assert_eq!(record.lifecycle.acknowledge(2), Some(settle));
+            assert!(record.lifecycle.acknowledge(2).is_none());
+            assert_eq!(
+                record.lifecycle.acknowledge(3),
+                Some(LifecycleEvent::Finish)
+            );
+        })
+        .unwrap();
+}

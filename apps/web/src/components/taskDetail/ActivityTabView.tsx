@@ -135,8 +135,31 @@ function ActivityTimeline({
     () => activity.items.filter((item) => matchesFilter(item, filter) && matchesSearch(item, trimmedQuery)),
     [activity.items, filter, trimmedQuery],
   );
-  /** Visible parent seqs for native grouping; absence leaves the row direct. */
-  const visibleSeqs = useMemo(() => new Set(shownItems.map((item) => item.seq)), [shownItems]);
+  // Group only complete, observed native turn spans. A missing boundary, a second
+  // start, or conflicting native IDs leaves those rows directly under the Round.
+  const nativeChildren = useMemo(() => {
+    const children = new Set<number>();
+    if (!groupNative) return children;
+    const visible = new Set(shownItems.map((item) => item.seq));
+    let start: ActivityItem | null = null;
+    let entries: number[] = [];
+    for (const item of activity.items) {
+      if (item.parentSeq != null && item.parentSeq < item.seq && visible.has(item.parentSeq)) children.add(item.seq);
+      if (item.kind === "lifecycle" && item.data.scope === "turn") {
+        if (item.data.phase === "start") {
+          start = item;
+        } else {
+          if (start && visible.has(start.seq) && visible.has(item.seq) &&
+              (start.sourceId == null || item.sourceId == null || start.sourceId === item.sourceId)) {
+            for (const seq of entries) children.add(seq);
+          }
+          start = null;
+        }
+        entries = [];
+      } else if (start !== null) entries.push(item.seq);
+    }
+    return children;
+  }, [activity.items, groupNative, shownItems]);
 
   const showContext = (seq: number): void => {
     setFilter("all");
@@ -417,7 +440,7 @@ function ActivityTimeline({
                   <ActivityRow
                     key={entry.item.seq}
                     item={entry.item}
-                    nativeChild={groupNative && entry.item.parentSeq != null && visibleSeqs.has(entry.item.parentSeq)}
+                    nativeChild={nativeChildren.has(entry.item.seq)}
                     expanded={expanded.has(entry.item.seq)}
                     onToggle={toggle}
                     onCopyText={onCopyText}
@@ -448,7 +471,7 @@ function ActivityTimeline({
                           <ActivityRow
                             key={item.seq}
                             item={item}
-                            nativeChild={groupNative && item.parentSeq != null && visibleSeqs.has(item.parentSeq)}
+                            nativeChild={nativeChildren.has(item.seq)}
                             expanded={expanded.has(item.seq)}
                             onToggle={toggle}
                             onCopyText={onCopyText}

@@ -1306,3 +1306,13 @@ fn an_after_round_guard_never_satisfies_a_stale_idle() {
         "a closed execution rejects before the guard is even considered"
     );
 }
+
+#[test]
+fn delayed_native_records_cannot_reopen_an_idle_task() {
+    let mut machine = idle_manual(HarnessKind::Claude);
+    for event in [Native::TurnStarted, Native::Observed, Native::Settled] {
+        assert!(lifecycle_events(&machine.native(event)).is_empty());
+    }
+    assert!(machine.is_usable_idle());
+    assert_eq!(machine.open_round(), None);
+}

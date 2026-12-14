@@ -16,13 +16,18 @@ pub(crate) fn open_private_readonly(path: &Path) -> io::Result<File> {
     use std::os::unix::fs::PermissionsExt;
 
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let dir = File::from(
-        open(
-            path.parent().ok_or(io::ErrorKind::InvalidInput)?,
-            flags | OFlags::DIRECTORY,
-            Mode::empty(),
-        )
-        .map_err(|error| {
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    // A nested Progress file adds two components controlled by the execution.
+    // Pin each directory with openat so replacing rounds/ cannot redirect the read.
+    let round_root = parent
+        .parent()
+        .filter(|p| p.ends_with("rounds") && path.ends_with("progress.json"));
+    let root = match round_root {
+        Some(rounds) => rounds.parent().ok_or(io::ErrorKind::InvalidInput)?,
+        None => parent,
+    };
+    let mut dir = File::from(
+        open(root, flags | OFlags::DIRECTORY, Mode::empty()).map_err(|error| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("task directory could not be opened: {error}"),
@@ -31,6 +36,24 @@ pub(crate) fn open_private_readonly(path: &Path) -> io::Result<File> {
     );
     if dir.metadata()?.permissions().mode() & 0o077 != 0 {
         return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    for component in parent
+        .strip_prefix(root)
+        .map_err(io::Error::other)?
+        .components()
+    {
+        if !matches!(component, std::path::Component::Normal(_)) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        dir = File::from(openat(
+            &dir,
+            component.as_os_str(),
+            flags | OFlags::DIRECTORY,
+            Mode::empty(),
+        )?);
+        if dir.metadata()?.permissions().mode() & 0o077 != 0 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
     }
     let file = File::from(openat(
         &dir,
@@ -60,4 +83,21 @@ pub(crate) fn open_private_readonly(path: &Path) -> io::Result<File> {
 /// Whether two `fstat` readings describe the same file state.
 pub(crate) fn unchanged(before: &Metadata, after: &Metadata) -> bool {
     before.len() == after.len() && before.modified().ok() == after.modified().ok()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_replaced_rounds_parent_cannot_redirect_a_progress_read() {
+        let temp = tempfile::tempdir().unwrap();
+        let task = temp.path().join("task");
+        let other = temp.path().join("unrelated");
+        for dir in [&task, &other, &other.join("1")] {
+            protocol::ensure_private_dir(dir).unwrap();
+        }
+        protocol::write_private_file_atomic(&other.join("1/progress.json"), b"{}").unwrap();
+        std::os::unix::fs::symlink(&other, task.join("rounds")).unwrap();
+        assert!(open_private_readonly(&task.join("rounds/1/progress.json")).is_err());
+    }
 }

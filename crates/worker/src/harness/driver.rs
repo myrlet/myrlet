@@ -64,6 +64,7 @@ pub(crate) struct Driver {
     lifecycle: Option<mpsc::UnboundedSender<RoundSignal>>,
     /// Set once a persistence confirmation was lost: the driver stops accepting native work.
     persistence_lost: bool,
+    processed: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 pub(crate) async fn run(
@@ -136,6 +137,7 @@ impl Driver {
             write_bound: open::OPEN_BOUND,
             lifecycle: launch.lifecycle,
             persistence_lost: false,
+            processed: Default::default(),
         }
     }
 }
@@ -259,6 +261,8 @@ impl Driver {
             let actions = self.machine.native(event);
             self.perform(actions).await;
         }
+        self.processed
+            .store(record.end, std::sync::atomic::Ordering::Release);
     }
 
     async fn fire_timers(&mut self) {
@@ -333,6 +337,7 @@ impl Driver {
         };
         let (persisted, confirmed) = oneshot::channel();
         let signal = RoundSignal {
+            processed: self.processed.clone(),
             event,
             observed_at_ms: protocol::now_ms(),
             end_offset,

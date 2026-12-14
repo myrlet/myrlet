@@ -9,7 +9,7 @@
  * while detail reads; only the explicit Round selection changes the reader.
  */
 
-import { useId, useMemo, useState } from "react";
+import { useId, useState } from "react";
 import type { RefObject } from "react";
 import { ChevronRight, Clock } from "lucide-react";
 
@@ -169,13 +169,10 @@ export function RoundHistoryView({
     clientRef,
     revision: task.rounds.observed * 1_000_000 + task.rounds.settled,
   });
-  // Selecting a Round opens its detail; the default is the open Round, else the latest.
-  const defaultNumber = useMemo(() => {
-    if (task.rounds.current !== null) return task.rounds.current;
-    return rounds.length === 0 ? null : rounds[rounds.length - 1].number;
-  }, [rounds, task.rounds.current]);
-  const [choice, setChoice] = useState<number | null>(null);
-  const selectedNumber = choice !== null && rounds.some((round) => round.number === choice) ? choice : defaultNumber;
+  // The newest Round may be beyond the first page. Its number follows from the
+  // gapless, Task-local sequence, even before that page has loaded.
+  const [choice, setChoice] = useState<{ taskId: string; number: number } | null>(null);
+  const selectedNumber = choice?.taskId === task.id ? choice.number : task.rounds.current ?? (task.rounds.observed || null);
   const listId = useId();
   const pending = loading || (rounds.length === 0 && awaitingFirstPage);
 
@@ -210,7 +207,7 @@ export function RoundHistoryView({
                 round={round}
                 open={round.endedAtMs === null}
                 selected={round.number === selectedNumber}
-                onSelect={() => setChoice(round.number)}
+                onSelect={() => setChoice({ taskId: task.id, number: round.number })}
               />
             ))}
           </ul>

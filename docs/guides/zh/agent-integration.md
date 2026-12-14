@@ -98,8 +98,8 @@ myrlet --json watch '<task-id>' --round 2 --timeout 600
 
 - **小幅纠偏**：用 `myrlet --json append '<task-id>' --message '...'` 发送一条飞行中消息（默认排队为后续消息，或在支持活动轮次转向时使用 `--steer`）。用相同的 `--request-id` 重复 `uncertain` 请求。
 - **空闲后的下一次交互**：再次 `append`；已接受的 idle 输入会把任务移到 `starting`，实际工作在同一原生 Session 中打开下一个 Round。
-- **防止状态漂移**：加上 `--after-round <n>`，仅当当前或预期的 Round 与你已评审的 Round 一致时才应用消息。不匹配时返回 `RoundMismatch` 且不应用任何内容。`--wait` 随后把确切的请求 ID 与实际开启的 Round 关联；更早的 idle 绝不满足它。
-- **没有实时执行**：`TaskNotLive` 或 `controlAvailable: false` 表示当前连接无法证明可用的控制通道。不要推断隐藏的重放或重新打开的 stdin。
+- **防止状态漂移**：加上 `--after-round <n>`，仅当运行中的当前 Round 或空闲时最后结算的 Round 与你已评审的 Round 一致时才应用消息。不匹配时返回 `roundMismatch` 且不应用任何内容。`--wait` 随后把确切的请求 ID 与实际开启的 Round 关联；更早的 idle 绝不满足它。
+- **没有实时执行**：`taskNotLive` 或 `controlAvailable: false` 表示当前连接无法证明可用的控制通道。不要推断隐藏的重放或重新打开的 stdin。
 - **方向错误或暂停以重新思考**：不要留下远程 Slot 运行，也不要试图挂起它们——运行 `myrlet --json cancel '<task-id>'`，检查已捕获的 Round Result、Task Result 和 `activity` 输出以保留有用的发现，在本地对齐修订后的方案，并提交一个用 `--source-task-id '<task-id>'` 链接的干净任务。
 
 ### 7. 在 Hub 之外评估
@@ -151,8 +151,8 @@ myrlet --json close <修复 ID> 和 myrlet --json close <评审 ID>，继续等�
 - **编辑时出现 `409 Conflict` / `409 InvalidTransition`**：任务在你编辑期间被领取。claim 保留其提交时的上下文。再次决定前重新读取任务；参见[对未领取任务的编辑](../../architecture/task-model.md#edits-to-an-unclaimed-task)。
 - **丢失 owner**：如果 owner Worker 被吊销或降级，其写入会被拒绝。取得所有权或让 Admin 处理。
 - **丢失响应**：用**相同的 `Idempotency-Key`** 重复完全相同的请求。绝不要因为响应超时就编造新键。
-- **`append` 返回 `RoundMismatch`**：任务已越过你用 `--after-round` 保护的 Round。重读 `rounds` 和 `show --round` 后再决定。没有应用任何内容。
-- **`append` 或 `close` 返回 `TaskNotLive`**：当前连接无法证明实时控制通道。不要把这一点当作进程已停止的证据；检查连接性、最后结算的 Round 和 Activity，然后等待或提交独立的后续任务。
+- **`append` 返回 `roundMismatch`**：任务已越过你用 `--after-round` 保护的 Round。重读 `rounds` 和 `show --round` 后再决定。没有应用任何内容。
+- **`append` 或 `close` 返回 `taskNotLive`**：当前连接无法证明实时控制通道。不要把这一点当作进程已停止的证据；检查连接性、最后结算的 Round 和 Activity，然后等待或提交独立的后续任务。
 - **Worker 离线或缺少 Progress**：缺少 Progress 不是失败或终止。检查任务的 `updatedAtMs` 和 `activityCount`（`myrlet --json show <task-id>`），或读取 Activity 时间线（`myrlet --json activity <task-id>`），然后决定是等待、取消，还是创建一个单独的重试任务。
 - **取消**：`cancelled` 对任务立即成为终态，不证明远程进程或副作用已停止。它之后也绝不会变成 `finished`，claim 会保留到 Worker 确认 Finish。
 

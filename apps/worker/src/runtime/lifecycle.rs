@@ -71,10 +71,11 @@ impl RuntimeCore {
                 event,
                 observed_at_ms,
                 end_offset,
+                processed,
                 persisted,
             } = signal;
             match self
-                .checkpoint_signal(&entry, event, observed_at_ms, end_offset)
+                .checkpoint_signal(&entry, event, observed_at_ms, end_offset, processed)
                 .await
             {
                 Ok(()) => {
@@ -101,6 +102,7 @@ impl RuntimeCore {
         event: LifecycleEvent,
         observed_at_ms: i64,
         end_offset: u64,
+        processed: Arc<std::sync::atomic::AtomicU64>,
     ) -> Result<(), String> {
         let task_id = entry.task_id();
         // Drain the Activity tailer up to the driver's byte offset first, with no async store
@@ -109,8 +111,9 @@ impl RuntimeCore {
         let observed = entry.with_activity(|tracker| {
             match &event {
                 LifecycleEvent::Begin { round_number, .. } => {
-                    tracker.begin_round(*round_number, end_offset);
-                    tracker.poll_until(end_offset)
+                    // Consume any prelude outside the new Round before resetting counters.
+                    tracker.poll_until(end_offset);
+                    tracker.begin_round(*round_number, end_offset, processed)
                 }
                 LifecycleEvent::Settle { round_number, .. } => {
                     tracker.poll_until(end_offset);

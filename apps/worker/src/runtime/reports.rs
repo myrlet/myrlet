@@ -144,6 +144,17 @@ impl RuntimeCore {
         if open.is_none() && record.lifecycle_is_finishing() {
             return;
         }
+        // Exit may race the last periodic poll. Read only the final complete bytes of
+        // the proven-dead execution before collecting the terminal Round evidence.
+        if open.is_some() {
+            if let Some(entry) = self.registry.get(task_id) {
+                if let Ok(meta) = std::fs::symlink_metadata(record.events_path()) {
+                    if meta.is_file() {
+                        entry.with_activity(|tracker| tracker.poll_until(meta.len()));
+                    }
+                }
+            }
+        }
         let output = open.and_then(|n| {
             self.registry
                 .get(task_id)

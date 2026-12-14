@@ -46,6 +46,9 @@ use crate::activity::Inner;
 /// waits on it boundedly before answering the caller.
 #[derive(Debug)]
 pub struct RoundSignal {
+    /// Live upper bound for optional Activity reads. The driver advances it only
+    /// after applying a complete record and checkpointing any resulting boundary.
+    pub processed: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub event: protocol::LifecycleEvent,
     pub observed_at_ms: i64,
     pub end_offset: u64,

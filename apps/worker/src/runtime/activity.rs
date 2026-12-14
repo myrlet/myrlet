@@ -39,6 +39,7 @@ pub(crate) enum ActivityDisposition {
 /// Activity state for one Task.
 pub(crate) struct ActivityTracker {
     tailer: ActivityTailer,
+    processed: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
     events_path: PathBuf,
     /// Parsed items not yet accepted by the Hub.
     queue: Vec<ActivityItem>,
@@ -55,6 +56,7 @@ impl ActivityTracker {
     pub(crate) fn new(tailer: ActivityTailer, events_path: PathBuf) -> Self {
         Self {
             tailer,
+            processed: None,
             events_path,
             queue: Vec::new(),
             last_run: None,
@@ -64,7 +66,13 @@ impl ActivityTracker {
     }
 
     /// A successful Round begin at its start byte offset.
-    pub(crate) fn begin_round(&mut self, number: u32, start_offset: u64) {
+    pub(crate) fn begin_round(
+        &mut self,
+        number: u32,
+        start_offset: u64,
+        processed: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    ) {
+        self.processed = Some(processed);
         self.tailer.begin_round(number, start_offset);
     }
 
@@ -99,6 +107,11 @@ impl ActivityTracker {
         }
         let batch = if finish {
             self.tailer.finish(&self.events_path)
+        } else if let Some(processed) = &self.processed {
+            self.tailer.poll_until(
+                &self.events_path,
+                processed.load(std::sync::atomic::Ordering::Acquire),
+            )
         } else {
             self.tailer.poll(&self.events_path)
         };
@@ -584,7 +597,11 @@ mod outcome_tests {
             ActivityTailer::new(HarnessKind::Codex, ActivityCheckpoint::fresh()),
             path.clone(),
         );
-        tracker.begin_round(1, 0);
+        tracker.begin_round(
+            1,
+            0,
+            std::sync::Arc::new(std::sync::atomic::AtomicU64::new(CODEX_FAILED.len() as u64)),
+        );
         tracker.refresh(false);
         assert_eq!(tracker.facts().end_outcome, Some(RunEndOutcome::Failed));
         let batch = tracker
@@ -665,5 +682,37 @@ mod outcome_tests {
                 .end_outcome,
             Some(RunEndOutcome::Completed)
         );
+    }
+}
+
+#[cfg(test)]
+mod boundary_tests {
+    use super::*;
+    use execution::HarnessKind;
+    use std::sync::{atomic::AtomicU64, Arc};
+    #[test]
+    fn polling_cannot_overtake_a_settlement_waiting_for_its_checkpoint() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("events.jsonl");
+        let message = |text: &str| {
+            format!(
+                "{}\n",
+                serde_json::json!({"type":"assistant","message":{"content":[{"type":"text","text":text}]}})
+            )
+        };
+        let first = message("first");
+        let end = first.len() as u64;
+        std::fs::write(&path, first + &message("later")).unwrap();
+        let mut tracker = ActivityTracker::new(
+            ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh()),
+            path,
+        );
+        tracker.begin_round(1, 0, Arc::new(AtomicU64::new(end)));
+        tracker.refresh(false);
+        tracker.poll_until(end);
+        tracker.settle_round(1, end);
+        assert_eq!(tracker.checkpoint().offset, end);
+        let output = tracker.latest_assistant(1).unwrap();
+        assert!(matches!(output.data,protocol::ActivityData::Message(data) if data.text=="first"));
     }
 }

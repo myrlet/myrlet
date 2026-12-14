@@ -373,7 +373,11 @@ impl Machine {
 
     /// Open the next Round before the currently observed evidence record begins.
     fn ensure_round(&mut self) {
-        if self.open_round.is_some() || self.ended || !self.turn_active && self.native_queued == 0 {
+        if self.open_round.is_some()
+            || self.ended
+            || !self.turn_active && self.native_queued == 0
+            || (self.next_round > 1 && self.pending_idle_request.is_none())
+        {
             return;
         }
         let number = self.next_round;

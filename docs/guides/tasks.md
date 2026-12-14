@@ -236,8 +236,8 @@ myrlet --json append '<task-id>' --message 'Address the review findings.' --afte
 
 - While a Round is open, an accepted follow-up stays in the same Round if the Harness can consume it without an Idle boundary. A message that actually opens a new Round reports `startsRound: true` and the anticipated `roundNumber`; an already open Round reports `startsRound: false`. Wait only for an exact request and Round match; never infer it from a prior idle.
 - Accepted idle input moves the Task to `starting`; actual work opens the next Round. A conclusively rejected input returns the Task to `idle` without a new Round and is recorded as the claim's last rejected request ID.
-- `--after-round <n>` is a compare-and-act guard enforced inside the serialized Worker driver, not merely a CLI check. If the current or anticipated Round does not match, the answer carries reason `RoundMismatch` and nothing is applied.
-- `--wait` waits for the correlated result: the exact request ID must be observed as the start of the expected Round. A previous idle or an earlier Round never satisfies it. Reason `TaskNotLive` means the current connection cannot prove live control.
+- `--after-round <n>` is a compare-and-act guard enforced inside the serialized Worker driver, not merely a CLI check. If the open Round (running) or last settled Round (idle) does not match, the answer carries reason `roundMismatch` and nothing is applied.
+- `--wait` waits for the returned Round to settle. A new Round must also carry the same `requestId`. For an in-flight message the open Round keeps its original start request. A prior Idle cannot satisfy either wait.
 - `rejected`, `unsupported`, and `unavailable` mean nothing was sent to the Harness (for example `--steer` on a Harness that does not support active-turn steering, a Task that is already closing, or an offline Worker).
 - `uncertain` means delivery could not be confirmed before timeout or disconnect, and Myrlet never retries automatically. Repeat the command with the same `--request-id` so the Worker returns any recorded answer without applying the message twice.
 
